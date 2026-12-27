@@ -96,7 +96,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     ? `I picked the work on this branch. Read what changed since ${run.base.slice(0, 7)}, then push the branch and open a draft pull request for it.`
     : "I picked your version. Push its branch and open a draft pull request for it.");
   // A run as a tap's answer has it. A list asked for before that tap knows nothing of it: the next state lists again.
-  const took = (run) => { lists++; loading = false; stamp = null; runs = runs.map((r) => (r.id === run.id ? run : r)); };
+  const took = (run) => { if (listState !== null) { lists++; loading = false; } stamp = null; // an opening list still decides which run opens
+    runs = runs.map((r) => (r.id === run.id ? run : r)); };
   async function carryOn(n) {
     const run = current(), e = run.entries[n], f = facts[`${run.id}/${n}`];
     busy = "continue"; render();
@@ -172,8 +173,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (at === id && !failed[id]) card.querySelector(".cmp")?.scrollIntoView({ block: "start" });
   }
   const waiting = () => runs.filter((r) => r.pick == null);
-  // Picks and commits wait for a tap's answer, for the sessions (whose agents may still work), and for the list that decides which run opens.
-  const held = () => !!busy || !panes || at == null && (loading || !listState);
+  // Picks and commits wait for a tap's answer, and for the sessions: their agents may still work.
+  const held = () => !!busy || !panes;
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
   // Several, and the view lists them; `at` "" is that list, asked for.
   function current() {
@@ -200,14 +201,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
   // New session's sheet, comparing: on the list and on a run, as one run opens straight in. One
   // button, moved into each repaint's head, so the sheet's close still has it to focus.
-  const start = document.createRange().createContextualFragment('<button type="button" class="primary start-session" data-act="new" data-list>New comparison</button>').firstChild;
-  const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" data-list aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
+  const start = document.createRange().createContextualFragment('<button type="button" class="primary start-session" data-act="new">New comparison</button>').firstChild;
+  const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
     for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
     row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
-    const run = current();
-    if (run && !loading && listState) at = run.id; // the run a current list opens stays open as runs come and go
+    const opening = at == null && listState !== true, run = opening ? null : current(); // opened, it lists what it has until a list decides which run shows
+    if (run) at = run.id; // and that run stays open as runs come and go
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, listState, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
@@ -229,7 +230,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
-    if (listState === false) card.querySelector(".landing-head").insertAdjacentHTML("afterend", '<p class="muted">The comparisons could not be read. <button type="button" data-retry data-list>Try again</button></p>'); // what shows may be out of date
+    if (listState === false) card.querySelector(".landing-head").insertAdjacentHTML("afterend", '<p class="muted">The comparisons could not be read. <button type="button" data-retry>Try again</button></p>'); // what shows may be out of date
     card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
     if (!runs.length && listState !== null) card.append(start); // one button across repaints, so closing its sheet returns focus to it
     const same = on?.isConnected ? on : !kept ? null : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
@@ -278,7 +279,6 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button")?.dataset;
     if (!b) return;
-    if (!("list" in b)) at ??= current()?.id ?? null; // a tap in the run a list opened keeps it open; New comparison and Try again leave it to the list
     if (b.run || b.act === "runs") {
       const box = card.closest("#landing"), top = b.run ? 0 : listTop; // a run from its name, the list from where it was left
       if (b.run) listTop = box.scrollTop;
@@ -295,7 +295,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
   });
-  const show = () => { at = null; const ready = load(); render(); open(); ready.then(read); }; // asking first: a list arriving decides which run opens
+  const show = () => { at = null; listState = null; const ready = load(); render(); open(); ready.then(read); };
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");

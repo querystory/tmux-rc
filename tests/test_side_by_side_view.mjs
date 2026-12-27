@@ -591,13 +591,14 @@ demoTest("an older list never replaces a newer one, and a failed one is asked fo
   const slow = new Promise((go) => { free = go; });
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     await page.route("**/api/side-by-side", async (r) => { const n = ++asked; if (n === 1) return r.abort(); // the first fails
-      const was = pick, res = await r.fetch(), d = await res.json(); d.runs[0].pick = was; if (n === 3) await slow; return r.fulfill({ json: d }); });
+      const was = pick, res = await r.fetch(), d = await res.json(); d.runs[0].pick = was; if (n === 4) await slow; return r.fulfill({ json: d }); });
     await statePolls(page, () => new Promise((go) => { setTimeout(go, 300); }), (d) => { d.version = ++version; });
   });
   await page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent); // asked again after the failure
   await openSideBySide(page);
   await page.waitForFunction(() => document.querySelector(".sbs-entry"));
-  while (asked < 3) await page.waitForTimeout(50); // opening the view asked: that one is slow, and knows no pick
+  await page.click('[data-act="refresh"]');
+  while (asked < 4) await page.waitForTimeout(50); // that one is slow, and knows no pick
   pick = 0;
   await page.click('[data-act="refresh"]');
   await page.waitForSelector(".sbs-entry.picked");
