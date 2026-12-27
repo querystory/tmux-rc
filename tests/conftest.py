@@ -10,7 +10,7 @@ from shlex import quote
 import pytest
 
 from openbus import google_quota, llm, push, server, tmux, transcript, watcher
-from tests.helpers import close_panes, executable
+from tests.helpers import close_panes, executable, listens, until
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -79,6 +79,7 @@ def fresh_socket(monkeypatch):
     yield fresh
     for name, file in made.items():
         close_panes(name)
+        until(lambda file=file: not listens(file), lambda file=file: f"tmux still runs on {file}")
         file.unlink(missing_ok=True)  # tmux leaves it behind
 
 

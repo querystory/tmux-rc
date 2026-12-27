@@ -1,10 +1,11 @@
 """Helpers several Python test files share (the browser tests' are the .mjs files beside this).
 The fixtures among them are in conftest.py."""
 import asyncio
+import errno
 import json
 import os
-import re
 import shutil
+import socket
 import subprocess
 import time
 
@@ -59,17 +60,18 @@ def executable(path, text):
 
 def close_panes(name):
     """Close every pane on a test's own socket (conftest's fresh_socket); the last one takes
-    the server with it. Fails the test unless each closed or was already gone. (No kill-server,
-    even here: see AGENTS.md.)"""
+    the server with it. (No kill-server, even here: see AGENTS.md.)"""
     def tmux(*args):
-        done = subprocess.run(["tmux", "-L", name, *args], capture_output=True, text=True,
-                              check=False, timeout=10)
-        assert not done.returncode or re.match(
-            r"no server running|error connecting to .*\(No such file|can't find pane"
-            "|server exited|lost server", done.stderr), done.stderr
-        return done.stdout.split()
+        return subprocess.run(["tmux", "-L", name, *args], capture_output=True, text=True,
+                              check=False, timeout=10).stdout.split()
     for pane in tmux("list-panes", "-a", "-F", "#{pane_id}"):
         tmux("kill-pane", "-t", pane)
+
+
+def listens(file):
+    """Whether a server may still be there: only no socket, or one nobody serves, says not."""
+    with socket.socket(socket.AF_UNIX) as client:
+        return client.connect_ex(str(file)) not in (errno.ENOENT, errno.ECONNREFUSED)
 
 
 def admit(middleware, headers, **scope):
