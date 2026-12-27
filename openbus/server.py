@@ -3517,7 +3517,8 @@ if _scratch_dir:
                                        seen))  # its script's, after every card
                 linked = {s.get("pane_id"): s.get("birth") for s in who[0]
                           if s.get("pane_id") in panes}  # each the pane it was drawn from
-                scratch.save(_saved, {_scratch_dir: [*_gallery["drawn"], linked]})
+                scratch.save(_saved, {_scratch_dir: [*_gallery["drawn"], linked,
+                                                     tmux.boot_id(strict=False)]})
             return unresolved
         except Exception:  # served or done all the same: the next check draws it
             logger.warning("drawing the scratch gallery failed", exc_info=True)
@@ -3528,7 +3529,11 @@ if _scratch_dir:
 
     def _drawn() -> tuple[tuple[str, str], list[dict] | None]:
         """The gallery as drawn (_fresh) and its tag, else drawn now, with the listing read."""
-        listed = None if _fresh() else _redraw()
+        if _fresh():
+            return _gallery["drawn"], None
+        listed = _redraw()
+        if "key" not in _gallery:  # not drawn, and no saved page fit to serve
+            raise HTTPException(503, "the gallery is being drawn; try again")
         return _gallery["drawn"], listed
 
     def _visit() -> str:
@@ -3684,11 +3689,11 @@ def _scratch_index() -> ScratchIndex | None:
 
 
 # The gallery as last drawn: its page and tag, its key, the panes named. Saved beside
-# tmux-rc's state with the panes its cards link, so a restart serves the last page until its
-# first draw lands.
+# tmux-rc's state with the panes its cards link and the boot they are of, so a restart serves
+# the last page until its first draw lands.
 _saved = accounts.store_path().with_name("gallery.json")
-_gallery: dict = {"drawn": tuple(d[:2]), "linked": d[2]} if isinstance(
-    d := scratch.load(_saved, {}).get(_scratch_dir), list) and len(d) == 3 else {}
+_gallery: dict = {"drawn": tuple(d[:2]), "linked": d[2], "boot": d[3]} if isinstance(
+    d := scratch.load(_saved, {}).get(_scratch_dir), list) and len(d) == 4 else {}
 
 
 def _watched() -> bool:
@@ -3698,11 +3703,13 @@ def _watched() -> bool:
 def _fresh() -> bool:
     """Whether the page as drawn is served as is: kept drawn while scratch is watched, or the
     copy saved before the restart, while no draw has landed and each pane it links is still
-    the pane it was (by its program, as the watcher tells a pane from one reusing its id)."""
+    the pane it was (by its program in this boot, as the watcher tells a pane from one reusing
+    its id)."""
     if "key" not in _gallery:
         try:
-            return "drawn" in _gallery and _gallery["linked"].items() <= dict(
-                map(tuple, tmux.rows("list-panes", "#{pane_id}\t#{pane_pid}"))).items()
+            return "drawn" in _gallery and (not (linked := _gallery["linked"]) or (
+                _gallery["boot"] == tmux.boot_id(strict=False) and linked.items() <= dict(
+                    map(tuple, tmux.rows("list-panes", "#{pane_id}\t#{pane_pid}"))).items()))
         except (OSError, subprocess.CalledProcessError, AttributeError):  # no tmux; mistyped
             return False
     return _watched()

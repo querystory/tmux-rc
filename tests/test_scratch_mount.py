@@ -347,6 +347,7 @@ server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
                                            booted=lambda: True)
 server.accounts.report = lambda *_: {"profiles": []}
 server.scratch_sidecars.queue = lambda *_a, **_k: None
+server.tmux.rows = lambda *_: [["%1", "77"]]  # tmux's panes, never this machine's
 c = TestClient(server.app)
 tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]
 was, first = tag(), c.get("/scratch/").text
@@ -369,10 +370,14 @@ def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
     assert _probe(env, tmp_path, RESTART) == [1, 1, 1]  # Saved: not drawn on the visit
     saved = tmp_path / "state" / "tmux-rc" / "gallery.json"  # the user's alone
     assert saved.stat().st_mode & 0o077 == saved.parent.stat().st_mode & 0o077 == 0
-    other = {k: [*v[:2], {"%999999": "1"}] for k, v in json.loads(saved.read_text()).items()}
-    saved.write_text(json.dumps(other))  # a pane it links is gone (tmux restarted, say)
-    (page / "index.html").write_text("<title>Saved</title>")
-    assert _probe(env, tmp_path, RESTART) == [1, 0, 0]
+    # %1 now another pane (tmux restarted, say), or the same row in another boot; else served
+    for linked, boot, now, want in (({"%1": "78"}, None, "Saved", [1, 0, 0]),
+                                    ({"%1": "77"}, "an earlier boot", "Saved", [1, 0, 0]),
+                                    ({"%1": "77"}, None, "Fresh", [1, 1, 1])):
+        s = {k: [*v[:2], linked, boot or v[3]] for k, v in json.loads(saved.read_text()).items()}
+        saved.write_text(json.dumps(s))
+        (page / "index.html").write_text(f"<title>{now}</title>")
+        assert _probe(env, tmp_path, RESTART) == want
     (tmp_path / "other").mkdir()
     assert _probe({**env, "TMUXRC_SCRATCH_DIR": str(tmp_path / "other")}, tmp_path,
                   RESTART) == [0, 0, 0]
