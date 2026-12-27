@@ -28,12 +28,12 @@ const statePolls = (page, wait, change) => page.route("**/api/state*", async (r)
 demoTest("☰ opens Side by side before the first state arrives, reading until the sessions are in", async (api) => {
   let release, got; const held = new Promise((r) => { release = r; }), loaded = new Promise((r) => { got = r; });
   const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await p.route("**/api/state*", async (r) => { await held; await r.fallback(); }); });
-  const page = await loaded, asked = [], listed = page.waitForResponse((r) => r.url().endsWith("/api/side-by-side"));
+  const page = await loaded, asked = [];
   await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url()); return r.fallback(); });
   await page.waitForSelector("#menu-open svg", { state: "attached" });
   await openSideBySide(page);
   await page.locator('.sbs-card:has-text("Reading the comparisons")').waitFor();
-  await listed; await page.evaluate(() => new Promise(requestAnimationFrame));
+  await page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent === "1"); // its list is in
   assert.equal(await page.locator(".sbs-card [data-pick]").count() + asked.length, 0); // no pick, and no file read, before it is known which agents still work
   release(); await opened;
   await page.waitForFunction(() => document.querySelectorAll(".sbs-entry")[2]?.textContent.includes("No files changed")); // then the one run waiting, read
