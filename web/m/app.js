@@ -1468,8 +1468,8 @@ function drawPage(moved = false) {
     const button = document.createElement("button");
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
     return button;
-  }, (button, option, i) => {
-    button._option = option; button._asks = asksOf(pane); text(button, option.option); button.setAttribute("aria-keyshortcuts", i < 9 ? i + 1 : ""); block(button, answered?.note || sendBlock({ sending }));
+  }, (button, option) => {
+    button._option = option; button._asks = asksOf(pane); text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
     button.classList.toggle("picked", picked(pane, option));
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
@@ -2869,15 +2869,15 @@ const keysOn = modeSwitch("key-mode", "tmuxrc-key-passthrough", (on) => {
     ? "Keys on: with the terminal focused, typing, Esc, Tab, arrows and Ctrl keys go to the pane; F6 leaves the terminal. Elsewhere, N opens the next pane that needs you, 1-9 pick its answer, Space shows the latest output. Click to keep them in the browser."
     : "Keys off: the browser keeps its keys, N, 1-9 and Space included. Click to send keystrokes to the pane while the terminal is focused.";
 });
-// Desk shortcuts (keys.js deskKey) outside the terminal, while the Keys switch is on (it turns
-// single-key shortcuts off, as WCAG 2.1.4 asks). A key presses only a button on screen: an
-// answer in a folded overview, or Latest output with no terminal shown, is left alone.
+// Desk shortcuts (keys.js deskKey) outside the terminal, while the Keys switch is shown and on
+// (it turns single-key shortcuts off, as WCAG 2.1.4 asks). A key presses only a button the user
+// can see, as a tap would hit it: one folded away, scrolled off or covered is left alone.
 document.addEventListener("keydown", (e) => {
-  const key = keysOn() && !document.querySelector("dialog:modal") && deskKey(e);
+  const key = keysOn() && WIDE.matches && !document.querySelector("dialog:modal") && deskKey(e);
   if (!key) return;
   const at = panes.findIndex((p) => p.pane_id === active) + 1, next = [...panes.slice(at), ...panes.slice(0, at)].find((p) => asks(p) && !p.ending); // the list wraps
-  const button = key.next ? null : key.latest ? $("tail") : $("options").children[key.answer];
-  if (key.next ? !next : !button?.getClientRects().length || button.closest("[inert]")) return;
+  const button = key.next ? null : key.latest ? $("tail") : $("options").children[key.answer], box = button?.getBoundingClientRect();
+  if (key.next ? !next : !button?.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) || button.closest("[inert]")) return;
   e.preventDefault();
   if (key.next) navigate(next.pane_id); else button.click(); // a greyed answer says why, as a tap does
 });
