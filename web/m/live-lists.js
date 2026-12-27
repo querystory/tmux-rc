@@ -23,7 +23,7 @@ const scrolled = (box) => box ? box.scrollTop + scrolled(box.parentElement) : 0;
 // this one changed (and a falsy one is not shown yet). They come from their boxes' children, as a
 // selector would search the whole page on every paint. Returns live(paint): `paint`, its changes shown as above.
 export function liveLists(lists) {
-  const slides = new WeakMap(), opened = []; // item -> its slide; when each list was, and what of
+  let slides = new WeakMap(), opened = []; // item -> its slide; when each list was, and what of
   let painting = false, pressed = null, shifts = []; // shifts: the lists as they were before each recent one
 
   // Where an item is laid out, apart from how far a slide still has it from there (dx, dy).
@@ -132,6 +132,6 @@ export function liveLists(lists) {
       return done;
     } finally { painting = false; }
   };
-  live.forget = () => { shifts = []; opened.fill(performance.now()); }; // the reader went elsewhere: no list there has moved
+  live.forget = () => { shifts = []; opened = lists().map(() => performance.now()); }; // the reader went elsewhere: no list there has moved
   return live;
 }

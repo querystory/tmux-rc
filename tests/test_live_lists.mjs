@@ -142,7 +142,7 @@ test("just loaded, a target its page is still pushing about takes the first tap"
     await answer.waitFor();
     const y = (await middle(answer))[1];
     ready = true; // its question's text comes in, and pushes the answers down
-    await page.waitForFunction(([id, y]) => { const b = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id)?.querySelector(".sb-replies button"); return b && b.getBoundingClientRect().y > y + 20; }, [asking.pane_id, y], { polling: "raf" });
+    await page.waitForFunction(([id, y]) => { const b = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id)?.querySelector(".sb-replies button"); const r = b?.getBoundingClientRect(); return r && r.y + r.height / 2 > y + 20; }, [asking.pane_id, y], { polling: "raf" });
     await page.mouse.click(...await middle(answer));
     assert.equal(sent.length, 0, "too soon to have been aimed at what is there now");
     await pause(260);

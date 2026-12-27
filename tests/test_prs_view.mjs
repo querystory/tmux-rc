@@ -205,6 +205,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
     assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
+    await page.waitForTimeout(300); // its link was there until just now: a page still loading holds a tap 250 ms (live-lists.js)
     await entry.locator(".pr-name b").click({ force: true });
     assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // open there, not in the list under it
     assert.equal(diffs.length, 0);
