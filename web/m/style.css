@@ -1092,11 +1092,11 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 .usage-cell img { vertical-align: -2px; margin-right: 5px; border-radius: 3px; }
 .usage-cell b { font-variant-numeric: tabular-nums; margin-left: 2px; }
 .usage-cell:is(.warn, .full) b, .usage-cell .out { color: var(--u); } /* a run-out forecast stacks over the reset, which always shows */
-.usage-cell small { display: block; font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-cell small { display: block; font-size: 11px; line-height: 14px; }
 /* The notes on the left, the account's chip (several only) in the corner across from them. */
-.usage-foot { grid-column: 1 / -1; display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
-.usage-foot > div { flex: 1; min-width: 0; }
-.usage-foot .acct-badge { flex-shrink: 1; min-width: 0; max-width: 60%; margin-bottom: 1px; } /* a long name truncates, the reset keeps the rest */
+.usage-foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 6px; min-width: 0; }
+.usage-foot > div { flex: 1 0 auto; max-width: 100%; }
+.usage-foot .acct-badge { flex-shrink: 1; min-width: 0; max-width: 60%; margin-bottom: 1px; } /* a long name truncates; one with no room beside the times goes under them */
 .usage-bar, .usage-spark { grid-column: 1 / -1; }
 .usage-bar { display: block; position: relative; height: 5px; margin: 4px 0 2px; border-radius: 3px; background: var(--raised); }
 .usage-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--u); }
@@ -1418,6 +1418,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-filter summary::after { display: none; }
 .uv-filter summary.on { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
 .uv-filter .header-picker-menu { min-width: 180px; }
+@container dash-page (max-width: 799px) { .uv-in { display: none; } } /* no room for the countdown too: an account's rows stay on one line */
 @container dash-page (max-width: 699px) {
   /* A phone: the charts stacked to scroll, each landscape, 5-hour and Weekly on the first screen. */
   #landing .usage-view { flex: none; min-height: 0; gap: 8px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; } /* edge to edge under the head: no card */
@@ -1429,7 +1430,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-chart { flex: none; min-height: 0; height: 180px; }
   .uv-card.slid .uv-chart { height: 218px; } /* the zoom slider's room, under the chart that has it */
   /* The legend as a table: a row per quota (chip and quota, %, one status), the reset wrapping under its status when it does not fit. */
-  .uv-head { display: grid; grid-template-columns: fit-content(58%) auto 1fr; align-items: center; gap: 0 10px; padding: 0 2px; }
+  .uv-head { display: grid; grid-template-columns: fit-content(42%) auto 1fr; align-items: center; gap: 0 10px; padding: 0 2px; }
   .landing-inner .uv-head h3 { grid-column: 1 / -1; font-size: 14px; }
   .uv-read { display: contents; font-size: 13px; cursor: pointer; }
   .uv-read > * { min-height: 24px; display: flex; align-items: center; }
@@ -1439,8 +1440,8 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-acct { display: contents; }
   .uv-sub .uv-pick, .uv-sub .uv-pick:not(:disabled):hover { padding-left: 14px; } /* tucked under its account's row */
   .uv-pick .acct-badge { min-width: 0; flex: 0 1000 auto; } /* a long name truncates, before its quota (which then does) and line */
-  .uv-at { display: none; }
-  .uv-read > .uv-status { display: block; line-height: 20px; padding: 2px 0; white-space: normal; } /* the reset on a line of its own when it does not fit */
+  .uv-read > .uv-status { display: block; line-height: 20px; padding: 2px 0; white-space: normal; }
+  .uv-status > span:not(.uv-in) { display: inline-block; } /* the reset on a line of its own when it does not fit */
   .uv-none { grid-column: 1 / -1; }
 }
 /* New window's picker and the Accounts dialog. */
