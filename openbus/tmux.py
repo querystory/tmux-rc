@@ -112,17 +112,10 @@ def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
     ))
 
 
-def _drafting(pgrp: int, shell_pid: str) -> bool:
-    """The foreground group is the idle shell's or an agent's: what the cursor's row holds is
-    the user's own text, whatever it reads like. A prompt's program leads a group of its own.
-    Without /proc an agent is not told apart."""
-    return pgrp == int(shell_pid) or program(pgrp) in PROCESS_TOOLS
-
-
 def _quiet_reader(tty: str, shell_pid: str) -> bool:
-    """Something reads `tty` with ECHO off that may be asking for a password: either line
-    editing (ICANON) is on, which neither readline nor an agent leaves on, or the foreground
-    process group (the shell's tpgid) is not one the user drafts text in."""
+    """Something reads `tty` with ECHO off that is not the pane's idle shell: either
+    line editing (ICANON) is on, which readline never leaves on, or the foreground
+    process group (the shell's tpgid) is not the shell's own."""
     fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
     try:
         lflag = termios.tcgetattr(fd)[3]
@@ -141,7 +134,7 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
             return False
         if lflag & termios.ICANON:
             return True
-        return not _drafting(pgrp, shell_pid)
+        return pgrp != int(shell_pid)
     finally:
         os.close(fd)
 
@@ -187,8 +180,29 @@ def _prompt_capture_args(pane_id: str) -> list[str]:
     return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
 
 
-def _prompt_line(text: str) -> bool:
-    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
+def _agent_draft(tty: str) -> bool:
+    """The cursor's row is a draft in an agent's input box: the tty is fully raw, as agents
+    keep it, and one is in its foreground group (not always leading it: a script may have
+    started it). Can't tell reads as no."""
+    try:
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            if termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ISIG):
+                return False
+        finally:
+            os.close(fd)
+        rows = subprocess.check_output(
+            ["ps", "-t", tty.removeprefix("/dev/"), "-o", "pid=,pgid=,tpgid=,comm="],
+            text=True, timeout=2).splitlines()
+    except _UNREADABLE:
+        return False
+    return any(group == foreground and {program(pid), os.path.basename(comm)} & PROCESS_TOOLS.keys()
+               for pid, group, foreground, comm in (row.split(None, 3) for row in rows))
+
+
+def _prompt_line(text: str, tty: str) -> bool:
+    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2])
+                ) and not _agent_draft(tty)
 
 
 def _password_prompt(
@@ -204,7 +218,7 @@ def _password_prompt(
     # is cut off only if the prompt is taller than the pane.
     line = _run(_prompt_capture_args(pane_id))
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return _prompt_line(line) and _quiet_reader(tty, shell_pid)
+    return _prompt_line(line, tty) and _quiet_reader(tty, shell_pid)
 
 
 @dataclass(frozen=True)
@@ -274,8 +288,9 @@ class Pane:
         """Is the pane at a password prompt? Two deterministic signals, both required.
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
         do agent TUIs, editors and an idle shell's readline, so it only rules out; an
-        idle shell and an agent are ruled out outright (see _quiet_reader). And
-        the row the cursor sits on ends in a password prompt. ICANON is not a signal:
+        idle shell is ruled out outright (see _quiet_reader). And
+        the row the cursor sits on ends in a password prompt that is not an agent's draft
+        (see _agent_draft). ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
         is common in the field. Cached on the `Pane` until invalidated (the watcher
         clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
@@ -1363,8 +1378,8 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             pane.__dict__["secret"] = False
             pane.__dict__["secret_state"] = False
         elif prompt_out is not None and after == before:
-            quiet = after[1] or not _drafting(after[2], pane.pid)
-            val = quiet and _prompt_line(prompt_out)
+            quiet = after[1] or after[2] != int(pane.pid)
+            val = quiet and _prompt_line(prompt_out, pane.tty)
             pane.__dict__["secret"] = val
             pane.__dict__["secret_state"] = val
     if mark_dim:

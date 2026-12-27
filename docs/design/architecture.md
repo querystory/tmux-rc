@@ -307,19 +307,19 @@ sudo: sudo keeps whatever mode it finds, and an earlier app had left that tty ra
 prompt looked exactly like Claude Code. The cursor's row (its whole line, when a narrow pane wraps a long prompt) is what actually differs: a raw
 app's cursor sits on its own input line, a shell's on its prompt, and output that merely
 mentions a password is never under the cursor. One case the row can't settle is the shell itself: idle readline
-also runs echo off, so a prompt-less shell after `printf 'Password: '` would match. An agent's input line can match too: a draft opening
-`Re scratch pin-board: ` did, and the rest of the message was refused. So
-with line editing off, the reader must also be neither the shell nor an agent, which its
-foreground process group and that group's program show. Terminal modes cannot settle it: a
-`read -s` keeps whatever raw keys and bracketed paste an earlier app left on. Without `/proc`
-the program is unknown and an agent's draft can still match. `tcgetpgrp` is tried first, but it raises ENOTTY unless the tty is
+also runs echo off, so a prompt-less shell after `printf 'Password: '` would match. So
+with line editing off, the reader must also not be the shell, which its foreground
+process group shows. `tcgetpgrp` is tried first, but it raises ENOTTY unless the tty is
 this process's controlling terminal, and the descriptor is opened `O_NOCTTY` so a pane
 never becomes one. The shell's tpgid in Linux `/proc/<pid>/stat` is next, and
 `ps -o tpgid=` last. A missing `/proc` used to raise `FileNotFoundError` before the
 cursor row was read; the send path treats an unreadable check as a password prompt, so
 a raw pane on macOS (echo and line editing both off, nothing asking for a password)
 refused every send. That group check keeps sudo on a raw tty (its own job) and `read -s`
-(line editing on) while ruling out a shell that is merely waiting for a command. "Not the
+(line editing on) while ruling out a shell that is merely waiting for a command. An agent's draft can end like a prompt too ("the map pin:"),
+and was refused as one. So a matching row on a fully raw tty is a draft when `ps` finds an agent in
+the foreground group, asked only once the row matches. Terminal modes alone cannot settle it: a
+`read -s` keeps the raw keys and bracketed paste an earlier app left on. "Not the
 shell" alone was rejected as the rule: it would miss `read -s`, and an agent TUI is never
 the shell anyway. Asking the classifier instead would cost a model call, and a misread would put a
 password field over an agent's prompt, or leave a plain composer echoing a password onto

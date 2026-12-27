@@ -77,8 +77,6 @@ def _install(monkeypatch, *, tcget=NOT_ASKED, proc=NOT_ASKED, ps=NOT_ASKED):
 
     def fake_open(path, *args, **kwargs):
         if isinstance(path, str) and path.startswith("/proc/"):
-            if path.endswith("/cmdline"):  # the invented groups run nothing
-                raise FileNotFoundError(errno.ENOENT, "No such file or directory", path)
             if isinstance(proc, BaseException):
                 raise proc
             if proc is MISS:
@@ -489,7 +487,7 @@ def test_echo_turning_off_mid_capture_masks_unchanged_screen(monkeypatch):
     monkeypatch.setattr(tmux, "server_running", lambda: True)
     monkeypatch.setattr(
         tmux, "list_panes",
-        lambda: [_pane("bash", "/dev/pts/1", "%1")],
+        lambda: [_pane("bash", "/dev/no-such-tty", "%1")],
     )
     w = _watcher(monkeypatch, "shell")
     w._tick()
@@ -565,7 +563,7 @@ def test_slow_classify_rechecks_secret_before_publishing(
     quiet, prompt = [before_quiet], [before_prompt]
     monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid: (quiet[0], False, 99999))
     monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[0])
-    pane = _pane("sudo", "/dev/pts/9")
+    pane = _pane("sudo", "/dev/no-such-tty")
     calls = []
 
     def fake_run(args):
