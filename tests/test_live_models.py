@@ -100,7 +100,7 @@ def test_keyless_entry_is_configured_but_not_offered(monkeypatch):
     monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(TABLE))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # GPT-Live joins the menu, not the table
-    assert [m.label for m in P.available()] == ["Gemini 2.5", "Gemini 3 Flash"]
+    assert [m.label for m in P.models() if m.available()] == ["Gemini 2.5", "Gemini 3 Flash"]
     assert L.pick(None).label == "Gemini 2.5"  # no label → the first offered
     assert L.pick(None, text=True).label == "Gemini 3 Flash"  # ...for the session's mode
     assert L.pick("Gemini 3 Flash") is None  # the other mode's model is refused too

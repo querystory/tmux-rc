@@ -449,7 +449,6 @@ def _drop_env_for_socket(skey: _SocketKey) -> None:
 
 
 def _invalidate_env(skey: _SocketKey, session: str | None = None) -> None:
-    session = session or None
     with _meta_lock:
         _meta_gen[0] += 1
         if session is None:
@@ -542,8 +541,34 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
         raise subprocess.CalledProcessError(returncode=124, cmd=e.cmd) from e
 
 
+def _cached(cache: dict, skey: _SocketKey, key, ttl: float, read: Callable[[], object],
+            *, fresh: bool = False):
+    """`read()`, or (unless `fresh`) its answer from under `ttl` seconds ago while the same
+    verified server still owns the socket. Stored only if that held throughout the read and
+    nothing was invalidated meanwhile; a `read` that raises stores nothing."""
+    live = _verified_server(skey)
+    now = time.monotonic()
+    with _meta_lock:
+        if not fresh and live is not None:
+            hit = cache.get(key)
+            if hit is not None and hit[2] == live and now - hit[1] < ttl:
+                return hit[0]
+        gen = _meta_gen[0]
+    value = read()
+    if live is not None and _verified_server(skey) == live:
+        with _meta_lock:
+            if _meta_gen[0] == gen:
+                at = time.monotonic()
+                if len(cache) >= _ENV_CACHE_MAX:
+                    for k in [k for k, (_, ts, _) in cache.items() if at - ts >= ttl]:
+                        del cache[k]
+                    if len(cache) >= _ENV_CACHE_MAX:
+                        cache.clear()
+                cache[key] = (value, at, live)
+    return value
+
+
 def _env_scope(session: str | None) -> list[str]:
-    session = session or None
     return ["-t", f"={session}"] if session else ["-g"]  # "=": that session exactly
 
 
@@ -566,32 +591,14 @@ def show_env(session: str | None = None, *, fresh: bool = False) -> dict[str, st
     server for display reads; pass fresh=True before mutations, launches, or snapshots."""
     session = session or None
     skey = _socket_key()
-    live = _verified_server(skey)
-    key = (skey, session)
-    now = time.monotonic()
-    with _meta_lock:
-        if not fresh and live is not None:
-            hit = _env_cache.get(key)
-            if hit is not None and hit[2] == live and now - hit[1] < _SHOW_ENV_TTL:
-                return dict(hit[0])
-        gen = _meta_gen[0]
-    try:
+
+    def read() -> dict[str, str]:
         out = _run(["show-environment", *_env_scope(session)])
+        return {k.lstrip("-"): v for k, _, v in (line.partition("=") for line in out.splitlines())}
+    try:
+        return dict(_cached(_env_cache, skey, (skey, session), _SHOW_ENV_TTL, read, fresh=fresh))
     except subprocess.CalledProcessError:
         return {}
-    parsed = {k.lstrip("-"): v for k, _, v in (line.partition("=") for line in out.splitlines())}
-    if live is not None and _verified_server(skey) == live:
-        with _meta_lock:
-            if _meta_gen[0] == gen:
-                at = time.monotonic()
-                if len(_env_cache) >= _ENV_CACHE_MAX:
-                    for k in [k for k, (_, ts, _) in _env_cache.items()
-                              if at - ts >= _SHOW_ENV_TTL]:
-                        del _env_cache[k]
-                    if len(_env_cache) >= _ENV_CACHE_MAX:
-                        _env_cache.clear()
-                _env_cache[key] = (parsed, at, live)
-    return dict(parsed)
 
 
 def server_uid(*, strict: bool = False) -> str:
@@ -691,26 +698,14 @@ def server_running() -> bool:
 def prefix_key() -> str:
     """The tmux prefix key (e.g. 'C-a'), sent in `/api/state` as a compatibility fallback
     for older peers/clients (current clients use `send_prefix`). Falls back to C-b."""
+    def read() -> str:
+        parts = _run(["show-options", "-g", "prefix"]).split()  # e.g. "prefix C-a"
+        return parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
     skey = _socket_key()
-    live = _verified_server(skey)
-    now = time.monotonic()
-    with _meta_lock:
-        if live is not None:
-            hit = _prefix_cache.get(skey)
-            if hit is not None and hit[2] == live and now - hit[1] < _PREFIX_TTL:
-                return hit[0]
-        gen = _meta_gen[0]
     try:
-        out = _run(["show-options", "-g", "prefix"]).strip()  # e.g. "prefix C-a"
-        parts = out.split()
-        key = parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
+        return _cached(_prefix_cache, skey, skey, _PREFIX_TTL, read)
     except subprocess.CalledProcessError:
         return "C-b"
-    if live is not None and _verified_server(skey) == live:
-        with _meta_lock:
-            if _meta_gen[0] == gen:
-                _prefix_cache[skey] = (key, time.monotonic(), live)
-    return key
 
 
 def active_pane_id() -> str | None:
@@ -832,8 +827,20 @@ def find_pane(target: str | None) -> Pane | None:
 def select_pane(pane_id: str) -> None:
     """Make this pane the active one in tmux (focus its window + the pane within it),
     so tapping a card on the phone focuses the same pane on the host."""
-    _run(["select-window", "-t", pane_id])
-    _run(["select-pane", "-t", pane_id])
+    _run(["select-window", "-t", pane_id, ";", "select-pane", "-t", pane_id])
+
+
+def _owned(pid: str) -> str:
+    """The guard for _run_if: process `pid` still owns the pane. tmux reuses pane ids."""
+    return f"#{{==:#{{pane_pid}},{int(pid)}}}"
+
+
+def _run_if(pane_id: str, guard: str, command: str) -> list[str] | None:
+    """The output lines of tmux `command`, or None if `guard` declined it. The server checks
+    and runs in one command, so nothing can change in between."""
+    lines = [line for line in _run(["if-shell", "-F", "-t", pane_id, guard, command,
+                                    "display-message -p kept"]).splitlines() if line]
+    return None if lines == ["kept"] else lines
 
 
 def kill_window(pane_id: str, pid: str | None = None) -> list[tuple[str, str]]:
@@ -844,22 +851,19 @@ def kill_window(pane_id: str, pid: str | None = None) -> list[tuple[str, str]]:
     once (watcher.drop_panes) and the next tick evicts it (watcher._gc); a tick already
     running may publish it once more, which the client hides by birth (app.js endPane).
 
-    With `pid`, only while that process still owns the pane: tmux reuses pane ids, and the
-    server checks and kills in one command, so a newer pane under the id is never hit. The
-    command's other branch says when it declined. Returns the panes it killed as (id, pid),
-    listed in the same command as the kill so the set is exact, or [] when it declined."""
+    With `pid`, only while that process still owns the pane. Returns the panes it killed as
+    (id, pid), listed in the same command as the kill so the set is exact, or [] when it
+    declined."""
     kill = (shlex.join(["list-panes", "-t", pane_id, "-F", "#{pane_id} #{pane_pid}"])
             + " ; " + shlex.join(["kill-window", "-t", pane_id]))
-    guard = f"#{{==:#{{pane_pid}},{int(pid)}}}" if pid is not None else "1"
-    out = _run(["if-shell", "-F", "-t", pane_id, guard, kill, "display-message -p kept"])
-    return [tuple(line.split(" ", 1)) for line in out.splitlines() if line not in ("", "kept")]
+    killed = _run_if(pane_id, "1" if pid is None else _owned(pid), kill)
+    return [tuple(line.split(" ", 1)) for line in killed or ()]
 
 
 def kill_pane(pane_id: str, pid: str) -> bool:
-    """Close this one pane, only while `pid` owns it (kill_window's guard), leaving any other
-    the user has put in its window. Whether it was closed."""
-    return not _run(["if-shell", "-F", "-t", pane_id, f"#{{==:#{{pane_pid}},{int(pid)}}}",
-                     shlex.join(["kill-pane", "-t", pane_id]), "display-message -p kept"]).strip()
+    """Close this one pane, only while `pid` owns it, leaving any other the user has put in
+    its window. Whether it was closed."""
+    return _run_if(pane_id, _owned(pid), shlex.join(["kill-pane", "-t", pane_id])) is not None
 
 
 def _literal(arg: str) -> str:
@@ -939,14 +943,11 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
 
 def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
     """Restart the pane on `command` in `cwd`, killing what runs in it (-k): the same pane,
-    so its place and card stay. Only while `pid` still owns it, checked and restarted in one
-    command as kill_window does, so a second tap cannot kill the restarted agent. False when
-    it declined."""
+    so its place and card stay. Only while `pid` still owns it, so a second tap cannot kill
+    the restarted agent. False when it declined."""
     restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
                           *([command] if isinstance(command, str) else command)])
-    guard = f"#{{==:#{{pane_pid}},{int(pid)}}}"
-    return "kept" not in _run(["if-shell", "-F", "-t", pane_id, guard, restart,
-                               "display-message -p kept"])
+    return _run_if(pane_id, _owned(pid), restart) is not None
 
 
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
@@ -1677,7 +1678,7 @@ def ancestors(pid: int):
     while pid > 1:
         yield pid
         try:
-            pid = int(proc_read(pid, "stat").rsplit(")", 1)[1].split()[1])
+            pid = int(proc_stat(pid)[1])
         except (ValueError, IndexError):
             return
 
@@ -1798,7 +1799,7 @@ def send_keys(
             # again, discarding the elapsed-time measurement at the one call that exists
             # purely to be measured. Skipping both leaves the real last chunk's time in
             # place, which is what the Return should be judged against.
-            while b:
+            while i < len(b):
                 j = min(i + _SEND_CHUNK_BYTES, len(b))
                 while j < len(b) and b[j] & 0xC0 == 0x80:  # back off a split code point
                     j -= 1
@@ -1821,8 +1822,6 @@ def send_keys(
                                      if now - at > _ENTER_SETTLE_S]:
                             del _last_paste[dead]
                 i = j
-                if i >= len(b):
-                    break
         else:
             # A Return asked for by NAME is a submit like any other, and the live tools
             # can produce exactly that: the model may return type_in_pane(press_enter=
@@ -2025,12 +2024,10 @@ def set_clipboard_image(png: bytes) -> list[str]:
     with _clip_lock:
         _clip_procs[:] = [p for p in _clip_procs if p.poll() is None]
     env_x = {**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
-    attempts = [
-        ("wl-copy", ["wl-copy", "-t", "image/png"]),
-        ("xclip", ["xclip", "-selection", "clipboard", "-t", "image/png"]),
-    ]
-    for name, cmd in attempts:
-        if shutil.which(cmd[0]) is None:
+    for cmd in (["wl-copy", "-t", "image/png"],
+                ["xclip", "-selection", "clipboard", "-t", "image/png"]):
+        name = cmd[0]
+        if shutil.which(name) is None:
             continue
         try:
             # These tools serve the clipboard selection: wl-copy stays in the

@@ -80,15 +80,19 @@ const series = a => a.family ? `${NAMES[a.provider]} · ${a.family}` : NAMES[a.p
 export const who = a => a.label ? `${series(a)} ${a.label}` : series(a);
 const label = (provider, text) => `<span><img src="${LOGOS[provider]}" alt="${NAMES[provider]}" width="14" height="14">${esc(text)}</span>`;
 
+// Each account's meters by `draw`, or `failed` for one that can't be read; the DOM is left alone unless they changed.
+function drawAll(el, accounts, failed, draw) {
+  el.hidden = !accounts.length;
+  const markup = accounts.map(a => a.error ? failed(a) : a.windows.map(w => draw(w, a)).join('')).join(''); // a plan without a window shows none
+  if (el._html !== markup) el.innerHTML = el._html = markup;
+}
+
 // Wide draws each window's trend instead of its bar. Options are named, not positional: a
 // page holding an older copy of this module once read a positional flag as `now`, counting
 // every reset from 1970 and drawing each trend back to its window's start.
 export function renderUsage(el, accounts, options = {}) {
   const { wide = false, now = Date.now() } = options;
-  el.hidden = !accounts.length;
-  const markup = accounts.map(a => a.error ? `<div class="usage-cell none">${label(a.provider, a.error)}${a.chip || ''}</div>`
-    : a.windows.map(w => cell(w, a, wide, now)).join('')).join(''); // a plan without a window shows none
-  if (el._html !== markup) { el.innerHTML = markup; el._html = markup; }
+  drawAll(el, accounts, a => `<div class="usage-cell none">${label(a.provider, a.error)}${a.chip || ''}</div>`, (w, a) => cell(w, a, wide, now));
 }
 
 // The session list's strip: one small card per window (the tab bar mock's modern pass), a ring
@@ -108,10 +112,7 @@ function card(w, a, now) {
     + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}</span></div>`;
 }
 export function renderStrip(el, accounts, { now = Date.now() } = {}) {
-  el.hidden = !accounts.length;
-  const markup = accounts.map(a => a.error ? `<div class="usage-card none"><span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(a.error)}</span></div>`
-    : a.windows.map(w => card(w, a, now)).join('')).join('');
-  if (el._html !== markup) { el.innerHTML = markup; el._html = markup; }
+  drawAll(el, accounts, a => `<div class="usage-card none"><span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(a.error)}</span></div>`, (w, a) => card(w, a, now));
 }
 // A reading kept through failed reads, said once by the strip rather than on each card: the
 // oldest one's age.

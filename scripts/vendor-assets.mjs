@@ -16,20 +16,22 @@ const bundles = {
   'markdown-it': ['dist/browser/markdown-it.esm.min.mjs', 'markdown-it.mjs'],
   mermaid: ['dist/mermaid.min.js', 'mermaid.min.js'],
 };
-for (const [name, [bundle, filename]] of Object.entries(bundles)) {
-  const dir = path.join(root, 'node_modules', name);
-  const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
+const installed = (...file) => readFile(path.join(root, 'node_modules', ...file));
+// Records the version of an installed package in versions.json, which must be the locked one.
+async function locked(name) {
+  const { version } = JSON.parse(await installed(name, 'package.json'));
   const entry = lock.packages[`node_modules/${name}`];
-  if (pkg.version !== entry.version) throw new Error(`${name}: run npm ci before generating assets`);
-  versions[name] = { version: pkg.version, integrity: entry.integrity };
-  files.set(filename, await readFile(path.join(dir, bundle)));
+  if (version !== entry.version) throw new Error(`${name}: run npm ci before generating assets`);
+  versions[name] = { version, integrity: entry.integrity };
+  return version;
 }
-for (const name of ['LICENSE', 'NOTICE']) {
-  files.set(`echarts.${name}`, await readFile(path.join(root, 'node_modules/echarts', name)));
+for (const [name, [bundle, filename]] of Object.entries(bundles)) {
+  await locked(name);
+  files.set(filename, await installed(name, bundle));
 }
-files.set('echarts.LICENSE-d3', await readFile(path.join(root, 'node_modules/echarts/licenses/LICENSE-d3')));
-files.set('wordcloud.LICENSE', await readFile(path.join(root, 'node_modules/wordcloud/LICENSE')));
-files.set('markdown-it.LICENSE', await readFile(path.join(root, 'node_modules/markdown-it/LICENSE')));
+for (const name of ['LICENSE', 'NOTICE']) files.set(`echarts.${name}`, await installed('echarts', name));
+files.set('echarts.LICENSE-d3', await installed('echarts/licenses/LICENSE-d3'));
+for (const name of ['wordcloud', 'markdown-it', 'mermaid']) files.set(`${name}.LICENSE`, await installed(name, 'LICENSE'));
 // The browser build embeds these packages plus compiler helpers. Preserve their
 // notices too, and fail if an upstream bundle adds an unaccounted-for dependency.
 const markdownLicenses = {
@@ -37,31 +39,24 @@ const markdownLicenses = {
   'punycode.js': 'LICENSE-MIT.txt', 'uc.micro': 'LICENSE.txt',
   '@oxc-project/runtime': 'LICENSE',
 };
-const markdownDir = path.join(root, 'node_modules/markdown-it/dist/browser');
-const sourceMap = JSON.parse(await readFile(path.join(markdownDir, 'markdown-it.esm.min.mjs.map'), 'utf8'));
+const sourceMap = JSON.parse(await installed('markdown-it/dist/browser/markdown-it.esm.min.mjs.map'));
 for (const source of sourceMap.sources) {
   const name = source.match(/node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1];
   if (name && !markdownLicenses[name]) throw new Error(`Missing bundled license: ${name}`);
 }
 let notices = '';
 for (const [name, license] of Object.entries(markdownLicenses)) {
-  const dir = path.join(root, 'node_modules', name);
-  const pkg = JSON.parse(await readFile(path.join(dir, 'package.json'), 'utf8'));
-  const entry = lock.packages[`node_modules/${name}`];
-  if (pkg.version !== entry.version) throw new Error(`${name}: run npm ci`);
-  versions[name] = { version: pkg.version, integrity: entry.integrity };
-  notices += `--- ${name} ${pkg.version} ---\n${await readFile(path.join(dir, license), 'utf8')}\n`;
+  notices += `--- ${name} ${await locked(name)} ---\n${await installed(name, license)}\n`;
 }
 const runtimeVersion = files.get('markdown-it.mjs').toString().match(/@oxc-project\+runtime@([^/]+)/)?.[1];
 if (runtimeVersion !== versions['@oxc-project/runtime'].version) throw new Error('Update the bundled OXC runtime notice version');
 notices += `--- Rolldown generated runtime ---\n${await readFile(path.join(root, 'scripts/licenses/rolldown-runtime.LICENSE'), 'utf8')}`;
 files.set('markdown-it.THIRD-PARTY-LICENSE', Buffer.from(notices));
-files.set('mermaid.LICENSE', await readFile(path.join(root, 'node_modules/mermaid/LICENSE')));
 // Mermaid bundles some fifty packages. Each one its source map names gets its own license
 // text and notices. Where npm supplies none (fastdom ships its license only in its README;
 // js-yaml is a build-time dependency of mermaid's, never installed here), the upstream text
 // is kept in scripts/licenses/; a package with neither fails the build.
-const mermaidMap = JSON.parse(await readFile(path.join(root, 'node_modules/mermaid/dist/mermaid.min.js.map'), 'utf8'));
+const mermaidMap = JSON.parse(await installed('mermaid/dist/mermaid.min.js.map'));
 let mermaidNotices = '';
 for (const name of [...new Set(mermaidMap.sources.map(s => s.match(/.*node_modules\/((?:@[^/]+\/)?[^/]+)/)?.[1]).filter(Boolean))].sort()) {
   const dir = path.join(root, 'node_modules', name);
