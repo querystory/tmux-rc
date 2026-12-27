@@ -558,7 +558,7 @@ demoTest("a card says when its agent needs you, or has exited", async (api) => {
 
 demoTest("a run started or picked on another client shows up here, in an open ☰ too", async (api) => {
   let step = 0, served = 0, empty = false; // 0: no runs, 1: one waits, 2: picked; each long poll waits for the step after the one it has
-  const gates = [0, 1, 2].map(() => { let go; const p = new Promise((r) => { go = r; }); return { p, go }; }), drawer = '#drawer-nav [data-via="compare-nav"] .count';
+  const gates = [0, 1, 2].map(() => { let go; const p = new Promise((r) => { go = r; }); return { p, go }; }), drawer = '#drawer[open] [data-via="compare-nav"] .count'; // read in the open drawer
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     await withRun((_run, d) => { if (!step) { d.runs = []; empty = true; } if (step === 2) for (const r of d.runs) r.pick ??= 0; })(page);
     await statePolls(page, (long) => long && gates[served].p, (d) => { served = step; d.version = step + 1; d.side_by_side = String(step); });

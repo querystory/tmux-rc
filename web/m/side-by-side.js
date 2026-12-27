@@ -96,8 +96,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     ? `I picked the work on this branch. Read what changed since ${run.base.slice(0, 7)}, then push the branch and open a draft pull request for it.`
     : "I picked your version. Push its branch and open a draft pull request for it.");
   // A run as a tap's answer has it. A list asked for before that tap knows nothing of it: the next state lists again.
-  const took = (run) => { if (listState !== null) { lists++; loading = false; } stamp = null; // an opening list still decides which run opens
-    runs = runs.map((r) => (r.id === run.id ? run : r)); };
+  const took = (run) => { lists++; loading = false; stamp = null; runs = runs.map((r) => (r.id === run.id ? run : r)); };
   async function carryOn(n) {
     const run = current(), e = run.entries[n], f = facts[`${run.id}/${n}`];
     busy = "continue"; render();
@@ -445,7 +444,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // Each /api/state answer. Open on screen, changes are read again while an agent works, at
   // most every REFRESH_MS, and at once when its turn ends.
   const update = (data) => {
-    panes = data.panes || [];
+    panes = data.booted === false ? null : data.panes || []; // still being found: not yet a list of who is at work
     const news = stamp !== data.side_by_side; // a run or a pick, here or on another client
     stamp = data.side_by_side;
     if (news) load().then(catchUp); else catchUp();
