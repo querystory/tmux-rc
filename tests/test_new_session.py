@@ -160,6 +160,7 @@ def test_under_systemd_the_server_gets_its_own_scope(monkeypatch, which, scoped)
     the server and every session in it; a transient scope is what keeps it alive."""
     monkeypatch.setenv("INVOCATION_ID", "x")
     monkeypatch.setattr(T.shutil, "which", lambda _c: which)
+    monkeypatch.setattr(T, "_server_path", lambda: None)  # no server yet
     calls = []
     monkeypatch.setattr(T, "_run", lambda args, prefix=None, env=None: calls.append(prefix) or "%1")
     assert T.new_session("s", "/tmp", env={}) == "%1"
