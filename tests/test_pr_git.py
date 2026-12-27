@@ -205,7 +205,7 @@ def test_a_remote_that_never_answers_holds_up_no_other(clone, tmp_path, monkeypa
             os.kill(int(pid.read_text()), 0)
         except ProcessLookupError:
             return True
-    # Killed with git, it is an orphan: its pid lasts until init reaps it.
+    # Killed with git, it is an orphan, whose pid lasts until init reaps it.
     helpers.until(gone, lambda: "the helper outlived its git")
 
 

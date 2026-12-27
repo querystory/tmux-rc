@@ -41,7 +41,8 @@ def _stubs(tmp_path_factory):
     bin_dir = tmp_path_factory.mktemp("bin")
     executable(bin_dir / "gh", "#!/bin/sh\nexit 1\n")
     for name, first in {
-            "git": "export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1",
+            "git": "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "
+                   "XDG_CONFIG_HOME=/dev/null",  # where a personal ignore file is
             # A test with a home of its own keeps the tmux.conf it put there.
             "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"'}.items():
         if real := shutil.which(name):
