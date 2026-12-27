@@ -16,6 +16,7 @@ import math
 import os
 import random
 import sqlite3
+import textwrap
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -837,10 +838,22 @@ def events_log() -> dict[str, list[dict]]:
 
 
 def capture(pane: dict) -> str:
-    """The live terminal frame: hand-made for the panes the shots show, else a plain one
-    built from the card so every pane still has something to draw."""
-    return CAPTURES.get(pane["title"]) or "\n".join(
-        [b(pane["headline"]), "", f"{grn('dev@' + pane['session'])}$ "])
+    """The live terminal frame: hand-made for the panes the shots show, else one built from
+    the card, an agent's turn or a shell's prompt, so the Screens wall looks like a fleet."""
+    if pane["title"] in CAPTURES:
+        return CAPTURES[pane["title"]]
+    if pane["tool"] == "shell":
+        return "\n".join([dim("$ git status -sb"), b(pane["headline"]), "",
+                          f"{grn('dev@' + pane['session'])}$ "])
+    said = textwrap.wrap(pane["session_summary"] or pane["headline"], 74)
+    busy = [f"{yel('✻')} {pane['status_line'][:60]}… {dim('(1m 12s · esc to interrupt)')}", ""] \
+        if pane["activity"] == "running" else []
+    ctx = pane.get("context_pct") and f"{pane['context_pct']}% ctx"
+    meta = " · ".join(x for x in [pane.get("model"), ctx] if x)
+    read = f"{grn('●')} {b('Read')}({pane['cwd'].split('/')[-1]}/README.md)"
+    return "\n".join([read, f"  ⎿  Read {b('88')} lines", "",
+                      f"{b('●')} {said[0]}", *("  " + x for x in said[1:]), "", *busy,
+                      RULE, "❯ ", RULE, cyn(pane["cwd"]) + (f" | {blu(meta)}" if meta else "")])
 
 
 STEP = 900  # one fleet state per 15 minutes

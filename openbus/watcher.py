@@ -680,6 +680,15 @@ class Watcher:
                 return tmux.strip_dim(_snap_text(s))
         return None
 
+    def screen(self, pane_id: str) -> tuple[str, str] | None:
+        """The pane's newest snapshot as (id, plain text), or None before its first capture:
+        the Screens wall's read, which costs no capture of its own."""
+        hist = self.snapshots.get(pane_id)
+        if not hist:
+            return None
+        snap = hist[-1]
+        return snap["id"], tmux.strip_dim(_snap_text(snap))
+
     async def _loop(self) -> None:
         while True:
             try:

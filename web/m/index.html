@@ -148,7 +148,7 @@
            Voice are toggles, icons in the head. Under them, the scratch pages opened last (app.js). -->
       <div id="sb-nav" class="sb-only"><a id="dash-nav" class="icon-button" href="#view=dashboard" aria-label="Dashboard" title="Dashboard"></a><a id="prs-nav" class="icon-button" href="#view=prs" aria-label="Pull requests" title="Pull requests"></a><a id="graph-nav" class="icon-button" href="#view=graph" aria-label="Graph" title="Graph" hidden></a><a id="scratch-nav" class="icon-button" href="#view=scratch" aria-label="Scratch" title="Scratch" hidden></a><div id="sb-pins"></div></div><div id="sb-recent" class="sb-only"></div>
       <div id="sb-sticky"><div id="sb-sess" class="sb-only"><b>Sessions</b></div></div>
-      <button type="button" id="restore" hidden></button><button type="button" id="stale" hidden></button><button type="button" id="side-by-side" hidden></button>
+      <section id="screens-strip" class="sw-wall" aria-label="Live screens" hidden></section><button type="button" id="restore" hidden></button><button type="button" id="stale" hidden></button><button type="button" id="side-by-side" hidden></button>
       <a id="nudge" class="nudge" href="#view=prs" hidden></a>
       <div id="pane-list"></div>
       <div id="side-list" class="sb-only"></div>
@@ -165,6 +165,7 @@
         <p id="landing-sub" class="muted"></p><button id="landing-start" class="primary start-session" hidden>Start a tmux session</button>
         <button type="button" id="memory-warning" hidden></button><!-- stale.js: while memory is tight -->
         <div id="session-atlas" role="region" aria-label="Session atlas"></div>
+        <section id="screens-card" class="atlas-panel sw-wall" aria-label="Live screens" hidden></section><!-- screens.js; atlas.js places it under the filters -->
         <!-- The grid of cards under the filters, placed by atlas.js: the Fleet graph, the Digest (digest.js: a
              job outside the daemon writes it to scratch, and the card shows once it has), the
              heatmap and the word cloud (atlas.js), and Plan usage (usage.js), whose Details, or

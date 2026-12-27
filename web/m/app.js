@@ -27,6 +27,7 @@ import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
 import { setupPrEntries, plainPr, plain } from "/m/pr-entry.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
+import { setupScreens } from "/m/screens.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
 
@@ -688,8 +689,9 @@ const renderLanding = steady(() => {
     renderList();
     navigate();
     $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
-  }, licon, [$("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
+  }, licon, [$("screens-card"), $("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
+  liveScreens(WIDE.matches, $("screens-card"), deskScreens);
 });
 
 // Drag the seam between the sidebar and the main column. Width is a CSS variable the
@@ -935,6 +937,10 @@ $("digest-card").onclick = (e) => { if (!e.target.closest("a")) $("digest-card")
 const graphView = Object.assign(document.createElement("section"), { className: "fg-view", ariaLabel: "Fleet graph" });
 const graphCtx = { icon: licon, logos: LOGOS, open: (id) => navigate(id), owner: accounts.owner, several: accounts.any };
 detailCard($("graph-card"), "Fleet graph", "", () => openPage("graph"));
+// Live screens (screens.js): a card heading the dashboard at the desk, a strip atop a phone's list.
+const screensCtx = { post, reconcile, badge: (p) => badgeOf(p), link: paneLink, logos: LOGOS };
+const deskScreens = setupScreens(screensCtx), phoneScreens = setupScreens(screensCtx);
+const liveScreens = (on, root, paint) => on ? paint(root, panes.filter(accounts.matches), !WIDE.matches) : root.hidden = true;
 // The scratch gallery, in the content area so the app stays put (the page is sandboxed, so a frame).
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read
@@ -1348,6 +1354,7 @@ function drawPage(moved = false) {
   show("graph-card", panes.length > 0); show("graph-nav", panes.length > 0); // and its ☰ row with it, wherever the app is
   show("divider", wide); show("fleet", wide); show("fleet-handle", wide);
   renderList();
+  liveScreens(!wide, $("screens-strip"), phoneScreens);
   if (!inPane) { if (dashboardVisible()) renderLanding(); return; }
   // The pane you were looking at is gone (you sent Ctrl-D, or it closed on the host).
   // Leaving you on it is a dead end: the header reads "Pane unavailable", the terminal

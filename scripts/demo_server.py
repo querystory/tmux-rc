@@ -118,6 +118,7 @@ class DemoWatcher:
     def booted(self): return True
     def session_prs(self, pane_id, sid): return [{"session": sid, "pane_id": pane_id}]
     def snapshot_text(self, *_): return None
+    def screen(self, pane_id): return "1", tmux._ANSI.sub("", _capture(pane_id))  # noqa: SLF001 - the watcher's snapshots are plain too
     def note_live_poll(self, *_): pass
     def note_deck_poll(self): pass
     def nudge(self): pass
@@ -280,7 +281,7 @@ def install() -> None:
         # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
-                "/api/scratch", "/api/prs/hold", "/api/launchers/models",
+                "/api/scratch", "/api/screens", "/api/prs/hold", "/api/launchers/models",
                 "/api/side-by-side/source") or (
                 path.startswith("/api/side-by-side/")
                 and (path[-1].isdigit() or path.endswith(("/read", "/review")))):

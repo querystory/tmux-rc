@@ -1935,3 +1935,30 @@ button.pr-anyway { border-color: var(--amber); color: var(--amber); }
 .pr-hold fieldset > div { display: flex; gap: 8px; }
 .pr-held { flex-basis: 100%; margin: 0; color: var(--amber); }
 .pr-hold :is(input, textarea) { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }
+/* Live screens (screens.js): small screens of the panes at work, Needs-you ones ringed amber. At
+   the desk a card over the dashboard's others, Needs-you tiles twice as large; on a phone a strip
+   atop the list, a screen to a swipe, the next one peeking. */
+#screens-card { margin-top: 16px; container-type: inline-size; }
+.sw-title { display: flex; align-items: baseline; gap: 10px; margin-bottom: 10px; }
+.sw-title h3 { margin: 0; font-size: 15px; }
+.sw-title span { color: var(--muted); font-size: 13px; }
+.sw-title b { color: var(--amber); font-weight: 600; }
+.sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); grid-auto-flow: dense; align-items: start; gap: 12px; }
+.sw-tile { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); text-decoration: none; overflow: hidden; }
+.sw-tile:hover { border-color: var(--muted); }
+.sw-tile.need { border: 2px solid var(--amber); }
+.sw-head { display: flex; align-items: center; gap: 7px; min-width: 0; padding: 7px 10px; font-size: 13px; }
+.sw-head .pane-icon { width: 18px; height: 18px; flex: none; }
+.sw-head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sw-sess { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.sw-head .badge { margin-left: auto; padding-left: 6px; }
+.sw-screen { display: flex; flex-direction: column; justify-content: flex-end; height: 150px; overflow: hidden; background: var(--term-bg); color: #edf2ef; }
+.sw-screen pre { margin: 0; padding: 8px 10px; font: 9.5px/1.35 var(--mono); white-space: pre; }
+.sw-screen pre.sw-none { color: var(--term-dim); white-space: pre-wrap; }
+@container (min-width: 560px) { #screens-card .sw-tile.need { grid-column: span 2; } #screens-card .need .sw-screen { height: 236px; } }
+#screens-strip { padding: 4px 0 8px; }
+#screens-strip .sw-title { padding: 0 16px; margin-bottom: 8px; }
+#screens-strip .sw-grid { display: flex; gap: 10px; padding: 0 16px; overflow-x: auto; scroll-snap-type: x mandatory; scroll-padding: 0 16px; scrollbar-width: none; overscroll-behavior-x: contain; }
+#screens-strip .sw-grid::-webkit-scrollbar { display: none; }
+#screens-strip .sw-tile { flex: none; width: 82%; scroll-snap-align: start; }
+#screens-strip .sw-screen { height: 190px; }

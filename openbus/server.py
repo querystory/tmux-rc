@@ -1274,6 +1274,31 @@ def get_snapshot(pane_id: str, snap_id: str):
     return text
 
 
+# Live screens (docs/design/screens-wall.md): the newest screens of the panes a wall shows, for
+# a page that refreshes every few seconds over the tunnel. Only the rows a tile shows, each cut
+# at a width no tile reaches, and only the screens that moved since the wall's last read: `have`
+# is that read's snapshot id per pane. A POST, as the lists grow with the fleet.
+SCREEN_ROWS_MAX = 60
+SCREEN_COLS = 100
+
+
+class ScreensRead(BaseModel):
+    rows: int = Field(12, ge=1, le=SCREEN_ROWS_MAX)
+    panes: list[str]
+    have: dict[str, str] = {}
+
+
+@app.post("/api/screens")
+def screens(body: ScreensRead):
+    out = {}
+    for pane_id in body.panes:
+        got = app.state.watcher.screen(pane_id)
+        if got and body.have.get(pane_id) != got[0]:
+            tail = got[1].rstrip().split("\n")[-body.rows:]
+            out[pane_id] = {"id": got[0], "text": "\n".join(line[:SCREEN_COLS] for line in tail)}
+    return out
+
+
 def _pane_err(e: subprocess.CalledProcessError) -> HTTPException:
     """capture failures, honestly: _run turns tmux timeouts into rc 124 — that's a
     wedged tmux, not a missing pane."""
