@@ -7,7 +7,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -497,31 +497,34 @@ function route() {
 function makeRow(pane) {
   const button = document.createElement("a");
   button.className = "pane-row";
-  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span>${licon("chevron", 14)}</span><span class="row-status"></span><span class="row-meta"><span class="session-chip" hidden></span><span class="row-acct"></span><span class="row-details"></span><span class="badge"></span></span></span>`;
+  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span><span class="badge"></span></span><span class="row-line"><span class="row-status"></span><span class="row-where"><span></span><span class="row-twin"></span><span class="row-acct"></span></span></span></span>`;
   return button;
 }
 function updateRow(button, pane) {
   paneLink(button, pane.pane_id);
   if (pane.pane_id === active) button.setAttribute("aria-current", "true");
   else button.removeAttribute("aria-current");
+  const { cls, label } = badgeOf(pane), idle = cls === "idle" && !pane.ending, fresh = FILTERS.finished(pane);
   button.classList.toggle("needs-you", asks(pane));
-  button.classList.toggle("fresh", pane.activity === "idle" && isRecent(pane));
+  button.classList.toggle("fresh", fresh);
   const logo = button.querySelector(".pane-icon img");
   logo.alt = pane.tool || "tmux";
   markWorking(logo, pane, LOGOS);
   text(button.querySelector("strong"), paneName(pane));
-  text(button.querySelector(".row-age"), age(pane));
-  const badge = button.querySelector(".badge");
-  badge.className = `badge ${badgeOf(pane).cls}`;
-  text(badge, badgeOf(pane).label);
+  // One slot says the state: nothing while the animated logo does, "Idle 25m" (just "Idle" in the
+  // first minute), a Needs-you row's wait, else the state's name. What only a mark says is text for screen readers.
+  const ageEl = button.querySelector(".row-age"), badge = button.querySelector(".badge");
+  text(ageEl, idle ? `${label} ${age(pane).replace(/^\d+s$/, "")}`.trim() : asks(pane) ? age(pane) : "");
+  badge.className = `badge ${cls}`;
+  text(badge, !idle ? label : fresh ? "Just finished" : "");
   markLine(button.querySelector(".row-status"), paneActivity(pane), pane);
-  const sessionChip = button.querySelector(".session-chip");
-  const session = sessionOf(pane);
-  sessionChip.hidden = sort !== "updated" && !shared || !session; // a session label already says it
-  text(sessionChip, session);
-  sessionChip.title = session ? `Session: ${session}` : "";
-  html(button.querySelector(".row-acct"), accounts.badge(pane.pane_id));
-  text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
+  // The tmux session and account, each only where there are several (and no session heading says it):
+  // after the summary, or by a Needs-you row's time, so its question keeps the full width.
+  const where = button.querySelector(".row-where"), home = asks(pane) ? ageEl.parentElement : button.querySelector(".row-line");
+  if (where.parentElement !== home) home.insertBefore(where, home === ageEl.parentElement ? ageEl : null);
+  text(where.firstChild, sort === "updated" || shared ? sessionOf(pane) : "");
+  text(where.children[1], twinWindow(pane, panes));
+  html(where.lastChild, accounts.dot(pane.pane_id));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
@@ -945,6 +948,7 @@ addEventListener("message", (e) => {
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
+  if (typeof e.data?.hash === "string" && e.source === shown?.contentWindow) shown.hash = e.data.hash; // and what it gives back
   if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
@@ -983,15 +987,17 @@ const viewer = $("scratch-viewer");
 // Not sooner: WebKit (Safari) applies the attribute to the navigation under way, the page's own.
 // A page that reloads itself (a placeholder, an updating page: scratch_ask.js says so as it does)
 // gets a fresh frame at the page opened, whose first load runs its script again. So does a reload
-// for an update (checkUpdate), scrolled as it was.
+// for an update (checkUpdate), scrolled as it was and, a page that says its hash (a mock's
+// options), named with it.
 function viewerFrame(href, title) {
-  const old = viewer.querySelector("iframe"), scrolled = old?.src === new URL(href, location.href).href && old.scrolled; // the same page only
+  const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
     if (++this.loads > 1) { viewerTo = null; paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
-  }, loads: 0, scrolled });
+  }, loads: 0, scrolled, hash });
+  if (hash) frame.name = hash; // read before its first draw (scripts/mock/harness.js); its src stays the page opened
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
   $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
   viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
@@ -1206,8 +1212,9 @@ $("viewer-form").onsubmit = async (event) => {
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
 // The ask, in the app's own sheet outside the frame, where the page can neither draw nor tap:
-// the exact line, the pane by name, agent, session and window, and the page that asked. Only
-// a tap here sends it, through the composer's path, and the user stays on the page. Send waits
+// the exact line, the pane by name, agent and session (and window, if another reads the same),
+// and the page that asked. Only a tap here sends it, through the composer's path, and the user
+// stays on the page. Send waits
 // half a second, so a tap already in flight when the sheet appears can't land on it. There is
 // no "don't ask again": a silent send is what an injected page would want.
 // `picked` offers another pane, for the app's own asks only (a page names its one), and is told it.
@@ -1220,7 +1227,7 @@ function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null
   const aim = (p) => { // at nobody yet, when `picked` is to say who
     pane = p; name = p && paneName(p);
     text($("send-what"), p ? `Send "${line}" to ${name}?` : `Send "${line}" to which session?`);
-    text($("send-where"), `${p ? `${p.tool} in ${p.session}, window ${p.window_index}. ` : ""}Asked by ${by}.`);
+    text($("send-where"), `${p ? `${[`${p.tool} in ${p.session}`, twinWindow(p, panes)].filter(Boolean).join(", ")}. ` : ""}Asked by ${by}.`);
     $("send-edit").disabled = !p;
     go.disabled = true; clearTimeout(sendReady); if (p) sendReady = setTimeout(() => { go.disabled = false; }, 500);
   };
@@ -1557,7 +1564,7 @@ function renderRichContent(pane) {
   renderLinks($("pr-more"), prs.slice(3), false, changes);
   show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
   renderLinks($("page-links"), pages.slice(0, 3));
-  text($("more-pages").firstChild, `See all ${all.pages.length}`); // the question's page too
+  text($("more-pages").firstChild, pages.length > $("page-links").childElementCount ? `See all ${all.pages.length}` : "Details"); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
   show("table-section", !!tables.length);
   // Reconcile inside stable scroll containers so a poll never resets a table's position.

@@ -46,6 +46,8 @@ function effects({ impact }) {
   const quiet = impact.lines.filter((l) => ["none", "same"].includes(l.word));
   return `${impact.lines.filter((l) => !quiet.includes(l)).map((l) => `<p><b>${esc(l.name)}: ${esc(l.word)}</b> ${esc(l.why)}</p>`).join("")}<p class="muted">${esc([...quiet.map((l) => `${l.name}: ${l.word}${l.name === "Irreversible" ? " found" : ""}`), ...impact.older ? ["judged on an older commit"] : []].join(" · "))}</p>`;
 }
+// What its author chose without asking, from the description (pr_export.decided).
+const decisions = ({ decided }) => decided?.length ? `<p><b>Decided without asking</b></p><ul class="pr-decided">${decided.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : "";
 const screens = (p) => p.moved === 0 ? '<p class="muted">No visual change</p>' : `${p.shots.map((shot) =>
   `<details class="pr-shot" data-k="${esc(shot[0])}"><summary><span>${pair(shot).map((side) => img(p, side, shot[0], 1)).join("")}</span>${esc(shot[0].replaceAll("-", " "))}</summary>${shot[1].includes("diff") ? img(p, "diff", shot[0], 1) : ""}</details>`).join("")}${p.moved > p.shots.length ? `<p class="muted">${p.moved - p.shots.length} more screenshots changed</p>` : ""}`;
 const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and open it again.</p>';
@@ -74,7 +76,7 @@ export function setupPrEntries({ request, html, text, repaint }) {
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body">${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
+    return `${row}<div class="pr-body">${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
       <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · ${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws

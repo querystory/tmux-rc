@@ -567,6 +567,8 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
              *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
         "threads": 0,
         "flags": ["Workflow changed"] if n == 388 else [],
+        "decided": ["Deleted the old step pages outright: nothing else links to them",
+                    "Put the total in a sticky footer, as the cart has it"] if n == 412 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
             for name, (word, why) in zip(impact, PULL_IMPACT[n], strict=True)]}
@@ -847,7 +849,7 @@ def seed_history(history: History) -> History:
     # One transaction: ~28k rows committed (and fsynced) one by one take minutes, long past
     # the demo server's start-up wait. The class's durable connect comes back after.
     db = sqlite3.connect(history.path)
-    history.connect = lambda: nullcontext(db)
+    history.connect = lambda **_: nullcontext(db)
     for i in range(n):
         alive, run, need, walk = _counts(i, n, rng, walk)
         if i in gaps:
@@ -862,9 +864,12 @@ def seed_history(history: History) -> History:
             acts = ["running"] * run + ["waiting"] * need + ["quota_blocked"] * (i % 96 >= 88)
             states = [p | {"activity": acts[k] if k < len(acts) else "idle",
                            "waiting_on": None, "subagents": []} for k, p in enumerate(busy)]
+        # Recorded once, then carried to the step's last heartbeat: what a record every
+        # COVERAGE seconds would leave, without building the same inventory eight times.
         t0 = int(NOW) - (n - 1 - i) * STEP
-        for t in range(t0, min(t0 + STEP, int(NOW) + 1), COVERAGE):
-            history.record(states, "demo", now=t)
+        history.record(states, "demo", now=t0)
+        db.execute("UPDATE snapshot_intervals SET last_seen=? WHERE t=(SELECT max(t) FROM "
+                   "snapshot_intervals)", (range(t0, min(t0 + STEP, int(NOW) + 1), COVERAGE)[-1],))
     db.commit()
     db.close()
     del history.connect
@@ -1213,8 +1218,9 @@ DIGEST = {
 
 def seed_scratch(root) -> None:
     """Write SCRATCH's folders: each its page (PAGES), its meta.json, and a thumbnail shot
-    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them).
-    The digest's folder holds its summary too."""
+    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them),
+    or a blank one when the suite asks (TMUXRC_DEMO_THUMBS=blank, in make test). The
+    digest's folder holds its summary too."""
     from openbus import scratch_sidecars
     from openbus.server import WEB_DIR
 
@@ -1233,6 +1239,9 @@ def seed_scratch(root) -> None:
                 "pane": pane, "created": datetime.fromtimestamp(created, UTC).isoformat(),
                 **dict(zip(["updating"], updating, strict=False)),
                 **SCRATCH_PUBLISHED.get(name, {})}))
-            scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
+            if os.environ.get("TMUXRC_DEMO_THUMBS") == "blank":  # the suite's (Makefile)
+                Image.new("RGB", scratch_sidecars.THUMB, "white").save(folder / "thumb.webp")
+            else:
+                scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
             for path in folder.iterdir():
                 os.utime(path, (created, changed if path.suffix != ".json" else created))

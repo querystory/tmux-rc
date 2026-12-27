@@ -3,8 +3,10 @@ to go back to. Looked up in an export and in local git, never asked of GitHub. A
 import csv
 import json
 import os
+import shutil
 import subprocess
 import time
+from functools import partial
 from threading import Event
 from types import SimpleNamespace
 
@@ -116,8 +118,44 @@ def event(number, actor="qs-review", text=ROUND_TEXT, at="2036-01-01T00:00:00Z",
             "text": text, **over}
 
 
+def _git(copy, *args):
+    return subprocess.run(["git", "-C", str(copy), "-c", "user.name=a", "-c", "user.email=a@b",
+                           *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def _branch(copy, name, files, base="main"):
+    """Push a branch: origin's copy of it is what the page reads."""
+    _git(copy, "checkout", "-q", "-B", name, base)
+    for path, text in files.items():
+        (copy / path).parent.mkdir(parents=True, exist_ok=True)
+        (copy / path).write_text(text)
+    _git(copy, "add", "-A")
+    _git(copy, "commit", "-q", "--allow-empty", "-m", name)
+    _git(copy, "update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
+        _git(copy, "update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
+    return _git(copy, "rev-parse", "HEAD")
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    """The clone every world starts from, built once: each test works on its own copy."""
+    copy = tmp_path_factory.mktemp("clone")
+    _git(copy, "init", "-q", "-b", "main")
+    _git(copy, "config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
+    _git(copy, "remote", "add", "origin", f"https://github.com/{REPO}.git")
+    _git(copy, "commit", "-q", "--allow-empty", "-m", "first")
+    _branch(copy, "main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
+    _git(copy, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    for n in (1, 2, 3):
+        _branch(copy, f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n,
+                                   "tests/test_plan.py": "t\n"})
+    _git(copy, "checkout", "-q", "main")
+    return copy
+
+
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, template):
     """The real routes over an export, a clone and an index. Starting gh fails the test."""
     started = []
     real = subprocess.Popen.__init__
@@ -128,11 +166,8 @@ def world(tmp_path, monkeypatch):
         real(self, args, *a, **k)
     monkeypatch.setattr(subprocess.Popen, "__init__", popen)
     copy = tmp_path / "src" / "garden"
-    copy.mkdir(parents=True)
-
-    def git(*args):
-        return subprocess.run(["git", "-C", str(copy), "-c", "user.name=a", "-c", "user.email=a@b",
-                               *args], check=True, capture_output=True, text=True).stdout.strip()
+    shutil.copytree(template, copy, symlinks=True)
+    git = partial(_git, copy)
 
     class World:
         states, prs, events = [], [exported(n) for n in (1, 2, 3)], [event(n) for n in (1, 2, 3)]
@@ -140,17 +175,7 @@ def world(tmp_path, monkeypatch):
         folder = tmp_path / "export"
 
         def branch(self, name, files, base="main"):
-            """Push a branch: origin's copy of it is what the page reads."""
-            git("checkout", "-q", "-B", name, base)
-            for path, text in files.items():
-                (copy / path).parent.mkdir(parents=True, exist_ok=True)
-                (copy / path).write_text(text)
-            git("add", "-A")
-            git("commit", "-q", "--allow-empty", "-m", name)
-            git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
-            if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
-                git("update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
-            return git("rev-parse", "HEAD")
+            return _branch(copy, name, files, base)
 
         def write(self):
             self.folder.mkdir(exist_ok=True)
@@ -178,15 +203,6 @@ def world(tmp_path, monkeypatch):
 
     w = World()
     w.states, w.live, w.git, w.copy, w.started = [], {}, git, copy, started
-    git("init", "-q", "-b", "main")
-    git("config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
-    git("remote", "add", "origin", f"https://github.com/{REPO}.git")
-    git("commit", "-q", "--allow-empty", "-m", "first")
-    w.branch("main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
-    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-    for n in (1, 2, 3):
-        w.branch(f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n, "tests/test_plan.py": "t\n"})
-    git("checkout", "-q", "main")
     w.write()
     monkeypatch.setenv("TMUXRC_PR_EXPORT", str(w.folder))
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "history"))
@@ -430,10 +446,12 @@ def test_a_card_says_its_descriptions_opening_line(world, monkeypatch):
     world.pane(1, 2)
     assert world.look()[1]["summary"] == ""  # an export without the descriptions
     monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
-    world.prs[0]["pr_body"] = "## Why\n\nBeds water themselves now.\n\nMore."
+    world.prs[0]["pr_body"] = ("## Why\n\nBeds water themselves now.\n\nMore.\n\n"
+                               "### Decided without asking\n\n- Watered at dawn: it is cooler")
     world.write()
     cards = world.look()
     assert (cards[1]["summary"], cards[2]["summary"]) == ("Beds water themselves now.", "")
+    assert (cards[1]["decided"], cards[2]["decided"]) == (["Watered at dawn: it is cooler"], [])
 
 
 def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):

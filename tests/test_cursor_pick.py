@@ -412,6 +412,25 @@ def render_script() -> str:
 import assert from "node:assert/strict";
 import {{ pickCursorRow, STALE }} from {json.dumps(MODULE)};
 
+// A virtual clock: the walk's waits (polls, settles, 15s deadlines) take no real time. The
+// earliest timer fires once every promise has settled, as on an idle event loop.
+let now = Date.now(), seq = 0, armed = false;
+const timers = [];
+Date.now = () => now;
+const arm = () => {{ if (!armed && timers.length) {{ armed = true; setImmediate(fire); }} }};
+function fire() {{
+  armed = false;
+  timers.sort((a, b) => a.at - b.at || a.seq - b.seq);
+  const t = timers.shift();
+  now = Math.max(now, t.at);
+  t.fn();
+  arm();
+}}
+globalThis.setTimeout = (fn, ms = 0) => {{
+  timers.push({{ at: now + ms, fn, seq: seq++ }});
+  arm();
+}};
+
 // A picker that answers exactly like the daemon does: parsed_at only advances on a
 // DELIVERED send, and Up/Down move the highlight the way the real widget would.
 function fake(spec) {{

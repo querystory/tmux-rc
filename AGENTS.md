@@ -114,8 +114,16 @@ line of what to do, then its why; if a rule already covers the case, sharpen tha
 ## Review before merge
 
 No PR merges with unaddressed review comments. Review the diff with whatever reviewer your
-setup has, fix and rerun until it comes back clean, resolve every thread, then mark the PR
-ready. Merge only on the user's explicit word.
+setup has, rerun until it comes back clean, resolve every thread, then mark the PR ready.
+Merge only on the user's explicit word.
+
+**Once review is clean, do one cut pass, then review the cut until clean.** Rounds find real
+bugs, but each fix arrives as its own special case and its own test. Fold those into one
+simpler rule, merge the tests, and drop prose that repeats the code; every bug review caught
+stays fixed. A tiny change extends an existing test.
+
+**Brief an agent with the user's own words**, quoted, plus where to look. An idea of yours
+goes back to the user as one line; it does not go in the brief.
 
 ## A PR description opens with what the user will notice
 

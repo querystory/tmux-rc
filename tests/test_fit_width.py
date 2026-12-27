@@ -213,6 +213,7 @@ def app(pane, monkeypatch, tmp_path):
     tui = T._run(["new-window", "-d", "-P", "-F", "#{pane_id}", "-t", "s:",
                   f"bash {script}"]).strip()
     T._run(["kill-pane", "-t", pane])  # the app's window alone
+    monkeypatch.setattr(fit, "REDRAW_SECONDS", 60)  # mid-redraw until a test expires it
     parses = []
     real = watcher.classify
     monkeypatch.setattr(watcher, "classify", lambda *a, **k: (
@@ -234,7 +235,8 @@ def app(pane, monkeypatch, tmp_path):
 
 def resize_and_wait(app, cols):
     fit.view(app.id, cols)
-    while len(app.screen().split("\n")[0]) != cols:  # redrawn at the new width
+    # redrawn at the new width, down to the body's last word
+    while len((screen := app.screen()).split("\n")[0]) != cols or "published" not in screen:
         pass
 
 
@@ -251,7 +253,7 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     # ...by holding the last reading, so no checkpoint can file the old card under the new
     # screen (a restart mid-redraw parses what it finds).
     assert (app.w._seen_fp[app.id], app.w._prev_fp[app.id]) == held
-    time.sleep(fit.REDRAW_SECONDS)
+    monkeypatch.setattr(fit, "REDRAW_SECONDS", 0)  # the redraw's time is up
     state = app.tick()  # settled: the same content, reflowed
     assert (len(app.parses), len(app.w.snapshots[app.id])) == (1, 1)
     assert state["last_activity_at"] == before
@@ -262,7 +264,7 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     assert len(app.parses) == 2
 
 
-def test_something_new_during_the_redraw_is_still_read(app):
+def test_something_new_during_the_redraw_is_still_read(app, monkeypatch):
     before = app.tick()["last_activity_at"]
     resize_and_wait(app, 50)
     app.tick()  # mid-redraw: excused
@@ -270,7 +272,7 @@ def test_something_new_during_the_redraw_is_still_read(app):
     while "Ship it now?" not in app.screen():
         pass
     app.tick()  # still inside the redraw window: excused too
-    time.sleep(fit.REDRAW_SECONDS)
+    monkeypatch.setattr(fit, "REDRAW_SECONDS", 0)  # the redraw's time is up
     state = app.tick()  # settled, and not just a reflow of what was last read
     assert len(app.parses) == 2
     assert state["last_activity_at"] > before
@@ -321,12 +323,13 @@ def test_a_second_resize_cannot_hide_the_first_redraw(pane):
 
 
 def test_a_later_resize_gets_its_own_redraw_time(pane, monkeypatch):
-    monkeypatch.setattr(fit, "REDRAW_SECONDS", 0.5)
+    clock = [100.0]
+    monkeypatch.setattr(fit, "time", SimpleNamespace(monotonic=lambda: clock[0], time=time.time))
     fit.view(pane, 60)
-    time.sleep(0.4)
-    fit.view(pane, 70)  # its redraw starts now, not with the first one's
-    time.sleep(0.2)  # the first redraw's time is up; the second's is not
-    assert fit.just_resized(pane, time.monotonic()) == "redraw"
+    clock[0] += 0.6 * fit.REDRAW_SECONDS  # inside the first redraw...
+    fit.view(pane, 70)  # ...the second's starts now, not with the first one's
+    clock[0] += 0.6 * fit.REDRAW_SECONDS  # the first redraw's time is up; the second's is not
+    assert fit.just_resized(pane, clock[0]) == "redraw"
 
 
 def test_the_hook_is_spent_on_the_next_look_even_if_nothing_moved(pane, monkeypatch):
