@@ -136,9 +136,18 @@ test("ticked together, who and tool break the top row into combined boxes, a lin
 });
 
 test("combined accounts that fit alike keep the distinguishing ends on the account line", () => {
-  const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: i % 10 ? "codex" : ["codex-company-north", "codex-company-south"][(i / 10) % 2], account_dir: "" }));
+  const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: i % 10 ? "codex" : ["codex-company-north-work", "codex-company-south-work", "codex-lab"][(i / 10) % 3], account_dir: "" }));
   const L = layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["account", "tool"]);
   const first = [...L.svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
   assert.equal(new Set(first).size, first.length, `alike: ${first}`);
-  assert.ok(first.some((t) => /orth$/.test(t)) && first.some((t) => /uth$/.test(t)), `ends kept: ${first}`);
+  assert.ok(first.some((t) => /north/.test(t)) && first.some((t) => /south/.test(t)), `the word that tells them apart: ${first}`);
+});
+
+test("the top row's boxes never run past the picture's width", () => {
+  for (const top of [["who"], ["tool"], ["who", "tool"], ["account", "tool"]]) {
+    const mixed = sessions.map((s, i) => ({ ...s, tool: ["claude", "codex", "omp", "opencode", "freehand"][i % 5], account: `acct-${i % 7}`, runs: i % 50 ? 1 : 400 }));
+    const L = layout({ areas, sessions: mixed, links: [] }, 358, 1e4, 18, 30, top);
+    const last = L.boxes.at(-1);
+    assert.ok(last[0] + last[1] <= 358 + 0.5, `${top}: ends at ${last[0] + last[1]}`);
+  }
 });

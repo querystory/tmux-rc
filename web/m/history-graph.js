@@ -81,7 +81,7 @@ const FILLS = [GREEN, SLATE, '#6b4f2a', '#4a3d6b', '#2f5f66', '#5e3b3b'];
 const fit = (t, w) => t.length * 7.2 <= w ? t : `${t.slice(0, Math.max(3, Math.floor(w / 7.2) - 1))}…`; // 13px bold, about 7px a letter
 // `top` is one or more of who, account and tool: ticked together they break the row down
 // further ("You · Codex"), a box per combination, each value a line of its name.
-const ACCOUNT_SHORT = a => a.split('-').slice(1).join('-') || a; // "claude-personal" reads "personal"
+const ACCOUNT_SHORT = a => a.replace(/@.*/, '').split('-').slice(1).join('-') || a.replace(/@.*/, ''); // "claude-personal" reads "personal"; a dir named after an address, never the address
 function topRow(nodes, W, top) {
   const dims = [].concat(top), who = dims.length === 1 && dims[0] === 'who';
   const part = (n, d) => d === 'tool' ? n.tool || 'Other' : d === 'account' ? n.account_dir || n.account || 'Other' : n.steered ? 'You' : 'Agents'; // an account by its dir
@@ -105,13 +105,18 @@ function topRow(nodes, W, top) {
   const lines = groups.map(([k]) => raw.get(k).map((v, j) => dims[j] === 'tool' && Object.hasOwn(TOOL_NAMES, v) ? TOOL_NAMES[v] : dims[j] === 'account' && v !== 'Other' ? ACCOUNT_SHORT(v) : v));
   const shown = lines.map(l => l.join());
   groups.forEach(([k], i) => { if (shown.some((t, j) => j !== i && t === shown[i])) lines[i] = raw.get(k); });
-  const total = runs(nodes) || 1, want = groups.map(g => Math.max(MIN, room(groups.length) * runs(g[1]) / total)), k = room(groups.length) / want.reduce((a, b) => a + b, 0);
-  const widths = want.map(w => w * k), space = i => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
+  // Each box at least MIN wide, the rest of the row shared by the others in proportion.
+  const R = room(groups.length), share = groups.map(g => runs(g[1]) / (runs(nodes) || 1)), small = share.map(f => f * R < MIN);
+  const left = R - MIN * small.filter(Boolean).length, big = share.reduce((a, f, i) => a + (small[i] ? 0 : f), 0) || 1;
+  const asked = share.map((f, i) => small[i] ? MIN : Math.max(MIN, left * f / big)), over = Math.min(1, R / asked.reduce((a, w) => a + w, 0));
+  const widths = asked.map(w => w * over), space = i => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
   // Each line fitted to its box. A line cut where another box's differs only later keeps its end
   // instead ("…north", "…south"); boxes alike even so are numbered.
   let fitted = lines.map((l, i) => l.map(v => fit(v, space(i))));
+  // The word of a line no other box's has ("north" of company-north-work), else its end.
+  const own = (i, j) => lines[i][j].split(/[-_. ]/).find(w => w && !lines.some((l, k) => k !== i && l[j]?.split(/[-_. ]/).includes(w)));
   fitted = fitted.map((f, i) => f.map((v, j) => v.endsWith('…') && lines.some((l, k) => k !== i && l[j] != null && l[j] !== lines[i][j] && l[j].startsWith(v.slice(0, -1)))
-    ? `…${lines[i][j].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : v));
+    ? own(i, j) ? fit(own(i, j), space(i)) : `…${lines[i][j].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : v));
   fitted = fitted.map((f, i) => fitted.some((g, j) => j !== i && g.join() === f.join()) ? [...f.slice(0, -1), `${fit(f.at(-1), space(i) - 16)} ${i + 1}`] : f);
   let x = 2;
   return groups.map(([id, ms], i) => {

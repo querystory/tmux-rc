@@ -757,6 +757,8 @@ export function renderGraphView(root, panes, ctx) {
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog:modal') || e.target.closest?.('dialog')) return; // a drawer, a sheet or docked Chat takes its own Escape
       if (!root.isConnected) return;
+      const menu = root.querySelector('.fg-top[open]'); // an open Top menu closes first, wherever the focus is
+      if (menu) { e.preventDefault(); menu.open = false; return; }
       const x = !root.classList.contains('sess') && box.querySelector(':scope > .fg-pop .fg-x');
       if (x) { e.preventDefault(); x.click(); } else if (root.classList.contains('sess') && hv.close()) e.preventDefault(); else full(false);
     });

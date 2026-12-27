@@ -199,10 +199,11 @@ along the bottom) was mocked and rejected: a busy repository's lane turns into a
 within a week.
 
 The sessions picture groups its circles by repository, worktree or tool. Its top row breaks the
-sessions down by who started them, their account (named by its config dir, so never an email)
-and their tool, ticked in any combination: Who and Tool together give a box per pair, "You ·
-Claude", "Agents · Codex". Boxes are as wide as their share, and the smallest fold into Other,
-four named at most on a phone. The app's account and
+sessions down by who started them, their account and their tool, ticked in any combination: Who
+and Tool together give a box per pair, "You · Claude", "Agents · Codex". An account is named by
+its config folder, not its sign-in, so it shows only what the folder's name says (an address in
+it is cut off). Boxes are as wide as their share. As many fit as hold a name at the width, about
+five on a phone and six at most anywhere; past that the smallest fold into one Other box. The app's account and
 agent filters scope History as they scope the panes: each session carries the config dir it was
 written in, which is what an account is in the app.
 
