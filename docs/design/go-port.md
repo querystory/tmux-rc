@@ -6,6 +6,11 @@ tmux integration question (shell out vs control mode vs library), the Gemini/Ver
 story in Go, the sharp edges, and a phased recommendation. No code changes proposed
 here; this is a decision document.
 
+> **Scale update:** this note was written when `openbus/` was ~2.3k LOC and fleets were a
+> few dozen panes. See [performance-profiling.md](performance-profiling.md) for empirical
+> profiling at 200+ pane scale, why a Go rewrite is still the wrong first lever for CPU,
+> and how the `tmux -C` tradeoff shifts once fleets outgrow ~100 panes.
+
 ## The short version
 
 **Port it — but not yet, and not because Python is failing.** The current daemon is

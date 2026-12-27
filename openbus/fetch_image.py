@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import io
 import socket
+import threading
+from concurrent.futures import Future, ThreadPoolExecutor
 from html.parser import HTMLParser
 from ipaddress import ip_address
 from urllib.parse import urljoin, urlsplit
@@ -18,6 +20,12 @@ MAX_REDIRECTS = 5
 MAX_PIXELS = 40_000_000
 MAX_FETCH_BYTES = 20 * 2**20
 TIMEOUT_S = 10.0
+# Dedicated pools + slot cap bound concurrent DNS lookups, downloads and Pillow decodes even
+# when a client cancels mid-flight (cancelled awaits cannot stop a running worker thread).
+MAX_ACTIVE = 8
+_RESOLVERS = ThreadPoolExecutor(MAX_ACTIVE, thread_name_prefix="image-dns")
+_DECODERS = ThreadPoolExecutor(2, thread_name_prefix="image-decode")
+_SLOTS = threading.BoundedSemaphore(MAX_ACTIVE)
 
 _MIMES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
@@ -72,9 +80,14 @@ def _is_public(raw: str) -> bool:
             and not getattr(ip, "is_site_local", False))
 
 
-async def _resolve_public(host: str, port: int, resolve=socket.getaddrinfo) -> list[str]:
+async def _in_worker(pool: ThreadPoolExecutor, jobs: list[Future], fn, *args):
+    jobs.append(pool.submit(fn, *args))
+    return await asyncio.shield(asyncio.wrap_future(jobs[-1]))
+
+
+async def _resolve_public(host: str, port: int, jobs: list[Future], resolve) -> list[str]:
     try:
-        infos = await asyncio.to_thread(resolve, host, port, 0, socket.SOCK_STREAM)
+        infos = await _in_worker(_RESOLVERS, jobs, resolve, host, port, 0, socket.SOCK_STREAM)
     except OSError:
         raise FetchImageError(502, "could not resolve image host") from None
     ips = list(dict.fromkeys(info[4][0] for info in infos if info[4]))
@@ -144,20 +157,30 @@ async def fetch(
 ) -> tuple[bytes, str, int, int]:
     """Fetch a public http(s) image with DNS pinning, redirect validation and size cap."""
     cap = min(max_bytes, MAX_FETCH_BYTES)
+    if not _SLOTS.acquire(blocking=False):
+        raise FetchImageError(503, "too many images loading; try again")
+    jobs: list[Future] = []
     try:
         async with asyncio.timeout(budget):
-            return await _fetch_inner(url, cap, budget, resolve, transport)
+            data = await _download(url, cap, budget, jobs, resolve, transport)
+            return await _in_worker(_DECODERS, jobs, _validate_image, data, cap)
     except TimeoutError:
         raise FetchImageError(504, "timed out fetching image") from None
+    finally:
+        if jobs:
+            jobs[-1].add_done_callback(lambda _: _SLOTS.release())
+        else:
+            _SLOTS.release()
 
 
-async def _fetch_inner(
-    url: str, cap: int, budget: float, resolve, transport: httpx.AsyncBaseTransport | None,
-) -> tuple[bytes, str, int, int]:
+async def _download(
+    url: str, cap: int, budget: float, jobs: list[Future],
+    resolve, transport: httpx.AsyncBaseTransport | None,
+) -> bytes:
     current = url
     for hops in range(MAX_REDIRECTS + 1):
         scheme, host, port, path, query = _parse_url(current)
-        ips = await _resolve_public(host, port, resolve=resolve)
+        ips = await _resolve_public(host, port, jobs, resolve)
         default_port = 443 if scheme == "https" else 80
         bracketed = f"[{host}]" if ":" in host else host
         headers = {**_HEADERS, "Host": bracketed if port == default_port else f"{bracketed}:{port}"}
@@ -209,7 +232,7 @@ async def _fetch_inner(
             continue
         if data is None:
             raise FetchImageError(502, "could not fetch image")
-        return await asyncio.to_thread(_validate_image, data, cap)
+        return data
     raise FetchImageError(502, "too many redirects")
 
 

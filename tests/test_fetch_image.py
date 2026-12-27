@@ -6,7 +6,7 @@ import asyncio
 import gzip
 import io
 import socket
-import time
+import threading
 
 import httpx
 import pytest
@@ -192,17 +192,69 @@ def test_oversized_response_rejected_by_header_and_chunked_stream():
     assert exc2.value.status == 413 and yielded == 3
 
 
-def test_overall_deadline_bounds_slow_dns():
-    def slow_resolve(_host, _port, _family=0, _socktype=0):
-        time.sleep(0.5)
-        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (PUBLIC_IP, 443))]
+def test_overall_deadline_and_slot_bounds_for_slow_dns_and_decodes(monkeypatch):
+    def drain_slots():
+        for _ in range(fetch_image.MAX_ACTIVE):
+            assert fetch_image._SLOTS.acquire(timeout=5)
+        fetch_image._SLOTS.release(fetch_image.MAX_ACTIVE)
 
-    with pytest.raises(fetch_image.FetchImageError) as exc:
-        asyncio.run(fetch_image.fetch(
+    # Abandoned DNS lookups hold slots in their own pool until they end.
+    release, threads = threading.Event(), []
+
+    def slow_resolve(*_args):
+        threads.append(threading.current_thread().name)
+        release.wait(10)
+        raise socket.gaierror("unknown host")
+
+    async def dns_scenario():
+        outs = await asyncio.gather(*(fetch_image.fetch(
             "https://slow.example.com/a.png", budget=0.05, resolve=slow_resolve,
-            transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=_img())),
-        ))
-    assert exc.value.status == 504
+        ) for _ in range(fetch_image.MAX_ACTIVE)), return_exceptions=True)
+        assert [e.status for e in outs] == [504] * fetch_image.MAX_ACTIVE
+        assert all(name.startswith("image-dns") for name in threads)
+        with pytest.raises(fetch_image.FetchImageError) as exc:
+            await fetch_image.fetch(
+                "https://slow.example.com/a.png", budget=5, resolve=slow_resolve,
+            )
+        assert exc.value.status == 503
+        release.set()
+        await asyncio.to_thread(drain_slots)
+
+    try:
+        asyncio.run(dns_scenario())
+    finally:
+        release.set()
+
+    # Abandoned decodes also hold slots until workers finish.
+    release2, started = threading.Event(), []
+    monkeypatch.setattr(
+        fetch_image, "_validate_image",
+        lambda d, _c: (started.append(d), release2.wait(10), (d, "image/png", 8, 8))[2],
+    )
+    payload = _img()
+    transport = httpx.MockTransport(
+        lambda _r: httpx.Response(200, content=payload, headers={"content-type": "image/png"}),
+    )
+
+    async def dec_scenario():
+        outs = await asyncio.gather(*(fetch_image.fetch(
+            "https://images.example.com/a.png", budget=0.1,
+            resolve=_resolver({"images.example.com": [PUBLIC_IP]}), transport=transport,
+        ) for _ in range(fetch_image.MAX_ACTIVE)), return_exceptions=True)
+        assert [e.status for e in outs] == [504] * fetch_image.MAX_ACTIVE and len(started) == 2
+        with pytest.raises(fetch_image.FetchImageError) as exc:
+            await fetch_image.fetch(
+                "https://images.example.com/a.png", budget=5,
+                resolve=_resolver({"images.example.com": [PUBLIC_IP]}), transport=transport,
+            )
+        assert exc.value.status == 503
+        release2.set()
+        await asyncio.to_thread(drain_slots)
+
+    try:
+        asyncio.run(dec_scenario())
+    finally:
+        release2.set()
 
 
 def test_server_routes_headers_origin_disconnect_and_parse_paste(monkeypatch):

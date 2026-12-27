@@ -346,7 +346,7 @@ def desk(tmp_path, monkeypatch):
     monkeypatch.setattr(tmux, "find_pane", lambda p: (
         _pane(cwd=str(tmp_path)) if p == "%9" else None))
     monkeypatch.setattr(tmux, "capture_pane", lambda *_a, **_kw: "Watering")
-    monkeypatch.setattr(tmux, "show_env", lambda _s: {"PATH": str(tmp_path)})
+    monkeypatch.setattr(tmux, "show_env", lambda _s, **_: {"PATH": str(tmp_path)})
     monkeypatch.setattr(tmux, "new_window", lambda *a, **kw: d.opened.append((a, kw)) or "%44")
     monkeypatch.setattr(tmux, "pane_pid", lambda _id: "9999")
     monkeypatch.setattr(server, "_handoff_started", lambda *_a: d.status)

@@ -74,7 +74,7 @@ def test_discovery_names_each_account_from_its_non_secret_info(home):
 def test_a_label_names_the_account_and_forgetting_only_hides_it(home, monkeypatch):
     shown = {None: {"CLAUDE_CONFIG_DIR": str(home / ".claude-personal")}}
     monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
-    monkeypatch.setattr(T, "show_env", lambda session=None: shown.get(session, {}))
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: shown.get(session, {}))
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv, **_: calls.append(argv) or "")
     personal = str(home / ".claude-personal")
@@ -88,6 +88,47 @@ def test_a_label_names_the_account_and_forgetting_only_hides_it(home, monkeypatc
                      ["set-environment", "-t", "=work", "-r", "CLAUDE_CONFIG_DIR"]]
     with pytest.raises(ValueError, match="default"):
         accounts.edit(str(home / ".claude"), forget=True)
+
+
+def test_forgetting_preserves_a_newly_selected_account_past_cache(home, tmp_path, monkeypatch):
+    """Forgetting an account must read live tmux defaults (fresh=True), not a warm cache:
+    if a session switched to another account outside tmux-rc, forgetting the old one must
+    not clear the new selection."""
+    sock = tmp_path / "tmux.sock"
+    sock.touch()
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{sock},4242,0")
+    personal = str(home / ".claude-personal")
+    team = str(home / ".claude-team")
+    env_by_scope = {None: "", "work": f"CLAUDE_CONFIG_DIR={personal}\n"}
+    set_calls = []
+
+    def fake_run(argv):
+        if argv[0] == "display-message":
+            return f"4242\t{sock}\n"
+        if argv[0] == "show-environment":
+            scope = argv[2].lstrip("=") if argv[1] == "-t" else None
+            return env_by_scope[scope]
+        if argv[0] == "set-environment":
+            set_calls.append(argv)
+            return ""
+        raise AssertionError(f"unexpected tmux call: {argv}")
+
+    stat_line = f"4242 (tmux: server) S {' '.join(['0'] * 18)} 9001 0\n"
+    monkeypatch.setattr(T, "proc_read", lambda pid, name: stat_line
+                        if (pid, name) == ("4242", "stat") else "")
+    monkeypatch.setattr(T, "_run", fake_run)
+    monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
+
+    # Establish verified server and warm show_env cache with `personal` on "work".
+    T.server_uid(strict=True)
+    assert accounts.session_defaults(["work"])["work"]["claude"] == personal
+    # Switch "work" externally (bypassing T.set_env so the cache stays warm with `personal`).
+    env_by_scope["work"] = f"CLAUDE_CONFIG_DIR={team}\n"
+    assert T.show_env("work") == {"CLAUDE_CONFIG_DIR": personal}  # cache is indeed stale
+
+    accounts.edit(personal, forget=True)
+    assert set_calls == []  # `team` stayed selected; `personal` was not cleared on "work"
 
 
 def test_adding_creates_a_private_dir_and_links_only_shared_files(home):
@@ -256,7 +297,7 @@ def test_report_maps_panes_and_asks_session_defaults_only_with_several(home, mon
     (alice / ".claude.json").write_text((alice.parent / ".claude.json").read_text())  # both
     monkeypatch.setattr(plan_usage, "pane_env", lambda pid, tool: envs[pid])
     shown = {None: {"CLAUDE_CONFIG_DIR": str(home / ".claude-personal")}, "work": {}}
-    monkeypatch.setattr(T, "show_env", lambda session=None: shown.get(session, {}))
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: shown.get(session, {}))
     states = [{"pane_id": "%1", "tool": "claude", "session": "work"},
               {"pane_id": "%2", "tool": "claude", "session": "work"},
               {"pane_id": "%3", "tool": "claude", "session": "work"}]
@@ -286,7 +327,7 @@ def test_an_omp_pane_wears_the_chip_of_the_claude_account_it_signs_in_to(home, m
     monkeypatch.setattr(plan_usage, "omp_launch", lambda pid: (["/bin/omp"], ()))
     monkeypatch.setattr(plan_usage, "_omp", {(): (0.0, {"u-me"})})  # as PlanUsage last read
     monkeypatch.setattr(plan_usage, "read_omp", pytest.fail)  # a request never waits on omp
-    monkeypatch.setattr(T, "show_env", lambda session=None: {})
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {})
     report = accounts.report([{"pane_id": "%1", "tool": "omp"}], lambda pane_id: pane_id[1:])
     assert {p["tilde"]: p["panes"] for p in report["profiles"]}["~/.claude-personal"] == ["%1"]
     assert sum(p["panes"] == ["%1"] for p in report["profiles"]) == 1
@@ -752,7 +793,7 @@ def test_a_move_whose_agent_cannot_start_copies_nothing(home, moving, monkeypatc
     assert moving(".claude-personal").status_code == 400
     assert not (home / ".claude-personal/projects").exists()
     # A session's own PATH, which the window inherits, wins over the server's.
-    monkeypatch.setattr(T, "show_env", lambda session=None: {"PATH": "/s"} if session else {})
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {"PATH": "/s"} if session else {})
     assert moving(".claude-personal").status_code == 200
 
 
