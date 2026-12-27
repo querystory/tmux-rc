@@ -16,11 +16,11 @@ def host(monkeypatch):
     user's click carries (None: dismissed); `environ` is each client process's
     GHOSTTY_SURFACE_ID, if any."""
     state = {"click": None, "notified": [], "tmux": [], "presented": [], "environ": {},
-             # pane %7 is in window @2, which sessions "api" and "view" both hold
-             "clients": "101\tapi\t@1\t/dev/pts/1\n102\tview\t@2\t/dev/pts/2\n"
-                        "103\tother\t@3\t/dev/pts/3",
+             # pane %7 is in window @2, which sessions $1 (api) and $2 (view) both hold
+             "clients": "101\t$1\t@1\t/dev/pts/1\n102\t$2\t@2\t/dev/pts/2\n"
+                        "103\t$3\t@3\t/dev/pts/3",
              "pane_ttys": ["/dev/pts/9"],
-             "windows": "api\t@1\napi\t@2\nview\t@2\nother\t@3"}
+             "windows": "$1\t@1\n$1\t@2\n$2\t@2\n$3\t@3", "pid": "77"}
 
     def run(*args):
         if args[0] == "display-message":
@@ -38,6 +38,7 @@ def host(monkeypatch):
 
     monkeypatch.setattr(desktop.tmux, "run", run)
     monkeypatch.setattr(desktop.tmux, "rows", lambda *_: [[tty] for tty in state["pane_ttys"]])
+    monkeypatch.setattr(desktop.tmux, "pane_pid", lambda _pane: state["pid"])
     monkeypatch.setattr(desktop, "notify", notify)
     monkeypatch.setattr(desktop, "present", lambda *args: state["presented"].append(args))
     monkeypatch.setattr(desktop, "_ghostty_surface", lambda pid: state["environ"].get(pid))
@@ -51,8 +52,24 @@ def test_only_blocks_reach_the_desktop(host):
     assert not sender.send({"title": "Chat needs you", "tag": "chat"})
     assert not sender.send({"title": "Ready: report", "tag": "scratch:report"})
     assert sender.send(BLOCK)
-    assert sender.send(BLOCK | {"silent": True})  # taken, with no second banner
+    assert not sender.send(BLOCK | {"silent": True})  # a phone's buttons: no second banner
     assert len(started) == 1
+
+
+def test_unread_banners_are_bounded(host):
+    started = []
+    sender = desktop.DesktopSender(start=started.append)
+    assert [sender.send(BLOCK) for _ in range(desktop.WAITS_MAX + 1)][-2:] == [True, False]
+    started.pop()()  # one dismissed
+    assert sender.send(BLOCK)
+
+
+def test_a_click_never_opens_a_pane_that_reused_the_id(host, monkeypatch):
+    host["environ"] = {"102": "0x20"}
+    monkeypatch.setattr(desktop, "notify", lambda *_: host.update(pid="78") or "token-1")
+    desktop.DesktopSender().show("%7", BLOCK)
+    assert not host["tmux"]
+    assert not host["presented"]
 
 
 def test_no_session_bus_takes_nothing(host, monkeypatch):
@@ -72,7 +89,7 @@ def test_click_brings_forward_the_surface_already_on_the_window(host):
     host["click"] = "token-1"
     desktop.DesktopSender().show("%7", BLOCK)
     assert host["presented"] == [("0x20", "token-1")]  # view's surface, which shows @2
-    assert host["tmux"] == [("select-window", "-t", "=view:@2"), ("select-pane", "-t", "%7")]
+    assert host["tmux"] == [("select-window", "-t", "$2:@2"), ("select-pane", "-t", "%7")]
 
 
 def test_click_falls_back_to_a_surface_on_the_session(host):
@@ -80,7 +97,7 @@ def test_click_falls_back_to_a_surface_on_the_session(host):
     host["click"] = ""
     desktop.DesktopSender().show("%7", BLOCK)
     assert host["presented"] == [("0x10", "")]
-    assert host["tmux"][0] == ("select-window", "-t", "=api:@2")
+    assert host["tmux"][0] == ("select-window", "-t", "$1:@2")
 
 
 def test_click_with_no_ghostty_surface_on_the_pane_changes_nothing(host):
@@ -144,25 +161,17 @@ def test_other_apps_notifications_do_not_extend_the_wait(bus):
         desktop.notify("api", "Go?")
 
 
-def test_fanout_offers_every_sender_and_counts_any():
-    taken = []
-
-    class Sender:
-        def __init__(self, takes):
-            self.takes = takes
-
-        def send(self, payload):
-            taken.append((self, payload))
-            return self.takes
-
-        def delivered(self, endpoint):
-            return [endpoint, self.takes]
-
-        def close(self):
-            pass
-
-    phone, laptop = Sender(takes=True), Sender(takes=False)
-    assert push.Fanout(phone, laptop).send(BLOCK)
-    assert [sender for sender, _ in taken] == [phone, laptop]
-    assert push.Fanout(phone, laptop).delivered("e") == ["e", True]  # /api/push/sent
-    assert not push.Fanout(Sender(takes=False), Sender(takes=False)).send(BLOCK)
+@pytest.mark.parametrize(("subscribed", "phone", "laptop", "sent", "banner"), [
+    (True, True, False, True, True),
+    (False, False, True, True, True),  # a desktop alone counts as sent
+    (False, False, False, False, True),
+    (True, False, True, False, False),  # the phone's queue is full: later, for both
+])
+def test_fanout_misses_no_phone_and_shows_no_banner_twice(subscribed, phone, laptop, sent, banner):
+    shown = []
+    phones = SimpleNamespace(send=lambda _: phone, delivered=lambda endpoint: [endpoint],
+                             store=SimpleNamespace(subscriptions=lambda: subscribed))
+    both = push.Fanout(phones, SimpleNamespace(send=lambda p: shown.append(p) or laptop))
+    assert both.send(BLOCK) == sent
+    assert bool(shown) == banner
+    assert both.delivered("e") == ["e"]  # /api/push/sent

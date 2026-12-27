@@ -356,23 +356,23 @@ class PushSender:
 
 
 class Fanout:
-    """Several senders as one: every sender is offered every payload, and it counts as
-    sent if any of them took it (a desktop with no phone subscribed still notifies)."""
+    """The phones' sender and the desktop's as one. A desktop with no phone subscribed still
+    notifies; a phone queue too full to take a payload defers it for both, to be offered
+    again, so neither misses it nor shows it twice."""
 
-    def __init__(self, *senders):
-        self.senders = senders
+    def __init__(self, phones: PushSender, desktop):
+        self.phones, self.desktop = phones, desktop
+        self.delivered = phones.delivered  # what a phone's relay took (/api/push/sent)
 
     def send(self, payload: dict) -> bool:
-        taken = [sender.send(payload) for sender in self.senders]  # every one, before any()
-        return any(taken)
-
-    def delivered(self, endpoint: str) -> list[dict]:
-        """What a phone's relay took (/api/push/sent): of these senders, the first's to know."""
-        return self.senders[0].delivered(endpoint)
+        taken = self.phones.send(payload)
+        if not taken and self.phones.store.subscriptions():
+            return False
+        return self.desktop.send(payload) or taken
 
     def close(self) -> None:
-        for sender in self.senders:
-            sender.close()
+        self.phones.close()
+        self.desktop.close()
 
 
 def renderable_options(question: dict) -> list[tuple[int, str]]:

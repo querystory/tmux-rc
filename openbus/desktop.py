@@ -47,6 +47,7 @@ ICON = Path(__file__).resolve().parent.parent / "web" / "icon.svg"
 # ones in its tray indefinitely, so a wait is cut off after an hour: a click later than
 # that only clears it, which is no loss for a question that old.
 WAIT_SECONDS = 3600.0
+WAITS_MAX = 32  # each holds a thread and a connection
 NOTIFICATIONS = DBusAddress("/org/freedesktop/Notifications",
                             bus_name="org.freedesktop.Notifications",
                             interface="org.freedesktop.Notifications")
@@ -114,17 +115,17 @@ def show_pane(pane_id: str, token: str = "") -> bool:
     GHOSTTY_SURFACE_ID is the terminal that started the server."""
     window = tmux.run("display-message", "-p", "-t", pane_id, "#{window_id}")
     clients = [row.split("\t") for row in tmux.run(
-        "list-clients", "-F", "#{client_pid}\t#{session_name}\t#{window_id}\t#{client_tty}"
+        "list-clients", "-F", "#{client_pid}\t#{session_id}\t#{window_id}\t#{client_tty}"
     ).splitlines()]
     nested = {tty for tty, in tmux.rows("list-panes", "#{pane_tty}")}
     sessions = {row.split("\t")[0] for row in tmux.run(
-        "list-windows", "-a", "-F", "#{session_name}\t#{window_id}").splitlines()
+        "list-windows", "-a", "-F", "#{session_id}\t#{window_id}").splitlines()
         if row.endswith(f"\t{window}")}
     candidates = sorted((c for c in clients if c[1] in sessions and c[3] not in nested),
                         key=lambda c: c[2] != window)
     for pid, session, *_ in candidates:
         if surface := _ghostty_surface(pid):
-            tmux.run("select-window", "-t", f"={session}:{window}")
+            tmux.run("select-window", "-t", f"{session}:{window}")
             tmux.run("select-pane", "-t", pane_id)
             present(surface, token)
             return True
@@ -134,6 +135,7 @@ def show_pane(pane_id: str, token: str = "") -> bool:
 class DesktopSender:
     def __init__(self, start: Callable[[Callable[[], None]], None] = _background):
         self.start = start
+        self.waits = threading.BoundedSemaphore(WAITS_MAX)
         self.available = bool(os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
         if not self.available:
             logger.warning("desktop notifications on, but there is no D-Bus session bus")
@@ -142,9 +144,17 @@ class DesktopSender:
         tag = str(payload.get("tag", ""))
         if not self.available or not tag.startswith("block:"):
             return False
-        if payload.get("silent"):
-            return True  # renews a phone's buttons on a question the desktop already showed
-        self.start(lambda: self.show(tag.removeprefix("block:"), payload))
+        # A silent one renews a phone's buttons on a question the desktop already showed.
+        if payload.get("silent") or not self.waits.acquire(blocking=False):
+            return False
+
+        def work() -> None:
+            try:
+                self.show(tag.removeprefix("block:"), payload)
+            finally:
+                self.waits.release()
+
+        self.start(work)
         return True
 
     def close(self) -> None:
@@ -152,8 +162,10 @@ class DesktopSender:
 
     def show(self, pane_id: str, payload: dict) -> None:
         try:
+            birth = tmux.pane_pid(pane_id)  # a tmux restarted meanwhile reuses the id
             token = notify(payload.get("title") or pane_id, payload.get("body") or "")
-            if token is not None and not show_pane(pane_id, token):
+            if token is not None and not (
+                    birth == tmux.pane_pid(pane_id) and show_pane(pane_id, token)):
                 logger.info("desktop notification for %s clicked; no Ghostty tab shows it",
                             pane_id)
         except TimeoutError:
