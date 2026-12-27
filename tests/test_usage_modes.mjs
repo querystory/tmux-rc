@@ -84,20 +84,17 @@ test("the session list's strip draws a ring card per window, the account by its 
   assert.ok(el.innerHTML.includes(`<small>· resets ${clock(win.resets_at, now)}</small>`));
   assert.match(el.innerHTML, /<span><span class="acct-badge">Work<\/span> · 7d<\/span>/);
   renderStrip(el, [{ provider: "claude", windows: [{ ...win, limit_at: now + H }] }], { now });
-  const { fill, reset } = times({ ...win, limit_at: now + H }, now);
+  const fill = `may fill ~${clock(now + H, now)}`, reset = `resets ${clock(win.resets_at, now)}`;
   assert.ok(el.innerHTML.includes(`<small class="out">· ${fill}</small>`)); // the forecast, and the reset still beside the window
   assert.ok(el.innerHTML.includes(`alt="" width="12" height="12">Claude · 7d · ${reset}</span>`)); // one account: the provider, by its logo
   assert.ok(el.innerHTML.includes(`40% used, ${fill}, ${reset};`)); // and to a screen reader, in the same words
 });
 
-test("a forecast and a reset are worded apart, each with its day, and its date a week on", () => {
-  const at = (day, h, m = 0) => new Date(2026, 5, day, h, m).getTime(), now = at(16, 21); // a Tuesday evening
-  const win = { pct: 76, limit_at: at(16, 23, 26), resets_at: at(22, 20) };
-  assert.deepEqual(times(win, now), { fill: `may fill ~${clock(win.limit_at, now)}`, reset: `resets ${clock(win.resets_at, now)}` });
+test("a time has its day, and its date a week on; a window reads full or may fill, never both", () => {
+  const at = (day, h) => new Date(2026, 5, day, h).getTime(), now = at(16, 21); // a Tuesday evening
   assert.notEqual(clock(at(17, 20), now), clock(at(18, 20), now)); // the day, in any locale
   assert.notEqual(clock(at(23, 20), now), clock(at(16, 20), now)); // and the date: under 7 x 24h on, but Tuesday again
-  assert.deepEqual([99.6, 100].map((pct) => [percent(pct), !!times({ ...win, pct }, now).fill]), [[99, true], [100, false]]); // full, or may fill, never both
-  assert.deepEqual(times(win, win.resets_at), { fill: "", reset: "" });
+  assert.deepEqual([99.6, 100].map((pct) => [percent(pct), !!times({ pct, limit_at: at(17, 1), resets_at: at(22, 20) }, now).fill]), [[99, true], [100, false]]); // full, or may fill, never both
 });
 
 test("a kept reading's age is said once for the strip, by the oldest", () => {

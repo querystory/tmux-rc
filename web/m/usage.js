@@ -17,8 +17,7 @@ export function countdown(ms) {
 export const clock = (t, now) => new Date(t).toLocaleString([], { weekday: 'short', ...(t >= new Date(now).setHours(7 * 24, 0, 0, 0) && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
 // What a window's use reads as: 100% only once it is full, so never beside a forecast that it may fill.
 export const percent = pct => pct < 100 ? Math.min(99, Math.round(pct)) : 100;
-// A window's two times, worded apart wherever they show: when it may fill, a forecast (none once it
-// is full), and when it resets, a fact. Neither once it has reset since the reading.
+// A window's two times, worded apart: when it may fill, a forecast, and when it resets, a fact.
 export function times(w, now, at = clock) {
   const live = w.resets_at > now;
   return { fill: live && w.limit_at > now && w.pct < 100 ? `may fill ~${at(w.limit_at, now)}` : '', reset: live ? `resets ${at(w.resets_at, now)}` : '' };

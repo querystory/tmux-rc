@@ -38,8 +38,8 @@ in view while you work.
   Claude & GPT pools) is another line in its account's colour, each quota with its own
   pattern (solid, dotted, dashed), and its row names it: "Work · Fable".
 - **Tap a row** to pick its quota out of a busy chart; tap again to let go.
-- **Each plan's row** gives the percent used, the time to its reset, and, when the
-  current pace would fill the window before then, a forecast in red: "full Fri 3:36a".
+- **Each plan's row** gives the percent used, when it resets, and, when the
+  current pace would fill the window before then, a forecast in red: "may fill ~Fri 3:36 AM".
 - **The line is the history.** Each window climbs and drops to zero at its reset. A red
   triangle marks every time a window hit its limit, and a hollow one where the current
   window will at this pace. 1d, 7d, 30d and All set how far back you look.
