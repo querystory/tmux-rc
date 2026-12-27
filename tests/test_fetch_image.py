@@ -394,10 +394,13 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
         {"src": "https://cdn.example.org/chart.png?size=large&copy=2026&v=2", "alt": "Chart"},
         {"text": "\n\n[fire]\n\nClosing note."},
     ]
-    # Wide table with omitted </td> closes cells implicitly without hitting MAX_HTML_DEPTH.
-    wide = "<table><tr>" + "<td>cell" * 300 + '</tr></table><img src="https://cdn.example.org/after.png">'
-    wide_parts = fetch_image.parse_paste_html(wide)
-    assert wide_parts[-1] == {"src": "https://cdn.example.org/after.png", "alt": ""}
+    # Wide & tall tables with omitted </td>/</tr> close implicitly; <template> stays a barrier.
+    tall = "<table>" + "<tr><td>cell" * 300 + '</table><img src="https://cdn.example.org/after.png">'
+    assert fetch_image.parse_paste_html(tall)[-1] == {
+        "src": "https://cdn.example.org/after.png", "alt": "",
+    }
+    tmpl = '<ul><li>Caption<template><li><img src="https://cdn.example.org/hidden.png"></template></li></ul>'
+    assert fetch_image.parse_paste_html(tmpl) == []
     # Over-depth HTML is rejected cleanly (413); unquoted trailing slashes stay intact.
     deep_hidden = (
         "<div>" * 300

@@ -57,18 +57,46 @@ function withTimeout(signal, ms) {
   const timer = setTimeout(() => ctl.abort(new Error("timed out")), ms);
   return { signal: ctl.signal, done: () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); } };
 }
+function compactImgTag(tag, stash) {
+  let i = 4, out = tag.slice(0, 4);
+  while (i < tag.length) {
+    const ws = i;
+    while (i < tag.length && /[\s/]/.test(tag[i])) i++;
+    if (i >= tag.length || tag[i] === ">") { out += tag.slice(ws); break; }
+    const ns = i;
+    while (i < tag.length && !/[\s=/>"'`]/.test(tag[i])) i++;
+    const name = tag.slice(ns, i).toLowerCase();
+    while (i < tag.length && /\s/.test(tag[i])) i++;
+    if (tag[i] !== "=") { out += tag.slice(ws, i); continue; }
+    i++;
+    while (i < tag.length && /\s/.test(tag[i])) i++;
+    const q = tag[i] === '"' || tag[i] === "'" ? tag[i++] : "";
+    const vs = i;
+    while (i < tag.length && (q ? tag[i] !== q : !/[\s>]/.test(tag[i]))) i++;
+    const raw = tag.slice(vs, i), trimmed = raw.trim();
+    if (name === "src" && trimmed.length > 1024 && /^data:image\/(?:png|jpeg|jpg|webp|gif)[;,]/i.test(trimmed)) {
+      out += tag.slice(ws, vs) + stash(trimmed) + (q && tag[i] === q ? tag[i++] : "");
+    } else {
+      if (q && tag[i] === q) i++;
+      out += tag.slice(ws, i);
+    }
+  }
+  return out;
+}
 function compactDataUrls(html) {
-  // Linear scan over <img ...> tags so multi-MB unquoted data: URLs never hit regex stack limits,
-  // quoted '>' in earlier attributes is skipped cleanly, and captions stay untouched.
-  const dataUrls = [], out = [], lower = html.toLowerCase();
-  const decodeRefs = (s) => s.replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (_, hx, dec) => String.fromCodePoint(hx ? parseInt(hx, 16) : parseInt(dec, 10))).replace(/&amp;/gi, "&");
+  // Linear scan on the original string (avoids regex stack limits and case-folding offset shifts).
+  const dataUrls = [], out = [], imgTag = /<img(?=[\s/>])/gi;
+  const named = { newline: "\n", tab: "\t", amp: "&" };
+  const decodeRefs = (s) => s
+    .replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, (_, hx, dec) => String.fromCodePoint(hx ? parseInt(hx, 16) : parseInt(dec, 10)))
+    .replace(/&(newline|tab|amp);/gi, (_, n) => named[n.toLowerCase()]);
   const stash = (url) => { const t = `data:image/png;base64,__DATA_${dataUrls.length}__`; dataUrls.push(decodeRefs(url)); return t; };
   let pos = 0;
   while (pos < html.length) {
-    const start = lower.indexOf("<img", pos);
-    if (start < 0) { out.push(html.slice(pos)); break; }
-    const afterName = html[start + 4] || "";
-    if (afterName && !/[\s/>]/.test(afterName)) { out.push(html.slice(pos, start + 4)); pos = start + 4; continue; }
+    imgTag.lastIndex = pos;
+    const match = imgTag.exec(html);
+    if (!match) { out.push(html.slice(pos)); break; }
+    const start = match.index;
     out.push(html.slice(pos, start));
     let i = start + 4, quote = "";
     while (i < html.length) {
@@ -77,10 +105,7 @@ function compactDataUrls(html) {
       else if (ch === '"' || ch === "'") quote = ch;
       else if (ch === ">") break;
     }
-    const tag = html.slice(start, i);
-    out.push(tag
-      .replace(/(\bsrc\s*=\s*)(["'])\s*(data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"']*)?,[^"']{1024,})\2/gi, (_, pre, q, url) => `${pre}${q}${stash(url.trim())}${q}`)
-      .replace(/(\bsrc\s*=\s*)(data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"'\s<>]*)?,[^"'\s<>]{1024,})/gi, (_, pre, url) => `${pre}${stash(url)}`));
+    out.push(compactImgTag(html.slice(start, i), stash));
     pos = i;
   }
   return { compact: out.join(""), dataUrls };

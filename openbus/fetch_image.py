@@ -91,16 +91,18 @@ def _release_on_done(fut: Future, sem: threading.BoundedSemaphore, box: list) ->
         box.clear()
         sem.release()
     else:
-        def _done(done_fut: Future) -> None:
-            if not done_fut.cancelled():
-                done_fut.exception()  # drain so abandoned workers never log unretrieved exceptions
-            sem.release()
-        fut.add_done_callback(_done)
+        fut.add_done_callback(lambda _: sem.release())
+
+
+async def _await_worker(fut: Future):
+    wrapped = asyncio.wrap_future(fut)
+    wrapped.add_done_callback(lambda f: f.exception() if not f.cancelled() else None)
+    return await asyncio.shield(wrapped)
 
 
 async def _in_worker(pool: ThreadPoolExecutor, jobs: list[Future], fn, *args):
     jobs.append(pool.submit(fn, *args))
-    return await asyncio.shield(asyncio.wrap_future(jobs[-1]))
+    return await _await_worker(jobs[-1])
 
 
 async def _resolve_public(host: str, port: int, jobs: list[Future], resolve) -> list[str]:
@@ -272,10 +274,11 @@ _DATA_MIMES = frozenset({
 })
 # Implied closing tags (tag -> (close_tags, scope_barriers)) so wide tables/lists without
 # optional end tags do not falsely trigger MAX_HTML_DEPTH.
+_SCOPE_BARRIERS = frozenset({"template", "svg", "math"})
 _AUTO_CLOSE = {
     "td": (frozenset({"td", "th"}), frozenset({"tr", "table"})),
     "th": (frozenset({"td", "th"}), frozenset({"tr", "table"})),
-    "tr": (frozenset({"tr", "td", "th"}), frozenset({"table"})),
+    "tr": (frozenset({"tr"}), frozenset({"table"})),
     "li": (frozenset({"li"}), frozenset({"ul", "ol"})),
     "dt": (frozenset({"dt", "dd"}), frozenset({"dl"})),
     "dd": (frozenset({"dt", "dd"}), frozenset({"dl"})),
@@ -434,7 +437,7 @@ class _PasteParser(HTMLParser):
                 if cur in close_set:
                     self.handle_endtag(cur)
                     break
-                if cur in barriers:
+                if cur in barriers or cur in _SCOPE_BARRIERS:
                     break
         attrs = _raw_attrs(self.get_starttag_text() or "", attrs_list)
         styles = {
@@ -529,6 +532,6 @@ async def parse_paste_async(
         lambda: parse_paste_html(box.pop(), origin=origin, include_text_only=include_text_only),
     )
     try:
-        return await asyncio.shield(asyncio.wrap_future(fut))
+        return await _await_worker(fut)
     finally:
         _release_on_done(fut, _PARSE_SLOTS, box)
