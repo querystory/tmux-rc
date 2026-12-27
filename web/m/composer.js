@@ -65,6 +65,7 @@ function compactImgTag(tag, stash) {
     if (i >= tag.length || tag[i] === ">") { out += tag.slice(ws); break; }
     const ns = i;
     while (i < tag.length && !/[\s=/>"'`]/.test(tag[i])) i++;
+    if (i === ns) { out += tag.slice(ws, ++i); continue; }
     const name = tag.slice(ns, i).toLowerCase();
     while (i < tag.length && /\s/.test(tag[i])) i++;
     if (tag[i] !== "=") { out += tag.slice(ws, i); continue; }
@@ -86,10 +87,14 @@ function compactImgTag(tag, stash) {
 function compactDataUrls(html) {
   // Linear scan on the original string (avoids regex stack limits and case-folding offset shifts).
   const dataUrls = [], out = [], imgTag = /<img(?=[\s/>])/gi;
-  const named = { newline: "\n", tab: "\t", amp: "&" };
-  const decodeRefs = (s) => s
-    .replace(/&#(?:x([0-9a-f]+)|(\d+));?/gi, (_, hx, dec) => String.fromCodePoint(hx ? parseInt(hx, 16) : parseInt(dec, 10)))
-    .replace(/&(newline|tab|amp);/gi, (_, n) => named[n.toLowerCase()]);
+  const named = { newline: "\n", tab: "\t", amp: "&", equals: "=", plus: "+", sol: "/", comma: ",", semi: ";", percnt: "%" };
+  const decodeRefs = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+)(;?)/gi, (full, body, semi) => {
+    if (body[0] === "#") {
+      const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : "\uFFFD";
+    }
+    return semi ? (named[body.toLowerCase()] ?? full) : full;
+  });
   const stash = (url) => { const t = `data:image/png;base64,__DATA_${dataUrls.length}__`; dataUrls.push(decodeRefs(url)); return t; };
   let pos = 0;
   while (pos < html.length) {

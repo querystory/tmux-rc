@@ -126,24 +126,25 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
 });
 
 test("parsePasteHtml stashes wrapped/unquoted img data URLs without touching captions; tooManyFiles/sendBlock work", async () => {
-  // Real PNG padded >1 KB with encoded line breaks (&NewLine; and &#10) after Turkish İ.
-  const wrappedPng = `data:image/png;base64,${REAL_PNG_B64.slice(0, 20)}&NewLine;${" ".repeat(1024)}&#10${REAL_PNG_B64.slice(20)}`;
+  // Real PNG padded >1 KB with encoded breaks (&NewLine;, &#10), &equals; padding, backtick attr, and out-of-range ref.
+  const wrappedPng = `data:image/png;base64,${REAL_PNG_B64.slice(0, 20)}&NewLine;${" ".repeat(1024)}&#10${REAL_PNG_B64.slice(20).replace(/=/g, "&equals;")}`;
+  const badRefData = `data:image/png;base64,${"A".repeat(1040)}&#99999999;`;
   const bigUnquoted = `data:image/png;base64,${"D".repeat(6_500_000)}`;
   const caption = `İstanbul ${`data:image/png;base64,${"C".repeat(1200)}`}`;
   let postedHtml = "";
   const parts = await parsePasteHtml(
-    `<p>${caption}</p><img alt="Water > 5 cm" src="${wrappedPng}"><img src=${bigUnquoted}><img src="https://cdn.example.org/next.png">`,
+    `<p>${caption}</p><img \`bad alt="Water > 5 cm" src="${wrappedPng}"><img src="${badRefData}"><img src=${bigUnquoted}><img src="https://cdn.example.org/next.png">`,
     {
       fetchImpl: async (_url, init) => {
         postedHtml = JSON.parse(init.body).html;
         const toks = [...postedHtml.matchAll(/data:image\/png;base64,__DATA_\d+__/g)].map((m) => m[0]);
         return new Response(JSON.stringify({
-          parts: [{ text: caption }, { src: toks[0], alt: "" }, { src: toks[1], alt: "" }, { src: "https://cdn.example.org/next.png", alt: "" }],
+          parts: [{ text: caption }, { src: toks[0], alt: "" }, { src: toks[2], alt: "" }, { src: "https://cdn.example.org/next.png", alt: "" }],
         }), { status: 200, headers: { "content-type": "application/json" } });
       },
     },
   );
-  assert.ok(postedHtml.includes(caption) && postedHtml.length < 2000);
+  assert.ok(postedHtml.includes(caption) && postedHtml.length < 2200);
   const decoded = await fetchPastedImage(parts[1].src, { measure: async () => ({ w: 8, h: 8 }) });
   assert.equal(decoded.file.size, REAL_PNG_BYTES.length);
   assert.equal(parts[2].src.length, bigUnquoted.length);
