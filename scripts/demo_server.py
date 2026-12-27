@@ -288,7 +288,8 @@ def install() -> None:
         # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
-                "/api/scratch", "/api/launchers/models", "/api/side-by-side/source") or (
+                "/api/scratch", "/api/launchers/models", "/api/side-by-side/source",
+                "/api/parse-paste") or (
                 path.startswith("/api/side-by-side/")
                 and (path[-1].isdigit() or path.endswith(("/read", "/review")))):
             return await call_next(request)

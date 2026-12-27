@@ -11,7 +11,6 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import io
 import itertools
@@ -3018,6 +3017,26 @@ class FetchImageBody(BaseModel):
     url: str = Field(min_length=1, max_length=fetch_image.MAX_URL_LENGTH)
 
 
+class ParsePasteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    html: str
+    include_text_only: bool = False
+
+
+@app.post("/api/parse-paste")
+async def parse_paste(body: ParsePasteBody, request: Request, response: Response):
+    """Extract ordered text and raster-image URLs from clipboard HTML via stdlib html.parser."""
+    if len(body.html) > fetch_image.MAX_HTML_CHARS:
+        raise HTTPException(413, "pasted HTML too large")
+    origin = (request.headers.get("origin") or "").strip()
+    parts = await asyncio.to_thread(
+        fetch_image.parse_paste_html, body.html, origin=origin,
+        include_text_only=body.include_text_only,
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return {"parts": parts}
+
+
 async def _wait_disconnect(request: Request) -> None:
     while (await request.receive()).get("type") != "http.disconnect":
         pass
@@ -3036,7 +3055,7 @@ async def fetch_remote_image(body: FetchImageBody, request: Request):
         )
         if disc_task in done and not fetch_task.done():
             fetch_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError):
+            with suppress(asyncio.CancelledError):
                 await fetch_task
             _audit(request, "fetch_image", "-", outcome="cancelled")
             return Response(status_code=499)
@@ -3048,7 +3067,7 @@ async def fetch_remote_image(body: FetchImageBody, request: Request):
         for task in (fetch_task, disc_task):
             if not task.done():
                 task.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
+                with suppress(asyncio.CancelledError):
                     await task
     _audit(request, "fetch_image", "-", detail=f"{mime} {len(data)}B")
     return Response(

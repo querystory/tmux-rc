@@ -1,10 +1,11 @@
-"""SSRF-safe fetch of a remote image pasted from clipboard HTML."""
+"""SSRF-safe image fetcher and clipboard-HTML parser for multimodal paste."""
 
 from __future__ import annotations
 
 import asyncio
 import io
 import socket
+from html.parser import HTMLParser
 from ipaddress import ip_address
 from urllib.parse import urljoin, urlsplit
 
@@ -12,17 +13,13 @@ import httpx
 from PIL import Image, UnidentifiedImageError
 
 MAX_URL_LENGTH = 8192
+MAX_HTML_CHARS = 5 * 2**20
 MAX_REDIRECTS = 5
 MAX_PIXELS = 40_000_000
 MAX_FETCH_BYTES = 20 * 2**20
 TIMEOUT_S = 10.0
 
-_MIMES = {
-    "PNG": "image/png",
-    "JPEG": "image/jpeg",
-    "WEBP": "image/webp",
-    "GIF": "image/gif",
-}
+_MIMES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _OCTET_MIMES = frozenset({"", "application/octet-stream", "binary/octet-stream"})
 _HEADERS = {
@@ -70,16 +67,9 @@ def _is_public(raw: str) -> bool:
     ip = getattr(ip, "ipv4_mapped", None) or ip
     if getattr(ip, "sixtofour", None) or getattr(ip, "teredo", None):
         return False
-    return (
-        ip.is_global
-        and not ip.is_private
-        and not ip.is_loopback
-        and not ip.is_link_local
-        and not ip.is_multicast
-        and not ip.is_reserved
-        and not ip.is_unspecified
-        and not getattr(ip, "is_site_local", False)
-    )
+    return (ip.is_global and not ip.is_private and not ip.is_loopback and not ip.is_link_local
+            and not ip.is_multicast and not ip.is_reserved and not ip.is_unspecified
+            and not getattr(ip, "is_site_local", False))
 
 
 async def _resolve_public(host: str, port: int, resolve=socket.getaddrinfo) -> list[str]:
@@ -95,7 +85,7 @@ async def _resolve_public(host: str, port: int, resolve=socket.getaddrinfo) -> l
     return ips
 
 
-def _too_big_dimensions() -> tuple[bytes, str, int, int]:
+def _too_big() -> tuple[bytes, str, int, int]:
     raise FetchImageError(413, "image dimensions too large")
 
 
@@ -104,7 +94,7 @@ def _validate_image(data: bytes, max_bytes: int) -> tuple[bytes, str, int, int]:
         with Image.open(io.BytesIO(data)) as im:
             width, height = im.size
             if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
-                return _too_big_dimensions()
+                return _too_big()
             fmt = im.format
             im.verify()
         with Image.open(io.BytesIO(data)) as im:
@@ -124,7 +114,7 @@ def _validate_image(data: bytes, max_bytes: int) -> tuple[bytes, str, int, int]:
     return png, "image/png", width, height
 
 
-def _check_headers(resp: httpx.Response, max_bytes: int) -> None:
+async def _read_bounded(resp: httpx.Response, max_bytes: int) -> bytes:
     raw_len = resp.headers.get("content-length")
     if raw_len and raw_len.isdigit() and int(raw_len) > max_bytes:
         raise FetchImageError(413, "image too large")
@@ -132,14 +122,8 @@ def _check_headers(resp: httpx.Response, max_bytes: int) -> None:
     if encoding and encoding != "identity":
         raise FetchImageError(415, f"compressed image encoding not supported ({encoding})")
     mime = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
-    if mime in _OCTET_MIMES:
-        return
-    if not mime.startswith("image/") or mime == "image/svg+xml":
+    if mime not in _OCTET_MIMES and (not mime.startswith("image/") or mime == "image/svg+xml"):
         raise FetchImageError(415, f"URL is not a raster image ({mime})")
-
-
-async def _read_bounded(resp: httpx.Response, max_bytes: int) -> bytes:
-    _check_headers(resp, max_bytes)
     buf = bytearray()
     async for chunk in resp.aiter_bytes():
         if len(buf) + len(chunk) > max_bytes:
@@ -168,11 +152,7 @@ async def fetch(
 
 
 async def _fetch_inner(
-    url: str,
-    cap: int,
-    budget: float,
-    resolve,
-    transport: httpx.AsyncBaseTransport | None,
+    url: str, cap: int, budget: float, resolve, transport: httpx.AsyncBaseTransport | None,
 ) -> tuple[bytes, str, int, int]:
     current = url
     for hops in range(MAX_REDIRECTS + 1):
@@ -180,33 +160,31 @@ async def _fetch_inner(
         ips = await _resolve_public(host, port, resolve=resolve)
         default_port = 443 if scheme == "https" else 80
         bracketed = f"[{host}]" if ":" in host else host
-        host_header = bracketed if port == default_port else f"{bracketed}:{port}"
-        headers = {**_HEADERS, "Host": host_header}
+        headers = {**_HEADERS, "Host": bracketed if port == default_port else f"{bracketed}:{port}"}
         extensions = {"sni_hostname": host} if scheme == "https" else {}
-        redirect = None
+        redirect: str | None = None
         data: bytes | None = None
-        last_connect_err: Exception | None = None
-        # Fresh client per hop: no cookies and no TLS/TCP connection reuse across hostnames
-        # that happen to resolve to the same IP.
+        last_err: Exception | None = None
+        # Fresh client per hop: no cookies or TLS/TCP reuse across hostnames sharing an IP.
         async with httpx.AsyncClient(
             follow_redirects=False, trust_env=False, transport=transport,
         ) as client:
             for ip in ips[:2]:
                 ip_host = f"[{ip}]" if ":" in ip else ip
-                authority = ip_host if port == default_port else f"{ip_host}:{port}"
-                target = f"{scheme}://{authority}{path}" + (f"?{query}" if query else "")
+                auth = ip_host if port == default_port else f"{ip_host}:{port}"
+                target = f"{scheme}://{auth}{path}" + (f"?{query}" if query else "")
                 try:
                     async with client.stream(
                         "GET", target, headers=headers, extensions=extensions, timeout=budget,
                     ) as resp:
                         if resp.status_code in _REDIRECTS:
-                            location = (resp.headers.get("location") or "").strip()
-                            if not location:
+                            loc = (resp.headers.get("location") or "").strip()
+                            if not loc:
                                 raise FetchImageError(502, "redirect missing location")
                             if hops >= MAX_REDIRECTS:
                                 raise FetchImageError(502, "too many redirects")
                             try:
-                                redirect = urljoin(current, location)
+                                redirect = urljoin(current, loc)
                             except ValueError:
                                 raise FetchImageError(502, "invalid redirect location") from None
                         elif resp.status_code != 200:
@@ -214,19 +192,18 @@ async def _fetch_inner(
                                 502, f"image host returned HTTP {resp.status_code}")
                         else:
                             data = await _read_bounded(resp, cap)
-                        last_connect_err = None
+                        last_err = None
                         break
                 except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
-                    last_connect_err = exc
-                    continue
+                    last_err = exc
                 except httpx.TimeoutException:
                     raise FetchImageError(504, "timed out fetching image") from None
                 except httpx.RequestError:
                     raise FetchImageError(502, "could not fetch image") from None
-        if last_connect_err is not None:
-            if isinstance(last_connect_err, httpx.ConnectTimeout):
-                raise FetchImageError(504, "timed out fetching image")
-            raise FetchImageError(502, "could not connect to image host")
+        if last_err is not None:
+            status = 504 if isinstance(last_err, httpx.ConnectTimeout) else 502
+            raise FetchImageError(status, "timed out fetching image" if status == 504
+                                  else "could not connect to image host")
         if redirect is not None:
             current = redirect
             continue
@@ -234,3 +211,177 @@ async def _fetch_inner(
             raise FetchImageError(502, "could not fetch image")
         return await asyncio.to_thread(_validate_image, data, cap)
     raise FetchImageError(502, "too many redirects")
+
+
+_SKIP_TAGS = frozenset({"script", "style", "noscript", "template", "title", "head", "meta", "link"})
+_VOID_TAGS = frozenset({
+    "area", "base", "br", "col", "embed", "hr", "img", "input",
+    "link", "meta", "param", "source", "track", "wbr",
+})
+_SVG_HTML_POINTS = frozenset({"foreignobject", "desc", "title"})
+_PARA_TAGS = frozenset({"p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "hr"})
+_LINE_TAGS = frozenset({
+    "div", "li", "tr", "table", "section", "article", "header",
+    "footer", "figure", "figcaption", "dt", "dd", "ul", "ol",
+})
+_DATA_MIMES = frozenset({
+    "data:image/png", "data:image/jpeg", "data:image/jpg", "data:image/webp", "data:image/gif",
+})
+
+
+def _css_val(val: str) -> str:
+    s = val.strip().lower()
+    return s[:-10].strip() if s.endswith("!important") else s
+
+
+def _is_tiny_dim(val: str | None) -> bool:
+    if val is None:
+        return False
+    s = _css_val(val)
+    s = s[:-2].strip() if s.endswith("px") else s
+    try:
+        return 0 <= float(s) <= 2
+    except ValueError:
+        return False
+
+
+def _usable_image_src(src: str, origin: str) -> bool:
+    low = src.lower()
+    if low.startswith(("http://", "https://")):
+        try:
+            return not urlsplit(src).path.lower().endswith(".svg")
+        except ValueError:
+            return False
+    if low.startswith("data:image/"):
+        return low.split(",", 1)[0].split(";", 1)[0].strip() in _DATA_MIMES
+    return bool(origin and origin.lower().startswith(("http://", "https://"))
+                and src.startswith(f"blob:{origin}/"))
+
+
+class _PasteParser(HTMLParser):
+    def __init__(self, origin: str):
+        super().__init__(convert_charrefs=True)
+        self.origin, self.parts, self.text = origin, [], ""
+        self.started, self.line_start, self.pending = False, True, 0
+        self.stack: list[list] = []  # [tag, hidden, pre, child_foreign, cell_count]
+
+    def _hidden(self) -> bool:
+        return any(f[1] for f in self.stack)
+
+    def _flush_breaks(self) -> None:
+        if self.started and self.pending:
+            self.text = self.text.rstrip(" \t") + "\n" * self.pending
+            self.pending, self.line_start = 0, True
+
+    def _flush_text(self) -> None:
+        if self.text and (self.text.strip() or "\n" in self.text):
+            self.parts.append({"text": self.text})
+        self.text = ""
+
+    def _emit(self, chunk: str) -> None:
+        if self._hidden():
+            return
+        clean = (chunk.replace("\u200b", "").replace("\u00a0", " ")
+                 .replace("\r\n", "\n").replace("\r", "\n"))
+        if not clean:
+            return
+        if any(f[2] for f in self.stack):
+            self._flush_breaks()
+            self.text += clean
+            self.started, self.line_start = True, clean.endswith("\n")
+            return
+        core = " ".join(clean.split())
+        lead = " " if clean[0] in " \t\n" else ""
+        trail = " " if clean[-1] in " \t\n" and core else ""
+        collapsed = lead + core + trail
+        if collapsed == " " and (self.line_start or self.pending or self.text.endswith(" ")):
+            return
+        self._flush_breaks()
+        if (self.line_start or self.text.endswith(" ")) and collapsed.startswith(" "):
+            collapsed = collapsed[1:]
+        if collapsed:
+            self.text += collapsed
+            self.started, self.line_start = True, False
+
+    def handle_data(self, data: str) -> None:
+        self._emit(data)
+
+    def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
+        if tag == "body":
+            self.handle_endtag("head")
+        attrs = {k.lower(): ("" if v is None else v) for k, v in attrs_list}
+        styles = {
+            k.strip().lower(): _css_val(v)
+            for d in attrs.get("style", "").split(";") if ":" in d
+            for k, v in (d.split(":", 1),)
+        }
+        hide = (tag in _SKIP_TAGS or "hidden" in attrs
+                or styles.get("display") == "none" or styles.get("visibility") == "hidden")
+        if tag == "br":
+            if not self._hidden() and not hide and self.started:
+                self.pending = min(self.pending + 1, 2)
+            return
+        if tag == "img":
+            w = attrs["width"] if "width" in attrs else styles.get("width")
+            h = attrs["height"] if "height" in attrs else styles.get("height")
+            if self._hidden() or hide or _is_tiny_dim(w) or _is_tiny_dim(h):
+                return
+            src, alt = attrs.get("src", "").strip(), attrs.get("alt", "").strip()
+            if _usable_image_src(src, self.origin):
+                self._flush_breaks()
+                self._flush_text()
+                self.parts.append({"src": src, "alt": alt})
+                self.started, self.line_start = True, False
+            elif alt:
+                self._emit(alt)
+            return
+        if not self._hidden() and not hide:
+            if tag in _PARA_TAGS and self.started:
+                self.pending = max(self.pending, 2)
+            elif tag in _LINE_TAGS and self.started:
+                self.pending = max(self.pending, 1)
+            if tag in ("td", "th"):
+                for frame in reversed(self.stack):
+                    if frame[0] == "tr":
+                        if frame[4] and self.started and not self.pending:
+                            self.text += "\t"
+                        frame[4] += 1
+                        break
+        if tag not in _VOID_TAGS:
+            foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
+            self.stack.append([tag, hide, tag == "pre", foreign and tag not in _SVG_HTML_POINTS, 0])
+
+    def handle_startendtag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
+        foreign = tag in ("svg", "math") or (bool(self.stack) and self.stack[-1][3])
+        self.handle_starttag(tag, attrs_list)
+        if foreign and tag not in _VOID_TAGS:
+            self.handle_endtag(tag)
+
+    def handle_endtag(self, tag: str) -> None:
+        if not self._hidden() and self.started:
+            if tag in _PARA_TAGS:
+                self.pending = max(self.pending, 2)
+            elif tag in _LINE_TAGS:
+                self.pending = max(self.pending, 1)
+        for i in range(len(self.stack) - 1, -1, -1):
+            if self.stack[i][0] == tag:
+                del self.stack[i:]
+                break
+
+    def finish(self) -> list[dict[str, str]]:
+        self.close()
+        self.text = self.text.rstrip(" \t")
+        self._flush_text()
+        return self.parts
+
+
+def parse_paste_html(
+    html: str, *, origin: str = "", include_text_only: bool = False,
+) -> list[dict[str, str]]:
+    """Extract ordered text and raster-image parts from clipboard HTML."""
+    if not html or (not include_text_only and "<img" not in html.lower()):
+        return []
+    parser = _PasteParser(origin)
+    parser.feed(html)
+    parts = parser.finish()
+    return parts if (include_text_only or any("src" in p for p in parts)) else []
