@@ -550,10 +550,15 @@ def turn_live(pane: Pane, text: str) -> bool | None:
     as over. Claude's transcript is not read for this: a turn it closes can leave background
     agents working, and whether the pane is busy is the model's read of the screen. agy's
     is its own list of conversations (_agy_live)."""
-    if (agy := _agy_live(pane)) is not None:
-        return agy
+    if _agy_front(pane):
+        return _agy_live(pane)
     path = _codex_file(pane, text)
     return _follow(path)[0] if path else None
+
+
+def _agy_front(pane: Pane) -> bool:
+    """Whether agy is the program in front in `pane`."""
+    return bool(pane.pid) and _host_tool(pane) == "antigravity"
 
 
 def _agy_live(pane: Pane) -> bool | None:
@@ -561,7 +566,7 @@ def _agy_live(pane: Pane) -> bool | None:
     (True), not (False), or cannot say (None: no agy in front, or no row for it yet). agy
     prints no mark when a turn ends, and a turn paused on its background work looks ended on
     screen; the list it writes for Agent View knows."""
-    if not pane.pid or _host_tool(pane) != "antigravity":
+    if not _agy_front(pane):
         return None
     group = tmux.proc_stat(pane.pid)[5:6]  # the terminal's foreground group
     front = [p for p in tmux.processes(pane.pid) if tmux.proc_read(p, "comm").strip() == "agy"
@@ -616,8 +621,8 @@ def read_pane(pane: Pane, text: str) -> PaneTranscript:
     if (last_reply, turn_live, turn, model) != _READERS:
         return PaneTranscript(last_reply(pane, text), turn_live(pane, text),
                               turn(pane, text), model(pane, text))
-    if (agy := _agy_live(pane)) is not None:  # agy in front of a suspended Claude or Codex
-        return PaneTranscript(None, agy, None, None)
+    if _agy_front(pane):  # in front of a suspended Claude or Codex: theirs is not on screen
+        return PaneTranscript(None, _agy_live(pane), None, None)
     claude, codex = _claude_file(pane), _codex_file(pane, text)
     if not (path := claude or codex):
         return PaneTranscript(None, None, None, None)
