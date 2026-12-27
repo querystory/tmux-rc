@@ -58,6 +58,8 @@ def _stubs(tmp_path_factory):
         # (tmux.server_env), and a profile can take a second or more, every time. That one
         # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.
         patch.setattr(tmux, "subprocess", _NoLoginShell())
+        # Nor the agents installed on the dev's machine: a test that wants some names its own.
+        patch.setattr(tmux, "AGENT_DIRS", ())
         yield
 
 

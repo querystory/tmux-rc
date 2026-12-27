@@ -103,8 +103,8 @@ def _never_runs(monkeypatch):
 
 # `_unavailable` is given the tmux server's PATH by its callers and declines outright when
 # that is None (not knowing is not evidence — see the function). These tests are about the
-# PARSING, so they hand it a real-but-empty list: tmux answered, and it has nothing.
-NO_PATH = "/nonexistent-tmux-path-for-tests"
+# PARSING, so they hand it a list that holds `sh` and none of the agents.
+NO_PATH = "/bin"
 
 
 def unavailable(command):
@@ -116,9 +116,10 @@ def _pin_tmux_path(monkeypatch):
     """Consulting the tmux server's PATH means shelling out to a real tmux, so without
     this every test here would quietly agree with whatever server the machine happens to
     be running and with whoever started it — passing locally and failing in CI, which
-    installs tmux and starts nothing. Pinned to a known-empty list; the handful of tests
+    installs tmux and starts nothing. Pinned to a list with no agents; the handful of tests
     that are ABOUT the tmux side override it."""
     monkeypatch.setattr(T, "server_path", lambda: NO_PATH)
+    monkeypatch.setattr(T, "session_path", lambda _session: T.server_path())
 
 
 def _launch(launcher, session="work"):
@@ -132,7 +133,7 @@ def _offered():
 def test_new_window_runs_configured_command(monkeypatch):
     _resolves(monkeypatch)
     calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), "%42")[1])
+    monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%42")[1])
     r = _launch("Claude")
     assert r.status_code == 200 and r.json()["pane_id"] == "%42"
     argv = next(a for a in calls if a[0] == "new-window")
@@ -183,7 +184,7 @@ def test_new_window_allows_a_command_only_tmux_can_find(monkeypatch):
     monkeypatch.setattr(S.shutil, "which",
                         lambda c, path=None: "/opt/agents/bin/codex" if path else None)
     opened = []
-    monkeypatch.setattr(T, "_run", lambda argv: (opened.append(argv), "%7")[1])
+    monkeypatch.setattr(T, "_run", lambda argv, **_: (opened.append(argv), "%7")[1])
     r = _launch("Codex")
     assert r.status_code == 200 and opened, "a launcher tmux can run must not be refused"
 
@@ -195,7 +196,7 @@ def test_new_window_allows_a_command_when_tmux_cannot_say(monkeypatch):
     _configure(monkeypatch, {"label": "Codex", "command": "codex", "icon": "codex"})
     monkeypatch.setattr(T, "server_path", lambda: None)
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: None)
-    monkeypatch.setattr(T, "_run", lambda argv: "%7")
+    monkeypatch.setattr(T, "_run", lambda argv, **_: "%7")
     r = _launch("Codex")
     assert r.status_code == 200
     assert "unavailable" not in _offered()[0]
@@ -214,7 +215,7 @@ def test_launchers_endpoint_reads_the_tmux_path_once(monkeypatch):
 def test_new_window_allows_absolute_path_that_exists(monkeypatch, tmp_path):
     exe = executable(tmp_path / "codex", "#!/bin/sh\n")
     _configure(monkeypatch, {"label": "Codex", "command": f"{exe} --yolo"})
-    monkeypatch.setattr(T, "_run", lambda argv: "%7")
+    monkeypatch.setattr(T, "_run", lambda argv, **_: "%7")
     r = _launch("Codex")
     assert r.status_code == 200 and r.json()["pane_id"] == "%7"
 
@@ -273,7 +274,7 @@ def test_new_window_wakes_the_watcher_for_the_pane_it_made(monkeypatch):
     """The latency half of this: without the wake the new pane waits out a poll interval
     before anything publishes it, which is the delay the endpoint exists to remove."""
     _resolves(monkeypatch)
-    monkeypatch.setattr(T, "_run", lambda argv: "%42")
+    monkeypatch.setattr(T, "_run", lambda argv, **_: "%42")
     asked = []
     S.app.state.watcher = type(
         "W", (), {"request_reparse": lambda self, pane_id: asked.append(pane_id)})()
@@ -289,7 +290,7 @@ def test_new_window_succeeds_with_no_watcher_running(monkeypatch):
     """The window already exists by then, so a watcher that isn't up must not turn a
     success into a 500 — the next ordinary tick finds the pane regardless."""
     _resolves(monkeypatch)
-    monkeypatch.setattr(T, "_run", lambda argv: "%42")
+    monkeypatch.setattr(T, "_run", lambda argv, **_: "%42")
     assert getattr(S.app.state, "watcher", None) is None
     r = _launch("Claude")
     assert r.status_code == 200 and r.json()["pane_id"] == "%42"
@@ -351,7 +352,7 @@ def test_a_quota_blocked_pane_restarts_on_a_launcher(monkeypatch, activity, birt
     monkeypatch.setattr(T, "list_panes", lambda: [pane])
     monkeypatch.setattr(T, "find_pane", lambda target: pane if target == "%9" else None)
     calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: calls.append(argv) or tmux_says)
+    monkeypatch.setattr(T, "_run", lambda argv, **_: calls.append(argv) or tmux_says)
     monkeypatch.setattr(S.plan_usage, "personal_agy", lambda pid: personal and pid == "111")
     state = {"pane_id": "%9", "activity": activity, "birth": "111"}
     S.app.state.watcher = type("W", (), {"states": [state],

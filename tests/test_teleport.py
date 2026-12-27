@@ -112,7 +112,7 @@ def test_teleport_opens_the_window_in_the_sessions_checkout(client, tmp_path, mo
     _signed_in(tmp_path, monkeypatch, SESSION)
     here = _repo(tmp_path / "planner", "https://github.com/example-org/seed-planner.git")
     calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), "%42")[1])
+    monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%42")[1])
     r = client.post("/api/teleport", json={"session": "work", "cloud": f"claude.ai/code/{SID}"})
     assert r.status_code == 200, r.text
     assert r.json() == {"ok": True, "pane_id": "%42", "repo": "example-org/seed-planner",
@@ -142,7 +142,7 @@ def test_the_lookup_and_the_launch_share_one_account_under_tmuxs_home(
                         if session is None else {"CLAUDE_CONFIG_DIR": at(var)})
     monkeypatch.setattr(S.accounts, "find", lambda d, p: {"dir": d, "default": True})
     calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), "%42")[1])
+    monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%42")[1])
     body = {"session": "work", "cloud": SID, **({"account": account} if account else {})}
     assert client.post("/api/teleport", json=body).status_code == 200
     argv = calls[0][calls[0].index("--") + 1:]
@@ -153,16 +153,16 @@ def test_the_lookup_and_the_launch_share_one_account_under_tmuxs_home(
 def test_single_pane_mode_opens_no_window(client, monkeypatch):
     """The watcher publishes only TMUXRC_TARGET, so the new window could never be shown."""
     monkeypatch.setenv("TMUXRC_TARGET", "%3")
-    monkeypatch.setattr(T, "_run", lambda argv: pytest.fail("must not run"))
+    monkeypatch.setattr(T, "_run", lambda argv, **_: pytest.fail("must not run"))
     r = client.post("/api/teleport", json={"session": "work", "cloud": SID})
     assert r.status_code == 409 and "single-pane" in r.json()["detail"], r.text
 
 
 def test_a_title_ending_in_a_semicolon_does_not_end_the_tmux_command(monkeypatch):
     calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), "%1")[1])
+    monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%1")[1])
     T.new_window("work", "Sort the seed list;", ["claude"])
-    assert calls[0][calls[0].index("-n") + 1] == "Sort the seed list\\;"
+    assert calls[-1][calls[-1].index("-n") + 1] == "Sort the seed list\\;"
 
 
 @pytest.mark.parametrize(("body", "reply", "status", "says"), [
@@ -178,6 +178,6 @@ def test_a_title_ending_in_a_semicolon_does_not_end_the_tmux_command(monkeypatch
 ])
 def test_a_refusal_opens_no_window(client, tmp_path, monkeypatch, body, reply, status, says):
     _signed_in(tmp_path, monkeypatch, reply)
-    monkeypatch.setattr(T, "_run", lambda argv: pytest.fail("must not run"))
+    monkeypatch.setattr(T, "_run", lambda argv, **_: pytest.fail("must not run"))
     r = client.post("/api/teleport", json={"session": "work", **body})
     assert r.status_code == status and says in r.json()["detail"], r.text
