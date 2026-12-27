@@ -198,8 +198,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
   // New session's sheet, comparing: on the list and on a run, as one run opens straight in. One
   // button, moved into each repaint's head, so the sheet's close still has it to focus.
-  const start = document.createRange().createContextualFragment('<button type="button" class="primary start-session" data-act="new">New comparison</button>').firstChild;
-  const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
+  const start = document.createRange().createContextualFragment('<button type="button" class="primary start-session" data-act="new" data-list>New comparison</button>').firstChild;
+  const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" data-list aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
     for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
@@ -227,7 +227,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
-    if (listState === false) card.querySelector(".landing-head").insertAdjacentHTML("afterend", '<p class="muted">The comparisons could not be read. <button type="button" data-act="refresh">Try again</button></p>'); // what shows may be out of date
+    if (listState === false) card.querySelector(".landing-head").insertAdjacentHTML("afterend", '<p class="muted">The comparisons could not be read. <button type="button" data-act="refresh" data-list>Try again</button></p>'); // what shows may be out of date
     card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
     if (!runs.length && listState !== null) card.append(start); // one button across repaints, so closing its sheet returns focus to it
     const same = on?.isConnected ? on : !kept ? null : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
@@ -271,12 +271,12 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     } catch (err) { notice(err.detail || err.message, path === "commit" ? 20000 : 6000); } // a hook's reason takes reading
     busy = false; render(); read();
   }
-  dialog.addEventListener("close", () => { if (dialog._opener === start && !start.isConnected && card.isConnected) newButton.focus({ preventScroll: true }); }); // a first run came meanwhile: the + is the way in now
+  dialog.addEventListener("close", () => { if (dialog._opener === start && !start.isConnected && card.isConnected && !dialog.open && document.activeElement === document.body) newButton.focus({ preventScroll: true }); }); // a first run came meanwhile: the + is the way in now
   card.addEventListener("toggle", (e) => { const k = e.target.dataset?.file; if (k) { if (e.target.open) opened.add(k); else opened.delete(k); } }, true);
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button")?.dataset;
     if (!b) return;
-    if (b.act !== "new") at ??= current()?.id ?? null; // a tap in the run a list opened keeps it open
+    if (!("list" in b)) at ??= current()?.id ?? null; // a tap in the run a list opened keeps it open; New comparison and Try again leave it to the list
     if (b.run || b.act === "runs") {
       const box = card.closest("#landing"), top = b.run ? 0 : listTop; // a run from its name, the list from where it was left
       if (b.run) listTop = box.scrollTop;
