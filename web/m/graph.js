@@ -757,8 +757,6 @@ export function renderGraphView(root, panes, ctx) {
     document.addEventListener('keydown', e => {
       if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('dialog:modal') || e.target.closest?.('dialog')) return; // a drawer, a sheet or docked Chat takes its own Escape
       if (!root.isConnected) return;
-      const menu = root.querySelector('.fg-top[open]'); // an open Top menu closes first, wherever the focus is
-      if (menu) { e.preventDefault(); menu.open = false; return; }
       const x = !root.classList.contains('sess') && box.querySelector(':scope > .fg-pop .fg-x');
       if (x) { e.preventDefault(); x.click(); } else if (root.classList.contains('sess') && hv.close()) e.preventDefault(); else full(false);
     });
@@ -774,6 +772,9 @@ export function renderGraphView(root, panes, ctx) {
       const card = box.querySelector(':scope > .fg-pop');
       (card?.querySelector('[data-open]') || card?.querySelector('.fg-x'))?.focus();
     };
+    // An open Top menu takes Escape first, wherever the focus is in the view: captured, before the
+    // map's own Escape (closing a session) or full screen's.
+    root.addEventListener('keydown', e => { const menu = e.key === 'Escape' && root.querySelector('.fg-top[open]'); if (menu) { e.preventDefault(); e.stopPropagation(); menu.open = false; } }, true);
     box.addEventListener('click', e => { // before the card's own Close runs
       if (!e.target.closest('.fg-pop .fg-x') || !root._opener) return;
       const b = root._opener; root._opener = null;

@@ -89,13 +89,13 @@ function topRow(nodes, W, top) {
   const raw = new Map(), by = new Map();
   for (const n of nodes) {
     const k = key(n);
-    if (!by.has(k)) { by.set(k, []); raw.set(k, dims.map(d => d === 'account' ? n.account || 'Other' : d === 'who' && who ? (n.steered ? 'You' : 'Your agents') : part(n, d))); }
+    if (!by.has(k)) { by.set(k, []); raw.set(k, dims.map(d => d === 'account' ? (n.account || 'Other').replace(/@.*/, '') : d === 'who' && who ? (n.steered ? 'You' : 'Your agents') : part(n, d))); }
     by.get(k).push(n);
   }
   // Ranked and sized by sessions, a folded loop's runs each counted, as the box's number says.
   let groups = [...by].sort((a, b) => who ? (a[0] === 'You' ? -1 : 1) : runs(b[1]) - runs(a[1]));
   // As many boxes as hold a name at the width (four and Other on a phone), never more than six to read.
-  const MIN = who ? 110 : 65, most = Math.max(2, Math.min(6, Math.floor(W / MIN))), room = n => W - 4 - 10 * (n - 1);
+  const MIN = who ? 110 : 65, most = Math.max(2, Math.min(6, Math.floor((W + 6) / (MIN + 10)))), room = n => W - 4 - 10 * (n - 1); // the gaps counted
   if (groups.length > most) {
     const rest = groups.slice(most - 1).flatMap(g => g[1]);
     groups = [...groups.slice(0, most - 1), ['Other', rest]];
@@ -114,7 +114,7 @@ function topRow(nodes, W, top) {
   // instead ("…north", "…south"); boxes alike even so are numbered.
   let fitted = lines.map((l, i) => l.map(v => fit(v, space(i))));
   // The word of a line no other box's has ("north" of company-north-work), else its end.
-  const own = (i, j) => lines[i][j].split(/[-_. ]/).find(w => w && !lines.some((l, k) => k !== i && l[j]?.split(/[-_. ]/).includes(w)));
+  const own = (i, j) => lines[i][j].split(/[-_. ]/).filter(w => w && !lines.some((l, k) => k !== i && l[j]?.split(/[-_. ]/).includes(w))).sort((a, b) => a.length - b.length)[0]; // the shortest, likeliest to fit
   fitted = fitted.map((f, i) => f.map((v, j) => v.endsWith('…') && lines.some((l, k) => k !== i && l[j] != null && l[j] !== lines[i][j] && l[j].startsWith(v.slice(0, -1)))
     ? own(i, j) ? fit(own(i, j), space(i)) : `…${lines[i][j].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : v));
   fitted = fitted.map((f, i) => fitted.some((g, j) => j !== i && g.join() === f.join()) ? [...f.slice(0, -1), `${fit(f.at(-1), space(i) - 16)} ${i + 1}`] : f);

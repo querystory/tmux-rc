@@ -136,7 +136,7 @@ test("ticked together, who and tool break the top row into combined boxes, a lin
 });
 
 test("combined accounts that fit alike keep the distinguishing ends on the account line", () => {
-  const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: i % 10 ? "codex" : ["codex-company-north-work", "codex-company-south-work", "codex-lab"][(i / 10) % 3], account_dir: "" }));
+  const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: i % 10 ? "codex" : ["codex-companydepartmentreallylong-north", "codex-companydepartmentdifferentlong-south", "codex-lab"][(i / 10) % 3], account_dir: "" }));
   const L = layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["account", "tool"]);
   const first = [...L.svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
   assert.equal(new Set(first).size, first.length, `alike: ${first}`);
@@ -150,4 +150,13 @@ test("the top row's boxes never run past the picture's width", () => {
     const last = L.boxes.at(-1);
     assert.ok(last[0] + last[1] <= 358 + 0.5, `${top}: ends at ${last[0] + last[1]}`);
   }
+});
+
+test("an account named after an address never shows it, and the busiest box keeps its share on a phone", () => {
+  const twin = sessions.map((s, i) => ({ ...s, tool: "claude", account: i % 2 ? "claude-alex@example.com" : "claude-alex@example.net", account_dir: `d${i % 2}` }));
+  const L = layout({ areas, sessions: twin, links: [] }, 720, 1e4, 18, 30, ["account"]);
+  assert.ok(!/@/.test(L.svg), "no address in the top row");
+  const skew = sessions.map((s, i) => ({ ...s, account: i < 5 ? `acct-${i}` : "acct-busy", account_dir: i < 5 ? `x${i}` : "busy", runs: 1 }));
+  const B = layout({ areas, sessions: skew, links: [] }, 358, 1e4, 18, 30, ["account"]).boxes;
+  assert.ok(B[0][1] > B.at(-1)[1] * 1.5, `the busiest box is wider: ${B.map((b) => Math.round(b[1]))}`);
 });
