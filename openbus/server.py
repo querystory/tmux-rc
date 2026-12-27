@@ -3209,8 +3209,12 @@ async def compose(pane_id: str, request: Request):
         return await _compose(pane_id, request)
     except Exception as error:
         _audit(request, "compose", pane_id, outcome=f"error: {error}"[:80])
-        if isinstance(error, tmux.PaneChangedError):
-            raise HTTPException(409, str(error)) from error
+        # `typed`, not the error's type, says whether the pane holds part of the draft: any
+        # refusal can come after its first segment (_deliver_composer).
+        refused, typed = isinstance(error, tmux.PaneChangedError), hasattr(error, "typed")
+        if refused or typed:
+            raise HTTPException(409, {"message": str(error) if refused else "The terminal failed.",
+                                      "typed": typed}) from error
         raise
 
 
@@ -3273,19 +3277,22 @@ async def _compose(pane_id: str, request: Request):
     if not (secret or "").isprintable():  # a newline or ^D would end the read early,
         raise HTTPException(400, "a password is printable text")  # the rest run as input
     if birth and birth != pane.pid:  # a draft or a password, never into another incarnation
-        raise tmux.PaneChangedError("Pane changed; nothing was sent.")
+        raise tmux.PaneChangedError("The pane now runs something else.")
     if page is not None:  # which page it is about, from the folder, never from the client
         line = _scratch_dir and await asyncio.to_thread(scratch.about, Path(_scratch_dir), page)
         if secret or not line:
             raise HTTPException(400, "no such scratch page")
         # The whole page the user saw, attached as a pasted image is, and said so when cut
-        # short; a failed render sends the words alone.
+        # short; a failed render sends the words alone. It goes last, so the line and the
+        # words are one paste: the line typed alone could be all that arrived.
         drawn = shot and await asyncio.to_thread(
             scratch_sidecars.capture, Path(_scratch_dir), WEB_DIR, page, view,
             (min(int(shot[1]), 2000), min(int(shot[2]), 2000)), int(shot[3]), dark=bool(shot[4]))
         png, height, full = drawn or (None, 0, 0)
         cut = [f" (screenshot cut at {height} of {full} px) "] if full > height else []
-        segments[:0] = [line, *([(png, _stage_file(png, "image/png")), *cut] if png else [])]
+        words = segments.pop(0) if isinstance(segments[0], str) else ""
+        segments[:0] = [line + words]
+        segments += [(png, _stage_file(png, "image/png")), *cut] if png else []
     # A message and its Enter at a picker answer it (push.typed_held): held (a rendered
     # screenshot too: checked after it, as the screen may change meanwhile), and the phone
     # says why and offers to send it anyway, into the pane it checked. A password is the
@@ -3322,20 +3329,27 @@ def _draft_attempt(pane_id: str, expected_pid: str, segments: list, *, typed: bo
 
 
 def _deliver_composer(pane_id: str, expected_pid: str, segments: list) -> str | None:
-    """Type a whole draft under one lock; returns the last file's delivery mode, if any."""
-    mode = None
+    """Type a whole draft under one lock; returns the last file's delivery mode, if any.
+    An error once a segment is in the pane carries `typed`."""
+    mode, typed = None, False
     with tmux.send_transaction(pane_id) as identity:
         # Include time spent uploading and waiting for the lock in the identity guard.
         if identity != expected_pid:
-            raise tmux.PaneChangedError("Pane changed while uploading; draft was not sent.")
-        for segment in segments:
+            raise tmux.PaneChangedError("The pane changed during the upload.")
+        try:
+            for segment in segments:
+                tmux.check_pane(pane_id, identity)
+                if isinstance(segment, str):
+                    tmux.send_keys(pane_id, segment, enter=False, expected_pid=identity, paste=True)
+                else:
+                    mode = _deliver_image(pane_id, *segment, identity)
+                typed = typed or segment != ""
             tmux.check_pane(pane_id, identity)
-            if isinstance(segment, str):
-                tmux.send_keys(pane_id, segment, enter=False, expected_pid=identity, paste=True)
-            else:
-                mode = _deliver_image(pane_id, *segment, identity)
-        tmux.check_pane(pane_id, identity)
-        tmux.send_keys(pane_id, "", enter=True, expected_pid=identity)
+            tmux.send_keys(pane_id, "", enter=True, expected_pid=identity)
+        except Exception as error:
+            if typed:
+                error.typed = True
+            raise
     return mode
 
 

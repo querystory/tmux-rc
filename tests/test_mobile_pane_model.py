@@ -846,7 +846,8 @@ test("A password whose send failed is not put back, and one typed since stays", 
   }
 });
 
-const rejectedSends = [[active, 404, true], [other, 404, false], [active, 500, false]];
+const rejectedSends = [[active, 404, true], [other, 404, false],
+  [active, 500, false], [active, 409, false]];
 for (const method of ["compose", "sendKeys"]) {
   for (const [id, status, clear] of rejectedSends) {
     test(`${method} handles HTTP ${status} for ${id}`, async () => {
@@ -864,7 +865,8 @@ for (const method of ["compose", "sendKeys"]) {
       ]);
       assert.deepEqual(Array.from(draft.segments()), message);
       assert.equal(notices.at(-1), method === "compose"
-        ? "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
+        ? status === 404 ? "Nothing was sent: the request failed."
+          : "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
         : "Delivery could not be confirmed. Check the terminal before retrying.");
       assert.equal(context.launched, clear ? null : launch);
       assert.deepEqual(navigations, clear ? [leavePane] : []);
