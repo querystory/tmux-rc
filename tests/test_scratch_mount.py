@@ -1,6 +1,7 @@
 """/scratch/ serves TMUXRC_SCRATCH_DIR read-only, and nothing at all unless it is set.
 The mount is decided at import, so each case runs in a fresh interpreter."""
 
+import json
 import os
 import subprocess
 import sys
@@ -275,6 +276,16 @@ server.app.state.scratch_index = SimpleNamespace(root=root, active=False,
 c.get("/scratch/")
 print(len(reads))
 server.app.state.scratch_index = kept
+# Drawn ahead of a visit, it asks for thumbnails alone: a description (the model) is asked for
+# by the visit, as before
+asks = []
+server.app.state.watcher.use_llm = True
+server.scratch_sidecars.queue = lambda _r, _w, _l, describe=True, then=None: asks.append(describe)
+server._gallery.clear()
+server._redraw()
+warm = list(asks)
+c.get("/scratch/")
+print(int(warm == [False] and asks == [False, True]))
 """
 
 
@@ -319,7 +330,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
         1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1,
-        1, 2, 1]
+        1, 2, 1, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):
@@ -347,8 +358,8 @@ print(int("Saved" in first), int("Fresh" in c.get("/scratch/").text),
 
 def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
     # The first visit after a restart gets the page last drawn at once, not drawn on it; the
-    # keeper's first draw replaces it and the open copy's check sees a change. Scratch moved
-    # elsewhere shows none of it.
+    # keeper's first draw replaces it and the open copy's check sees a change. Under another
+    # tmux server (its cards' panes are others) or with scratch elsewhere, none of it shows.
     page = tmp_path / "scratch" / "page"
     page.mkdir(parents=True)
     (page / "index.html").write_text("<title>Saved</title>")
@@ -356,6 +367,12 @@ def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
     assert _probe(env, tmp_path, RESTART) == [1, 0, 0]  # nothing saved: drawn on the visit
     (page / "index.html").write_text("<title>Fresh</title>")
     assert _probe(env, tmp_path, RESTART) == [1, 1, 1]  # Saved: not drawn on the visit
+    saved = tmp_path / "state" / "tmux-rc" / "gallery.json"  # the user's alone
+    assert saved.stat().st_mode & 0o077 == saved.parent.stat().st_mode & 0o077 == 0
+    other = {k: [*v[:2], "other"] for k, v in json.loads(saved.read_text()).items()}
+    saved.write_text(json.dumps(other))  # its cards' panes in another tmux server
+    (page / "index.html").write_text("<title>Saved</title>")
+    assert _probe(env, tmp_path, RESTART) == [1, 0, 0]
     (tmp_path / "other").mkdir()
     assert _probe({**env, "TMUXRC_SCRATCH_DIR": str(tmp_path / "other")}, tmp_path,
                   RESTART) == [0, 0, 0]

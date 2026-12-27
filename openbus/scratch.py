@@ -332,8 +332,9 @@ def load(store: Path | None, empty: list | dict) -> list | dict:
 
 
 def save(store: Path, data: list | dict) -> None:
-    store.parent.mkdir(parents=True, exist_ok=True)
+    store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     tmp = store.with_suffix(f".{threading.get_ident()}.tmp")  # each request its own
+    tmp.touch(0o600)  # what pages say, and where: the user's alone
     tmp.write_text(json.dumps(data))
     tmp.replace(store)
 
@@ -471,7 +472,7 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
     listing."""
     panes = {s.get("pane_id"): s for s in states}
     read = functools.cache(tmux.proc_stat)  # as _progress reads
-    return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
+    return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb_id"],
                               i["title"], i["description"], i["updating"], i["publish"],
                               i["publish_failed"], i["session_id"] or i["missed"])
                              for i in listed),

@@ -310,6 +310,22 @@ def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     assert S._worker is None  # nothing new to do
 
 
+def test_a_thumbnail_asked_for_alone_still_leaves_the_description_to_ask(tmp_path, monkeypatch):
+    done = []
+    monkeypatch.setattr(S, "shoot", lambda *_a, **_k: done.append("shot"))
+    monkeypatch.setattr(S, "describe", lambda *_: done.append("said"))
+    monkeypatch.setattr(S, "_tried", set())
+    monkeypatch.setattr(S, "_done", set())
+    monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
+    _page(tmp_path)
+    for describe in (False, True):  # the gallery drawn before its first visit, then the visit
+        S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path), describe=describe,
+                then=lambda _i: done.append("then"))
+        while (worker := S._worker) is not None:
+            worker.join()
+    assert done == ["shot", "said"]  # neither wrote anything: its copy is not synced again
+
+
 def test_a_worker_that_cannot_serve_lets_the_next_listing_start_another(tmp_path, monkeypatch):
     said = []
     monkeypatch.setattr(S, "_tried", set())
@@ -344,6 +360,7 @@ def test_a_failed_shot_still_gets_a_description(tmp_path, monkeypatch):
 
 def test_a_description_missed_while_the_model_is_out_is_asked_again(tmp_path, monkeypatch):
     calls = []
+    monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
     monkeypatch.setattr(S, "_tried", set())
     monkeypatch.setattr(S, "_done", set())
     monkeypatch.setattr(S, "shoot", lambda *_: calls.append("shot"))
@@ -411,6 +428,7 @@ def test_the_foot_of_a_page_is_in_its_shot(tmp_path, page):
 
 def test_a_folder_archived_before_its_shot_is_shot_once_restored(tmp_path, monkeypatch):
     shots = []
+    monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
     monkeypatch.setattr(S, "_tried", set())
     monkeypatch.setattr(S, "_done", set())
     monkeypatch.setattr(S, "describe", lambda *_: "Said.")

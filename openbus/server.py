@@ -3464,11 +3464,12 @@ if _scratch_dir:
     def _republish(item: dict) -> None:
         scratch_publish.ready(Path(_scratch_dir), item["name"], WEB_DIR, app.state.push.sender.send)
 
-    def _sidecars(listed: list[dict]) -> None:
+    def _sidecars(listed: list[dict], *, describe: bool = True) -> None:
         """Queue the listed folders' missing thumbnails and descriptions; a published one is
         copied again once they are made, so its copy has the new thumbnail."""
         scratch_sidecars.queue(Path(_scratch_dir), WEB_DIR, listed,
-                               getattr(app.state.watcher, "use_llm", False), then=_republish)
+                               describe and getattr(app.state.watcher, "use_llm", False),
+                               then=_republish)
 
     @app.get("/api/panes/{pane_id}/scratch")
     def pane_scratch(pane_id: str) -> list[dict]:
@@ -3485,10 +3486,11 @@ if _scratch_dir:
 
     _drawing = threading.Lock()
 
-    def _redraw() -> None:
+    def _redraw() -> list[dict] | None:
         """Draw the gallery again if what it shows changed (scratch.drawn_from): every two
         seconds (_keep_gallery), after a change made from it (scratch_act) and for a visit
-        with nothing drawn. The open gallery reloads once its page shows something else."""
+        with nothing to serve. The open gallery reloads once its page shows something else.
+        The listing it read, None if it failed."""
         try:
             with _drawing:
                 # Whether the panes were read yet, asked first: drawn before, drawn again.
@@ -3498,9 +3500,11 @@ if _scratch_dir:
                 drawn_from = partial(scratch.drawn_from, unresolved, states)
                 if _gallery.get("key") == (drawn_from(_gallery.get("panes", ())), publishing,
                                            booted, scratch_sidecars.shooting(unresolved)):
-                    return
+                    return unresolved
                 bound = scratch.load(scratch.BINDINGS, {})
-                page = scratch.page(Path(_scratch_dir), *_who(), _sidecars, _docs(),
+                # Thumbnails alone: what a page says goes to the model only for a visit (_visit)
+                page = scratch.page(Path(_scratch_dir), *_who(),
+                                    partial(_sidecars, describe=False), _docs(),
                                     publishing=publishing, listed=listed, seen="LISTING_TAG")
                 seen = str(hash(page))  # whatever its cards say changed, an open copy reloads
                 panes = {i["pane"] for i in listed}  # as the cards name them now
@@ -3511,18 +3515,26 @@ if _scratch_dir:
                 _gallery.update(key=None if moved else key, panes=panes,
                                 drawn=(f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)),
                                        seen))  # its script's, after every card
-                scratch.save(_saved, {_scratch_dir: _gallery["drawn"]})
+                scratch.save(_saved, {_scratch_dir: [*_gallery["drawn"], tmux.server_uid()]})
+            return unresolved
         except Exception:  # served or done all the same: the next check draws it
             logger.warning("drawing the scratch gallery failed", exc_info=True)
+            return None
 
     def _docs() -> str:
         return "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS
 
-    def _drawn() -> tuple[str, str]:
-        """The gallery as drawn (_fresh) and its tag, else drawn now."""
-        if "drawn" not in _gallery or not _fresh():
-            _redraw()
-        return _gallery["drawn"]
+    def _drawn() -> tuple[tuple[str, str], list[dict] | None]:
+        """The gallery as drawn (_fresh) and its tag, else drawn now, with the listing read."""
+        listed = None if _fresh() else _redraw()
+        return _gallery["drawn"], listed
+
+    def _visit() -> str:
+        """The gallery as drawn, its missing sidecars asked for as a visit always has."""
+        (page, _), listed = _drawn()
+        _sidecars([i for i in (_scratch_listing() if listed is None else listed)
+                   if not i["pending"]])
+        return page
 
     @app.get("/scratch/", include_in_schema=False)
     async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
@@ -3536,13 +3548,13 @@ if _scratch_dir:
         if seen is not None:
             now = await asyncio.to_thread(lambda: scratch.tag(
                 _scratch_listing(archived=True), list(app.state.watcher.states))
-                if is_archived else _drawn()[1])
+                if is_archived else _drawn()[0][1])
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
         return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(
             Path(_scratch_dir), *_who(), _sidecars, _docs(), archived=True,
             publishing=scratch_publish.configured(), listed=_scratch_listing(archived=True))
-            if is_archived else _drawn()[0]))
+            if is_archived else _visit()))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")
 
@@ -3562,20 +3574,18 @@ if _scratch_dir:
             if publishing:
                 done = scratch_publish.act(root, body.action, body.names, WEB_DIR,
                                            app.state.push.sender.send)
-                _audit(request, f"scratch_{body.action}", "-", ",".join(done))
-                return {"done": done}
-            # deleted, a published folder's copy goes too, unless a live one of its name has it
-            gone = {n for n in body.names if body.action == "delete" and scratch_publish.hosted(
-                n) and not (scratch.named(root, n, fresh=True) or {}).get("publish")}
-            done = scratch.act(root, body.action, body.names)
-            scratch_sidecars.forget(done)
-            for name in gone.intersection(done):
-                scratch_publish.later(lambda n=name: scratch_publish.unpublish(root, n), name,
-                                      app.state.push.sender.send)
+            else:  # deleted, a published folder's copy goes too, unless a live one has its name
+                gone = {n for n in body.names if body.action == "delete"
+                        and scratch_publish.hosted(n)
+                        and not (scratch.named(root, n, fresh=True) or {}).get("publish")}
+                done = scratch.act(root, body.action, body.names)
+                scratch_sidecars.forget(done)
+                for name in gone.intersection(done):
+                    scratch_publish.later(lambda n=name: scratch_publish.unpublish(root, n), name,
+                                          app.state.push.sender.send)
         except (ValueError, PermissionError) as e:
             raise HTTPException(400, str(e)) from e
-        finally:  # drawn again before the answer, on which the gallery reloads
-            _redraw()
+        _redraw()  # before the answer, on which the gallery reloads
         _audit(request, f"scratch_{body.action}", "-", ",".join(done))
         return {"done": done}
 
@@ -3671,16 +3681,23 @@ def _scratch_index() -> ScratchIndex | None:
 
 
 # The gallery as last drawn: its page and tag, its key, the panes named. Saved beside
-# tmux-rc's state, so a restart serves the last page until its first draw lands.
+# tmux-rc's state with the tmux server its cards' panes are in, so a restart serves the last
+# page until its first draw lands.
 _saved = accounts.store_path().with_name("gallery.json")
-_gallery: dict = {"drawn": tuple(d)} if isinstance(
-    d := scratch.load(_saved, {}).get(_scratch_dir), list) and len(d) == 2 else {}
+_gallery: dict = {"drawn": tuple(d[:2]), "server": d[2]} if isinstance(
+    d := scratch.load(_saved, {}).get(_scratch_dir), list) and len(d) == 3 else {}
+
+
+def _watched() -> bool:
+    return (idx := _scratch_index()) is not None and idx.active
 
 
 def _fresh() -> bool:
-    """Whether the page as drawn is served as is: scratch is watched (the keeper draws it),
-    or it is the copy saved before the restart and no draw has landed yet."""
-    return ((idx := _scratch_index()) is not None and idx.active) or "key" not in _gallery
+    """Whether the page as drawn is served as is: kept drawn while scratch is watched, or the
+    copy saved before the restart, while no draw has landed and its panes are still these."""
+    if "key" not in _gallery:
+        return "drawn" in _gallery and _gallery["server"] == tmux.server_uid()
+    return _watched()
 
 
 async def _keep_gallery() -> None:
@@ -3691,7 +3708,7 @@ async def _keep_gallery() -> None:
     if idx := _scratch_index():
         await idx.wait_ready()
     while True:
-        if (booted := app.state.watcher.booted()) and _fresh():
+        if (booted := app.state.watcher.booted()) and (_watched() or "key" not in _gallery):
             await asyncio.to_thread(_redraw)
         await asyncio.sleep(2 if booted else 0.1)
 
