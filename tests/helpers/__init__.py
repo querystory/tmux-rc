@@ -71,7 +71,7 @@ def close_panes(name):
 def listens(file):
     """Whether a server may still be there: only no socket, or one nobody serves, says not."""
     with socket.socket(socket.AF_UNIX) as client:
-        client.setblocking(False)  # a server too busy to answer is there
+        client.settimeout(0)  # a server too busy to answer is there
         return client.connect_ex(str(file)) not in (errno.ENOENT, errno.ECONNREFUSED)
 
 
