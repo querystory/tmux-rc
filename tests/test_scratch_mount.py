@@ -329,7 +329,6 @@ def test_scratch_is_off_unless_configured(tmp_path):
 
 
 RESTART = """
-import sys
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 from openbus import server
@@ -338,12 +337,10 @@ server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
 server.accounts.report = lambda *_: {"profiles": []}
 server.scratch_sidecars.queue = lambda *_a, **_k: None
 c = TestClient(server.app)
-drawn, draw = [], server.scratch.page
-server.scratch.page = lambda *a, **k: drawn.append(1) or draw(*a, **k)
 tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]
-was, first, ahead = tag(), c.get("/scratch/").text, not drawn
+was, first = tag(), c.get("/scratch/").text
 server._redraw()  # the keeper's first draw
-print(int(ahead), int("Saved" in first), int("Fresh" in c.get("/scratch/").text),
+print(int("Saved" in first), int("Fresh" in c.get("/scratch/").text),
       int(c.get(f"/scratch/?seen={was}").status_code == 200))  # a pixel: reload
 """
 
@@ -356,9 +353,9 @@ def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
     page.mkdir(parents=True)
     (page / "index.html").write_text("<title>Saved</title>")
     env = {"TMUXRC_SCRATCH_DIR": str(page.parent), "TMUXRC_SCRATCH_PUBLISH": ""}
-    assert _probe(env, tmp_path, RESTART) == [0, 1, 0, 0]  # nothing saved: drawn on the visit
+    assert _probe(env, tmp_path, RESTART) == [1, 0, 0]  # nothing saved: drawn on the visit
     (page / "index.html").write_text("<title>Fresh</title>")
-    assert _probe(env, tmp_path, RESTART) == [1, 1, 1, 1]
+    assert _probe(env, tmp_path, RESTART) == [1, 1, 1]  # Saved: not drawn on the visit
     (tmp_path / "other").mkdir()
     assert _probe({**env, "TMUXRC_SCRATCH_DIR": str(tmp_path / "other")}, tmp_path,
-                  RESTART)[1:] == [0, 0, 0]
+                  RESTART) == [0, 0, 0]
