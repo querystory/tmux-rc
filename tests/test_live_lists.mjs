@@ -161,7 +161,8 @@ test("just loaded, a target its page is still pushing about takes the first tap"
 test("the next question's answer in the same words and place is not the one tapped, and a search ends the hold", { skip: !demo && "no Playwright" }, async () => {
   let prompt = "Ship the red one?", ask, birth, link = "https://example.com/tan-1";
   const { api, page, state, sent, answer, asking } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
-    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth: birth || p.birth, links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, ask, link } } : p));
+    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth: birth || p.birth, offers: ["! make tea"], links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, ask, link } } : p));
+  const finger = (on, type) => on.evaluate((el, type) => { el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, detail: 1 })); }, type);
   // Its answer is tapped the moment `ready` says so; whether a press on it got through to the page.
   const tap = (ready, click = true) => page.evaluate(([id, ready, click]) => {
     let from; // where it stood, for a tap that waits for it to move up
@@ -186,8 +187,17 @@ test("the next question's answer in the same words and place is not the one tapp
     prompt = "Ship the elk one?"; // the card still says fox
     assert.equal(await tap("elk"), false, "another question in the same wording took the tap");
     await pause(600);
-    birth = "another session"; // tmux gave its pane id to a new one, which asks the same
-    assert.equal(await tap(birth), false, "another session's question took the tap");
+    const replies = page.locator("#pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(asking.pane_id)}"]`) }).locator(".sb-replies button");
+    const option = await replies.evaluateAll((all) => all.find((b) => b._asks).textContent);
+    for (const button of [replies.filter({ hasText: option }).first(), replies.filter({ hasText: "Send it" })]) { // tmux gives the pane id to a new session, which asks and offers the same
+      await finger(button, "pointerdown");
+      birth = `after ${birth}`;
+      await page.waitForFunction(([b, birth]) => b._asks.includes(birth), [await button.elementHandle(), birth]);
+      await pause(600); // the hold is over
+      await finger(button, "click");
+      await pause(100);
+      assert.equal(sent.length, 0, "a press begun on one session answered another");
+    }
     ask = undefined;
     await pause(600);
     await page.route("**/api/restore", (route) => route.fulfill({ json: { candidate: null } })); // spent in another tab
@@ -203,11 +213,10 @@ test("the next question's answer in the same words and place is not the one tapp
     state.side_by_side = "picked in another tab";
     assert.equal(await up, false, "what the comparison had pushed down took the tap");
     await pause(600);
-    const nudge = (type) => page.evaluate((type) => document.querySelector("#nudge b").dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, detail: 1 })), type);
-    await nudge("pointerdown");
+    await finger(page.locator("#nudge b"), "pointerdown");
     state.nudge = { ...state.nudge, url: "https://github.com/example-org/docs/pull/81" }; // the finger is still down
     await page.waitForFunction((url) => document.querySelector("#nudge")._asks === url, state.nudge.url);
-    await nudge("click");
+    await finger(page.locator("#nudge b"), "click");
     assert.equal(new URL(page.url()).hash, "#filter=attention", "a tap on one reminder opened the next one's");
     prompt = "Ship the sky one?";
     await page.waitForFunction(() => document.querySelector("#pane-list").innerText.includes("sky"), null, { polling: "raf" });
@@ -271,6 +280,7 @@ for (const [what, viewport, hash, url, start, below] of [
     let go, asked;
     const ready = new Promise((r) => { go = r; });
     const page = await api.open({ ...demo[viewport], height: 2000 }, "light", hash, undefined, async (page) => {
+      await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.addInitScript(watch);
       asked = page.waitForRequest(url, { timeout: 20000 });
       asked.catch(() => {}); // told of below, unless something else fails first
@@ -280,13 +290,16 @@ for (const [what, viewport, hash, url, start, below] of [
     await start(page); await asked; await pause(600); // asked for, not yet answered
     // Presses what is below, at once or as it is pushed down; whether it got through.
     const press = (moved) => page.evaluate(([below, moved]) => {
-      const y = () => document.querySelector(below).getBoundingClientRect().y, from = y();
-      return tapWhen(() => (!moved || y() >= from + 5) && document.querySelector(below), false);
+      const box = () => document.querySelector(below).getBoundingClientRect(), from = box();
+      return tapWhen(() => (!moved || box().y > from.y + from.height / 2 + 1) && document.querySelector(below), false); // its middle is off where it stood
     }, [below, moved]);
+    await page.evaluate(() => window.ran.splice(0));
     const early = press(true);
     await page.evaluate(() => {}); go(); // it is watching
     assert.equal(await early, false);
     await pause(600);
+    const slid = (await page.evaluate(() => window.ran)).map((r) => r.from).filter((from) => from !== "translate(-24px, 0px)"); // that is a new one
+    assert.ok(slid.length && slid.every((from) => from.startsWith("translate(0px")), `what was pushed down came from above: ${slid}`);
     assert.equal(await press(false), true, "at rest it takes one");
   } finally { await api.close(); }
 });

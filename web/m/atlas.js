@@ -746,12 +746,13 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   radar.replaceChildren(topics); // the third card in the row under the controls
   nodes.push(sentinel, pulse);
   rebuild(root, nodes, focus);
-  root._resize = new ResizeObserver(entries => {
-    const width = Math.floor(entries[0].contentRect.width);
-    // Balanced rows of cards: as many columns as fit, then evened out so no row is an orphan.
-    const fit = Math.max(1, Math.floor(width / 230)); // one card a row on a phone, its icons across
+  // Balanced rows of cards: as many columns as fit, then evened out so no row is an orphan.
+  const columns = () => {
+    const fit = Math.max(1, Math.floor(grid.clientWidth / 230)); // one card a row on a phone, its icons across
     grid.style.gridTemplateColumns = `repeat(${Math.ceil(series.length / Math.ceil(series.length / fit)) || 1}, minmax(0, 1fr))`;
-  });
+  };
+  columns(); // now, as where the cards land is measured next (live-lists.js)
+  root._resize = new ResizeObserver(columns);
   root._resize.observe(grid);
   paints.forEach(paint => paint());
   charts.update({ words: topWords.map(([word, members]) => [word, members.length]), selectWord: searchTopic });

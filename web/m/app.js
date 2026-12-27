@@ -538,7 +538,7 @@ function updateRow(button, pane) {
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending: () => sending, asksOf: (p) => asksOf(p), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+  active: () => active, wide: () => WIDE.matches, sending: () => sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
@@ -1483,7 +1483,7 @@ function drawPage(moved = false) {
     copy.onclick = () => copyText(node._offer);
     return node;
   }, (node, value) => {
-    node._offer = value; for (const b of node.querySelectorAll("button")) b._asks = value; text(node.querySelector("code"), value);
+    node._offer = value; for (const b of node.querySelectorAll("button")) b._asks = asksOf(pane, value); text(node.querySelector("code"), value);
     const send = node.querySelector(".offer-choices button"); block(send, answered?.note || sendBlock({ sending })); send.classList.toggle("picked", picked(pane, { option: value, index: -1 }));
   });
   for (const fold of $("offers").querySelectorAll('[aria-expanded="false"]')) fold.classList.toggle("fits", fold.firstChild.scrollWidth <= fold.firstChild.clientWidth);
@@ -2207,8 +2207,8 @@ function answerOptions(question, pane) {
 const isCommand = (offer) => offer.startsWith("! ");
 // What makes a question the same ask: its prompt, context, items and subject, and its options unless
 // it is a cursor list, whose walk redraws them (a long list scrolls) under one prompt.
-// What tapping one of a pane's answers would answer: its session's question, as worded on its card, and the link that is about.
-const asksOf = (pane) => JSON.stringify([pane?.birth, questionKey(pane?.question), pane?.question?.ask || pane?.question?.prompt, askLink(pane)?.href]);
+// What a tap on a pane's card would answer: its session's `offer`, or its question, as worded on its card, and the link that is about.
+const asksOf = (pane, offer) => JSON.stringify([pane?.birth, offer ?? questionKey(pane?.question), pane?.question?.ask || pane?.question?.prompt, askLink(pane)?.href]);
 const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys]);
 // The tapped answer while its question is still the one on the card, else null. Once the
 // pane shows another question, or none, the answer has landed and is forgotten; a sent
