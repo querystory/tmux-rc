@@ -130,8 +130,8 @@ which can be undone.
 of hundreds of pages, seconds of work, so the daemon draws it ahead of any visit and again
 whenever what it shows changes. Each drawn page is also saved beside tmux-rc's state, so
 the first visit after a restart gets the last page at once instead of waiting for the
-first draw, which competes with everything else the daemon reads at boot. It is kept
-only for the same tmux server, whose pane ids its cards link. For those few
+first draw, which competes with everything else the daemon reads at boot. It is served
+only while each pane its cards link is still that pane: tmux reuses pane ids. For those few
 seconds the page may be stale: a folder deleted since just 404s when tapped. The fresh
 draw changes the tag (below), so an open copy reloads to it.
 
