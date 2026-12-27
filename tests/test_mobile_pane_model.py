@@ -585,7 +585,6 @@ for (const name of consts) {
 const replySubmit = source.match(/^\$\("reply-form"\)\.onsubmit = [\s\S]*?^};/m);
 assert.ok(replySubmit, "Could not extract the reply-form submit handler from app.js");
 functions.push(replySubmit[0]);
-functions.push(source.match(/^\$\("secret"\)\.oninput = .+$/m)[0]);
 const paneInput = source.match(/^const paneInput = inputQueue\([\s\S]*?\n.*?\)\);/m);
 assert.ok(paneInput, "Could not extract paneInput from app.js");
 functions.push(paneInput[0]);
@@ -846,25 +845,16 @@ test("leaveMissingPane keeps a different pane's launch", () => {
   assert.deepEqual(navigations, [leavePane]);
 });
 
-for (const [name, before, after, kept] of [
-  ["the prompt it was typed for still shows", 100, 100, "swordfish"],
-  ["a new prompt was already up", 200, 200, ""],
-  ["the page hears of the new prompt only later", 100, 200, ""],
-]) {
-  test(`A password whose send failed: ${name}`, async () => {
-    const at = (last_activity_at) => [{ pane_id: active, secret: true, last_activity_at }];
-    const { context, nodes } = app({ panes: at(100) });
-    context.request = async () => { context.panes = at(before); throw new Error("offline"); };
+test("A password whose send failed is not put back, and one typed since stays", async () => {
+  for (const typed of ["", "typed since"]) {
+    const { context, nodes, notices } = app({ panes: [{ pane_id: active, secret: true }] });
+    context.request = async () => { nodes.secret.value = typed; throw new Error("offline"); };
     nodes.secret.value = "swordfish";
-    nodes.secret.oninput();
     await context.compose(active, nodes.secret);
-    context.panes = at(after); context.updateComposer();
-    assert.equal(nodes.secret.value, kept);
-    nodes.secret.value = "typed since"; nodes.secret.oninput();
-    context.panes = at(300); context.updateComposer(); // the daemon's late look at the prompt
-    assert.equal(nodes.secret.value, "typed since");
-  });
-}
+    assert.equal(nodes.secret.value, typed);
+    assert.match(notices.at(-1), /typing the password again/);
+  }
+});
 
 const rejectedSends = [[active, 404, true], [other, 404, false], [active, 500, false]];
 for (const method of ["compose", "sendKeys"]) {

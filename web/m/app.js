@@ -2112,9 +2112,8 @@ function updateComposer() {
   // A pane at a password prompt (its tty stopped echoing) swaps the draft for a password
   // field. Its value lives only in that input: never a draft, never stored, cleared
   // when sent or when the prompt goes away.
-  const pane = panes.find((p) => p.pane_id === active), secret = !!pane?.secret, at = pane?.last_activity_at;
-  // A failed send's password (compose) goes too once the screen has moved: a new prompt may be up.
-  if (!secret || ($("secret").restored ?? at) !== at) $("secret").value = ""; // and its draft is cleared by pruneDrafts
+  const secret = !!panes.find((p) => p.pane_id === active)?.secret;
+  if (!secret) $("secret").value = ""; // and its draft is cleared by pruneDrafts
   $("reply").hidden = secret;
   $("secret").hidden = !secret;
   $("attach").hidden = secret;
@@ -2313,7 +2312,7 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
 // The draft is cleared as it goes, not when the reply lands: typing straight after Enter
 // is the next message, and clearing on the reply erased it. A failed send puts the sent
-// draft back in front of whatever was typed since (a password only into an empty field).
+// draft back in front of whatever was typed since (a password never: a new prompt may be up).
 // A reply to a pane that needs you holds its card as a tapped answer does.
 // `birth`: the pane's incarnation the user confirmed; the server types nothing into another.
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
@@ -2345,14 +2344,13 @@ async function compose(id, value, birth, fields = {}) {
     // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
-    if (secret) { if (active === id && !value.value) { value.value = sent; value.restored = pane?.last_activity_at; } } // the one field is the open pane's; updateComposer drops it at another prompt
-    else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+    if (!secret) owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
     // into the composer it came from (not a scratch message, whose page and screenshot can
     // change meanwhile), one more tap sends it into the incarnation the server checked,
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
-    if (!error?.held) notice(secret ? "Delivery could not be confirmed. Check the terminal before sending the password again." : KEPT);
+    if (!error?.held) notice(secret ? "Delivery could not be confirmed. Check the terminal before typing the password again." : KEPT);
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
@@ -2366,7 +2364,7 @@ $("reply-form").onsubmit = (event) => {
   const why = active && sendWhy();
   if (why) notice(why, 4000); else if (active) compose(active, $("secret").hidden ? draft() : $("secret"));
 };
-$("secret").oninput = () => { delete $("secret").restored; updateComposer(); }; // typed for the prompt now showing
+$("secret").oninput = updateComposer;
 // Enter SENDS, Shift+Enter inserts a newline — the standard chat-composer contract.
 // It shipped requiring Cmd/Ctrl+Enter, a shortcut
 // a phone keyboard cannot type at all, so the most obvious way to send did nothing and
