@@ -133,6 +133,8 @@ def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
         with monkeypatch.context() as m:
             m.setattr(R.tmux, "INTERNAL_SESSION_PREFIX", "\0")
             R.Recorder(history).tick([], now=now)
+        saved = next(json.loads(p) for s, _, p in rows(history) if s == R.identity())
+        assert sorted(s["name"] for s in saved["sessions"]) == sorted(sessions)
         stop()
     before_this_release("old", "_tmux-ide-chrome", now=1000)
     before_this_release("_tmux-ide-chrome", now=1500)  # newer, and only tmux-ide's
