@@ -575,7 +575,7 @@ def _agy_live(pane: Pane) -> bool | None:
         return None
     try:
         shown = agy_conversation(int(front[0]))
-    except (Refused, OSError):  # gone meanwhile, or its account dir unreadable
+    except (Refused, OSError, RuntimeError):  # gone meanwhile, its dir unreadable or a loop
         return None
     working = shown and antigravity.working(shown[0])
     return working.get(shown[1]) if working else None
