@@ -47,7 +47,7 @@ def pane(tmp_path, monkeypatch):
     something, and last read input, ten days ago."""
     monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
     pid = os.getpid()
-    _write(tmp_path / "claude/sessions/1.json", [{
+    _write(tmp_path / f"claude/sessions/{os.getpid()}.json", [{
         "pid": pid, "sessionId": SID, "procStart": transcript._started(pid),
         "cwd": "/work/docs", "status": "idle"}])
     said(tmp_path, OLD)
@@ -177,7 +177,7 @@ def test_recent_input_or_a_busy_registration_is_not_stale(pane, tmp_path):
     os.utime(pane.tty, (NOW - 60, NOW))
     assert stale.check(IDLE, pane, NOW) is None
     os.utime(pane.tty, (OLD, NOW))
-    reg = tmp_path / "claude/sessions/1.json"
+    reg = tmp_path / f"claude/sessions/{os.getpid()}.json"
     reg.write_text(reg.read_text().replace('"idle"', '"busy"'))
     assert stale.check(IDLE, pane, NOW) is None
 

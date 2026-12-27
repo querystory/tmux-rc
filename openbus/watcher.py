@@ -243,7 +243,11 @@ def _fingerprint(text: str) -> str:
     untouched — including single-cell braille, which is real content — because
     collapsing spacing globally would erase the indentation that distinguishes one
     screen from another (a diff, a tree, nested output)."""
-    text = text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1]
+    return _screen_print(text.rsplit(tmux.VISIBLE_SCREEN, 1)[-1])
+
+
+@tmux.kept
+def _screen_print(text: str) -> str:
     text = still(_VOLATILE_RE.sub("", text))
     lines = text.split("\n")
     anchors = [i for i, ln in enumerate(lines) if _CODEX_INPUT_RE.match(ln)]
