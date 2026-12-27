@@ -116,7 +116,7 @@ def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, even
     send = lambda page: client.post("/api/panes/%1/compose", files=[  # noqa: E731
         ("scratch", (None, page)), ("text", (None, "add a column"))])
     assert send("bugs").status_code == 200
-    assert events == ["Re scratch bugs: ", "add a column", "Enter"]
+    assert events == ["Re scratch bugs: add a column", "Enter"]
     (tmp_path / "bugs" / "nested").mkdir()
     (tmp_path / "bugs" / "nested" / "index.html").write_text("x")
     (tmp_path / "x; touch y #").mkdir()
@@ -124,7 +124,7 @@ def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, even
     for outside in ("..", "", "bugs/nested", str(tmp_path / "bugs"), "../" + tmp_path.name,
                     "x; touch y #"):
         assert send(outside).status_code == 400
-    assert len(events) == 3
+    assert len(events) == 2
 
 
 def test_the_scratch_viewer_attaches_the_page_as_drawn(client, monkeypatch, events, tmp_path):
@@ -138,8 +138,8 @@ def test_the_scratch_viewer_attaches_the_page_as_drawn(client, monkeypatch, even
     assert client.post("/api/panes/%1/compose", files=[("scratch", (None, "bugs")), (
         "shot", (None, "390x9999@3 dark")), ("text", (None, "add a column"))]).status_code == 200
     assert drawn == [("bugs", "", (390, 2000), 3, True)]
-    assert events == ["Re scratch bugs: ", b"png", " (screenshot cut at 6000 of 9000 px) ",
-                      "add a column", "Enter"]
+    assert events == ["Re scratch bugs: add a column", b"png",
+                      " (screenshot cut at 6000 of 9000 px) ", "Enter"]
 
 
 def test_composer_identity_failure_returns_conflict(client, monkeypatch):
@@ -215,16 +215,26 @@ def test_concurrent_sender_cannot_split_a_composer(monkeypatch):
     assert events == ["before", "IMAGE", "after", "Enter", "other", "Enter"]
 
 
-def test_image_failure_never_submits_partial_draft(client, monkeypatch, events):
-
+@pytest.mark.parametrize("error", [
+    RuntimeError("clipboard failed"), tmux.PasswordPromptError(tmux.AT_PASSWORD)])
+def test_a_failed_draft_says_whether_any_of_it_was_typed(client, monkeypatch, events, error):
+    """By what reached the pane, not by the error: a password refusal can follow a segment,
+    as when the text just typed reads as a prompt. No Enter goes either way."""
     def fail(*args):
-        raise RuntimeError("clipboard failed")
+        raise error
 
     monkeypatch.setattr(server, "_deliver_image", fail)
-    with pytest.raises(RuntimeError, match="clipboard failed"):
-        client.post("/api/panes/%1/compose", files=[
-            ("text", (None, "before")), ("file", ("test.png", b"image", "image/png")),
-        ])
+    image = ("file", ("test.png", b"image", "image/png"))
+    partial = client.post("/api/panes/%1/compose", files=[("text", (None, "before")), image])
+    assert partial.status_code == 409 and partial.json()["detail"]["typed"] is True
+    assert events == ["before"]
+    del error.typed
+    if isinstance(error, tmux.PaneChangedError):
+        refused = client.post("/api/panes/%1/compose", files=[image])
+        assert refused.json()["detail"] == {"message": tmux.AT_PASSWORD, "typed": False}
+    else:  # the first segment's own failure can't tell
+        with pytest.raises(RuntimeError):
+            client.post("/api/panes/%1/compose", files=[image])
     assert events == ["before"]
 
 
