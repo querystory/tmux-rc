@@ -3,10 +3,12 @@ Claude or Codex session file located from the pane."""
 
 import concurrent.futures
 import contextvars
+import fcntl
 import json
 import os
 import sqlite3
 import subprocess
+import termios
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -25,6 +27,18 @@ SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 def _write(path, entries, junk=""):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(junk + "".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
+
+
+def _append(path, *entries):
+    """Add records to a session file; a str goes in as is."""
+    with path.open("a") as f:
+        f.writelines(e if isinstance(e, str) else json.dumps(e) + "\n" for e in entries)
+
+
+def _bump_mtime(folder, ms=1):
+    """Move the folder's clock on: two writes in one tick of it would read as none."""
+    st = folder.stat()
+    os.utime(folder, ns=(st.st_atime_ns, st.st_mtime_ns + ms * 1_000_000))
 
 
 def _registration():
@@ -145,23 +159,19 @@ def test_codex_turn_open_from_its_rollout(homes, monkeypatch):
     path = homes / f"codex/sessions/2026/10/09/rollout-2026-10-09T09-00-00-{SID}.jsonl"
     status = f"› Ask Codex to do anything\n  {SID} · gpt-6-sol medium · ~/src/app · Ready"
     def event(kind):
-        return json.dumps({"type": "event_msg", "payload": {"type": kind}}) + "\n"
+        return {"type": "event_msg", "payload": {"type": kind}}
     _write(path, [])
     assert transcript.turn_live(_pane("7"), status) is None  # no turn yet
-    with path.open("a") as f:
-        f.write(event("task_started") + event("item_completed") + '{"cut":')
+    _append(path, event("task_started"), event("item_completed"), '{"cut":')
     assert transcript.turn_live(_pane("7"), status) is True
     # Read on from where it stopped: the cut line, finished, counts once it is whole.
-    with path.open("a") as f:
-        f.write("1}\n" + event("task_complete"))
+    _append(path, "1}\n", event("task_complete"))
     assert transcript.turn_live(_pane("7"), status) is False
-    with path.open("a") as f:
-        f.write(event("task_started") + event("turn_aborted"))
+    _append(path, event("task_started"), event("turn_aborted"))
     assert transcript.turn_live(_pane("7"), status) is False
     assert transcript.turn_live(_pane("7"), "› Ask Codex to do anything") is None
     # Fit to a phone, the bar is cut to its thread and a clipped model, dimmed.
-    with path.open("a") as f:
-        f.write(event("task_started"))
+    _append(path, event("task_started"))
     narrow = f"⟪/dim⟫› Ask Codex to do anything\n\n  ⟪/dim⟫{SID} · GPT-6.1-…"
     assert transcript.turn_live(_pane("7"), narrow) is True
     assert transcript.turn_live(_pane("7"), f"›\n  {SID} · gpt-6.1-sol high") is True
@@ -171,17 +181,17 @@ def test_codex_turn_open_from_its_rollout(homes, monkeypatch):
     assert transcript.turn_live(_pane("7"), warned) is True
     # A bare id on the bottom row is output naming some other thread, not the bar.
     decoy = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
-    path.with_name(f"rollout-2026-10-09T08-00-00-{decoy}.jsonl").write_text(event("task_started"))
+    _write(path.with_name(f"rollout-2026-10-09T08-00-00-{decoy}.jsonl"), [event("task_started")])
     assert transcript.turn_live(_pane("7"), f"› ps\n{decoy}") is None
     assert transcript.turn_live(_pane("7"), f"› ps\n  41 codex resume {decoy}") is None
     # Copied over by a shorter session whose turn is closed: read afresh, not from the
     # old offset.
     path.unlink()
-    path.write_text(event("task_started") + event("task_complete"))
+    _write(path, [event("task_started"), event("task_complete")])
     assert transcript.turn_live(_pane("7"), status) is False
     # A bar without the id (cut to a phone's width, or not configured to show it): the
     # thread the pane's title names, by Codex's index, and only that one.
-    path.write_text(event("task_started"))
+    _write(path, [event("task_started")])
     monkeypatch.setattr(transcript, "_host_tool", lambda pane: "codex")  # Codex in front
     bare = "› Ask Codex to do anything\n  gpt-6-sol medium · ~/src/app · Plan a garden…"
     titled = replace(_pane("7"), title="Plan a garden | app")
@@ -201,17 +211,12 @@ def test_claude_model_from_its_latest_assistant_record(homes):
                                                  "content": []}, **extra}
     _write(path, [_say("user", "hi")])
     assert transcript.model(pane, "") is None  # a brand-new session: the screen's, if any
-    with path.open("a") as f:
-        for e in (ran("claude-sonnet-5"), _say("user", "switch"), ran("claude-opus-5-5")):
-            f.write(json.dumps(e) + "\n")
+    _append(path, ran("claude-sonnet-5"), _say("user", "switch"), ran("claude-opus-5-5"))
     assert transcript.model(pane, "") == "Opus 5.5"
     # Neither a subagent's model nor a message Claude wrote itself is the pane's.
-    with path.open("a") as f:
-        f.write(json.dumps(ran("claude-haiku-5", isSidechain=True)) + "\n")
-        f.write(json.dumps(ran("<synthetic>")) + "\n")
+    _append(path, ran("claude-haiku-5", isSidechain=True), ran("<synthetic>"))
     assert transcript.model(pane, "") == "Opus 5.5"
-    with path.open("a") as f:  # a dated id reads as the status line names it
-        f.write(json.dumps(ran("claude-haiku-4-5-20251001")) + "\n")
+    _append(path, ran("claude-haiku-4-5-20251001"))  # a dated id reads as the status line names it
     assert transcript.model(pane, "") == "Haiku 4.5"
     assert transcript.model(_pane("999999999"), "") is None  # not this pane's agent
 
@@ -269,8 +274,7 @@ def test_codex_rollout_index_scans_only_today_on_new_session(tmp_path, monkeypat
     # A brand-new thread added to a historical dir is found without rescanning untouched days.
     hist_c = hist2 / f"rollout-2020-01-06T12-00-00-{tid_c}.jsonl"
     _write(hist_c, [])
-    st = hist2.stat()
-    os.utime(hist2, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    _bump_mtime(hist2)
     assert transcript._codex_rollout(home, tid_c) == hist_c
     assert hist1 not in scanned
     assert hist2 in scanned
@@ -307,8 +311,7 @@ def test_codex_rollout_index_resume_midnight_and_deletion(tmp_path, monkeypatch)
     late = day6 / f"rollout-2020-01-06T23-59-59-{tid_late}.jsonl"
     _write(resumed_a_late, [])
     _write(late, [])
-    st = day6.stat()
-    os.utime(day6, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    _bump_mtime(day6)
     clock[0] = "2020/01/07"
     day7 = home / "sessions/2020/01/07"
     day7_file = day7 / f"rollout-2020-01-07T00-00-02-{tid_next}.jsonl"
@@ -328,8 +331,7 @@ def test_codex_rollout_index_resume_midnight_and_deletion(tmp_path, monkeypatch)
     # cache_clear drops the index so a newer historical segment added off-today is loaded.
     day6_newer = day6 / f"rollout-2020-01-06T23-59-59-{tid_late}_2.jsonl"
     _write(day6_newer, [])
-    st = day6.stat()
-    os.utime(day6, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    _bump_mtime(day6)
     assert transcript._codex_rollout(home, tid_late) == late
     transcript._codex_rollout.cache_clear()
     assert transcript._codex_rollout(home, tid_late) == day6_newer
@@ -367,8 +369,7 @@ def test_codex_rollout_index_imports_errors_and_broken_links(tmp_path, monkeypat
     imported = hist_clean / f"rollout-2020-01-06T11-00-00-{tid_imported}.jsonl"
     _write(newer_known, [])
     _write(imported, [])
-    st = hist_clean.stat()
-    os.utime(hist_clean, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    _bump_mtime(hist_clean)
     now[0] += transcript._HISTORY_REFRESH_S
     assert transcript._codex_rollout(home, tid_known) == newer_known
     assert transcript._codex_rollout(home, tid_imported) == imported
@@ -476,8 +477,7 @@ def test_codex_rollout_index_concurrent_lookups(tmp_path, monkeypatch):
         for n in range(15):
             extra = today / f"rollout-2026-10-10T10-00-{n:02d}-{churn_tid}_{n}.jsonl"
             _write(extra, [])
-            st = today.stat()
-            os.utime(today, ns=(st.st_atime_ns, st.st_mtime_ns + (n + 1) * 1_000_000))
+            _bump_mtime(today, n + 1)
             got = transcript._codex_rollout(home, churn_tid)
             assert got is not None and got.exists()
             extra.unlink()
@@ -511,17 +511,18 @@ def test_read_pane_resolves_claude_and_codex_once(homes, monkeypatch):
                                           "content": [{"type": "text", "text": "Baked."}]}},
     ])
     calls = {"claude": 0, "codex": 0, "follow": 0}
-    real_claude, real_codex = transcript.claude_session, transcript.codex_session
-    real_follow = transcript._follow
-    monkeypatch.setattr(transcript, "claude_session",
-                        lambda p: (calls.__setitem__("claude", calls["claude"] + 1),
-                                   real_claude(p))[1])
-    monkeypatch.setattr(transcript, "codex_session",
-                        lambda p, t: (calls.__setitem__("codex", calls["codex"] + 1),
-                                      real_codex(p, t))[1])
-    monkeypatch.setattr(transcript, "_follow",
-                        lambda p: (calls.__setitem__("follow", calls["follow"] + 1),
-                                   real_follow(p))[1])
+
+    def count(what, name):
+        real = getattr(transcript, name)
+
+        def counted(*args):
+            calls[what] += 1
+            return real(*args)
+        monkeypatch.setattr(transcript, name, counted)
+
+    count("claude", "claude_session")
+    count("codex", "codex_session")
+    count("follow", "_follow")
 
     state = transcript.read_pane(pane, "")
     assert state == transcript.PaneTranscript("Baked.", None, transcript._turn(
@@ -754,29 +755,44 @@ def test_plan_usage_agent_short_circuits_on_first_match(monkeypatch):
 
 
 def test_an_agy_turn_is_live_as_its_own_conversation_list_says(tmp_path):
-    """agy's turn state is the row Agent View reads for the conversation the pane's agy
-    holds the presence lock of, reread when agy writes the list."""
+    """agy's turn state is the row Agent View reads for the conversation the pane's foreground
+    agy holds the presence lock of, reread as agy writes its log; no row says nothing."""
     home = tmp_path / ".gemini"
     (home / "antigravity-cli/presence").mkdir(parents=True)
     lock = home / "antigravity-cli/presence/c1.lock"
     lock.touch()
-    with closing(sqlite3.connect(home / antigravity.STORE)) as db, db:
-        db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, status TEXT,"
-                   " not_fully_idle NUMERIC)")
-        db.execute("INSERT INTO conversation_summaries VALUES"
-                   " ('c1', 'CASCADE_RUN_STATUS_RUNNING', 0), ('c2', 'CASCADE_RUN_STATUS_IDLE', 1)")
     agy = tmp_path / "agy"
     agy.symlink_to("/bin/sh")
-    with subprocess.Popen([agy, "-c", 'exec 3<"$0"; echo; read -r _', lock],
-                          env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]},
-                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as p:
-        p.stdout.readline()  # holding it now
-        try:
-            pane = Pane("work", "0", "agy", "0", "%0", "agy", "t", "/x", pid=str(p.pid))
-            assert transcript.read_pane(pane, "").turn_live is True
-            with closing(sqlite3.connect(home / antigravity.STORE)) as db, db:
-                db.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE'")
-            assert transcript.turn_live(pane, "") is False  # its turn over
-            assert transcript.turn_live(replace(pane, current_command="bash"), "") is None
-        finally:
-            p.stdin.close()
+    with closing(sqlite3.connect(home / antigravity.STORE, isolation_level=None)) as db:
+        db.execute("PRAGMA journal_mode=WAL")
+        db.execute("PRAGMA wal_autocheckpoint=0")  # every change stays in the log
+        db.execute("CREATE TABLE conversation_summaries (conversation_id TEXT, status TEXT,"
+                   " not_fully_idle NUMERIC)")
+        db.execute("INSERT INTO conversation_summaries"
+                   " VALUES ('c1', 'CASCADE_RUN_STATUS_RUNNING', 0)")
+        # agy as the session leader of a terminal of its own, so it is the foreground group
+        main, tty = os.openpty()
+        def lead():
+            os.setsid()
+            fcntl.ioctl(tty, termios.TIOCSCTTY, 0)
+        with subprocess.Popen([agy, "-c", 'exec 3<"$0"; echo; read -r _', lock],
+                              env={"HOME": str(tmp_path), "PATH": os.environ["PATH"]},
+                              stdin=tty, stdout=tty,
+                              preexec_fn=lead) as p:  # noqa: PLW1509 (no threads; only the child can take a terminal)
+            os.read(main, 8)  # holding it now
+            try:
+                pid = str(p.pid)
+                pane = Pane("work", "0", "agy", "0", "%0", "agy", "t", "/x", pid=pid)
+                assert transcript.read_pane(pane, "").turn_live is True
+                db.execute("UPDATE conversation_summaries SET status = 'CASCADE_RUN_STATUS_IDLE',"
+                           " not_fully_idle = 1")  # its turn over, its background work not
+                assert transcript.turn_live(pane, "") is True
+                db.execute("UPDATE conversation_summaries SET not_fully_idle = 0")
+                assert transcript.turn_live(pane, "") is False
+                db.execute("DELETE FROM conversation_summaries")
+                assert transcript.turn_live(pane, "") is None  # no row for it yet
+                assert transcript.turn_live(replace(pane, current_command="bash"), "") is None
+            finally:
+                os.write(main, b"\n")
+                os.close(main)
+                os.close(tty)

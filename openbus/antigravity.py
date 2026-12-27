@@ -32,11 +32,11 @@ TOKENS = (f"{TOKEN}-unified", TOKEN)  # 1.6.3 signs in to the first, older build
 PRESENCE = f"{DATA}/presence"  # where agy holds <id>.lock for the conversation it shows
 # agy's list of its conversations, kept current by every agy process: what Agent View reads.
 STORE = f"{DATA}/conversation_summaries.db"
-# The conversations Agent View counts as working, in its own words: a turn running or being
-# stopped, or one paused on its background subagents or tasks.
-WORKING = ("SELECT conversation_id FROM conversation_summaries WHERE not_fully_idle = 1"
-           " OR status IN ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY',"
-           " 'CASCADE_RUN_STATUS_CANCELING')")
+# Each conversation, and whether Agent View counts it as working, in its own words: a turn
+# running or being stopped, or one paused on its background subagents or tasks.
+WORKING = ("SELECT conversation_id, not_fully_idle = 1 OR status IN"
+           " ('CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY',"
+           " 'CASCADE_RUN_STATUS_CANCELING') FROM conversation_summaries")
 FLAG = "--gemini_dir"
 REMOTE = "SSH_TTY=1"
 
@@ -72,12 +72,15 @@ def pinnable(cmd: str) -> bool:
         return False
 
 
-def working(config: Path) -> frozenset[str] | None:
-    """The ids of the conversations agy's own list, in the account at `config`, has working;
-    None if it can't be read. It is reread only when agy writes it (its log first)."""
+def working(config: Path) -> dict[str, bool] | None:
+    """Whether agy's own list, in the account at `config`, has each conversation working;
+    None if it can't be read now. It is reread only when agy writes it (its log first)."""
     store = config / STORE
     stamp = tuple(_stamp(p) for p in (store, store.with_name(f"{store.name}-wal")))
-    return _working(store, stamp) if stamp[0] else None
+    try:  # a failed read is not cached: a lock that clears is read again next time
+        return _working(store, stamp) if stamp[0] else None
+    except sqlite3.Error:
+        return None
 
 
 def _stamp(path: Path) -> tuple[int, int] | None:
@@ -89,9 +92,7 @@ def _stamp(path: Path) -> tuple[int, int] | None:
 
 
 @lru_cache(maxsize=8)
-def _working(store: Path, _stamp: tuple) -> frozenset[str] | None:
-    try:  # read-only: agy's own writes never wait on this
-        with closing(sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True, timeout=0.2)) as db:
-            return frozenset(row[0] for row in db.execute(WORKING))
-    except sqlite3.Error:
-        return None
+def _working(store: Path, _stamp: tuple) -> dict[str, bool]:
+    # read-only: agy's own writes never wait on this
+    with closing(sqlite3.connect(f"{store.as_uri()}?mode=ro", uri=True, timeout=0.2)) as db:
+        return {cid: bool(live) for cid, live in db.execute(WORKING)}

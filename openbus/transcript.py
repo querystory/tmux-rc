@@ -86,8 +86,7 @@ def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
 
 def _started(pid: int) -> str | None:
     """When `pid` started (stat field 22): with the pid, a process's identity."""
-    fields = tmux.proc_read(pid, "stat").rsplit(")", 1)[-1].split()
-    return fields[19] if len(fields) > 19 else None
+    return next(iter(tmux.proc_stat(pid)[19:20]), None)
 
 
 @lru_cache(maxsize=4096)  # more than an account leaves behind: a look goes through them all
@@ -268,63 +267,47 @@ class _RolloutIndex:
         self.today_rel = ""
         self.today_stamp = (0, 0)
         self.history_checked = 0.0
-        self.initialized = False
 
     def _rebuild(self, today_rel: str) -> None:
-        by_thread: dict[str, Path] = {}
-        dir_stamps: dict[Path, tuple[int, int]] = {}
-        today_dir = self.sessions / today_rel
-        today_stamp = (0, 0)
-        for day, stamp in _day_dirs(self.sessions):
-            if day == today_dir:
-                today_stamp = stamp
-            if _scan_day(day, by_thread):
-                dir_stamps[day] = stamp
-        self.by_thread = by_thread
-        self.dir_stamps = dir_stamps
+        self.by_thread, self.dir_stamps = {}, {}
         self.missing.clear()
-        self.today_rel = today_rel
-        self.today_stamp = today_stamp
-        self.history_checked = time.monotonic()
-        self.initialized = True
+        self.today_rel, self.today_stamp = today_rel, (0, 0)
+        self._refresh_changed(self.sessions / today_rel)
+
+    def _rescan(self, day: Path, stamp: tuple[int, int]) -> None:
+        """Index a day's folder; one not read whole keeps no stamp, so it is read again."""
+        if stamp == (0, 0) or _scan_day(day, self.by_thread):
+            self.dir_stamps[day] = stamp
+        else:
+            self.dir_stamps.pop(day, None)
 
     def _refresh_today(self, today_rel: str) -> None:
         if today_rel != self.today_rel:
-            if self.today_rel:
-                prev_dir = self.sessions / self.today_rel
-                prev_stamp = _stamp(prev_dir)
-                if prev_stamp != self.today_stamp:
-                    if prev_stamp == (0, 0) or _scan_day(prev_dir, self.by_thread):
-                        self.dir_stamps[prev_dir] = prev_stamp
-                    else:
-                        self.dir_stamps.pop(prev_dir, None)
+            prev_dir = self.sessions / self.today_rel
+            prev_stamp = _stamp(prev_dir)
+            if prev_stamp != self.today_stamp:
+                self._rescan(prev_dir, prev_stamp)
             self.today_rel = today_rel
             self.today_stamp = self.dir_stamps.get(self.sessions / today_rel, (0, 0))
         today_dir = self.sessions / today_rel
         stamp = _stamp(today_dir)
         if stamp != self.today_stamp:
             self.today_stamp = stamp
-            if stamp == (0, 0) or _scan_day(today_dir, self.by_thread):
-                self.dir_stamps[today_dir] = stamp
-            else:
-                self.dir_stamps.pop(today_dir, None)
+            self._rescan(today_dir, stamp)
 
     def _refresh_changed(self, today_dir: Path, *, force_today: bool = False) -> None:
         for day, stamp in _day_dirs(self.sessions):
             if (force_today and day == today_dir) or stamp != self.dir_stamps.get(day):
                 if day == today_dir:
                     self.today_stamp = stamp
-                if _scan_day(day, self.by_thread):
-                    self.dir_stamps[day] = stamp
-                else:
-                    self.dir_stamps.pop(day, None)
+                self._rescan(day, stamp)
         self.history_checked = time.monotonic()
 
     def get(self, thread: str) -> Path | None:
         today_rel = time.strftime("%Y/%m/%d")
         today_dir = self.sessions / today_rel
         with self.lock:
-            if not self.initialized:
+            if not self.today_rel:  # never read yet
                 self._rebuild(today_rel)
                 checked_all = True
             else:
@@ -353,11 +336,9 @@ class _RolloutIndex:
                 with self.lock:
                     if self.by_thread.get(thread) == path:
                         self._rebuild(time.strftime("%Y/%m/%d"))
-                        path = self.by_thread.get(thread)
-                        if path is None:
-                            self.missing.add(thread)
-                    else:
-                        path = self.by_thread.get(thread)
+                    path = self.by_thread.get(thread)
+                    if path is None:
+                        self.missing.add(thread)
         return path
 
 
@@ -569,26 +550,30 @@ def turn_live(pane: Pane, text: str) -> bool | None:
     as over. Claude's transcript is not read for this: a turn it closes can leave background
     agents working, and whether the pane is busy is the model's read of the screen. agy's
     is its own list of conversations (_agy_live)."""
+    if (agy := _agy_live(pane)) is not None:
+        return agy
     path = _codex_file(pane, text)
-    return _follow(path)[0] if path else _agy_live(pane)
+    return _follow(path)[0] if path else None
 
 
 def _agy_live(pane: Pane) -> bool | None:
-    """Whether agy's own list has the conversation agy shows in `pane` working (True), not
-    (False), or cannot say (None). agy prints no mark when a turn ends, and a turn paused
-    on its background work looks ended on screen; the list it writes for Agent View knows."""
+    """Whether agy's own list has the conversation the pane's foreground agy shows working
+    (True), not (False), or cannot say (None: no agy in front, or no row for it yet). agy
+    prints no mark when a turn ends, and a turn paused on its background work looks ended on
+    screen; the list it writes for Agent View knows."""
     if not pane.pid or _host_tool(pane) != "antigravity":
         return None
-    for pid in tmux.processes(pane.pid):
-        if tmux.proc_read(pid, "comm").strip() != "agy":
-            continue
-        try:
-            shown = agy_conversation(int(pid))
-        except Refused:  # gone meanwhile
-            return None
-        working = shown and antigravity.working(shown[0])
-        return None if working is None else shown[1] in working
-    return None
+    group = tmux.proc_stat(pane.pid)[5:6]  # the terminal's foreground group
+    front = [p for p in tmux.processes(pane.pid) if tmux.proc_read(p, "comm").strip() == "agy"
+             and tmux.proc_stat(p)[2:3] == group]
+    if len(front) != 1:  # none, or more than one in front: the screen decides
+        return None
+    try:
+        shown = agy_conversation(int(front[0]))
+    except (Refused, OSError):  # gone meanwhile, or its account dir unreadable
+        return None
+    working = shown and antigravity.working(shown[0])
+    return working.get(shown[1]) if working else None
 
 
 def _format_model(ran: str | None) -> str | None:
@@ -631,17 +616,16 @@ def read_pane(pane: Pane, text: str) -> PaneTranscript:
     if (last_reply, turn_live, turn, model) != _READERS:
         return PaneTranscript(last_reply(pane, text), turn_live(pane, text),
                               turn(pane, text), model(pane, text))
-    claude = _claude_file(pane)
-    codex = _codex_file(pane, text)
+    if (agy := _agy_live(pane)) is not None:  # agy in front of a suspended Claude or Codex
+        return PaneTranscript(None, agy, None, None)
+    claude, codex = _claude_file(pane), _codex_file(pane, text)
+    if not (path := claude or codex):
+        return PaneTranscript(None, None, None, None)
+    stamp = _stamp(path)
+    live, ran = _follow(codex) if codex else (None, None)
     if claude:
-        stamp = _stamp(claude)
-        return PaneTranscript(_reply(claude, stamp), _follow(codex)[0] if codex else None,
-                              _turn(claude, stamp), _format_model(_claude_model(claude, stamp)))
-    if not codex:
-        return PaneTranscript(None, _agy_live(pane), None, None)
-    stamp = _stamp(codex)
-    live, ran = _follow(codex)
-    return PaneTranscript(_reply(codex, stamp), live, _turn(codex, stamp), _format_model(ran))
+        ran = _claude_model(claude, stamp)
+    return PaneTranscript(_reply(path, stamp), live, _turn(path, stamp), _format_model(ran))
 
 
 @lru_cache(maxsize=256)

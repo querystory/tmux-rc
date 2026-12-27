@@ -614,6 +614,7 @@ def _unblocked_ask(result: dict) -> None:
 
 def _ground_visible_fields(
     result: dict, text: str, pane: Pane, llm_fn, prompt: str, host_tool: str | None,
+    turn_live: bool | None = None,
 ) -> None:
     """Validate actionable fields against their UI evidence, retrying once on that slice."""
     if result.get("tool") == "shell":
@@ -662,9 +663,9 @@ def _ground_visible_fields(
     if bad_action and bad_session and identity_chrome:
         evidence = f"{evidence}\n\n{identity_chrome}"
     # With no status chrome, an identity re-read has nothing to read a title from.
+    context = _parser_context(pane, None, host_tool, visible, turn_live=turn_live)
     retry = llm_fn(
-        prompt, f"{_parser_context(pane, None, host_tool, visible)}\n\n{evidence}"
-        f"{_auto_mode_trailer(visible) if bad_action else ''}",
+        prompt, f"{context}\n\n{evidence}{_auto_mode_trailer(visible) if bad_action else ''}",
     ) if llm_fn and (bad_action or identity_chrome) else None
     retry = dict(retry) if isinstance(retry, dict) else None
     if retry:
@@ -1249,7 +1250,7 @@ def _fold_sends(result: dict) -> None:
 # (a blank row or a rule comes next). Gemini CLI and Antigravity: the ╭…╰ box holding a
 # "> " row. OpenCode: the "┃" rows above its "╹━━━" rule, the last its mode and model
 # ("┃  Build · Claude Opus 5.5 · …").
-_PROMPT_LINE_RE = re.compile(f"^[ \\t│]*[{PROMPT_GLYPHS}]")
+_PROMPT_LINE_RE = re.compile(_PROMPT_ROW)
 _RULE_LINE_RE = re.compile(r"^[ \t]*(?:[─━]{3,}|╰)")
 _GEMINI_INPUT_RE = re.compile(r"^[ \t]*│[ \t]*>")
 _VIM_NORMAL_RE = re.compile(r"\[NORMAL\]")
@@ -1456,7 +1457,7 @@ def classify(  # noqa: PLR0913
     # Before grounding, since a misquoted ask would otherwise send the re-read a viewport
     # cut above the quota notice (the re-read's own ask is dropped inside it).
     _unblocked_ask(result)
-    _ground_visible_fields(result, text, pane, llm_fn, prompt, process_tool)
+    _ground_visible_fields(result, text, pane, llm_fn, prompt, process_tool, turn_live)
     # OpenCode answer bullets and omp Ask radios are not tasks. Match genuine visible
     # checkbox rows after a bounded re-read, whose replacement fields need grounding too.
     if result.get("tool") in ("opencode", "omp") and "tasks" in result:
@@ -1570,7 +1571,7 @@ def classify(  # noqa: PLR0913
             question["items"] = quoted
         if not _quoted(question.get("subject"), view):
             question.pop("subject", None)
-        # A question with no style is answered as text (models.py).
+        # A question with no style is answered as text.
         style, asked = question.get("answer_style", "text"), _question_prompt(question)
         # A menu answer is its row's digit, so a menu shows its prompt above its last option
         # row. A prompt only on that row ("1. Continue? [y/N]"), below it (a bare [y/N]

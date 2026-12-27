@@ -4,7 +4,6 @@ service answers with."""
 
 import io
 import json
-import subprocess
 import urllib.error
 
 import pytest
@@ -13,6 +12,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, plan_usage, teleport
+from tests.helpers import git
 
 SID = "session_01ExampleSeedPlanner"
 SESSION = {"id": "cse_01ExampleSeedPlanner", "title": "Seed  planner\nfrost dates", "config": {
@@ -56,8 +56,8 @@ def test_the_command_fetches_the_branch_then_teleports_into_a_worktree():
 
 
 def _repo(path, origin):
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
-    subprocess.run(["git", "-C", str(path), "remote", "add", "origin", origin], check=True)
+    git(path.parent, "init", "-q", path)
+    git(path, "remote", "add", "origin", origin)
     return str(path)
 
 
