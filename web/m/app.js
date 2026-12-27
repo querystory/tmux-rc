@@ -615,8 +615,8 @@ function renderList() {
 }
 // Needs-you rows are cards answerable in place (the sidebar's answers and Reply), left in their
 // sorted place: pinning them on top shoved the list around whenever a pane started asking.
-// Picking a pane for a shared link (boot) is the exception: Needs you first, as the sidebar has
-// it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
+// Picking a pane for a shared link (boot) is the exception: Needs you first, then the newest,
+// whatever the saved sort. Pinned sessions lead the list, in the order
 // pinned, and one that starts asking becomes a card in its place there; the plan meters and the
 // banners follow them.
 // Only a list that is about who needs you (their tab, a shared link's) has no such group.
