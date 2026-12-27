@@ -201,7 +201,6 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
     text($(".pr-behind"), stale(data?.prs || []));
   }
   function render() {
-    showMoves.forget(2); // as app.js's renderList
     const want = wanted && data?.prs.find((p) => p.url === wanted && p.state === "ready");
     if (want || (data?.complete && !data.failed && reads > wantedAt)) wanted = null; // a PR gone from Ready since the tap opens nothing
     if (want) { input.value = ""; entries.reveal(`page ${want.url}`); holding.has(want.url) || holding.set(want.url, { kind: "held", head: want.head }); }
@@ -244,10 +243,11 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
     timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS);
   }
   document.addEventListener("visibilitychange", refresh);
-  input.addEventListener("input", render);
-  sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} render(); };
-  $(".search-clear").onclick = () => { input.value = ""; render(); input.focus(); };
-  card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && render(), true); // it doesn't bubble
+  const redraw = () => { showMoves.forget(2); render(); }; // the reader's own search, sort or fold
+  input.addEventListener("input", redraw);
+  sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} redraw(); };
+  $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
+  card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
   const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
   card.addEventListener("pointerdown", (e) => {

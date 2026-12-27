@@ -266,6 +266,8 @@ demoTest("an agent that exits unseen has its changes read again with its exit", 
   await page.waitForFunction(() => !/No files changed/.test(document.querySelectorAll(".sbs-entry")[2].textContent));
 });
 
+// Its row in the list, once it has stood there a moment: one that has just come takes no tap (live-lists.js).
+const tapRow = async (page) => { await page.waitForSelector("#side-by-side:not([hidden])"); await page.waitForTimeout(300); await page.click("#side-by-side"); };
 demoTest("opening the view reads each entry once, and shows no state it does not know", async (api) => {
   const asked = [];
   let answer;
@@ -273,7 +275,7 @@ demoTest("opening the view reads each entry once, and shows no state it does not
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)); return r.fallback(); });
   });
-  await page.click("#side-by-side");
+  await tapRow(page);
   await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent)); // read, and shown
 
   const link = await page.context().newPage(); // a link, before anything has been read
@@ -331,7 +333,7 @@ const withRun = (change, facts) => async (page) => {
 demoTest("several runs waiting are listed, and a run's cards lead with their pages, or the pane's headline until then", async (api) => {
   const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs[1].pick = null; d.runs[1].entries[0].reply = "**Done.** Every heading has an anchor."; d.runs[1].entries[1].pane = "%901"; }));
   await page.waitForFunction(() => /2 to compare/.test(document.getElementById("side-by-side").textContent));
-  await page.click("#side-by-side");
+  await tapRow(page);
   await page.waitForSelector(".sbs-run");
   assert.equal(await page.locator(".sbs-run").count(), 2);
   const flat = (all) => all.map((x) => x.replace(/\n/g, "")); // as shown: the words are placed by the screen's width
@@ -369,7 +371,7 @@ demoTest("a picked run is not waiting for a comparison: listed under Picked, and
   const page = await api.open(demo.PHONE, "light", "", undefined, more(null)), row = page.locator("#side-by-side:not([hidden])");
   await row.waitFor();
   assert.match(await row.textContent(), /1 to compare/);
-  await row.click();
+  await tapRow(page);
   await page.waitForSelector(".sbs-entry"); // the one waiting opens at once
   assert.equal(await page.textContent(".sbs-card h2"), "Empty CSV import fix");
   await page.click('[data-act="runs"]');
@@ -393,7 +395,7 @@ demoTest("a picked run is not waiting for a comparison: listed under Picked, and
 demoTest("an idle agent never asked for a report gets the request as a draft in its pane, and nothing is sent", async (api) => {
   const sent = [];
   const page = await api.open(demo.PHONE, "light", "", undefined, (page) => page.route("**/api/panes/*/{send,compose}", (r) => { sent.push(r.request().url()); return r.fulfill({ json: { ok: true } }); }));
-  await page.click("#side-by-side:not([hidden])");
+  await tapRow(page);
   await page.waitForSelector(".sbs-entry"); // the one run waiting opens at once
   assert.equal(await page.locator("[data-request]").count(), 0); // reports in, or still working
   await page.click('[data-act="runs"]');
@@ -557,7 +559,7 @@ demoTest("an older list never replaces a newer one, and a failed one is asked fo
       const res = await r.fetch(), d = await res.json(); d.runs[0].pick = pick; if (n === 3) await slow; return r.fulfill({ json: d }); });
     await statePolls(page, () => new Promise((go) => { setTimeout(go, 300); }), (d) => { d.version = ++version; });
   });
-  await page.click("#side-by-side:not([hidden])"); // there at all: asked again after the failure
+  await tapRow(page); // there at all: asked again after the failure
   await page.waitForFunction(() => document.querySelector(".sbs-entry"));
   while (asked < 3) await page.waitForTimeout(50); // opening the view asked: that one is slow, and knows no pick
   pick = 0;

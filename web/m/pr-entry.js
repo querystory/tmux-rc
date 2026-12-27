@@ -55,7 +55,7 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
-export function setupPrEntries({ request, html, text, repaint }) {
+export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint() }) {
   const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map();
   let words = {}, asking = null;
 
@@ -107,7 +107,8 @@ export function setupPrEntries({ request, html, text, repaint }) {
     if (!key || !target.open || diffs.has(key)) return;
     const show = (said) => { diffs.set(key, said); node._paint(); if (!node.isConnected) repaint(); }; // drawn anew meanwhile, elsewhere
     show('<p class="muted">Reading its changes…</p>');
-    show(await request(`${p.diffs || "/api/prs"}/diff?${new URLSearchParams({ repo: p.repo, number: p.number, at: p.at, path: target.dataset.path })}`).then(diffLines, () => FAILED));
+    const said = await request(`${p.diffs || "/api/prs"}/diff?${new URLSearchParams({ repo: p.repo, number: p.number, at: p.at, path: target.dataset.path })}`).then(diffLines, () => FAILED);
+    live(() => show(said));
   }, true); // it doesn't bubble
 
   // What is known now of the PR at `link`, for a place that only shows it: undefined until it has
