@@ -3,7 +3,7 @@
 // that sets their results beside each other to pick from. What git measured is the daemon's
 // (openbus/side_by_side.py); an agent's state is its pane's, in the list's own words.
 // Under the results, "Compare these": a model's quick read of them, or an agent sent to review them.
-// `row` is its navigation place, shown once there is a run, counting those still waiting on a pick.
+// `row` is its navigation place, counting the runs still waiting on a pick.
 import { esc, home, isRunning, needsYou, paneHeadline, panePending, since, FILTERS } from "/m/pane-model.js";
 import { block } from "/m/composer.js";
 import { renderChatMarkdown } from "/chat-markdown.js";
@@ -201,7 +201,6 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
-    row.hidden = !runs.length;
     row.innerHTML = `${licon("columns")}<span class="count">${open.length || ""}</span>`;
     row.title = open.length ? `Side by side: ${todo}` : "Side by side"; // the folded rail shows neither label nor count
     const run = current();
@@ -213,7 +212,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? panes && !loading ? `<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p><button type="button" class="primary start-session" data-act="new">New comparison</button>` : '<p class="muted">Reading the comparisons...</p>'
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
     } else {
       const prompt = `${run.id}/prompt`;
@@ -226,7 +225,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
-    card.querySelector(".landing-head").append(newButton);
+    card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
     const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }

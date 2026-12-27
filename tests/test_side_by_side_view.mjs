@@ -13,7 +13,7 @@ const twoAgents = async (page) => {
 // The fleet's state as `change` leaves it, each answer after `wait(long)`: long for a poll that
 // waits for a newer version, which the demo itself never has.
 // A phone reaches Side by side from the ☰ drawer, as a navigation place.
-const openSideBySide = async (page) => { await page.locator("#compare-nav:not([hidden])").waitFor({ state: "attached" }); await page.click("#menu-open"); await page.click('#drawer-nav [data-via="compare-nav"]'); };
+const openSideBySide = async (page) => { await page.click("#menu-open"); await page.click('#drawer-nav [data-via="compare-nav"]'); };
 const never = new Promise(() => {});
 const statePolls = (page, wait, change) => page.route("**/api/state*", async (r) => {
   try {
@@ -282,7 +282,7 @@ demoTest("opening the view reads each entry once, and shows no state it does not
   await link.route("**/api/state*", async (r) => { await go; await r.fallback(); });
   await link.goto(page.url().replace(/#.*/, "#view=compare"));
   await link.waitForTimeout(1500);
-  assert.doesNotMatch(await link.textContent("body"), /Pick|No comparisons yet/);
+  assert.doesNotMatch(await link.textContent("body"), /Pick|Nothing here yet/);
   answer();
   await link.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
   assert.deepEqual(asked.sort(), ["0", "1", "2"]); // and none again since
@@ -547,9 +547,16 @@ demoTest("a run started or picked on another client shows up here", async (api) 
     await withRun((run, d) => { if (!mine) d.runs = []; })(page);
     await statePolls(page, (long) => long && (stamp === "2" ? never : other), (d) => { if (mine) stamp = "2"; d.version = mine ? 2 : 1; d.side_by_side = stamp; });
   });
-  assert.equal(await page.locator("#compare-nav[hidden]").count(), 1);
+  assert.equal(await page.textContent("#compare-nav .count"), "");
   mine = true; poll();
-  await page.locator("#compare-nav:not([hidden])").waitFor({ state: "attached" });
+  await page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent === "1");
+});
+
+demoTest("with no comparisons the place is still there, and its view says what it is and starts one", async (api) => {
+  const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs = []; }));
+  await openSideBySide(page);
+  await page.click('.sbs-card .start-session[data-act="new"]');
+  await page.waitForFunction(() => /Start one agent instead/.test(document.getElementById("launch-several").textContent)); // New session's sheet, comparing
 });
 
 demoTest("an older list never replaces a newer one, and a failed one is asked for again", async (api) => {
