@@ -173,10 +173,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   }
   const waiting = () => runs.filter((r) => r.pick == null);
   // The run on screen: the one tapped, else the only one waiting (or the only one at all).
-  // Several, and the view lists them; `at` "" is that list, asked for.
+  // Several, and the view lists them; `at` "" is that list, asked for, undefined the view just opened.
   function current() {
     const open = waiting();
-    return runs.find((r) => r.id === at) || (at == null && (open.length === 1 ? open[0] : runs.length === 1 ? runs[0] : null)) || null;
+    return runs.find((r) => r.id === at) || (at === null && (open.length === 1 ? open[0] : runs.length === 1 ? runs[0] : null)) || null;
   }
   // Where a run stands, in one phrase: the pick, else who waits on the user, else who still works.
   function stands(r) {
@@ -204,7 +204,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const open = waiting(), todo = `${open.length} to compare`;
     for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
     row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
-    const run = panes && current(); // a run's agents are drawn once the sessions are in
+    const run = panes && current(); // drawn once the sessions are in; a view just opened, once its list is
     if (run) at = run.id;
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
@@ -258,6 +258,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (!got) { stamp = null; return; } // so the next state asks again
     ({ runs, most, longest = Infinity, server, quick = {} } = got);
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
+    if (at === undefined) at = null; // opened, the fresh list picks the run
     render();
   }
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
@@ -289,7 +290,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
   });
-  const show = () => { at = null; const ready = load(); render(); open(); ready.then(read); }; // reading, not empty, until its list is in
+  const show = () => { at = undefined; const ready = load(); render(); open(); ready.then(read); };
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
@@ -439,7 +440,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // Each /api/state answer. Open on screen, changes are read again while an agent works, at
   // most every REFRESH_MS, and at once when its turn ends.
   const update = (data) => {
-    panes = data.panes || [];
+    panes = data.booted === false ? null : data.panes || []; // still being found: not yet who is at work
     const news = stamp !== data.side_by_side; // a run or a pick, here or on another client
     stamp = data.side_by_side;
     if (news) load().then(catchUp); else catchUp();
