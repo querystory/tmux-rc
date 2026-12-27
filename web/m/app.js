@@ -1630,7 +1630,7 @@ function renderTasks(pane) {
     node.innerHTML = '<div class="copy-heading"><strong></strong><button class="icon-button" aria-label="Copy text" title="Copy text">' + licon("clipboard") + '</button></div><pre></pre>';
     node.querySelector("button").onclick = () => copyText(node._value);
     return node;
-  }, (node, value) => { node._value = value.text; text(node.querySelector("strong"), value.label); text(node.querySelector("pre"), value.text); });
+  }, (node, value) => { node._value = node.querySelector("button")._asks = value.text; text(node.querySelector("strong"), value.label); text(node.querySelector("pre"), value.text); });
 }
 async function copyText(value, copied = () => notice("Copied to clipboard.")) {
   try { await navigator.clipboard.writeText(value); }
@@ -1672,13 +1672,15 @@ async function loadEvents(pane) {
   try {
     const events = await request(paneUrl(pane.pane_id, "events"), { signal });
     if (signal.aborted || active !== pane.pane_id || eventsKey !== key) return;
-    reconcile($("events"), events.slice(-30).reverse(), (e, i) => `${e.ts}:${i}`, () => {
-      const node = document.createElement("div"); node.className = "event"; node.innerHTML = "<time></time><p></p>"; return node;
-    }, (node, event) => {
-      text(node.firstChild, event.ts ? new Date(event.ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Recent");
-      html(node.lastChild, linkifyText(event.text || ""));
+    paintLive(() => {
+      reconcile($("events"), events.slice(-30).reverse(), (e, i) => `${e.ts}:${i}`, () => {
+        const node = document.createElement("div"); node.className = "event"; node.innerHTML = "<time></time><p></p>"; return node;
+      }, (node, event) => {
+        text(node.firstChild, event.ts ? new Date(event.ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Recent");
+        html(node.lastChild, linkifyText(event.text || ""));
+      });
+      show("events-empty", !events.length); markLine($("events-empty"), "", pane, "No recent activity.");
     });
-    show("events-empty", !events.length); markLine($("events-empty"), "", pane, "No recent activity.");
   } catch {
     if (signal.aborted) return;
     eventsKey = null;

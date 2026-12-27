@@ -221,11 +221,13 @@ test("the next question's answer in the same words and place is not the one tapp
 });
 
 test("a held press is for its own session, and an answer's for its question, but a command's outlasts a new question", { skip: !demo && "no Playwright" }, async () => {
-  let birth = "first", ask = "Is it ready?", since = 0;
+  let birth = "first", ask = "Is it ready?", since = 0, plan = "the plan";
+  const events = [{ ts: 1000, text: "See https://example.com/one" }];
   const { api, page, asking } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
-    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth, state_since: p.state_since + since, offers: ["! make tea", "push"], question: { ...p.question, ask } } : p));
+    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth, state_since: p.state_since + since, offers: ["! make tea", "push"], copyables: [{ label: "Plan", text: plan }], events_seq: 1000 + events.length, question: { ...p.question, ask } } : p));
   const posts = [];
-  page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/panes/") && !r.url().endsWith("/select")) posts.push(decodeURIComponent(r.url()) + r.postData()); });
+  page.on("request", (r) => { if (r.method() === "POST" && r.url().includes("/api/panes/") && !r.url().endsWith("/select")) posts.push([decodeURIComponent(new URL(r.url()).pathname), r.postDataJSON()]); });
+  await page.route("**/events", (route) => route.fulfill({ json: events }));
   // What is sent by a press on it, held while `change` comes in and lifted once the hold is over.
   const held = async (button, change, came) => {
     await finger(button, "pointerdown");
@@ -233,7 +235,7 @@ test("a held press is for its own session, and an answer's for its question, but
     for (let i = 0; !await came(); i++) { assert.ok(i < 100, "never came"); await pause(50); }
     await pause(600);
     await finger(button, "click"); await pause(300);
-    return posts.splice(0).join();
+    return posts.splice(0);
   };
   try {
     const card = page.locator("#pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(asking.pane_id)}"]`) });
@@ -242,14 +244,23 @@ test("a held press is for its own session, and an answer's for its question, but
       since++; // no longer waiting on what the other place sent
       const button = (hasText) => place.locator("button", { hasText }), send = button(/^Send it$/), reply = button(/^push$/);
       await reply.waitFor(); await pause(3500);
-      const option = button(await place.locator("button").evaluateAll((all) => all.find((b) => b._asks?.includes("Is it ready?")).textContent)).first();
+      const option = place.getByRole("button", { name: "Merge both", exact: true });
       const another = (b) => [b, () => { birth += "+"; }, () => b.evaluate((el, birth) => el._asks.includes(`"${birth}"`), birth)]; // tmux gives the pane's id to another session
       const reworded = (b) => [b, () => { ask += "?"; }, async () => (await place.textContent()).includes(ask)];
-      for (const b of [option, reply, send]) assert.equal(await held(...another(b)), "", `${await b.textContent()}, to another session`);
-      for (const b of [option, reply]) assert.equal(await held(...reworded(b)), "", `${await b.textContent()}, to another question`);
-      const said = await held(...reworded(send));
-      assert.ok(said.includes(asking.pane_id) && said.includes("make tea"), `the command, the question reworded, sent: ${said}`);
+      for (const b of [option, reply, send]) assert.deepEqual(await held(...another(b)), [], `${await b.textContent()}, to another session`);
+      for (const b of [option, reply]) assert.deepEqual(await held(...reworded(b)), [], `${await b.textContent()}, to another question`);
+      assert.deepEqual(await held(...reworded(send)), [[`/api/panes/${asking.pane_id}/send`, { keys: "! make tea", literal: true, enter: true }]], "the command, the question reworded");
     }
+    await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.tookCopy = text; } } }));
+    const copy = page.locator("#copyables button");
+    await pause(600); // what that send moved is at rest
+    await held(copy, () => { plan = "another plan"; }, async () => (await page.textContent("#copyables")).includes(plan));
+    assert.equal(await page.evaluate(() => window.tookCopy), undefined, "a press on one text copied the next");
+    await finger(copy, "pointerdown"); await finger(copy, "click");
+    assert.equal(await page.evaluate(() => window.tookCopy), plan);
+    const early = page.evaluate(() => tapWhen(() => [...document.querySelectorAll("#events a")].find((a) => a.href.endsWith("/two")), false));
+    events.push({ ts: 2000, text: "See https://example.com/two" }); // newest first: where the other link was
+    assert.equal(await early, false, "a link that took another's place took its tap");
   } finally { await api.close(); }
 });
 
