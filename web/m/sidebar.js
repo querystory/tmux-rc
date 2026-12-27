@@ -67,16 +67,15 @@ export function setupSidebar(ctx) {
   const repaint = ctx.repaint;
   // A control never moves under the pointer: whatever it folds, unfolds or reorders moves
   // around it, so a second click undoes the first. Every control re-renders through here,
-  // which holds the last-clicked button's screen position (and its focus, which reconcile
-  // drops when it moves the node). Folding near the end leaves too little list below to
-  // scroll back by, so the shortfall is padded until the next control changes it.
+  // which holds the last-clicked button's screen position. Folding near the end leaves too
+  // little list below to scroll back by, so the shortfall is padded until the next control changes it.
   // Expanded, the whole sidebar above the usage strip scrolls (#sb-scroll); the rail, its list.
   let anchor = null;
   const wrap = document.getElementById("sb-scroll"), scroller = () => prefs.rail ? root : wrap;
   root.addEventListener("click", (e) => { anchor = e.target.closest("button"); }, true);
   const rerender = () => {
     save();
-    const el = anchor?.isConnected ? anchor : null, y = el?.getBoundingClientRect().top, focused = el === document.activeElement;
+    const el = anchor?.isConnected ? anchor : null, y = el?.getBoundingClientRect().top;
     root.style.paddingBottom = "";
     repaint();
     const sc = scroller();
@@ -88,7 +87,6 @@ export function setupSidebar(ctx) {
       sc.scrollTop = want;
       root.style.paddingBottom = `${parseFloat(root.style.paddingBottom) + sc.clientHeight + want - sc.scrollHeight}px`;
     }
-    if (focused) el.focus({ preventScroll: true });
   };
   const app = document.getElementById("app");
   const collapse = document.getElementById("collapse");

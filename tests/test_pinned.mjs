@@ -84,14 +84,18 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor();
     assert.deepEqual(await wide.evaluate(() => [...document.querySelectorAll("#side-list .sb-group .l")].slice(0, 2).map((n) => n.textContent)), ["Pinned", "Needs you"]);
     assert.ok(await wide.evaluate(() => document.getElementById("banners").previousElementSibling.matches(".sb-row, .sb-card") && document.getElementById("banners").nextElementSibling.textContent.includes("Needs you")));
-    await wide.setViewportSize(demo.PHONE); // one window narrowed and widened: the meters follow the layout
+    // The focus stays where it was: on the meters as one window is narrowed and widened (they follow the
+    // layout) and through polls that change nothing, and on the folded rail's banners.
+    const focused = () => wide.evaluate(() => document.activeElement.id);
+    const keeps = async (id) => { await wide.locator(`#${id}`).waitFor(); await wide.focus(`#${id}`); assert.equal(await focused(), id); for (let i = 0; i < 2; i++) await wide.waitForResponse(/\/api\/state/); assert.equal(await focused(), id); };
+    await wide.evaluate(() => { location.hash = ""; }); // narrowed, a pane open would hide the list
+    await keeps("usage");
+    await wide.setViewportSize(demo.PHONE);
     await wide.waitForFunction(() => document.getElementById("usage").parentElement.id === "pane-list");
+    assert.equal(await focused(), "usage");
     await wide.setViewportSize(demo.WIDE);
     await wide.waitForFunction(() => document.getElementById("usage").previousElementSibling.id === "usage-handle");
-    await wide.locator("#restore").waitFor(); // shown by its own request
-    // Polls that change nothing leave the focus where it was: on the meters, and the folded rail's banners.
-    const keeps = async (id) => { await wide.focus(`#${id}`); for (let i = 0; i < 2; i++) await wide.waitForResponse(/\/api\/state/); assert.equal(await wide.evaluate(() => document.activeElement.id), id); };
-    await keeps("usage");
+    assert.equal(await focused(), "usage");
     await wide.click("#collapse");
     await keeps("restore");
     await wide.click("#collapse");
