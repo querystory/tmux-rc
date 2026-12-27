@@ -57,14 +57,36 @@ function withTimeout(signal, ms) {
   const timer = setTimeout(() => ctl.abort(new Error("timed out")), ms);
   return { signal: ctl.signal, done: () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); } };
 }
+function compactDataUrls(html) {
+  // Linear scan over <img ...> tags so multi-MB unquoted data: URLs never hit regex stack limits,
+  // quoted '>' in earlier attributes is skipped cleanly, and captions stay untouched.
+  const dataUrls = [], out = [], lower = html.toLowerCase();
+  const decodeRefs = (s) => s.replace(/&#(?:x([0-9a-f]+)|(\d+));/gi, (_, hx, dec) => String.fromCodePoint(hx ? parseInt(hx, 16) : parseInt(dec, 10))).replace(/&amp;/gi, "&");
+  const stash = (url) => { const t = `data:image/png;base64,__DATA_${dataUrls.length}__`; dataUrls.push(decodeRefs(url)); return t; };
+  let pos = 0;
+  while (pos < html.length) {
+    const start = lower.indexOf("<img", pos);
+    if (start < 0) { out.push(html.slice(pos)); break; }
+    const afterName = html[start + 4] || "";
+    if (afterName && !/[\s/>]/.test(afterName)) { out.push(html.slice(pos, start + 4)); pos = start + 4; continue; }
+    out.push(html.slice(pos, start));
+    let i = start + 4, quote = "";
+    while (i < html.length) {
+      const ch = html[i++];
+      if (quote) { if (ch === quote) quote = ""; }
+      else if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === ">") break;
+    }
+    const tag = html.slice(start, i);
+    out.push(tag
+      .replace(/(\bsrc\s*=\s*)(["'])\s*(data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"']*)?,[^"']{1024,})\2/gi, (_, pre, q, url) => `${pre}${q}${stash(url.trim())}${q}`)
+      .replace(/(\bsrc\s*=\s*)(data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"'\s<>]*)?,[^"'\s<>]{1024,})/gi, (_, pre, url) => `${pre}${stash(url)}`));
+    pos = i;
+  }
+  return { compact: out.join(""), dataUrls };
+}
 export async function parsePasteHtml(html, { includeTextOnly = false, signal, fetchImpl = fetch, timeout = FETCH_TIMEOUT_MS } = {}) {
-  // Replace only complete <img src="data:image/..."> attribute values >1 KB with small tokens
-  // so multi-MB wrapped embedded images stay under proxy/parser caps without touching captions.
-  const dataUrls = [];
-  const stash = (url) => { const t = `data:image/png;base64,__DATA_${dataUrls.length}__`; dataUrls.push(url); return t; };
-  const compact = html.replace(/<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/gi, (tag) => tag
-    .replace(/(\bsrc\s*=\s*)(["'])\s*(data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"']*)?,[^"']{1024,})\2/gi, (_, pre, q, url) => `${pre}${q}${stash(url.trim())}${q}`)
-    .replace(/(\bsrc\s*=\s*)(data:image\/(?:png|jpeg|jpg|webp|gif)(?:;[^,"'\s<>]*)?,[^"'\s<>]{1024,})/gi, (_, pre, url) => `${pre}${stash(url)}`));
+  const { compact, dataUrls } = compactDataUrls(html);
   const req = withTimeout(signal, timeout);
   try {
     const res = await fetchImpl("/api/parse-paste", {

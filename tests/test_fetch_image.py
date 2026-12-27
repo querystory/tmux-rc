@@ -330,6 +330,51 @@ def test_server_routes_headers_origin_disconnect_and_parse_paste(monkeypatch):
 
     asyncio.run(run_disc())
 
+    # Queued /api/parse-paste cancels on disconnect and releases its slot without running.
+    parse_gate, both_running, parse_started = threading.Event(), threading.Event(), []
+    orig_parse = fetch_image.parse_paste_html
+
+    def slow_parse(html, **_kw):
+        parse_started.append(html)
+        if len(parse_started) == 2:
+            both_running.set()
+        if html.startswith("hold"):
+            parse_gate.wait(10)
+            return []
+        return orig_parse(html)
+
+    monkeypatch.setattr(fetch_image, "parse_paste_html", slow_parse)
+
+    async def run_parse_disc():
+        q_hold = asyncio.Queue()
+        req1 = Request({"type": "http", "method": "POST", "headers": []}, q_hold.get)
+        req2 = Request({"type": "http", "method": "POST", "headers": []}, q_hold.get)
+        t1 = asyncio.create_task(server.parse_paste(
+            server.ParsePasteBody(html="hold1"), req1, server.Response()))
+        t2 = asyncio.create_task(server.parse_paste(
+            server.ParsePasteBody(html="hold2"), req2, server.Response()))
+        assert await asyncio.to_thread(both_running.wait, 5)
+        q_disc: asyncio.Queue[dict] = asyncio.Queue()
+        req3 = Request({"type": "http", "method": "POST", "headers": []}, q_disc.get)
+        t3 = asyncio.create_task(server.parse_paste(
+            server.ParsePasteBody(html="queued"), req3, server.Response()))
+        await asyncio.sleep(0.02)
+        await q_disc.put({"type": "http.disconnect"})
+        assert (await t3).status_code == 499
+        free = 0
+        while fetch_image._PARSE_SLOTS.acquire(blocking=False):
+            free += 1
+        fetch_image._PARSE_SLOTS.release(free)
+        assert free == fetch_image.MAX_PARSE_ACTIVE - 2
+        parse_gate.set()
+        await asyncio.gather(t1, t2)
+        assert "queued" not in parse_started
+
+    try:
+        asyncio.run(run_parse_disc())
+    finally:
+        parse_gate.set()
+
 
 def test_parse_paste_html_preserves_order_entities_and_filters_noise():
     html = (
@@ -349,6 +394,10 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
         {"src": "https://cdn.example.org/chart.png?size=large&copy=2026&v=2", "alt": "Chart"},
         {"text": "\n\n[fire]\n\nClosing note."},
     ]
+    # Wide table with omitted </td> closes cells implicitly without hitting MAX_HTML_DEPTH.
+    wide = "<table><tr>" + "<td>cell" * 300 + '</tr></table><img src="https://cdn.example.org/after.png">'
+    wide_parts = fetch_image.parse_paste_html(wide)
+    assert wide_parts[-1] == {"src": "https://cdn.example.org/after.png", "alt": ""}
     # Over-depth HTML is rejected cleanly (413); unquoted trailing slashes stay intact.
     deep_hidden = (
         "<div>" * 300

@@ -86,6 +86,18 @@ def _is_public(raw: str) -> bool:
             and not getattr(ip, "is_site_local", False))
 
 
+def _release_on_done(fut: Future, sem: threading.BoundedSemaphore, box: list) -> None:
+    if fut.cancel():
+        box.clear()
+        sem.release()
+    else:
+        def _done(done_fut: Future) -> None:
+            if not done_fut.cancelled():
+                done_fut.exception()  # drain so abandoned workers never log unretrieved exceptions
+            sem.release()
+        fut.add_done_callback(_done)
+
+
 async def _in_worker(pool: ThreadPoolExecutor, jobs: list[Future], fn, *args):
     jobs.append(pool.submit(fn, *args))
     return await asyncio.shield(asyncio.wrap_future(jobs[-1]))
@@ -175,11 +187,7 @@ async def fetch(
         raise FetchImageError(504, "timed out fetching image") from None
     finally:
         if jobs:
-            if jobs[-1].cancel():
-                box.clear()
-                _SLOTS.release()
-            else:
-                jobs[-1].add_done_callback(lambda _: _SLOTS.release())
+            _release_on_done(jobs[-1], _SLOTS, box)
         else:
             box.clear()
             _SLOTS.release()
@@ -262,6 +270,17 @@ _LINE_TAGS = frozenset({
 _DATA_MIMES = frozenset({
     "data:image/png", "data:image/jpeg", "data:image/jpg", "data:image/webp", "data:image/gif",
 })
+# Implied closing tags (tag -> (close_tags, scope_barriers)) so wide tables/lists without
+# optional end tags do not falsely trigger MAX_HTML_DEPTH.
+_AUTO_CLOSE = {
+    "td": (frozenset({"td", "th"}), frozenset({"tr", "table"})),
+    "th": (frozenset({"td", "th"}), frozenset({"tr", "table"})),
+    "tr": (frozenset({"tr", "td", "th"}), frozenset({"table"})),
+    "li": (frozenset({"li"}), frozenset({"ul", "ol"})),
+    "dt": (frozenset({"dt", "dd"}), frozenset({"dl"})),
+    "dd": (frozenset({"dt", "dd"}), frozenset({"dl"})),
+    "p": (frozenset({"p"}), frozenset({"table", "td", "th", "li", "blockquote", "div"})),
+}
 
 
 def _css_val(val: str) -> str:
@@ -408,6 +427,15 @@ class _PasteParser(HTMLParser):
     def handle_starttag(self, tag: str, attrs_list: list[tuple[str, str | None]]) -> None:
         if tag == "body":
             self.handle_endtag("head")
+        elif rule := _AUTO_CLOSE.get(tag):
+            close_set, barriers = rule
+            for i in range(len(self.stack) - 1, -1, -1):
+                cur = self.stack[i][0]
+                if cur in close_set:
+                    self.handle_endtag(cur)
+                    break
+                if cur in barriers:
+                    break
         attrs = _raw_attrs(self.get_starttag_text() or "", attrs_list)
         styles = {
             k.strip().lower(): _css_val(v)
@@ -503,8 +531,4 @@ async def parse_paste_async(
     try:
         return await asyncio.shield(asyncio.wrap_future(fut))
     finally:
-        if fut.cancel():
-            box.clear()
-            _PARSE_SLOTS.release()
-        else:
-            fut.add_done_callback(lambda _: _PARSE_SLOTS.release())
+        _release_on_done(fut, _PARSE_SLOTS, box)

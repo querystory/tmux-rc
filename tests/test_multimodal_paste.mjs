@@ -125,22 +125,31 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   );
 });
 
-test("parsePasteHtml stashes wrapped img data URLs without touching captions; tooManyFiles/sendBlock work", async () => {
-  const wrapped = `data:image/png;base64,${"A".repeat(1200)}\n${"B".repeat(1200)}`;
+test("parsePasteHtml stashes wrapped/unquoted img data URLs without touching captions; tooManyFiles/sendBlock work", async () => {
+  const wrapped = `data:image/png;base64,${"A".repeat(1200)}&#10;${"B".repeat(1200)}`;
+  const bigUnquoted = `data:image/png;base64,${"D".repeat(200000)}`;
   const caption = `data:image/png;base64,${"C".repeat(1200)}`;
   let postedHtml = "";
-  const parts = await parsePasteHtml(`<p>${caption}</p><img alt="Water > 5 cm" src="${wrapped}">`, {
-    fetchImpl: async (_url, init) => {
-      postedHtml = JSON.parse(init.body).html;
-      const m = postedHtml.match(/src="([^"]+)"/);
-      return new Response(JSON.stringify({ parts: [{ text: caption }, { src: m[1], alt: "" }] }), {
-        status: 200, headers: { "content-type": "application/json" },
-      });
+  const parts = await parsePasteHtml(
+    `<p>${caption}</p><img alt="Water > 5 cm" src="${wrapped}"><img src=${bigUnquoted}><img src="https://cdn.example.org/next.png">`,
+    {
+      fetchImpl: async (_url, init) => {
+        postedHtml = JSON.parse(init.body).html;
+        const toks = [...postedHtml.matchAll(/data:image\/png;base64,__DATA_\d+__/g)].map((m) => m[0]);
+        return new Response(JSON.stringify({
+          parts: [{ text: caption }, { src: toks[0], alt: "" }, { src: toks[1], alt: "" }, { src: "https://cdn.example.org/next.png", alt: "" }],
+        }), { status: 200, headers: { "content-type": "application/json" } });
+      },
     },
-  });
+  );
   assert.ok(postedHtml.includes(caption));
-  assert.ok(!postedHtml.includes("BBBB"));
-  assert.deepEqual(parts, [{ text: caption }, { src: wrapped, alt: "" }]);
+  assert.ok(!postedHtml.includes("BBBB") && !postedHtml.includes("DDDD"));
+  assert.deepEqual(parts, [
+    { text: caption },
+    { src: wrapped.replace("&#10;", "\n"), alt: "" },
+    { src: bigUnquoted, alt: "" },
+    { src: "https://cdn.example.org/next.png", alt: "" },
+  ]);
   assert.match(sendBlock({ sending: false, loading: true, empty: false }), /Loading pasted image/);
   assert.match(sendBlock({ sending: true, loading: true, empty: false }), /Still sending/);
   const over = tooManyFiles([{ file: {} }, { file: {} }, { file: {} }], 2);
