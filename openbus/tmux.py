@@ -180,8 +180,30 @@ def _prompt_capture_args(pane_id: str) -> list[str]:
     return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
 
 
-def _prompt_line(text: str) -> bool:
-    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
+def _agent_draft(tty: str) -> bool:
+    """The cursor's row is a draft in an agent's input box: the tty edits no lines and
+    passes ^C on as a key, as agents keep it, and one is in its foreground group (not always
+    leading it: a script may have started it). Can't tell reads as no."""
+    try:
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            if termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ISIG):
+                return False
+        finally:
+            os.close(fd)
+        rows = subprocess.check_output(
+            ["ps", "-ww", "-t", tty.removeprefix("/dev/"), "-o", "pid=,pgid=,tpgid=,args="],
+            text=True, timeout=2).splitlines()
+    except _UNREADABLE:
+        return False
+    # /proc has the exact arguments; ps's text, where there is none, splits a path at a space.
+    return any(argv and group == foreground and (program(pid) or _program(argv)) in PROCESS_TOOLS
+               for pid, group, foreground, *argv in map(str.split, rows))
+
+
+def _prompt_line(text: str, tty: str) -> bool:
+    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2])
+                ) and not _agent_draft(tty)
 
 
 def _password_prompt(
@@ -197,7 +219,7 @@ def _password_prompt(
     # is cut off only if the prompt is taller than the pane.
     line = _run(_prompt_capture_args(pane_id))
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return _prompt_line(line) and _quiet_reader(tty, shell_pid)
+    return _prompt_line(line, tty) and _quiet_reader(tty, shell_pid)
 
 
 @dataclass(frozen=True)
@@ -268,7 +290,8 @@ class Pane:
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
         do agent TUIs, editors and an idle shell's readline, so it only rules out; an
         idle shell is ruled out outright (see _quiet_reader). And
-        the row the cursor sits on ends in a password prompt. ICANON is not a signal:
+        the row the cursor sits on ends in a password prompt that is not an agent's draft
+        (see _agent_draft). ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
         is common in the field. Cached on the `Pane` until invalidated (the watcher
         clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
@@ -1335,7 +1358,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
     if check_secret:
         # Piggyback the cursor-row capture only when a cheap local foreground sample
-        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` in capture_pane().
+        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` for it.
         before = _tty_state(pane.tty, pane.pid)
         if before and before[0] and before[2] is not None:
             prompt_nonce = os.urandom(16).hex()
@@ -1357,7 +1380,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             pane.__dict__["secret_state"] = False
         elif prompt_out is not None and after == before:
             quiet = after[1] or after[2] != int(pane.pid)
-            val = quiet and _prompt_line(prompt_out)
+            val = quiet and _prompt_line(prompt_out, pane.tty)
             pane.__dict__["secret"] = val
             pane.__dict__["secret_state"] = val
     if mark_dim:
@@ -1648,11 +1671,16 @@ def executable(pid: int | str) -> str:
 
 
 def program(pid: int | str) -> str:
-    """The program a process runs: its argv[0], or the script or -m module an interpreter
+    """The program a process runs (_program), from /proc."""
+    # an empty value counts
+    return _program(proc_read(pid, "cmdline").removesuffix("\0").split("\0"))
+
+
+def _program(argv: list[str]) -> str:
+    """The program a command line runs: its argv[0], or the script or -m module an interpreter
     runs. bun/node: the word after it. Python: past its own switches, which may share a
     dash and take their value attached or as the next word (-umfreehand, -W ignore); inline
     -c code names no program, so the interpreter stands."""
-    argv = proc_read(pid, "cmdline").removesuffix("\0").split("\0")  # an empty value counts
     cmd = os.path.basename(argv[0])
     if cmd in INTERPRETERS:
         return os.path.basename(argv[1]) if len(argv) > 1 else cmd
