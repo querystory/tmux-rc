@@ -114,7 +114,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     // A commit there would not land on its branch either.
     if (f.on && f.on !== e.branch && (f.uncommitted || f.elsewhere)) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch.</b> ${folder} is on ${f.on === "HEAD" ? "no branch" : `<code>${esc(f.on)}</code>`} now, with ${[f.elsewhere && some(f.elsewhere, "commit"), f.uncommitted && some(f.uncommitted, "uncommitted change")].filter(Boolean).join(" and ")} that ${branch} does not have.</span></p></div>`;
     if (f.uncommitted) return `<div class="sbs-where"><p>${licon("alert", 16)}<span><b>Not on its branch yet.</b> ${some(f.uncommitted, "change")} ${f.uncommitted === 1 ? "is" : "are"} only in ${folder}, so merging ${branch} would ${f.commits ? "leave them out" : "bring nothing"}.</span></p>
-      <button type="button" data-commit="${n}" aria-disabled="${held() || !!(p && isRunning(p))}" data-why="${busy ? "Still working on the last tap." : held() ? "Still reading the comparisons." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
+      <button type="button" data-commit="${n}" aria-disabled="${held() || !!p && (isRunning(p) || panePending(p))}" data-why="${busy ? "Still working on the last tap." : held() || panePending(p) ? "Still reading the comparisons." : "Its agent is still working. Commit once it stops."}">${licon("check", 16)}${busy === "commit" ? "Committing..." : "Commit to its branch"}</button></div>`;
     const unread = [f.submodules && "Submodules in its folder were not checked.", f.overlooked && "Some of its files git was told to overlook, so changes in them do not show."].filter(Boolean).join(" ");
     return unread || !f.commits ? `<p>${f.commits || unread ? "" : "It changed no files. "}${unread}</p>` : "";
   }
@@ -178,7 +178,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // Several, and the view lists them; `at` "" is that list, asked for.
   function current() {
     const open = waiting();
-    return runs.find((r) => r.id === at) || (at == null && (open.length === 1 ? open[0] : runs.length === 1 ? runs[0] : null)) || null;
+    return runs.find((r) => r.id === at) || (at == null && listState === true && (open.length === 1 ? open[0] : runs.length === 1 ? runs[0] : null)) || null; // opened, only a list just read picks one
   }
   // Where a run stands, in one phrase: the pick, else who waits on the user, else who still works.
   function stands(r) {
@@ -206,7 +206,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const open = waiting(), todo = `${open.length} to compare`;
     for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
     row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
-    const opening = at == null && listState !== true, run = opening ? null : current(); // opened, it lists what it has until a list decides which run shows
+    const run = current();
     if (run) at = run.id; // and that run stays open as runs come and go
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, listState, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
