@@ -1,0 +1,134 @@
+"""Which panes printed, and when focus moved, as tmux reports them
+(docs/design/control-mode-reads.md).
+
+One control-mode client (`tmux -C`) per watched session. tmux sends each a `%output` line
+whenever a pane in its session prints, and every client a line whenever focus moves
+anywhere. The watcher then captures only the panes that printed and follows focus without
+polling. A session without a live client is simply not covered: the watcher falls back to
+tmux's activity clock for its panes, as it does with no control mode at all.
+"""
+
+import logging
+import subprocess
+import threading
+import time
+from collections.abc import Callable
+
+from . import tmux
+
+logger = logging.getLogger(__name__)
+
+# A client that exits before it starts reporting (an old tmux without `-f`, a session gone
+# meanwhile) is not retried on every tick.
+RETRY_SECONDS = 60.0
+ATTACH_SECONDS = 2.0  # the longest one attach holds up the next
+# Focus moved: the active pane of a window, a session's current window, or the session a
+# terminal shows, or a terminal left.
+_FOCUS = (b"%window-pane-changed ", b"%session-window-changed ", b"%client-session-changed ",
+          b"%client-detached ")
+
+
+class _Client:
+    def __init__(self, session: str) -> None:
+        self.proc = tmux.control_client(session)
+        self.live: float | None = None  # when it started reporting; None once it stops
+        self.reported = False  # it ever did
+        self.settled = threading.Event()  # attached, or ended trying
+
+
+class Control:
+    def __init__(self, on_focus: Callable[[], None]) -> None:
+        self._clients: dict[str, _Client] = {}
+        self._retry: dict[str, float] = {}  # session -> when a failed attach may be retried
+        self._printed: dict[str, float] = {}  # pane id -> wall time of its latest output
+        self._focus = threading.Event()
+        self._on_focus = on_focus
+        self._closed = False
+        threading.Thread(target=self._follow_focus, daemon=True, name="control-focus").start()
+
+    @property
+    def live(self) -> bool:
+        """Some client reports focus moves (each reports them for every session)."""
+        return any(c.live for c in list(self._clients.values()))
+
+    def watch(self, sessions: list[str]) -> None:
+        """Keep one client on each of `sessions` and none on any other. tmux counts an attach
+        as use of the session, and with no terminal attached its idea of the focused pane is
+        the most recently used session's, so new clients attach least recently used first:
+        the order tmux had stays the order it has."""
+        if self._closed:  # a tick still running as the watcher stops
+            return
+        now = time.time()
+        for name in [n for n in self._clients if n not in sessions]:
+            self._detach(self._clients.pop(name))
+        for name, c in list(self._clients.items()):
+            if c.proc.poll() is not None:  # it ended: try again, or later if it never reported
+                del self._clients[name]
+                if not c.reported:
+                    self._retry[name] = now + RETRY_SECONDS
+        wanted = [n for n in sessions if n not in self._clients and self._retry.get(n, 0) <= now]
+        if not wanted:
+            return
+        try:
+            out = tmux.run("list-sessions", "-F", "#{session_activity}\t#{session_name}")
+        except subprocess.CalledProcessError:
+            return
+        used = {name: int(at) for at, _, name in (r.partition("\t") for r in out.splitlines())}
+        for name in sorted(wanted, key=lambda n: used.get(n, 0)):
+            try:
+                c = self._clients[name] = _Client(name)
+            except OSError:
+                logger.warning("could not start a tmux control client", exc_info=True)
+                return
+            threading.Thread(target=self._read, args=(c,), daemon=True, name="control").start()
+            c.settled.wait(ATTACH_SECONDS)  # two attaching at once land in either order
+
+    def silent_since(self, session: str, pane_id: str, at: float) -> bool | None:
+        """Whether `pane_id` has printed nothing since `at` (wall time), or None when no client
+        has been watching its session since then, so only tmux's activity clock can tell."""
+        c = self._clients.get(session)
+        if c is None or not c.live or c.live > at:
+            return None
+        return self._printed.get(pane_id, 0.0) < at
+
+    def close(self) -> None:
+        self._closed = True
+        self._focus.set()
+        for c in self._clients.values():
+            self._detach(c)
+        self._clients.clear()
+
+    def _read(self, c: _Client) -> None:
+        """One client's notifications, until it exits. Its output lines carry the pane's
+        bytes, octal-escaped, after the id; only the id is read."""
+        for line in c.proc.stdout:
+            if line.startswith(b"%output "):
+                self._printed[line.split(b" ", 2)[1].decode()] = time.time()
+            elif line.startswith(_FOCUS):
+                self._focus.set()
+            elif line.startswith(b"%session-changed "):  # attached: what follows is reported
+                c.live, c.reported = time.time(), True
+                c.settled.set()
+        c.live = None
+        c.settled.set()
+        c.proc.wait()
+
+    def _follow_focus(self) -> None:
+        """Run on_focus once per burst: every client reports the same move."""
+        while True:
+            self._focus.wait()
+            self._focus.clear()
+            if self._closed:
+                return
+            try:
+                self._on_focus()
+            except Exception:  # a bad check must not end focus following
+                logger.debug("focus check failed", exc_info=True)
+
+    @staticmethod
+    def _detach(c: _Client) -> None:
+        """Closing its stdin detaches a control client; it then exits by itself."""
+        try:
+            c.proc.stdin.close()
+        except OSError:
+            pass

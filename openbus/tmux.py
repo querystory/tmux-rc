@@ -50,6 +50,11 @@ _TITLE_ESCAPE_PAYLOAD = re.compile(r"^G[a-zA-Z]=[^,;]*(?:,[a-zA-Z]=[^,;]*)*;")
 # The name the user gave a pane from the phone (rename). A pane option, so it lives in
 # tmux with the pane: it survives a daemon restart and goes when the pane closes.
 NAME = "@tmuxrc-name"
+# The terminals attached to the pane's session, one "1" each. Not tmux's own
+# #{session_attached}: that counts ignore-size clients too, which size nothing and are no
+# one at a terminal, such as tmux-rc's own watchers (control_client) and other tools' viewers.
+TERMINALS = ("#{L:#{?#{&&:#{==:#{client_session},#{session_name}},"
+             "#{!:#{m:*ignore-size*,#{client_flags}}}},1,}}")
 # Format string for `list-panes -F`. Fields are tab-separated so pane titles /
 # commands containing spaces don't break parsing.
 # FLY002 is suppressed below: keep fields individually searchable and ordered to
@@ -68,7 +73,7 @@ _PANE_FMT = "\t".join(  # noqa: FLY002
         "#{window_active}",
         "#{pane_active}",
         "#{window_activity}",
-        "#{session_attached}",
+        TERMINALS,  # session_attached
         "#{pane_tty}",
         "#{@tmuxrc-fit}",
         "#{@tmuxrc-name}",  # NAME
@@ -250,10 +255,10 @@ class Pane:
     # is the safe one: it can only make a pane look MORE recently active, never park
     # something the user is working in.
     window_activity: str = ""
-    # How many clients THIS session (of possibly several sharing the pane — see
-    # list_panes) is attached to. tmux reports a COUNT, not a flag: attach a second
-    # terminal and it reads "2". Only used to pick which group member's name a shared
-    # pane is filed under, via `is_attached` rather than any comparison to "1".
+    # The terminals THIS session (of possibly several sharing the pane — see list_panes)
+    # has attached, one "1" each (TERMINALS), "" for none. Only used to pick which group
+    # member's name a shared pane is filed under, and whether a fit is given back, via
+    # `is_attached`.
     session_attached: str = "0"
     tty: str = ""  # the pane's pts, read for `secret`
     fit: str = ""  # the width tmux-rc fitted the window to (openbus/fit.py), if it did
@@ -318,9 +323,8 @@ class Pane:
 
     @property
     def is_attached(self) -> bool:
-        """Does any client have this session open? `session_attached` is tmux's client
-        COUNT, so anything non-zero means attached — comparing it to "1" silently fails
-        the moment a second terminal (or a phone alongside a desktop) attaches."""
+        """Does any terminal have this session open? One "1" per terminal, so anything but
+        empty means attached ("0" stays no, for a row from an older format)."""
         return self.session_attached not in ("", "0")
 
     @property
@@ -522,6 +526,21 @@ def _boot_id(*, strict: bool) -> str:
         return _boot_id_cache[0]
 
 
+def _tmux_argv(binary: str, args: list[str]) -> list[str]:
+    sock = os.environ.get("TMUXRC_TMUX_SOCKET")
+    return [binary, *(["-L", sock] if sock else []), *args]
+
+
+def control_client(session: str) -> subprocess.Popen:
+    """A control-mode client on `session` (openbus/control.py), reading it as long as its
+    stdin stays open. ignore-size: it never sizes a window, and is no terminal to anything
+    that asks which are attached (active_pane_id, Pane.is_attached, fit)."""
+    return subprocess.Popen(
+        _tmux_argv(_tmux_bin(os.environ.get("PATH")),
+              ["-C", "attach-session", "-t", f"={session}", "-f", "ignore-size"]),
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+
+
 def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None = None,
          env: dict[str, str] | None = None, path: str | None = None) -> str:
     """Run a tmux command, returning stdout. Raises on non-zero exit.
@@ -539,13 +558,12 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
     callers already handle (server_running/prefix_key/active_pane_id catch only that) —
     otherwise a raw TimeoutExpired would leak past them and fail a tick unexpectedly."""
     try:
-        sock = os.environ.get("TMUXRC_TMUX_SOCKET")
         path_env = os.environ.get("PATH") if env is None else env.get("PATH", "")
         # Wrapper launches (systemd-run --scope) resolve tmux themselves against env PATH.
         binary = "tmux" if prefix else _tmux_bin(path_env)
         if path is not None:
             env = {**(os.environ if env is None else env), "PATH": path}
-        cmd = [*(prefix or []), binary, *(["-L", sock] if sock else []), *args]
+        cmd = [*(prefix or []), *_tmux_argv(binary, args)]
         try:
             return subprocess.run(
                 cmd, input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
@@ -738,12 +756,17 @@ def prefix_key() -> str:
 
 def active_pane_id() -> str | None:
     """The pane id tmux currently has focused (active window's active pane), so the
-    phone can default its selection to the pane the user is actually on."""
+    phone can default its selection to the pane the user is actually on: the most recently
+    used terminal's, else tmux's own pick. Not an ignore-size client's: tmux counts its
+    attach as use, so one of tmux-rc's own watchers would otherwise take focus."""
     try:
-        out = _run(["display-message", "-p", "#{pane_id}"]).strip()
-        return out or None
+        fmt = "#{client_activity}\t#{m:*ignore-size*,#{client_flags}}\t#{pane_id}"
+        *clients, picked = _run(["list-clients", "-F", fmt, ";",
+                                 "display-message", "-p", "#{pane_id}"]).strip().split("\n")
     except subprocess.CalledProcessError:
         return None
+    used = [c.split("\t") for c in clients if c.split("\t")[1:2] == ["0"]]
+    return max(used, key=lambda c: int(c[0]))[2] if used else picked or None
 
 
 def list_panes() -> list[Pane]:

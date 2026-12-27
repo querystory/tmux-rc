@@ -26,13 +26,16 @@ MARK = "@tmuxrc-fit"
 ACTIVE_CLIENT_SECONDS = 15 * 60
 REDRAW_SECONDS = 1.0  # how long an app takes to redraw: looks before then may see it half done
 _SIZE = "#{window_width}x#{window_height}"
-# The pane's window: does the pane fill it, its sessions and every client's session and last
-# activity (a window can be in several sessions, and a terminal on any of them sees it
+# The pane's window: does the pane fill it, its sessions and every terminal client's session
+# and last activity (a window can be in several sessions, and a terminal on any of them sees it
 # shrink), whether the pane's app is on the alternate screen, its size, our mark, and its
 # panes (all of them redraw when it is resized).
 _FMT = "\t".join(["#{window_panes}", "#{window_zoomed_flag}", "#{pane_active}",
                   "#{window_linked_sessions_list}",
-                  "#{L:#{client_activity} #{client_session},}", "#{alternate_on}", _SIZE,
+                  # Not an ignore-size client: one that asked not to size the window, such
+                  # as tmux-ide's mirror and viewers.
+                  ("#{L:#{?#{m:*ignore-size*,#{client_flags}},,"
+                   "#{client_activity} #{client_session}},}"), "#{alternate_on}", _SIZE,
                   f"#{{{MARK}}}", "#{P:#{pane_id} }"])
 
 _REFLOWED = re.compile(r"[\s\u2500-\u259f]+")  # whitespace, box drawing, block elements
