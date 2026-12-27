@@ -70,6 +70,15 @@ def test_a_grouped_session_is_still_addressable_by_its_own_name(monkeypatch):
     assert {p.session for p in list_panes()} == {"gtm-0", "gtm-1"}
 
 
+def test_another_tools_internal_sessions_are_not_listed(monkeypatch):
+    """tmux-ide keeps its own sessions (chrome, app host, a grouped view per viewer) on
+    the same server: no cards, no reads, while a session merely starting with "_" stays."""
+    _tmux(monkeypatch, [_row("_tmux-ide-chrome", "%1", window="sleep"),
+                        _row("_tmux-ide-view-v1-0a1b-2c", "%2"), _row("work", "%2"),
+                        _row("_notes", "%3")])
+    assert [(p.session, p.id) for p in list_panes()] == [("work", "%2"), ("_notes", "%3")]
+
+
 def test_the_watcher_publishes_one_card_per_pane(monkeypatch):
     """The deck is what this whole fix is for, so assert it end-to-end: two grouped
     sessions sharing a pane must reach _publish_states as ONE entry. Without this, the

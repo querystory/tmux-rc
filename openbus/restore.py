@@ -104,7 +104,8 @@ class Recorder:
         by_pane = {s.get("pane_id"): s for s in states}
         sessions: dict[str, dict] = {}
         windows: dict[str, dict] = {}
-        rows = tmux.rows("list-panes", _PANES)
+        rows = [r for r in tmux.rows("list-panes", _PANES)  # another tool rebuilds its own
+                if not r[0].startswith(tmux.INTERNAL_SESSION_PREFIX)]
         # The title the agent set, never a name the user gave the pane (Pane.display_title).
         titles = {r[10]: "\t".join(r[16:]) for r in rows}
         seen, bound = set(), self._bindings({r[10]: r[13] for r in rows}, screens, titles)

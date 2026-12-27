@@ -129,10 +129,13 @@ def test_grouped_and_linked_windows_are_recorded_once(server, tmp_path):
     tmux("new-session", "-d", "-s", "b", "-t", "a")  # grouped: shares a's windows
     tmux("new-session", "-d", "-s", "c")
     tmux("link-window", "-s", "a:3", "-t", "c:7")  # linked, no group
+    tmux("new-session", "-d", "-s", "_tmux-ide-view-v1-0a", "-t", "a")  # tmux-ide's: left out
+    tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
     recorder = R.Recorder(History(tmp_path / "h.db"))
     recorder.tick([])
     snap = json.loads(rows(recorder.history)[0][2])
     sessions = {s["name"]: s for s in snap["sessions"]}
+    assert sessions.keys() == {"a", "b", "c"}
     assert sessions["b"]["group"] == "a" and not sessions["c"]["group"]
     shared = sessions["a"]["windows"][1]["id"]
     assert shared in {w["id"] for w in sessions["c"]["windows"]}

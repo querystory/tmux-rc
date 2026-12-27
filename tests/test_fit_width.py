@@ -4,10 +4,13 @@ it until a terminal attaches or the phone unticks the toggle. Our own resize is 
 Runs a REAL tmux on a private socket (TMUXRC_TMUX_SOCKET), never the developer's server.
 Cleanup kills that socket's panes and nothing else."""
 
+import fcntl
 import os
 import shutil
 import signal
+import struct
 import subprocess
+import termios
 import time
 from contextlib import contextmanager
 from types import SimpleNamespace
@@ -62,16 +65,24 @@ def test_split_window_is_left_alone_unless_the_pane_is_zoomed(pane):
 
 
 @contextmanager
-def attached(session):
-    """A desktop terminal on `session`: a control-mode client, stopped by its own PID."""
-    client = subprocess.Popen(["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "-C", "attach",
-                               "-t", session], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+def attached(session, *attach):
+    """A desktop terminal on `session`, on a pty (or another `attach` command line, such as
+    tmux-ide's control-mode or ignore-size clients), stopped by its own PID."""
+    leader, follower = os.openpty()
+    # The test window's own size, status line included, so attaching does not resize it.
+    fcntl.ioctl(follower, termios.TIOCSWINSZ, struct.pack("HHHH", 51, 200, 0, 0))
+    client = subprocess.Popen(
+        ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], *(attach or ["attach"]), "-t",
+         session], stdin=follower, stdout=follower, stderr=follower,
+        env={k: v for k, v in os.environ.items() if k != "TMUX"} | {"TERM": "xterm"})
+    os.close(follower)
     try:
         while T._run(["display-message", "-p", "-t", session,
                       "#{session_attached}"]).strip() == "0":
             pass
         yield
     finally:
+        os.close(leader)  # first: a client blocked writing its screen then exits on SIGTERM
         client.terminate()
         client.wait()
 
@@ -106,6 +117,16 @@ def test_a_terminal_nobody_has_used_lately_does_not_count(pane, monkeypatch):
         assert size(pane) == "60x300 60x300"  # not given back
         assert fit.view(pane, 70, mode="tall", rows=300) is False  # and it still fits
         assert size(pane) == "70x300 70x300"
+
+
+@pytest.mark.parametrize("attach", [("-C", "attach"), ("attach", "-f", "ignore-size")],
+                         ids=["control-mode", "ignore-size"])
+def test_another_tools_client_is_not_a_terminal(pane, attach):
+    """tmux-ide keeps a control-mode client attached, and its Mac app attaches with
+    ignore-size: neither is a terminal someone is at, so the window still fits."""
+    with attached("s", *attach):
+        assert fit.view(pane, 60) is False
+        assert size(pane) == "60x50 60"
 
 
 def test_in_use_counts_only_recent_clients(monkeypatch):
