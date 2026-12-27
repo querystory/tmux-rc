@@ -2871,13 +2871,13 @@ const keysOn = modeSwitch("key-mode", "tmuxrc-key-passthrough", (on) => {
 });
 // Desk shortcuts (keys.js deskKey) outside the terminal, while the Keys switch is shown and on
 // (it turns single-key shortcuts off, as WCAG 2.1.4 asks). A key presses only a button the user
-// can see, as a tap would hit it: one folded away, scrolled off or covered is left alone.
+// can see, as a tap would hit it: one folded away, scrolled off, covered or inert is left alone.
 document.addEventListener("keydown", (e) => {
   const key = keysOn() && WIDE.matches && !document.querySelector("dialog:modal") && deskKey(e);
   if (!key) return;
   const at = panes.findIndex((p) => p.pane_id === active) + 1, next = [...panes.slice(at), ...panes.slice(0, at)].find((p) => asks(p) && !p.ending); // the list wraps
   const button = key.next ? null : key.latest ? $("tail") : $("options").children[key.answer], box = button?.getBoundingClientRect();
-  if (key.next ? !next : !button?.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)) || button.closest("[inert]")) return;
+  if (key.next ? !next : !button?.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return; // hit-testing skips inert nodes too
   e.preventDefault();
   if (key.next) navigate(next.pane_id); else button.click(); // a greyed answer says why, as a tap does
 });
