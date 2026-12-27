@@ -27,7 +27,7 @@ export const SORTS = { updated: "Last activity", session: "Session order" }; // 
 const HOVER_MS = 350;
 const bySession = () => prefs.by === "session" && !oneSession(); // one session is one group: by state instead
 
-// Needs you first, then Pinned (in the order pinned, whatever the sort), then the groups; a
+// Pinned first (in the order pinned, whatever the sort), then Needs you, then the groups; a
 // group with nothing in it is not drawn.
 const searched = { query: "", fold: {} };
 function groups(subset, query, sort) {
@@ -47,7 +47,7 @@ function groups(subset, query, sort) {
       panes.forEach((p) => rest.splice(rest.indexOf(p), 1)); // each pane lands in its first matching state
       return { id, label, panes };
     });
-  list.unshift({ id: "need", label: "Needs you", panes: subset.filter((p) => needsYou(p, now)).sort(order), icon: "alert" }, { id: "pinned", label: "Pinned", panes: pinnedOf(quiet), icon: "pin" });
+  list.unshift({ id: "pinned", label: "Pinned", panes: pinnedOf(quiet), icon: "pin" }, { id: "need", label: "Needs you", panes: subset.filter((p) => needsYou(p, now)).sort(order), icon: "alert" });
   for (const g of list) {
     g.cards = prefs.cards[g.id] ?? g.id === "need";
     // Open unless folded (only explicit folds are stored). A search opens every section, and a

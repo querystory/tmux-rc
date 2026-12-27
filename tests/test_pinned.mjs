@@ -29,9 +29,9 @@ function sidebar(by, panes = fleet, sort = "updated") {
   return [...box.groups([...panes], "", sort)].map((g) => `${g.label}: ${ids(g.panes)}`);
 }
 
-test("the sidebar groups the pinned under Needs you, in the order pinned, each pane once", () => {
-  for (const sort of ["updated", "session"]) assert.deepEqual(sidebar("state", fleet, sort), ["Needs you: %3 %5", "Pinned: %4 %2", "run: %1", "done: %6"]);
-  assert.deepEqual(sidebar("session"), ["Needs you: %3 %5", "Pinned: %4 %2", "web: %1", "ops: %6"]);
+test("the sidebar leads with the pinned, above Needs you, in the order pinned, each pane once", () => {
+  for (const sort of ["updated", "session"]) assert.deepEqual(sidebar("state", fleet, sort), ["Pinned: %4 %2", "Needs you: %3 %5", "run: %1", "done: %6"]);
+  assert.deepEqual(sidebar("session"), ["Pinned: %4 %2", "Needs you: %3 %5", "web: %1", "ops: %6"]);
 });
 
 test("a pinned pane keeps its place as its state changes, and no group shows with none pinned", () => {
@@ -82,7 +82,7 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
 
     const wide = await api.open(demo.WIDE, "light", "#pane=%256", undefined, serve); // another device
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor();
-    assert.deepEqual(await wide.evaluate(() => [...document.querySelectorAll("#side-list .sb-group .l")].slice(0, 2).map((n) => n.textContent)), ["Needs you", "Pinned"]);
+    assert.deepEqual(await wide.evaluate(() => [...document.querySelectorAll("#side-list .sb-group .l")].slice(0, 2).map((n) => n.textContent)), ["Pinned", "Needs you"]);
     await page.goto(`${api.base}/m/#pane=%256`);
     await tap("Unpin");
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });

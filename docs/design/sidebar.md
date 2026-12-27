@@ -113,8 +113,9 @@ every pane as it starts, finishes and goes idle. **Pin**, in the pane's ⋯ menu
 Pinned group at the top, in the order pinned, whatever its state or the sort. The list's rows
 have no menu of their own, so Pin is not offered there; a new gesture for it was rejected.
 
-- **Once, and under Needs you first.** A pinned pane leaves its other section, so the counts
-  still add up. In the sidebar, one that needs you is under Needs you until it is answered. The
+- **First, and once.** Pinned is the sidebar's top group, above Needs you: the panes you chose
+  stay where you left them. A pinned pane leaves its other section, so the counts still add up.
+  In the sidebar, one that needs you is under Needs you until it is answered. The
   phone's list has no such section (its asking panes stay in their sorted place), so there it
   becomes an answerable card where it is, and the Needs you tab lists it with the others. Below
   the pinned ones, a phone sorted by activity heads the rest "Other sessions"; with nothing
