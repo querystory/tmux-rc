@@ -53,12 +53,9 @@ export function snoozeUntilText(until, nowMs = Date.now()) {
   if (until == null) return "Snoozed until new ask";
   const d = new Date(Number(until) * 1000), now = new Date(nowMs);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-  if (sameDay) return `Snoozed until ${time}`;
-  const tmrw = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  if (d.getFullYear() === tmrw.getFullYear() && d.getMonth() === tmrw.getMonth() && d.getDate() === tmrw.getDate()) {
-    return `Snoozed until tomorrow ${time}`;
-  }
+  if (d.toDateString() === now.toDateString()) return `Snoozed until ${time}`;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (d.toDateString() === tomorrow.toDateString()) return `Snoozed until tomorrow ${time}`;
   return `Snoozed until ${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
 // Its own turn is over but the subagents it started are still at work: busy, as a pane
@@ -150,7 +147,7 @@ export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnooz
 // `filters` is a list of FILTERS' names: a pane shows if it matches any; none (or only
 // unknown names) shows every pane.
 export function matchesFilter(pane, filters, nowMs = Date.now()) {
-  const known = filters.filter((f) => Object.prototype.hasOwnProperty.call(FILTERS, f));
+  const known = filters.filter((f) => has(FILTERS, f));
   return !known.length || known.some((f) => FILTERS[f](pane, nowMs));
 }
 // Is the URL still on pane `id`? Nothing may pull the user out of a pane on the strength of
@@ -295,7 +292,7 @@ export const markLine = (node, line, pane, empty = "No recent activity") => {
 // A list field (tasks, subagents) as its object entries: what the model emits can be junk.
 export const records = (items) => Array.isArray(items) ? items.filter((item) => item && typeof item === "object" && !Array.isArray(item)) : [];
 export const itemDone = (item) => !!item.done || item.state === "done";
-// The sub-agents at work (busy as the backend counts it, models.py), listed under a sidebar
+// The sub-agents at work (busy as the backend counts it), listed under a sidebar
 // row. `agents` is the backend's count, which can exceed the roster (omp's own counter).
 export const liveSubagents = (pane) => records(pane?.subagents).filter((a) => ["running", "compacting"].includes(a.state));
 export const subagentCount = (pane) => Math.max(Number(pane?.agents) || 0, liveSubagents(pane).length);
@@ -304,7 +301,8 @@ export const paneMeta = (pane) => [pane?.model, pane?.context_pct != null ? `${p
 // Search the accumulated associations, not just this frame's headline. A PR may
 // have scrolled away hours ago while its agent still owns the useful context.
 export function matchesSearch(pane, query) {
-  if (!query.trim()) return true; // no search, on every state push: don't build each pane's text
+  const wanted = String(query).trim().toLowerCase().replace(/\s+/g, " ");
+  if (!wanted) return true; // no search, on every state push: don't build each pane's text
   const refs = (Array.isArray(pane.prs) ? pane.prs : []).flatMap((pr) => {
     if (!pr || typeof pr.repo !== "string" || !Number.isSafeInteger(pr.number) || pr.number <= 0) return [];
     const names = [pr.repo, pr.repo.split("/").pop()];
@@ -316,5 +314,5 @@ export function matchesSearch(pane, query) {
     pane.question?.prompt, pane.question?.ask, pane.question?.context, questionItems(pane.question), pane.headline, pane.status_line, pane.session_summary, activityLabel(pane),
     pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : "", ...refs]
     .filter(Boolean).join(" ").toLowerCase().replace(/\s+/g, " "); // context keeps its rows and runs of spaces
-  return text.includes(String(query).trim().toLowerCase().replace(/\s+/g, " "));
+  return text.includes(wanted);
 }

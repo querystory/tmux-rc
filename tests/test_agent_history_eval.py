@@ -12,14 +12,6 @@ def test_worker_expectations_are_opt_in_and_keep_multiplicity():
     assert not score_structured({}, {"subagent_states": ["waiting"]})[0]
 
 
-def test_shared_worker_model_accepts_every_observed_state():
-    from openbus.models import SubAgent
-
-    for state in ("running", "waiting", "idle", "compacting", "unknown", "done"):
-        assert SubAgent(label="Worker", state=state).state == state
-    assert SubAgent(label="Worker").state == "unknown"
-
-
 def test_subagents_include_pins_a_workflow_row():
     workflow = {"label": "docs-sweep", "state": "running", "progress": "1/2", "elapsed": "3m37s"}
     candidate = {"subagents": [{"label": "Fix chart", "state": "running"}, workflow, "junk"]}

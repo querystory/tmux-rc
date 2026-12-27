@@ -13,14 +13,18 @@
   <link rel="manifest" href="/m/manifest.json" crossorigin="use-credentials">
   <title>tmux-rc</title>
   <script>
-    (() => {
-      let theme;
-      try { theme = localStorage.getItem("tmuxrc-theme"); } catch {}
+    // Settings' theme choice too (app.js setTheme): anything but light or dark follows the device.
+    const paintTheme = (theme) => {
       const light = theme === "light" || (theme !== "dark" && matchMedia("(prefers-color-scheme: light)").matches);
       document.documentElement.classList.toggle("light", light);
       document.querySelector('meta[name="theme-color"]').content = light ? "#f5f7f6" : "#101312";
       document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = light ? "default" : "black";
-    })();
+    };
+    {
+      let theme;
+      try { theme = localStorage.getItem("tmuxrc-theme"); } catch {}
+      paintTheme(theme);
+    }
     // Boot watchdog. app.js adds .booted once the chrome is built; until then the markup is
     // a skeleton (the <style> below). If it never gets there (a module that failed to load, a throw
     // at boot, a timer that runs out), say so with a Reload button rather than reveal the

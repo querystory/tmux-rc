@@ -388,7 +388,7 @@ def test_a_failed_expunge_still_drops_the_summaries_and_says_it_failed(
     def unreadable(*_a):
         raise PermissionError("no")
     monkeypatch.setattr(*((expunge, "_drop_lines") if broken == "the session's files"
-                          else (stale, "_save")), unreadable)
+                          else (stale.scratch, "save")), unreadable)
     r = TestClient(server.app).post("/api/panes/%251/expunge", json=CONFIRM)
     assert r.status_code == 500 and "failed partway" in r.json()["detail"]
     assert not (claude / f"projects/-src-api/{A}.jsonl").exists()

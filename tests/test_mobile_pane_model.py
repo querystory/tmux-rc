@@ -622,7 +622,7 @@ function app({
     send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
     "reply-form": { onsubmit: null }, "terminal-status": {},
     keys: { querySelectorAll: () => keyButtons },
-    connection: { classList: { contains: (name) => name === "online" } },
+    app: { classList: { contains: (name) => name === "online" } },
   };
   const requests = [], notices = [], navigations = [], holds = [], settlements = [];
   const request = async (url, { method = "GET", body } = {}) => {
@@ -833,6 +833,17 @@ test("leaveMissingPane keeps a different pane's launch", () => {
   context.leaveMissingPane(active);
   assert.equal(context.launched, launched);
   assert.deepEqual(navigations, [leavePane]);
+});
+
+test("A password whose send failed is not put back, and one typed since stays", async () => {
+  for (const typed of ["", "typed since"]) {
+    const { context, nodes, notices } = app({ panes: [{ pane_id: active, secret: true }] });
+    context.request = async () => { nodes.secret.value = typed; throw new Error("offline"); };
+    nodes.secret.value = "swordfish";
+    await context.compose(active, nodes.secret);
+    assert.equal(nodes.secret.value, typed);
+    assert.match(notices.at(-1), /typing the password again/);
+  }
 });
 
 const rejectedSends = [[active, 404, true], [other, 404, false], [active, 500, false]];

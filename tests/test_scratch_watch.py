@@ -231,6 +231,10 @@ async def test_archive_and_restore_update_index_without_watcher_events(tmp_path,
         assert scratch.act(tmp_path, "unarchive", ["alpha"]) == ["alpha"]
         assert _names(index.listing()) == ["beta", "alpha"]
 
+        await index.stop()
+        index.start()  # a stopped index can watch again
+        assert await asyncio.wait_for(index.wait_ready(), 5.0)
+
 
 async def test_fallback_when_not_started_or_watcher_fails(tmp_path, monkeypatch):
     _folder(tmp_path, "solo", 1000, {"title": "Solo"})

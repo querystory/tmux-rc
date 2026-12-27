@@ -96,7 +96,6 @@ const LUCIDE = {
   book: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>',
   pointer: '<path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>',
   cursor: '<path d="M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1M7 22h1a4 4 0 0 0 4-4v-1M7 2h1a4 4 0 0 1 4 4v1"/>',
-  chevronDown: '<path d="m6 9 6 6 6-6"/>',
   panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
   panelRightClose: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18M8 9l3 3-3 3"/>',
   panelRightOpen: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18M10 15l-3-3 3-3"/>',
@@ -168,15 +167,19 @@ const svgThumb = (body) => `<svg viewBox="0 0 38 24">${body}</svg>`;
 const LAYOUT_THUMBS = { auto: "✦", side: svgThumb(term(0, 0, 23, 24) + over(25, 0, 13, 24)),
   stack: svgThumb(over(0, 0, 38, 9) + term(0, 11, 38, 13)), summary: svgThumb(over(0, 0, 38, 24)), terminal: svgThumb(term(0, 0, 38, 24)) };
 const WIDE = matchMedia("(min-width: 1100px)");
+// This browser's own choices; with storage blocked they last until a reload.
+const stored = (k, fallback) => { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } };
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const storedMap = (k) => { try { return JSON.parse(stored(k)) || {}; } catch { return {}; } };
 // The wide Layout picker's choice, global across panes and reloads: a split, or the one tab
 // the focus layout shows. "focus" is what the Overview choice was saved as before the tab was.
-let reviewLayout = "auto";
-try { const saved = localStorage.getItem("tmuxrc-review-layout"); if (["auto", "side", "stack", "summary", "terminal"].includes(saved)) reviewLayout = saved; else if (saved === "focus") reviewLayout = "summary"; } catch {}
+let reviewLayout = stored("tmuxrc-review-layout");
+if (reviewLayout === "focus") reviewLayout = "summary";
+if (!["side", "stack", "summary", "terminal"].includes(reviewLayout)) reviewLayout = "auto";
 // Folding the side-by-side overview to a strip is a view of that layout, not a layout of its
 // own: the picker and Auto still resolve to "side", so nothing restarts the streams (the
 // terminal is captured at tmux's size, not ours) and the overview stays current underneath.
-let overviewFolded = false;
-try { overviewFolded = localStorage.getItem("tmuxrc-overview-folded") === "on"; } catch {}
+let overviewFolded = stored("tmuxrc-overview-folded") === "on";
 const focusChoice = () => ["summary", "terminal"].includes(reviewLayout);
 // The tab a pane opens on when its URL names none: the chosen one, so it survives pane switches.
 const defaultView = () => WIDE.matches && reviewLayout === "terminal" ? "terminal" : "summary";
@@ -213,8 +216,8 @@ let pinNeeds = true, outside = new Set();
 const scope = $("session-atlas")._scope = { tools: [], session: "", pick: (tools) => { scope.tools = tools; stayPut(); }, pickSession: (session) => { scope.session = session; stayPut(); } };
 const ofAgent = (p) => !scope.tools.length || scope.tools.includes(p.tool || "other");
 try { pinNeeds = localStorage.getItem("tmuxrc-pin-needs") !== "off"; } catch {}
-const setPinNeeds = (v) => { pinNeeds = v === "on"; try { localStorage.setItem("tmuxrc-pin-needs", v); } catch {} renderList(); paintSettings(); };
-const setSort = (v) => { sort = v; try { localStorage.setItem("tmuxrc-sort", v); } catch {} renderList(); paintSettings(); };
+const setPinNeeds = (v) => { pinNeeds = v === "on"; store("tmuxrc-pin-needs", v); renderList(); paintSettings(); };
+const setSort = (v) => { sort = v; store("tmuxrc-sort", v); renderList(); paintSettings(); };
 let machines = [], offline = ""; // the fleet's machines, this one first ([] alone), and those not answering
 let sending = false, prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
 let streamedLayout = null;
@@ -381,12 +384,11 @@ const prEntries = setupPrEntries({ request, html, text, repaint: () => { renderR
 const prs = setupPrs({ licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
-    here ? null : (p) => { if (!repo) return; mergeTos[repo] = viewerKey(p); try { localStorage.setItem(MERGE_KEY, JSON.stringify(mergeTos)); } catch {} }) });
+    here ? null : (p) => { if (!repo) return; mergeTos[repo] = viewerKey(p); store(MERGE_KEY, JSON.stringify(mergeTos)); }) });
 // Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
 // that pane lives; after, they go to the PR's own session again.
 const MERGE_KEY = "tmuxrc-merge-to";
-let mergeTos = {};
-try { mergeTos = JSON.parse(localStorage.getItem(MERGE_KEY)) || {}; } catch {}
+const mergeTos = storedMap(MERGE_KEY);
 const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey(p) === mergeTos[repo]);
 
 // Filters change the list, not the screen: with the sidebar beside an open pane
@@ -473,7 +475,7 @@ function route() {
   // off it. The other way round the events request left on the old controller and was
   // aborted at once, so every navigation fetched events twice.
   restartDetail();
-  render();
+  render(true);
   if (page !== "graph" || !dashboardVisible()) graphView._full?.(false); // its full screen left the page inert, and focus goes there next
   // Focus follows: into the view's Back, then back to the card's Details.
   if (CARDS[wasPage] && !page && dashboardVisible()) { $(CARDS[wasPage]).scrollIntoView({ block: "center" }); $(CARDS[wasPage]).querySelector('[data-key^="details:"]')?.focus({ preventScroll: true }); }
@@ -581,6 +583,7 @@ function renderList() {
     html($("nudge"), `${licon("pullRequest", 18)}<b>${esc(nudged.title)}</b><span>${esc(nudged.titles.join(" · "))}</span>`);
     $("nudge").title = `${nudged.title}: ${nudged.titles.join(" · ")}`; // all the folded sidebar's icon has to say it
     $("nudge").setAttribute("aria-label", $("nudge").title);
+    $("nudge").onclick = () => { prs.want(nudged?.url); if (page === "prs") prs.render(); }; // lands on its Not yet, box open; already there, no hashchange
   }
   // Sessions is the list under whatever the filter menu says; Needs you, the list of just those.
   const tab = String(filter) === "attention" ? "attention" : "all";
@@ -699,16 +702,11 @@ function setSidebar(px, persist = true) {
   // is the whole point of replaying it.
   sidebarWidth = persist ? width : px;
   document.documentElement.style.setProperty("--sidebar", width + "px");
-  // A focusable role="separator" is a widget, so it owes screen readers a value.
-  const handle = $("divider");
-  handle.setAttribute("aria-valuenow", width);
-  handle.setAttribute("aria-valuemin", SIDEBAR_MIN);
-  handle.setAttribute("aria-valuemax", Math.max(Math.round(SIDEBAR_MAX()), SIDEBAR_MIN));
-  if (persist) { try { localStorage.setItem(SIDEBAR_KEY, String(width)); } catch {} }
+  seamValue($("divider"), SIDEBAR_MIN, Math.max(Math.round(SIDEBAR_MAX()), SIDEBAR_MIN), width);
+  if (persist) store(SIDEBAR_KEY, width);
   return width;
 }
-let storedSidebar = 0;
-try { storedSidebar = Number(localStorage.getItem(SIDEBAR_KEY)); } catch {}
+const storedSidebar = Number(stored(SIDEBAR_KEY));
 setSidebar(storedSidebar > 0 ? storedSidebar : SIDEBAR_DEFAULT, false);
 // The clamp moves with the viewport, so replay the intent whenever it changes: a tab that
 // loaded narrow and was widened gets the saved desktop width back rather than the value
@@ -741,28 +739,33 @@ function seam(handle, move, end = () => {}, bodyClass = "") {
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) handle.addEventListener(type, stop);
 }
 
-const divider = $("divider");
+// A focusable role="separator" is a widget, so it owes screen readers a value, and a keyboard
+// its arrow keys: `steps` names those that move it and by how much.
+function seamValue(handle, min, max, now) {
+  for (const [key, value] of Object.entries({ min, max, now })) handle.setAttribute(`aria-value${key}`, value);
+}
+function seamKeys(handle, steps, move) {
+  handle.addEventListener("keydown", (e) => {
+    const step = steps()[e.key];
+    if (step) { e.preventDefault(); move(step); }
+  });
+}
+const TALLER = () => ({ ArrowUp: 16, ArrowDown: -16 }); // a panel sized by its top edge
+
 // Measured from the app's left edge, not the viewport, so it stays correct if the layout
 // ever gains an outer margin.
-seam(divider, (e) => setSidebar(e.clientX - $("app").getBoundingClientRect().left), undefined, "resizing");
-divider.addEventListener("keydown", (e) => {
-  const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
-  if (!step) return;
-  e.preventDefault();
-  // From the rendered width, not the stored one: the clamp may already be overriding it,
-  // and an arrow press should move the seam the user can actually see.
-  setSidebar($("sessions").getBoundingClientRect().width + step);
-});
+seam($("divider"), (e) => setSidebar(e.clientX - $("app").getBoundingClientRect().left), undefined, "resizing");
+// From the rendered width, not the stored one: the clamp may already be overriding it,
+// and an arrow press should move the seam the user can actually see.
+seamKeys($("divider"), () => ({ ArrowLeft: -16, ArrowRight: 16 }), (step) => setSidebar($("sessions").getBoundingClientRect().width + step));
 
 // One seam for both arrangements. Store dimensions separately so rearranging never
 // turns a preferred column width into an implausibly tall overview.
-const reviewSizes = { side: 360, stack: 280 };
-try {
-  for (const mode of Object.keys(reviewSizes)) {
-    const saved = Number(localStorage.getItem(`tmuxrc-review-${mode}`));
-    if (Number.isFinite(saved) && saved > 0) reviewSizes[mode] = saved;
-  }
-} catch {}
+const REVIEW_SIZES = { side: 360, stack: 280 }, reviewSizes = { ...REVIEW_SIZES };
+for (const mode of Object.keys(reviewSizes)) {
+  const saved = Number(stored(`tmuxrc-review-${mode}`));
+  if (Number.isFinite(saved) && saved > 0) reviewSizes[mode] = saved;
+}
 const reviewDivider = $("review-divider");
 function sizeReview(persist = false, requested = reviewSizes[effectiveLayout()]) {
   if (!reviewing()) return;
@@ -772,10 +775,10 @@ function sizeReview(persist = false, requested = reviewSizes[effectiveLayout()])
   const size = Math.round(Math.max(min, Math.min(max, requested)));
   $("detail").style.setProperty("--review-size", `${size}px`);
   reviewDivider.setAttribute("aria-orientation", side ? "vertical" : "horizontal");
-  for (const [key, value] of Object.entries({ min, max, now: size })) reviewDivider.setAttribute(`aria-value${key}`, value);
+  seamValue(reviewDivider, min, max, size);
   if (persist) {
     reviewSizes[mode] = size;
-    try { localStorage.setItem(`tmuxrc-review-${mode}`, String(size)); } catch {}
+    store(`tmuxrc-review-${mode}`, size);
     sizeFleet(); // a taller overview takes its room from the terminal, which the split's cap protects
   }
 }
@@ -786,9 +789,7 @@ const detailResize = new ResizeObserver(() => {
     restartDetail(); render();
   } else { sizeReview(); if (WIDE.matches) sizeFleet(); refit(); }
 });
-detailResize.observe($("detail"));
-detailResize.observe($("composer"));
-detailResize.observe($("heading"));
+for (const id of ["detail", "composer", "heading"]) detailResize.observe($(id));
 // Out of sight: scrolled off the top, or the terminal showing instead (style.css draws it in the bar).
 new IntersectionObserver(([e]) => $("detail").toggleAttribute("data-title-away", !e.isIntersecting), { root: $("overview") }).observe($("pane-title"));
 $("mobile-view-toggle").addEventListener("click", (event) => {
@@ -801,7 +802,7 @@ $("review-layout").onchange = (e) => {
   const choice = e.target.value;
   if (WIDE.matches) {
     reviewLayout = choice;
-    try { localStorage.setItem("tmuxrc-review-layout", reviewLayout); } catch {}
+    store("tmuxrc-review-layout", reviewLayout);
   }
   if (choice === "auto") view = "summary";
   if (["summary", "terminal"].includes(choice)) view = choice;
@@ -811,16 +812,12 @@ seam(reviewDivider, (e) => {
   const rect = $("detail").getBoundingClientRect();
   sizeReview(true, effectiveLayout() === "side" ? rect.right - e.clientX : e.clientY - $("overview").getBoundingClientRect().top);
 });
-reviewDivider.onkeydown = (e) => {
-  const steps = effectiveLayout() === "side" ? { ArrowLeft: 16, ArrowRight: -16 } : { ArrowUp: -16, ArrowDown: 16 };
-  const step = steps[e.key];
-  if (!step) return;
-  e.preventDefault(); sizeReview(true, Number(reviewDivider.getAttribute("aria-valuenow")) + step);
-};
-reviewDivider.ondblclick = () => sizeReview(true, effectiveLayout() === "side" ? 360 : 280);
+seamKeys(reviewDivider, () => effectiveLayout() === "side" ? { ArrowLeft: 16, ArrowRight: -16 } : { ArrowUp: -16, ArrowDown: 16 },
+  (step) => sizeReview(true, Number(reviewDivider.getAttribute("aria-valuenow")) + step));
+reviewDivider.ondblclick = () => sizeReview(true, REVIEW_SIZES[effectiveLayout()]);
 $("overview-toggle").onclick = () => {
   overviewFolded = !overviewFolded;
-  try { localStorage.setItem("tmuxrc-overview-folded", overviewFolded ? "on" : "off"); } catch {}
+  store("tmuxrc-overview-folded", overviewFolded ? "on" : "off");
   render();
 };
 
@@ -830,8 +827,7 @@ $("overview-toggle").onclick = () => {
 // capped so the pane's flexible row (the terminal, or the overview alone) keeps
 // FLEET_ROOM, which a short window or a tall stacked overview would otherwise take.
 const FLEET_KEY = "tmuxrc-fleet-height", STRIP = 40, MEDIUM = 300, FLEET_ROOM = 120;
-let fleetHeight = STRIP, fleetShown = STRIP;
-try { fleetHeight = Number(localStorage.getItem(FLEET_KEY)) || STRIP; } catch {}
+let fleetHeight = Number(stored(FLEET_KEY)) || STRIP, fleetShown = STRIP;
 const fleetHandle = $("fleet-handle");
 function sizeFleet(px = fleetHeight, mode = "") {
   // Hidden, the grid reports unresolved tracks (auto, minmax) that would parse to NaN.
@@ -849,20 +845,16 @@ function sizeFleet(px = fleetHeight, mode = "") {
   fleetShown = Math.round(Math.max(STRIP, Math.min(snaps[2], px)));
   if (mode) {
     fleetHeight = fleetShown;
-    try { localStorage.setItem(FLEET_KEY, String(fleetHeight)); } catch {}
+    store(FLEET_KEY, fleetHeight);
   }
   $("detail").style.setProperty("--fleet-h", `${fleetShown}px`);
-  for (const [key, value] of Object.entries({ min: STRIP, max: snaps[2], now: fleetShown })) fleetHandle.setAttribute(`aria-value${key}`, value);
+  seamValue(fleetHandle, STRIP, snaps[2], fleetShown);
   renderFleetSplit();
 }
 const foldFleet = () => sizeFleet(fleetShown > STRIP ? STRIP : MEDIUM, "snap");
 seam(fleetHandle, (e) => sizeFleet($("detail").getBoundingClientRect().bottom - e.clientY, "drag"), () => sizeFleet(fleetShown, "snap"));
 fleetHandle.ondblclick = foldFleet;
-fleetHandle.onkeydown = (e) => {
-  const step = { ArrowUp: 16, ArrowDown: -16 }[e.key];
-  if (!step) return;
-  e.preventDefault(); sizeFleet(fleetShown + step, "drag");
-};
+seamKeys(fleetHandle, TALLER, (step) => sizeFleet(fleetShown + step, "drag"));
 // The strip's Dashboard swaps the pane for the dashboard page. The dashboard has no Back to
 // the pane: the sidebar and the tab bar reach every pane, and the browser's Back returns to it.
 const openDashboard = () => navigate(null, "dashboard");
@@ -930,8 +922,7 @@ detailCard($("graph-card"), "Fleet graph", "", () => openPage("graph"));
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
-let scratchView = "grid";
-try { scratchView = localStorage.getItem("tmuxrc-scratch-view") || "grid"; } catch {}
+let scratchView = stored("tmuxrc-scratch-view", "grid");
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
 const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
@@ -952,7 +943,7 @@ addEventListener("message", (e) => {
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
-  if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
+  if (["grid", "list"].includes(view)) { scratchView = view; store("tmuxrc-scratch-view", view); }
   if (href) viewScratch(href, title);
   if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
 });
@@ -1007,7 +998,7 @@ const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once.
 let viewerVersion = null;
-try { $("viewer-auto").checked = localStorage.getItem("tmuxrc-scratch-auto-reload") === "1"; } catch {}
+$("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
   if (available && $("viewer-auto").checked) return reloadViewer();
   $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
@@ -1047,7 +1038,7 @@ $("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown no
   : copyHere($("viewer-link"), viewerPub.publish, "copy");
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {
-  try { localStorage.setItem("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : ""); } catch {}
+  store("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : "");
   paintUpdate(!$("viewer-reload").hidden);
 };
 function viewScratch(href, title) {
@@ -1099,8 +1090,7 @@ $("viewer-pin").onclick = () => {
   pinSave = pinSave.then(async () => {
     try { // from the pins as they are now: one deleted since the last read would fail the write
       const names = (await request("/api/pins")).map((p) => p.name);
-      await request("/api/pins", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(names.includes(folder) ? names.filter((n) => n !== folder) : [...names, folder]) });
-      paintPins(await request("/api/pins"));
+      paintPins(await request("/api/pins", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(names.includes(folder) ? names.filter((n) => n !== folder) : [...names, folder]) })); // the answer is the pins as saved
     } catch (e) { $("viewer-pin").title = `Could not save the pin: ${e.detail || e.message}`; }
   });
 };
@@ -1293,7 +1283,7 @@ function paintTab() {
   document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
   paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
 }
-function render() {
+function render(moved = false) {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
   const inPane = !!active;
@@ -1311,6 +1301,14 @@ function render() {
   const wide = WIDE.matches;
   if (document.hidden && pane && isRunning(pane)) awayPane = active;
   paintTab();
+  // A hidden tab's page is drawn as it is seen (visibilitychange). Drawn even so: a move (route()
+  // then focuses what it drew), and a pane not in the list, which may be one to leave.
+  if (document.hidden && !moved && (pane || !inPane)) {
+    // What drawing also does: a prompt that has ended must not leave a password (updateComposer),
+    // an open Reply or a tapped answer's hold to the one after it.
+    updateComposer(); renderSidebar.answers.prune(panes); panes.forEach(isAnswered);
+    return;
+  }
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
   show("brand", wide || !list); show("find", wide || list);
@@ -1322,6 +1320,8 @@ function render() {
   // The main column is never blank on a wide screen: with no pane chosen it answers the
   // question the sidebar cannot, which is what the whole fleet is doing right now.
   show("landing", dashboardVisible()); show("landing-main", !page); show("dash-page", !!page);
+  // What shows, as classes for style.css: asking #app:has() instead restyles the whole page on every poll.
+  $("app").classList.toggle("in-pane", inPane); $("app").classList.toggle("on-landing", dashboardVisible());
   show("graph-card", panes.length > 0); show("graph-nav", panes.length > 0); // and its ☰ row with it, wherever the app is
   show("divider", wide); show("fleet", wide); show("fleet-handle", wide);
   renderList();
@@ -1686,11 +1686,15 @@ function restartDetail() {
 // daemon sizes a lone pane's window to so its app lays out at the screen's edge: reported
 // as the terminal opens, and again on zoom, resize or the toggle. The window keeps the
 // width after the view leaves (see the design note for why there is no restore).
-function termCols() {
+function cellWidth() {
   const probe = $("capture").appendChild(document.createElement("span"));
   probe.textContent = "0".repeat(100);
-  const char = probe.offsetWidth / 100, pad = parseFloat(getComputedStyle($("capture")).paddingLeft) * 2;
+  const width = probe.getBoundingClientRect().width / 100;
   probe.remove();
+  return width;
+}
+function termCols() {
+  const char = cellWidth(), pad = parseFloat(getComputedStyle($("capture")).paddingLeft) * 2;
   return char ? Math.max(0, Math.floor(($("terminal-scroll").clientWidth - pad) / char)) : 0;
 }
 // One at a time, in the order asked: a tick and untick must reach the daemon in that order.
@@ -1700,13 +1704,11 @@ let fitLine = Promise.resolve(), fitBusy = 0; // fitBusy: reports queued or in f
 // attached), else this browser's default. Picks are kept per pane incarnation.
 const FIT_DEFAULTS = { auto: "Auto", width: "Width only", off: "Off" };
 const FIT_PICKS = { "": "Default", width: "Width", tall: "Tall", off: "Off" };
-const stored = (k, fallback) => { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } };
-const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 let fitDefault = stored("tmuxrc-fit-default", "auto"), tallRows = Number(stored("tmuxrc-tall-rows", 500)) || 500;
 // Desktop follows phone: opening a pane here focuses it in tmux on the host too. Per browser, on by default.
 let followPhone = stored("tmuxrc-desktop-follows", "on");
 const setFollowPhone = (v) => { followPhone = v; store("tmuxrc-desktop-follows", v); paintSettings(); };
-let fitPicks = {}; try { fitPicks = JSON.parse(stored("tmuxrc-fit-picks", "{}")) || {}; } catch {}
+const fitPicks = storedMap("tmuxrc-fit-picks");
 const paneKey = (id) => `${id}:${panes.find((p) => p.pane_id === id)?.birth ?? ""}`;
 const fitMode = (id) => fitPicks[paneKey(id)] || fitDefault;
 function fitTo(id, cols) {
@@ -2064,7 +2066,7 @@ async function pollState(signal) {
       stateStale = !!data.stale;
       const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
       text($("connection"), data.stale || stalled ? "Stalled" : "Live");
-      $("connection").classList.toggle("online", !data.stale && !stalled);
+      $("app").classList.toggle("online", !data.stale && !stalled);
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
@@ -2079,7 +2081,7 @@ async function pollState(signal) {
     } catch {
       if (signal.aborted) return;
       version = null;
-      text($("connection"), "Offline"); $("connection").classList.remove("online");
+      text($("connection"), "Offline"); $("app").classList.remove("online");
       await pause(1500, signal);
     }
   }
@@ -2107,7 +2109,6 @@ function pruneDrafts() {
 function updateComposer() {
   if (!active) return;
   const available = paneDeliverable(panes, active, launched, Date.now(), staleFor(active));
-  const value = draft();
   // A pane at a password prompt (its tty stopped echoing) swaps the draft for a password
   // field. Its value lives only in that input: never a draft, never stored, cleared
   // when sent or when the prompt goes away.
@@ -2124,7 +2125,7 @@ function updateComposer() {
   const why = sendBlock({ sending, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
 }
-const online = () => $("connection").classList.contains("online");
+const online = () => $("app").classList.contains("online");
 // Why the open pane's Send can't go now ("" when it can), from live state: the submit asks
 // again rather than trusting the button's last look.
 function sendWhy() {
@@ -2311,7 +2312,7 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
 // The draft is cleared as it goes, not when the reply lands: typing straight after Enter
 // is the next message, and clearing on the reply erased it. A failed send puts the sent
-// draft back in front of whatever was typed since (a password only into an empty field).
+// draft back in front of whatever was typed since (a password never: a new prompt may be up).
 // A reply to a pane that needs you holds its card as a tapped answer does.
 // `birth`: the pane's incarnation the user confirmed; the server types nothing into another.
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
@@ -2343,14 +2344,13 @@ async function compose(id, value, birth, fields = {}) {
     // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
-    if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
-    else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+    if (!secret) owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
     // into the composer it came from (not a scratch message, whose page and screenshot can
     // change meanwhile), one more tap sends it into the incarnation the server checked,
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
-    if (!error?.held) notice(KEPT);
+    if (!error?.held) notice(secret ? "Delivery could not be confirmed. Check the terminal before typing the password again." : KEPT);
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
@@ -2596,7 +2596,7 @@ $("search").oninput = searched;
 $("clear-search").onclick = () => { $("search").value = ""; searched(); $("search").focus(); };
 function setUsageMode(mode) {
   usageMode = mode;
-  try { localStorage.setItem("tmuxrc-usage", usageMode); } catch {}
+  store("tmuxrc-usage", usageMode);
   paintUsage(); paintSettings();
 }
 // Wide, the strip's top edge is a seam like the fleet chart's: drag it taller to show more
@@ -2606,8 +2606,7 @@ function setUsageMode(mode) {
 // height is per screen, like the sidebar's width; unset (the default) is the natural height,
 // and CSS caps it so the pane list keeps most of the column.
 const USAGE_KEY = "tmuxrc-usage-height", USAGE_MIN = 72;
-let usageHeight = 0, usageDrag = 0;
-try { usageHeight = Number(localStorage.getItem(USAGE_KEY)) || 0; } catch {}
+let usageHeight = Number(stored(USAGE_KEY)) || 0, usageDrag = 0; // 0: natural
 function sizeUsage(px = usageHeight, persist = false) {
   const el = $("usage"), h = px && Math.max(USAGE_MIN, px);
   el.classList.toggle("sized", !!h);
@@ -2616,16 +2615,12 @@ function sizeUsage(px = usageHeight, persist = false) {
   if (persist) {
     usageHeight = h && el.offsetHeight; // what CSS let it be, not an over-drag
     el.style.setProperty("--usage-h", `${usageHeight}px`); // so a taller window later does not grow it past that
-    try { if (usageHeight) localStorage.setItem(USAGE_KEY, String(usageHeight)); else localStorage.removeItem(USAGE_KEY); } catch {}
+    store(USAGE_KEY, usageHeight);
   }
 }
-// The separator's value and range (a focusable one owes them), from the height
-// CSS let the strip be: capped at 60% of the sidebar, natural, or 0 while hidden. Observed, so
+// The separator's value and range, from the height CSS let the strip be: capped at 60% of the sidebar, natural, or 0 while hidden. Observed, so
 // they follow a paint showing or hiding it and a window resize moving the cap alike.
-const fitUsage = new ResizeObserver(() => {
-  const shown = $("usage").offsetHeight;
-  for (const [key, value] of Object.entries({ min: USAGE_MIN, max: Math.round($("sessions").clientHeight * 0.6), now: shown })) $("usage-handle").setAttribute(`aria-value${key}`, value);
-});
+const fitUsage = new ResizeObserver(() => seamValue($("usage-handle"), USAGE_MIN, Math.round($("sessions").clientHeight * 0.6), $("usage").offsetHeight));
 for (const el of ["usage", "sessions"]) fitUsage.observe($(el));
 sizeUsage(); // before the first meters arrive, so they draw at the chosen height
 // Only a release commits: a cancelled or lost capture (crossing the breakpoint) puts it back.
@@ -2639,10 +2634,7 @@ seam($("usage-handle"), (e) => sizeUsage(usageDrag = Math.max(1, $("usage").getB
   notice("Plan usage hidden. Turn it back on in Settings › Plan usage.", 8000, ["Undo", () => setUsageMode(was)]);
 });
 $("usage-handle").ondblclick = () => sizeUsage(0, true);
-$("usage-handle").onkeydown = (e) => {
-  const step = { ArrowUp: 16, ArrowDown: -16 }[e.key];
-  if (step) { e.preventDefault(); sizeUsage($("usage").offsetHeight + step, true); }
-};
+seamKeys($("usage-handle"), TALLER, (step) => sizeUsage($("usage").offsetHeight + step, true));
 // The strip is a glance; tapping it opens the usage view, where the trend and times read,
 // by way of the dashboard, so its Back lands on the Plan usage card.
 // An agent filter with no plan meters (it hides the card) is dropped, so the view has some.
@@ -2654,17 +2646,13 @@ $("usage").onclick = openUsage;
 $("usage").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openUsage(); } };
 // Needs you is a one-of filter; Sessions leaves it for the list, keeping any the menu set.
 $("list-nav").querySelectorAll("[data-filter]").forEach((button) => { button.onclick = () => { filter = button.dataset.filter === "attention" ? ["attention"] : String(filter) === "attention" ? [] : filter; navigate(); }; }); // a tab is a request for the list
-// System follows the device, as index.html's boot script does with nothing stored.
+// paintTheme is index.html's boot script's, which paints the stored theme before this loads.
 function setTheme(theme) {
-  try { if (theme === "system") localStorage.removeItem("tmuxrc-theme"); else localStorage.setItem("tmuxrc-theme", theme); } catch {}
-  const light = theme === "light" || (theme === "system" && matchMedia("(prefers-color-scheme: light)").matches);
-  document.documentElement.classList.toggle("light", light);
-  document.querySelector('meta[name="theme-color"]').content = light ? "#f5f7f6" : "#101312";
-  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = light ? "default" : "black";
+  store("tmuxrc-theme", theme); paintTheme(theme);
   paintSettings(); tellScratch();
 }
 matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", () => { if (savedTheme() === "system") setTheme("system"); });
-const savedTheme = () => { try { return localStorage.getItem("tmuxrc-theme") || "system"; } catch { return "system"; } };
+const savedTheme = () => stored("tmuxrc-theme", "system");
 
 // Settings (docs/design/sidebar.md): the things you set once. Each choice is a row of
 // buttons, one pressed; the accounts are listed, and Manage accounts… opens their sheet.
@@ -2812,11 +2800,10 @@ $("terminal-scroll").addEventListener("touchmove", (e) => {
 // A toolbar mode switch, on by default and persisted per browser as "on"/"off". `apply`
 // paints the button's label and tip and applies the mode; returns whether it is on.
 function modeSwitch(id, storageKey, apply) {
-  let on = true;
-  try { on = localStorage.getItem(storageKey) !== "off"; } catch {}
+  let on = stored(storageKey) !== "off";
   const paint = () => { $(id).setAttribute("aria-pressed", String(on)); $(id).ariaLabel = $(id).dataset.tip = apply(on); };
   paint();
-  $(id).onclick = () => { on = !on; paint(); try { localStorage.setItem(storageKey, on ? "on" : "off"); } catch {} };
+  $(id).onclick = () => { on = !on; paint(); store(storageKey, on ? "on" : "off"); };
   return () => on;
 }
 // Click mode: a tap on the terminal is a mouse click in the pane (the daemon drops it
@@ -2882,10 +2869,7 @@ $("terminal-scroll").addEventListener("paste", (e) => {
 $("capture").onclick = (event) => {
   const pre = $("capture");
   if (!active || !paintedFrame || captureDirty || !captureLines.length || !pre.classList.contains("clicks") || event.target.closest("a")) return;
-  const probe = pre.appendChild(document.createElement("span"));
-  probe.textContent = "0".repeat(100);
-  const cell = probe.getBoundingClientRect().width / 100;
-  probe.remove();
+  const cell = cellWidth();
   const style = getComputedStyle(pre), box = pre.getBoundingClientRect();
   const top = box.top + parseFloat(style.paddingTop);
   const row = Math.floor((event.clientY - top) / ((box.bottom - parseFloat(style.paddingBottom) - top) / captureLines.length));
@@ -3073,7 +3057,7 @@ async function launchWindow(launcher, button) {
     const account = launchPick?.account(button?.dataset.provider);
     const data = await (session ? post("/api/windows", { session, launcher, account })
       : post(onMachine("/api/sessions", $("launch-machine").value), { name, cwd: $("launch-dir").value.trim() || "~", launcher, account }));
-    if (!session) try { localStorage.setItem(LAST_DIR, $("launch-dir").value.trim()); } catch {}
+    if (!session) store(LAST_DIR, $("launch-dir").value.trim());
     $("launch-dialog").close(); openLaunched(data.pane_id);
   } catch (error) {
     text($("launch-error"), error.detail || "Creation could not be confirmed. Check sessions before retrying.");
@@ -3180,7 +3164,8 @@ function placeChrome() {
 // Plan usage follows none of them: it charts its own pick of accounts (usage-view.js), so its
 // head holds that pick's button instead, the one funnel there, and wide it sits by the range.
 function placePill() {
-  const phone = !WIDE.matches, bar = phone && $("dash-page").querySelector(":scope > .landing-head"), dash = phone && dashboard;
+  const phone = !WIDE.matches, viewHead = $("dash-page").querySelector(":scope > .landing-head"), bar = phone && viewHead, dash = phone && dashboard;
+  $("app").classList.toggle("view-bar", !!viewHead); // set wide too: style.css's media query picks the phone, with no lag on a resize
   const own = page === "usage" && (usageView._filter ||= usageView.querySelector(".uv-filter")), to = own && (bar || usageView.firstChild);
   if (own && own.parentElement !== to) to.append(own); // held by the view: another view drops the head it sat in
   const head = !own && CARDS[page] && bar;
@@ -3227,27 +3212,21 @@ html($("question-snooze"), `${licon("clock", 15)}<span>Snooze</span>`);
 $("close-snooze").onclick = () => $("snooze-choices").inert || $("snooze-dialog").close();
 $("snooze-dialog").addEventListener("cancel", (e) => { if ($("snooze-choices").inert) e.preventDefault(); });
 function snoozePresets(nowMs = Date.now()) {
-  const fmt = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  const at = (label, ms, day = "") => [label, `Until ${day}${new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`, Math.round(ms / 1000)];
   const now = new Date(nowMs);
   const tmrw9 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0).getTime();
   return [
-    ["30 minutes", `Until ${fmt(nowMs + 1800e3)}`, Math.round((nowMs + 1800e3) / 1000)],
-    ["2 hours", `Until ${fmt(nowMs + 7200e3)}`, Math.round((nowMs + 7200e3) / 1000)],
-    ["4 hours", `Until ${fmt(nowMs + 14400e3)}`, Math.round((nowMs + 14400e3) / 1000)],
-    ["Tomorrow 9:00 AM", `Until tomorrow ${fmt(tmrw9)}`, Math.round(tmrw9 / 1000)],
+    at("30 minutes", nowMs + 1800e3), at("2 hours", nowMs + 7200e3), at("4 hours", nowMs + 14400e3),
+    at("Tomorrow 9:00 AM", tmrw9, "tomorrow "),
     ["Until new ask", "Wakes when the prompt changes or you reply", null],
   ];
 }
 function showSnoozeError(prefix, error) {
   const msg = `${prefix}: ${error.detail || error.message}`;
-  if (error.status === 409 || error.status === 404) {
-    if ($("snooze-dialog").open) $("snooze-dialog").close();
-    notice(msg, 6000);
-    startState();
-    return;
-  }
-  if ($("snooze-dialog").open) text($("snooze-error"), msg);
-  else notice(msg, 6000);
+  const moved = [404, 409].includes(error.status); // gone, or asking something else now
+  if (!moved && $("snooze-dialog").open) return text($("snooze-error"), msg);
+  $("snooze-dialog").close(); notice(msg, 6000);
+  if (moved) startState();
 }
 async function submitSnooze(paneId, until, birth = "", askId = "") {
   text($("snooze-error"), "");
@@ -3270,7 +3249,7 @@ async function wakePane(paneId, birth) {
   try {
     await request(`${paneUrl(paneId, "snooze")}?birth=${encodeURIComponent(birth)}`, { method: "DELETE" });
     if (target) delete target.snooze;
-    if ($("snooze-dialog").open) $("snooze-dialog").close();
+    $("snooze-dialog").close();
     render(); startState();
   } catch (error) {
     showSnoozeError("Could not wake", error);
@@ -3294,8 +3273,7 @@ function openSnooze(paneId = active) {
   }));
   $("snooze-dialog").showModal();
 }
-$("question-snooze").onclick = () => openSnooze(active);
-$("snooze-change").onclick = () => openSnooze(active);
+$("question-snooze").onclick = $("snooze-change").onclick = () => openSnooze(active);
 $("snooze-wake").onclick = () => wakePane(active);
 $("snooze-pane").onclick = () => {
   closePaneMenu();
@@ -3530,9 +3508,9 @@ function scratchNews(news = []) {
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"
+document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
-window.addEventListener("pageshow", () => { startState(); restartDetail(); fitViewport(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
 window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
