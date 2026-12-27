@@ -98,11 +98,11 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.focus("#restore");
     assert.equal(await wide.evaluate(() => document.activeElement.id), "restore");
     await page.goto(`${api.base}/m/`); // the phone's meters, under Pinned, keep their focus too
-    await page.locator("#usage").waitFor();
+    await page.waitForFunction(() => document.querySelector("#pane-list > .session-label")?.textContent === "Pinned" && document.getElementById("usage").checkVisibility());
     await page.focus("#usage");
     await tap("Unpin", await api.open(demo.PHONE, "light", "#pane=%256", undefined, serve)); // from a third device
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });
-    await page.waitForFunction(() => document.querySelector("#pane-list > .session-label")?.textContent !== "Pinned");
+    await page.waitForFunction(() => document.querySelector("#pane-list").firstElementChild.id === "usage");
     assert.deepEqual([await wide.evaluate(() => document.activeElement.id), await page.evaluate(() => document.activeElement.id)], ["restore", "usage"], "the polls that dropped Pinned kept the focus");
     assert.deepEqual(sent, [["%6", "born-%6", null], ["%6", "born-%6", 1]]);
   } finally { await api.close(); }

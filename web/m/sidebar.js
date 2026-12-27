@@ -79,8 +79,9 @@ export function setupSidebar(ctx) {
     const el = anchor?.isConnected ? anchor : null, y = el?.getBoundingClientRect().top, focused = el === document.activeElement;
     root.style.paddingBottom = "";
     repaint();
-    if (!el?.isConnected) return;
-    const sc = scroller(), want = sc.scrollTop + el.getBoundingClientRect().top - y;
+    const sc = scroller();
+    if (!sc.contains(el)) return; // gone, or out of what scrolls now (a banner, folded to the rail)
+    const want = sc.scrollTop + el.getBoundingClientRect().top - y;
     sc.scrollTop = want;
     if (sc.scrollTop < want - 1) { // pad a screen, scroll, then trim the padding to fit
       root.style.paddingBottom = `${sc.clientHeight}px`;
