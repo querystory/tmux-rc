@@ -1,11 +1,11 @@
 import { atlasCharts, fleetChart, latestAverage, shownStates, unchanged } from './atlas-charts.js';
-import { needsYou, markWorking, modelProvider, paneName, AGENT_TOOLS } from './pane-model.js';
+import { needsYou, isSnoozed, markWorking, modelProvider, paneName, AGENT_TOOLS } from './pane-model.js';
 
 export const STATES = ['Needs you', 'Running', 'Idle', 'Unknown', 'Compacting', 'Waiting', 'Quota blocked'];
 const sum = rows => rows.some(row => row == null) ? null : STATES.map((_, i) => rows.reduce((n, row) => n + (row[i] || 0), 0));
 // A pane's own state, as history.py records it: one idle while its subagents work stays Idle
 // here, since those agents are counted beside it.
-export const stateOf = (p) => needsYou(p) ? 0 : p.activity === 'compacting' ? 4 : p.activity === 'waiting' ? 5 : p.activity === 'quota_blocked' ? 6 : p.activity === 'running' ? 1 : p.activity === 'idle' ? 2 : 3;
+export const stateOf = (p, nowMs = Date.now()) => needsYou(p, nowMs) ? 0 : isSnoozed(p, nowMs) ? 2 : p.activity === 'compacting' ? 4 : p.activity === 'waiting' ? 5 : p.activity === 'quota_blocked' ? 6 : p.activity === 'running' ? 1 : p.activity === 'idle' ? 2 : 3;
 const toolOf = p => p.tool || 'other';
 // 'unknown' (classifier could not tell) and 'other' (no tool) are buckets, not agents to
 // filter to: they still count under All, but get no chip of their own.
@@ -101,10 +101,8 @@ function scoped(scope, samples = history) {
   return samples.map(s => {
     if (s.n === null) return s;
     const groups = (s.groups || []).filter(g => inTools(scope, g.tool) && (!scope.session || g.session === scope.session));
-    // A partial log reconstruction cannot prove a filtered fleet was empty. Keep
-    // its timestamp as a gap, including at either end of the selected range.
-    if (!s.groups || (s.source === 'logs' && !groups.length)) return { ...s, n: null, groups: [], source: 'gap' };
-    return { ...s, groups, n: groups.reduce((counts, g) => counts.map((n, i) => n + (g.n[i] || 0)), STATES.map(() => 0)),
+    if (!s.groups) return { ...s, n: null, groups: [], source: 'gap' };
+    return { ...s, groups, n: sum(groups.map(g => g.n)),
       foreground: s.foreground == null && !groups.length ? null : sum(groups.map(g => g.foreground)),
       background: s.background == null && !groups.length ? null : sum(groups.map(g => g.background)) };
   });
@@ -239,16 +237,20 @@ export function detailCard(panel, title, sub, open) {
   panel.prepend(heading);
   return panel;
 }
+function iconButton(icon, label, key, onclick) {
+  const node = el('button', 'icon-button');
+  node.innerHTML = icon;
+  node.setAttribute('aria-label', label);
+  node.dataset.key = key; // a rebuilt view gives the keyboard back to it
+  node.onclick = onclick;
+  return node;
+}
 export function pageHead(title, icon, back) {
-  const head = el('div', 'landing-head'), button = el('button', 'icon-button');
-  button.innerHTML = icon('back', 18);
-  button.setAttribute('aria-label', 'Back');
-  button.dataset.key = 'page-back'; // a rebuilt view gives the keyboard back to it
-  button.onclick = back;
+  const head = el('div', 'landing-head');
   const h2 = el('h2', '', title);
   h2.tabIndex = -1; // what opening the page focuses (app.js route), so no ring is painted on Back
   h2.dataset.key = 'page-title'; // and a rebuilt view (history arriving) keeps it there
-  head.append(button, h2);
+  head.append(iconButton(icon('back', 18), 'Back', 'page-back', back), h2);
   return head;
 }
 
@@ -320,7 +322,7 @@ export function renderHeatView(root, scope, icon, back) {
   view.grid.querySelectorAll('.heat-cell:not([tabindex])').forEach(cell => cell.hour && labelHeatCell(cell, unit));
   const first = view.grid.querySelector('.heat-cell[tabindex]');
   if (first && !view.grid.querySelector('.heat-cell[tabindex="0"]')) first.tabIndex = 0;
-  if (focus && !root.contains(document.activeElement)) [...root.querySelectorAll('[data-key]')].find(n => n.dataset.key === focus)?.focus({ preventScroll: true });
+  if (!root.contains(document.activeElement)) refocus(root, focus);
   view.rows = data.all.length;
   const figs = heatFigs(data);
   view.figs.replaceWith(figs);
@@ -455,15 +457,7 @@ function goalControl(icon) {
   const submit = () => { if (!draftInvalid && input.reportValidity()) saveGoal(); else input.setAttribute('aria-invalid', 'true'); };
   input.onkeydown = event => { if (event.key === 'Enter') submit(); };
   box.onkeydown = event => { if (event.key === 'Escape') { draft = null; goalFailed = false; setFleet({}); } };
-  const button = (name, label, onclick) => {
-    const node = el('button', 'icon-button');
-    node.innerHTML = icon(name, 14);
-    node.setAttribute('aria-label', label);
-    node.title = label;
-    node.dataset.key = name === 'check' ? 'goal' : `goal:${name}`;
-    node.onclick = onclick;
-    return node;
-  };
+  const button = (name, title, onclick) => Object.assign(iconButton(icon(name, 14), title, name === 'check' ? 'goal' : `goal:${name}`, onclick), { title });
   const nudge = delta => () => { draftInvalid = false; input.value = draft = String(Math.max(1, Math.min(999, (Number(input.value) || 0) + delta))); };
   box.append(el('span', '', 'Running goal'), button('minus', 'Lower the goal', nudge(-1)), input,
     button('plus', 'Raise the goal', nudge(1)), button('check', 'Save the goal', submit));
@@ -474,16 +468,15 @@ function goalControl(icon) {
 // data-key gets it back. Callers capture the key before building, since building can move
 // a live node (a chart) out of the page.
 const focusKey = root => root.contains(document.activeElement) ? document.activeElement?.dataset.key : null;
+const refocus = (root, key) => key && [...root.querySelectorAll('[data-key]')].find(n => n.dataset.key === key)?.focus({ preventScroll: true });
 // Nodes kept across rebuilds (the caller's `after`) stay attached rather than being pulled out
 // and put back: Chrome anchors scrolling on a focused node, and one detached and reinserted
 // scrolled the page away from it.
 function rebuild(root, nodes, focus) {
   [...root.children].forEach(node => nodes.includes(node) || node.remove());
   nodes.forEach((node, i) => { if (root.children[i] !== node) root.insertBefore(node, root.children[i] || null); });
-  if (focus) [...root.querySelectorAll('[data-key]')].find(n => n.dataset.key === focus)?.focus({ preventScroll: true });
+  refocus(root, focus);
 }
-// The split under an open pane on a wide screen: a strip, and, once its seam is pulled
-// up, the chart with its legend. The seam itself belongs to the layout (app.js).
 // Reset zoom, shown only while the chart is zoomed; it hands focus back to the chart.
 function resetZoomButton(chart) {
   const reset = el('button', 'atlas-reset-zoom', 'Reset zoom');
@@ -494,17 +487,18 @@ function resetZoomButton(chart) {
   return reset;
 }
 
-// Legend chips that show or hide a state's layer in every fleet chart.
-function stateChip(state, n) {
-  const i = STATES.indexOf(state), node = el('button', 'fleet-chip');
-  node.dataset.key = `layer:${state}`;
-  node.title = `Show or hide ${state.toLowerCase()} in the chart`;
-  node.style.setProperty('--state-color', `var(--chart-s${i})`);
+// A legend button that shows or hides a state's layer in every fleet chart.
+function stateToggle(cls, key, state, where, ...content) {
+  const node = el('button', cls);
+  node.dataset.key = `${key}:${state}`;
+  node.title = `Show or hide ${state.toLowerCase()} ${where}`;
+  node.style.setProperty('--state-color', `var(--chart-s${STATES.indexOf(state)})`);
   node.setAttribute('aria-pressed', String(shownStates[state] !== false));
-  node.append(el('i', 'fleet-dot'), state, el('b', '', String(n)));
+  node.append(...content);
   node.onclick = () => { shownStates[state] = shownStates[state] === false; setFleet({}); };
   return node;
 }
+const stateChip = (state, n) => stateToggle('fleet-chip', 'layer', state, 'in the chart', el('i', 'fleet-dot'), state, el('b', '', String(n)));
 
 // The split under an open pane on a wide screen: one row (running now, the average, the
 // goal; then, unfolded, the chart's own controls; Dashboard last) over the chart once its
@@ -517,19 +511,13 @@ export function renderFleet(root, panes, { open, toggle, dashboard, icon }) {
   const spark = root._spark ||= fleetChart(false), chart = root._chart ||= fleetChart(true);
   const data = rows(history);
   const strip = el('div', open ? 'fleet-strip open' : 'fleet-strip');
-  const fold = el('button', 'icon-button');
-  fold.innerHTML = icon(open ? 'chevronDown' : 'chevronUp', 18);
-  fold.dataset.key = 'fold';
+  const fold = iconButton(icon(open ? 'chevronDown' : 'chevronUp', 18), open ? 'Fold the fleet chart' : 'Unfold the fleet chart', 'fold', toggle);
   fold.setAttribute('aria-expanded', String(open));
-  fold.setAttribute('aria-label', open ? 'Fold the fleet chart' : 'Unfold the fleet chart');
-  fold.onclick = toggle;
-  const count = el('span', 'fleet-now');
-  count.append(el('b', '', String(now[0])), el('span', 'muted', ' running'));
   const board = el('button', 'fleet-chip');
   board.dataset.key = 'dashboard';
   board.innerHTML = `${icon('gauge', 14)}<span>Dashboard</span>`;
   board.onclick = dashboard;
-  strip.append(fold, count, averageText(data), goalControl(icon), ...(open
+  strip.append(fold, fig(String(now[0]), ' running', 'fleet-now'), averageText(data), goalControl(icon), ...(open
     ? [el('span', 'fleet-gap'), stateChip('Running', now[3]), stateChip('Needs you', now[1]), stateChip('Idle', now[2]),
       resetZoomButton(chart), averageControl(), rangeControl()]
     : [spark.el]), board);
@@ -556,8 +544,9 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // Preserve focus and pointer targets across unchanged long polls.
   // draft too: the goal editor is shared, so an edit on one surface refreshes the other.
   refreshHeat();
+  const nowMs = Date.now();
   if (unchanged(root, [heat, ...sessions.map(chip), String(scope.tools), scope.session, history, historyData, historyError, settings, goal, draft, draftInvalid, ...allPanes.flatMap(p => [p.pane_id, p.session, paneName(p), p.activity,
-    p.waiting_on, p.tool, p.model, p.session_summary, p.status_line, p.agents, JSON.stringify(p.subagents)])])) return;
+    p.waiting_on, stateOf(p, nowMs), p.tool, p.model, p.session_summary, p.status_line, p.agents, JSON.stringify(p.subagents)])])) return;
   const focus = focusKey(root);
   const charts = root._charts ||= atlasCharts();
   const main = root._main ||= fleetChart(true);
@@ -572,7 +561,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   const choices = ['', ...tools, ...scope.tools.filter(t => !tools.includes(t))].map(tool =>
     [tool, allPanes.filter(p => (!tool || toolOf(p) === tool) && (!scope.session || p.session === scope.session)).length]);
   choices.forEach(([tool, count]) => {
-    const button = el('button', 'atlas-filter atlas-tool-filter');
+    const button = el('button', 'atlas-filter');
     const label = `${tool || 'All tools'} · ${count} panes`;
     button.setAttribute('aria-label', label);
     button.title = label;
@@ -640,15 +629,11 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   };
   pulse.onkeydown = event => { if (root._compact && ['Enter', ' '].includes(event.key)) { event.preventDefault(); pulse.onclick(); } };
   const heading = el('div', 'atlas-panel-heading');
-  const now = el('span', 'fleet-now');
-  now.append(el('b', '', String(running(liveCounts(panes)))), el('span', 'muted', ' running'));
-  const info = el('button', 'icon-button atlas-info');
-  info.innerHTML = icon('info', 16);
-  info.dataset.key = 'history-info';
-  info.setAttribute('aria-label', 'About this chart');
+  const now = fig(String(running(liveCounts(panes))), ' running', 'fleet-now');
+  const info = iconButton(icon('info', 16), 'About this chart', 'history-info', () => { root._info = !root._info; redraw(); });
+  info.classList.add('atlas-info');
   info.title = 'About this chart';
   info.setAttribute('aria-expanded', String(!!root._info));
-  info.onclick = () => { root._info = !root._info; redraw(); };
   const metricControls = el('select', 'atlas-range');
   metricControls.setAttribute('aria-label', 'History population');
   metricControls.dataset.key = 'history-metric';
@@ -666,24 +651,13 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
       'Drag the handles under the chart to zoom; Ctrl + scroll zooms, and on touch, pinch zooms.',
       fleet.metric === 'panes' ? 'Counts each pane once. Older history grouped compacting and external waits under Running.'
         : 'Counts each pane once plus the background agents (sub-agents, workers) its agent shows; hidden workers may be missed, and this is not CPU or token use. Older history has no background counts, so it shows as gaps here; choose Panes only to see it.',
-      data.some(s => s.source === 'logs') ? historyData.backfill_note : '',
-      scope.session && history.some(s => s.source === 'logs') ? 'Older log records have no tmux session identity; they are excluded from this session filter.' : '',
     ].filter(Boolean).forEach(note => notes.append(el('p', '', note)));
     pulse.append(notes);
   }
   const toggles = el('div', 'atlas-state-legend');
   toggles.setAttribute('role', 'group');
   toggles.setAttribute('aria-label', 'Visible history states');
-  STATES.forEach((state, i) => {
-    const button = el('button', 'atlas-state-toggle', state);
-    button.style.setProperty('--state-color', `var(--chart-s${i})`);
-    button.title = `Show or hide ${state.toLowerCase()} history`;
-    button.dataset.key = `history-state:${state}`;
-    button.setAttribute('aria-pressed', String(shownStates[state] !== false));
-    button.onclick = () => { shownStates[state] = shownStates[state] === false; setFleet({}); };
-    toggles.append(button);
-  });
-  toggles.append(el('span', 'fleet-gap'), resetZoomButton(main));
+  toggles.append(...STATES.map(state => stateToggle('atlas-state-toggle', 'history-state', state, 'history', state)), el('span', 'fleet-gap'), resetZoomButton(main));
   pulse.append(toggles, main.el);
   compact(!!root._compact);
   nodes.push(...after);
@@ -712,8 +686,9 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   series.forEach(([key, slice]) => {
     const chart = cards.get(key) || fleetChart(false);
     cards.set(key, chart);
-    const members = panes.filter(p => p.session === key), need = members.filter(needsYou).length;
+    const members = panes.filter(p => p.session === key), need = members.filter(p => needsYou(p, nowMs)).length;
     const card = el('div', 'atlas-multiple'), head = el('span', 'atlas-multiple-head'), dots = el('div', 'atlas-dots');
+    card.dataset.key = `session:${key}`; // the same card, redrawn (live-lists.js)
     Object.assign(card, { role: 'group', ariaLabel: `Session ${key}` }); // its panes' buttons are grouped under its name
     head.append(el('b', '', key));
     head.insertAdjacentHTML('beforeend', chip(key)); // its default account (accounts.js)
@@ -771,12 +746,13 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   radar.replaceChildren(topics); // the third card in the row under the controls
   nodes.push(sentinel, pulse);
   rebuild(root, nodes, focus);
-  root._resize = new ResizeObserver(entries => {
-    const width = Math.floor(entries[0].contentRect.width);
-    // Balanced rows of cards: as many columns as fit, then evened out so no row is an orphan.
-    const fit = Math.max(1, Math.floor(width / 230)); // one card a row on a phone, its icons across
+  // Balanced rows of cards: as many columns as fit, then evened out so no row is an orphan.
+  const columns = () => {
+    const fit = Math.max(1, Math.floor(grid.clientWidth / 230)); // one card a row on a phone, its icons across
     grid.style.gridTemplateColumns = `repeat(${Math.ceil(series.length / Math.ceil(series.length / fit)) || 1}, minmax(0, 1fr))`;
-  });
+  };
+  columns(); // now, as where the cards land is measured next (live-lists.js)
+  root._resize = new ResizeObserver(columns);
   root._resize.observe(grid);
   paints.forEach(paint => paint());
   charts.update({ words: topWords.map(([word, members]) => [word, members.length]), selectWord: searchTopic });

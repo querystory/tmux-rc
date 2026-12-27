@@ -32,6 +32,24 @@ TABLE = [
 ]
 
 
+@pytest.fixture(autouse=True)
+def _live_on_without_keys(monkeypatch):
+    """GPT-Live is added from outside the table when its key is set (it is an adapter, not a
+    table entry): no key keeps it out, so a test covers the TABLE's own contribution."""
+    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+
+def _configure(monkeypatch, *entries):
+    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(entries))
+
+
+def _menu():
+    """The one list the client picks from."""
+    return TestClient(server.app).get("/api/version").json()["live_models"]
+
+
 def test_default_table_is_the_pre_table_behaviour(monkeypatch):
     monkeypatch.delenv("TMUXRC_LIVE_MODELS", raising=False)
     m, *chat = P.models()
@@ -44,7 +62,7 @@ def test_default_table_is_the_pre_table_behaviour(monkeypatch):
 
 
 def test_table_parses_inline_or_path_and_falls_back(monkeypatch, tmp_path):
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(TABLE))
+    _configure(monkeypatch, *TABLE)
     a, b, *_ = P.models()
     assert (a.label, a.backend, a.flags) == (
         "Gemini 2.5",
@@ -73,26 +91,23 @@ def test_table_parses_inline_or_path_and_falls_back(monkeypatch, tmp_path):
 @pytest.mark.parametrize("invalid", ["", " \t\n", None, 42])
 def test_table_rejects_empty_or_nonstring_identity(monkeypatch, field, invalid):
     entry = {**TABLE[0], field: invalid}
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([entry]))
+    _configure(monkeypatch, entry)
     assert P.models() == DEFAULTS
 
 
 def test_table_trims_identity_and_round_trips_offered_label(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([{
-        "label": "  Voice test \t", "model": " model-id \n",
-    }]))
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # else GPT-Live is offered first
-    offered = TestClient(server.app).get("/api/version").json()["live_models"]
+    _configure(monkeypatch, {"label": "  Voice test \t", "model": " model-id \n"})
+    offered = _menu()
     assert offered[0]["label"] == "Voice test"
     assert L.pick(offered[0]["label"]).model == "model-id"
 
 
 def test_table_rejects_duplicate_normalized_labels(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
+    _configure(
+        monkeypatch,
         {"label": "Same", "model": "first"},
         {"label": " Same ", "model": "second"},
-    ]))
+    )
     assert P.models() == DEFAULTS
 
 
@@ -100,7 +115,7 @@ def test_keyless_entry_is_configured_but_not_offered(monkeypatch):
     monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(TABLE))
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # GPT-Live joins the menu, not the table
-    assert [m.label for m in P.available()] == ["Gemini 2.5", "Gemini 3 Flash"]
+    assert [m.label for m in P.models() if m.available()] == ["Gemini 2.5", "Gemini 3 Flash"]
     assert L.pick(None).label == "Gemini 2.5"  # no label → the first offered
     assert L.pick(None, text=True).label == "Gemini 3 Flash"  # ...for the session's mode
     assert L.pick("Gemini 3 Flash") is None  # the other mode's model is refused too
@@ -111,13 +126,8 @@ def test_keyless_entry_is_configured_but_not_offered(monkeypatch):
 
 
 def test_version_lists_offered_labels_with_hints(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(TABLE))
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    # GPT-Live is added from outside the table when its key is set (it is an adapter,
-    # not a table entry) — keep it out so this covers the TABLE's own contribution.
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    got = TestClient(server.app).get("/api/version").json()["live_models"]
+    _configure(monkeypatch, *TABLE)
+    got = _menu()
     # Offered first, then keyless entries greyed with the reason, as launchers show them.
     assert got == [
         {"label": "Gemini 2.5", "hint": "Vertex · $3/$12 per 1M audio", "text": False},
@@ -141,8 +151,8 @@ def test_only_chat_entries_are_text_models(monkeypatch):
                        "rates": {"text_in": 2, "text_out": 10}})
     assert rated.hint == "Anthropic · $2/$10 per 1M text"
     # Configuring any chat entry replaces text's defaults rather than adding to them.
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(
-        [TABLE[0], {"label": "Mine", "model": "m", "backend": "vertex-chat"}]))
+    _configure(
+        monkeypatch, TABLE[0], {"label": "Mine", "model": "m", "backend": "vertex-chat"})
     assert [m.label for m in P.models()] == ["Gemini 2.5", "Mine"]
 
 
@@ -152,20 +162,17 @@ def test_gpt_live_joins_the_menu_on_its_key_alone(monkeypatch):
     "only if its key is set" rule the table entries follow — /api/version is the one list
     the client picks from, so anything selectable has to appear in it, or the socket would
     refuse a pick the menu itself offered."""
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(TABLE))
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _configure(monkeypatch, *TABLE)
+
     def offered():
-        got = TestClient(server.app).get("/api/version").json()["live_models"]
-        return [m for m in got if not m.get("unavailable")]
+        return [m for m in _menu() if not m.get("unavailable")]
 
     without = offered()
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
     with_key = offered()
-    assert [m["label"] for m in with_key] == ["GPT-Live 1.1"] + [m["label"] for m in without]
+    assert [m["label"] for m in with_key] == ["GPT-Live 1.2"] + [m["label"] for m in without]
     # First means default: no label picks GPT-Live; an explicit pick wins.
-    assert L.pick(None).label == "GPT-Live 1.1"
+    assert L.pick(None).label == "GPT-Live 1.2"
     assert L.pick("Gemini 2.5").label == "Gemini 2.5"
     assert L.pick(None, text=True).label == "Gemini 3 Flash"  # voice only; Chat unchanged
     # Its own hint, not a rate card: GPT-Live bills voice by the MINUTE, so rendering the
@@ -180,9 +187,7 @@ def test_table_rejects_rates_that_cannot_be_money(monkeypatch, bad):
     negative one SUBTRACTS from the session cost and a NaN poisons it — and the picker
     advertises the same number. All-or-nothing, like every other malformed field: the
     operator gets the defaults and a warning, never a silently corrected price."""
-    monkeypatch.setenv(
-        "TMUXRC_LIVE_MODELS", json.dumps([{**TABLE[0], "rates": {"audio_out": bad}}])
-    )
+    _configure(monkeypatch, {**TABLE[0], "rates": {"audio_out": bad}})
     assert P.models() == DEFAULTS
 
 
@@ -193,38 +198,36 @@ def test_a_configured_entry_may_claim_gpt_lives_label_and_wins_it(monkeypatch):
     off the same list, so the configured entry wins BOTH — rather than the menu showing two
     rows while the gate sent them both to the adapter, leaving the configured one
     unreachable."""
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([{
-        "label": "GPT-Live 1.1", "model": "gemini-live-2.5-flash-native-audio",
-    }]))
-    labels = [m["label"] for m in TestClient(server.app).get("/api/version").json()["live_models"]
+    _configure(monkeypatch, {
+        "label": "GPT-Live 1.2", "model": "gemini-live-2.5-flash-native-audio",
+    })
+    labels = [m["label"] for m in _menu()
               if not m["text"]]
-    assert labels == ["GPT-Live 1.1"]  # one row, and it is the operator's
-    assert L.pick("GPT-Live 1.1").model == "gemini-live-2.5-flash-native-audio"
+    assert labels == ["GPT-Live 1.2"]  # one row, and it is the operator's
+    assert L.pick("GPT-Live 1.2").model == "gemini-live-2.5-flash-native-audio"
 
 
 def test_a_keyless_entry_still_owns_its_label_against_gpt_live(monkeypatch):
     """The reservation holds while the configured entry is KEYLESS and therefore off the
     menu. A label belongs to whoever configured it, not to whoever currently has
-    credentials — otherwise the remembered pick "GPT-Live 1.1" would answer as the adapter
+    credentials — otherwise the remembered pick "GPT-Live 1.2" would answer as the adapter
     today and as the operator's own model the moment their key landed, which is the one
     thing label-only selection exists to prevent. Unoffered means refused, not reassigned."""
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)  # the operator's entry has no key
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
+    _configure(
+        monkeypatch,
         {"label": "Gemini 2.5", "model": "gemini-live-2.5-flash-native-audio"},
-        {"label": "GPT-Live 1.1", "model": "gemini-3.1-flash-live-preview",
+        {"label": "GPT-Live 1.2", "model": "gemini-3.1-flash-live-preview",
          "backend": "gemini-api"},
-    ]))
-    labels = [m["label"] for m in TestClient(server.app).get("/api/version").json()["live_models"]
+    )
+    labels = [m["label"] for m in _menu()
               if not m["text"] and not m.get("unavailable")]
     assert labels == ["Gemini 2.5"]  # neither the keyless entry nor the adapter squatting it
-    assert L.pick("GPT-Live 1.1") is None
+    assert L.pick("GPT-Live 1.2") is None
     # The key lands: the label resolves to the model the operator named, never the adapter.
     monkeypatch.setenv("GEMINI_API_KEY", "k")
-    assert L.pick("GPT-Live 1.1").model == "gemini-3.1-flash-live-preview"
+    assert L.pick("GPT-Live 1.2").model == "gemini-3.1-flash-live-preview"
 
 
 def _refused(c, path):
@@ -236,9 +239,7 @@ def _refused(c, path):
 
 
 def test_live_ws_refuses_unoffered_label(monkeypatch):
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(TABLE))
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    _configure(monkeypatch, *TABLE)
     c = TestClient(server.app)
     for label in ("Gemini 3.1", "gemini-live-2.5-flash-native-audio", "OpenAI"):
         assert "reload" in _refused(c, f"/api/live-mode?model={label}").reason
@@ -248,10 +249,7 @@ def test_nothing_offered_greys_every_row_and_names_the_cause(monkeypatch):
     """Flag on but every entry key-gated and keyless: the button still appears, so the
     greyed rows can say which key each needs, and a probe is told it is a credential
     problem — "reload the page" would be a lie here."""
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps(TABLE[1:]))
-    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
-    monkeypatch.delenv("OPENAI_API_KEY", raising=False)  # GPT-Live is key-gated the same way
+    _configure(monkeypatch, *TABLE[1:])
     monkeypatch.delenv("GOOGLE_CLOUD_PROJECT")  # and text's default Flash on the project
     c = TestClient(server.app)
     v = c.get("/api/version").json()

@@ -1,0 +1,20 @@
+{
+  "description": "pi (which omp is forked from) holds a permission dialog open. Its title is always \"π - folder\", and \"-\" is also a frame of omp's ASCII title spinner, so the title was read as a working omp and the question was dropped. The dialog decides: the pane waits on the user. pi has no name of its own in the parser yet, so the card still calls it omp.",
+  "current_command": "pi",
+  "processes": [
+    "pi"
+  ],
+  "title": "π - seed-list",
+  "capture": "\u001e[visible screen]\u001f\n Clear out last year's seed labels\n\n The spring labels are printed, so last year's sheet can go.\n\n $ rm -rf labels/last-year\n\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n ⚠️ Dangerous command:\n\n   rm -rf labels/last-year\n\n Allow?\n\n → Yes\n   No\n\n ↑↓ navigate  enter select  escape/ctrl+c cancel\n\n────────────────────────────────────────────────────────────────────────────────────────────────────\n~/seed-list (main)\n↑2.1k ↓64 0.9%/128k (auto)                                                              garden-model",
+  "expected": {
+    "tool": "omp",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 0
+    },
+    "headline": "Asking permission to delete last year's seed labels"
+  }
+}

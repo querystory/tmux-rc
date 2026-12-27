@@ -12,15 +12,22 @@ import (
 	"time"
 )
 
-// No test may read the real ~/.codex; each one that needs Codex data writes its own.
+// No test may read the real ~/.codex (or any harness's data); each one that needs it
+// writes its own. opencode is a stand-in printing $OPENCODE_ROWS, else no rows.
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("", "codex-home")
+	if err == nil {
+		err = os.WriteFile(filepath.Join(dir, "opencode"), []byte("#!/bin/sh\necho \"${OPENCODE_ROWS:-[]}\"\n"), 0o700)
+	}
 	if err != nil {
 		panic(err)
 	}
 	os.Setenv("CODEX_HOME", dir)
 	os.Setenv("CLAUDE_CONFIG_DIR", dir)
 	os.Setenv("PI_CODING_AGENT_DIR", dir)
+	os.Setenv("FREEHAND_HOME", dir)
+	os.Setenv("HOME", dir) // Antigravity has no variable of its own
+	os.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	noDetach = true
 	code := m.Run()
 	os.RemoveAll(dir)
@@ -268,6 +275,58 @@ func TestReconcileIndexesCodex(t *testing.T) {
 	}
 }
 
+// A session copied to another account stays in both; each account is reconciled alone.
+func TestReconcileKeepsTheNewestAccountsCopy(t *testing.T) {
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	t.Setenv("CLAUDE_CONFIG_DIR", t.TempDir())
+	source := func() string {
+		e, err := ReadEntry(indexPath("codex", "", codexID))
+		must(t, err)
+		return e.Source
+	}
+	last := map[string]string{}
+	write := func(age time.Duration) string {
+		writeCodex(t)
+		files := sessionsOf(t)[0]
+		for _, f := range files {
+			at := time.Now().Add(-age)
+			must(t, os.Chtimes(f, at, at))
+		}
+		last[codexDir()] = files[len(files)-1]
+		return codexDir()
+	}
+	older, newer := write(2*time.Hour), write(time.Hour)
+	renamed := time.Now().Format(time.RFC3339Nano)
+	for _, home := range []string{older, newer, older} {
+		t.Setenv("CODEX_HOME", home)
+		reconcileAll(false)
+	}
+	check(t, "source", source(), last[newer])
+	reconcileAll(true) // a rebuild of the older's account, as after a new format
+	check(t, "source once rebuilt", source(), last[newer])
+	must(t, MarkMissing(indexPath("codex", "", codexID), true)) // gone for a while, and back
+	reconcileAll(true)
+	check(t, "source while the index says the newer is missing", source(), last[older])
+	t.Setenv("CODEX_HOME", newer)
+	reconcileAll(false)
+	check(t, "source once its account is scanned", source(), last[newer])
+	// Renamed in both since: that time is the same for either copy, and decides nothing.
+	t.Setenv("AGENT_HISTORY_DIR", t.TempDir())
+	for _, home := range []string{older, newer, older} {
+		name := fmt.Sprintf(`{"id":%q,"thread_name":"renamed","updated_at":%q}`+"\n", codexID, renamed)
+		must(t, os.WriteFile(filepath.Join(home, "session_index.jsonl"), []byte(name), 0o600))
+		t.Setenv("CODEX_HOME", home)
+		reconcileAll(false)
+		if home == newer {
+			check(t, "source once renamed", source(), last[newer])
+		}
+	}
+	check(t, "source after the older is scanned again", source(), last[newer])
+	must(t, os.Remove(last[newer])) // gone from there: the copy left is the one to resume
+	reconcileAll(false)
+	check(t, "source once the newer is gone", source(), last[older])
+}
+
 func sessionsOf(t *testing.T) [][]string {
 	t.Helper()
 	sessions, err := codexSessions()
@@ -397,6 +456,7 @@ func TestCodexProcess(t *testing.T) {
 		{[]string{"codex", "--model", "m", "resume", codexID}, codexID, client},
 		{[]string{"codex", "resume", "--model", "m", codexID}, codexID, client},
 		{[]string{"codex", "exec", "resume", codexID}, codexID, client},
+		{[]string{"codex", "resume", codexID, "Carried over.\n/h/projects/-p/0000eeee-0000-7000-8000-000000000005.jsonl"}, codexID, client}, // a move's note
 		{[]string{"codex", "resume", "--last"}, "", client},
 		{[]string{"codex", "resume"}, "", client},
 		{[]string{"codex", "fork", codexID}, "", client},

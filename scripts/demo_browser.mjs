@@ -20,6 +20,16 @@ for (const [signal, n] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]]) proce
 
 export const WIDE = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
 
+// /api/accounts changed by `change`, with the demo's Antigravity profile named by its email, as
+// an agy account is: Plan usage tests then name its rows as they would be on a real machine.
+export const AGY_EMAIL = "ops@example.com";
+export const editAccounts = (page, change = () => {}) => page.route("**/api/accounts", async (route) => {
+  const response = await route.fetch(), data = await response.json();
+  Object.assign(data.profiles.find((p) => p.provider === "antigravity"), { name: AGY_EMAIL, label: AGY_EMAIL, who: AGY_EMAIL });
+  change(data);
+  await route.fulfill({ response, json: data });
+});
+
 // Motion off, and the UI font pinned to what Linux already renders for the app's stack:
 // resolving -apple-system / "Segoe UI" (absent here) races, and the loser shifts inline
 // icons and timestamps by a pixel from run to run.
@@ -46,6 +56,25 @@ export function chat(ask, until) {
   await page.waitForFunction(() => document.querySelectorAll("#voice-log .voice-entry").length >= 2);
   if (until) await page.waitForSelector(until); // a frame after the transcripts, e.g. open_pane
   };
+}
+
+// Pinned sessions over the demo fleet, whose server answers a mutation without running it: `pins`
+// (pane id -> when pinned) is published on every /api/state, and a tap on Pin changes it (and is
+// noted in `sent`). Read afresh, never held: the demo's version doesn't move.
+export async function servePins(page, pins, sent = []) {
+  await page.route(/\/api\/panes\/[^/]+\/pin$/, async (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3]), { birth, unpin } = route.request().postDataJSON();
+    sent.push([id, birth, unpin]);
+    if (unpin) pins.delete(id); else pins.set(id, Math.max(0, ...pins.values()) + 1);
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route(/\/api\/state/, async (route) => {
+    try {
+      const state = await (await route.fetch({ url: new URL("/api/state", route.request().url()).href })).json();
+      await new Promise((r) => setTimeout(r, 100)); // a poll, not a spin
+      await route.fulfill({ json: { ...state, panes: state.panes.map((p) => ({ ...p, birth: p.birth ?? `born-${p.pane_id}`, pinned: pins.get(p.pane_id) ?? null })) } });
+    } catch { /* page gone */ }
+  });
 }
 
 // Frames a beat apart, as live. Sent in one burst, rows lay out in one frame or several at
@@ -99,9 +128,11 @@ async function waitUp(url, server) {
 // than every other render of the same page. Unhinted metrics and grayscale antialiasing
 // leave nothing for that answer to change. Subpixel glyph positioning flips on and off while
 // a page loads, which moved words in the dashboard's word cloud (it lays out by text pixels).
-// The fake media flags give Live Mode's voice a synthetic microphone, with no prompt.
+// The fake media flags give Live Mode's voice a synthetic microphone, with no prompt. No
+// session bus: every launch would ask the desktop portal for the network status, and some
+// portals keep state for every caller forever (openbus/scratch_sidecars.py, _shell).
 export const launch = () => chromium.launch({ args: ["--disable-lcd-text", "--font-render-hinting=none", "--disable-font-subpixel-positioning",
-  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" } });
 
 // A new context per page, so nothing (storage, routes, the clock) leaks between shots. A
 // viewport under 700px wide is a phone: mobile, with touch.
@@ -163,8 +194,10 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   };
   process.on("exit", stop);
   const close = async () => {
-    await browser?.close();
-    stop();
+    try { // a route still answering a poll would throw into the test once its page is gone
+      for (const page of browser?.contexts().flatMap((c) => c.pages()) ?? []) await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+      await browser?.close();
+    } finally { stop(); }
   };
   try {
     await waitUp(`${base}/api/version`, server);

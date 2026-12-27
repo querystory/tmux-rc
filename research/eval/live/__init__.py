@@ -43,6 +43,8 @@ class Fleet:
     is a digest() entry plus an optional `screen` (its terminal text) and `pid` (its
     process: change it to recycle the pane id under a card)."""
 
+    use_llm = False  # no model reads these panes, so push.typed_held holds no send
+
     def __init__(self, panes: list[dict]) -> None:
         self.panes = {p["pane_id"]: dict(p) for p in panes}
         self.reparsed: list[str] = []

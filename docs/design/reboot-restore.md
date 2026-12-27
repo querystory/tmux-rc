@@ -219,9 +219,12 @@ loaded, and a restore would bring that back and lose the new one. So when the pa
 bar shows a thread id at the place its account's config gives `session-id`
 ([agent-setup](../agent-setup.md)), the recorder binds that one instead, as Expunge reads
 it. The bar also keeps the pane bound once the daemon lets the old thread go and the
-client is no longer listed at all, as long as its foreground process is unchanged. The fresh thread with no
-name stays unbound for now.
-A pane left without a binding (a Codex pane with neither, or any agent pane whose
+client is no longer listed at all, as long as its foreground process is unchanged. A
+pane whose foreground is a plain `codex` client, whose thread is listed with no pid, is
+bound to the live thread its bar or title names (by id, else by thread name in its
+account's index), as Live Mode finds a Codex pane, when no other pane names it too. A fresh
+thread with no name, on a bar without `session-id`, still can't be told apart.
+A pane left without a binding (a Codex pane with none of these, or any agent pane whose
 foreground was ambiguous) stays *unbound*: restore still knows its tool and directory
 and offers a picker of that directory's recent sessions instead of guessing. Neither
 `resolve` (which needs a query) nor `get` (a known id) can fill it, so agent-history
@@ -393,10 +396,12 @@ it is interpreted as shell syntax, the promise `resume_argv` makes.
   open where they did. Snapshots from
   before this carry no account and keep deriving it from `source`. The argv comes paired with the
   index entry's `cwd`, which is where it must run, and restore validates that directory
-  as Live Mode's resume does. When it differs from the snapshot's pane directory (the
-  agent changed directory mid-session), the index wins, because only there can the
-  harness find the conversation; the card shows the indexed directory. The index produces `claude
-  --resume <id>`, `codex resume <id>` and `omp --resume <id>` today. OpenCode and Gemini
+  as Live Mode's resume does. (An Antigravity entry may have no `cwd`, its CLI having
+  recorded none; `agy` opens a conversation from any directory, so restore then runs it in
+  the snapshot's, while Live, with no directory to go by, declines.) When it differs from the snapshot's pane directory (the
+  agent changed directory mid-session), the index wins, because only there can
+  Claude Code find the conversation; the card shows the indexed directory. The index produces `claude
+  --resume <id>`, `codex resume <id>`, `omp --resume <id>` and `agy --conversation <id>` today. OpenCode and Gemini
   have no reader yet; their panes return as shells in the right directory with a note
   naming the tool. Resume restores the conversation, not launch flags: a pane started as
   "Claude (Fable)" returns on the default model. Accepted, because permission flags in
