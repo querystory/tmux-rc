@@ -27,7 +27,7 @@ test("a row says its state once, and a window number only between twins; the pag
     const says = (title, part) => row(title).locator(part).allTextContents();
     await row("busy").waitFor();
     assert.deepEqual([await says("busy", ".row-age"), await says("busy", ".badge"), await row("busy").locator(".pane-icon img").first().getAttribute("alt")], [[""], ["Running"], "codex"]);
-    assert.deepEqual([await says("just stopped", ".row-age"), await says("just stopped", ".badge")], [["Idle"], [""]]);
+    assert.deepEqual([await says("just stopped", ".row-age"), await says("just stopped", ".badge")], [["Idle"], ["Just finished"]]);
     assert.deepEqual([await says("stopped", ".row-age"), await says("stopped", ".badge"), await says("stopped", ".row-twin")], [["Idle 25m"], [""], [""]]);
     assert.deepEqual((await says("twin", ".row-twin")).sort(), ["Window 3", "Window 7"]);
 
@@ -52,7 +52,7 @@ test("a row names its account and tmux session only when there are several, what
         await route.fulfill({ response, json: data });
       }));
       const row = (title) => page.locator(".pane-row", { has: page.getByText(title, { exact: true }) });
-      const tags = (title) => Promise.all([".session-chip", ".acct-badge"].map((tag) => row(title).locator(tag).isVisible()));
+      const tags = (title) => Promise.all([".row-where > :first-child", ".acct-dot"].map((tag) => row(title).locator(tag).isVisible()));
       await page.click("#menu-open"); await page.click('#drawer-nav [data-via="settings-open"]');
       await page.locator("#settings-accounts > *").first().waitFor(); // the accounts are in, and the rows painted with them
       await page.keyboard.press("Escape");
