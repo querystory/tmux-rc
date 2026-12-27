@@ -396,10 +396,10 @@ demoTest("a picked run is not waiting for a comparison: listed under Picked, and
   assert.doesNotMatch(await page.textContent(".sbs-card"), /iscard|locked|Window closed/);
 
   const done = await api.open(demo.PHONE, "light", "", undefined, more(1));
-  await done.waitForFunction(() => document.getElementById("compare-nav").title === "Side by side"); // nothing waits: listed, uncounted
-  assert.equal(await done.textContent("#compare-nav .count"), "");
   await done.evaluate(() => { location.hash = "#view=compare"; });
   await done.waitForSelector(".sbs-run");
+  assert.equal(await done.getAttribute("#compare-nav", "title"), "Side by side"); // nothing waits: listed, uncounted
+  assert.equal(await done.textContent("#compare-nav .count"), "");
   assert.deepEqual(await done.locator(".sbs-card > h3").allTextContents(), ["Picked"]);
   assert.equal(await done.locator(".sbs-tile.picked").count(), 2);
 });

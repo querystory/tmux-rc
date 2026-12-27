@@ -138,24 +138,29 @@ for (const reducedMotion of ["no-preference", "reduce"]) {
 }
 
 test("just loaded, a target its page is still pushing about takes the first tap", { skip: !demo && "no Playwright" }, async () => {
-  let ready = false;
+  let ready = false, offer;
+  const offered = new Promise((go) => { offer = go; });
   const { api, page, sent, answer, asking } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
     (panes, { asking }) => panes.map((p) => p === asking && !ready ? { ...p, asked_prs: [], prs: [], pr_links: [], question: { ...p.question, prompt: "Merge?" } } : p === asking ? { ...p, question: { ...p.question, prompt: "Merge? ".repeat(60) } } : p));
   try {
     // Still loading however slow the machine: past its 3 s the full hold is due.
     await page.route("**/live-lists.js", async (route) => { const response = await route.fetch(), body = await response.text(); assert.match(body, /LOAD_MS = 3000/); await route.fulfill({ response, body: body.replace("LOAD_MS = 3000", "LOAD_MS = 60000") }); });
+    await page.route("**/api/restore", async (route) => { await offered; await route.fallback(); }); // the offer above the list comes late
     await page.reload();
     await answer.waitFor();
     const taps = page.evaluate((id) => {
       const answer = () => [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id)?.querySelector(".sb-replies button"), y = () => answer()?.getBoundingClientRect().y;
-      let at = y(), since;
-      return tapWhen(() => y() > at + 20 && answer()).then((early) => { // as it is pushed down, then at rest 260 ms: other rows arrive above it too
-        at = 0;
-        return tapWhen(() => { const now = performance.now(); if (y() !== at) [at, since] = [y(), now]; return now - since > 260 && answer(); }).then((later) => [early, later]);
+      const others = [...document.querySelectorAll("#pane-list :is(a, button)")].filter((el) => el !== answer()).map((el) => el.getBoundingClientRect()), over = (r) => others.some((o) => r.x + r.width / 2 >= o.left && r.x + r.width / 2 < o.right && r.y + r.height / 2 >= o.top && r.y + r.height / 2 < o.bottom);
+      let at = 0, since;
+      return tapWhen(() => answer() && over(answer().getBoundingClientRect()) && answer()).then((early) => { // pushed down over where another action was
+        window.early = true;
+        return tapWhen(() => { const now = performance.now(); if (y() !== at) [at, since] = [y(), now]; return now - since > 260 && answer(); }).then((later) => [early, later]); // at rest 260 ms: other rows arrive above it too
       });
     }, asking.pane_id);
     await page.evaluate(() => {}); // it is watching
-    ready = true; // its question's text comes in, and pushes the answers down
+    offer(); // the restore offer comes in above the list, and pushes it down
+    await page.waitForFunction(() => window.early);
+    ready = true; // its question's text comes in, and pushes the answers down again
     assert.deepEqual(await taps, [false, true], "the first was too soon to be aimed at what is there now; the second is a normal tap, seconds before the page is done loading");
     await pause(200);
     assert.equal(sent.length, 1);

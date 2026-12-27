@@ -30,9 +30,10 @@ drawer, with the count of runs still waiting on a pick. It was a banner under Se
 banner there takes the top of the list on every visit, for something opened only when a run
 finishes. As a place it is a permanent way in, keeps the count, and costs the list nothing. It
 opens straight to the one run waiting, or the only run there is, and otherwise to the list of
-runs, picked ones included (All comparisons leads there from one run among several). It is there before the first run too, so
-the feature can be found: the view then says in a line what it does, under a button that opens
-New session's sheet comparing, the same path as its + once runs exist.
+runs, picked ones included (All comparisons leads there from one run among several). It is
+there before the first run too, so the feature can be found: the view then says in a line what
+it does, above a button that opens New session's sheet comparing, the same path as its + once
+runs exist.
 
 ## Decisions
 
