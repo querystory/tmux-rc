@@ -167,7 +167,8 @@ The idle-count button ("+12") is gone: the rail lists every pane, as the list do
 ## The phone
 
 The phone's tab bar is a floating glass pill of Dashboard, Usage, Sessions, Needs you, PRs and
-Scratch, with a count only on Needs you. Side by side, a place in the wide sidebar, is a ☰ drawer row here, as Graph is. Usage and Scratch were a card's view and a ☰ row, a
+Scratch, with a count only on Needs you. Side by side, a place in the wide sidebar, is a ☰
+drawer row here, as Graph is. Usage and Scratch were a card's view and a ☰ row, a
 tap or two deep for places people check many times a day. The six never change: with no
 plan to meter, Usage says how to get one rather than its tab vanishing and the bar shifting. PRs was the last to
 earn one: it replaces status pages opened many times a day. Six is all a 320 px phone holds
