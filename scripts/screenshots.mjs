@@ -78,7 +78,7 @@ const SHOTS = [
   ["mobile-pinned", PHONE, "light", "", twoPinned("#pane-list")],
   ["wide-pinned", WIDE, "light", "#pane=%259", twoPinned("#side-list")],
   ["mobile-settings", PHONE, "light", "", phoneSettings],
-  ["mobile-usage", PHONE, "light", "", (page) => page.click("#usage")],
+  ["mobile-usage", PHONE, "light", "", (page) => clickStill(page, "#usage")],
   ["mobile-usage-detail", PHONE, "dark", "#view=usage"],
   ["mobile-usage-30d", PHONE, "light", "#view=usage", pickRange("30d")],
   ["mobile-heatmap", PHONE, "light", "#view=dashboard", heatCard],
@@ -99,7 +99,7 @@ const SHOTS = [
   ["mobile-chat-minimized", PHONE, "light", "", async (page) => { await chat("Which panes need me?")(page); await page.click("#voice-close"); }],
   ["mobile-no-tmux", PHONE, "light", "", noTmux],
   // The sidebar (docs/design/sidebar.md): Chat open from the head, Settings beside it, and the rail.
-  ["wide-places", WIDE, "light", "#pane=%259", (page) => page.click("#chat")],
+  ["wide-places", WIDE, "light", "#pane=%259", (page) => clickStill(page, "#chat")],
   ["wide-settings", WIDE, "dark", "#view=dashboard", (page) => page.click("#settings-open")],
   ["wide-rail", WIDE, "light", "#pane=%259", async (page) => { await page.click("#collapse"); await page.hover("#side-list .sb-rail >> nth=2"); await page.locator("#side-hover").waitFor(); }],
   ["wide-new-session", WIDE, "light", "", async (page) => { await noTmux(page); await page.click(".start-session:not([hidden])"); }],
@@ -107,7 +107,7 @@ const SHOTS = [
   // run. A base keeps the row in New session and, on a phone, records no opener: shot as is.
   ["mobile-new-session-chat", PHONE, "light", "", async (page) => {
     await page.locator("#chat").waitFor(); // the chat capability, which the row is gated on
-    await page.click("#new-window");
+    await clickStill(page, "#new-window");
     if (!await page.evaluate(() => !!document.getElementById("launch-dialog")._opener)) return;
     await loud((async () => { // every click and wait: a control gone is a failure, not a skipped check
       await page.click("#launch-kind [data-start=chat]");
@@ -126,7 +126,7 @@ const SHOTS = [
   ["mobile-scratch-dark", PHONE, "dark", "", scratch],
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
-  ["mobile-new-session", PHONE, "light", "", (page) => page.click("#new-window")],
+  ["mobile-new-session", PHONE, "light", "", (page) => clickStill(page, "#new-window")],
   // Side by side (docs/design/side-by-side.md): New session's compare mode, its row in the
   // list, the runs waiting on a pick, and one of them with two reports in.
   ["mobile-compare-new", PHONE, "light", "", composeRun],
@@ -186,7 +186,7 @@ async function stillFrame(page, selector = ".scratch-frame") {
 async function composeRun(page) {
   if (IS_BASE && !await page.locator("#launch-several").count()) return SKIP; // a base from before compare
   await loud((async () => { // a step that fails leaves a half-set-up run: fail, don't shoot it
-    await page.click("#new-window");
+    await clickStill(page, "#new-window");
     await page.locator("#launch-choices button").first().waitFor();
     await page.click("#launch-several");
     await page.locator("#launch-dialog .panel-body").evaluate((body) => { body.scrollTop = 0; });
@@ -301,7 +301,7 @@ const MISSING = [
 ];
 function moreAgents(agent) {
   return async (page) => {
-    await page.click("#new-window");
+    await clickStill(page, "#new-window");
     if (!await page.locator("#launch-more").count()) return; // a base without it
     await loud(page.waitForSelector("#launch-more:not([hidden])"), "Try another agent did not appear");
     if (agent) {
@@ -330,7 +330,7 @@ const TWO_ACCOUNTS = [
   ["accounts-mobile-list-dark", PHONE, "dark", "", two()],
   ["accounts-mobile-settings", PHONE, "light", "", two(phoneSettings)],
   ["accounts-mobile-filtered", PHONE, "dark", "", two(filtered("claude-personal"))],
-  ["accounts-wide-filter", WIDE, "light", "", two((page) => page.click("#side-filter-picker summary"))],
+  ["accounts-wide-filter", WIDE, "light", "", two((page) => clickStill(page, "#side-filter-picker summary"))],
   ["accounts-wide-rail", WIDE, "dark", "#pane=%2513", two((page) => page.click("#collapse"))],
   ["accounts-wide-filtered", WIDE, "dark", "", two(filtered("claude"))],
   ["accounts-mobile-dashboard", PHONE, "light", "#view=dashboard", two((page) => page.locator("#usage-panel").scrollIntoViewIfNeeded())],
@@ -354,18 +354,29 @@ const TWO_ACCOUNTS = [
   ["accounts-add-6-done", PHONE, "light", "", two(addFlow("done")), "#acct-dialog"],
   ["accounts-add-7-list", PHONE, "light", "", two((page) => page.fill("#search", "sign in"))],
 ];
+// A press where the list has just moved is dropped (web/m/live-lists.js), and a page still loading moves it
+// at random moments: so not until its target has held still, as a person would.
+async function clickStill(page, selector) {
+  const target = page.locator(selector);
+  await target.waitFor();
+  for (let last, held = 0; held < 5; await page.waitForTimeout(100)) {
+    const at = JSON.stringify(await target.boundingBox());
+    [last, held] = [at, at === last ? held + 1 : 0];
+  }
+  await target.click();
+}
 // The filter menu with one account's working sessions picked, and closed again.
 function filtered(account) {
   return async (page) => {
-    await page.click("#side-filter-picker summary");
+    await clickStill(page, "#side-filter-picker summary");
     await page.click('#side-filter-picker [data-v="working"]');
     await page.click(`#acct-filter [data-acct="${account}"]`);
-    await page.click("#side-filter-picker summary");
+    await clickStill(page, "#side-filter-picker summary");
   };
 }
 // New session's account step, which follows picking Claude.
 async function accountStep(page) {
-  await page.click("#new-window");
+  await clickStill(page, "#new-window");
   await page.click('#launch-choices [data-provider="claude"]');
   await page.waitForSelector(".acct-pick");
 }
