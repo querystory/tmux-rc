@@ -254,8 +254,11 @@ def source(cwd: str) -> dict:
     phone shows before launch."""
     env = _path()
     try:
-        top = _git(cwd, "rev-parse", "--show-toplevel", env=env).strip()
-        inside = _git(cwd, "rev-parse", "--show-prefix", env=env).strip().rstrip("/")
+        # `common` is what later git calls use: `top` may be a linked worktree, removed
+        # before the run is.
+        top, inside, common = _git(
+            cwd, "rev-parse", "--show-toplevel", "--show-prefix", "--path-format=absolute",
+            "--git-common-dir", env=env).removesuffix("\n").split("\n")
     except ValueError as e:
         raise ValueError("That is not a folder in a git repository.") from e
     try:
@@ -264,13 +267,10 @@ def source(cwd: str) -> dict:
         raise ValueError("That repository has no commit to start from.") from e
     ignored = _git(top, "ls-files", "-z", "--others", "--ignored", "--exclude-standard",
                    "--directory", env=env).split("\0")[:-1]
-    return {"repo": top, "base": base,
-            # What later git calls use: `top` may be a linked worktree, removed before the run is.
-            "git": _git(top, "rev-parse", "--path-format=absolute", "--git-common-dir",
-                        env=env).strip(),
+    return {"repo": top, "base": base, "git": common,
             "from": _git(top, "rev-parse", "--abbrev-ref", "HEAD", env=env).strip(),
             "uncommitted": len(_changed(top, env=env)),
-            "inside": inside,
+            "inside": inside.rstrip("/"),
             "submodules": os.path.exists(f"{top}/.gitmodules"),
             # A missing .env is what stops a project from running, so it is named first.
             "ignored": sorted(ignored, key=lambda p: not Path(p).name.startswith(".env"))[:3]}
@@ -303,7 +303,8 @@ def session_env(repo: str) -> dict[str, str]:
     if not tmux.server_running():
         return tmux.server_env()
     there = live.session_for(tmux.list_panes(), repo, home(repo))
-    return {**tmux.show_env(fresh=True), **tmux.show_env(there, fresh=True)}
+    env = {**tmux.show_env(fresh=True), **tmux.show_env(there, fresh=True)}
+    return env | ({"PATH": tmux.widened(env["PATH"])} if "PATH" in env else {})
 
 
 def starts_on(repo: str, env: dict[str, str] | None = None) -> dict[str, str]:
@@ -389,14 +390,8 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
                          f"{src['base'][:8]}, with {src['uncommitted']} uncommitted. Check the "
                          "notes above, then start again.")
     folder = root() / run_id
-    entries = []
-    for n, (launcher, model, config) in enumerate(picks, 1):
-        name = f"{n}-{launcher['icon']}"
-        entries.append({"label": launcher["label"], "icon": launcher["icon"], "model": model,
-                        # Flat: under "side-by-side/", a branch side-by-side would block them all.
-                        "branch": f"side-by-side-{run_id}-{name}",
-                        "worktree": str(folder / f"{Path(src['repo']).name}-{name}"),
-                        **({"account": config} if config else {})})  # only one that was chosen
+    entries = [_new_entry(run_id, src["repo"], f"{n}-{pick[0]['icon']}", *pick)
+               for n, pick in enumerate(picks, 1)]
     run = {"id": run_id, "prompt": prompt, **{k: src[k] for k in ("repo", "base", "git", "from")},
            "created": time.time(), "entries": entries, "pick": None}
     # Held until each window is on record, as a pick, and so a Continue, would find no pane.
@@ -413,6 +408,16 @@ def create(cwd: str, prompt: str, picks: list[tuple[dict, str | None, str | None
             run = _open(run_id, n, launcher, model, at, src["repo"], PROMPT.format(prompt=prompt)
                         + (REPORT.format(folder=page) if (page := report(entries[n])) else ""))
     return run
+
+
+def _new_entry(run_id: str, repo: str, name: str, launcher: dict, model: str | None,
+               config: str | None) -> dict:
+    """An entry as first recorded, its branch and worktree both named after `name`."""
+    return {"label": launcher["label"], "icon": launcher["icon"], "model": model,
+            # Flat: under "side-by-side/", a branch side-by-side would block them all.
+            "branch": f"side-by-side-{run_id}-{name}",
+            "worktree": str(root() / run_id / f"{Path(repo).name}-{name}"),
+            **({"account": config} if config else {})}  # only one that was chosen
 
 
 def _starting(picks: list[tuple[dict, str | None, str | None]], repo: str,
@@ -482,11 +487,8 @@ def review(run_id: str, launcher: dict, model: str | None, config: str | None, *
         if run.get("review") and _ours(run["review"]):
             raise ValueError("An agent is already reviewing these.")
         at = _starting([(launcher, model, config)], run["repo"], usual)
-        name = f"{secrets.token_hex(4)}-review"
-        entry = {"label": launcher["label"], "icon": launcher["icon"], "model": model,
-                 "branch": f"side-by-side-{run_id}-{name}",
-                 "worktree": str(root() / run_id / f"{Path(run['repo']).name}-{name}"),
-                 "transcripts": transcripts, **({"account": config} if config else {})}
+        entry = _new_entry(run_id, run["repo"], f"{secrets.token_hex(4)}-review", launcher,
+                           model, config) | {"transcripts": transcripts}
         told = _assignment(run, entry, transcripts=transcripts)
         _worktrees(run, [entry], lambda: change(run_id, lambda r: r.update(review=entry)))
         return _open(run_id, len(run["entries"]), launcher, model, at, run["repo"], told)

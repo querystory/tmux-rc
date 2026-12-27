@@ -454,6 +454,9 @@ class _Text(HTMLParser):
         if not self.hidden:
             self.parts.append(data)
 
+    def text(self) -> str:
+        return " ".join("".join(self.parts).split())
+
 
 def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[str, bool] | None:
     """A page's readable text, at most `chars`, and whether there was more it left out: a
@@ -462,9 +465,6 @@ def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[st
     if not scratch.inside(page, root):
         return None
     parser, more = _Text(), False
-
-    def seen() -> str:
-        return " ".join("".join(parser.parts).split())
     if page.suffix == ".md" and markup:
         with page.open(errors="replace") as f:
             return f.read(chars), bool(f.read(1))
@@ -472,13 +472,14 @@ def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[st
         parser.feed(scratch_markdown.render(page)[1])
     elif page.suffix in (".html", ".htm"):  # read on past a big inline script to its text,
         with page.open(errors="replace") as f:  # not past a tag or comment open for megabytes
-            while (len(seen()) <= chars and len(parser.rawdata) < 1 << 20
+            while (len(parser.text()) <= chars and len(parser.rawdata) < 1 << 20
                    and (chunk := f.read(65536))):
                 parser.feed(chunk)
             more = bool(f.read(1))
     if not more:
         parser.close()  # flushes what it held back for a tag that might still be coming
-    return seen()[:chars], more or len(seen()) > chars
+    seen = parser.text()
+    return seen[:chars], more or len(seen) > chars
 
 
 def visible(source: str) -> str:
@@ -486,7 +487,7 @@ def visible(source: str) -> str:
     parser = _Text()
     parser.feed(scratch_markdown.convert(source)[1])
     parser.close()
-    return " ".join("".join(parser.parts).split())
+    return parser.text()
 
 
 def describe(meta: Path, page: Path, title: str, root: Path, inode: int = 0) -> str | None:

@@ -7,6 +7,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 from openbus import live, server
@@ -32,17 +34,13 @@ def test_version_reports_flag(monkeypatch):
 
 
 def test_live_ws_refused_when_disabled(monkeypatch):
-    import starlette.websockets
-
     monkeypatch.delenv("TMUXRC_LIVE_MODE", raising=False)
     c = TestClient(server.app)
     # Disabled: the server closes with policy-violation 1008 before accepting a session,
     # so the connect itself raises rather than yielding a usable socket.
-    try:
-        with c.websocket_connect("/api/live-mode"):
-            raise AssertionError("expected the disabled route to close the socket")
-    except starlette.websockets.WebSocketDisconnect as e:
-        assert e.code == 1008
+    with pytest.raises(WebSocketDisconnect) as closed, c.websocket_connect("/api/live-mode"):
+        pass
+    assert closed.value.code == 1008
 
 
 def test_version_reports_docs_only_when_served():

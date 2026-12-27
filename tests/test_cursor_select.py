@@ -2,15 +2,11 @@
 wherever that row's label is on it, and /send takes a walk's key only while the screen
 hashes as it did in the frame the step was computed from. The
 end-to-end case drives a fake digitless No/Yes menu (the shape of Claude Code's
-artifact-delete prompt) in a private tmux server reached only by its own -L socket,
-never $TMUX, and closes it by the pane id it created."""
+artifact-delete prompt) in a private tmux server."""
 
-import os
-import shutil
 import subprocess
 import sys
 import time
-import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -19,6 +15,7 @@ from fastapi.testclient import TestClient
 from openbus import server, tmux
 from openbus.classify import classify, picker_digest
 from openbus.tmux import Pane
+from tests.helpers import until
 
 # A user turn that starts with the target's own word, above a box highlighting No.
 SCREEN = """❯ Yes, please remove it.
@@ -33,21 +30,6 @@ SCREEN = """❯ Yes, please remove it.
 
  Esc to cancel · Tab to amend"""
 
-TABS = "Settings  Status   Config   Usage   Stats"
-PANEL = f"""▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ ◐ medium · /effort ▔
-   {TABS}
-
-   ╭──────────────────────╮
-   │ ⌕ Search settings…   │
-   ╰──────────────────────╯
-
-   ❯ Auto-compact                true
-     Thinking mode               true
-     Thinking can't be turned off for Opus 5.5
-     Theme                       Auto (match terminal) ›
-
-   Type to filter · Enter/↓ to select · ↑ to tabs · Esc to clear"""
-
 PANE = Pane("work", "0", "claude", "0", "%0", "claude", "t", "/home/x/proj")
 
 
@@ -56,6 +38,16 @@ def _cursor(screen, prompt, options, selected, pane=PANE):
         "prompt": prompt, "answer_style": "cursor", "options": options, "selected": selected,
         "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
     return classify(pane, f"{tmux.VISIBLE_SCREEN}\n{screen}", lambda s, t: model)["question"]
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """The tmux commands /send runs on PANE, with no wait for its screen to settle."""
+    calls = []
+    monkeypatch.setattr(tmux, "find_pane", lambda p: PANE)
+    monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: calls.append(args) or "")
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
+    return calls
 
 
 def _seen(screen, prompt):  # the digest of the capture classify read
@@ -218,17 +210,14 @@ def test_a_codex_trust_dialog_read_as_a_cursor_list_is_walked():
     assert question["picker"] == _seen(CODEX_TRUST, asked)
 
 
+@pytest.mark.usefixtures("sent")
 def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch):
     # A digit-taking box that ignored this one anyway (a stuck or busy TUI).
     screens = [CODEX_TRUST.replace("enter continue · esc back", "Press enter to confirm")]
-    sent, reparsed = [], []
     monkeypatch.setattr(tmux, "find_pane", lambda p: CODEX_PANE)
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: screens[-1])
-    monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
-    monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
     monkeypatch.setattr(server, "claim_question", lambda *a: None)
-    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
-    server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append,
+    server.app.state.watcher = SimpleNamespace(request_reparse=lambda p: None,
                                                pane_birth=lambda p: None)
     body = {"keys": "1", "enter": False, "literal": True, "question": "d:1:f"}
 
@@ -246,18 +235,12 @@ def test_a_menu_answer_the_screen_ignores_is_reported(monkeypatch):
     assert send().json() == {"ok": True}
 
 
-def test_a_walk_down_a_counted_picker_is_sent(monkeypatch):
-    sent, reparsed = [], []
-    monkeypatch.setattr(tmux, "find_pane", lambda p: PANE)
+def test_a_walk_down_a_counted_picker_is_sent(monkeypatch, sent):
+    reparsed = []
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{RESUME}")
-    monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
-    monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
     monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)  # the fake screen never redraws
     server.app.state.watcher = SimpleNamespace(request_reparse=reparsed.append, states=[])
-    read = {"tool": "claude", "question": {
-        "prompt": "Resume session (1 of 12)", "answer_style": "cursor", "options": SESSIONS,
-        "selected": 0, "keymap": {"next": "Down", "prev": "Up", "select": "Enter"}}}
-    question = classify(PANE, tmux.capture_pane(PANE.id), lambda s, t: read)["question"]
+    question = _cursor(RESUME, "Resume session (1 of 12)", SESSIONS, 0)
     assert question["selected"] == 0  # the model's
     assert question["prompt"] == "Resume session"  # the count redraws with every move
 
@@ -298,67 +281,51 @@ time.sleep(30)
 """
 
 
-@pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
-def test_a_step_goes_only_to_the_screen_it_was_read_off(tmp_path, monkeypatch):
-    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
-    socket = f"tmuxrc-cursor-{uuid.uuid4().hex[:12]}"
-
-    def run(args, stdin=None):
-        return subprocess.run(["tmux", "-f", "/dev/null", "-L", socket, *args], input=stdin,
-                              env=env, text=True, capture_output=True, check=True).stdout
-
+def test_a_step_goes_only_to_the_screen_it_was_read_off(tmp_path, monkeypatch, private_tmux):
     (tmp_path / "menu.py").write_text(MENU)
-    pane = run(["new-session", "-d", "-x", "60", "-y", "12", "-P", "-F", "#{pane_id}",
-                f"{sys.executable} {tmp_path / 'menu.py'}"]).strip()
-    try:
-        monkeypatch.setattr(tmux, "_run", run)
-        monkeypatch.setattr(tmux, "pane_pid", lambda p: tmux.find_pane(p).pid)
-        monkeypatch.setattr(server, "PICKER_SETTLE_S", 0.05)  # a real menu redraws in its time
-        parsed = {"pane_id": pane, "question": {}}
-        def reparse():  # the watcher's parse records the picker as it is drawn now
-            screen = tmux.capture_pane(pane, mark_dim=True)
-            parsed["question"]["picker"] = picker_digest(screen, "Remove it?")
+    pane = private_tmux("-x", "60", "-y", "12", f"{sys.executable} {tmp_path / 'menu.py'}")
+    monkeypatch.setattr(tmux, "pane_pid", lambda p: tmux.find_pane(p).pid)
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0.05)  # a real menu redraws in its time
+    parsed = {"pane_id": pane, "question": {}}
+    def reparse():  # the watcher's parse records the picker as it is drawn now
+        screen = tmux.capture_pane(pane, mark_dim=True)
+        parsed["question"]["picker"] = picker_digest(screen, "Remove it?")
 
-        dropped = []
-        server.app.state.watcher = SimpleNamespace(
-            request_reparse=lambda p: None, states=[parsed],
-            drop_question=lambda *a: dropped.append(a))
-        client = TestClient(server.app)
+    dropped = []
+    server.app.state.watcher = SimpleNamespace(
+        request_reparse=lambda p: None, states=[parsed],
+        drop_question=lambda *a: dropped.append(a))
+    client = TestClient(server.app)
 
-        def screen_until(text):
-            for _ in range(100):
-                if text in (shown := tmux.capture_pane(pane, lines=0)):
-                    return shown
-                time.sleep(0.05)
-            raise AssertionError(shown)
+    def screen_until(text):
+        def shown():
+            return tmux.capture_pane(pane, lines=0)
+        return until(lambda: text in (now := shown()) and now, shown)
 
-        def send(keys, prompt="Remove it?"):
-            body = {"keys": keys, "enter": False, "literal": False, "prompt": prompt,
-                    "picker": parsed["question"]["picker"]}
-            return client.post(f"/api/panes/{pane}/send", json=body)
+    def send(keys, prompt="Remove it?"):
+        body = {"keys": keys, "enter": False, "literal": False, "prompt": prompt,
+                "picker": parsed["question"]["picker"]}
+        return client.post(f"/api/panes/{pane}/send", json=body)
 
-        screen_until(" ❯ No")
-        reparse()
-        assert send("Down", prompt="Remove that?").status_code == 409  # another picker's
-        moved = send("Down")
-        assert moved.status_code == 200
-        screen_until(" ❯ Yes")
-        # The screen moved since the frame the step was read off: nothing goes, not even
-        # the select a walk would press here, until it is reread.
-        refused = send("Enter")
-        assert refused.status_code == 409
-        assert "changed" in refused.json()["detail"]
-        # /send read the screen its key made back: the next step is held to that, no parse.
-        assert moved.json()["picker"] != parsed["question"]["picker"]
-        parsed["question"]["picker"] = moved.json()["picker"]
-        assert not dropped  # a move leaves the question up
-        assert send("Enter").status_code == 200
-        assert "SELECTED Yes" in screen_until("SELECTED")
-        # Answered and erased: the card drops it with no parse.
-        assert dropped == [(pane, "Remove it?")]
-    finally:
-        subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], env=env,
-                       check=False, capture_output=True)
+    screen_until(" ❯ No")
+    reparse()
+    assert send("Down", prompt="Remove that?").status_code == 409  # another picker's
+    moved = send("Down")
+    assert moved.status_code == 200
+    screen_until(" ❯ Yes")
+    # The screen moved since the frame the step was read off: nothing goes, not even
+    # the select a walk would press here, until it is reread.
+    refused = send("Enter")
+    assert refused.status_code == 409
+    assert "changed" in refused.json()["detail"]
+    # /send read the screen its key made back: the next step is held to that, no parse.
+    assert moved.json()["picker"] != parsed["question"]["picker"]
+    parsed["question"]["picker"] = moved.json()["picker"]
+    assert not dropped  # a move leaves the question up
+    assert send("Enter").status_code == 200
+    assert "SELECTED Yes" in screen_until("SELECTED")
+    # Answered and erased: the card drops it with no parse.
+    assert dropped == [(pane, "Remove it?")]
 
 
 def test_ascii_numbered_picker_is_drivable():
@@ -422,17 +389,12 @@ BELL = ["Ring", "Ring always", "Leave it"]
     (ARROW, "Ring the bell?", ["Yes", "No"], 1),
     (ARROW.replace("   Yes\n → No", " → 1. Yes\n   2. No"), "Ring the bell?", ["Yes", "No"], 0),
 ])
-def test_a_models_index_on_a_marked_picker_lets_the_walk_send(monkeypatch, screen, prompt,
-                                                              options, selected):
+def test_a_models_index_on_a_marked_picker_lets_the_walk_send(
+        monkeypatch, sent, screen, prompt, options, selected):
     question = _cursor(screen, prompt, options, selected)
     assert question["selected"] == selected
     assert question["picker"] == _seen(screen, prompt)
-    sent = []
-    monkeypatch.setattr(tmux, "find_pane", lambda p: PANE)
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: f"{tmux.VISIBLE_SCREEN}\n{screen}")
-    monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
-    monkeypatch.setattr(tmux, "_run", lambda args, *a, **k: sent.append(args) or "")
-    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
     server.app.state.watcher = SimpleNamespace(request_reparse=lambda p: None, states=[])
     body = {"keys": "Down", "enter": False, "literal": False,
             "prompt": question["prompt"], "picker": question["picker"]}
