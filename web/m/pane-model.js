@@ -53,12 +53,9 @@ export function snoozeUntilText(until, nowMs = Date.now()) {
   if (until == null) return "Snoozed until new ask";
   const d = new Date(Number(until) * 1000), now = new Date(nowMs);
   const time = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const sameDay = d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
-  if (sameDay) return `Snoozed until ${time}`;
-  const tmrw = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  if (d.getFullYear() === tmrw.getFullYear() && d.getMonth() === tmrw.getMonth() && d.getDate() === tmrw.getDate()) {
-    return `Snoozed until tomorrow ${time}`;
-  }
+  if (d.toDateString() === now.toDateString()) return `Snoozed until ${time}`;
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  if (d.toDateString() === tomorrow.toDateString()) return `Snoozed until tomorrow ${time}`;
   return `Snoozed until ${d.toLocaleDateString([], { month: "short", day: "numeric" })} ${time}`;
 }
 // Its own turn is over but the subagents it started are still at work: busy, as a pane
@@ -75,9 +72,9 @@ export const markEnding = (node, pane) => { node.inert = !!pane?.ending; node.cl
 // busy, it just isn't our turn. A snoozed pane is quiet, not running.
 export const activityClass = (pane, nowMs = Date.now()) => isSnoozed(pane, nowMs) ? "snoozed" : shownAct(pane) === "waiting" && !rawNeedsYou(pane) ? "running" : actOf(pane);
 export const isRunning = (pane, nowMs = Date.now()) => ["running", "compacting"].includes(activityClass(pane, nowMs));
-// A tool whose working motion is its own animated image rather than a CSS transform. It is
-// swapped in as the src because SMIL in a CSS content:url() image does not reliably animate;
-// reduced motion is CSS's job (style.css shows the still logo over it, live as the setting flips).
+// The logos drawn differently at work. omp's animates itself, as the src because SMIL in a CSS
+// content:url() image does not reliably animate; for reduced motion style.css shows the still logo
+// over it. Claude's is its bare spark, which style.css moves.
 const WORKING_LOGOS = { omp: "/omp-working.svg", claude: "/claude-working.svg" };
 const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.
@@ -145,11 +142,12 @@ export function isRecent(pane, nowMs = Date.now(), within = PARKED_IDLE_SECS) {
 // state_since says), and Just finished or Idle among the rest.
 const working = (pane, nowMs) => !rawNeedsYou(pane) && isRunning(pane, nowMs), blocked = (pane) => !rawNeedsYou(pane) && pane.activity === "quota_blocked";
 const rest = (pane, nowMs) => !rawNeedsYou(pane) && !isRunning(pane, nowMs) && !blocked(pane), quiet = (pane, nowMs) => rest(pane, nowMs) && !pane.stale;
-export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnoozed, finished: (pane, nowMs) => quiet(pane, nowMs) && isRecent(pane, nowMs), stale: (pane, nowMs) => rest(pane, nowMs) && !!pane.stale, idle: (pane, nowMs) => quiet(pane, nowMs) && !isRecent(pane, nowMs) };
+const finished = (pane, nowMs) => quiet(pane, nowMs) && pane.activity === "idle" && isRecent(pane, nowMs); // not one still unread, whose activity is unknown
+export const FILTERS = { attention: needsYou, working, blocked, snoozed: isSnoozed, finished, stale: (pane, nowMs) => rest(pane, nowMs) && !!pane.stale, idle: (pane, nowMs) => quiet(pane, nowMs) && !finished(pane, nowMs) };
 // `filters` is a list of FILTERS' names: a pane shows if it matches any; none (or only
 // unknown names) shows every pane.
 export function matchesFilter(pane, filters, nowMs = Date.now()) {
-  const known = filters.filter((f) => Object.prototype.hasOwnProperty.call(FILTERS, f));
+  const known = filters.filter((f) => has(FILTERS, f));
   return !known.length || known.some((f) => FILTERS[f](pane, nowMs));
 }
 // Is the URL still on pane `id`? Nothing may pull the user out of a pane on the strength of
@@ -232,11 +230,15 @@ export function lastActivity(pane) {
 // session holds five unrelated projects. The phone used to render `label` alone and threw
 // the agent's name away.
 // With one tmux session its name tells no row apart, so its tmux label ("misc-0:4") reads
-// as the window it is ("Window 4"), the same words the details line and search use.
+// as the window it is ("Window 4"), the same words search uses.
 export function paneName(pane) {
   const label = pane.label && !sessionOf(pane) && pane.label === `${pane.session}:${pane.window_index}` ? `Window ${pane.window_index}` : pane.label;
   return pane.title || label || pane.window_name || pane.pane_id;
 }
+// "Window 3", only for a pane another one reads the same as: all that tells the two apart
+// (the daemon's live._pane_name, by the same rule).
+export const twinWindow = (pane, panes) => panes.some((p) => p.pane_id !== pane.pane_id && p.tool === pane.tool
+  && p.session === pane.session && paneName(p) === paneName(pane)) ? `Window ${pane.window_index}` : "";
 // The tab's title (docs/design/tab-icons.md): the Needs-you count, the most specific subject,
 // then the host, the order a narrow tab keeps them in as it cuts from the right. Dialogs
 // (Settings, Chat) sit over a view and leave its title alone, but for the scratch viewer
@@ -290,7 +292,7 @@ export const markLine = (node, line, pane, empty = "No recent activity") => {
 // A list field (tasks, subagents) as its object entries: what the model emits can be junk.
 export const records = (items) => Array.isArray(items) ? items.filter((item) => item && typeof item === "object" && !Array.isArray(item)) : [];
 export const itemDone = (item) => !!item.done || item.state === "done";
-// The sub-agents at work (busy as the backend counts it, models.py), listed under a sidebar
+// The sub-agents at work (busy as the backend counts it), listed under a sidebar
 // row. `agents` is the backend's count, which can exceed the roster (omp's own counter).
 export const liveSubagents = (pane) => records(pane?.subagents).filter((a) => ["running", "compacting"].includes(a.state));
 export const subagentCount = (pane) => Math.max(Number(pane?.agents) || 0, liveSubagents(pane).length);
@@ -299,6 +301,8 @@ export const paneMeta = (pane) => [pane?.model, pane?.context_pct != null ? `${p
 // Search the accumulated associations, not just this frame's headline. A PR may
 // have scrolled away hours ago while its agent still owns the useful context.
 export function matchesSearch(pane, query) {
+  const wanted = String(query).trim().toLowerCase().replace(/\s+/g, " ");
+  if (!wanted) return true; // no search, on every state push: don't build each pane's text
   const refs = (Array.isArray(pane.prs) ? pane.prs : []).flatMap((pr) => {
     if (!pr || typeof pr.repo !== "string" || !Number.isSafeInteger(pr.number) || pr.number <= 0) return [];
     const names = [pr.repo, pr.repo.split("/").pop()];
@@ -310,5 +314,5 @@ export function matchesSearch(pane, query) {
     pane.question?.prompt, pane.question?.ask, pane.question?.context, questionItems(pane.question), pane.headline, pane.status_line, pane.session_summary, activityLabel(pane),
     pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : "", ...refs]
     .filter(Boolean).join(" ").toLowerCase().replace(/\s+/g, " "); // context keeps its rows and runs of spaces
-  return text.includes(String(query).trim().toLowerCase().replace(/\s+/g, " "));
+  return text.includes(wanted);
 }

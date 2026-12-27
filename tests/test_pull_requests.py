@@ -2,8 +2,11 @@
 to go back to. Looked up in an export and in local git, never asked of GitHub. All invented."""
 import csv
 import json
+import os
+import shutil
 import subprocess
 import time
+from functools import partial
 from threading import Event
 from types import SimpleNamespace
 
@@ -13,6 +16,7 @@ from PIL import Image
 
 from openbus import agent_history, pr_export, pr_git, pr_lines, pull_requests, server, tmux
 from openbus.pull_requests import Board, facts, place, status
+from tests import helpers
 
 REPO = "example-org/garden"
 DAY = 86400
@@ -115,8 +119,39 @@ def event(number, actor="qs-review", text=ROUND_TEXT, at="2036-01-01T00:00:00Z",
             "text": text, **over}
 
 
+def _branch(copy, name, files, base="main"):
+    """Push a branch: origin's copy of it is what the page reads."""
+    helpers.git(copy, "checkout", "-q", "-B", name, base)
+    for path, text in files.items():
+        (copy / path).parent.mkdir(parents=True, exist_ok=True)
+        (copy / path).write_text(text)
+    helpers.git(copy, "add", "-A")
+    helpers.git(copy, "commit", "-q", "--allow-empty", "-m", name)
+    helpers.git(copy, "update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
+        helpers.git(copy, "update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
+    return helpers.git(copy, "rev-parse", "HEAD")
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    """The clone every world starts from, built once: each test works on its own copy."""
+    copy = tmp_path_factory.mktemp("clone")
+    helpers.git(copy, "init", "-q", "-b", "main")
+    helpers.git(copy, "config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
+    helpers.git(copy, "remote", "add", "origin", f"https://github.com/{REPO}.git")
+    helpers.git(copy, "commit", "-q", "--allow-empty", "-m", "first")
+    _branch(copy, "main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
+    helpers.git(copy, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    for n in (1, 2, 3):
+        _branch(copy, f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n,
+                                   "tests/test_plan.py": "t\n"})
+    helpers.git(copy, "checkout", "-q", "main")
+    return copy
+
+
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, template):
     """The real routes over an export, a clone and an index. Starting gh fails the test."""
     started = []
     real = subprocess.Popen.__init__
@@ -127,11 +162,8 @@ def world(tmp_path, monkeypatch):
         real(self, args, *a, **k)
     monkeypatch.setattr(subprocess.Popen, "__init__", popen)
     copy = tmp_path / "src" / "garden"
-    copy.mkdir(parents=True)
-
-    def git(*args):
-        return subprocess.run(["git", "-C", str(copy), "-c", "user.name=a", "-c", "user.email=a@b",
-                               *args], check=True, capture_output=True, text=True).stdout.strip()
+    shutil.copytree(template, copy, symlinks=True)
+    git = partial(helpers.git, copy)
 
     class World:
         states, prs, events = [], [exported(n) for n in (1, 2, 3)], [event(n) for n in (1, 2, 3)]
@@ -139,17 +171,7 @@ def world(tmp_path, monkeypatch):
         folder = tmp_path / "export"
 
         def branch(self, name, files, base="main"):
-            """Push a branch: origin's copy of it is what the page reads."""
-            git("checkout", "-q", "-B", name, base)
-            for path, text in files.items():
-                (copy / path).parent.mkdir(parents=True, exist_ok=True)
-                (copy / path).write_text(text)
-            git("add", "-A")
-            git("commit", "-q", "--allow-empty", "-m", name)
-            git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
-            if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
-                git("update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
-            return git("rev-parse", "HEAD")
+            return _branch(copy, name, files, base)
 
         def write(self):
             self.folder.mkdir(exist_ok=True)
@@ -177,15 +199,6 @@ def world(tmp_path, monkeypatch):
 
     w = World()
     w.states, w.live, w.git, w.copy, w.started = [], {}, git, copy, started
-    git("init", "-q", "-b", "main")
-    git("config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
-    git("remote", "add", "origin", f"https://github.com/{REPO}.git")
-    git("commit", "-q", "--allow-empty", "-m", "first")
-    w.branch("main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
-    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-    for n in (1, 2, 3):
-        w.branch(f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n, "tests/test_plan.py": "t\n"})
-    git("checkout", "-q", "main")
     w.write()
     monkeypatch.setenv("TMUXRC_PR_EXPORT", str(w.folder))
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "history"))
@@ -334,9 +347,8 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     shed, fetched = "example-org/shed", []
     clone = tmp_path / "src" / "shed"
     clone.mkdir()
-    subprocess.run(["git", "-C", str(clone), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(clone), "remote", "add", "origin",
-                    f"https://github.com/{shed}.git"], check=True)
+    helpers.git(clone, "init", "-q")
+    helpers.git(clone, "remote", "add", "origin", f"https://github.com/{shed}.git")
     monkeypatch.setattr(pr_git, "fetch", lambda at, *refs: (fetched.append(at), True)[1])
     world.pane(8)
     world.states[0]["prs"].append({"repo": shed, "number": 1})
@@ -384,6 +396,35 @@ def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, 
     assert world.client.get("/api/prs").json()["configured"] is False
 
 
+def test_a_list_is_never_dated_by_a_newer_export_than_it_came_from(world, monkeypatch):
+    def written(at):
+        world.write()
+        for file in world.folder.iterdir():
+            os.utime(file, (at, at))
+
+    world.pane(1)
+    written(1000)
+    world.look()
+    during, find = [], world.board.clones.find  # by then the export is read, the list yet to be
+    monkeypatch.setattr(world.board.clones, "find", lambda *a: during.append(
+        world.client.get("/api/prs").json()["read_at"]) or find(*a))
+    written(2000)
+    world.look()
+    assert during[0] == 1000 and world.client.get("/api/prs").json()["read_at"] == 2000
+
+
+def test_a_first_look_that_ends_during_a_read_leaves_it_incomplete_not_undated(world, monkeypatch):
+    board = world.board
+
+    def stale():  # read() asks between the date and the list: the look ends right then
+        board._read_at, board._complete = 1000, True
+        return {}
+    monkeypatch.setattr(board.clones, "stale", stale)
+    first, then = board.read([], None), board.read([], None)
+    assert (first["read_at"], first["complete"]) == (None, False)
+    assert (then["read_at"], then["complete"]) == (1000, True)
+
+
 def test_the_export_is_read_again_only_when_it_changed(world, monkeypatch):
     reads, read = [], pr_export._read
     monkeypatch.setattr(pr_export, "_read", lambda *a: reads.append(1) or read(*a))
@@ -400,10 +441,12 @@ def test_a_card_says_its_descriptions_opening_line(world, monkeypatch):
     world.pane(1, 2)
     assert world.look()[1]["summary"] == ""  # an export without the descriptions
     monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
-    world.prs[0]["pr_body"] = "## Why\n\nBeds water themselves now.\n\nMore."
+    world.prs[0]["pr_body"] = ("## Why\n\nBeds water themselves now.\n\nMore.\n\n"
+                               "### Decided without asking\n\n- Watered at dawn: it is cooler")
     world.write()
     cards = world.look()
     assert (cards[1]["summary"], cards[2]["summary"]) == ("Beds water themselves now.", "")
+    assert (cards[1]["decided"], cards[2]["decided"]) == (["Watered at dawn: it is cooler"], [])
 
 
 def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):

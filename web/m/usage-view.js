@@ -22,6 +22,7 @@ const day = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'nume
 const stamp = t => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 // A clock time: the weekday as well once it is not today.
 const clock = (t, now) => new Date(t).toLocaleString([], { ...(new Date(t).toDateString() !== new Date(now).toDateString() && { weekday: 'short' }), hour: 'numeric', minute: '2-digit' });
+const brief = (t, now) => clock(t, now).replace(/ ([AP])M$/, (_, x) => x.toLowerCase()); // a phone's: "Thu 10:10p"
 
 // The view's choices outlive a visit: the range (a week until one is picked: enough 5h teeth
 // to compare days, and this weekly window whole), and the span someone zoomed or panned to (null: the range's).
@@ -76,7 +77,6 @@ export const usageDays = () => picked === 'All' ? Infinity : 30;
 // or to 100% and along it if it gets there first. Hits are the times windows reached 100%.
 function teeth(w, now) {
   const past = [], hits = [];
-  // An ended window: from 0% at its start, to where it stood at its reset, back to 0%.
   const ended = (p, hit) => {
     // Within the window's final bounds: a reset re-read up to an hour off groups samples
     // from either side, and the points must run forward in time.
@@ -130,7 +130,7 @@ function readout(m, now, type) {
   // Both, when it fills first: "full" says the room runs out, "resets" when it comes back. On a
   // phone each quota is one row (chip, %, status), so its times are short ("Thu 10:10p") and
   // the reset's clock time is left to the row's tooltip.
-  const at = t => view.narrow ? clock(t, now).replace(/ ([AP])M$/, (_, x) => x.toLowerCase()) : clock(t, now);
+  const at = t => (view.narrow ? brief : clock)(t, now);
   const reset = live ? `resets ${countdown(w.resets_at - now)}<span class="uv-at">, ${clock(w.resets_at, now)}</span>` : w.resets_at ? 'reset since this reading' : 'not started';
   const tip = [live && `resets ${stamp(w.resets_at)}`, m.as_of && `as of ${countdown(now - m.as_of)} ago`].filter(Boolean).join(' · ');
   // The row's key, its line then its chip (and a quota beside an account's name), picks that series out (on a phone, anywhere on its row).
@@ -147,10 +147,10 @@ const key = m => `${logo(m.provider, true)} ${swatch(m)} `;
 // A phone's reading, in the strip over the chart touched (its linked charts move their lines
 // with it, but stay quiet): the time, short, and each account's %, named (truncated) and coloured.
 function strip(c, e) {
-  const t = e.axesInfo?.[0]?.value, short = x => clock(x, view.now).replace(/ ([AP])M$/, (_, a) => a.toLowerCase());
+  const t = e.axesInfo?.[0]?.value;
   const on = view.narrow && c === view.touched && t != null;
   c.tipEl.hidden = !on;
-  if (on) c.tipEl.innerHTML = `<b>${short(t)}</b>${t > view.now ? ' forecast' : ''}${readings(c, t, view.now).map(({ m, v }) => ` <span>${key(m)}${m.who ? `<em>${esc(m.who)}</em>${m.quota ? ` · ${esc(m.quota)}` : ''}` : esc(m.name)} ${Math.round(v)}%</span>`).join('')}`;
+  if (on) c.tipEl.innerHTML = `<b>${brief(t, view.now)}</b>${t > view.now ? ' forecast' : ''}${readings(c, t, view.now).map(({ m, v }) => ` <span>${key(m)}${m.who ? `<em>${esc(m.who)}</em>${m.quota ? ` · ${esc(m.quota)}` : ''}` : esc(m.name)} ${Math.round(v)}%</span>`).join('')}`;
 }
 
 function option(card, extent, now, slider, css) {
