@@ -305,7 +305,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
     # screen: words it must carry, and words neither it nor a reply pill (above) may (a bare row
     # number says nothing there).
-    if got_q:
+    if isinstance(candidate.get("question"), dict):
         shown = str(got_q.get("ask") or got_q.get("prompt")).lower()
         if missing := [t for t in want_q.get("shown_includes", []) if t.lower() not in shown]:
             diffs.append(f"question as shown: {shown!r} lacks {missing!r}")

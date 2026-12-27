@@ -2,6 +2,7 @@
 daemon so every device shows the same ones."""
 
 import json
+import os
 
 import pytest
 
@@ -61,6 +62,15 @@ def test_a_deleted_or_archived_folder_drops_out(root, tmp_path):
     assert [p["name"] for p in scratch.pinned(root, store)] == ["flows"]
     store.write_text("{}")
     assert scratch.pinned(root, store) == []
+
+
+def test_a_save_is_the_owners_alone_whatever_the_umask(tmp_path):
+    was = os.umask(0o477)
+    try:
+        scratch.save(tmp_path / "pins.json", ["a"])
+    finally:
+        os.umask(was)
+    assert (tmp_path / "pins.json").stat().st_mode & 0o777 == 0o600
 
 
 def test_a_save_that_fails_keeps_the_old_store_and_leaves_no_copy(tmp_path):

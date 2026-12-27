@@ -348,6 +348,7 @@ def save(store: Path, data: list | dict) -> None:
     store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.")
     try:
+        os.fchmod(fd, 0o600)  # mkstemp's own 0600 is still cut by the umask
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             json.dump(data, out)
         Path(tmp).replace(store)

@@ -868,9 +868,9 @@ class _OpenAISession:
 
 
 def _args(raw) -> Any:
-    """Realtime ships tool arguments as a JSON string; anything unparseable is handed on
-    as-is so live._handle_tool_call rejects it as malformed rather than us guessing."""
+    """OpenAI ships tool arguments as a JSON string. An unparseable one is handed on as it
+    came, and anything but a string as None: live._handle_tool_call rejects both."""
     try:
-        return json.loads(raw) if isinstance(raw, str) else raw
+        return json.loads(raw) if isinstance(raw, str) else None
     except ValueError:
         return raw

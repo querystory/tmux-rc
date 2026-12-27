@@ -734,7 +734,9 @@ def test_one_delegation_types_into_one_pane(monkeypatch):
     async def run():
         s = session()
         worker = asyncio.create_task(s.execute())
-        for batch in [("delegation-1", [call("c1", {"pane_id": "%1", "text": "w"})]),
+        unencoded = {**call("c0"), "arguments": {"pane_id": "%2", "text": "v"}}  # refused
+        for batch in [("delegation-1", [unencoded]),
+                      ("delegation-1", [call("c1", {"pane_id": "%1", "text": "w"})]),
                       ("delegation-2", [call("c2", {"pane_id": "%2", "text": "x"})]),
                       ("delegation-1", [call("c3", {"pane_id": "%2", "text": "y"})])]:
             s.work.put_nowait(batch)

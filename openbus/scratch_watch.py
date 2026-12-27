@@ -82,6 +82,8 @@ class ScratchIndex:
 
     def start(self) -> asyncio.Task:
         """Start watching in a background asyncio task on the current loop."""
+        self._stopped = False
+        self._ready.clear()
         self._task = asyncio.create_task(self.run())
         return self._task
 
@@ -137,7 +139,6 @@ class ScratchIndex:
         limit) clears `active` so callers fall back to on-disk scans.
         """
         self._loop = asyncio.get_running_loop()
-        self._ready.clear()
         try:
             while not self._stopped and await self._watch_once():
                 pass

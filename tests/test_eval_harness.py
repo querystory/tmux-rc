@@ -543,6 +543,8 @@ def test_shown_excludes_reads_reply_offers_as_buttons_too():
     assert not score_structured({**got, "offers": ["do 2"]}, want)[0]
     assert score_structured({**got, "offers": ["! do 2"]}, want)[0]  # a command is no reply pill
     assert not score_structured({**got, "question": {**got["question"], "ask": None}}, want)[0]
+    unstyled = {**want, "question": {"shown_includes": ["fence"]}}
+    assert not score_structured({**want, "question": {}}, unstyled)[0]  # empty is not carrying it
 
 
 def test_keys_expectation_pins_each_action_to_its_key():

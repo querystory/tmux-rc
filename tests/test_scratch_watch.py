@@ -201,6 +201,10 @@ def test_archive_and_restore_update_index_without_watcher_events(tmp_path, monke
 
             assert scratch.act(tmp_path, "unarchive", ["alpha"]) == ["alpha"]
             assert [i["name"] for i in index.listing()] == ["beta", "alpha"]
+
+            await index.stop()
+            index.start()  # a stopped index can watch again
+            assert await asyncio.wait_for(index.wait_ready(), 5.0)
         finally:
             await index.stop()
 
