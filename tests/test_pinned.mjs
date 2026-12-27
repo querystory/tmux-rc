@@ -87,7 +87,16 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     // The focus stays where it was: on the meters as one window is narrowed and widened (they follow the
     // layout) and through polls that change nothing, and on the folded rail's banners.
     const focused = () => wide.evaluate(() => document.activeElement.id);
-    const keeps = async (id) => { await wide.locator(`#${id}`).waitFor(); await wide.focus(`#${id}`); assert.equal(await focused(), id); for (let i = 0; i < 2; i++) await wide.waitForResponse(/\/api\/state/); assert.equal(await focused(), id); };
+    const keeps = async (id) => {
+      await wide.locator(`#${id}`).waitFor(); await wide.focus(`#${id}`); assert.equal(await focused(), id);
+      await wide.evaluate((id) => { // a move would also reset the strip's scroll: none, not one undone
+        const node = document.getElementById(id);
+        window.moves = 0; window.watch?.disconnect();
+        (window.watch = new MutationObserver((ms) => { window.moves += ms.filter((m) => [...m.removedNodes].some((r) => r.contains(node))).length; })).observe(document.body, { childList: true, subtree: true });
+      }, id);
+      for (let i = 0; i < 2; i++) await wide.waitForResponse(/\/api\/state/);
+      assert.deepEqual([await focused(), await wide.evaluate(() => window.moves)], [id, 0]);
+    };
     await wide.evaluate(() => { location.hash = ""; }); // narrowed, a pane open would hide the list
     await keeps("usage");
     await wide.setViewportSize(demo.PHONE);
@@ -108,6 +117,7 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });
     await page.waitForFunction(() => document.querySelector("#pane-list").firstElementChild.id === "usage");
     assert.deepEqual([await wide.evaluate(() => document.activeElement.id), await page.evaluate(() => document.activeElement.id)], ["restore", "usage"], "the polls that dropped Pinned kept the focus");
+    assert.equal(await wide.evaluate(() => document.getElementById("side-list").firstElementChild.id), "banners", "with no pins the banners lead the list");
     assert.deepEqual(sent, [["%6", "born-%6", null], ["%6", "born-%6", 1]]);
   } finally { await api.close(); }
 });
