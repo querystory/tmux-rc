@@ -277,7 +277,7 @@ export function setupSidebar(ctx) {
       if (o.note != null) return text(el, o.note);
       if (o.part === "text") return text(el, o.offer);
       if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
-      el._asks = o.option && ctx.asksOf(p, o.offer);
+      el._asks = o.option && ctx.asksOf(p, o.part && o.offer); // a suggested reply (no part) answers the question
       const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
       el.classList.toggle("sb-snooze", !!o.snooze || !!o.wake);
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);

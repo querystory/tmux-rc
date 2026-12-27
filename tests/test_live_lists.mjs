@@ -220,32 +220,36 @@ test("the next question's answer in the same words and place is not the one tapp
   } finally { await api.close(); }
 });
 
-test("a press held while its pane goes to another session does nothing, and a command's outlasts a reworded question", { skip: !demo && "no Playwright" }, async () => {
+test("a held press is for its own session, and an answer's for its question, but a command's outlasts a new question", { skip: !demo && "no Playwright" }, async () => {
   let birth = "first", ask = "Is it ready?";
-  const { api, page, sent, asking } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
-    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth, offers: ["! make tea"], question: { ...p.question, ask } } : p));
+  const { api, page, asking } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
+    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth, offers: ["! make tea", "push"], question: { ...p.question, ask } } : p));
+  // Whether a press on it, held while `change` comes in and lifted once the hold is over, taps it.
+  const held = async (button, change, came) => {
+    await finger(button, "pointerdown");
+    change();
+    for (let i = 0; !await came(); i++) { assert.ok(i < 100, "never came"); await pause(50); }
+    await pause(600);
+    return button.evaluate((el) => {
+      let taken = false;
+      const take = (e) => { taken = true; e.stopImmediatePropagation(); };
+      el.addEventListener("click", take, true);
+      el.dispatchEvent(new PointerEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+      el.removeEventListener("click", take, true);
+      return taken;
+    });
+  };
   try {
-    const pane = `a[href*="${encodeURIComponent(asking.pane_id)}"]`, places = [page.locator("#pane-list > *").filter({ has: page.locator(pane) }), page.locator("#overview")];
-    const named = async (button, what) => { for (let i = 0; !(await button.evaluate((b) => b._asks)).includes(what); i++) { assert.ok(i < 100, `never came: ${what}`); await pause(50); } };
-    let send;
-    for (const [i, place] of places.entries()) {
-      if (i) await page.evaluate((id) => { location.hash = `#pane=${encodeURIComponent(id)}`; }, asking.pane_id);
-      send = place.locator("button", { hasText: "Send it" });
-      await send.waitFor({ state: "attached" }); await pause(3500);
-      const option = await place.locator("button").evaluateAll((all) => all.find((b) => b._asks?.includes("Is it ready?")).textContent);
-      for (const button of [place.locator("button", { hasText: option }).first(), send]) {
-        await finger(button, "pointerdown");
-        birth += "+"; // tmux gives the pane's id to a new session, which asks and offers the same
-        await named(button, `"${birth}"`); await pause(600); // the hold is over
-        await finger(button, "click"); await pause(100);
-        assert.equal(sent.length, 0, `a press begun on one session answered another: ${await button.textContent()}`);
+    const card = page.locator("#pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(asking.pane_id)}"]`) });
+    for (const place of [card, page.locator("#overview")]) {
+      if (place !== card) await page.evaluate((id) => { location.hash = `#pane=${encodeURIComponent(id)}`; }, asking.pane_id);
+      const [send, reply] = [/^Send it$/, /^push$/].map((hasText) => place.locator("button", { hasText }));
+      await reply.waitFor(); await pause(3500);
+      for (const [name, button, outlasts] of [["the command", send, true], ["the suggested reply", reply, false]]) {
+        assert.equal(await held(button, () => { birth += "+"; }, () => button.evaluate((b, birth) => b._asks.includes(`"${birth}"`), birth)), false, `${name}, to another session`); // tmux gave it the pane's id
+        assert.equal(await held(button, () => { ask += "?"; }, async () => (await place.textContent()).includes(ask)), outlasts, `${name}, the question reworded`);
       }
     }
-    await finger(send, "pointerdown");
-    ask = "Is the tea ready?";
-    await page.waitForFunction((ask) => document.querySelector("#overview").textContent.includes(ask), ask); await pause(600);
-    await finger(send, "click"); await pause(200);
-    assert.notEqual(sent.length, 0, "the command is what it was, and so is its session");
   } finally { await api.close(); }
 });
 
