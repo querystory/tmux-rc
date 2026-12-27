@@ -203,7 +203,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
     for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
-    row.title = open.length ? `Side by side: ${todo}` : "Side by side";
+    row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
     const run = current();
     if (run && !loading && listState) at = run.id; // the run a current list opens stays open as runs come and go
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, listState, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
@@ -214,7 +214,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     card.dataset.run = run?.id;
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? { null: '<p class="muted">Reading the comparisons...</p>', false: '<p>The comparisons could not be read.</p><button type="button" data-act="refresh">Try again</button>', true: "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>" }[listState]
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? { null: '<p class="muted">Reading the comparisons...</p>', false: "", true: "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>" }[listState]
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
     } else {
       const prompt = `${run.id}/prompt`;
@@ -227,6 +227,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
+    if (listState === false) card.querySelector(".landing-head").insertAdjacentHTML("afterend", '<p class="muted">The comparisons could not be read. <button type="button" data-act="refresh">Try again</button></p>'); // what shows may be out of date
     card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
     if (!runs.length && listState !== null) card.append(start); // one button across repaints, so closing its sheet returns focus to it
     const same = on?.isConnected ? on : !kept ? null : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
@@ -275,7 +276,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button")?.dataset;
     if (!b) return;
-    at ??= current()?.id ?? null; // a tap in the run a list opened keeps it open
+    if (b.act !== "new") at ??= current()?.id ?? null; // a tap in the run a list opened keeps it open
     if (b.run || b.act === "runs") {
       const box = card.closest("#landing"), top = b.run ? 0 : listTop; // a run from its name, the list from where it was left
       if (b.run) listTop = box.scrollTop;
