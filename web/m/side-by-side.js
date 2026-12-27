@@ -203,9 +203,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
     for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
-    row.title = open.length ? `Side by side: ${todo}` : "Side by side"; // the folded rail shows neither label nor count
+    row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
     const run = current();
-    if (run && !loading) at = run.id; // the run a current list opens stays open as runs come and go
+    if (run && !loading && listState) at = run.id; // the run a current list opens stays open as runs come and go
     const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, listState, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
@@ -269,6 +269,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     } catch (err) { notice(err.detail || err.message, path === "commit" ? 20000 : 6000); } // a hook's reason takes reading
     busy = false; render(); read();
   }
+  dialog.addEventListener("close", () => { if (dialog._opener === start && !start.isConnected && card.isConnected) newButton.focus({ preventScroll: true }); }); // a first run came meanwhile: the + is the way in now
   card.addEventListener("toggle", (e) => { const k = e.target.dataset?.file; if (k) { if (e.target.open) opened.add(k); else opened.delete(k); } }, true);
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button")?.dataset;

@@ -552,13 +552,14 @@ demoTest("a card says when its agent needs you, or has exited", async (api) => {
 });
 
 demoTest("a run started or picked on another client shows up here, in an open ☰ too", async (api) => {
-  let step = 0, served = 0; // 0: no runs, 1: one waits, 2: picked; each long poll waits for the step after the one it has
+  let step = 0, served = 0, empty = false; // 0: no runs, 1: one waits, 2: picked; each long poll waits for the step after the one it has
   const gates = [0, 1, 2].map(() => { let go; const p = new Promise((r) => { go = r; }); return { p, go }; }), drawer = '#drawer-nav [data-via="compare-nav"] .count';
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
-    await withRun((_run, d) => { if (!step) d.runs = []; if (step === 2) for (const r of d.runs) r.pick ??= 0; })(page);
+    await withRun((_run, d) => { if (!step) { d.runs = []; empty = true; } if (step === 2) for (const r of d.runs) r.pick ??= 0; })(page);
     await statePolls(page, (long) => long && gates[served].p, (d) => { served = step; d.version = step + 1; d.side_by_side = String(step); });
   });
   await page.click("#menu-open");
+  while (!empty) await page.waitForTimeout(20); // the first list, with no runs, is in
   assert.equal(await page.textContent(drawer), "");
   step = 1; gates[0].go();
   await page.waitForFunction((sel) => document.querySelector(sel).textContent === "1", drawer);

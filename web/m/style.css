@@ -746,7 +746,9 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #app.rail #side-list { order: 4; }
 #app.rail #settings-open { order: 5; margin: 6px 0 10px; }
 #app.rail :is(#sb-nav .icon-button, #chat, #live-mode):not([hidden]) { display: inline-flex; width: 36px; height: 36px; min-height: 36px; padding: 0; justify-content: center; border-radius: 8px; }
-#app.rail #sb-nav .icon-button::after, #app.rail #sb-nav .count { display: none; }
+#app.rail #sb-nav .icon-button::after { content: none; }
+#app.rail #sb-nav .icon-button { position: relative; }
+#app.rail #sb-nav .count { position: absolute; top: 1px; right: 3px; margin: 0; font-size: 10px; line-height: 1; } /* folded, the count is a small badge */
 #app.rail :is(#sb-nav .icon-button, #chat, #live-mode, #search-icon) svg { width: 18px; height: 18px; }
 #app.rail #sb-sess #new-window { width: 28px; height: 28px; min-height: 28px; margin: 4px 0; }
 #app.rail #find .search { flex: none; width: 36px; height: 36px; padding: 0; justify-content: center; background: none; cursor: pointer; }

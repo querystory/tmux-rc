@@ -154,7 +154,7 @@ test("just loaded, a target its page is still pushing about takes the first tap"
       let at = 0, since;
       return tapWhen(() => answer() && over(answer().getBoundingClientRect()) && answer()).then((early) => { // pushed down over where another action was
         window.early = true;
-        return tapWhen(() => { const now = performance.now(); if (y() !== at) [at, since] = [y(), now]; return now - since > 260 && answer(); }).then((later) => [early, later]); // at rest 260 ms: other rows arrive above it too
+        return tapWhen(() => { if (!/(Merge\? ){2}/.test(answer()?.closest("#pane-list > *").textContent)) return false; const now = performance.now(); if (y() !== at) [at, since] = [y(), now]; return now - since > 260 && answer(); }).then((later) => [early, later]); // at rest 260 ms: other rows arrive above it too
       });
     }, asking.pane_id);
     await page.evaluate(() => {}); // it is watching
