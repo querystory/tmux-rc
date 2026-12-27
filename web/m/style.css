@@ -1602,7 +1602,7 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #viewer-link.failed { color: var(--red); }
 /* An update to the page open (app.js checkUpdate): on a phone, its words wrap before the bar overflows. */
 #viewer-reload { flex: 0 1 auto; min-height: 32px; padding: 2px 10px; border-radius: 16px; background: var(--amber-bg); color: var(--amber); font-size: 13px; font-weight: 600; line-height: 1.15; }
-#viewer-updating { flex: none; margin: 0; padding: 6px max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--accent-bg); color: var(--accent); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+#viewer-updating { flex: none; max-height: 72px; overflow-y: auto; margin: 0; padding: 6px max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--accent-bg); color: var(--accent); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 #viewer-updating.stopped { background: var(--amber-bg); color: var(--amber); }
 #viewer-auto-box { flex: 0 1 auto; display: flex; align-items: center; gap: 4px; margin: 0 4px; color: var(--muted); font-size: 13px; line-height: 1.15; }
 #viewer-auto { flex: none; margin: 0; }

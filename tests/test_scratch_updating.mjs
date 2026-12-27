@@ -56,9 +56,34 @@ test("an open page says it is being updated until it is done, its agent stops or
     // A Markdown page's own bar gives way to the line; a page at rest has none.
     await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/notes/"; });
     await reads("Updating: More notes");
-    assert.equal(await page.frameLocator("#scratch-viewer iframe").locator(".updating").isVisible(), false);
+    const inner = page.frameLocator("#scratch-viewer iframe").locator(".updating");
+    await inner.waitFor({ state: "attached" });
+    assert.equal(await inner.isVisible(), false);
+    // Its edit is offered, as any page's, not taken: Auto-reload is off.
+    write("notes", "index.md", "# Notes, more of them"); await ask();
+    await page.locator("#viewer-reload").waitFor();
     await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/garden/"; });
     await line.waitFor({ state: "hidden" });
+    // A late answer from before the update was done brings nothing back.
+    let release; const held = new Promise((r) => { release = r; }); let first = true;
+    await page.route("**/api/scratch/garden/version", async (route) => {
+      if (!first) return route.continue();
+      first = false; const old = { version: "old", update: { label: "Updating", what: "old news", stopped: false } };
+      await held; await route.fulfill({ json: old });
+    });
+    await ask(); await ask(); await page.waitForTimeout(300); release(); await page.waitForTimeout(300);
+    assert.equal(await line.isVisible(), false);
+    // A long note scrolls in its line; another page opened inside the frame is not this one.
+    write("garden", "index.html", '<a href="/scratch/release-notes-draft/">Next</a>');
+    meta("garden", { updating: "beds and paths ".repeat(60) });
+    await page.evaluate(() => { location.hash = "#view=scratch"; });
+    await page.locator("#scratch-viewer").waitFor({ state: "hidden" });
+    await page.evaluate(() => { location.hash = "#view=scratch&open=/scratch/garden/"; });
+    await reads("beds and paths");
+    assert.ok(await line.evaluate((node) => node.clientHeight <= 72 && node.scrollHeight > node.clientHeight));
+    await page.frameLocator("#scratch-viewer iframe").locator("a").click();
+    await line.waitFor({ state: "hidden" }); await ask(); await page.waitForTimeout(300);
+    assert.equal(await line.isVisible(), false);
     await page.close();
   });
 });

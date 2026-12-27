@@ -14,4 +14,4 @@ const ask = () => { const img = new Image(); let late; // an ask unanswered in 1
   late = setTimeout(() => { end(false); img.src = ""; }, 10000);
   img.onload = () => end(true); img.onerror = () => end(false);
   img.src = location.pathname.match(/^\/[^/]+\/(\.archive\/)?[^/]+/)[0] + "/?seen=" + SEEN + "&t=" + Date.now(); }; // its folder's
-setTimeout(ask, {every});
+if (window.top === window || !document.querySelector(".updating")) setTimeout(ask, {every}); // the app's viewer asks for an updating page itself (checkUpdate)

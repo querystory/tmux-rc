@@ -3544,10 +3544,10 @@ if _scratch_dir:
                 "about": scratch.about(root, name), "title": page.get("title"),
                 "icon": page.get("icon")}
 
-    def _updating(name: str) -> tuple:
-        """What scratch.update and scratch.bar read a folder's update by."""
-        return (Path(_scratch_dir), name, list(app.state.watcher.states),
-                lambda entry: live.running_pane(entry, app.state.watcher))
+    def _makers() -> tuple:
+        """What scratch.update finds a page's agent by."""
+        watcher = app.state.watcher
+        return list(watcher.states), lambda entry: live.running_pane(entry, watcher)
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
@@ -3555,16 +3555,16 @@ if _scratch_dir:
         (scratch.update), for the scratch viewer. Where the host publishes, a live folder's
         published copy and why its last copy failed too, for the viewer's Publish (never an
         archived one's, as the gallery's)."""
-        at = f"{scratch_markdown.ARCHIVE}/{name}" if archived else name
-        if (v := scratch.version(Path(_scratch_dir), at)) is None:
+        root = Path(_scratch_dir)
+        if (i := scratch.viewed(root, f"{scratch_markdown.ARCHIVE}/{name}" if archived
+                                else name)) is None:
             raise HTTPException(404)  # mid-rewrite, gone or in progress: no answer, not a change
-        answer = {"version": v, "update": scratch.update(*_updating(at))}
-        # none for an archived page, at its old link too (no live folder of its name)
-        if archived or not scratch_publish.configured() or not (
-                card := scratch.named(Path(_scratch_dir), name)):
+        answer = {"version": scratch.version(i), "update": scratch.update(i, *_makers())}
+        # none for an archived page, at its old link too
+        if i["folder"].parent != root or not scratch_publish.configured():
             return answer
-        return {**answer, "publishing": True, "publish": card.get("publish"),
-                "publish_failed": card.get("publish_failed")}
+        return {**answer, "publishing": True, "publish": i["publish"],
+                "publish_failed": i["publish_failed"]}
 
     class ScratchPane(BaseModel):
         pane: str
@@ -3605,7 +3605,7 @@ if _scratch_dir:
     _mount_static("/scratch", _scratch_dir, partial(
         scratch_markdown.Files, web=WEB_DIR,
         pending=lambda name: scratch.placeholder(Path(_scratch_dir), name, _who),
-        updating=lambda name: scratch.bar(*_updating(name))))
+        updating=lambda name: scratch.bar(Path(_scratch_dir), name, *_makers())))
 
 
 def _visited(kind: str, key: str) -> None:

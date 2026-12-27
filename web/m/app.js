@@ -989,7 +989,7 @@ function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled, hash });
@@ -1012,7 +1012,7 @@ function paintUpdate(available) {
 // Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
 // It spins only while that is known: not once its agent has stopped, nor after two asks
 // unanswered, when the line stays and says so.
-let viewerUpdating = null, missed = 0;
+let viewerUpdating = null, missed = 0, sent = 0, heard = 0; // asks sent, and the last heard
 function paintUpdating({ version, update }) {
   missed = version ? 0 : missed + 1;
   if (version && (!update || update.label)) viewerUpdating = update; // empty: its meta.json is being written
@@ -1021,11 +1021,14 @@ function paintUpdating({ version, update }) {
   text(line, viewerUpdating ? `${viewerUpdating.label}: ${viewerUpdating.what}${lost ? " · can’t check now, trying again" : ""}` : "");
 }
 async function checkUpdate() {
+  const turn = ++sent;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
   const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({})), { version } = answer;
   if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
-  paintUpdating(answer);
+  if (turn < heard) return; // one asked since was answered first
+  heard = turn;
+  if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (!version) return; // no answer
   paintPublish(answer);
   if (!$("viewer-reload").hidden) return; // an update already shown

@@ -1132,25 +1132,27 @@ def _at(root: Path, name: str) -> dict | None:
     return read(base, base / name)
 
 
-def version(root: Path, name: str) -> str | None:
+def viewed(root: Path, name: str) -> dict | None:
+    """The card of the folder the scratch viewer has open, archived as placeholder's: read once
+    for all its check answers. None for no folder, or one in progress, whose placeholder
+    reloads itself."""
+    i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
+    return i if i and not i["pending"] else None
+
+
+def version(i: dict) -> str:
     """What the scratch viewer compares, every few seconds, to see the page open changed on
     disk: its folder (a replacement is new), its page, how many files and the newest, never
-    a sidecar. Archived, as placeholder's. None for no folder, or one in progress, whose
-    placeholder reloads itself."""
-    i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
-    if not i or i["pending"]:
-        return None
+    a sidecar."""
     return f'{i["inode"]}:{i["page"].name}:{i["files"]}:{i["updated"]}'
 
 
-def update(root: Path, name: str, states: list[dict],
-           pane_of=lambda _entry: None) -> dict | None:
-    """The update under way to a folder's page, for its Markdown bar and the app's viewer: its
-    `label` (status), `what` is changing, and whether it has `stopped`. None for any other
-    folder. `states` and `pane_of` find its reviser as the gallery does (no accounts: it is
-    asked every few seconds). Archived, as placeholder's. Empty while meta.json is unreadable
+def update(i: dict | None, states: list[dict], pane_of=lambda _entry: None) -> dict | None:
+    """The update under way to the page of `i` (a card), for its Markdown bar and the app's
+    viewer: its `label` (status), `what` is changing, and whether it has `stopped`. None for
+    any other folder. `states` and `pane_of` find its reviser as the gallery does (no
+    accounts: it is asked every few seconds). Empty while meta.json is unreadable
     (mid-write): no answer yet."""
-    i = _at(root, name)
     if i and not i["read"]:
         return {}
     if not (i and i["updating"]):
@@ -1160,11 +1162,12 @@ def update(root: Path, name: str, states: list[dict],
             "updated": i["updated"]}
 
 
-def bar(*page) -> tuple[str, str] | None:
-    """An updating folder's notice on its rendered (Markdown) pages (`page`: update's): the
+def bar(root: Path, name: str, *who) -> tuple[str, str] | None:
+    """An updating folder's notice on its rendered (Markdown) pages (`who`: update's): the
     tab's label and a thin bar, whose ask (as the placeholder's) reloads the page once the
-    update is done or its files change. None for any other folder, ("", "") for no answer yet."""
-    if not (u := update(*page)):
+    update is done or its files change; in the app's viewer, which says and does both itself,
+    neither. None for any other folder, ("", "") for no answer yet. Archived, as placeholder's."""
+    if not (u := update(_at(root, name), *who)):
         return u if u is None else ("", "")
     label, what = u["label"], u["what"]
     return label, (f'<p class="updating{" stopped" * u["stopped"]}" role="status">{label}: '
