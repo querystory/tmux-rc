@@ -9,7 +9,7 @@ const LOAD_MS = 3000, REACT_MS = 250;
 const ACTION = "a, button, summary", LINE = "article"; // a pull request's line, between its actions, takes a long press
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // A pane keeps its place whether it is drawn as a row or a card.
-const keyOf = (node) => node._p?.pane_id ?? node._pr?.url ?? node._key ?? (node.dataset.key || node);
+const keyOf = (node) => node._p?.pane_id ?? node._pr?.url ?? node._key ?? (node.dataset.key || node.getAttribute("href") || node);
 // The same action, though a repaint drew it as a new element: two panes', or two pull requests',
 // answers may read alike, and so may one question's and the next one's (_asks: what it answers).
 const labelOf = (el) => el.dataset.key || el.getAttribute("href") || el.ariaLabel || el.textContent;

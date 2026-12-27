@@ -19,7 +19,7 @@ const watch = () => {
       const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
       if (!el.contains(hit)) return failed(new Error(`a finger there would hit ${hit?.outerHTML.slice(0, 120)}`));
       const at = { bubbles: true, cancelable: true, detail: 1, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
-      for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) hit.dispatchEvent(new PointerEvent(type, at));
+      for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) window.uncanceled = hit.dispatchEvent(new PointerEvent(type, at));
       done(pressed);
     };
     look();
@@ -260,10 +260,10 @@ test("a held press is for its own session, and an answer's for its question, but
     assert.equal(await page.evaluate(() => window.tookCopy), plan);
     await page.locator('#events a[href$="/one"]').waitFor(); await pause(600);
     const early = page.evaluate(() => tapWhen(() => [...document.querySelectorAll("#events a")].find((a) => a.href.endsWith("/two"))));
-    await page.evaluate(() => { document.addEventListener("click", (e) => { window.gotClick = e.target.href; e.preventDefault(); }); }); // it is watching
+    await page.evaluate(() => {}); // it is watching
     events.push({ ts: 2000, text: "See https://example.com/two" }); // newest first: where the other link was
     assert.equal(await early, false, "a link that took another's place took its tap");
-    assert.equal(await page.evaluate(() => window.gotClick), undefined, "and its click");
+    assert.equal(await page.evaluate(() => window.uncanceled), false, "and its click opened it");
   } finally { await api.close(); }
 });
 
@@ -309,6 +309,7 @@ for (const [what, viewport, hash, url, start, below] of [
     await line.locator("[data-pr-open]").click(); await line.locator(".pr-file summary").first().click();
   }, '.prs-view article:has(a[href$="/377"]) [data-pr-open]'],
   ["the dashboard's history", "WIDE", "#view=dashboard", "**/api/history?*", () => {}, '.atlas-multiple[data-key="session:misc"] .atlas-dot'], // asked for on opening
+  ["a recent page", "WIDE", "", "**/api/recent", () => {}, "#side-list .sb-replies button"],
   ["a session report", "PHONE", "#pane=%2548", "**/report?*", (page) => page.click(".report-open"), '#pr-links [data-act="send"]'],
 ]) test(`${what}, come late: nothing pushed down takes a tap meant for what was there`, { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();

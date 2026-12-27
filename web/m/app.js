@@ -387,7 +387,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 let listShown = false; // the first list to load is not news
 const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
 // (forget() takes a list by its place here.)
-const showMoves = liveLists(() => [[[...kids("sb-scroll", "a, button, p, #need-head"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
+const showMoves = liveLists(() => [[[...kids("sb-recent", "a"), ...kids("sb-scroll", "a, button, p, #need-head"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
 const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
 const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
@@ -1114,7 +1114,7 @@ $("viewer-pin").onclick = () => {
 const recentScratch = liveRecent(() => request("/api/recent"), (recent) => {
   opened = recent.panes; paintRecent();
   const rows = recentList("Recent scratch", recent.scratch.map((s) => scratchRow(s, licon("images"))));
-  for (const id of ["drawer-scratch", "sb-recent"]) html($(id), rows);
+  paintLive(() => { for (const id of ["drawer-scratch", "sb-recent"]) html($(id), rows); });
 }); // the ☰ drawer's Recent (paintRecent, below), defined ahead of its first read here
 function loadRecent() { recentScratch.load(); }
 for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); load(); } // another device's pin, or a page opened there, shows once this one is back

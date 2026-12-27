@@ -34,10 +34,9 @@ fades (not what they pushed along, or the whole list would flash), and the hold 
 ## Where
 
 The sidebar (and its rail), the phone's Sessions and Needs you with the rows above them, a pane's
-overview, the PR view, and the dashboard's session cards. Only paints nobody asked for are shown
-this way: a filter, a search, a fold or another page is a new list, not a change to this one, and
-the first list to load is not news. What a tapped answer itself moves, as its card turns to Sending, does
-slide, and is held like any other change.
+overview, the PR view, and the dashboard's session cards. Going elsewhere (a filter, a
+search, a fold, another page) is a new list, and the first to load is not news. Every change to the
+list on screen is shown, a poll's or one the reader made to it, as by sending an answer or waking a session.
 
 ## Alternatives
 
