@@ -271,7 +271,7 @@ test("pins and recent pages that come or change places take no tap meant for wha
   const page = (name) => ({ title: name, name, href: `${name}/`, at: 1781623500, pending: false, updating: "", icon: "" });
   let pins = [], recent = ["ant", "bee"].map(page);
   const { api, page: tab } = await open({ ...demo.WIDE, height: 1600 }, "", "no-preference", (panes) => panes);
-  // A tap where `what` stands, once `change` has put a page's link there; whether it got through (the app cancels these clicks itself).
+  // A tap where `what` stands, once `change` has put a page's link there; whether it got through.
   const taps = async (what, change) => {
     const early = tab.evaluate((what) => {
       const was = document.querySelector(what), r = was.getBoundingClientRect(), spot = [r.x + r.width / 2, r.y + r.height / 2], href = was.getAttribute("href");
@@ -282,7 +282,7 @@ test("pins and recent pages that come or change places take no tap meant for wha
     await tab.evaluate(() => dispatchEvent(new Event("focus"))); // both are asked for again
     const taken = await early;
     await pause(600);
-    return taken;
+    return taken || new URL(tab.url()).hash !== ""; // or its page opened
   };
   try {
     await tab.route("**/api/pins", (route) => route.fulfill({ json: pins }));
@@ -295,6 +295,13 @@ test("pins and recent pages that come or change places take no tap meant for wha
       assert.equal(await taps(control, () => { recent = [...recent, ...more]; }), false, `a recent page took the place of ${control}`);
       recent = recent.slice(0, 2); await tab.evaluate(() => dispatchEvent(new Event("focus"))); await pause(1000);
     }
+    recent = [...recent, ...more]; await tab.evaluate(() => dispatchEvent(new Event("focus"))); await pause(1000);
+    const field = await tab.locator("#search").boundingBox(), spot = [field.x + 40, field.y + field.height / 2 - 4 * 32]; // on a link, until four of them go
+    recent = recent.slice(0, 2); await tab.evaluate(() => dispatchEvent(new Event("focus")));
+    await tab.waitForFunction((spot) => document.elementFromPoint(...spot)?.id === "search", spot, { polling: "raf" });
+    await tab.mouse.click(...spot);
+    assert.notEqual(await tab.evaluate(() => document.activeElement.id), "search", "the search field took the focus from under a press on a link");
+    await pause(600);
     assert.equal(await taps("#settings-open", () => { pins = recent; }), false, "a pin took the place of Settings");
     assert.equal(await taps("#sb-pins a", () => { pins = pins.slice(1); }), false, "a pin, in Recent too, took another's place");
   } finally { await api.close(); }

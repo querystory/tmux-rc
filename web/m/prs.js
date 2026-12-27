@@ -150,7 +150,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
     finally {
       sending.delete(p.url);
       if (saved && holding.get(p.url) === draft) holding.delete(p.url); // not one opened anew meanwhile
-      render();
+      showMoves(render)();
     }
     if (!saved) return;
     refresh(); // held, shown now, whether or when its session takes the task

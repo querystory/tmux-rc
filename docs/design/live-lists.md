@@ -35,8 +35,8 @@ fades (not what they pushed along, or the whole list would flash), and the hold 
 
 The sidebar (and its rail), the phone's Sessions and Needs you with the rows above them, a pane's
 overview, the PR view, and the dashboard's session cards. Going elsewhere (a filter, a
-search, a fold, another page) is a new list, and the first to load is not news. Every change to the
-list on screen is shown, a poll's or one the reader made to it, as by sending an answer or waking a session.
+search, a fold, another page) is a new list, and the first to load is not news. A change to the
+list on screen is shown: a poll's, a late answer's, or what the reader did to it, as by sending an answer or waking a session.
 
 ## Alternatives
 

@@ -114,6 +114,7 @@ export function liveLists(lists) {
   // under the finger, before it touched or before it lifted. A key's click (detail 0) has no aim.
   const action = (e) => e.target.closest?.(ACTION) ?? e.target.closest?.(LINE), listed = (el) => el && lists().map(([nodes], list) => ({ el, list, node: nodes.find((n) => n.contains(el)) })).find((it) => it.node);
   addEventListener("pointerdown", (e) => { const it = listed(action(e)); pressed = { on: it && identify(it.el, it.node), missed: !!it && misses(it, e.clientX, e.clientY) }; if (pressed.missed) e.stopImmediatePropagation(); }, true); // nor does it start a long press
+  addEventListener("mousedown", (e) => { if (pressed?.missed) e.preventDefault(); }, true); // nor focuses a field
   addEventListener("pointercancel", () => { pressed = null; }, true);
   for (const type of ["click", "auxclick"]) addEventListener(type, (e) => {
     const press = pressed, it = listed(action(e));
