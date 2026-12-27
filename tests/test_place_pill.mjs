@@ -2,13 +2,11 @@
 // a page without a card (Scratch) keeps the pill in the find row, below its bar. Runs app.js's placePill() alone, against
 // stand-in nodes.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { cut, read } from "./helpers/web.mjs";
 
-const source = readFileSync(new URL("../web/m/app.js", import.meta.url), "utf8");
-const start = source.indexOf("function placePill()");
-const block = source.slice(start, source.indexOf("\n}\n", start) + 3);
+const block = cut(read("m/app.js"), "function placePill()", "\n}\n", { through: true });
 
 class Node {
   constructor(name) { this.name = name; this.kids = []; this.parentElement = null; }
@@ -31,8 +29,7 @@ function place(page, own = null) { // own: Plan usage's account picker, once its
   nodes["dash-page"].querySelector = () => bar;
   const sandbox = { page, dashboard: true, WIDE: { matches: false }, CARDS: { heat: "heat-card", usage: "usage-panel", graph: "graph-card" },
     $: (id) => nodes[id], usageView: Object.assign(view, { firstChild: view.kids[0], querySelector: () => own }), renderSidebar: { picker: nodes.picker }, accounts: { pill: nodes.pill }, document: { querySelector: () => null }, };
-  vm.createContext(sandbox);
-  vm.runInContext(`${block}; placePill();`, sandbox);
+  vm.runInNewContext(`${block}; placePill();`, sandbox);
   return { bar, ...nodes };
 }
 

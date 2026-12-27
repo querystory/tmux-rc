@@ -1,30 +1,16 @@
 """In-memory admission checks: no network, browser, provider or real terminal."""
 
-import asyncio
 
 import pytest
 
 from openbus.browser_security import BrowserOriginMiddleware
+from tests.helpers import admit
 
 
 def request(monkeypatch, headers=(), *, kind="http", method="POST", configured=""):
     monkeypatch.setenv("TMUXRC_ALLOWED_ORIGINS", configured)
     monkeypatch.setenv("TMUXRC_PORT", "18030")
-    calls, sent = [], []
-
-    async def app(scope, receive, send):
-        calls.append("dispatched")
-
-    async def receive():
-        raise AssertionError("Admission must not consume request bodies")
-
-    async def send(message):
-        sent.append(message)
-
-    scope = {"type": kind, "method": method,
-             "headers": [(key.encode(), value.encode()) for key, value in headers]}
-    asyncio.run(BrowserOriginMiddleware(app)(scope, receive, send))
-    return calls, sent
+    return admit(BrowserOriginMiddleware, headers, type=kind, method=method)
 
 
 @pytest.mark.parametrize("kind", ["http", "websocket"])
@@ -77,4 +63,3 @@ def test_server_installs_browser_policy():
     from openbus import server
 
     assert any(m.cls is BrowserOriginMiddleware for m in server.app.user_middleware)
-

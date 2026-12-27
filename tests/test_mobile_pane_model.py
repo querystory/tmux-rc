@@ -7,11 +7,9 @@ failing one names the scenario in its stderr.
 """
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
+from tests.helpers import node
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 MODULE = (WEB / "m" / "pane-model.js").as_uri()
@@ -534,18 +532,10 @@ if (failures.length) {{
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_pane_model_behaviour(tmp_path):
     script = tmp_path / "pane_model_test.mjs"
     script.write_text(render_script())
-    res = subprocess.run(
-        ["node", str(script)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert res.returncode == 0, res.stderr
+    node(script)
 
 
 APP_DELIVERY_SCRIPT = r"""
@@ -879,17 +869,10 @@ for (const method of ["compose", "sendKeys"]) {
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_mobile_app_pane_delivery(tmp_path):
     script = tmp_path / "mobile_app_pane_delivery.mjs"
     script.write_text(APP_DELIVERY_SCRIPT)
-    result = subprocess.run(
-        ["node", str(script), (WEB / "m").as_uri() + "/"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    node(script, (WEB / "m").as_uri() + "/")
 
 
 def test_app_seeds_asset_version_from_its_module_url():

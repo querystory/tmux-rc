@@ -5,6 +5,7 @@ from datetime import datetime
 
 import pytest
 
+from openbus import history as history_mod
 from openbus.history import (
     _SPACE_MARGIN,
     BACKFILL_TTL,
@@ -582,10 +583,16 @@ def _autoindex_pages(db) -> int | None:
         return None
 
 
+def _v2_payload(session, uids):
+    """A stored inventory of running panes, as the daemon wrote it before payload hashes."""
+    return json.dumps({"version": 2, "panes": [
+        {"uid": uid, "session": session, "tool": "claude", "state": 1,
+         "foreground": [0, 1, 0, 0, 0, 0, 0], "background": [0] * 7} for uid in uids
+    ]}, separators=(",", ":"), sort_keys=True)
+
+
 def test_payload_hash_migration_preserves_json_shrinks_index_and_dedups(tmp_path, monkeypatch):
     import sqlite3
-
-    from openbus import history as history_mod
 
     monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
@@ -644,8 +651,6 @@ def test_payload_hash_migration_preserves_json_shrinks_index_and_dedups(tmp_path
 
 
 def test_query_memoizes_repeated_payload_ids(tmp_path, monkeypatch):
-    from openbus import history as history_mod
-
     h = History(tmp_path / "h.db")
     for t in range(600, 1200, 60):
         h.record([pane(activity="running")], "s", t)
@@ -679,12 +684,7 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
     from types import SimpleNamespace
 
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    _seed_pre_hash_db(path, [_v2_payload("demo", ["s:%1:1"])])
 
     # Zero headroom: defer hash migration (stay at v13), keep record/query 100% live.
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
@@ -717,16 +717,9 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
 def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, monkeypatch):
     from contextlib import contextmanager
 
-    from openbus import history as history_mod
-
     monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    _seed_pre_hash_db(path, [_v2_payload("demo", ["s:%1:1"])])
 
     real_connect = History.connect
     fk_after = []
@@ -749,16 +742,9 @@ def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, mon
 def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
     import sqlite3
 
-    from openbus import history as history_mod
-
     monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    _seed_pre_hash_db(path, [_v2_payload("demo", ["s:%1:1"])])
 
     # Hold an open read transaction so wal_checkpoint(TRUNCATE) reports busy=1.
     reader = sqlite3.connect(path, isolation_level=None)
@@ -781,17 +767,9 @@ def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monke
     import sqlite3
     from contextlib import contextmanager
 
-    from openbus import history as history_mod
-
     path = tmp_path / "h.db"
     payloads = [] if empty else [
-        json.dumps({"version": 2, "panes": [
-            {"uid": f"srv:%{i}:10", "session": f"demo-{k}", "tool": "claude", "state": 1,
-             "foreground": [0, 1, 0, 0, 0, 0, 0], "background": [0] * 7}
-            for i in range(40)
-        ]}, separators=(",", ":"), sort_keys=True)
-        for k in range(6)
-    ]
+        _v2_payload(f"demo-{k}", [f"srv:%{i}:10" for i in range(40)]) for k in range(6)]
     _seed_pre_hash_db(path, payloads)
     with sqlite3.connect(path) as db:
         pages = db.execute("PRAGMA page_count").fetchone()[0]
@@ -839,15 +817,8 @@ def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from types import SimpleNamespace
 
-    from openbus import history as history_mod
-
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    _seed_pre_hash_db(path, [_v2_payload("demo", ["s:%1:1"])])
 
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
     deferred = History(path)

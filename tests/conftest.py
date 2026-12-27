@@ -1,11 +1,15 @@
 import ctypes
 import os
+import shutil
 import subprocess
 import sys
+import uuid
+from pathlib import Path
 
 import pytest
 
 from openbus import google_quota, push, server, tmux, transcript, watcher
+from tests.helpers import close_panes, executable
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -29,19 +33,58 @@ class _NoLoginShell:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _no_github(tmp_path_factory):
-    """A gh that fails stands before the real one, for everything a test starts, so a run of the
-    suite makes no API call."""
-    stub = tmp_path_factory.mktemp("bin") / "gh"
-    stub.write_text("#!/bin/sh\nexit 1\n")
-    stub.chmod(0o755)
+def _stubs(tmp_path_factory):
+    """Stand before the real programs, for everything a test starts: a gh that fails, so a run
+    of the suite makes no API call, and a tmux whose new servers ignore the dev's tmux.conf.
+    git stays the real one, without the dev's gitconfig."""
+    bin_dir = tmp_path_factory.mktemp("bin")
+    executable(bin_dir / "gh", "#!/bin/sh\nexit 1\n")
+    if real := shutil.which("tmux"):
+        # A test with a home of its own keeps the tmux.conf it put there.
+        executable(bin_dir / "tmux", f'#!/bin/sh\n[ "$HOME" = "{Path.home()}" ] && '
+                                     f'set -- -f /dev/null "$@"\nexec {real} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        patch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        for who in ("AUTHOR", "COMMITTER"):
+            patch.setenv(f"GIT_{who}_NAME", "Ada")
+            patch.setenv(f"GIT_{who}_EMAIL", "ada@example.org")
+        patch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+        patch.setenv("GIT_CONFIG_NOSYSTEM", "1")
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
         # (tmux.server_env), and a profile can take a second or more, every time. That one
         # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.
         patch.setattr(tmux, "subprocess", _NoLoginShell())
         yield
+
+
+@pytest.fixture
+def fresh_socket(monkeypatch):
+    """Call it to point tmux-rc at a socket of this test's own, never the user's server; it
+    returns the socket's name. Call it again for another. No server runs there yet."""
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is not installed")
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
+    made = {}
+
+    def fresh():
+        name = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
+        monkeypatch.setenv("TMUXRC_TMUX_SOCKET", name)
+        made[name] = Path(tmux._expected_socket_path(tmux._socket_key()))
+        return name
+
+    yield fresh
+    for name, file in made.items():
+        close_panes(name)
+        file.unlink(missing_ok=True)  # tmux leaves it behind
+
+
+@pytest.fixture
+def private_tmux(fresh_socket):
+    """Start a session on this test's own tmux server: takes new-session's arguments, returns
+    the pane's id."""
+    fresh_socket()
+    return lambda *args: tmux.run("new-session", "-d", "-P", "-F", "#{pane_id}", *args)
 
 
 @pytest.fixture(autouse=True)

@@ -15,6 +15,7 @@ from PIL import Image
 
 from openbus import agent_history, pr_export, pr_git, pr_lines, pull_requests, server, tmux
 from openbus.pull_requests import Board, facts, place, status
+from tests import helpers
 
 REPO = "example-org/garden"
 DAY = 86400
@@ -117,39 +118,34 @@ def event(number, actor="qs-review", text=ROUND_TEXT, at="2036-01-01T00:00:00Z",
             "text": text, **over}
 
 
-def _git(copy, *args):
-    return subprocess.run(["git", "-C", str(copy), "-c", "user.name=a", "-c", "user.email=a@b",
-                           *args], check=True, capture_output=True, text=True).stdout.strip()
-
-
 def _branch(copy, name, files, base="main"):
     """Push a branch: origin's copy of it is what the page reads."""
-    _git(copy, "checkout", "-q", "-B", name, base)
+    helpers.git(copy, "checkout", "-q", "-B", name, base)
     for path, text in files.items():
         (copy / path).parent.mkdir(parents=True, exist_ok=True)
         (copy / path).write_text(text)
-    _git(copy, "add", "-A")
-    _git(copy, "commit", "-q", "--allow-empty", "-m", name)
-    _git(copy, "update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    helpers.git(copy, "add", "-A")
+    helpers.git(copy, "commit", "-q", "--allow-empty", "-m", name)
+    helpers.git(copy, "update-ref", f"refs/remotes/origin/{name}", "HEAD")
     if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
-        _git(copy, "update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
-    return _git(copy, "rev-parse", "HEAD")
+        helpers.git(copy, "update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
+    return helpers.git(copy, "rev-parse", "HEAD")
 
 
 @pytest.fixture(scope="module")
 def template(tmp_path_factory):
     """The clone every world starts from, built once: each test works on its own copy."""
     copy = tmp_path_factory.mktemp("clone")
-    _git(copy, "init", "-q", "-b", "main")
-    _git(copy, "config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
-    _git(copy, "remote", "add", "origin", f"https://github.com/{REPO}.git")
-    _git(copy, "commit", "-q", "--allow-empty", "-m", "first")
+    helpers.git(copy, "init", "-q", "-b", "main")
+    helpers.git(copy, "config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
+    helpers.git(copy, "remote", "add", "origin", f"https://github.com/{REPO}.git")
+    helpers.git(copy, "commit", "-q", "--allow-empty", "-m", "first")
     _branch(copy, "main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
-    _git(copy, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    helpers.git(copy, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     for n in (1, 2, 3):
         _branch(copy, f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n,
                                    "tests/test_plan.py": "t\n"})
-    _git(copy, "checkout", "-q", "main")
+    helpers.git(copy, "checkout", "-q", "main")
     return copy
 
 
@@ -166,7 +162,7 @@ def world(tmp_path, monkeypatch, template):
     monkeypatch.setattr(subprocess.Popen, "__init__", popen)
     copy = tmp_path / "src" / "garden"
     shutil.copytree(template, copy, symlinks=True)
-    git = partial(_git, copy)
+    git = partial(helpers.git, copy)
 
     class World:
         states, prs, events = [], [exported(n) for n in (1, 2, 3)], [event(n) for n in (1, 2, 3)]
@@ -350,9 +346,8 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     shed, fetched = "example-org/shed", []
     clone = tmp_path / "src" / "shed"
     clone.mkdir()
-    subprocess.run(["git", "-C", str(clone), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(clone), "remote", "add", "origin",
-                    f"https://github.com/{shed}.git"], check=True)
+    helpers.git(clone, "init", "-q")
+    helpers.git(clone, "remote", "add", "origin", f"https://github.com/{shed}.git")
     monkeypatch.setattr(pr_git, "fetch", lambda at, *refs: (fetched.append(at), True)[1])
     world.pane(8)
     world.states[0]["prs"].append({"repo": shed, "number": 1})
