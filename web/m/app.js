@@ -341,7 +341,7 @@ function notice(message = "", ms = 0, action = null) {
   if (message && ms) noticeTimer = setTimeout(() => notice(), ms);
 }
 
-const accounts = setupAccounts({ request, post, licon, notice, repaint: () => { paintUsage(); render(); paintSettings(); },
+const accounts = setupAccounts({ request, post, licon, notice, repaint: () => paintLive(() => { paintUsage(); render(); paintSettings(); }),
   // An account picked: this very screen, in a URL that names it (or none, for All).
   navigate: (acct) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", { acct }),
   sessions: () => [...new Set(panes.filter((p) => !onPeer(p)).map((p) => p.session).filter(Boolean))], // a sign-in is this machine's
@@ -387,7 +387,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 let listShown = false; // the first list to load is not news
 const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
 // (forget() takes a list by its place here.)
-const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
+const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
 const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
 const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
@@ -1292,7 +1292,7 @@ async function refreshCached(force) {
   if (d.value) html($("digest-body"), d.value); // unread or unreadable: no card
   show("digest-card", d.value); show("digest-weekly", w.value?.ok);
   if (u.status === "fulfilled") usage = u.value.accounts || [];
-  paintUsage(); render();
+  paintLive(() => { paintUsage(); render(); }); // a phone's strip stands above the list
 }
 
 // The tab's title and icon: the view's, or the scratch viewer's page over it.

@@ -317,7 +317,11 @@ test("pins and recent pages that come or change places take no tap meant for wha
 test("what a pull request's hold moves, saved or lifted, takes no tap meant for what was there", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
-    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", "#view=prs", undefined, (page) => page.addInitScript(watch));
+    let board; // its next reading, held back: what moves is the answer's own doing
+    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", "#view=prs", undefined, async (page) => {
+      await page.addInitScript(watch);
+      await page.route("**/api/prs", async (route) => { await board; await route.fallback().catch(() => {}); });
+    });
     const line = page.locator(".prs-view article", { hasText: "#388" }), button = (name) => line.getByRole("button", { name, exact: true });
     await line.locator("[data-pr-open]").click();
     await button("Not yet").click();
@@ -336,8 +340,11 @@ test("what a pull request's hold moves, saved or lifted, takes no tap meant for 
         }, true, spot).then((pressed) => pressed || window.uncanceled);
       });
       await page.evaluate(() => {}); // it is watching
+      let go;
+      board = new Promise((r) => { go = r; });
       await button(name).click();
       assert.equal(await early, false, name);
+      go();
     }
   } finally { await api.close(); }
 });
@@ -384,6 +391,7 @@ for (const [what, viewport, hash, url, start, below] of [
     await line.locator("[data-pr-open]").click(); await line.locator(".pr-file summary").first().click();
   }, '.prs-view article:has(a[href$="/377"]) [data-pr-open]'],
   ["the dashboard's history", "WIDE", "#view=dashboard", "**/api/history?*", () => {}, '.atlas-multiple[data-key="session:misc"] .atlas-dot'], // asked for on opening
+  ["the usage meters", "PHONE", "#filter=attention", "**/api/usage*", () => {}, "#pane-list .sb-replies button"],
   ["a recent page", "WIDE", "", "**/api/recent", () => {}, "#side-list .sb-replies button"],
   ["a session report", "PHONE", "#pane=%2548", "**/report?*", (page) => page.click(".report-open"), '#pr-links [data-act="send"]'],
 ]) test(`${what}, come late: nothing pushed down takes a tap meant for what was there`, { skip: !demo && "no Playwright" }, async () => {
