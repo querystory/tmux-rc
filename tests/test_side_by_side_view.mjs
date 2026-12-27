@@ -26,8 +26,9 @@ const statePolls = (page, wait, change) => page.route("**/api/state*", async (r)
 });
 
 demoTest("☰ opens the drawer, Side by side in it, before the first state arrives", async (api) => {
-  let release, got; const held = new Promise((r) => { release = r; }), loaded = new Promise((r) => { got = r; });
-  const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await withRun((run, d) => { run.pick = 0; d.runs = [run]; }, { 0: { uncommitted: 2 } })(p); await p.route("**/api/state*", async (r) => { await held; await r.fallback(); }); }); // a picked run with work left to commit
+  let release, got, find; const held = new Promise((r) => { release = r; }), loaded = new Promise((r) => { got = r; }), found = new Promise((r) => { find = r; });
+  const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await withRun((run, d) => { run.pick = 0; d.runs = [run]; }, { 0: { uncommitted: 2 } })(p); let states = 0; await p.route("**/api/state*", async (r) => { await held; if (++states > 2) return r.fallback(); if (states > 1) await found; const url = new URL(r.request().url()), d = await (await r.fetch({ url: url.origin + url.pathname })).json();
+    await r.fulfill({ json: states > 1 ? { ...d, version: d.version + 1 } : { ...d, booted: false, panes: [] } }); }); }); // a picked run with work left to commit; the first state still finds its sessions
   const page = await loaded;
   await page.waitForSelector("#menu-open svg", { state: "attached" });
   await page.click("#menu-open");
@@ -41,7 +42,10 @@ demoTest("☰ opens the drawer, Side by side in it, before the first state arriv
   const committed = []; await page.route("**/api/side-by-side/*/commit", (r) => { committed.push(r); return r.fulfill({ json: {} }); });
   await page.locator(".sbs-card [data-commit]").dispatchEvent("click"); await page.waitForTimeout(200);
   assert.equal(committed.length, 0); // a tap before the sessions are in commits nothing
-  release(); await opened;
+  const relisted = page.waitForResponse((r) => r.url().endsWith("/api/side-by-side")); // the first state's news is read, then drawn
+  release(); await opened; await relisted; await page.evaluate(() => new Promise(requestAnimationFrame));
+  assert.equal(await page.getAttribute(".sbs-card [data-commit]", "aria-disabled"), "true"); // sessions still being found are not yet who is at work
+  find();
   await page.waitForFunction(() => document.querySelector(".sbs-card [data-commit]").dataset.why !== "Still reading the comparisons.");
 });
 
