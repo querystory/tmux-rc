@@ -99,7 +99,7 @@ from . import (  # noqa: E402
     mentions,
     merge_nudge,
     plan_usage,
-    pr_export,
+    pr_github,
     pull_requests,
     push,
     quick_read,
@@ -631,7 +631,7 @@ async def lifespan(app: FastAPI):
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
     app.state.worktrees = Worktrees()
     app.state.pr_board = pull_requests.Board(
-        accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())
+        accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_github.source())
     app.state.pr_lines = PrLines()
     app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
@@ -1018,10 +1018,11 @@ def _adc_launcher(command: str) -> bool:
 async def _nudging() -> None:
     """The merge nudge's look at the Ready list (merge_nudge.py): reading it keeps it fresh."""
     while True:
-        await asyncio.sleep(merge_nudge.EVERY)
-        if not app.state.pr_board.export.source:  # no export: no PR is ever Ready
-            continue
+        await asyncio.sleep(app.state.pr_board.export.nudge)
         try:
+            if app.state.pr_board.export.nudge > merge_nudge.EVERY:  # maybe nobody looked since
+                await asyncio.to_thread(get_prs)
+                await asyncio.sleep(60)
             await asyncio.to_thread(lambda: app.state.nudge.check(get_prs()))
         except Exception:
             logger.warning("merge nudge failed", exc_info=True)

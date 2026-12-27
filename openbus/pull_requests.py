@@ -4,7 +4,7 @@ one's state and why, how much it changes, and the session to go back to.
 The panes say which: those a pane works on, and those a session open in one opened. Each is
 kept after its pane closes, until it merges or closes, so the work isn't lost; which of them
 are listed and which folded is place()'s. What GitHub says of a PR is looked up in an export
-(pr_export.py), and what it changes in local git (pr_git.py)."""
+(pr_export.py) or asked of GitHub (pr_github.py), and what it changes in local git (pr_git.py)."""
 from __future__ import annotations
 
 import logging
@@ -18,6 +18,7 @@ from . import agent_history, tmux
 from .agents import AGENTS
 from .pr_export import COPILOT, Export, bot, decided, summary
 from .pr_git import Clones, running
+from .pr_github import GitHub
 from .pr_lines import patch
 from .scratch import load, save
 from .worktrees import holding
@@ -87,13 +88,15 @@ def facts(row: dict, git: dict | None) -> dict:
                    "conflicts": False, "stacked": False}), "local": bool(git)}
 
 
-def unlisted(repo: str, number: int, title: str | None = None) -> dict:
+def unlisted(repo: str, number: int, title: str | None = None, *, hidden: bool = False) -> dict:
     """The facts of a pane's PR the export doesn't hold, or that has not been looked up yet:
-    that there is one."""
+    that there is one. `hidden` is one gh's login can't see."""
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
-            "at": "", "head": "", "since": 0, "people": {}, "unlisted": True}
+            "at": "", "head": "", "since": 0, "people": {},
+            "unlisted": "gh's login can't see this repository" if hidden
+            else "not read from GitHub yet"}
 
 
 def changes(f: dict, *, asked: bool = False) -> list[str]:
@@ -108,6 +111,10 @@ def status(f: dict) -> tuple[str, str]:
     state, why = _status(f)
     if state == "ready" and f["threads"] is None:
         return "call", "over 100 review threads; can't tell if all are resolved"
+    if state == "ready" and f["local"] and f.get("tip", f["head"]) != f["head"]:
+        return "wait", "just pushed to; its new commits are still being fetched"
+    if state == "ready" and f.get("ci") == "running":
+        return "wait", "CI is still running"
     return state, why
 
 
@@ -117,7 +124,7 @@ def _status(f: dict) -> tuple[str, str]:
     decision, so it waits: counted as one, it buried the real ones."""
     people = f["people"]
     if f.get("unlisted"):
-        return "wait", "not in the export yet"
+        return "wait", f["unlisted"]
     approved = [who for who, said in people.items() if said == "APPROVED"]
     blocked = changes(f)
     if f["draft"]:
@@ -128,6 +135,8 @@ def _status(f: dict) -> tuple[str, str]:
         return "fix", f"{f['threads']} unresolved thread{'s' * (f['threads'] != 1)}"
     if blocked:
         return "fix", f"changes requested by {', '.join(blocked)}"
+    if f.get("ci") == "failed":
+        return "fix", "a CI check failed"
     if f["fix"]:
         return "fix", "its latest review isn't clean"  # or can't be read as clean
     if f["stacked"]:  # GitHub asks no approval to merge there, so it looks ready
@@ -167,11 +176,11 @@ class Board:
     """What the page shows, kept by one thread: read() answers with the last of it and starts
     the next look when one is due, so nothing is read unless someone asks."""
 
-    def __init__(self, store: Path, root: Path, export: Export):
+    def __init__(self, store: Path, root: Path, export: Export | GitHub):
         self.store = store  # {"owner/name#8": the session to go back to}, of the PRs tracked
         self.export, self.clones = export, Clones(store.with_name("pr-fetched.json"))
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pr-board")
-        self._stopping = Event()
+        self._stopping = export.stopping = Event()
         # Now, as the daemon starts: what the checkout moves to later is not what runs.
         self._running = self._pool.submit(running, root)
         self._looking, self._looked, self._indexed = None, 0.0, 0.0
@@ -221,10 +230,9 @@ class Board:
         # `read_at` before `prs`, too: a list may look older than it is, never newer. And
         # `complete` before both, so a whole list always has its date.
         return {"complete": self._complete, "merging": self._pending(), "read_at": self._read_at,
-                "stale": self.clones.stale() if self.export.source else {},
+                "stale": self.clones.stale(),
                 "prs": {**named, **self._found}, "panes": self._panes,
-                "openers": self._openers, "failed": self._failed,
-                "configured": bool(self.export.source)}
+                "openers": self._openers, "failed": self._failed}
 
     def _look(self, states: list[dict], rows: list[dict]) -> None:
         try:
@@ -277,7 +285,7 @@ class Board:
     def _fetched(self, states: list[dict]) -> Iterator[None]:
         """Fetch for the open PRs shown: a tracked one the export doesn't list yet waits."""
         shown = set(self._found)
-        repos = {repo for repo, _ in shown} if self.export.source else set()
+        repos = {repo for repo, _ in shown} if self.export.at else set()  # none read: no states
         return self.clones.refresh({repo: self._shown(repo, states) for repo in repos},
                                    self._stopping, {repo: {n for r, n in shown if r == repo}
                                                     for repo in repos},
@@ -286,15 +294,14 @@ class Board:
     def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
               states: list[dict]) -> None:
         """Look the `tracked` PRs up in the export and in local git, and keep those still open."""
-        if self.export.source:
-            try:
-                self.export.look_up(set(tracked))
-            except (OSError, ValueError, LookupError, TypeError) as e:  # gone, or changed
-                if not self.export.failed:  # it has said so
-                    logger.warning("pull request export: %s", e)
-                self._failed = "the export can't be read"
-            else:
-                self._failed = "the export can't be read" if self.export.failed else ""
+        try:
+            self.export.look_up(set(tracked))
+        except (OSError, ValueError, LookupError, TypeError) as e:  # gone, or changed
+            if not self.export.failed:  # it has said so
+                logger.warning("pull request export: %s", e)
+            self._failed = "the export can't be read"
+        else:
+            self._failed = self.export.failed
         on_panes, found, here = _refs(states), {}, self._running.result()
         self.clones.find(rows, {repo for repo, _ in tracked})
         on_branch = {(at["key"], at["branch"]): s["pane_id"] for s in sorted(
@@ -304,7 +311,7 @@ class Board:
             if self._stopping.is_set():
                 return
             shot = self._shown(repo, states)
-            clone = self.clones.look(repo) if self.export.source else None
+            clone = self.clones.look(repo)
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     if row["state"] == "OPEN" and self.clones.landed(
@@ -313,7 +320,8 @@ class Board:
                     found[key] = facts(row, self.clones.facts(repo, row["base"], key[1])
                                        if row["state"] == "OPEN" else None)
                 elif (q := on_panes.get(key)) and not self.export.ruled_out(*key):
-                    found[key] = unlisted(q["repo"], key[1], q.get("title"))
+                    found[key] = unlisted(q["repo"], key[1], q.get("title"),
+                                          hidden=key in self.export.hidden)
                 if key in found:
                     has = self.clones.shots(*key) if key[1] in shot else {}
                     found[key]["shots"] = [[name, has[name]] for name in found[key]["moved"] or ()
@@ -329,11 +337,11 @@ class Board:
         self._found = {k: f for k, f in found.items() if f["state"] == "OPEN"}
         self._read_at = self.export.at
         # One on no pane that the export doesn't list is forgotten once the export has passed its
-        # number (or there is no export to wait for): before, it may be too new for the export.
+        # number: before, it may be too new for the export.
         # Kept, it is neither shown nor fetched for.
         gone = self._finished | (set() if self._failed else {
             k for k in tracked.keys() - found.keys() - on_panes.keys()
-            if not self.export.source or self.export.ruled_out(*k)})
+            if self.export.ruled_out(*k)})
         keep = {f"{k[0]}#{k[1]}": sid for k, sid in tracked.items() if k not in gone}
         if keep != load(self.store, {}):
             save(self.store, keep)
@@ -379,7 +387,7 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "state": state, "why": why, "group": group,
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
-                    "review": f.get("review"), "changes": changes(f, asked=True),
+                    "review": f.get("review"), "changes": changes(f, asked=True), "ci": f.get("ci"),
                     **{k: f.get(k, False) for k in ("draft", "conflicts")},
                     # Not before the index was read: a lister would pass for its session.
                     **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])
@@ -389,4 +397,4 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
     out.sort(key=lambda p: (p["group"] == "more", p["state"] not in DECIDE,
                             p["since"] if p["state"] in DECIDE else -p["since"]))
     return {"prs": out, "states": STATES, **{k: read[k] for k in (
-        "read_at", "complete", "failed", "configured")}}
+        "read_at", "complete", "failed")}}

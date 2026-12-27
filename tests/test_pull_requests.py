@@ -383,7 +383,7 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     world.pane(8)
     world.states[0]["prs"].append({"repo": shed, "number": 1})
     card = world.look()[8]
-    assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
+    assert (card["title"], card["why"]) == (f"{REPO}#8", "not read from GitHub yet")
     assert str(clone / ".git") in fetched  # found beside the other, and fetched while shown
     world.states, fetched[:] = [], []
     world.board.clones._fetched.clear()  # past the five minutes
@@ -413,17 +413,13 @@ def test_a_number_the_export_rules_out_for_the_panes_repository_is_not_shown(wor
     assert list(world.look()) == [5]  # the export's own open one stays
 
 
-def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, monkeypatch):
+def test_an_export_that_is_gone_keeps_the_last(world):
     world.pane(1)
     world.look()
     (world.folder / "activity.csv").unlink()
     (world.folder / "github_prs.csv").unlink()
     assert world.look()[1]["title"] == "Bed 1"
     assert world.client.get("/api/prs").json()["failed"] == "the export can't be read"
-    monkeypatch.setenv("TMUXRC_PR_EXPORT", "")
-    world.start()
-    assert world.look()[1]["title"] == f"{REPO}#1"
-    assert world.client.get("/api/prs").json()["configured"] is False
 
 
 def test_a_list_is_never_dated_by_a_newer_export_than_it_came_from(world, monkeypatch):
@@ -522,9 +518,6 @@ def test_no_state_is_shown_before_the_clones_are_known(world):
 def test_a_pr_whose_clone_cannot_be_fetched_says_so(world):
     world.pane(1)
     assert world.look()[1]["stale"] == 0  # its remote is out of reach here, and always was
-    source, world.board.export.source = world.board.export.source, ""  # then git isn't asked
-    assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
-    world.board.export.source = source
     world.board.clones._went.clear()
     assert world.client.get("/api/prs").json()["prs"][0]["stale"] is None
 

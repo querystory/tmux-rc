@@ -67,21 +67,31 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
         return None
 
 
+def named(repo: str, number: int, fields: str) -> str:
+    """The part of a query that reads `fields` of a PR."""
+    owner, _, name = repo.partition("/")
+    return (f"repository(owner: {json.dumps(owner)}, name: {json.dumps(name)}) "
+            f"{{ pullRequest(number: {number}) {{ {fields} }} }}")
+
+
+def ask(parts: list[str], also: str = "", stopping: Event | None = None) -> dict:
+    """GitHub's reply to one query of `parts`, whose answers it names p0, p1 and so on; {} for
+    none."""
+    body = " ".join([*(f"p{i}: {part}" for i, part in enumerate(parts)), also])
+    try:
+        reply = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], 20, stopping)
+                           or "")
+    except ValueError:
+        return {}
+    return reply if isinstance(reply, dict) else {}
+
+
 def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], dict]:
     """`fields` of many PRs, fifty a request; one GitHub can't answer for is left out."""
     found = {}
     for at in range(0, len(refs), 50):
         asked = refs[at:at + 50]
-        body = " ".join(
-            f"p{i}: repository(owner: {json.dumps(repo.partition('/')[0])}, "
-            f"name: {json.dumps(repo.partition('/')[2])}) "
-            f"{{ pullRequest(number: {number}) {{ {fields} }} }}"
-            for i, (repo, number) in enumerate(asked))
-        try:
-            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], 20) or "")
-            data = data.get("data") or {}
-        except (ValueError, AttributeError):
-            continue
+        data = ask([named(*ref, fields) for ref in asked]).get("data") or {}
         for i, ref in enumerate(asked):
             if pr := (data.get(f"p{i}") or {}).get("pullRequest"):
                 found[ref] = pr

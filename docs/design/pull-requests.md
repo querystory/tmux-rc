@@ -102,9 +102,21 @@ device, while that pane lives.
 
 ## Where it looks
 
-Not GitHub's API, whose quota a page that refreshes would keep drawing on. Instead:
+GitHub's word on a pull request comes from one of two places, and the rest from local git:
 
-- **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
+- **GitHub itself, through the user's own `gh`** (pr_github.py), so the page needs no setup but
+  `gh auth login`. The export was the only way in at first, which left everyone without a job of
+  their own with a bare list where nothing was ever Ready. GitHub counts by the hour and a login's
+  allowance is shared with every agent that uses it, so it asks only for the pull requests the
+  panes brought and only while someone looks: an open one every two minutes at most, its reviews
+  again only once GitHub dates a change to it, a merged one never. Threads and checks are read each
+  time, as GitHub doesn't promise that either counts as a change. It stops while a tenth of the
+  allowance is left. A failed read keeps what was read before, says why, and waits longer each
+  time; a pull request whose threads or reviews can't be read to the end is not updated at all, so
+  what wasn't seen never passes for clean. It has CI: a failed check needs a fix and a running one
+  waits, optional checks too, as GitHub's summary doesn't tell them apart.
+- **An export** (`TMUXRC_PR_EXPORT`), for a fleet too busy for that; with one set the page never
+  asks GitHub: two CSV files some job keeps fresh, `github_prs.csv` with a
   row for each pull request and `activity.csv` with one for each review and comment. It is a lookup by
   repository and number for what the panes brought, never a source of pull requests. The job
   publishes each file whole (written beside, then renamed over the old one): read half written,
@@ -126,8 +138,8 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
   request seen for the first time is fetched at once rather than after the five minutes.
 
 Both only while someone looks, but for the watcher's titles, which check the export as it reads
-panes, and the merge nudge (merge_nudge.py), which reads the list every five minutes when an
-export is configured: a Ready PR nobody looks at is exactly the one it exists to bring up. The export is minutes old, which the page says, and has no word
+panes, and the merge nudge (merge_nudge.py), which reads the list every five minutes from an
+export and every half hour from GitHub, plenty for a wait counted in hours: a Ready PR nobody looks at is exactly the one it exists to bring up. The export is minutes old, which the page says, and has no word
 on CI, which it says too rather than guess. The first answer is the panes' list as the watcher
 knows it, at once, less what the export was asked for, lacks and rules out (a number at or
 below the newest it lists for that repository: an issue, or a bare "#N" of another repository
@@ -147,7 +159,7 @@ instead. A missing file, or one over an hour old, means no cap.
 ## After a merge
 
 A merge used to linger as Ready, with its button, long after it landed: the page learnt of it only
-from the export, which trails GitHub by the export job's own few minutes plus the time between two
+from its source, and an export trails GitHub by the export job's own few minutes plus the time between two
 looks at the bucket (fifteen minutes then). Three sources now close that gap, fastest first.
 
 - **The send itself.** A draft "merge <link>" sent to any session, by a button or typed, marks that
@@ -162,7 +174,7 @@ looks at the bucket (fifteen minutes then). Three sources now close that gap, fa
 - **The export**, looked at every two minutes, for what git can't see: a pull request closed
   unmerged, or one whose repository has no clone here.
 
-Rejected: asking GitHub after each merge (the reason for the export is that the page never does),
+Rejected: asking GitHub after each merge (git says it as soon, at no cost),
 and dropping the line from the page the moment Merge is sent (a merge that fails, or waits in a
 queue, would vanish with nothing to say so).
 
@@ -198,8 +210,7 @@ here, as the override pins the head the user saw, nor while a hold of the user's
 
 What the export can't say, the list says it doesn't know. It counts open threads but not which
 ones, so the findings listed are the latest round's, matched to its review by time; it has no CI
-state at all. Adding check runs to github-etl would fill that line; asking GitHub when a line
-opens would not, as nothing here reads GitHub directly.
+state at all, which a page read from GitHub has.
 
 A pull request into a branch that is no main one waits for that one: GitHub asks for no approval
 to merge there, so it would otherwise look ready. Where the daemon runs an integration branch
@@ -222,4 +233,4 @@ An earlier proposal had every pull request owned by a session. What still holds 
   of working it out again. One engine does the fixing, whoever started it, and it never merges.
 
 Dropped: claims and matching a pane by its checked-out branch, which matched almost none as agents
-work in other worktrees, and reading GitHub's API, for its quota.
+work in other worktrees.
