@@ -41,24 +41,24 @@ test("work seen running while hidden is still noted for the icon's done state", 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
 test("a hidden tab still ends what a poll ends, draws a move and leaves a closed pane", { skip: !demo && "no Playwright" }, async () => {
-  const api = await demo.startDemo();
+  const api = await demo.startDemo(), pause = (ms) => new Promise((done) => setTimeout(done, ms));
+  const until = async (done, what) => { for (let tries = 200; !done(); await pause(50)) assert.ok(tries--, `never ${what}`); };
+  let gate = false, held = false; // while the gate is shut, the next poll waits at it
   try {
     const state = await (await fetch(`${api.base}/api/state`)).json();
     const own = state.panes.find((p) => p.activity === "running" && !p.question), asking = state.panes.find((p) => p.question?.options?.length && p.question.answer_style !== "cursor" && p.activity === "waiting");
-    let panes, gate, held, version = 100, polls = 0;
+    let panes, version = 100, polls = 0;
     const set = (mine, theirs) => { panes = state.panes.map((p) => p === own ? { ...p, ...mine } : p === asking ? { ...p, ...theirs } : p); };
     set({ secret: true });
     const page = await api.open(demo.WIDE, "light", `#pane=${encodeURIComponent(own.pane_id)}`, undefined, async (page) => {
       await page.addInitScript(() => { window.away = false; Object.defineProperty(document, "hidden", { get: () => window.away }); });
       await page.route("**/api/state*", async (route) => {
-        await new Promise((done) => setTimeout(done, 100));
-        if (gate) { held(); await gate; }
+        await pause(100);
+        while (gate) { held = true; await pause(20); }
         await route.fulfill({ json: { ...state, version: ++version, panes } }).catch(() => {}); polls++;
       });
     });
-    const polled = async () => { // three, as the first may predate a change
-      for (let to = polls + 3, tries = 200; polls < to; await page.waitForTimeout(50)) assert.ok(tries--, `${to - polls} polls never came`);
-    };
+    const polled = () => { const to = polls + 3; return until(() => polls >= to, "polled"); }; // three, as the first may predate a change
     const hide = (away) => page.evaluate((away) => { window.away = away; document.dispatchEvent(new Event("visibilitychange")); }, away);
 
     await page.fill("#secret", "not-a-password");
@@ -66,9 +66,8 @@ test("a hidden tab still ends what a poll ends, draws a move and leaves a closed
     const askAgain = async (between) => { // both prompts end and come back the same, all while hidden, with no poll during `between`
       await hide(true);
       set({ secret: false }, { activity: "running", question: null }); await polled();
-      let go; const stopped = new Promise((done) => { held = done; }); gate = new Promise((done) => { go = done; });
-      await stopped; await between?.();
-      set({ secret: true }); gate = null; go(); await polled();
+      held = false; gate = true; await until(() => held, "held a poll"); await between?.();
+      set({ secret: true }); gate = false; await polled();
       await hide(false);
     };
     await card.getByRole("button", { name: "Reply" }).click();
@@ -92,5 +91,5 @@ test("a hidden tab still ends what a poll ends, draws a move and leaves a closed
     panes = panes.filter((p) => p.pane_id !== own.pane_id);
     await page.waitForFunction(() => !location.hash);
     assert.match(await page.textContent("#notice"), /isn't running/);
-  } finally { await api.close(); }
+  } finally { gate = false; await api.close(); }
 });
