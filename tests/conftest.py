@@ -37,7 +37,7 @@ def shard(items, spec):
 
 def pytest_collection_modifyitems(config, items):
     """CI splits the suite across parallel jobs with TEST_SHARD=i/n (.github/workflows/ci.yml)."""
-    if spec := os.environ.get("TEST_SHARD"):
+    if (spec := os.environ.get("TEST_SHARD")) is not None:
         kept = shard(items, spec)
         config.hook.pytest_deselected(items=[t for t in items if t not in kept])
         items[:] = kept

@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.conftest import shard
+from tests.conftest import pytest_collection_modifyitems, shard
 
 
 def test_shards_cover_every_test_once_whatever_the_collection_order():
@@ -18,7 +18,8 @@ def test_shards_cover_every_test_once_whatever_the_collection_order():
         assert runs == (want := want or runs)
 
 
-@pytest.mark.parametrize("spec", ["0/4", "5/4", "2", "a/b"])
-def test_a_shard_outside_its_count_is_refused(spec):
+@pytest.mark.parametrize("spec", ["", "0/4", "5/4", "2", "a/b"])
+def test_a_shard_outside_its_count_is_refused(spec, monkeypatch):
+    monkeypatch.setenv("TEST_SHARD", spec)
     with pytest.raises(pytest.UsageError):
-        shard([], spec)
+        pytest_collection_modifyitems(None, [])
