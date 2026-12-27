@@ -142,19 +142,17 @@ test("just loaded, a target its page is still pushing about takes the first tap"
   const { api, page, sent, answer, asking, middle } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
     (panes, { asking }) => panes.map((p) => p === asking && !ready ? { ...p, asked_prs: [], prs: [], pr_links: [], question: { ...p.question, prompt: "Merge?" } } : p === asking ? { ...p, question: { ...p.question, prompt: "Merge? ".repeat(60) } } : p));
   try {
+    // Still loading however slow the machine: past its 3 s the full hold is due.
+    await page.route("**/live-lists.js", async (route) => { const response = await route.fetch(), body = await response.text(); assert.match(body, /LOAD_MS = 3000/); await route.fulfill({ response, body: body.replace("LOAD_MS = 3000", "LOAD_MS = 60000") }); });
+    await page.reload();
     await answer.waitFor();
     const y = (await middle(answer))[1];
     ready = true; // its question's text comes in, and pushes the answers down
-    await page.waitForFunction(([id, y]) => { const b = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id)?.querySelector(".sb-replies button"); const r = b?.getBoundingClientRect(); return r && r.y + r.height / 2 > y + 20; }, [asking.pane_id, y], { polling: "raf" });
-    await page.mouse.click(...await middle(answer));
+    const answerOf = `[...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === ${JSON.stringify(asking.pane_id)})?.querySelector(".sb-replies button")`;
+    await page.evaluate(`tapWhen(() => { const b = ${answerOf}, r = b?.getBoundingClientRect(); return r && r.y + r.height / 2 > ${y} + 20 && b; })`);
     assert.equal(sent.length, 0, "too soon to have been aimed at what is there now");
-    await answer.evaluate((b) => new Promise((done, failed) => { // at rest 260 ms: other rows arrive above it too
-      let at = 0, since = 0;
-      setTimeout(() => failed(new Error(`the answer never settled, last at ${at}`)), 8000);
-      const look = (now) => { const y = b.getBoundingClientRect().y; if (y !== at) [at, since] = [y, now]; if (now - since > 260) done(); else requestAnimationFrame(look); };
-      requestAnimationFrame(look);
-    }));
-    await page.mouse.click(...await middle(answer));
+    await page.evaluate(`{ let at = 0, since = 0; // at rest 260 ms: other rows arrive above it too
+      tapWhen(() => { const b = ${answerOf}, y = b?.getBoundingClientRect().y, now = performance.now(); if (y !== at) [at, since] = [y, now]; return now - since > 260 && b; }) }`);
     await pause(200);
     assert.equal(sent.length, 1, "a normal tap, seconds before the page is done loading");
   } finally { await api.close(); }
