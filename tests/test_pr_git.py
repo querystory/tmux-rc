@@ -199,8 +199,14 @@ def test_a_remote_that_never_answers_holds_up_no_other(clone, tmp_path, monkeypa
     next(ready)
     assert clone("rev-parse", "origin/pushed-since") and time.monotonic() - began < 3
     assert list(ready) == [] and time.monotonic() - began < 10
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(pid.read_text()), 0)
+
+    def gone():
+        try:
+            os.kill(int(pid.read_text()), 0)
+        except ProcessLookupError:
+            return True
+    # Killed with git, it is an orphan: its pid lasts until init reaps it.
+    helpers.until(gone, lambda: "the helper outlived its git")
 
 
 def test_a_clone_that_cannot_be_fetched_says_so_and_since_when(clone, tmp_path, monkeypatch,
