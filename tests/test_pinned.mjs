@@ -70,7 +70,7 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
   try {
     const sent = [], pins = new Map(), serve = (page) => demo.servePins(page, pins, sent);
     const page = await api.open(demo.PHONE, "light", "#pane=%256", undefined, serve);
-    const tap = async (label) => { await page.waitForFunction(() => document.getElementById("pane-title").textContent.includes("shop-api")); await page.click("#pane-menu-button"); assert.equal(await page.locator("#pin-pane").innerText(), label); await page.click("#pin-pane"); };
+    const tap = async (label, on = page) => { await on.waitForFunction(() => document.getElementById("pane-title").textContent.includes("shop-api")); await on.click("#pane-menu-button"); assert.equal(await on.locator("#pin-pane").innerText(), label); await on.click("#pin-pane"); };
     const top = () => page.evaluate(() => [...document.querySelectorAll("#pane-list > *")].slice(0, 5).map((n) => n._p?.pane_id || n.id || n.textContent));
     await tap("Pin");
     await page.click("#back");
@@ -91,10 +91,13 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await wide.locator("#restore").waitFor(); // shown by its own request
     await wide.focus("#restore");
     assert.equal(await wide.evaluate(() => document.activeElement.id), "restore");
-    await page.goto(`${api.base}/m/#pane=%256`);
-    await tap("Unpin");
+    await page.goto(`${api.base}/m/`); // the phone's meters, under Pinned, keep their focus too
+    await page.locator("#usage").waitFor();
+    await page.focus("#usage");
+    await tap("Unpin", await api.open(demo.PHONE, "light", "#pane=%256", undefined, serve)); // from a third device
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });
-    assert.equal(await wide.evaluate(() => document.activeElement.id), "restore", "the poll that dropped Pinned kept the banner's focus");
+    await page.waitForFunction(() => document.querySelector("#pane-list > .session-label")?.textContent !== "Pinned");
+    assert.deepEqual([await wide.evaluate(() => document.activeElement.id), await page.evaluate(() => document.activeElement.id)], ["restore", "usage"], "the polls that dropped Pinned kept the focus");
     assert.deepEqual(sent, [["%6", "born-%6", null], ["%6", "born-%6", 1]]);
   } finally { await api.close(); }
 });

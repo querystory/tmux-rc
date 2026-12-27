@@ -29,7 +29,7 @@ panes. Will it finish, and if not, which other agent's plan has room for it?
 
 **Usage**, in the phone's tab bar, opens **Plan usage**, which puts every plan on one screen,
 one meter per agent vendor: Claude, Codex, Antigravity (as two pools, "Gemini" and
-"Claude & GPT") and Gemini CLI. The same meters ride along as a strip above the session list, so the answer is
+"Claude & GPT") and Gemini CLI. The same meters ride along as a strip atop the session list (after any pinned sessions), so the answer is
 in view while you work.
 
 - **One chart per kind of limit**: 5-hour, Weekly, and Daily for Gemini CLI. Every plan is
