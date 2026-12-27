@@ -146,13 +146,14 @@ test("just loaded, a target its page is still pushing about takes the first tap"
     await page.route("**/live-lists.js", async (route) => { const response = await route.fetch(), body = await response.text(); assert.match(body, /LOAD_MS = 3000/); await route.fulfill({ response, body: body.replace("LOAD_MS = 3000", "LOAD_MS = 60000") }); });
     await page.reload();
     await answer.waitFor();
-    const taps = page.evaluate(`{
-      const answer = () => [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === ${JSON.stringify(asking.pane_id)})?.querySelector(".sb-replies button"), y = () => answer()?.getBoundingClientRect().y;
+    const taps = page.evaluate((id) => {
+      const answer = () => [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id)?.querySelector(".sb-replies button"), y = () => answer()?.getBoundingClientRect().y;
       let at = y(), since;
-      tapWhen(() => y() > at + 20 && answer()).then((early) => { // as it is pushed down, then at rest 260 ms: other rows arrive above it too
+      return tapWhen(() => y() > at + 20 && answer()).then((early) => { // as it is pushed down, then at rest 260 ms: other rows arrive above it too
         at = 0;
         return tapWhen(() => { const now = performance.now(); if (y() !== at) [at, since] = [y(), now]; return now - since > 260 && answer(); }).then((later) => [early, later]);
-      }); }`);
+      });
+    }, asking.pane_id);
     await page.evaluate(() => {}); // it is watching
     ready = true; // its question's text comes in, and pushes the answers down
     assert.deepEqual(await taps, [false, true], "the first was too soon to be aimed at what is there now; the second is a normal tap, seconds before the page is done loading");
