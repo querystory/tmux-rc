@@ -75,9 +75,9 @@ export const markEnding = (node, pane) => { node.inert = !!pane?.ending; node.cl
 // busy, it just isn't our turn. A snoozed pane is quiet, not running.
 export const activityClass = (pane, nowMs = Date.now()) => isSnoozed(pane, nowMs) ? "snoozed" : shownAct(pane) === "waiting" && !rawNeedsYou(pane) ? "running" : actOf(pane);
 export const isRunning = (pane, nowMs = Date.now()) => ["running", "compacting"].includes(activityClass(pane, nowMs));
-// A tool whose working motion is its own animated image rather than a CSS transform. It is
-// swapped in as the src because SMIL in a CSS content:url() image does not reliably animate;
-// reduced motion is CSS's job (style.css shows the still logo over it, live as the setting flips).
+// The logos drawn differently at work. omp's animates itself, as the src because SMIL in a CSS
+// content:url() image does not reliably animate; for reduced motion style.css shows the still logo
+// over it. Claude's is its bare spark, which style.css moves.
 const WORKING_LOGOS = { omp: "/omp-working.svg", claude: "/claude-working.svg" };
 const has = (map, key) => Object.prototype.hasOwnProperty.call(map, key);
 // omp and OpenCode drive any vendor's model, so their own logo can't say whose is running.
@@ -299,6 +299,7 @@ export const paneMeta = (pane) => [pane?.model, pane?.context_pct != null ? `${p
 // Search the accumulated associations, not just this frame's headline. A PR may
 // have scrolled away hours ago while its agent still owns the useful context.
 export function matchesSearch(pane, query) {
+  if (!query.trim()) return true; // no search, on every state push: don't build each pane's text
   const refs = (Array.isArray(pane.prs) ? pane.prs : []).flatMap((pr) => {
     if (!pr || typeof pr.repo !== "string" || !Number.isSafeInteger(pr.number) || pr.number <= 0) return [];
     const names = [pr.repo, pr.repo.split("/").pop()];

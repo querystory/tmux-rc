@@ -85,7 +85,7 @@ function snapshot() {
 const IMAGE = /((?<![-\w])src="|url\((?:"|&quot;))([^"&)]+)/g, skip = (u) => /^(data:|blob:|#)/.test(u);
 async function inliner(base) {
   const imgs = [], seen = new Map();
-  // A fragment selects a view inside the file (claude-working.svg#still is its still
+  // A fragment selects a view inside the file (as logo.svg#still would its still
   // frame), so the file is fetched once and the fragment rides on after its placeholder.
   const file = (u) => new URL(u.split("#")[0], base).href;
   async function inline(text) {
