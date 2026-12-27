@@ -113,6 +113,7 @@ jobs:
       contents: read
     env:
       TMPDIR: /dev/shm # as above
+      NEED_BROWSER: 1 # fail, not skip, without one
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
