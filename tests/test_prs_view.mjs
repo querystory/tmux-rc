@@ -339,7 +339,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
 });
 
 test("the folded sidebar shows the merge nudge as an icon that fits, with its words as the label", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
-  const demo = await shared({ TMUXRC_MERGE_NUDGE_HOURS: "12" }); // the demo's PRs are older than that, whatever this shell sets
+  const demo = await shared({ TMUXRC_MERGE_NUDGE_HOURS: "12", TMUXRC_WORK_CAP: "10" }); // the demo's PRs are older than that, whatever this shell sets
   try {
     const page = await demo.open(browser.WIDE, "light", "#pane=%259"), nudge = page.locator("#nudge");
     await nudge.locator("b").waitFor();
@@ -350,5 +350,69 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
     assert.match(await nudge.getAttribute("aria-label"), /ready: merge or say why not: #\d+/);
     const { x, width } = await nudge.boundingBox();
     assert.ok(x >= 0 && x + width <= 60, `${x} + ${width}`);
+  } finally { await demo.close(); }
+});
+
+test("a tap on the merge nudge lands on its first PR's Not yet, and a hold there takes it out of the count", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12", TMUXRC_WORK_CAP: "10" });
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#view=prs"), nudge = page.locator("#nudge");
+    await page.locator(".prs-view article").first().waitFor();
+    await page.locator('[data-group="ready"] > summary').click(); // Ready folded, then a search left behind, and the list kept
+    await page.getByRole("searchbox", { name: "Find a pull request" }).fill("nothing like it");
+    await page.goto(page.url().replace(/#.*/, "#filter=attention"));
+    await nudge.locator("b").waitFor();
+    const before = await nudge.locator("b").textContent(), first = (await nudge.locator("span").textContent()).match(/^#(\d+)/)[1];
+    await nudge.click();
+    const line = page.locator("article", { hasText: `#${first}` }), box = line.locator(".pr-hold textarea");
+    await box.waitFor();
+    await page.waitForTimeout(300); // past the frame it scrolls in
+    const { y, height } = await box.boundingBox();
+    assert.ok(y >= 0 && y + height <= browser.PHONE.height, `${y} + ${height}`); // in view, not only shown
+    assert.ok(await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).isVisible());
+    await box.fill("Waits on another team's release");
+    await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).click();
+    await line.locator(".pr-chips", { hasText: "Held: Waits on another team's release" }).waitFor();
+    await page.goto(page.url().replace(/#.*/, "#filter=attention"));
+    await page.waitForFunction((was) => { const b = document.querySelector("#nudge b"); return b && b.textContent !== was; }, before);
+    assert.equal(Number((await nudge.locator("b").textContent()).match(/^\d+/)?.[0] ?? 1), Number(before.match(/^\d+/)?.[0] ?? 1) - 1);
+    assert.ok(!(await nudge.locator("span").textContent()).includes(`#${first} `));
+    await page.goto(page.url().replace(/#.*/, "#view=prs")); // the line still open
+    await line.getByRole("button", { name: "Unhold" }).click();
+    await line.locator(".pr-chips", { hasText: "Held:" }).waitFor({ state: "detached" }); // the daemon's next look tells it again
+  } finally { await demo.close(); }
+});
+
+test("a tap on the merge nudge keeps its PR through a reading that failed, and opens it on the next", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo(undefined, { TMUXRC_MERGE_NUDGE_HOURS: "12", TMUXRC_WORK_CAP: "10" });
+  try {
+    let fail = false;
+    const page = await demo.open(browser.PHONE, "light", "#filter=attention", undefined, (p) => p.route("**/api/prs", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      if (fail) Object.assign(data, { failed: "unreachable", prs: data.prs.filter((q) => q.number !== 388) });
+      fail = false; // one reading only
+      await route.fulfill({ response, json: data });
+    })), nudge = page.locator("#nudge");
+    await nudge.locator("b").waitFor();
+    assert.match(await nudge.locator("span").textContent(), /^#388 /);
+    fail = true;
+    const failed = page.waitForResponse((r) => r.url().endsWith("/api/prs"));
+    await nudge.click();
+    await failed;
+    await page.waitForTimeout(300);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // the next reading, sooner than its poll
+    await page.locator("article", { hasText: "#388" }).locator(".pr-hold textarea").waitFor();
+  } finally { await demo.close(); }
+});
+
+test("a Later with no reason says when it ends", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  try {
+    const page = await demo.open(browser.PHONE, "light", "#view=prs"), line = page.locator(".prs-view article", { hasText: "#388" });
+    await line.locator("[data-pr-open]").click();
+    await line.getByRole("button", { name: "Later" }).click();
+    await line.locator("input[name=when]").fill("tonight");
+    await line.locator(".pr-hold [type=submit]").click();
+    await page.waitForFunction(() => /^Held until /.test(document.querySelector("#notice")?.textContent || ""));
   } finally { await demo.close(); }
 });

@@ -7,7 +7,8 @@ This is openbus.server's own FastAPI app — its routes, static mount, middlewar
 History.query — with three things swapped out: the watcher (a fixed fleet instead of
 tmux), the history database (a seeded temp file instead of ~/.local/state, plan limits
 included, so no real account is read or polled), and every mutation (answered
-{"ok": true} without running a handler). tmux itself is unplugged
+{"ok": true} without running a handler, but for those on the demo's own temp copies: Scratch's
+Archive and Delete, and a PR's hold). tmux itself is unplugged
 at the subprocess seam, so nothing served from here can read or touch a real pane.
 """
 from __future__ import annotations
@@ -289,11 +290,12 @@ def install() -> None:
             return JSONResponse({"pane_id": SIGN_IN["pane_id"], "pid": "1", "dir": "~/.claude-demo",
                                  "codex": False, "device": False, "session": SIGN_IN["session"],
                                  "url": "", "code": "", "others": []})
-        # Scratch's Archive and Delete really run: its dir is the demo's own temp copy.
+        # Scratch's Archive and Delete, and a PR's hold, really run: on the demo's own temp copies.
         # Models, source and an entry's facts only read (all stubbed above), so a POST asks them.
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
-                "/api/scratch", "/api/launchers/models", "/api/side-by-side/source") or (
+                "/api/scratch", "/api/prs/hold", "/api/launchers/models",
+                "/api/side-by-side/source") or (
                 path.startswith("/api/side-by-side/")
                 and (path[-1].isdigit() or path.endswith(("/read", "/review")))):
             return await call_next(request)
