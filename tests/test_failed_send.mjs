@@ -22,7 +22,8 @@ for (const [name, url, answer, said] of CASES) demoTest(`a failed scratch send i
     });
     await page.route(url, (route) => { failed = true; return answer ? route.fulfill(answer) : route.abort(); });
   });
-  await page.frameLocator("iframe").first().locator('article[data-name="checkout-variants"] h2 a').click();
+  const open = () => page.frameLocator("iframe").first().locator('article[data-name="checkout-variants"] h2 a').click();
+  await open();
   await page.fill("#viewer-reply", "Use the stepped one");
   await page.evaluate(() => {
     const clipboardData = new DataTransfer(); clipboardData.items.add(new File(["x"], "a.png", { type: "image/png" }));
@@ -31,7 +32,10 @@ for (const [name, url, answer, said] of CASES) demoTest(`a failed scratch send i
   await page.click("#viewer-send");
   await page.waitForSelector("#viewer-notice:not([hidden])");
   await page.waitForSelector(`#viewer-reply[contenteditable="${!answer}"]`); // the pane's next state, drawn
-  for (const at of ["#viewer-notice", "#viewer-status"]) assert.match(await page.textContent(at), said);
+  assert.match(await page.textContent("#viewer-notice"), said);
+  await page.click("#close-viewer"); await open(); // back from checking the pane
+  await page.waitForSelector("#viewer-status:not(:empty)");
+  assert.match(await page.textContent("#viewer-status"), said);
   assert.equal((await page.textContent("#viewer-reply")).replaceAll("\u200b", ""), "Use the stepped one");
   assert.equal(await page.locator("#viewer-reply img").count(), 1);
 });

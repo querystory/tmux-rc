@@ -1119,8 +1119,9 @@ async function findMaker(href) {
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { if ($("viewer-form").contains(viewerDrafts.get(key).editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { const own = viewerDrafts.get(key); own.failed = ""; if ($("viewer-form").contains(own.editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
+  text($("viewer-status"), viewerDrafts.get(key)?.failed || ""); // back from checking the pane
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
 // Picking one moves the page there, for every device, until that pane closes. Send waits for
@@ -1188,7 +1189,7 @@ $("viewer-form").onsubmit = async (event) => {
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked.
-  const href = $("viewer-out").href, to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
+  const to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
   const now = await check;
   if (moving !== check || viewerTo !== to || !viewer.open) return; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
   moving = null;
@@ -1196,7 +1197,7 @@ $("viewer-form").onsubmit = async (event) => {
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), sent === null ? "Held" : !sent ? compose.why : value.segments().length ? "" : "Sent");
+  if (viewer.open && viewerTo === to) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
@@ -2316,7 +2317,7 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // draft back in front of whatever was typed since (a password never: a new prompt may be up).
 // A reply to a pane that needs you holds its card as a tapped answer does.
 // `birth`: the pane's incarnation the user confirmed; the server types nothing into another.
-// A failure's notice stays in compose.why, for the viewer's status line.
+// A failure's notice stays with its draft (`failed`) until it is edited or sent, for the viewer's status line.
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
 // message's start) and `shot` and `view` (the size, theme and page to attach a screenshot of).
 async function compose(id, value, birth, fields = {}) {
@@ -2354,10 +2355,11 @@ async function compose(id, value, birth, fields = {}) {
     // into the composer it came from (not a scratch message, whose page and screenshot can
     // change meanwhile), one more tap sends it into the incarnation the server checked,
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
-    // The server answers 4xx before it types, or with `typed`; anything else can't tell.
-    if (!error?.held) notice(compose.why = secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
+    // The server answers 4xx before it types, or a 409 with `typed`; anything else (an older
+    // machine's bare 409 too) can't tell.
+    if (!error?.held) notice(value.failed = secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
       : error?.typed ? `At least part of this message was typed in the pane. Check there, and clear it, before sending again. ${error.detail}`
-        : !asked || error?.status < 500 ? `Nothing was sent: ${error?.detail || "the request failed."}` : KEPT);
+        : !asked || error?.typed === false || error?.status < 500 && error.status !== 409 ? `Nothing was sent: ${error?.detail || "the request failed."}` : KEPT);
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");

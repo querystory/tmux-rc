@@ -846,7 +846,8 @@ test("A password whose send failed is not put back, and one typed since stays", 
   }
 });
 
-const rejectedSends = [[active, 404, true], [other, 404, false], [active, 500, false]];
+const rejectedSends = [[active, 404, true], [other, 404, false],
+  [active, 500, false], [active, 409, false]];
 for (const method of ["compose", "sendKeys"]) {
   for (const [id, status, clear] of rejectedSends) {
     test(`${method} handles HTTP ${status} for ${id}`, async () => {
