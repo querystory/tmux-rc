@@ -3495,6 +3495,7 @@ if _scratch_dir:
             with _drawing:
                 # Whether the panes were read yet, asked first: drawn before, drawn again.
                 publishing, booted = scratch_publish.configured(), app.state.watcher.booted()
+                server = tmux.server_uid()  # the panes' server, as read below
                 listed, states = _scratch_listing(), list(app.state.watcher.states)
                 unresolved = [dict(i) for i in listed]
                 drawn_from = partial(scratch.drawn_from, unresolved, states)
@@ -3515,7 +3516,8 @@ if _scratch_dir:
                 _gallery.update(key=None if moved else key, panes=panes,
                                 drawn=(f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)),
                                        seen))  # its script's, after every card
-                scratch.save(_saved, {_scratch_dir: [*_gallery["drawn"], tmux.server_uid()]})
+                if tmux.server_uid() == server:  # never a page linking another server's panes
+                    scratch.save(_saved, {_scratch_dir: [*_gallery["drawn"], server]})
             return unresolved
         except Exception:  # served or done all the same: the next check draws it
             logger.warning("drawing the scratch gallery failed", exc_info=True)
@@ -3585,7 +3587,8 @@ if _scratch_dir:
                                           app.state.push.sender.send)
         except (ValueError, PermissionError) as e:
             raise HTTPException(400, str(e)) from e
-        _redraw()  # before the answer, on which the gallery reloads
+        if done:  # drawn again before the answer, on which the gallery reloads
+            _redraw()
         _audit(request, f"scratch_{body.action}", "-", ",".join(done))
         return {"done": done}
 

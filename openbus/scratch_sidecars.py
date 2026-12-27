@@ -44,7 +44,7 @@ _SHOOTABLE = {".html", ".htm", ".md", ".svg", ".png", ".jpg", ".jpeg", ".gif", "
 _lock = threading.Lock()
 _VIEW = re.compile(r"(?:[\w-][\w.-]*/)*(?:[\w-][\w.-]*)?(?:[?#].*)?")  # a page in a folder
 _pending: list[tuple[Path, str, dict]] = []
-_tried: set[tuple] = set()  # folder versions queued, with a description asked or not
+_tried: set[tuple] = set()  # folder versions queued, each with what was asked ("shot", "said")
 _done: set[tuple] = set()  # and shot
 _moves: dict[str, int] = defaultdict(int)  # times each name was archived or restored (forget)
 _worker: threading.Thread | None = None
@@ -98,12 +98,13 @@ def queue(root: Path, web: Path, listed: list[dict], describe: bool = True,
     can_shoot = browser() is not None
     with _lock:
         for i in listed:
-            # A shot asked for alone (the gallery kept drawn) leaves the description to ask
-            key, shot = (*_version(i), describe), _shot(i, can_shoot) == "pending"
-            if key not in _tried and (shot or (describe and not i["description"])):
-                _tried.add(key)
-                _pending.append(i | {"describe": describe, "then": then, "key": key, "shot": shot})
-            i["shot"] = _shot(i, can_shoot)
+            # Each asked for once on its own: a shot alone (the gallery kept drawn) leaves the
+            # description to ask, and a description without a browser leaves the shot
+            i["shot"], v = _shot(i, can_shoot), _version(i)
+            if asks := {(*v, ask) for ask, due in (("shot", i["shot"] == "pending"), (
+                    "said", describe and not i["description"])) if due} - _tried:
+                _tried.update(asks)
+                _pending.append(i | {"asks": asks, "then": then})
         if _pending and _worker is None:
             _worker = threading.Thread(target=_work, args=(root, web), daemon=True,
                                        name="scratch-sidecars")
@@ -141,8 +142,8 @@ def _work(root: Path, web: Path) -> None:
                 with _lock:  # a folder archived or restored meanwhile was not worked: ask again
                     moved = _moves[item["name"]] != moves
                     if moved:
-                        _tried.discard(item["key"])
-                    elif item["shot"]:
+                        _tried.difference_update(item["asks"])
+                    elif (*_version(item), "shot") in item["asks"]:
                         _done.add(_version(item))
     finally:  # however it ended (serving() could not bind, say), never a dead worker
         with _lock:  # that would keep queue() from starting the next
@@ -221,8 +222,7 @@ def serving(root: Path, web: Path):
 
 
 def _thumbnail(root: Path, url: str, item: dict) -> None:
-    if item["shot"] and _version(item) not in _done:  # once per version, even
-        # when the description is asked again
+    if (*_version(item), "shot") in item["asks"]:
         item["made"] = shoot(url, root / item["name"] / "thumb.webp", root, item["updated"],
                              item["inode"])
 
@@ -233,14 +233,14 @@ def _then(_root: Path, _url: str, item: dict) -> None:
 
 
 def _description(root: Path, _url: str, item: dict) -> None:
-    if not item["describe"] or item["description"]:
+    if (*_version(item), "said") not in item["asks"] or item["description"]:
         return
     if describe(root / item["name"] / "meta.json", item["page"], item["title"], root,
                 item["inode"]):
         item["made"] = True
     elif llm.backing_off():
         with _lock:  # the model is out, not the page at fault: ask again later
-            _tried.discard(item["key"])
+            _tried.discard((*_version(item), "said"))
 
 
 def _isolated(exe: str, profile: str, url: str) -> list[str]:

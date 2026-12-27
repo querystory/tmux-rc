@@ -326,6 +326,21 @@ def test_a_thumbnail_asked_for_alone_still_leaves_the_description_to_ask(tmp_pat
     assert done == ["shot", "said"]  # neither wrote anything: its copy is not synced again
 
 
+def test_a_description_made_without_a_browser_leaves_the_shot_to_ask(tmp_path, monkeypatch):
+    done, shell = [], [None]
+    monkeypatch.setattr(S, "_tried", set())
+    monkeypatch.setattr(S, "_done", set())
+    monkeypatch.setattr(S, "browser", lambda: shell[0])
+    monkeypatch.setattr(S, "shoot", lambda *_a, **_k: done.append("shot"))
+    monkeypatch.setattr(S, "describe", lambda *_: done.append("said"))
+    _page(tmp_path)
+    for shell[0] in (None, "/bundled/shell"):  # then a browser is installed
+        S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))
+        while (worker := S._worker) is not None:
+            worker.join()
+    assert done == ["said", "shot"]
+
+
 def test_a_worker_that_cannot_serve_lets_the_next_listing_start_another(tmp_path, monkeypatch):
     said = []
     monkeypatch.setattr(S, "_tried", set())
@@ -349,13 +364,15 @@ def test_a_worker_that_cannot_serve_lets_the_next_listing_start_another(tmp_path
 def test_a_failed_shot_still_gets_a_description(tmp_path, monkeypatch):
     said = []
     monkeypatch.setattr(S, "_tried", set())
-    monkeypatch.setattr(S, "shoot", lambda *_: 1 / 0)
+    monkeypatch.setattr(S, "_done", set())
+    monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
+    monkeypatch.setattr(S, "shoot", lambda *_: said.append("shot") or 1 / 0)
     monkeypatch.setattr(S, "describe", lambda *a: said.append(a[2]) or "Said.")
     _page(tmp_path)
     S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))
     while (worker := S._worker) is not None:
         worker.join()
-    assert said == ["T"]
+    assert said == ["shot", "T"]
 
 
 def test_a_description_missed_while_the_model_is_out_is_asked_again(tmp_path, monkeypatch):
