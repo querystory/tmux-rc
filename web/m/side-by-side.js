@@ -201,7 +201,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
-    row.innerHTML = `${licon("columns")}<span class="count">${open.length || ""}</span>`;
+    row.querySelector(".count").textContent = open.length || ""; // its icon and count are there from boot (app.js)
     row.title = open.length ? `Side by side: ${todo}` : "Side by side"; // the folded rail shows neither label nor count
     const run = current();
     if (run) at = run.id;

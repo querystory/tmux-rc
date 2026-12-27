@@ -25,6 +25,17 @@ const statePolls = (page, wait, change) => page.route("**/api/state*", async (r)
   } catch (e) { if (!/closed|disposed/.test(e.message)) throw e; } // the page went meanwhile
 });
 
+demoTest("☰ opens the drawer, Side by side in it, before the first state arrives", async (api) => {
+  let release, got; const held = new Promise((r) => { release = r; }), loaded = new Promise((r) => { got = r; });
+  const opened = api.open(demo.PHONE, "light", "", undefined, async (p) => { got(p); await p.route("**/api/state*", async (r) => { await held; await r.fallback(); }); });
+  const page = await loaded;
+  await page.waitForSelector("#menu-open svg", { state: "attached" });
+  await page.click("#menu-open");
+  await page.waitForSelector("#drawer[open]");
+  assert.ok(await page.$('#drawer-nav [data-via="compare-nav"]:not([hidden])'));
+  release(); await opened;
+});
+
 demoTest("compare mode adds the tapped agents to one run", async (api) => {
   const page = await api.open(demo.PHONE, "light"), sent = [];
   await page.route("**/api/windows", (r) => { sent.push(["one", r.request().postDataJSON()]); return r.fulfill({ status: 404, json: { detail: "stop here" } }); });

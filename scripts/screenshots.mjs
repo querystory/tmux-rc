@@ -123,10 +123,10 @@ const SHOTS = [
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
   ["mobile-new-session", PHONE, "light", "", (page) => page.click("#new-window")],
-  // Side by side (docs/design/side-by-side.md): New session's compare mode, its row in the
-  // list, the runs waiting on a pick, and one of them with two reports in.
+  // Side by side (docs/design/side-by-side.md): New session's compare mode, its place in the
+  // ☰ drawer, the runs waiting on a pick, and one of them with two reports in.
   ["mobile-compare-new", PHONE, "light", "", composeRun],
-  ["mobile-compare-list", PHONE, "light", ""],
+  ["mobile-compare-drawer", PHONE, "light", "", (page) => page.click("#menu-open")],
   ["mobile-compare-runs", PHONE, "light", "#view=compare", async (page) => { await page.click('[data-act="runs"]'); await page.waitForSelector(".sbs-run"); }],
   ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
