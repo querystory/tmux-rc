@@ -73,6 +73,22 @@ def stale(item: dict) -> bool:
     return item["page"].suffix in _SHOOTABLE and (not shot or shot < item["updated"])
 
 
+def _shot(item: dict, can_shoot: bool) -> str | bool:
+    """What a card without a fresh thumbnail shows: one on its way ("pending") or not to come
+    ("failed"); False with a fresh one. Under the lock."""
+    return stale(item) and ("failed" if _version(item) in _done or not can_shoot else "pending")
+
+
+def shooting(listed: list[dict]) -> set[str]:
+    """The folders whose cards say a thumbnail is on its way, as queue marks them: a shot that
+    failed changes no file, so only this tells the kept gallery to be drawn again."""
+    if not (due := [i for i in listed if not i["pending"] and stale(i)]):
+        return set()
+    can_shoot = browser() is not None
+    with _lock:
+        return {i["name"] for i in due if _shot(i, can_shoot) == "pending"}
+
+
 def queue(root: Path, web: Path, listed: list[dict], describe: bool = True,
           then=lambda _item: None) -> None:
     """Hand the listed folders that lack a fresh thumbnail or (with `describe`) a
@@ -86,8 +102,7 @@ def queue(root: Path, web: Path, listed: list[dict], describe: bool = True,
             if key not in _tried and (stale(i) or (describe and not i["description"])):
                 _tried.add(key)
                 _pending.append(i | {"describe": describe, "then": then})
-            # What a card without a fresh thumbnail shows meanwhile.
-            i["shot"] = stale(i) and ("failed" if key in _done or not can_shoot else "pending")
+            i["shot"] = _shot(i, can_shoot)
         if _pending and _worker is None:
             _worker = threading.Thread(target=_work, args=(root, web), daemon=True,
                                        name="scratch-sidecars")
@@ -191,7 +206,9 @@ def serving(root: Path, web: Path):
     """A loopback listener for the renderer that serves scratch alone: through the daemon,
     a page could frame, or navigate itself to, the API, and the shot would publish it."""
     server = _Server(("127.0.0.1", 0), partial(_Static, directory=str(root), web=web))
-    threading.Thread(target=server.serve_forever, daemon=True, name="scratch-static").start()
+    # A short poll: shutdown() waits for it, and the default half second held every worker.
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True,
+                     name="scratch-static").start()
     try:
         yield f"http://127.0.0.1:{server.server_port}/scratch"
     finally:

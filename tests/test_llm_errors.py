@@ -13,6 +13,14 @@ import pytest
 from openbus import llm
 
 
+@pytest.fixture(autouse=True)
+def _own_backoff(monkeypatch):
+    """The backoff and last error are the module's: one left armed has the next test on this
+    worker skip its reads."""
+    monkeypatch.setattr(llm, "_backoff", dict(llm._backoff))
+    monkeypatch.setattr(llm, "last_error", dict(llm.last_error))
+
+
 def _reset():
     llm._backoff.update(delay=0.0, until=0.0)
     llm.last_error["msg"] = None

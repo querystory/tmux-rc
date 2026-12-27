@@ -242,6 +242,39 @@ w.booted = lambda: bool(setattr(w, "states", [{"pane_id": "%1"}])) or True
 server._gallery.clear()
 server._redraw()
 print(int(told and linked()))
+w.booted = lambda: True
+# A thumbnail that could not be made changes no file, but its card stops promising one
+sc, tried = server.scratch_sidecars, server.threading.Event()
+sc.browser, sc.shoot = lambda: "/a/shell", lambda *_a, **_k: tried.wait(30) and False
+(root / "shy").mkdir()
+(root / "shy" / "index.html").write_text("shy")
+server._redraw()
+promised = "Making a preview" in c.get("/scratch/").text
+worker = sc._worker
+tried.set()
+worker.join()
+server._redraw()
+print(int(promised and "Making a preview" not in c.get("/scratch/").text))
+# A card moved to another pane while the gallery draws: it is drawn again, once
+server.scratch.BINDINGS = root.parent / "moved.json"
+draws, page = [], server.scratch.page
+def moving(*a, **k):
+    if not draws:
+        server.scratch.save(server.scratch.BINDINGS, {"sub": {"pane": "%1", "birth": None}})
+    draws.append(1)
+    return page(*a, **k)
+server.scratch.page = moving
+server._gallery.clear()
+for _ in range(3):
+    server._redraw()
+print(len(draws))
+# Unwatched, a visit reads the folder once, though it lists no page
+kept, reads = server.app.state.scratch_index, []
+server.app.state.scratch_index = SimpleNamespace(root=root, active=False,
+                                                 listing=lambda **_k: reads.append(1) or [])
+c.get("/scratch/")
+print(len(reads))
+server.app.state.scratch_index = kept
 """
 
 
@@ -285,7 +318,8 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1, 1, 0, 1, 1, 1, 1,
+        1, 2, 1]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

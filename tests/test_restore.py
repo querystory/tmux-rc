@@ -434,6 +434,8 @@ def test_build_never_merges_into_a_live_session_and_leaves_out_what_wasnt_chosen
 def test_launch_types_each_resume_and_skips_one_running_meanwhile(server, monkeypatch):
     monkeypatch.delenv("INVOCATION_ID", raising=False)
     monkeypatch.setattr(R, "READY", 1)
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(asyncio, "sleep", lambda _s: real_sleep(0))  # the readiness wait's second
     server()
     tmux("new-session", "-d", "-s", "work")
     a = tmux("display-message", "-p", "-t", "work:0", "#{pane_id}")
@@ -441,11 +443,13 @@ def test_launch_types_each_resume_and_skips_one_running_meanwhile(server, monkey
     entries = {"one": {"resume_argv": ["codex", "resume", "one"]},
                "two": {"resume_argv": ["codex", "resume", "two"], "running": {"pid": 1}}}
     monkeypatch.setattr(R.agent_history, "get", entries.get)
-    audits = []
-    watcher = type("W", (), {"states": [], "request_reparse": lambda self, pane: None})()
+    audits, reparsed = [], []
+    watcher = type("W", (), {"states": [],
+                             "request_reparse": lambda self, pane: reparsed.append(pane)})()
     built = [(a, {"binding": {"session_id": "one"}}), (b, {"binding": {"session_id": "two"}})]
     asyncio.run(R.launch(built, watcher, lambda *a: audits.append(a)))
     assert ("restore_resume", a, "one", "ok") in audits
+    assert reparsed == [a]  # its slot waits on a fresh reading of the resumed pane
     assert audits.count(("restore_resume", b, "two",
                          "skipped: running, unknown or not resumable")) == 1
     deadline = time.time() + 5
@@ -649,7 +653,7 @@ def test_e2e_restored_agent_starts_on_its_recorded_account(server, tmp_path, mon
     that prints the config dir it was started with. The id also sits in the default dir
     (an older copy, which agent-history names), as after a Move."""
     monkeypatch.delenv("INVOCATION_ID", raising=False)
-    monkeypatch.setattr(R, "READY", 1)
+    monkeypatch.setattr(R, "READY", 0)  # no wait for the stub to reach a prompt
     bin_dir, personal = tmp_path / "bin", tmp_path / ".claude-personal"
     bin_dir.mkdir()
     stub = bin_dir / "claude"
