@@ -32,3 +32,25 @@ test("Escape closes the graph's card before anything else, and is docked Chat's 
     await api.close();
   }
 });
+
+test("Escape closes the Top menu first: from a tick, focus returns to its button; from the map, the session stays open", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open(demo.WIDE, "light", "#view=graph", undefined, (p) => p.addInitScript(() => localStorage.setItem("tmuxrc-graph-mode", "History")));
+    await page.waitForSelector(".fg-call button:not([hidden])");
+    const menuOpen = () => page.locator(".fg-modes .fg-top[open]").count();
+    await page.click(".fg-modes .fg-top > summary");
+    await page.focus(".fg-modes .fg-top input[value=tool]");
+    await page.keyboard.press("Escape");
+    assert.equal(await menuOpen(), 0, "Escape from a tick closes the menu");
+    assert.ok(await page.evaluate(() => document.activeElement?.matches(".fg-modes .fg-top > summary")), "and focus is on its button");
+    await page.click(".fg-call button");
+    await page.click(".fg-modes .fg-top > summary");
+    await page.locator(".fg-stage").focus();
+    await page.keyboard.press("Escape");
+    assert.equal(await menuOpen(), 0, "Escape from the map closes the menu first");
+    assert.ok(await page.locator(".fg-stage .fg-pop").isVisible(), "leaving the session's card open");
+  } finally {
+    await api.close();
+  }
+});

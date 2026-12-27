@@ -774,7 +774,14 @@ export function renderGraphView(root, panes, ctx) {
     };
     // An open Top menu takes Escape first, wherever the focus is in the view: captured, before the
     // map's own Escape (closing a session) or full screen's.
-    root.addEventListener('keydown', e => { const menu = e.key === 'Escape' && root.querySelector('.fg-top[open]'); if (menu) { e.preventDefault(); e.stopPropagation(); menu.open = false; } }, true);
+    root.addEventListener('keydown', e => {
+      const menu = e.key === 'Escape' && root.querySelector('.fg-top[open]');
+      if (!menu) return;
+      e.preventDefault(); e.stopPropagation();
+      const inside = menu.contains(document.activeElement);
+      menu.open = false;
+      if (inside) menu.firstChild.focus(); // back to the menu's own button, never a hidden tick
+    }, true);
     box.addEventListener('click', e => { // before the card's own Close runs
       if (!e.target.closest('.fg-pop .fg-x') || !root._opener) return;
       const b = root._opener; root._opener = null;
