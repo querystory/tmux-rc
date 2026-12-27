@@ -47,5 +47,8 @@ for (const [next, after, shown, answer, said] of CASES) demoTest(`a failed scrat
   assert.match(await page.textContent("#viewer-status"), said);
   closed = true;
   await page.waitForSelector('#viewer-to[hidden]', { state: "attached" });
-  await page.click("#viewer-reply img"); await page.fill("#viewer-reply", "Use A"); // read-only no more
+  await page.click("#viewer-reply img"); // read-only no more
+  assert.equal(await page.locator("#viewer-reply img").count(), 0);
+  await page.fill("#viewer-reply", "Use A");
+  assert.equal(await page.textContent("#viewer-status"), "");
 });

@@ -3507,9 +3507,8 @@ if _scratch_dir:
     @app.get("/api/scratch/{name}/pane")
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
-        composer, whose draft is kept by `id`, this very folder and no later one of its name.
-        And its title and icon, for the viewer's bar and the tab; an archived folder's are
-        all it has."""
+        composer. And its title and icon, for the viewer's bar and the tab; an archived
+        folder's are all it has."""
         root = Path(_scratch_dir)
         if archived:  # a live folder may have its name since
             page = scratch.named(scratch.archive(root), name) or {}
@@ -3520,7 +3519,7 @@ if _scratch_dir:
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 "about": scratch.about(root, name), "title": page.get("title"),
-                "icon": page.get("icon"), "id": page and f'{page["inode"]}:{name}'}
+                "icon": page.get("icon")}
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
