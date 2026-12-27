@@ -420,37 +420,14 @@ test("a tap on the merge nudge lands on its first PR's Not yet, and a hold there
     assert.ok(y >= 0 && y + height <= browser.PHONE.height, `${y} + ${height}`); // in view, not only shown
     assert.ok(await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).isVisible());
     await box.fill("Waits on another team's release");
-    await page.setViewportSize({ ...browser.PHONE, height: 1600 }); await page.waitForTimeout(3500);
-    // A press on the line or heading below as what `button` does moves it; whether it got through (live-lists.js).
-    const pressed = async (button) => {
-      const early = page.evaluate((n) => new Promise((done, failed) => {
-        setTimeout(() => failed(new Error("the next line never moved")), 8000);
-        const rows = () => [...document.querySelectorAll(".prs-view :is(article, .pr-group > summary)")].filter((el) => el.offsetHeight), id = (el) => el._pr?.number ?? el.parentElement.dataset.group;
-        const all = rows(), next = id(all[all.findIndex((el) => id(el) === n) + 1]);
-        const at = () => { const el = rows().find((el) => id(el) === next); return el?.querySelector("[data-pr-open]") || el; }, y = at().getBoundingClientRect().y;
-        const look = () => {
-          const el = at(), r = el?.getBoundingClientRect();
-          if (!r || Math.abs(r.y - y) < 4) return requestAnimationFrame(look);
-          let through = false;
-          document.addEventListener("pointerdown", () => { through = true; }, { once: true });
-          el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: r.x + r.width / 2, clientY: r.y > y ? r.bottom - 2 : r.y + 2 })); // on the part of it that is new there
-          done(through);
-        };
-        look();
-      }), Number(first));
-      await page.evaluate(() => {}); // it is watching
-      await button.click();
-      return early;
-    };
-    assert.equal(await pressed(line.locator(".pr-hold").getByRole("button", { name: "Hold" })), false, "the form closing");
+    await line.locator(".pr-hold").getByRole("button", { name: "Hold" }).click();
     await line.locator(".pr-chips", { hasText: "Held: Waits on another team's release" }).waitFor();
     await page.goto(page.url().replace(/#.*/, "#filter=attention"));
     await page.waitForFunction((was) => { const b = document.querySelector("#nudge b"); return b && b.textContent !== was; }, before);
     assert.equal(Number((await nudge.locator("b").textContent()).match(/^\d+/)?.[0] ?? 1), Number(before.match(/^\d+/)?.[0] ?? 1) - 1);
     assert.ok(!(await nudge.locator("span").textContent()).includes(`#${first} `));
     await page.goto(page.url().replace(/#.*/, "#view=prs")); // the line still open
-    await page.waitForTimeout(3500);
-    assert.equal(await pressed(line.getByRole("button", { name: "Unhold" })), false, "the hold lifted");
+    await line.getByRole("button", { name: "Unhold" }).click();
     await line.locator(".pr-chips", { hasText: "Held:" }).waitFor({ state: "detached" }); // the daemon's next look tells it again
   } finally { await demo.close(); }
 });

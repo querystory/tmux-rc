@@ -314,6 +314,34 @@ test("pins and recent pages that come or change places take no tap meant for wha
   } finally { await api.close(); }
 });
 
+test("what a pull request's hold moves, saved or lifted, takes no tap meant for what was there", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", "#view=prs", undefined, (page) => page.addInitScript(watch));
+    const line = page.locator(".prs-view article", { hasText: "#388" }), button = (name) => line.getByRole("button", { name, exact: true });
+    await line.locator("[data-pr-open]").click();
+    await button("Not yet").click();
+    await line.locator(".pr-hold textarea").fill("Waits on another team's release");
+    for (const name of ["Hold", "Unhold"]) {
+      await button(name).waitFor(); await pause(3500);
+      // Taps the line or heading under it as soon as that moves, on the part of it that is new there.
+      const early = page.evaluate(() => {
+        const rows = () => [...document.querySelectorAll(".prs-view :is(article, .pr-group > summary)")].filter((el) => el.offsetHeight), id = (el) => el._pr?.number ?? el.parentElement.dataset.group;
+        const all = rows(), next = id(all[all.findIndex((el) => id(el) === 388) + 1]);
+        const at = () => { const el = rows().find((el) => id(el) === next); return el.querySelector("[data-pr-open]") || el; }, y = at().getBoundingClientRect().y, spot = [];
+        return tapWhen(() => {
+          const el = at(), r = el.getBoundingClientRect();
+          spot.splice(0, 2, r.x + r.width / 2, r.y > y ? r.bottom - 2 : r.y + 2);
+          return Math.abs(r.y - y) >= 4 && el;
+        }, true, spot).then((pressed) => pressed || window.uncanceled);
+      });
+      await page.evaluate(() => {}); // it is watching
+      await button(name).click();
+      assert.equal(await early, false, name);
+    }
+  } finally { await api.close(); }
+});
+
 test("a pull request's line that took the place of another, or of a heading, is not picked by a long press there", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
