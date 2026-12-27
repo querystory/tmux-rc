@@ -1313,7 +1313,12 @@ function render(moved = false) {
   paintTab();
   // A hidden tab's page is drawn as it is seen (visibilitychange). Drawn even so: a move (route()
   // then focuses what it drew), and a pane not in the list, which may be one to leave.
-  if (document.hidden && !moved && (pane || !inPane)) return;
+  if (document.hidden && !moved && (pane || !inPane)) {
+    // What drawing also does: a prompt that has ended must not leave a password (updateComposer),
+    // an open Reply or a tapped answer's hold to the one after it.
+    updateComposer(); renderSidebar.answers.prune(panes); panes.forEach(isAnswered);
+    return;
+  }
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
   show("brand", wide || !list); show("find", wide || list);
@@ -2094,11 +2099,6 @@ async function pollState(signal) {
 // way Composer.edited does) but keep any with content, so text is not lost if the pane
 // reappears. The active pane's draft is the editor on screen, so it always stays.
 function pruneDrafts() {
-  // On every poll, drawn or not: a prompt that has ended must not leave a password (updateComposer),
-  // an open Reply or a tapped answer's hold to the one after it.
-  updateComposer();
-  renderSidebar.answers.prune(panes);
-  panes.forEach(isAnswered);
   // Text already in a pane's draft when its password prompt appeared was likely typed for
   // it: in any composer, active or not, it must not wait to be sent in the clear later.
   for (const p of panes) {

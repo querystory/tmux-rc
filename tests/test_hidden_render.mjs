@@ -15,6 +15,7 @@ function tab(active, panes = [{ pane_id: "%1" }]) {
   const seen = { tab: 0, page: 0 }, nothing = () => {};
   const context = { active, panes, launched: null, awayPane: null, WIDE: { matches: true }, isRunning: (p) => p.running,
     paintViewerForm: nothing, startState: nothing, restartDetail: nothing, fitViewport: nothing,
+    updateComposer: nothing, isAnswered: nothing, renderSidebar: { answers: { prune: nothing } },
     paintTab: () => seen.tab++, drawn: () => seen.page++,
     document: { hidden: true, addEventListener: (_, f) => { context.changed = f; } } };
   vm.runInNewContext(`${head} drawn(); }\n${listener}`, context);
@@ -61,15 +62,18 @@ test("a hidden tab still ends what a poll ends, draws a move and leaves a closed
 
     await page.fill("#secret", "not-a-password");
     const card = page.locator(`#side-list .sb-card:has(a[href*="${encodeURIComponent(asking.pane_id)}"])`);
-    const askAgain = async () => { // both prompts end and come back the same, all while hidden
+    const askAgain = async (between) => { // both prompts end and come back the same, all while hidden
       await hide(true);
-      set({ secret: false }, { activity: "running", question: null }); await polled();
+      set({ secret: false }, { activity: "running", question: null }); await polled(); await between?.();
       set({ secret: true }); await polled();
       await hide(false);
     };
     await card.getByRole("button", { name: "Reply" }).click();
     await page.waitForSelector("#side-reply");
-    await askAgain();
+    let fail; // the password's send, still out as its prompt ends
+    await page.route("**/compose", async (route) => { await new Promise((go) => { fail = go; }); await route.fulfill({ status: 500, json: {} }); });
+    await page.click("#send");
+    await askAgain(async () => { fail(); await page.getByText("Delivery could not be confirmed").first().waitFor({ state: "attached" }); });
     assert.equal(await page.inputValue("#secret"), "");
     assert.equal(await page.locator("#side-reply").count(), 0);
     await card.getByRole("button", { name: asking.question.options[0], exact: true }).click();
