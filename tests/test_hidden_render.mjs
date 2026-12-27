@@ -43,7 +43,7 @@ test("a hidden tab still ends what a poll ends, draws a move and leaves a closed
   const api = await demo.startDemo();
   try {
     const state = await (await fetch(`${api.base}/api/state`)).json();
-    const own = state.panes.find((p) => p.activity === "running" && !p.question), asking = state.panes.find((p) => p.question && p.activity === "waiting");
+    const own = state.panes.find((p) => p.activity === "running" && !p.question), asking = state.panes.find((p) => p.question?.options?.length && p.question.answer_style !== "cursor" && p.activity === "waiting");
     let panes, version = 100, polls = 0;
     const set = (mine, theirs) => { panes = state.panes.map((p) => p === own ? { ...p, ...mine } : p === asking ? { ...p, ...theirs } : p); };
     set({ secret: true });
@@ -54,18 +54,28 @@ test("a hidden tab still ends what a poll ends, draws a move and leaves a closed
         await route.fulfill({ json: { ...state, version: ++version, panes } }).catch(() => {}); polls++;
       });
     });
-    const polled = async () => { for (const to = polls + 3; polls < to;) await page.waitForTimeout(50); }; // the first may predate a change
+    const polled = async () => { // three, as the first may predate a change
+      for (let to = polls + 3, tries = 200; polls < to; await page.waitForTimeout(50)) assert.ok(tries--, `${to - polls} polls never came`);
+    };
     const hide = (away) => page.evaluate((away) => { window.away = away; document.dispatchEvent(new Event("visibilitychange")); }, away);
 
     await page.fill("#secret", "not-a-password");
-    await page.locator(`#side-list .sb-card:has(a[href*="${encodeURIComponent(asking.pane_id)}"])`).getByRole("button", { name: "Reply" }).click();
+    const card = page.locator(`#side-list .sb-card:has(a[href*="${encodeURIComponent(asking.pane_id)}"])`);
+    const askAgain = async () => { // both prompts end and come back the same, all while hidden
+      await hide(true);
+      set({ secret: false }, { activity: "running", question: null }); await polled();
+      set({ secret: true }); await polled();
+      await hide(false);
+    };
+    await card.getByRole("button", { name: "Reply" }).click();
     await page.waitForSelector("#side-reply");
-    await hide(true);
-    set({ secret: false }, { activity: "running", question: null }); await polled();
-    set({ secret: true }); await polled();
-    await hide(false);
+    await askAgain();
     assert.equal(await page.inputValue("#secret"), "");
     assert.equal(await page.locator("#side-reply").count(), 0);
+    await card.getByRole("button", { name: asking.question.options[0], exact: true }).click();
+    await card.locator(".sb-note").waitFor(); // the tapped answer holds the card
+    await askAgain();
+    assert.equal(await card.locator(".sb-note").count(), 0);
 
     await hide(true);
     await page.evaluate(() => { location.hash = "#view=heat"; });

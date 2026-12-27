@@ -721,6 +721,17 @@ test("Reply form refuses an expired launch", async () => {
   assert.equal(notices.at(-1), unavailable);
 });
 
+test("A password that failed to send comes back only while its prompt is open", async () => {
+  for (const open of [true, false]) {
+    const { context, nodes } = app({ panes: [{ pane_id: active, secret: true }], status: 500 });
+    nodes.secret.value = "not-a-password";
+    const sent = context.compose(active, nodes.secret);
+    context.panes[0].secret = open;
+    await sent;
+    assert.equal(nodes.secret.value, open ? "not-a-password" : "");
+  }
+});
+
 test("A listed pane is deliverable without launch grace", async () => {
   const { context, keyButtons, nodes, requests } = app({
     panes: [{ pane_id: active }], launched: null,

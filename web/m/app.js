@@ -2315,7 +2315,8 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
 // The draft is cleared as it goes, not when the reply lands: typing straight after Enter
 // is the next message, and clearing on the reply erased it. A failed send puts the sent
-// draft back in front of whatever was typed since (a password only into an empty field).
+// draft back in front of whatever was typed since (a password only into an empty field, while
+// the pane still asks for one).
 // A reply to a pane that needs you holds its card as a tapped answer does.
 // `birth`: the pane's incarnation the user confirmed; the server types nothing into another.
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
@@ -2347,7 +2348,7 @@ async function compose(id, value, birth, fields = {}) {
     // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
-    if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
+    if (secret) { if (active === id && !value.value && panes.find((p) => p.pane_id === id)?.secret) value.value = sent; } // the one field is the open pane's
     else owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
