@@ -340,6 +340,8 @@ def test_scratch_is_off_unless_configured(tmp_path):
 
 
 RESTART = """
+import os
+import sys
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 from openbus import server
@@ -349,6 +351,9 @@ server.accounts.report = lambda *_: {"profiles": []}
 server.scratch_sidecars.queue = lambda *_a, **_k: None
 server.tmux.rows = lambda *_: [["%1", "77"]]  # tmux's panes, never this machine's
 c = TestClient(server.app)
+if os.environ.get("BREAK_DRAW"):  # a saved page refused and the draw failing: no page, never it
+    server.scratch.page = lambda *_a, **_k: 1 / 0
+    sys.exit(print(c.get("/scratch/").status_code))
 tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]
 was, first = tag(), c.get("/scratch/").text
 server._redraw()  # the keeper's first draw
@@ -377,6 +382,8 @@ def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
         s = {k: [*v[:2], linked, boot or v[3]] for k, v in json.loads(saved.read_text()).items()}
         saved.write_text(json.dumps(s))
         (page / "index.html").write_text(f"<title>{now}</title>")
+        if want[1] == 0:
+            assert _probe({**env, "BREAK_DRAW": "1"}, tmp_path, RESTART) == [503]
         assert _probe(env, tmp_path, RESTART) == want
     (tmp_path / "other").mkdir()
     assert _probe({**env, "TMUXRC_SCRATCH_DIR": str(tmp_path / "other")}, tmp_path,

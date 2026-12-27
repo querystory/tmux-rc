@@ -3707,8 +3707,9 @@ def _fresh() -> bool:
     its id)."""
     if "key" not in _gallery:
         try:
-            return "drawn" in _gallery and (not (linked := _gallery["linked"]) or (
-                _gallery["boot"] == tmux.boot_id(strict=False) and linked.items() <= dict(
+            boot, linked = tmux.boot_id(strict=False), _gallery.get("linked")
+            return "drawn" in _gallery and (not linked or (
+                _gallery["boot"] == boot != "nobootid" and linked.items() <= dict(
                     map(tuple, tmux.rows("list-panes", "#{pane_id}\t#{pane_pid}"))).items()))
         except (OSError, subprocess.CalledProcessError, AttributeError):  # no tmux; mistyped
             return False
