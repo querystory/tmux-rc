@@ -2491,7 +2491,7 @@ $("menu-open").onclick = (e) => {
   // also the Dashboard it opens within.
   const rows = [...$("drawer-nav").children], here = [...rows].reverse().find((row) => $(row.dataset.via).getAttribute("aria-pressed") === "true");
   for (const row of rows) { row.hidden = $(row.dataset.via).hidden; row.setAttribute("aria-current", row === here ? "page" : "false"); }
-  for (const via of ["attention-tab", "compare-nav"]) text($("drawer-nav").querySelector(`[data-via="${via}"] .count`), $(via).querySelector(".count").textContent);
+  text($("drawer-nav").querySelector('[data-via="attention-tab"] .count'), $("attention-count").textContent);
   openRecent();
   // ☰ first, so closing returns there even when an edge swipe opened it (and not to search, whose
   // focus would bring the keyboard back); then the drawer, not its first row: no ring until Tab.

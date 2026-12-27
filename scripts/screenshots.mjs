@@ -130,7 +130,7 @@ const SHOTS = [
   // Side by side (docs/design/side-by-side.md): New session's compare mode, its place in the
   // ☰ drawer, the runs waiting on a pick, and one of them with two reports in.
   ["mobile-compare-new", PHONE, "light", "", composeRun],
-  ["mobile-compare-drawer", PHONE, "light", "", (page) => press(page, "#menu-open")],
+  ["mobile-compare-drawer", PHONE, "light", "", async (page) => { await page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent); await press(page, "#menu-open"); }],
   ["mobile-compare-runs", PHONE, "light", "#view=compare", async (page) => { await page.click('[data-act="runs"]'); await page.waitForSelector(".sbs-run"); }],
   ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],

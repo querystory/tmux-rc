@@ -201,7 +201,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
-    row.querySelector(".count").textContent = open.length || ""; // its icon and count are there from boot (app.js)
+    for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
     row.title = open.length ? `Side by side: ${todo}` : "Side by side"; // the folded rail shows neither label nor count
     const run = current();
     if (run) at = run.id;
@@ -252,8 +252,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     loading = true;
     try { got = await request("/api/side-by-side"); } catch { /* asked again below */ }
     if (mine !== lists) return; // a later list, or a tap's answer, is newer than this one
+    if (!got) { stamp = null; return; } // so the next state asks again, and the view says it is reading, not empty
     loading = false;
-    if (!got) { stamp = null; return; } // so the next state asks again
     ({ runs, most, longest = Infinity, server, quick = {} } = got);
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
     render();

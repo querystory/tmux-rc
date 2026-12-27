@@ -566,8 +566,9 @@ demoTest("a run started or picked on another client shows up here", async (api) 
 demoTest("with no comparisons the place is still there, and its view says what it is and starts one", async (api) => {
   const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs = []; }));
   await openSideBySide(page);
+  await page.locator('.sbs-card h3:has-text("Nothing here yet")').waitFor();
   await page.click('.sbs-card .start-session[data-act="new"]');
-  await page.waitForFunction(() => /Start one agent instead/.test(document.getElementById("launch-several").textContent)); // New session's sheet, comparing
+  await page.locator('#launch-dialog[open] #launch-several:has-text("Start one agent instead")').waitFor(); // New session's sheet, comparing
 });
 
 demoTest("an older list never replaces a newer one, and a failed one is asked for again", async (api) => {
@@ -575,10 +576,11 @@ demoTest("an older list never replaces a newer one, and a failed one is asked fo
   const slow = new Promise((go) => { free = go; });
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     await page.route("**/api/side-by-side", async (r) => { const n = ++asked; if (n === 1) return r.abort(); // the first fails
-      const res = await r.fetch(), d = await res.json(); d.runs[0].pick = pick; if (n === 3) await slow; return r.fulfill({ json: d }); });
+      const was = pick, res = await r.fetch(), d = await res.json(); d.runs[0].pick = was; if (n === 3) await slow; return r.fulfill({ json: d }); });
     await statePolls(page, () => new Promise((go) => { setTimeout(go, 300); }), (d) => { d.version = ++version; });
   });
-  await openSideBySide(page); // there at all: asked again after the failure
+  await page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent); // asked again after the failure
+  await openSideBySide(page);
   await page.waitForFunction(() => document.querySelector(".sbs-entry"));
   while (asked < 3) await page.waitForTimeout(50); // opening the view asked: that one is slow, and knows no pick
   pick = 0;
