@@ -349,6 +349,27 @@ test("what a pull request's hold moves, saved or lifted, takes no tap meant for 
   } finally { await api.close(); }
 });
 
+test("the usage meters take no tap meant for what stood where they appear", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    let go;
+    const ready = new Promise((r) => { go = r; });
+    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", "#filter=attention", undefined, async (page) => {
+      await page.addInitScript(watch);
+      await page.route("**/api/usage*", async (route) => { await ready; await route.fallback().catch(() => {}); });
+    });
+    await page.locator("#restore").waitFor(); await pause(3500);
+    const early = page.evaluate(() => {
+      const r = document.querySelector("#restore").getBoundingClientRect(), spot = [r.x + r.width / 2, r.y + r.height / 2];
+      return tapWhen(() => document.elementFromPoint(...spot)?.closest("#usage"), true, spot);
+    });
+    await page.evaluate(() => {}); go(); // it is watching
+    assert.equal(await early, false);
+    await pause(300);
+    assert.equal(new URL(page.url()).hash, "#filter=attention", "Plan usage opened");
+  } finally { await api.close(); }
+});
+
 test("a pull request's line that took the place of another, or of a heading, is not picked by a long press there", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {

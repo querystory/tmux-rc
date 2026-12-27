@@ -341,7 +341,7 @@ function notice(message = "", ms = 0, action = null) {
   if (message && ms) noticeTimer = setTimeout(() => notice(), ms);
 }
 
-const accounts = setupAccounts({ request, post, licon, notice, repaint: () => paintLive(() => { paintUsage(); render(); paintSettings(); }),
+const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) => paintLive(() => { first?.(); paintUsage(); render(); paintSettings(); }),
   // An account picked: this very screen, in a URL that names it (or none, for All).
   navigate: (acct) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", { acct }),
   sessions: () => [...new Set(panes.filter((p) => !onPeer(p)).map((p) => p.session).filter(Boolean))], // a sign-in is this machine's
