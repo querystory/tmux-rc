@@ -420,6 +420,15 @@ def test_preview_then_launch(desk, tmp_path):
     assert argv[-1].endswith("Mind the fan.")
 
 
+def test_a_second_opinion_starts_like_a_handoff_and_says_it_reviews(desk, tmp_path):
+    r = desk.post("handoff", brief="Second opinion: review this folder.", review=True)
+    assert r.status_code == 200 and desk.sent == []  # no model writes it
+    (session, title, argv), kw = desk.opened[0]
+    assert (session, title, kw["cwd"], argv[-1]) == (
+        "work", "Pump (Codex review)", str(tmp_path), "Second opinion: review this folder.")
+    assert handoff.window_title("", "codex", review=True) == "Codex review"
+
+
 def test_a_reused_pane_id_never_lends_its_old_title(desk, monkeypatch):
     monkeypatch.setitem(desk.shown, "agent_token", desk.live.token)
     server.app.state.watcher.states[0]["birth"] = "1111"

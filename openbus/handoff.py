@@ -437,7 +437,8 @@ def launch_argv(target: str, brief: str, account_dir: str | None = None) -> list
     return accounts.command(target, account_dir, argv) if account_dir else argv
 
 
-def window_title(source_title: str, target: str) -> str:
-    """The original session's title, tagged with the agent that has it now."""
+def window_title(source_title: str, target: str, *, review: bool = False) -> str:
+    """The original session's title, tagged with the agent that has it now, or reviews it."""
     clean = _clean_line(source_title, 28).strip()
-    return f"{clean} ({label(target)})"[:40] if clean else f"{label(target)} handoff"
+    tag = label(target) + (" review" if review else "")
+    return f"{clean} ({tag})"[:40] if clean else tag if review else f"{tag} handoff"

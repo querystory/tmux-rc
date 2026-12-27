@@ -1384,8 +1384,10 @@ function drawPage(moved = false) {
   const account = pane && accounts.badge(pane.pane_id);
   show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !!pane && !onPeer(pane) && AGENT_TOOLS.has(pane.tool));
-  html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
+  for (const [id, icon, label] of [["move-agent", "bot", "Move to another agent…"], ["second-opinion", "eye", "Second opinion…"]]) {
+    show(id, !!pane && !onPeer(pane) && AGENT_TOOLS.has(pane.tool));
+    html($(id), `${licon(icon, 18)}<span>${label}</span>`);
+  }
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
   if (account) $("pane-location").insertAdjacentHTML(wide ? "beforeend" : "afterbegin", wide ? ` · ${account}` : `${account} `);
@@ -3485,7 +3487,8 @@ $("move-pane").onclick = async () => {
   $("move-dialog").showModal();
 };
 const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
-$("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
+for (const [id, review] of [["move-agent", false], ["second-opinion", true]])
+  $(id).onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active), review); };
 window.addEventListener("hashchange", route);
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the

@@ -309,6 +309,7 @@ class HandoffPreviewBody(HandoffBody):
 
 class HandoffLaunchBody(HandoffBody):
     brief: str = Field(max_length=20_000)
+    review: bool = False  # a second opinion: the brief asks the agent to review, not take over
 
 
 class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likewise
@@ -2888,7 +2889,7 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
 def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
     """Start the target agent on the reviewed brief, in a new window of the same session and
     cwd. The source pane is left as it is."""
-    detail, name = f"agent={body.agent}", handoff.label(body.agent)
+    detail, name = f"agent={body.agent}{' review' * body.review}", handoff.label(body.agent)
     try:
         profile = _handoff_profile(body)
         argv = handoff.launch_argv(body.agent, body.brief, profile and profile["dir"])
@@ -2898,7 +2899,7 @@ def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
                      f"{AGENTS[body.agent]['commands'][0]} is not on the tmux session's PATH, "
                      "so no window could start it")
             _require(os.path.isdir(pane.cwd), 409, "the agent's working directory no longer exists")
-            title = handoff.window_title(_pane_title(pane), body.agent)
+            title = handoff.window_title(_pane_title(pane), body.agent, review=body.review)
             new = tmux.new_window(pane.session, title, argv, cwd=pane.cwd)
             status = _handoff_started(new, body.agent)
     except HTTPException as e:

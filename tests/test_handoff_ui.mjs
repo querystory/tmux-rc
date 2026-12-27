@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { BRIEF_LIMIT, briefBytes, byteLabel, consent, targetChoices } from "../web/m/handoff.js";
+import { BRIEF_LIMIT, briefBytes, byteLabel, consent, reviewPrompt, targetChoices } from "../web/m/handoff.js";
 
 const options = (over = {}) => ({
   source_label: "Claude", evidence_kind: "transcript", size: 84_000, native_targets: ["codex"],
@@ -40,4 +40,10 @@ test("the brief's size is what the server will start, heading included", () => {
   assert.equal(briefBytes("- go"), "Handoff:\n\n- go".length);
   assert.equal(briefBytes("é".repeat(BRIEF_LIMIT / 2)), BRIEF_LIMIT);
   assert.equal(byteLabel(1_500_000), "1.5 MB");
+});
+
+test("a second opinion asks for one review of this folder's work, read by the person", () => {
+  const told = reviewPrompt(options());
+  for (const part of [/^Second opinion: Claude has been working in this folder/, /uncommitted changes/, /most serious first/, /Only read/, /Then wait for me\.$/]) assert.match(told, part);
+  assert.ok(briefBytes(told) < BRIEF_LIMIT);
 });
