@@ -129,7 +129,7 @@ _CODEX_SEEN: dict[Path, tuple[float, bool]] = {}  # dir -> (when answered, the a
 CODEX_FRESH = 3.0  # seconds a `codex login status` answer is kept
 
 
-def _codex_logins(dirs: list[Path]) -> dict[Path, bool]:
+def codex_logins(dirs: list[Path]) -> dict[Path, bool]:
     """Whether Codex itself says each dir is signed in. Its login may live in the OS keyring
     (cli_auth_credentials_store), where no file shows it; `codex login status` sees both.
     The stale ones are asked at once (up to 8, a bound on processes), so a pass waits about
@@ -255,7 +255,7 @@ def _profiles(pane_dirs) -> list[dict]:
     used, dirty, out = {e.get("color") for e in store.values()}, False, []
     ask = [Path(c) for c, t in found.items() if t == "codex" and not store.get(c, {}).get("hidden")
            and not (Path(c) / "auth.json").exists()]
-    codex_says = _codex_logins(ask)
+    codex_says = codex_logins(ask)
     for config, provider in found.items():
         entry = store.get(config, {})
         if entry.get("hidden"):  # before identity(): a forgotten dir costs no codex call

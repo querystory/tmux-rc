@@ -131,10 +131,12 @@ def check() -> int:
     if google_quota.credits_off():
         print("WARN     agy leaves Google One AI credits unused on its personal login: set "
               f'"useG1Credits": true in {google_quota.settings()}')
-    for config, provider in accounts.in_home().items():
-        if animations.on(provider, config) and accounts.identity(provider, Path(config)):
-            print(f"WARN     {accounts.tilde(config)} has animations on, which can cost tokens: "
-                  "turn them off in Settings, Accounts (docs/agent-setup.md)")
+    animated = {Path(c): p for c, p in accounts.in_home().items() if animations.on(p, c)}
+    codex_says = accounts.codex_logins([c for c, p in animated.items() if p == "codex"])
+    for config, provider in animated.items():
+        if accounts.identity(provider, config, codex_says.get(config, False)):
+            print(f"WARN     {accounts.tilde(str(config))} has animations on, which can cost "
+                  "tokens: turn them off in Settings, Accounts (docs/agent-setup.md)")
     if problems:
         print("Fix with `make install-agent-hooks`, or the make target named beside a unit.")
         return 1

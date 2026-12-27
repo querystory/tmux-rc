@@ -11,7 +11,7 @@ from unittest import mock
 
 import pytest
 
-from openbus import animations
+from openbus import accounts, animations
 from scripts import agent_hooks as hooks
 from tests.helpers import executable
 
@@ -183,14 +183,20 @@ def test_check_warns_while_an_account_animates(tmp_path, monkeypatch, capsys, st
     for var, value in {"HOME": tmp_path, "XDG_STATE_HOME": tmp_path / "state", "PATH": ""}.items():
         monkeypatch.setenv(var, str(value))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    name, _, *rest = animations.SETTINGS["claude"]  # never this machine's own managed settings
-    monkeypatch.setitem(animations.SETTINGS, "claude", (name, tmp_path / "none", *rest))
+    for agent, (name, _, *rest) in list(animations.SETTINGS.items()):  # never this machine's own
+        monkeypatch.setitem(animations.SETTINGS, agent, (name, tmp_path / "none", *rest))
     config = tmp_path / ".claude-side"
     config.mkdir()
     (config / ".claude.json").write_text('{"oauthAccount": {"accountUuid": "u-side"}}')
     (config / "settings.json").write_text(json.dumps({"prefersReducedMotion": still}))
+    codex = tmp_path / ".codex"  # signed in through the OS keyring: no auth.json
+    codex.mkdir()
+    (codex / "config.toml").write_text("[tui]\nanimations = false\nwhimsy = false\n" * still)
+    monkeypatch.setattr(accounts, "_codex_status", lambda config: config == codex)
     hooks.check()
-    assert ("WARN     ~/.claude-side has animations on" in capsys.readouterr().out) != still
+    out = capsys.readouterr().out
+    for config in (".claude-side", ".codex"):
+        assert (f"WARN     ~/{config} has animations on" in out) != still
     assert not (tmp_path / "state").exists()  # it only looks
 
 

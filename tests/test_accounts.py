@@ -205,7 +205,7 @@ def test_codex_is_asked_about_that_dir_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "server_path", lambda: str(bin_dir))
     monkeypatch.setattr(accounts, "_CODEX_SEEN", {})
     monkeypatch.setattr(accounts, "_codex_status", CODEX_STATUS)
-    ask = lambda d: accounts._codex_logins([d])[d]  # noqa: E731
+    ask = lambda d: accounts.codex_logins([d])[d]  # noqa: E731
     monkeypatch.setenv("CODEX_HOME", "/elsewhere")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
     assert ask(tmp_path / "in") and not ask(tmp_path / "out")  # exit 1: no
