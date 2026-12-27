@@ -775,7 +775,7 @@ export function renderGraphView(root, panes, ctx) {
     // An open Top menu takes Escape first, wherever the focus is in the view: captured, before the
     // map's own Escape (closing a session) or full screen's.
     root.addEventListener('keydown', e => {
-      const menu = e.key === 'Escape' && [...root.querySelectorAll('.fg-top[open]')].find(m => m.checkVisibility()); // a hidden one is no menu
+      const menu = e.key === 'Escape' && [...root.querySelectorAll('.fg-top[open]')].find(m => m.getClientRects().length); // a hidden one is no menu
       if (!menu) return;
       e.preventDefault(); e.stopPropagation();
       const inside = menu.contains(document.activeElement);
@@ -860,7 +860,8 @@ export function renderGraphView(root, panes, ctx) {
   root._shown = mode === 'Live' ? src.shown : [];
   root._ctl.sync(); root._topSel.sync(); root._groups();
   root.classList.toggle('sess', !src.radial); root.classList.toggle('hist', mode === 'History');
-  if (src.radial) root._topSel.open = false; // the radial has no top row: its menu goes with the picture
+  root._topSel.hidden = style() === 'Radial'; // the radial has no top row: its menu goes with the style picked,
+  if (root._topSel.hidden) root._topSel.open = false; // drawn or not
   const g = root._g, want = root._lens;
   // The remembered lens once it can show: Account waits for the accounts, and is gone with one.
   if (want && LENSES.some(l => l[0] === want) && (want !== 'account' || ctx.several())) { root._lens = null; if (g.lens() !== want) g.setLens(want); }

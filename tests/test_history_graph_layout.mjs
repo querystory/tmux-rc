@@ -160,3 +160,12 @@ test("an account named after an address never shows it, and the busiest box keep
   const B = layout({ areas, sessions: skew, links: [] }, 358, 1e4, 18, 30, ["account"]).boxes;
   assert.ok(B[0][1] > B.at(-1)[1] * 1.5, `the busiest box is wider: ${B.map((b) => Math.round(b[1]))}`);
 });
+
+test("accounts that start alike show from where they first differ", () => {
+  for (const pair of [["codex-company-northamerica-southamerica-production", "codex-company-southamerican-northamerican-production"],
+    ["codex-company-reviewalpha-northern", "codex-company-reviewbravo-northeastorganization"]]) {
+    const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: i % 10 ? "codex" : [...pair, "codex-lab"][(i / 10) % 3], account_dir: "" }));
+    const first = [...layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["account", "tool"]).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
+    assert.ok(new Set(first).size === first.length && !first.some((t) => /\d$/.test(t)), `${pair}: ${first}`);
+  }
+});

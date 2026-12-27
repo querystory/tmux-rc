@@ -110,16 +110,12 @@ function topRow(nodes, W, top) {
   const left = R - MIN * small.filter(Boolean).length, big = share.reduce((a, f, i) => a + (small[i] ? 0 : f), 0) || 1;
   const asked = share.map((f, i) => small[i] ? MIN : Math.max(MIN, left * f / big)), over = Math.min(1, R / asked.reduce((a, w) => a + w, 0));
   const widths = asked.map(w => w * over), space = i => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
-  // Each line fitted to its box. A line cut where another box's differs only later keeps its end
-  // instead ("…north", "…south"); boxes alike even so are numbered.
+  // A line cut where another box's line starts the same way shows from where they first
+  // differ instead ("company-northamerica…" and "company-southamerican…" read "…northa…" and
+  // "…southa…"); boxes alike even so are numbered.
   let fitted = lines.map((l, i) => l.map(v => fit(v, space(i))));
-  // The word of a line no other box's has ("north" of company-north-work), else its end.
-  const own = (i, j) => { // one that fits whole, else one whose cut still matches no other box's, else none (its end)
-    const words = lines[i][j].split(/[-_. ]/).filter(w => w && !lines.some((l, k) => k !== i && l[j]?.split(/[-_. ]/).includes(w))), shown = w => fit(w, space(i));
-    return words.find(w => !shown(w).endsWith('…')) || words.find(w => !lines.some((l, k) => k !== i && l[j]?.includes(shown(w).slice(0, -1))));
-  };
-  fitted = fitted.map((f, i) => f.map((v, j) => v.endsWith('…') && lines.some((l, k) => k !== i && l[j] != null && l[j] !== lines[i][j] && l[j].startsWith(v.slice(0, -1)))
-    ? own(i, j) ? fit(own(i, j), space(i)) : `…${lines[i][j].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : v));
+  const from = (i, j) => Math.max(0, ...lines.map((l, k) => { if (k === i || l[j] == null) return 0; let p = 0; while (p < l[j].length && l[j][p] === lines[i][j][p]) p++; return p; }));
+  fitted = fitted.map((f, i) => f.map((v, j) => { const p = v.endsWith('…') ? from(i, j) : 0; return p >= v.length - 1 ? `…${fit(lines[i][j].slice(p), space(i) - 8)}` : v; }));
   fitted = fitted.map((f, i) => fitted.some((g, j) => j !== i && g.join() === f.join()) ? [...f.slice(0, -1), `${fit(f.at(-1), space(i) - 16)} ${i + 1}`] : f);
   let x = 2;
   return groups.map(([id, ms], i) => {
