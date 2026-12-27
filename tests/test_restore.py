@@ -125,13 +125,17 @@ def test_dead_server_is_offered_and_a_live_one_is_not(server, tmp_path, monkeypa
 def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
         server, tmp_path, monkeypatch):
     history = History(tmp_path / "h.db")
-    server()
-    tmux("new-session", "-d", "-s", "old", "-c", str(tmp_path))
-    tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
-    with monkeypatch.context() as m:  # saved before this release, tmux-ide's session too
-        m.setattr(R.tmux, "INTERNAL_SESSION_PREFIX", "\0")
-        R.Recorder(history).tick([], now=1000)
-    stop()
+
+    def before_this_release(*sessions, now):  # saved with tmux-ide's sessions in it too
+        server()
+        for name in sessions:
+            tmux("new-session", "-d", "-s", name, "-c", str(tmp_path))
+        with monkeypatch.context() as m:
+            m.setattr(R.tmux, "INTERNAL_SESSION_PREFIX", "\0")
+            R.Recorder(history).tick([], now=now)
+        stop()
+    before_this_release("old", "_tmux-ide-chrome", now=1000)
+    before_this_release("_tmux-ide-chrome", now=1500)  # newer, and only tmux-ide's
     server()  # a replacement: the user closes their session while tmux-ide keeps it up
     tmux("new-session", "-d", "-s", "mine")
     tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
