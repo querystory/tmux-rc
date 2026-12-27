@@ -86,6 +86,10 @@ pace. It is cut from the digest the page is drawn from, so the two cannot disagr
 card gives the verdict three lines: the model is told the length that fits, and the card
 cuts a longer one there, because the daily page a tap away has it whole.
 
+The Needs you panel closes with how long agents waited on the user yesterday, summed from
+the [ask log](ask-log.md). It is arithmetic over recorded times, so it is a rule, and the
+model never sees it.
+
 ## Scoring a model against a hand-written digest
 
 The eval runs the model on frozen facts and compares it with a digest a person wrote from

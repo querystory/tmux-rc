@@ -118,7 +118,7 @@ from . import (  # noqa: E402
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
-from .history import History, default_path, pane_key  # noqa: E402
+from .history import History, default_path, duration, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .peers import Fleet, PeerProxy  # noqa: E402
@@ -966,6 +966,19 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
                                  "(24h, 7d) up to 90 days") from None
 
 
+@app.get("/api/history/asks")
+def get_asks(window: str = "7d"):
+    """Every Needs-you ask of the window: pane, session, PRs, when it came and ended, and
+    whether it was answered from tmux-rc (docs/design/ask-log.md)."""
+    try:
+        span = duration(window)
+    except ValueError:
+        raise HTTPException(400, "window is a count of hours or days (24h, 7d) up to 90 days") \
+            from None
+    now = time.time()
+    return {"asks": _history().asks(now - span, now)}
+
+
 class GoalBody(BaseModel):
     goal: int | None = Field(..., ge=1, le=999)  # required; an explicit null clears it
 
@@ -1412,7 +1425,8 @@ def _emit_live_round(
         logger.debug("live emit failed", exc_info=True)
 
 
-def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None, reply: bool = False):
+def _pane_input(pane_id: str, *, invalidate: bool = True, watcher=None,
+                reply: bool | str = False):
     """push.pane_input on the app's watcher unless one is given."""
     return pane_input(watcher or getattr(app.state, "watcher", None), pane_id,
                       invalidate=invalidate, reply=reply)
@@ -1548,12 +1562,12 @@ def _redrawn(pane_id: str, before: str) -> bool:
     return False
 
 
-def _is_reply(w, pane_id: str, body: SendBody) -> bool:
+def _is_reply(w, pane_id: str, body: SendBody) -> bool | str:
     """Whether these keys reply to the pane, which wakes a snoozed one even if the agent
     ignores them: a menu answer, a submitted draft, an Enter, or a walk's select. Typing
     and a walk's other steps do not."""
-    if body.question:
-        return True
+    if body.question:  # the menu key it picks: the ask log keeps which
+        return body.keys
     if body.literal:  # only typed text gets the Enter (tmux.send_keys)
         return body.enter
     if body.picker is None:

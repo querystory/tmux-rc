@@ -499,6 +499,7 @@ class Watcher:
         self._pool = ThreadPoolExecutor(max_workers=TICK_WORKERS, thread_name_prefix="tick")
         self._server: str | None = None
         self._checkpointed: dict[str, tuple] = {}
+        self._asks: dict[str, str] | None = None  # uid -> ask_id of its open ask (ask log)
         self._boot: dict[
             str, dict
         ] = {}  # pane_id -> bootstrap {summary, name, events, ts, seq}; ts/seq gate refreshes
@@ -1346,8 +1347,45 @@ class Watcher:
                 self.history.record([{**s, "activity": "unknown", "subagents": [], "agents": 0}
                                      if s.get("pane_id") in unread else s
                                      for s in self.states], current, births=self._birth)
+                self._record_asks(current, unread, now)
             else:
                 self._collection_failed = True
+
+    def _record_asks(self, server: str, unread: set, now: float) -> None:
+        """Log each Needs-you ask as it comes and ends (docs/design/ask-log.md). A pane
+        whose screen went unread this tick keeps its ask as it was."""
+        cards = {pane_key(server, s["pane_id"], self._birth.get(s["pane_id"])): s
+                 for s in self.states if s.get("pane_id")}
+        read = {u: s for u, s in cards.items() if s["pane_id"] not in unread
+                and s.get("parsed_at") and s.get("parse_ok") is not False}
+        try:
+            if self._asks is None:
+                self._asks = self.history.open_asks(server)
+            ended = [u for u, a in self._asks.items()
+                     if (u in read or u not in cards) and read.get(u, {}).get("ask_id") != a]
+            asked = [{"uid": u, "ask_id": s["ask_id"], "session": s.get("session"),
+                      "cwd": s.get("cwd"), "asked": s.get("state_since") or now,
+                      "prs": json.dumps([f'{p["repo"]}#{p["number"]}' for p in s.get("prs") or ()])}
+                     for u, s in read.items()
+                     if s.get("ask_id") and self._asks.get(u) != s["ask_id"]]
+            if ended or asked:
+                self.history.record_asks(ended, asked, now)
+        except (OSError, sqlite3.Error):
+            logger.warning("Could not log asks; retrying next tick", exc_info=True)
+            return
+        for u in ended:
+            del self._asks[u]
+        self._asks.update((a["uid"], a["ask_id"]) for a in asked)
+
+    def note_reply(self, pane_id: str, option: str | None) -> None:
+        """A reply from tmux-rc reached the pane: mark its open ask, if any, answered here."""
+        if self.history is None or not self._server:
+            return
+        try:
+            self.history.answered_here(
+                pane_key(self._server, pane_id, self._birth.get(pane_id)), option)
+        except (OSError, sqlite3.Error):
+            logger.warning("Could not log a reply", exc_info=True)
 
     # Fields the phone's DECK renders (order matters — it drives swipe/list). Live frame
     # text is NOT here (that's /api/live's job); a spinner tick must not wake the state

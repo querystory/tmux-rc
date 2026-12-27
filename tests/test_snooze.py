@@ -530,3 +530,27 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
     assert w.is_snoozed("%4")
     call("type_in_pane", text="go", press_enter=True)
     assert not w.is_snoozed("%4")
+
+
+def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(tmp_path: Path):
+    """docs/design/ask-log.md: one row per ask, no words; a restart or an unread screen
+    neither repeats nor ends an ask, a reply from here marks it, and so does its key."""
+    w, h = _watcher(tmp_path)
+    w._record_asks("srv-1", set(), 100.0)
+    with push.pane_input(w, "%4", reply="1"):  # a menu answer, sent from tmux-rc
+        pass
+    w = _restarted(h)
+    _show(w)
+    w._record_asks("srv-1", set(), 150.0)  # the same ask, seen again by the next daemon
+    _show(w, activity="running", waiting_on=None)
+    w._record_asks("srv-1", {"%4"}, 160.0)  # its screen went unread: no ending yet
+    w._record_asks("srv-1", set(), 200.0)
+    _show(w, prompt="Deploy staging too?")
+    w._record_asks("srv-1", set(), 300.0)
+    with push.pane_input(w, "%4", reply=True):  # typed: answered here, no key kept
+        pass
+    w._publish_states([], record_history=False)  # the pane closed
+    w._record_asks("srv-1", set(), 400.0)
+    rows = [(r["asked"], r["ended"], r["here"], r["option"]) for r in h.asks(0, 1000)]
+    assert rows == [(100.0, 200.0, 1, "1"), (300.0, 400.0, 1, None)]
+    assert "Approve deploy?" not in json.dumps(h.asks(0, 1000))

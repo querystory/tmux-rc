@@ -270,7 +270,8 @@ def gather(now: float) -> dict:
                    "pace": (now * 1000 - w["start"]) / (w["resets_at"] - w["start"]) * 100}
                   for a in accounts for w in a["windows"]
                   if w["window"] == "7d" and w.get("start")],
-        "cleanup": prunable(trees, changes, cwds, now)}
+        "cleanup": prunable(trees, changes, cwds, now),
+        "asks": api("history/asks?window=24h")["asks"]}
 
 
 def sentences(text: object, repos: set[str], leaky: bool = False) -> list[str]:
@@ -293,6 +294,11 @@ def lay(reg: dict, facts: dict) -> dict:
                 "rounds": statistics.median([c["rounds"] for c in landed] or [0])}
 
     total = week(effort) or 1
+    # How long the day's answered asks waited on the user (docs/design/ask-log.md).
+    waits = [(a["ended"] - a["asked"], a["here"]) for a in facts.get("asks", ()) if a["ended"]]
+    waited = waits and {"n": len(waits), "total": sum(w for w, _ in waits),
+                        "typical": statistics.median(w for w, _ in waits),
+                        "here": sum(h for _, h in waits)}
     # The week's work, and whatever still waits on the user however long it has sat.
     live = {c["key"]: c for c in facts["changes"] if c["at"] >= now - 7 * DAY or c["need"]}
 
@@ -367,7 +373,7 @@ def lay(reg: dict, facts: dict) -> dict:
     return {"now": now, "themes": themes, "drawn": drawn, "actions": actions,
             "coordination": week([""]), "cuts": cuts,
             "landed": sum(c["moved"] for c in landed(0, 7)), "weeks": weeks,
-            "usage": facts["usage"], "cleanup": facts["cleanup"],
+            "usage": facts["usage"], "cleanup": facts["cleanup"], "waited": waited,
             "pace": ("Running hot" if any(u["projected"] >= 100 for u in facts["usage"])
                      else "On pace"),
             # What has no theme yet: changes, and worktrees with real effort and no change.
@@ -455,6 +461,18 @@ def key(last: str) -> str:
         "main", "held", "open", "stuck")) + last + "</div>"
 
 
+def span(seconds: float) -> str:
+    minutes = round(seconds / 60)
+    return f"{minutes // 60}h {minutes % 60}m" if minutes >= 60 else f"{minutes}m"
+
+
+def waited(w: dict | list) -> str:
+    if not w:
+        return ""
+    return (f'<p class="pick">Agents waited on you {span(w["total"])} over {w["n"]} asks '
+            f'yesterday, {span(w["typical"])} typical; {w["here"]} answered from tmux-rc.</p>')
+
+
 def daily(d: dict) -> str:
     """Direction A of the design: the picture first, one dot per change by theme and stage."""
     columns = {"In progress": ("open", "ready", "stuck"), "Your machine": ("held",),
@@ -480,7 +498,8 @@ def daily(d: dict) -> str:
                   '<p class="pick" aria-live="polite">'
                   "Bright dots moved yesterday. Tap one to see what it is.</p>"
                   + key('<span><i class="d ready need"></i>&nbsp;needs you</span>'))
-            + panel("Needs you", "".join(acts) or '<p class="pick">Nothing is waiting on you.</p>')
+            + panel("Needs you", ("".join(acts) or '<p class="pick">Nothing is waiting on you.</p>')
+                    + waited(d["waited"]))
             + (bars and panel("Plan usage", f'<div class="pace"><b>{d["pace"]}</b>'
                               f'<div class="bars">{bars}</div></div>'))
             + (spare and f"<details><summary>{len(d['cleanup'])} worktrees are safe to remove"

@@ -101,6 +101,8 @@ def test_endpoint_validates_range(tmp_path, monkeypatch):
     client = TestClient(app)
     assert client.get("/api/history?window=bogus").status_code == 400
     assert client.get("/api/history?window=all").json()["samples"][0]["n"] is None
+    assert client.get("/api/history/asks?window=all").status_code == 400
+    assert client.get("/api/history/asks").json() == {"asks": []}
 
 
 def test_endpoint_pages_back_with_before(tmp_path, monkeypatch):
@@ -561,7 +563,8 @@ def test_query_memoizes_repeated_payload_ids(tmp_path, monkeypatch):
     assert gaps
 
 
-def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp_path, monkeypatch):
+def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(
+        tmp_path, monkeypatch, caplog):
     import shutil
     from pathlib import Path
     from types import SimpleNamespace
@@ -587,7 +590,7 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
     h2 = History(path)
     with h2.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
-        assert db.execute("PRAGMA freelist_count").fetchone()[0] > 0
+    assert "Skipping history database VACUUM: less than" in caplog.text  # pages stay free
     assert h2.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
     # ":memory:" path must be a safe no-op without calling disk_usage.
@@ -622,7 +625,7 @@ def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, mon
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
 
-def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
+def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch, caplog):
     import sqlite3
 
     monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
@@ -641,7 +644,7 @@ def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
 
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
-        assert db.execute("PRAGMA freelist_count").fetchone()[0] > 0
+    assert "Skipping history database VACUUM: WAL checkpoint is busy" in caplog.text
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
 
