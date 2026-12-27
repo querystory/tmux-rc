@@ -388,7 +388,8 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 // Paints nobody asked for go through showMoves(): what they move is seen to move. The sidebar and the
 // phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's sessions.
 let listShown = false; // the first list to load is not news
-const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
+// The banners count one by one, wherever their box (display: contents) is placed.
+const kids = (box, which = "*") => [...$(box).children].flatMap((node) => node.id === "banners" ? [...node.children] : node).filter((node) => node.matches(which));
 // (forget() takes a list by its place here.)
 const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
