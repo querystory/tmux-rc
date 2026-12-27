@@ -7,7 +7,7 @@ import { esc, since, home } from "/m/pane-model.js";
 const key = (wid, p) => `${wid}:${p.index}`;
 const WORKING = new Set(["running", "compacting"]); // mid-task when tmux died: an idle time would read 0s
 
-export function setupRestore({ mount, request, slow, logos, licon, notice, running, open, opened, closed }) {
+export function setupRestore({ mount, request, slow, logos, licon, notice, running, open, opened, closed, live = (paint) => paint() }) {
   let offer = null, picked = new Map(), pending = false;
   const card = document.createElement("div");
   card.className = "restore-card";
@@ -116,7 +116,7 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
     if (changed) picked = new Map(allPanes(offer).map(([w, p]) => [key(w, p), p.default]));
     // A pick was for the account its note named: one whose account changed is picked again or not at all.
     else for (const [k, to] of targets(offer)) if (before.has(k) && before.get(k) !== to) picked.delete(k);
-    render();
+    live(render); // it stands above the list
     if (!offer) closed(); // a spent offer, or a link to one, shows the dashboard
     else if (changed && !running()) opened();
   }

@@ -150,7 +150,11 @@ test("just loaded, a target its page is still pushing about takes the first tap"
     await page.waitForFunction(([id, y]) => { const b = [...document.querySelectorAll("#pane-list > *")].find((n) => n._p?.pane_id === id)?.querySelector(".sb-replies button"); const r = b?.getBoundingClientRect(); return r && r.y + r.height / 2 > y + 20; }, [asking.pane_id, y], { polling: "raf" });
     await page.mouse.click(...await middle(answer));
     assert.equal(sent.length, 0, "too soon to have been aimed at what is there now");
-    await pause(260);
+    await answer.evaluate((b) => new Promise((done) => { // at rest 260 ms: other rows arrive above it too
+      let at = 0, since = 0;
+      const look = (now) => { const y = b.getBoundingClientRect().y; if (y !== at) [at, since] = [y, now]; if (now - since > 260) done(); else requestAnimationFrame(look); };
+      requestAnimationFrame(look);
+    }));
     await page.mouse.click(...await middle(answer));
     await pause(200);
     assert.equal(sent.length, 1, "a normal tap, seconds before the page is done loading");
@@ -158,9 +162,9 @@ test("just loaded, a target its page is still pushing about takes the first tap"
 });
 
 test("the next question's answer in the same words and place is not the one tapped, and a search ends the hold", { skip: !demo && "no Playwright" }, async () => {
-  let prompt = "Ship the red one?", link = "https://example.com/tan-1";
+  let prompt = "Ship the red one?", ask, link = "https://example.com/tan-1";
   const { api, page, sent, answer, asking, middle } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
-    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, link } } : p));
+    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, ask, link } } : p));
   // Its answer is tapped the moment `ready` says so; whether a press on it got through to the page.
   const tap = (ready) => page.evaluate(([id, ready]) => new Promise((done, failed) => {
     setTimeout(() => failed(new Error("never ready")), 8000);
@@ -182,8 +186,12 @@ test("the next question's answer in the same words and place is not the one tapp
     assert.equal(sent.length, 0, "the answer to one question went to the next");
     await pause(600);
     link = "https://example.com/tan-2"; // only what it is about is another
-    await page.waitForFunction(() => [...document.querySelectorAll("#pane-list .sb-replies button")].some((b) => b._asks?.endsWith("tan-2")), null, { polling: "raf" });
+    await page.waitForFunction(() => [...document.querySelectorAll("#pane-list .sb-replies button")].some((b) => b._asks?.includes("tan-2")), null, { polling: "raf" });
     assert.equal(await tap("tan"), false, "another link's question took the tap");
+    await pause(600);
+    ask = "Is the fox one ready?"; // the wording its card shows, over the same prompt
+    assert.equal(await tap("fox"), false, "a question worded anew took the tap");
+    ask = undefined;
     prompt = "Ship the sky one?";
     await page.waitForFunction(() => document.querySelector("#pane-list").innerText.includes("sky"), null, { polling: "raf" });
     await page.evaluate(() => document.querySelector("#search").dispatchEvent(new Event("input", { bubbles: true })));
@@ -193,7 +201,7 @@ test("the next question's answer in the same words and place is not the one tapp
   } finally { await api.close(); }
 });
 
-test("a pull request's line that took another's place is not picked by a long press there", { skip: !demo && "no Playwright" }, async () => {
+test("a pull request's line that took the place of another, or of a heading, is not picked by a long press there", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
     let gone;
@@ -203,19 +211,22 @@ test("a pull request's line that took another's place is not picked by a long pr
     }));
     await page.locator(".prs-view article", { hasText: "#414" }).waitFor(); await pause(3500);
     const lines = () => page.evaluate(() => [...document.querySelectorAll(".prs-view article")].filter((n) => n._pr.state === "ready").map((n) => n._pr.number));
-    const press = (now) => page.evaluate(([gone, now]) => new Promise((done, failed) => {
+    const press = (now, heading) => page.evaluate(([gone, now, heading]) => new Promise((done, failed) => {
       setTimeout(() => failed(new Error("no line came")), 8000);
-      const line = (n) => [...document.querySelectorAll(".prs-view article")].find((a) => a._pr.number === n), r = line(gone).getBoundingClientRect(), x = r.x + 4, y = r.y + r.height / 2;
+      const line = (n) => [...document.querySelectorAll(".prs-view article")].find((a) => a._pr.number === n), r = (heading ? [...document.querySelectorAll(".prs-view .pr-group > summary")][1] : line(gone)).getBoundingClientRect(), x = r.x + 4, y = r.y + r.height / 2;
       const look = () => {
         if (!now && line(gone)) return requestAnimationFrame(look);
-        const at = document.elementsFromPoint(x, y).map((el) => el.closest(".prs-view article")).find(Boolean);
-        if (!at) return requestAnimationFrame(look);
+        const at = document.elementFromPoint(x, y);
+        if (!at?.closest(".prs-view article")) return requestAnimationFrame(look);
         at.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, clientX: x, clientY: y }));
         setTimeout(() => { at.dispatchEvent(new PointerEvent("pointerup", { bubbles: true })); done(document.querySelectorAll('.pr-tick[aria-pressed="true"]').length); }, 700);
       };
       look();
       if (!now) document.dispatchEvent(new Event("visibilitychange")); // asks for the list again
-    }), [now ?? gone, !!now]);
+    }), [now ?? gone, !!now, heading]);
+    gone = 398; // the one line above the Ready heading
+    assert.equal(await press(null, true), 0);
+    await pause(3500);
     gone = (await lines())[0];
     assert.equal(await press(), 0);
     assert.equal(await press((await lines())[0]), 1, "at rest it is picked");

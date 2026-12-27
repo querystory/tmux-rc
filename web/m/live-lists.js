@@ -104,7 +104,7 @@ export function liveLists(lists) {
     const it = identify(el, node);
     const scroll = scrolled(node.parentElement);
     return lately.some((s) => {
-      const at = y + scroll - (s.scrolls.get(node.parentElement) ?? scroll), had = [...s.actions.values()].filter((a) => a.el.matches(LINE) === el.matches(LINE)); // scrolled since: where it was then
+      const at = y + scroll - (s.scrolls.get(node.parentElement) ?? scroll), had = [...s.actions.values()].filter((a) => el.matches(LINE) || !a.el.matches(LINE)); // a line lies under its own actions. // scrolled since: where it was then
       const there = had.filter(({ box: b }) => x >= b.left && x < b.right && at >= b.top && at < b.bottom);
       return !there.some((a) => same(a, it)) && (there.length > 0 || !s.loading && had.some((a) => same(a, it))); // one may lie over another
     });
