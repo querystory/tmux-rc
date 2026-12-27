@@ -1,3 +1,5 @@
+import MarkdownIt from "./vendor/markdown-it.mjs";
+
 // Ordered text/file model: what is sent is the draft in the order it was typed.
 // A U+200B spacer follows every file to hold the caret after it (see insert()). Every
 // U+200B is dropped from what is sent: it is invisible, so a draft that kept the user's own
@@ -57,6 +59,18 @@ function withTimeout(signal, ms) {
   const timer = setTimeout(() => ctl.abort(new Error("timed out")), ms);
   return { signal: ctl.signal, done: () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); } };
 }
+let _unescape = null;
+function decodeAttrRefs(s) {
+  if (!s.includes("&")) return s;
+  if (!_unescape && typeof MarkdownIt === "function") _unescape = new MarkdownIt().utils.unescapeAll;
+  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*)(;?)/gi, (full, body, semi) => {
+    if (body[0] === "#") {
+      const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
+      return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : "\uFFFD";
+    }
+    return semi && _unescape ? _unescape(full) : full;
+  });
+}
 function compactImgTag(tag, stash) {
   let i = 4, out = tag.slice(0, 4);
   while (i < tag.length) {
@@ -74,9 +88,10 @@ function compactImgTag(tag, stash) {
     const q = tag[i] === '"' || tag[i] === "'" ? tag[i++] : "";
     const vs = i;
     while (i < tag.length && (q ? tag[i] !== q : !/[\s>]/.test(tag[i]))) i++;
-    const raw = tag.slice(vs, i), trimmed = raw.trim();
-    if (name === "src" && trimmed.length > 1024 && /^data:image\/(?:png|jpeg|jpg|webp|gif)[;,]/i.test(trimmed)) {
-      out += tag.slice(ws, vs) + stash(trimmed) + (q && tag[i] === q ? tag[i++] : "");
+    const raw = tag.slice(vs, i);
+    const decoded = name === "src" && raw.length > 1024 ? decodeAttrRefs(raw).trim() : "";
+    if (decoded && /^data:image\/(?:png|jpeg|jpg|webp|gif)[;,]/i.test(decoded)) {
+      out += tag.slice(ws, vs) + stash(decoded) + (q && tag[i] === q ? tag[i++] : "");
     } else {
       if (q && tag[i] === q) i++;
       out += tag.slice(ws, i);
@@ -87,15 +102,7 @@ function compactImgTag(tag, stash) {
 function compactDataUrls(html) {
   // Linear scan on the original string (avoids regex stack limits and case-folding offset shifts).
   const dataUrls = [], out = [], imgTag = /<img(?=[\s/>])/gi;
-  const named = { newline: "\n", tab: "\t", amp: "&", equals: "=", plus: "+", sol: "/", comma: ",", semi: ";", percnt: "%" };
-  const decodeRefs = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+)(;?)/gi, (full, body, semi) => {
-    if (body[0] === "#") {
-      const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : "\uFFFD";
-    }
-    return semi ? (named[body.toLowerCase()] ?? full) : full;
-  });
-  const stash = (url) => { const t = `data:image/png;base64,__DATA_${dataUrls.length}__`; dataUrls.push(decodeRefs(url)); return t; };
+  const stash = (url) => { const t = `data:image/png;base64,__DATA_${dataUrls.length}__`; dataUrls.push(url); return t; };
   let pos = 0;
   while (pos < html.length) {
     imgTag.lastIndex = pos;
