@@ -16,8 +16,10 @@ const watch = () => {
       if (!el) return requestAnimationFrame(look);
       let pressed = false;
       document.addEventListener("pointerdown", () => { pressed = true; }, { once: true });
-      const r = el.getBoundingClientRect(), at = { bubbles: true, cancelable: true, detail: 1, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
-      for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) el.dispatchEvent(new PointerEvent(type, at));
+      const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      if (!el.contains(hit)) return failed(new Error(`a finger there would hit ${hit?.outerHTML.slice(0, 120)}`));
+      const at = { bubbles: true, cancelable: true, detail: 1, clientX: r.x + r.width / 2, clientY: r.y + r.height / 2 };
+      for (const type of click ? ["pointerdown", "click"] : ["pointerdown"]) hit.dispatchEvent(new PointerEvent(type, at));
       done(pressed);
     };
     look();
@@ -157,9 +159,9 @@ test("just loaded, a target its page is still pushing about takes the first tap"
 });
 
 test("the next question's answer in the same words and place is not the one tapped, and a search ends the hold", { skip: !demo && "no Playwright" }, async () => {
-  let prompt = "Ship the red one?", ask, link = "https://example.com/tan-1";
+  let prompt = "Ship the red one?", ask, birth, link = "https://example.com/tan-1";
   const { api, page, state, sent, answer, asking } = await open({ ...demo.PHONE, height: 1600 }, "#filter=attention", "no-preference",
-    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, ask, link } } : p));
+    (panes, { asking }) => panes.map((p) => p === asking ? { ...p, birth: birth || p.birth, links: [{ href: link, text: "Preview" }], question: { ...p.question, prompt, ask, link } } : p));
   // Its answer is tapped the moment `ready` says so; whether a press on it got through to the page.
   const tap = (ready, click = true) => page.evaluate(([id, ready, click]) => {
     let from; // where it stood, for a tap that waits for it to move up
@@ -183,6 +185,9 @@ test("the next question's answer in the same words and place is not the one tapp
     await pause(600);
     prompt = "Ship the elk one?"; // the card still says fox
     assert.equal(await tap("elk"), false, "another question in the same wording took the tap");
+    await pause(600);
+    birth = "another session"; // tmux gave its pane id to a new one, which asks the same
+    assert.equal(await tap(birth), false, "another session's question took the tap");
     ask = undefined;
     await pause(600);
     await page.route("**/api/restore", (route) => route.fulfill({ json: { candidate: null } })); // spent in another tab
@@ -253,23 +258,26 @@ test("a pull request's line that took the place of another, or of a heading, is 
   } finally { await api.close(); }
 });
 
-for (const [what, hash, url, start, below] of [
-  ["a file's changes", "#view=prs", "**/api/prs/diff*", async (page) => {
+for (const [what, viewport, hash, url, start, below] of [
+  ["a file's changes", "PHONE", "#view=prs", "**/api/prs/diff*", async (page) => {
     const line = page.locator(".prs-view article", { hasText: "#414" });
     await line.locator("[data-pr-open]").click(); await line.locator(".pr-file summary").first().click();
   }, '.prs-view article:has(a[href$="/377"]) [data-pr-open]'],
-  ["a session report", "#pane=%2548", "**/report?*", (page) => page.click(".report-open"), "#pr-links [data-pr-open]"],
+  ["the dashboard's history", "WIDE", "#view=dashboard", "**/api/history?*", () => {}, '.atlas-multiple[data-key="session:misc"] .atlas-dot'], // asked for on opening
+  ["a session report", "PHONE", "#pane=%2548", "**/report?*", (page) => page.click(".report-open"), '#pr-links [data-act="send"]'],
 ]) test(`${what}, come late: nothing pushed down takes a tap meant for what was there`, { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
-    let go;
+    let go, asked;
     const ready = new Promise((r) => { go = r; });
-    const page = await api.open({ ...demo.PHONE, height: 1600 }, "light", hash, undefined, async (page) => {
+    const page = await api.open({ ...demo[viewport], height: 2000 }, "light", hash, undefined, async (page) => {
       await page.addInitScript(watch);
+      asked = page.waitForRequest(url, { timeout: 20000 });
+      asked.catch(() => {}); // told of below, unless something else fails first
       await page.route(url, async (route) => { await ready; await route.fallback().catch(() => {}); });
     });
     await page.locator(below).first().waitFor(); await pause(3500);
-    await Promise.all([page.waitForRequest(url, { timeout: 8000 }), start(page)]); await pause(600); // asked for, not yet answered
+    await start(page); await asked; await pause(600); // asked for, not yet answered
     // Presses what is below, at once or as it is pushed down; whether it got through.
     const press = (moved) => page.evaluate(([below, moved]) => {
       const y = () => document.querySelector(below).getBoundingClientRect().y, from = y();

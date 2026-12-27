@@ -879,7 +879,7 @@ function renderFleetSplit() {
   if (!WIDE.matches || !active) return;
   renderFleet($("fleet"), panes, { open: fleetShown > STRIP, icon: licon, toggle: foldFleet, dashboard: openDashboard });
 }
-const refreshHistory = (force) => refreshAtlasHistory(request, () => { if (dashboardVisible()) renderLanding(); renderFleetSplit(); }, force);
+const refreshHistory = (force) => refreshAtlasHistory(request, () => { if (dashboardVisible()) paintLive(renderLanding); renderFleetSplit(); }, force);
 // Plan limits move on the daemon's minute poll (Claude's every five), so a minute is plenty.
 // Which meters a phone shows is a per-viewer choice (Settings › Plan usage, Auto by default).
 // The wide sidebar keeps them all unless the same setting is Off, the one choice Settings
@@ -2207,8 +2207,8 @@ function answerOptions(question, pane) {
 const isCommand = (offer) => offer.startsWith("! ");
 // What makes a question the same ask: its prompt, context, items and subject, and its options unless
 // it is a cursor list, whose walk redraws them (a long list scrolls) under one prompt.
-// What tapping one of a pane's answers would answer: its question, as worded on its card, and the link that is about.
-const asksOf = (pane) => JSON.stringify([questionKey(pane?.question), pane?.question?.ask || pane?.question?.prompt, askLink(pane)?.href]);
+// What tapping one of a pane's answers would answer: its session's question, as worded on its card, and the link that is about.
+const asksOf = (pane) => JSON.stringify([pane?.birth, questionKey(pane?.question), pane?.question?.ask || pane?.question?.prompt, askLink(pane)?.href]);
 const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys]);
 // The tapped answer while its question is still the one on the card, else null. Once the
 // pane shows another question, or none, the answer has landed and is forgotten; a sent
