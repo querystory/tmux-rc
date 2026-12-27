@@ -6,10 +6,10 @@ const HOLD_MS = 450;
 // A list just opened shifts a few times as it fills in, and its first tap is not to be lost: there,
 // only one too soon to have seen the shift, where another action had been.
 const LOAD_MS = 3000, REACT_MS = 250;
-const ACTION = "a, button, summary", LINE = "article"; // a pull request's line, between its actions, takes a long press
+const ACTION = "a, button, summary, input", LINE = "article"; // a pull request's line, between its actions, takes a long press
 const still = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 // A pane keeps its place whether it is drawn as a row or a card.
-const keyOf = (node) => node._p?.pane_id ?? node._pr?.url ?? node._key ?? (node.dataset.key || node.getAttribute("href") || node);
+const keyOf = (node) => node._p?.pane_id ?? node._pr?.url ?? node._key ?? (node.dataset.key || node.id || node.getAttribute("href") || node);
 // The same action, though a repaint drew it as a new element: two panes', or two pull requests',
 // answers may read alike, and so may one question's and the next one's (_asks: what it answers).
 const labelOf = (el) => el.dataset.key || el.getAttribute("href") || el.ariaLabel || el.textContent;

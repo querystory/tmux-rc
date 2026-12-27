@@ -290,8 +290,13 @@ test("pins and recent pages that come or change places take no tap meant for wha
     await tab.evaluate(() => dispatchEvent(new Event("focus")));
     await tab.locator("#sb-recent a[href*=bee]").waitFor(); await pause(3500);
     assert.equal(await taps("#sb-recent a", () => { recent = [...recent].reverse(); }), false, "two recent pages changed places");
-    assert.equal(await taps("#new-window", () => { recent = [...recent, ...["cat", "dog", "eel", "fox"].map(page)]; }), false, "a recent page took New session's place");
-    assert.equal(await taps("#new-window", () => { pins = [page("gnu"), page("hen")]; }), false, "pins pushed one there");
+    const more = ["cat", "dog", "eel", "fox"].map(page);
+    for (const control of ["#new-window", "#search"]) {
+      assert.equal(await taps(control, () => { recent = [...recent, ...more]; }), false, `a recent page took the place of ${control}`);
+      recent = recent.slice(0, 2); await tab.evaluate(() => dispatchEvent(new Event("focus"))); await pause(1000);
+    }
+    assert.equal(await taps("#settings-open", () => { pins = recent; }), false, "a pin took the place of Settings");
+    assert.equal(await taps("#sb-pins a", () => { pins = pins.slice(1); }), false, "a pin, in Recent too, took another's place");
   } finally { await api.close(); }
 });
 
