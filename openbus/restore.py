@@ -292,7 +292,8 @@ def _session_accounts(session: str) -> dict[str, str | None]:
 
 def candidate(history) -> dict | None:
     """The newest dead server's snapshot, unless already restored or dismissed. Live
-    servers are skipped, so a replacement server can't hide the one that died; consumed
+    servers are skipped, so a replacement server can't hide the one that died, and so are
+    empty unhandled ones (another tool's sessions alone, such as tmux-ide's); consumed
     ones are not, so an older loss never surfaces once the newest has been handled."""
     with history.connect() as db:
         rows = db.execute("SELECT server, last_seen, payload, consumed FROM layout_snapshots "

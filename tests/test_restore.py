@@ -132,6 +132,7 @@ def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
     server()  # a replacement holding only tmux-ide's sessions, then gone too
     tmux("new-session", "-d", "-s", "_tmux-ide-chrome")
     R.Recorder(history).tick([], now=2000)
+    assert sorted(len(json.loads(r[2])["sessions"]) for r in rows(history)) == [0, 1]
     stop()
     assert R.candidate(history)["sessions"][0]["name"] == "old"  # the real loss, not hidden
     assert R.consume(history, R.candidate(history)["server"], "dismissed")
