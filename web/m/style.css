@@ -1497,7 +1497,7 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 .acct-wait { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 13px; }
 .acct-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); border-top-color: var(--accent); }
 @media (prefers-reduced-motion: no-preference) { .acct-spin { animation: logo-spin 1s linear infinite; } }
-/* Restore (restore.js): a row heading the list (after any Pinned group) while there is an offer, and its own view. */
+/* Restore (restore.js): a row heading the list, after any Pinned group, while there is an offer, and its own view. */
 #banners { display: contents; font-size: 15px; } /* placed in a list (app.js), at the app's size */
 #restore, #stale, #side-by-side, #memory-warning { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 8px 12px; padding: 10px 14px; border: 1px solid var(--accent); border-radius: 10px; background: var(--bg); color: inherit; font: inherit; text-align: left; cursor: pointer; }
 #restore[aria-pressed="true"], #stale[aria-pressed="true"], #side-by-side[aria-pressed="true"] { background: var(--accent-bg); }

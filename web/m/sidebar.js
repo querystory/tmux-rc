@@ -67,8 +67,8 @@ export function setupSidebar(ctx) {
   const repaint = ctx.repaint;
   // A control never moves under the pointer: whatever it folds, unfolds or reorders moves
   // around it, so a second click undoes the first. Every control re-renders through here,
-  // which holds the last-clicked button's screen position. Folding near the end leaves too
-  // little list below to scroll back by, so the shortfall is padded until the next control changes it.
+  // which holds the last-clicked button's screen position. Folding near the end leaves too little
+  // list below to scroll back by, so the shortfall is padded until the next control changes it.
   // Expanded, the whole sidebar above the usage strip scrolls (#sb-scroll); the rail, its list.
   let anchor = null;
   const wrap = document.getElementById("sb-scroll"), scroller = () => prefs.rail ? root : wrap;
@@ -418,7 +418,7 @@ export function setupSidebar(ctx) {
     // with offers to tap is a card in any group, as Needs you is.
     // Searching, a Needs-you pane the search misses is a row: the matches stay in reach.
     const of = (g) => [{ g }, ...g.panes.filter((p) => g.open || p.pane_id === ctx.active()).map((p) => ({ p, g, card: !(query && ctx.outside(p)) && (g.cards || ctx.offers(p).length > 0) }))];
-    // The banners follow Pinned (always the first group), else lead the list.
+    // The banners follow Pinned (always first), else lead.
     const items = shown.flatMap(of);
     items.splice(shown[0]?.id === "pinned" ? of(shown[0]).length : 0, 0, {});
     reconcile(root, items, (i) => i.p ? `${i.card ? "c" : "r"}:${i.p.pane_id}` : i.g ? `g:${i.g.id}` : "banners",

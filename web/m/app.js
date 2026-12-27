@@ -251,10 +251,9 @@ function draft(id = active) {
   return drafts.get(id);
 }
 
-// Moving a node drops the keyboard's focus from inside it: `move` gives it back.
+// Moving a node drops the focus from inside it: give it back.
 const moved = (node, move) => { const had = node.contains(document.activeElement) && document.activeElement; move(); if (had && document.activeElement !== had) had.focus({ preventScroll: true }); };
-// `node` put `where` ("before" or "after") `at`, only if it is not there already: moving it anew
-// each poll would reset its scroll.
+// `node` put `where` ("before" or "after") `at`, unless it is there: a move resets its scroll.
 const place = (node, where, at) => { if (at[where === "after" ? "nextElementSibling" : "previousElementSibling"] !== node) moved(node, () => at[where](node)); };
 // Keep interactive nodes in place while long-polls repaint: a mobile tap may span a poll.
 function reconcile(parent, values, keyOf, build, update) {
@@ -390,8 +389,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 // Paints nobody asked for go through showMoves(): what they move is seen to move. The sidebar and the
 // phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's sessions.
 let listShown = false; // the first list to load is not news
-// The banners count one by one, wherever their box (display: contents) is placed.
-const kids = (box, which = "*") => [...$(box).children].flatMap((node) => node.id === "banners" ? [...node.children] : node).filter((node) => node.matches(which));
+const kids = (box, which = "*") => [...$(box).children].flatMap((node) => node.id === "banners" ? [...node.children] : node).filter((node) => node.matches(which)); // the banners' box has no box
 // (forget() takes a list by its place here.)
 const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
@@ -632,13 +630,12 @@ function renderList() {
 }
 // Needs-you rows are cards answerable in place (the sidebar's answers and Reply), left in their
 // sorted place: pinning them on top shoved the list around whenever a pane started asking.
-// Picking a pane for a shared link (boot) is the exception: Needs you first, then the newest,
-// whatever the saved sort. Pinned sessions lead the list, in the order
-// pinned, and one that starts asking becomes a card in its place there; the plan meters and the
-// banners follow them.
-// Only a list that is about who needs you (their tab, a shared link's) has no such group.
+// Picking a pane for a shared link (boot) is the exception: Needs you first, as the sidebar has
+// it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
+// pinned, then the plan meters and banners; one that starts asking becomes a card in its place
+// there. Only a list that is about who needs you (their tab, a shared link's) has no such group.
 function renderPhoneList(subset, query) {
-  const BANNERS = [{ key: "usage" }, { key: "banners" }]; // nodes moved in by id
+  const BANNERS = [{ key: "usage" }, { key: "banners" }]; // moved in by id
   const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
   subset = subset.filter((p) => !pinned.includes(p));
   const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
@@ -649,8 +646,8 @@ function renderPhoneList(subset, query) {
   // A card for answers to tap: a question's, or a finished turn's offers.
   // Searching, a Needs-you pane the search misses is a row, as in the sidebar.
   const carded = (p) => !(query && outside.has(p.pane_id)) && (needsYou(p) || offersOf(p).length > 0);
-  reconcile($("pane-list"), rows, (p) => p.heading || !p.pane_id ? p.key : carded(p) ? `ask:${p.pane_id}` : p.pane_id, (p) => {
-    if (!p.pane_id && !p.heading) return $(p.key);
+  reconcile($("pane-list"), rows, (p) => p.key ?? (carded(p) ? `ask:${p.pane_id}` : p.pane_id), (p) => {
+    if (p.key && !p.heading) return $(p.key);
     if (p.heading) { const node = document.createElement("h2"); node.className = "session-label"; return node; }
     if (!carded(p)) return makeRow(p);
     const card = document.createElement("div");
@@ -659,8 +656,7 @@ function renderPhoneList(subset, query) {
     renderSidebar.answers.add(card);
     return card;
   }, (node, p) => {
-    if (!p.pane_id && !p.heading) return;
-    if (p.heading) return text(node, p.heading);
+    if (p.key) return p.heading && text(node, p.heading);
     node._p = p;
     markEnding(node, p);
     node.classList.toggle("outside", outside.has(p.pane_id));

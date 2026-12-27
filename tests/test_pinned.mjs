@@ -88,7 +88,7 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     // layout) and through polls that change nothing, and on the banners, the folded rail's too.
     const focused = (on = wide) => on.evaluate(() => document.activeElement.id);
     const keeps = async (id, on = wide) => {
-      await on.locator(`#${id}`).waitFor(); await on.focus(`#${id}`); assert.equal(await focused(on), id);
+      await on.locator(`#${id}`).waitFor(); await on.focus(`#${id}`);
       await on.evaluate((id) => { // a move would also reset the strip's scroll: none, not one undone
         const node = document.getElementById(id);
         window.moves = 0; window.watch?.disconnect();
@@ -99,12 +99,11 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     };
     await wide.evaluate(() => { location.hash = ""; }); // narrowed, a pane open would hide the list
     await keeps("usage");
-    await wide.setViewportSize(demo.PHONE);
-    await wide.waitForFunction(() => document.getElementById("usage").parentElement.id === "pane-list");
-    assert.equal(await focused(), "usage");
-    await wide.setViewportSize(demo.WIDE);
-    await wide.waitForFunction(() => document.getElementById("usage").previousElementSibling.id === "usage-handle");
-    assert.equal(await focused(), "usage");
+    for (const [size, at] of [[demo.PHONE, "pane-list"], [demo.WIDE, "usage-handle"]]) {
+      await wide.setViewportSize(size);
+      await wide.waitForFunction((at) => [document.getElementById("usage").parentElement.id, document.getElementById("usage").previousElementSibling?.id].includes(at), at);
+      assert.equal(await focused(), "usage");
+    }
     await wide.click("#collapse");
     await keeps("restore");
     await wide.click("#collapse");
@@ -115,8 +114,7 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     await tap("Unpin", await api.open(demo.PHONE, "light", "#pane=%256", undefined, serve)); // from a third device
     await wide.locator("#side-list .sb-group", { hasText: "Pinned" }).waitFor({ state: "detached" });
     await page.waitForFunction(() => document.querySelector("#pane-list").firstElementChild.id === "usage");
-    assert.deepEqual([await wide.evaluate(() => document.activeElement.id), await page.evaluate(() => document.activeElement.id)], ["restore", "usage"], "the polls that dropped Pinned kept the focus");
-    assert.equal(await wide.evaluate(() => document.getElementById("side-list").firstElementChild.id), "banners", "with no pins the banners lead the list");
+    assert.deepEqual([await focused(), await focused(page), await wide.evaluate(() => document.getElementById("side-list").firstElementChild.id)], ["restore", "usage", "banners"], "Pinned gone, the banners lead and keep the focus");
     assert.deepEqual(sent, [["%6", "born-%6", null], ["%6", "born-%6", 1]]);
   } finally { await api.close(); }
 });
