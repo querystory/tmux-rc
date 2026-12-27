@@ -71,6 +71,23 @@ def test_a_new_session_runs_what_the_running_server_finds(local, private_tmux, t
     assert who == "mine" and path.startswith(f"{mine}:{BARE}:") and str(local) in path.split(":")
 
 
+def test_what_only_the_daemons_virtualenv_holds_is_refused(local, private_tmux, monkeypatch,
+                                                           tmp_path):
+    """No window gets that folder, so one opened for it would die at once."""
+    executable(tmp_path / "venv/bin/zagent", "#!/bin/sh\n")
+    monkeypatch.setenv("VIRTUAL_ENV", str(tmp_path / "venv"))
+    monkeypatch.setenv("PATH", f"{tmp_path}/venv/bin:{os.environ['PATH']}")
+    monkeypatch.setenv("TMUXRC_LAUNCHERS", '[{"label": "Z", "command": "zagent"}]')
+    private_tmux("-s", "work", "sleep 60")
+    T.set_env("PATH", BARE)
+    client = TestClient(S.app)
+    listed = {e["label"]: e for e in client.get("/api/launchers").json()["launchers"]}
+    assert "zagent" in listed["Z"]["unavailable"]
+    assert client.post("/api/windows", json={"session": "work", "launcher": "Z"}).status_code == 400
+    assert client.post("/api/sessions", json={
+        "name": "other", "cwd": str(tmp_path), "launcher": "Z"}).status_code == 400
+
+
 def test_an_agent_off_the_path_is_offered_and_starts(local, private_tmux, tmp_path):
     private_tmux("-s", "work", "sleep 60")
     T.set_env("PATH", BARE)

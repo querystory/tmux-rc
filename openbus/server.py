@@ -424,17 +424,12 @@ _DEFAULT_LAUNCHERS = [
 ]
 
 
-def _unavailable(command: str, path: str | None = None, *,
-                 daemon_path: bool = True) -> str | None:
+def _unavailable(command: str, path: str | None = None) -> str | None:
     r"""Why nothing here can run `command`, or None if something can — or can't tell.
 
-    A launcher is looked up twice, because there are two PATHs and neither is reliably
-    the one that matters. tmux runs the command from the SERVER's environment (`path`,
-    from tmux.server_path), and the daemon does not start that server — so a session the
-    user opened from a login shell carries nvm and ~/bin, while this unit's own PATH is
-    deliberately minimal. Resolving against either one is enough to stay quiet: the point
-    is to catch a command that exists NOWHERE (the configured `gemini` that was never
-    installed), and a name found in either list is not that.
+    `path` is the PATH the command would run on: tmux's, widened (tmux.server_path,
+    session_path). It already holds the daemon's own folders but its virtualenv, so what
+    only that holds is refused: its window would die at once. None is "tmux can't say".
 
     Only argv[0] is checked, and a command is a shell string, so leading `VAR=x`
     assignments are skipped the way sh would; `~` is expanded because the documented
@@ -453,14 +448,10 @@ def _unavailable(command: str, path: str | None = None, *,
       (`new_window -c #{session_path}`) and `shutil.which` would resolve against the
       daemon's own cwd — two different files, so the answer would be meaningless.
 
-    Even two lists is an approximation: the window's shell runs its rc files and can
-    prepend more, so a name found in NEITHER can still turn out to exist. That asymmetry
+    Even so it is an approximation: the window's shell runs its rc files and can
+    prepend more, so a name not found can still turn out to exist. That asymmetry
     is deliberate — it costs a window that opens and dies, which is the failure this
     endpoint explains, rather than a refusal to open one that would have worked.
-
-    `daemon_path=False` drops the daemon's own PATH from the lookup, for the one caller
-    that knows `path` is the whole answer: new_session with no server yet, whose server
-    will inherit only that PATH.
 
     Returning the reason rather than the word keeps one wording for both callers: the
     phone says the same thing whether it asked before the tap or after it."""
@@ -510,9 +501,7 @@ def _unavailable(command: str, path: str | None = None, *,
     word = os.path.expanduser(words[0])
     if "/" in word and not os.path.isabs(word):
         return None
-    # Either list will do — see the two-PATH note above. A word with a slash is checked as
-    # a file by both calls, so passing `path` is harmless there.
-    if (daemon_path and shutil.which(word)) or (path is not None and shutil.which(word, path=path)):
+    if shutil.which(word, path=path):  # a word with a slash is checked as a file
         return None
     if os.path.isabs(word):
         # A path answers for itself; neither PATH was ever going to be consulted.
@@ -524,13 +513,10 @@ def _unavailable(command: str, path: str | None = None, *,
         return None
     # Name WHICH PATH to widen: "put it on the PATH" alone would be read as the user's
     # current shell's. The absolute path is the advice that cannot be misapplied.
-    if not daemon_path:  # no server yet: `path` is what the login shell will give it
-        return (f"{words[0]} is not on your login shell's PATH, which is the PATH a new "
-                "tmux server started from here gets. Add it in your shell profile, or "
-                "give TMUXRC_LAUNCHERS an absolute path.")
-    return (f"{words[0]} is not on the tmux server's PATH, the daemon's, or in a folder agents "
-            "usually install to. An absolute path in TMUXRC_LAUNCHERS always works; otherwise "
-            "link it into ~/.local/bin, or put it on the PATH of the shell you start tmux FROM.")
+    return (f"{words[0]} is not on tmux's PATH (your login shell's, if tmux isn't running) or "
+            "in a folder agents usually install to. An absolute path in TMUXRC_LAUNCHERS always "
+            "works; otherwise link it into ~/.local/bin, or put it on the PATH of the shell you "
+            "start tmux FROM.")
 
 
 def _launcher(e: dict) -> dict:
@@ -1678,7 +1664,7 @@ def launchers():
     more = [] if os.environ.get("TMUXRC_TARGET") else _more_agents(missing, path)
     for e in _launchers():
         # With no server, a window runs on the login PATH alone, as create_session checks.
-        why = _unavailable(e["command"], path, daemon_path=server is not None or path is None)
+        why = _unavailable(e["command"], path)
         if why and e.get("auto") and (os.environ.get("TMUXRC_LAUNCHERS") or e["icon"] in missing):
             continue
         item = {"label": e["label"], "icon": e["icon"], "provider": e.get("provider", "")}
@@ -1693,7 +1679,7 @@ def launchers():
 def _absent(programs: list | tuple, path: str | None) -> list:
     """Those of `programs` not on `path`, the PATH a pane of ours would get; none when that
     can't be told."""
-    return [p for p in programs if _unavailable(p, path, daemon_path=False)]
+    return [p for p in programs if _unavailable(p, path)]
 
 
 def _more_agents(names: list[str], path: str | None) -> list[dict]:
@@ -2024,7 +2010,7 @@ def teleport_session(body: TeleportBody, request: Request):
         refuse(422, "Paste a claude.ai/code session link or its id.")
     if not any(p.session == body.session for p in tmux.list_panes()):
         refuse(404, "session not found")
-    if why := _unavailable("claude", tmux.server_path()):
+    if why := _unavailable("claude", tmux.session_path(body.session)):
         refuse(400, why)
     profile = accounts.find(body.account, "claude") if body.account else None
     if body.account and not profile:
@@ -2165,7 +2151,7 @@ def account_login(body: SignInBody, request: Request):
         refuse(400, f"The command must keep {var}={profile['tilde']}")
     if argv[:len(default)] != default:  # `codex login …`; Claude's is just `claude`
         refuse(400, f"The sign-in command must run {' '.join(default)}")
-    if why := _unavailable(argv[0], tmux.server_path()):
+    if why := _unavailable(argv[0], tmux.session_path(body.session)):
         refuse(400, why)
     device = "--device-auth" in argv
     with _SIGN_IN_LOCK:  # the check and the window it allows, as one step
@@ -2367,7 +2353,7 @@ def new_session(body: NewSessionBody, request: Request):
     # One login-shell probe per request, shared by the preflight and the server start.
     env, running = tmux.server_env(), tmux.server_running()
     path = tmux.server_path() if running else env.get("PATH", "")
-    why = entry and _unavailable(entry["command"], path, daemon_path=running)
+    why = entry and _unavailable(entry["command"], path)
     if why:
         refuse(400, why)
     command = entry and _on_account(entry, body.account)

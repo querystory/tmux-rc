@@ -103,8 +103,8 @@ def _never_runs(monkeypatch):
 
 # `_unavailable` is given the tmux server's PATH by its callers and declines outright when
 # that is None (not knowing is not evidence — see the function). These tests are about the
-# PARSING, so they hand it a real-but-empty list: tmux answered, and it has nothing.
-NO_PATH = "/nonexistent-tmux-path-for-tests"
+# PARSING, so they hand it a list that holds `sh` and none of the agents.
+NO_PATH = "/bin"
 
 
 def unavailable(command):
@@ -116,7 +116,7 @@ def _pin_tmux_path(monkeypatch):
     """Consulting the tmux server's PATH means shelling out to a real tmux, so without
     this every test here would quietly agree with whatever server the machine happens to
     be running and with whoever started it — passing locally and failing in CI, which
-    installs tmux and starts nothing. Pinned to a known-empty list; the handful of tests
+    installs tmux and starts nothing. Pinned to a list with no agents; the handful of tests
     that are ABOUT the tmux side override it."""
     monkeypatch.setattr(T, "server_path", lambda: NO_PATH)
     monkeypatch.setattr(T, "session_path", lambda _session: T.server_path())
