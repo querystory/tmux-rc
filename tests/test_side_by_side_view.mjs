@@ -4,11 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
-const skip = !demo && "no Playwright";
+import { demo, shared, skip } from "./helpers/demo.mjs";
 
 test("compare mode adds the tapped agents to one run", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light"), sent = [];
     await page.route("**/api/windows", (r) => { sent.push(["one", r.request().postDataJSON()]); return r.fulfill({ status: 404, json: { detail: "stop here" } }); });
@@ -62,7 +61,7 @@ test("compare mode adds the tapped agents to one run", { skip }, async () => {
 });
 
 test("a launcher may be named as any word, and an archived page only leaves its card", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await demo.startDemo(); // its own: Archive really runs
   try {
     const page = await api.open(demo.PHONE, "light");
     await page.route("**/api/launchers", async (r) => { const d = await (await r.fetch()).json(); d.launchers.find((x) => x.label === "OpenCode").label = "constructor"; await r.fulfill({ json: d }); });
@@ -85,7 +84,7 @@ test("a launcher may be named as any word, and an archived page only leaves its 
 });
 
 test("each agent in a comparison can be put on an account of its own", { skip }, async () => {
-  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  const api = await shared({ TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
     const sent = [], page = await api.open(demo.PHONE, "light"), pick = (n, what) => page.locator(`[data-${what}="${n}"]`);
     await page.route("**/api/launchers/models", (r) => { const { launcher, account } = r.request().postDataJSON(); return r.fulfill({ json: { models: ["example/large-2", ...(account ? [] : [`example/${launcher.toLowerCase()}-only`])] } }); });
@@ -139,7 +138,7 @@ test("each agent in a comparison can be put on an account of its own", { skip },
 });
 
 test("a card names the account chosen for it, and only then", { skip }, async () => {
-  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  const api = await shared({ TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => {
       const d = await (await r.fetch()).json(); d.runs.find((x) => x.pick == null).entries[0].account = "~/.claude-personal"; await r.fulfill({ json: d }); }));
@@ -149,7 +148,7 @@ test("a card names the account chosen for it, and only then", { skip }, async ()
 });
 
 test("a run named by its long prompt keeps its title to two lines", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const long = "Sort the rows of the table by date, newest first, and keep ties in their order. ".repeat(8);
     // a session's or a ready page's own title shows whole, even one the same as the prompt's line
@@ -168,7 +167,7 @@ test("a run named by its long prompt keeps its title to two lines", { skip }, as
 });
 
 test("compare mode leaves a pending account step, and Start waits for a new folder's answer", { skip }, async () => {
-  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  const api = await shared({ TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
     const page = await api.open(demo.PHONE, "light");
     await page.click("#new-window"); await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
@@ -190,7 +189,7 @@ test("compare mode leaves a pending account step, and Start waits for a new fold
 });
 
 test("a run just started is the one shown, not an older one", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light");
     const old = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
@@ -210,7 +209,7 @@ test("a run just started is the one shown, not an older one", { skip }, async ()
 });
 
 test("a run that starts late leaves a newer draft in the sheet alone", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light");
     const old = (await page.evaluate(() => fetch("/api/side-by-side").then((r) => r.json()))).runs[0];
@@ -250,7 +249,7 @@ test("a run that starts late leaves a newer draft in the sheet alone", { skip },
 });
 
 test("a later turn's changes show, however quick, and only on the server that opened the pane", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let version = 1, server = "demo", changed = false, told = false, poll;
     const turn = new Promise((go) => { poll = go; }); // called before the long poll is out, it still answers it
@@ -275,7 +274,7 @@ test("a later turn's changes show, however quick, and only on the server that op
 });
 
 test("an agent that exits unseen has its changes read again with its exit", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let exited = false, told = false, poll;
     const turn = new Promise((go) => { poll = go; });
@@ -296,7 +295,7 @@ test("an agent that exits unseen has its changes read again with its exit", { sk
 });
 
 test("opening the view reads each entry once, and shows no state it does not know", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const asked = [];
     let answer;
@@ -305,9 +304,7 @@ test("opening the view reads each entry once, and shows no state it does not kno
       await page.route("**/api/side-by-side/*/*", (r) => { asked.push(r.request().url().slice(-1)); return r.fallback(); });
     });
     await page.click("#side-by-side");
-    await page.waitForSelector(".sbs-entry .sbs-pages");
-    await page.waitForTimeout(500);
-    assert.deepEqual(asked.sort(), ["0", "1", "2"]);
+    await page.waitForFunction(() => /No files changed/.test(document.querySelectorAll(".sbs-entry")[2]?.textContent)); // read, and shown
 
     const link = await page.context().newPage(); // a link, before anything has been read
     await link.route("**/api/state*", async (r) => { await go; await r.fallback(); });
@@ -316,11 +313,12 @@ test("opening the view reads each entry once, and shows no state it does not kno
     assert.doesNotMatch(await link.textContent("body"), /Pick|No comparisons yet/);
     answer();
     await link.waitForFunction(() => /Open pane/.test(document.querySelector(".sbs-grid")?.textContent));
+    assert.deepEqual(asked.sort(), ["0", "1", "2"]); // and none again since
   } finally { await api.close(); }
 });
 
 test("a pane just opened is starting, not closed", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
       await page.route("**/api/side-by-side", async (r) => { const res = await r.fetch(), d = await res.json();
@@ -342,7 +340,7 @@ test("a pane just opened is starting, not closed", { skip }, async () => {
 });
 
 test("a repaint keeps the keyboard's place, and a slow reading never replaces a newer one", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let reads = 0;
     const page = await api.open(demo.PHONE, "light", "#view=compare");
@@ -370,7 +368,7 @@ const withRun = (edit, facts) => async (page) => {
 };
 
 test("several runs waiting are listed, and a run's cards lead with their pages, or the pane's headline until then", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs[1].pick = null; d.runs[1].entries[0].reply = "**Done.** Every heading has an anchor."; d.runs[1].entries[1].pane = "%901"; }));
     await page.waitForFunction(() => /2 to compare/.test(document.getElementById("side-by-side").textContent));
@@ -406,7 +404,7 @@ test("several runs waiting are listed, and a run's cards lead with their pages, 
 });
 
 test("a picked run is not waiting for a comparison: listed under Picked, and the row counts the rest", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const more = (pick) => withRun((run, d) => { // and a run stored when an entry could be discarded
       run.pick = pick; run.entries[0].pages[0].thumb = null; run.entries[2].pages = [{ title: "First", description: "Its first report", href: "first/", at: 1, thumb: null }, run.entries[1].pages[0]]; // of an agent at work
@@ -439,7 +437,7 @@ test("a picked run is not waiting for a comparison: listed under Picked, and the
 });
 
 test("an idle agent never asked for a report gets the request as a draft in its pane, and nothing is sent", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const sent = [];
     const page = await api.open(demo.PHONE, "light", "", undefined, (page) => page.route("**/api/panes/*/{send,compose}", (r) => { sent.push(r.request().url()); return r.fulfill({ json: { ok: true } }); }));
@@ -456,7 +454,7 @@ test("an idle agent never asked for a report gets the request as a draft in its 
 });
 
 test("an idle agent whose subagents still work is not asked for a report", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, async (page) => {
       await withRun((run, d) => { const asked = d.runs[1].entries[0]; Object.assign(run.entries[0], { pane: asked.pane, pages: [], ask: asked.ask }); })(page);
@@ -468,7 +466,7 @@ test("an idle agent whose subagents still work is not asked for a report", { ski
 });
 
 test("what git did not look at is said to be unread, never that nothing changed", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run, d) => { run.pick = 0; only(run, d); }, [{ overlooked: true }, { overlooked: true }, {}]));
     const card = (n) => page.locator(".sbs-entry").nth(n);
@@ -484,7 +482,7 @@ test("what git did not look at is said to be unread, never that nothing changed"
 });
 
 test("with no page a card has its agent's closing message, and with neither it says so", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run) => {
       run.entries.forEach((e) => Object.assign(e, { pages: [], pane: "%901", started: 1 }));
@@ -509,7 +507,7 @@ test("with no page a card has its agent's closing message, and with neither it s
 });
 
 test("a pick says where the work is, and a tap commits it", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let pick = 0, uncommitted = 2;
     const facts = [{ get uncommitted() { return uncommitted; }, get commits() { return uncommitted ? 0 : 1; } }, { commits: 1 }, { elsewhere: 1, uncommitted: 2, on: "try-again" }], sent = [];
@@ -545,7 +543,7 @@ const picked = async (api, edit, fact, answer) => {
 };
 
 test("a pick leads to its agent, with the pull request ready to ask for and nothing sent", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const { page, sent, go } = await picked(api, () => {}, {}, { pane: "%44", how: "open" });
     let typed = 0;
@@ -569,7 +567,7 @@ test("a pick leads to its agent, with the pull request ready to ask for and noth
 });
 
 test("with nothing to push the composer opens empty", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const { page, go } = await picked(api, () => {}, { pushable: false }, { pane: "%44", how: "open" });
     await go.click();
@@ -580,7 +578,7 @@ test("with nothing to push the composer opens empty", { skip }, async () => {
 });
 
 test("a closed pick says whether it resumes or starts afresh, and why it could not", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let shut = (e) => Object.assign(e, { pane: "%901", started: 1, resumes: true });
     const resumes = await picked(api, shut, {}, { detail: "Its session could not be resumed: can't tell whether it's already running." });
@@ -600,7 +598,7 @@ test("a closed pick says whether it resumes or starts afresh, and why it could n
 });
 
 test("a card says when its agent needs you, or has exited", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run) => {
       Object.assign(run.entries[0], { pane: "%48", ask: "When you finish, write a report." }); // the demo's pane that asks
@@ -618,7 +616,7 @@ test("a card says when its agent needs you, or has exited", { skip }, async () =
 });
 
 test("a run started or picked on another client shows up here", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let mine = false, stamp = "1", poll;
     const other = new Promise((go) => { poll = go; });
@@ -635,7 +633,7 @@ test("a run started or picked on another client shows up here", { skip }, async 
 });
 
 test("an older list never replaces a newer one, and a failed one is asked for again", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let asked = 0, pick = null, version = 1, free;
     const slow = new Promise((go) => { free = go; });
@@ -658,7 +656,7 @@ test("an older list never replaces a newer one, and a failed one is asked for ag
 });
 
 test("the sheet offers a repository, and says what is wrong in words", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light"), sent = [];
     await page.route("**/api/side-by-side/source", (r) => (/nowhere/.test(r.request().postData()) ? r.fulfill({ status: 422, json: { detail: "That is not a folder in a git repository." } }) : r.fallback()));
@@ -684,7 +682,7 @@ test("the sheet offers a repository, and says what is wrong in words", { skip },
 });
 
 test("a repository offered under someone's /home is started from as it is, not as ~", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light");
     await page.route("**/api/side-by-side/repos", (r) => r.fulfill({ json: { repos: ["/home/shared/bakery"] } }));
@@ -694,7 +692,7 @@ test("a repository offered under someone's /home is started from as it is, not a
 });
 
 test("a run opens at its name, Back returns to the list where it was left, and four stay in even rows", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, withRun((run, d) => {
       run.entries.push({ ...run.entries[0], model: "other/large-2" }); // its screen says the same of both
@@ -720,7 +718,7 @@ test("a run opens at its name, Back returns to the list where it was left, and f
 });
 
 test("Compare these: a quick read, its failure, and an agent sent to review", { skip }, async () => {
-  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
+  const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" }); // its own: Compare these keeps what it was asked
   try {
     const errors = [], page = await api.open(demo.PHONE, "light", "#view=compare"), box = page.locator(".cmp"), act = (what) => box.locator(`[data-act="${what}"]`);
     page.on("pageerror", (e) => errors.push(e.message));
@@ -780,7 +778,7 @@ test("Compare these: a quick read, its failure, and an agent sent to review", { 
 });
 
 test("Compare these says why it can't, and when what it read has changed", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     let change = () => {};
     const page = await api.open(demo.PHONE, "light", "#view=compare", undefined, (page) => page.route("**/api/side-by-side", async (r) => { const d = await (await r.fetch()).json(); change(d, d.runs.find((x) => x.pick == null)); await r.fulfill({ json: d }); }));
@@ -810,7 +808,7 @@ test("Compare these says why it can't, and when what it read has changed", { ski
 });
 
 test("New comparison opens New session's sheet comparing, from the only run and from the list", { skip }, async () => {
-  const api = await demo.startDemo();
+  const api = await shared();
   try {
     for (const size of [demo.PHONE, demo.WIDE]) {
       const one = await api.open(size, "light", "#view=compare", undefined, withRun(only)), many = await api.open(size, "light", "#view=compare");
@@ -821,7 +819,6 @@ test("New comparison opens New session's sheet comparing, from the only run and 
         await page.click("#sbs-new");
         await page.waitForSelector("#launch-dialog.comparing[open]");
         assert.equal(await page.textContent("#launch-title"), "Compare agents");
-        await page.close();
       }
     }
   } finally { await api.close(); }

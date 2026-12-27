@@ -5,6 +5,7 @@ import contextlib
 import functools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -121,9 +122,17 @@ def cards(client):
     return client.get("/api/side-by-side").json()["runs"][0]["entries"]
 
 
+def codex_day(tmp_path):
+    """Today's folder of Codex's sessions. A resumed thread is looked for in its siblings, so a
+    transcript outside one would have the whole temp root searched."""
+    folder = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def spoke(tmp_path, entry, *said):
     """A transcript of this entry's agent, indexed as agent-history indexes one."""
-    source = tmp_path / f"{entry['icon']}.jsonl"
+    source = codex_day(tmp_path) / f"{entry['icon']}.jsonl"
     source.write_text("".join(json.dumps(
         {"type": "event_msg", "payload": {"type": who, "message": text}}) + "\n"
         for text in said for who in ("user_message", "agent_message")))
@@ -285,7 +294,7 @@ def test_a_codex_session_is_looked_for_in_every_account(client, repo, monkeypatc
     homes = []
     monkeypatch.setattr(sbs.accounts, "codex_homes", lambda: ["/home-a", "/home-b"])
     monkeypatch.setattr(sbs.agent_history, "reconcile", homes.append)
-    monkeypatch.setattr(sbs.tmux, "show_env", lambda *at: {"CODEX_HOME": "/its-session's"}
+    monkeypatch.setattr(sbs.tmux, "show_env", lambda *at, **_: {"CODEX_HOME": "/its-session's"}
                         if at else {})
     # The account it was launched on, which need not be one that is listed.
     monkeypatch.setattr(sbs.plan_usage, "pane_env", lambda _pid, _tool: {"CODEX_HOME": "/its-own"})
@@ -389,6 +398,28 @@ def test_a_default_account_changed_since_it_was_shown_is_refused_once(client, re
     assert sbs.runs() == []
     assert go(f"{logins}/.claude", shown).is_success  # nobody is on Claude's default
     assert go(None, shown | {"claude": "/session-2", "CLAUDE_CONFIG_DIR": "/session-2"}).is_success
+
+
+def test_a_default_changed_outside_tmux_rc_is_refused_past_cache(client, repo, logins):
+    """Side-by-side launch checks must read live tmux defaults (fresh=True), catching an
+    account change made directly in tmux even while show_env's cache is warm."""
+    T.server_uid(strict=True)  # enable verified-server caching for show_env
+    shown = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()["accounts"]
+    assert T.show_env("bakery")["CLAUDE_CONFIG_DIR"] == "/session"
+
+    # Mutate tmux directly without calling T.set_env(), leaving show_env's cache warm.
+    subprocess.run(
+        ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "set-environment",
+         "-t", "=bakery", "CLAUDE_CONFIG_DIR", "/external-2"],
+        check=True,
+    )
+    assert T.show_env("bakery")["CLAUDE_CONFIG_DIR"] == "/session"  # cache is indeed stale
+
+    refused = client.post("/api/side-by-side", json={
+        "cwd": str(repo), "prompt": "Add salt", "usual": shown, "entries": [
+            {"launcher": "Claude"}, {"launcher": "Codex"}]})
+    assert refused.json()["detail"].startswith("The default account changed")
+    assert sbs.runs() == []
 
 
 def test_the_standard_folder_named_since_it_was_shown_is_refused(client, repo, logins):
@@ -767,8 +798,7 @@ def test_a_continued_agent_that_exits_at_once_says_why(client, repo, tmp_path, m
 
 def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, repo, tmp_path):
     run = started(client, repo, ("Codex", None), ("Claude", None))
-    day = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
-    day.mkdir(parents=True)
+    day = codex_day(tmp_path)
     old, new = (day / f"rollout-{n}-t7.jsonl" for n in (1, 2))
     for file, said in ((old, "Salt is in."), (new, "Less salt now.")):
         file.write_text(json.dumps({"type": "event_msg", "payload": {
@@ -781,8 +811,7 @@ def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, repo, tmp_p
 
 def test_a_resumed_codex_rollout_is_found_after_its_pane_closed(client, repo, tmp_path):
     run = started(client, repo, ("Codex", None), ("Claude", None))
-    day = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
-    day.mkdir(parents=True)
+    day = codex_day(tmp_path)
     old, new = (day / f"rollout-{n}-t7.jsonl" for n in (1, 2))
     for file, said in ((old, "Salt is in."), (new, "Less salt now.")):
         file.write_text(json.dumps({"type": "event_msg", "payload": {
@@ -811,7 +840,7 @@ def test_a_pick_with_no_session_gets_a_fresh_agent_in_its_folder(client, repo, t
     mine = sbs.get(run["id"])["entries"][0]
     assert mine["pane"] == got["pane"]
     assert "exit" not in cards(client)[0]  # the last window's is not this one's
-    source = tmp_path / "later.jsonl"  # its work is not the task's
+    source = codex_day(tmp_path) / "later.jsonl"  # its work is not the task's
     source.write_text(json.dumps({"type": "event_msg", "timestamp": "2026-01-02T03:00:00Z",
                                   "payload": {"type": "task_started"}}) + "\n")
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="s", source=str(source)))
@@ -874,14 +903,32 @@ def test_what_cannot_be_continued_says_why(client, repo, monkeypatch):
     assert carry_on(client, run, 5).status_code == 404
 
 
-def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo, tmp_path):
+def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo, tmp_path,
+                                                                   monkeypatch):
     run, _ = saved(client, repo)
     assert sbs.facts(run, 1)["pushable"] is False
     git(repo, "init", "-q", "--bare", str(tmp_path / "far"))
     git(repo, "remote", "add", "origin", str(tmp_path / "far"))
-    assert sbs.facts(run, 1)["pushable"] is True
+    looks, daemon = [], os.environ.get("PATH") or os.defpath  # one ask of tmux per look
+    real, at = subprocess.run, shutil.which("git")
+    def on(m, path, ask):  # every git call of a look runs on `path`, after one `ask` of tmux
+        m.setattr(T, "server_path", lambda: looks.append(1) or ask)
+        m.setattr(sbs.subprocess, "run", lambda argv, env, **kw: (
+            env.get("PATH") == path or pytest.fail(f"git on {env.get('PATH')}"),
+            real([at, *argv[1:]], env=env, **kw))[1])
+    with monkeypatch.context() as m:
+        on(m, f"/tmux/bin{os.pathsep}{daemon}", f"/tmux/bin{os.pathsep}{daemon}")
+        assert sbs.facts(run, 1)["pushable"] is True
     git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
-    assert sbs.facts(run, 1)["pushable"] is False
+    with monkeypatch.context() as m:  # tmux can't say: the daemon's own
+        m.setenv("PATH", daemon)
+        on(m, daemon, None)
+        assert sbs.facts(run, 1)["pushable"] is False
+    with monkeypatch.context() as m:  # nor can the daemon: git gets none
+        m.delenv("PATH", raising=False)
+        on(m, None, None)
+        assert sbs.facts(run, 1)["pushable"] is False
+    assert len(looks) == 3
 
 
 def test_hooks_never_see_the_daemons_keys(client, repo, tmp_path, monkeypatch):

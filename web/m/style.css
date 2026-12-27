@@ -76,11 +76,11 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
   .search:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 .session-label { padding: 14px 20px 6px; font-size: 12px; color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
-/* A messages-app row: unread dot in the gutter, a round avatar, then a text column that owns
+/* A messages-app row: unread dot in the narrow gutter, a round avatar in line with the search pill, then a text column that owns
    the separator, so dividers start at the text rather than under the avatar. Amber dot: needs
    you; accent: finished in the last few minutes (the Recent filter's signal), i.e. new output. */
-.pane-row { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; padding: 0 16px 0 6px; border-radius: 0; }
-.pane-row::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.pane-row { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; padding: 0 16px; border-radius: 0; position: relative; }
+.pane-row::before { content: ""; position: absolute; left: 4px; top: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; }
 .pane-row.needs-you::before { background: var(--amber); }
 .pane-row.fresh::before { background: var(--accent); }
 .pane-row.needs-you, .pane-card:has(.needs-you) { background: var(--amber-bg); --card: var(--amber-bg); }
@@ -93,53 +93,57 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
    an inset box-shadow, leaving the focus outline free to look different. :not(:disabled)
    outranks the global button hover rule, so hover cannot repaint a selected row. */
 .row-title strong { font-weight: 600; }
-.pane-row[aria-current="true"]:not(:disabled) { background: var(--lift); --card: var(--lift); width: calc(100% - 12px); margin-inline: 6px; border-radius: 10px; border-bottom-color: transparent; position: relative; box-shadow: inset 4px 0 var(--fg), inset 0 0 0 1px color-mix(in srgb, var(--fg) 45%, transparent), 0 2px 10px rgb(0 0 0 / .2); }
+.pane-row[aria-current="true"]:not(:disabled) { background: var(--lift); --card: var(--lift); width: calc(100% - 12px); margin-inline: 6px; border-radius: 10px; border-bottom-color: transparent; box-shadow: inset 4px 0 var(--fg), inset 0 0 0 1px color-mix(in srgb, var(--fg) 45%, transparent), 0 2px 10px rgb(0 0 0 / .2); }
 .pane-row.needs-you[aria-current="true"]:not(:disabled) { background: var(--amber-bg); --card: var(--amber-bg); }
 .pane-row[aria-current="true"] .row-title strong { font-weight: 800; }
 .pane-row[aria-current="true"] .row-body { border-bottom-color: transparent; }
-.pane-icon { width: 50px; height: 50px; flex: none; display: grid; place-items: center; position: relative; }
+.pane-icon { width: 40px; height: 40px; flex: none; display: grid; place-items: center; position: relative; }
 .pane-icon img { object-fit: contain; }
 /* The logo IS the avatar, like a contact photo: a glyph mark fills most of a tinted disc, and a
    logo that ships its own tile (Claude, OpenCode, omp) becomes the whole disc, so no square sits
-   inside the circle. The working ring and motion ride on the same box, so they scale with it. */
+   inside the circle. The working ring and motion ride on the same box, so they scale with it
+   (but Claude's, below). */
 .pane-icon > img:first-child { width: 100%; height: 100%; padding: 6px; box-sizing: border-box; border-radius: 50%; background: var(--raised); }
 .needs-you .pane-icon > img:first-child { background: var(--surface); }
-.pane-icon > .working:first-child { background: var(--accent-bg); }
 .pane-icon > img:first-child:is([src="/claude.png"], [src="/opencode.svg"], [src="/omp.svg"], [src="/freehand.svg"], [src$="-working.svg"]) { padding: 0; }
 /* Claude's png carries a ~1px drop shadow on its bottom and right edges, which reads as a dark rim on
-   the disc: crop it off. Working, it is swapped for its own SVG, which has none, so the ring is uncut. */
+   the disc: crop it off. Working, it is swapped for its bare spark, so the ring is uncut. */
 .pane-icon > img[src="/claude.png"]:first-child { clip-path: circle(48.5% at 48.5% 48.5%); }
 .pane-icon .model-badge { width: 18px; height: 18px; right: -2px; bottom: -2px; }
 /* Working logo: one treatment for the list row and the dashboard tile (see markWorking). A soft
-   glow ring that breathes with the logo; transform only, so it never relayouts or repaints. */
-.working { border-radius: 50%; background: var(--accent-bg); box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent), 0 0 0 1px var(--glow, var(--accent)); }
+   glow ring that breathes with the logo (Claude's holds still); transform only, so it never relayouts or repaints. */
+.working, .pane-icon > .working:first-child, :is(.pane-icon, .sb-logo, .atlas-agent):has(> .working[data-tool="claude"])::before { border-radius: 50%; background: var(--accent-bg); box-shadow: 0 0 0 4px color-mix(in srgb, var(--glow, var(--accent)) 22%, transparent), 0 0 0 1px var(--glow, var(--accent)); }
 @media (prefers-reduced-motion: no-preference) {
   .working { animation: logo-clench 1.4s ease-in-out infinite; }
   .working[data-tool="codex"] { animation: logo-spin 3s linear infinite; }
-  .working:is([data-tool="omp"], [data-tool="claude"]) { animation: none; } /* their motion is their own SVG (markWorking swaps it in) */
+  .working[data-tool="omp"] { animation: none; } /* its motion is its own SVG (markWorking swaps it in) */
+  /* Clenching like Claude Code's own spinner: each beat squeezes in hard, holds and springs back, while
+     the spark turns an eighth. Eight beats make a full turn, so the loop is seamless. */
+  .working[data-tool="claude"] { animation: spark-clench 1.2s infinite, spark-turn 9.6s infinite; }
 }
-/* CSS can't pause an <img>'s SMIL, but generated content can cover it with the still logo. Claude's
-   keyframes do stop themselves, but Chromium's motion emulation (devtools, the screenshot harness)
-   never reaches into an image's document, so it is covered too: its #still fragment is the same
-   shadowless spark, unmoving, where claude.png would bring back the rim the crop can't cut here. */
-@media (prefers-reduced-motion: reduce) {
-  img[src="/omp-working.svg"] { content: url(/omp.svg); }
-  img[src="/claude-working.svg"] { content: url(/claude-working.svg#still); }
-}
+/* Claude's disc holds still while its spark moves, so the disc and ring are drawn by the logo's holder
+   and only the spark, about its own centre, is transformed. Animated inside the SVG it was redrawn
+   every frame, with everything around it, which made a list with a few at work scroll in jerks. */
+:is(.pane-icon, .sb-logo, .atlas-agent):has(> .working[data-tool="claude"])::before { content: ""; position: absolute; inset: 0; margin: auto; width: var(--disc, 100%); height: var(--disc, 100%); box-sizing: border-box; padding: var(--rim, 0); background: linear-gradient(#f3e9d7 0 0) content-box, var(--accent-bg); }
+:is(.pane-icon, .sb-logo, .atlas-agent) > .working[data-tool="claude"]:first-child { position: relative; background: none; box-shadow: none; outline: none; transform-origin: 51.2% 48.2%; }
+/* CSS can't pause an <img>'s SMIL, but generated content can cover it with the still logo. */
+@media (prefers-reduced-motion: reduce) { img[src="/omp-working.svg"] { content: url(/omp.svg); } }
 .working[data-tool="omp"] { border-radius: 19%; } /* omp's tile is a rounded square (rx 12 of 64); a circle would crop it */
-@media (forced-colors: active) { .working { outline: 2px solid Highlight; outline-offset: 1px; } } /* box-shadow is dropped in forced colors */
+@media (forced-colors: active) { .working, :is(.pane-icon, .sb-logo, .atlas-agent):has(> .working[data-tool="claude"])::before { outline: 2px solid Highlight; outline-offset: 1px; } } /* box-shadow is dropped in forced colors */
 @keyframes logo-clench { 0%, 100% { transform: scale(1); } 50% { transform: scale(.78); } }
 @keyframes logo-spin { to { transform: rotate(1turn); } }
+@keyframes spark-clench { 0% { animation-timing-function: cubic-bezier(.5, 0, .9, .5); } 30%, 42% { scale: .62; animation-timing-function: cubic-bezier(.2, 1.5, .4, 1); } }
+@keyframes spark-turn { 12.5% { rotate: 45deg; } 25% { rotate: 90deg; } 37.5% { rotate: 135deg; } 50% { rotate: 180deg; } 62.5% { rotate: 225deg; } 75% { rotate: 270deg; } 87.5% { rotate: 315deg; } 100% { rotate: 360deg; } }
 /* Which vendor's model a multi-vendor harness runs (see modelProvider). Its disc is the card's
    own colour, so the badge reads as cut out of the logo's corner in either theme. */
 .model-badge { position: absolute; right: -3px; bottom: -3px; width: 14px; height: 14px; padding: 2px; object-fit: contain; border-radius: 50%; background: var(--card, var(--bg)); }
-.atlas-agent { position: relative; display: flex; }
+.atlas-agent { position: relative; display: flex; --rim: 2px; }
 .needs-you .pane-icon { background: transparent; color: var(--amber); }
-.row-body { flex: 1; min-width: 0; padding: 7px 0; border-bottom: 1px solid var(--line); }
-.row-title { display: flex; align-items: center; gap: 6px; line-height: 1.35; }
-.row-title strong { font-size: 15px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.row-body { flex: 1; min-width: 0; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.row-title { display: flex; align-items: baseline; gap: 8px; line-height: 1.35; }
+.row-title strong { font-size: 15px; flex: 1; min-width: 35%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .row-age { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.row-title svg { flex: none; color: var(--muted); }
+.row-age:empty { display: none; }
 /* A held widget's raw rows (tool, command, notice): folded in the pane view, and in the
    hover card; cards show its plain restatement instead. */
 .q-cmd { margin: 4px 0 0; color: var(--muted); font: 11.5px/1.35 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -148,15 +152,19 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .q-command summary { cursor: pointer; }
 .q-cmd:empty, .q-items:empty { display: none; }
 .q-items { margin: 6px 0 0; white-space: pre-wrap; }
-.row-status { color: var(--muted); font-size: 13px; line-height: 1.35; margin-top: 1px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
-.row-meta { display: flex; align-items: baseline; gap: 6px; color: var(--muted); font-size: 11px; line-height: 1.4; margin-top: 3px; white-space: nowrap; }
-.row-details { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.row-meta .badge { margin-left: auto; line-height: inherit; }
-.session-chip { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; padding: 0 4px; border: 1px solid var(--line); border-radius: 4px; color: var(--fg); }
+.row-status { color: var(--muted); font-size: 13px; line-height: 1.35; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.needs-you .row-status { -webkit-line-clamp: 3; }
+.row-line { display: flex; align-items: baseline; gap: 10px; }
+.row-line .row-status { flex: 1; min-width: 35%; }
+.row-where { display: inline-flex; min-width: 0; align-items: center; gap: 5px; line-height: 1.35; white-space: nowrap; }
+.row-where .row-acct { display: inline-flex; min-width: 0; }
+.row-where > :first-child, .row-where .acct-badge { flex-shrink: 1; min-width: 0; max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
+.row-where, #side-filter-picker [aria-label="Session"] [data-v]:not([data-v=""]) { font-size: 12px; color: var(--muted); } /* a session's name, on a row and in the filter that picks it */
 .badge { font-size: 11px; line-height: 1.6; font-weight: 600; white-space: nowrap; color: var(--muted); }
+.row-title .badge { max-width: 60%; white-space: normal; text-align: right; } /* a long reset time wraps, and the name stays */
 .badge.waiting { color: var(--amber); }
 .badge.running { color: var(--accent); }
-.pane-row .badge.running { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the animated logo says it; the text stays for screen readers */
+.pane-row .badge:is(.running, .waiting, .idle) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } /* the animated logo, amber time or gutter dot says it; the text stays for screen readers */
 .badge.compacting { color: var(--purple); }
 .badge.quota_blocked { color: var(--red); }
 .badge.snoozed { color: var(--muted); font-variant-numeric: tabular-nums; }
@@ -711,7 +719,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 .sb-agents .agent svg { width: 11px; height: 11px; margin: 0; flex: none; }
 .sb-agents .agent > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .need .a { color: var(--amber); font-weight: 700; }
-.sb-logo { position: relative; flex: none; width: 22px; height: 22px; display: grid; place-items: center; }
+.sb-logo { --disc: 20px; position: relative; flex: none; width: 22px; height: 22px; display: grid; place-items: center; }
 .sb-logo img { width: 20px; height: 20px; object-fit: contain; }
 .sb-logo .model-badge { width: 11px; height: 11px; padding: 1px; right: -4px; bottom: -4px; }
 .sb-card { margin-bottom: 4px; border-radius: 9px; }
@@ -727,7 +735,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #side-hover { position: fixed; z-index: 30; width: 320px; display: grid; gap: 6px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); --card: var(--surface); color: var(--fg); box-shadow: 0 8px 28px rgb(0 0 0 / .28); font-size: 13px; line-height: 1.4; pointer-events: none; }
 #side-hover .h { display: flex; align-items: center; gap: 10px; }
 #side-hover .h > span:last-child { min-width: 0; display: grid; }
-#side-hover .h .sb-logo, #side-hover .h img:not(.model-badge) { width: 28px; height: 28px; }
+#side-hover .h .sb-logo, #side-hover .h img:not(.model-badge) { --disc: 100%; width: 28px; height: 28px; }
 #side-hover b { overflow-wrap: anywhere; }
 #side-hover small { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #side-hover .badge { justify-self: start; }
@@ -765,7 +773,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #app.rail #find > #side-filter-picker summary:not([data-n=""]) { background: var(--accent-bg); color: var(--accent); }
 #app.rail #side-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; width: 100%; display: grid; justify-items: center; align-content: start; gap: 2px; margin-top: 6px; padding-top: 8px; border-top: 1px solid var(--line); scrollbar-width: none; }
 .sb-rail { position: relative; width: 36px; height: 36px; min-height: 36px; padding: 0; display: grid; place-items: center; border-radius: 8px; }
-.sb-rail .sb-logo, .sb-rail .sb-logo img:not(.model-badge) { width: 22px; height: 22px; }
+.sb-rail .sb-logo, .sb-rail .sb-logo img:not(.model-badge) { --disc: 100%; width: 22px; height: 22px; }
 .sb-rail.need { background: var(--amber-bg); --card: var(--amber-bg); }
 /* The open pane: a soft filled square, symmetric (the rows' left bar reads oddly round an icon).
    Needs you: an amber dot top right; running: the logo's own ring, as in the rows. With
@@ -799,6 +807,7 @@ dialog.beside .dialog-heading { min-height: var(--bar); }
 .sb-replies .sb-snooze { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); font-weight: 500; }
 .sb-replies .sb-snooze:hover { color: var(--fg); }
 .sb-replies .link-copy { width: 28px; height: 28px; padding: 0; }
+.sb-tail { display: inline-flex; gap: inherit; } /* Reply and Snooze wrap as a pair */
 .sb-offer { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 12px/1.35 var(--mono); }
 .sb-note { align-self: center; color: var(--muted); font-size: 12px; }
 .sb-compose { flex-wrap: nowrap; align-items: flex-end; gap: 2px; }
@@ -1070,7 +1079,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
   /* Needs-you rows answer in place: pill answers under the text column, the divider under all. */
   .pane-card { border-bottom: 1px solid var(--line); }
   .pane-card .row-body { border-bottom-color: transparent; }
-  .pane-card .sb-replies:not(:empty), .pane-card .sb-compose { gap: 8px; padding: 0 16px 12px 84px; }
+  .pane-card .sb-replies:not(:empty), .pane-card .sb-compose { gap: 8px; padding: 0 16px 12px 66px; }
   .pane-card .sb-replies :is(button, a) { min-height: 40px; padding: 0 14px; border-radius: 20px; font-size: 14px; }
   .pane-card .sb-replies .link-copy { width: 40px; height: 40px; padding: 0; }
   .pane-card .sb-icon { width: 40px; height: 40px; min-height: 40px; }
@@ -1175,7 +1184,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 .standalone-fill #app { bottom: auto; height: var(--fill); }
 
 /* Compacting remains busy, but is distinct from running work. */
-.atlas-dot.s4 .atlas-agent-icon { --glow: var(--state-color); }
+.atlas-dot.s4 .atlas-agent { --glow: var(--state-color); }
 
 /* Fill the topic panel with the cloud instead of stretching empty space below it. */
 .atlas-topics { display: flex; flex-direction: column; }
@@ -1288,7 +1297,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
    A tapped answer (button.picked) spins the same way while its send and the agent catch up,
    and so does a card line the daemon has not summarized yet (markLine's .pending). */
 .ending { opacity: .55; }
-.ending .badge.running { position: static; width: auto; height: auto; clip-path: none; }
+.ending .badge:is(.running, .waiting, .idle) { position: static; width: auto; height: auto; clip-path: none; }
 :is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending)::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .35em; vertical-align: -.05em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) { :is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending)::before { animation: logo-spin .8s linear infinite; } }
 /* On iOS this spinner sat unturned, a static "C", inside the list's line-clamped boxes (display:
@@ -1310,7 +1319,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 [data-s="blocked"] { --a: var(--red); }
 [data-s="snoozed"] { --a: var(--muted); }
 .acct-badge > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } /* names are user-chosen: the chip stays in its box */
-.row-acct:empty, .sb-acct:empty { display: none; }
+.row-where > :empty, .sb-acct:empty { display: none; }
 .sb-open .sb-acct { flex: none; max-width: 50%; padding-left: 4px; } /* a long label takes the badge's own ellipsis */
 .sb-acct .acct-badge { font-size: 10.5px; }
 #pane-location .acct-badge { vertical-align: 1px; }
@@ -1845,7 +1854,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* On a card in the list, under its question and in its column: the pane's line, as text, since a
    shape there is an answer to send. Opened, it is on a panel the card's width. */
 .sb-prs:not(:empty) { --in: 31px; padding: 0 10px 6px 41px; }
-.pane-card .sb-prs:not(:empty) { --in: 68px; padding: 0 16px 8px 84px; }
+.pane-card .sb-prs:not(:empty) { --in: 50px; padding: 0 16px 8px 66px; }
 .sb-prs > .pr-entry + .pr-entry { border-top: 1px solid color-mix(in oklab, var(--amber) 25%, transparent); }
 .sb-prs .pr-name:has([aria-expanded="false"]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
 .sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
@@ -1896,6 +1905,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 :is(.pr-do, .pr-body) button { min-height: 40px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 6px; font-weight: 600; white-space: nowrap; }
 .pr-body { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 0 0 12px; overflow-wrap: anywhere; }
 .pr-body summary { cursor: pointer; }
+.pr-decided { margin: 0; padding-left: 18px; }
 .pr-shot { max-width: 620px; color: var(--muted); font-size: 12.5px; } .pr-shot summary { list-style: none; } .pr-shot summary span { display: flex; align-items: flex-start; gap: 8px; }
 .pr-shot img { min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 6px; } .pr-shot span img { flex: 0 1 50%; width: 50%; max-height: 420px; object-fit: cover; object-position: left top; }
 .pr-file, .pr-rest, .pr-diff { width: 100%; box-sizing: border-box; } .pr-file summary { display: flex; align-items: baseline; gap: 8px; min-height: 36px; align-content: center; list-style: none; font-size: 13px; } .pr-file summary span { flex: 1; min-width: 0; } .pr-file b { flex: none; }
@@ -1906,6 +1916,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* The page's lines (prs.js): a Ready one's session disc in its pill's place, a tick in select mode;
    its moves and session are in the opened line, so nothing takes width from the title. */
 .prs-view :is(.pr-do, .pr-from) { display: none; }
+.pr-sum { display: none; } .prs-view .pr-sum { display: block; grid-column: 1; line-height: 1.35; overflow-wrap: anywhere; } /* what the user will notice, under the title (the PR's opening sentence) */
 .prs-view .pr-row { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } /* a long press selects */
 .pr-disc { position: relative; z-index: 1; flex: none; align-self: center; display: inline-grid; place-items: center; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; box-sizing: border-box; background: var(--surface); color: var(--muted); }
 .pr-disc > * { grid-area: 1 / 1; }
@@ -1938,7 +1949,7 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
   .pr-wide { display: inline; } .pr-all { display: none; } /* a column for each kind */
   .pr-row > *, .pr-meta > * { grid-row: 1; }
   :is(.pr-s, .pr-disc) { grid-column: 1; justify-self: start; }
-  .pr-row .pr-name { grid-column: 2; }
+  .pr-row .pr-name { grid-column: 2; } .prs-view .pr-sum { grid-row: 2; grid-column: 2 / 6; }
   .pr-code { grid-column: 3; } .pr-tests { grid-column: 4; } .pr-docs { grid-column: 5; }
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs):has(> b) { display: grid; grid-template-columns: 1fr 1fr; } /* + under +, − under − */
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs, .pr-wait) { text-align: right; }
@@ -1974,3 +1985,17 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 #launch-dialog.reviewing #launch-choices svg { visibility: hidden; } #launch-dialog.reviewing #launch-choices [aria-pressed="true"] svg { visibility: visible; color: var(--accent); }
 @media (min-width: 700px) { .cmp { padding: 16px 18px; } .cmp .stale-acts button { flex: 0 1 200px; } .cmp-short { display: grid; grid-template-columns: 1fr 1fr; gap: 0 36px; } }
 @container (width >= 1000px) { .cmp-short { display: none; } .cmp-table { display: block; margin: 0 -18px; } .cmp-table h4 { margin: 0; padding: 6px 13px; background: var(--raised); } .cmp .cmp-table section { margin-top: 0; } }
+/* The merge nudge (app.js): one Needs-you item for the Ready PRs that have waited, to the PR view. */
+.nudge { display: grid; gap: 2px; margin: 8px; padding: 10px 12px; border: 1px solid var(--amber); border-radius: 8px; background: var(--amber-bg); color: var(--fg); text-decoration: none; }
+.nudge[hidden] { display: none; }
+.nudge b { color: var(--amber); }
+.nudge > svg { display: none; color: var(--amber); }
+#app.rail .nudge:not([hidden]) { order: 4; width: 36px; height: 36px; margin: 6px 0 0; padding: 0; place-content: center; }
+#app.rail .nudge > svg { display: block; }
+#app.rail .nudge > :not(svg) { display: none; }
+.nudge span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pr-hold { flex-basis: 100%; }
+.pr-hold fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
+.pr-hold fieldset > div { display: flex; gap: 8px; }
+.pr-held { flex-basis: 100%; margin: 0; color: var(--amber); }
+.pr-hold :is(input, textarea) { font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--fg); }

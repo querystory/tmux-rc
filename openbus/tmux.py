@@ -7,6 +7,7 @@ to the session, so a human can stay attached at the same time.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import logging
 import math
@@ -70,6 +71,10 @@ _PANE_FMT = "\t".join(  # noqa: FLY002
         "#{pane_tty}",
         "#{@tmuxrc-fit}",
         "#{@tmuxrc-name}",  # NAME
+        "#{pane_width}",
+        "#{pane_height}",
+        "#{pane_in_mode}",
+        "#{pane_dead}",
     ]
 )
 # The row the cursor sits on asks for a secret: "[sudo] password for x:", "x@host's
@@ -83,19 +88,26 @@ _UNREADABLE = (
 )
 
 
-def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
-    """Foreground process group of `shell_pid`'s tty. Linux /proc is not on macOS;
-    `ps -o tpgid` is. `tcgetpgrp` is tried first and ignored if it fails: it raises
-    ENOTTY unless `tty_fd` is this process's controlling terminal, and the tty is
-    opened O_NOCTTY so reading a pane never makes it one."""
+def _fast_pgrp(tty_fd: int, shell_pid: str) -> int | None:
+    """Foreground process group without spawning ps (tcgetpgrp, then Linux /proc)."""
     try:
         return os.tcgetpgrp(tty_fd)
     except OSError:
         pass  # ENOTTY on Linux, and on macOS for an O_NOCTTY fd: fall through
     # proc_stat's [5] is tpgid. Empty when /proc is missing (macOS) or the process is
-    # gone; a stat too short to name the group is the same miss, and ps answers it.
+    # gone; a stat too short to name the group is the same miss.
     stat = proc_stat(shell_pid)
-    return int(stat[5] if len(stat) > 5 else subprocess.check_output(
+    return int(stat[5]) if len(stat) > 5 else None
+
+
+def _foreground_pgrp(tty_fd: int, shell_pid: str) -> int:
+    """Foreground process group of `shell_pid`'s tty. Linux /proc is not on macOS;
+    `ps -o tpgid` is. `tcgetpgrp` is tried first and ignored if it fails: it raises
+    ENOTTY unless `tty_fd` is this process's controlling terminal, and the tty is
+    opened O_NOCTTY so reading a pane never makes it one."""
+    if (pgrp := _fast_pgrp(tty_fd, shell_pid)) is not None:
+        return pgrp
+    return int(subprocess.check_output(
         ["ps", "-o", "tpgid=", "-p", shell_pid], text=True, timeout=2,
     ))
 
@@ -114,25 +126,78 @@ def _quiet_reader(tty: str, shell_pid: str) -> bool:
         # Hold the fd across the group read: tcgetpgrp needs it. Closing it and then
         # opening /proc made a missing /proc raise here, before the cursor row was
         # checked, and the send path treated that raise as a password prompt.
-        return _foreground_pgrp(fd, shell_pid) != int(shell_pid)
+        pgrp = _foreground_pgrp(fd, shell_pid)
+        # Re-read flags after the group lookup (which may fork `ps`): echo returning
+        # ends a prompt, while ICANON turning on means readline entered `read -s`.
+        lflag = termios.tcgetattr(fd)[3]
+        if lflag & termios.ECHO:
+            return False
+        if lflag & termios.ICANON:
+            return True
+        return pgrp != int(shell_pid)
     finally:
         os.close(fd)
 
 
-def _password_prompt(pane_id: str, tty: str, shell_pid: str) -> bool:
+def _tty_state(tty: str, shell_pid: str) -> tuple[bool, bool, int | None] | None:
+    """(echo_off, icanon, fg_pgrp) of `tty` using only local ioctls and Linux /proc
+    (never spawns `ps`), or None when the tty cannot be read."""
+    try:
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            lflag = termios.tcgetattr(fd)[3]
+            if lflag & termios.ECHO:
+                return False, bool(lflag & termios.ICANON), None
+            try:
+                int(shell_pid)  # validate so callers compare int(pane.pid) safely
+                pgrp = _fast_pgrp(fd, shell_pid)
+            except ValueError:
+                pgrp = None
+            # Re-read flags after the foreground lookup so an echo/icanon change during
+            # /proc reading is reflected instead of trusting pre-lookup flags.
+            lflag = termios.tcgetattr(fd)[3]
+            return not (lflag & termios.ECHO), bool(lflag & termios.ICANON), pgrp
+        finally:
+            os.close(fd)
+    except _UNREADABLE:
+        return None
+
+
+def quiet_reader(tty: str, shell_pid: str) -> bool | None:
+    """Whether `tty` has a non-shell reader with ECHO off, or None if unreadable.
+    Uses a local termios ioctl plus tcgetpgrp or /proc/<pid>/stat on Linux (falling
+    back to `ps -o tpgid=` where /proc is absent, e.g. macOS), with no tmux calls."""
+    if not tty or not shell_pid:
+        return None
+    try:
+        return _quiet_reader(tty, shell_pid)
+    except _UNREADABLE:
+        return None
+
+
+def _prompt_capture_args(pane_id: str) -> list[str]:
+    """tmux command capturing the cursor's whole joined line for _PASSWORD_PROMPT."""
+    return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
+
+
+def _prompt_line(text: str) -> bool:
+    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
+
+
+def _password_prompt(
+    pane_id: str, tty: str, shell_pid: str, *, quiet: bool | None = None,
+) -> bool:
     """A quiet reader (above) and the cursor's row ends in a password prompt (see
     Pane.secret). Raises one of _UNREADABLE when it can't tell; each caller picks its
     own default."""
-    if not _quiet_reader(tty, shell_pid):
+    if not (_quiet_reader(tty, shell_pid) if quiet is None else quiet):
         return False
     # The cursor's whole line: a narrow pane wraps a long prompt over several rows, which
     # -J joins. From the top of the screen and a few rows of history, so a prompt's start
     # is cut off only if the prompt is taller than the pane.
-    y = _run(["display-message", "-p", "-t", pane_id, "#{cursor_y}"]).strip()
-    line = _run(["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", y])
+    line = _run(_prompt_capture_args(pane_id))
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return bool(_PASSWORD_PROMPT.search(line.removesuffix("\n").rpartition("\n")[2])) \
-        and _quiet_reader(tty, shell_pid)
+    return _prompt_line(line) and _quiet_reader(tty, shell_pid)
 
 
 @dataclass(frozen=True)
@@ -170,8 +235,34 @@ class Pane:
     tty: str = ""  # the pane's pts, read for `secret`
     fit: str = ""  # the width tmux-rc fitted the window to (openbus/fit.py), if it did
     name: str = ""  # the user's own name for the pane (rename), if they gave one
+    # Screen-shape fields that can change capture-pane output without bumping
+    # #{window_activity} (external resize, copy-mode, remain-on-exit): watcher skips
+    # capture only when all of these match the last real capture.
+    width: str = ""
+    height: str = ""
+    in_mode: str = ""
+    dead: str = ""
 
-    @cached_property  # once per listing, i.e. per watcher tick; the send path rereads
+    @cached_property  # once per listing: shared by secret_state and watcher's skip guard
+    def quiet(self) -> bool | None:
+        return quiet_reader(self.tty, self.pid)
+
+    @cached_property  # cached per Pane until invalidated; the send path always rereads
+    def secret_state(self) -> bool | None:
+        """Password-prompt state for this pane, or None when the check could not be read
+        (unreadable tty or tmux timeout/error). `secret` collapses None to False for the
+        composer UI; the watcher requires `secret_state is False` before caching a
+        negative so a failed check retries on the next tick."""
+        if not self.tty or not self.pid or self.quiet is None:
+            return None
+        if not self.quiet:
+            return False
+        try:
+            return _password_prompt(self.id, self.tty, self.pid, quiet=True)
+        except _UNREADABLE:
+            return None
+
+    @cached_property  # cached per Pane until invalidated; the send path always rereads
     def secret(self) -> bool:
         """Is the pane at a password prompt? Two deterministic signals, both required.
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
@@ -179,14 +270,13 @@ class Pane:
         idle shell is ruled out outright (see _quiet_reader). And
         the row the cursor sits on ends in a password prompt. ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
-        is common in the field. Read once per pane listing: an ioctl on a pts the
-        daemon's own user owns, plus two tmux calls only when echo is off. Unknown
-        reads as no: this only picks the composer, and the send path decides for
-        itself."""
-        try:
-            return _password_prompt(self.id, self.tty, self.pid)
-        except _UNREADABLE:
-            return False
+        is common in the field. Cached on the `Pane` until invalidated (the watcher
+        clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
+        pre-populates the cache when echo is on/unreadable or when a local pre-capture
+        foreground sample stays unchanged across the batched capture, and otherwise
+        leaves it uncached for a fresh check here. Unknown reads as no: this only picks
+        the composer, and the send path decides for itself."""
+        return bool(self.secret_state)
 
     @property
     def display_title(self) -> str | None:
@@ -261,6 +351,154 @@ def _meaningful(name: str) -> bool:
     return bool(name) and name.lower() not in _GENERIC_NAMES and not name.isdigit()
 
 
+_SocketKey = tuple[str | None, str | None, str | None]
+# Live server identity: uid, pid, birth_ticks, socket_path, sock_dev, sock_ino.
+_ServerIdentity = tuple[str, str, str, str, int, int]
+
+
+def _socket_key() -> _SocketKey:
+    return (
+        os.environ.get("TMUXRC_TMUX_SOCKET"),
+        os.environ.get("TMUX"),
+        os.environ.get("TMUX_TMPDIR"),
+    )
+
+
+def _expected_socket_path(skey: _SocketKey) -> str:
+    """Socket path tmux connects to for `skey` (`-L`, `$TMUX`, or default)."""
+    sock, tmux_env, tmpdir = skey
+    if not sock and tmux_env:
+        return tmux_env.partition(",")[0]
+    base = tmpdir or "/tmp"
+    return os.path.join(base, f"tmux-{os.getuid()}", sock or "default")
+
+
+_TMUX_BIN_TTL = 60.0
+_TMUX_BIN_MAX = 16
+_SERVER_UID_TTL = 5.0
+_PREFIX_TTL = 30.0
+_SHOW_ENV_TTL = 5.0
+_ENV_CACHE_MAX = 128
+
+_meta_lock = threading.Lock()
+_meta_gen = [0]  # bumped on invalidation so an in-flight read cannot store stale data
+_boot_id_cache: list[str] = []
+_server_uid: str | None = None
+_tmux_bin_cache: dict[str | None, tuple[str, float]] = {}
+# socket_key -> (uid, verified_identity_or_None, cached_at); identity=None forces re-query
+_server_uid_cache: dict[_SocketKey, tuple[str, _ServerIdentity | None, float]] = {}
+_prefix_cache: dict[_SocketKey, tuple[str, float, _ServerIdentity]] = {}
+_env_cache: dict[tuple[_SocketKey, str | None],
+                 tuple[dict[str, str], float, _ServerIdentity]] = {}
+
+
+def _tmux_bin(path_env: str | None) -> str:
+    """Resolve `tmux` per PATH with a short TTL so every _run avoids failed execve PATH
+    probes while still picking up newly installed binaries without a daemon restart."""
+    now = time.monotonic()
+    with _meta_lock:
+        hit = _tmux_bin_cache.get(path_env)
+        if hit is not None and now - hit[1] < _TMUX_BIN_TTL:
+            return hit[0]
+    resolved = shutil.which("tmux", path=path_env) or "tmux"
+    with _meta_lock:
+        if len(_tmux_bin_cache) >= _TMUX_BIN_MAX:
+            _tmux_bin_cache.clear()
+        _tmux_bin_cache[path_env] = (resolved, time.monotonic())
+    return resolved
+
+
+def clear_metadata_cache() -> None:
+    """Drop cached tmux server metadata (for tests and explicit resets)."""
+    global _server_uid  # noqa: PLW0603 - reset alongside the structured caches
+    with _meta_lock:
+        _meta_gen[0] += 1
+        _boot_id_cache.clear()
+        _server_uid = None
+        _tmux_bin_cache.clear()
+        _server_uid_cache.clear()
+        _prefix_cache.clear()
+        _env_cache.clear()
+
+
+def _tmux_server_birth(pid: str) -> str | None:
+    """Start ticks (field 22) of `pid` if `/proc/<pid>/stat` shows a live tmux server, else
+    None. Checking comm and non-zombie state prevents a recycled PID or a test's fake PID
+    (e.g. '1') from passing as a live tmux server."""
+    head, sep, tail = proc_read(pid, "stat").rpartition(")")
+    if not sep or head.partition("(")[2] not in ("tmux: server", "tmux"):
+        return None
+    fields = tail.split()
+    return fields[19] if len(fields) > 19 and fields[0] not in ("Z", "X") else None
+
+
+def _sock_stat(path: str) -> tuple[int, int] | None:
+    """(st_dev, st_ino) of a tmux socket path, or None if missing/unreadable."""
+    if not path:
+        return None
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino)
+
+
+def _drop_env_for_socket(skey: _SocketKey) -> None:
+    for k in [k for k in _env_cache if k[0] == skey]:
+        del _env_cache[k]
+
+
+def _invalidate_env(skey: _SocketKey, session: str | None = None) -> None:
+    session = session or None
+    with _meta_lock:
+        _meta_gen[0] += 1
+        if session is None:
+            _drop_env_for_socket(skey)
+        else:
+            _env_cache.pop((skey, session), None)
+
+
+def _invalidate_server(skey: _SocketKey) -> None:
+    with _meta_lock:
+        _meta_gen[0] += 1
+        _prefix_cache.pop(skey, None)
+        _drop_env_for_socket(skey)
+        if entry := _server_uid_cache.get(skey):
+            _server_uid_cache[skey] = (entry[0], None, 0.0)
+
+
+def _verified_server(skey: _SocketKey) -> _ServerIdentity | None:
+    """The live `(uid, pid, birth_ticks, socket_path, dev, ino)` for `skey` when both
+    `/proc/<pid>/stat` and `os.stat(socket_path)` still confirm the same tmux server owns
+    that socket path, else None (invalidating stale entries)."""
+    with _meta_lock:
+        entry = _server_uid_cache.get(skey)
+    if entry is None or entry[1] is None:
+        return None
+    ident = entry[1]
+    if _tmux_server_birth(ident[1]) == ident[2] and _sock_stat(ident[3]) == (ident[4], ident[5]):
+        return ident
+    _invalidate_server(skey)
+    return None
+
+
+def _boot_id(*, strict: bool) -> str:
+    with _meta_lock:
+        if _boot_id_cache:
+            return _boot_id_cache[0]
+    try:
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            boot = f.read().strip()
+    except OSError:
+        if strict:
+            raise
+        return "nobootid"
+    with _meta_lock:
+        if not _boot_id_cache:
+            _boot_id_cache.append(boot)
+        return _boot_id_cache[0]
+
+
 def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None = None,
          env: dict[str, str] | None = None) -> str:
     """Run a tmux command, returning stdout. Raises on non-zero exit.
@@ -277,15 +515,35 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
     otherwise a raw TimeoutExpired would leak past them and fail a tick unexpectedly."""
     try:
         sock = os.environ.get("TMUXRC_TMUX_SOCKET")
-        return subprocess.run(
-            [*(prefix or []), "tmux", *(["-L", sock] if sock else []), *args],
-            input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
-        ).stdout
+        path_env = os.environ.get("PATH") if env is None else env.get("PATH", "")
+        # Wrapper launches (systemd-run --scope) resolve tmux themselves against env PATH.
+        binary = "tmux" if prefix else _tmux_bin(path_env)
+        cmd = [*(prefix or []), binary, *(["-L", sock] if sock else []), *args]
+        try:
+            return subprocess.run(
+                cmd, input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
+            ).stdout
+        except OSError as exc:
+            # Drop the cached path and retry once with bare "tmux" so OS PATH search
+            # can skip a moved, unreadable, or malformed earlier shim.
+            retryable = (
+                isinstance(exc, (FileNotFoundError, PermissionError, NotADirectoryError))
+                or exc.errno == errno.ENOEXEC
+            )
+            if prefix or binary == "tmux" or not retryable:
+                raise
+            with _meta_lock:
+                _tmux_bin_cache.clear()
+            cmd[0] = "tmux"
+            return subprocess.run(
+                cmd, input=stdin, capture_output=True, text=True, check=True, timeout=10, env=env,
+            ).stdout
     except subprocess.TimeoutExpired as e:
         raise subprocess.CalledProcessError(returncode=124, cmd=e.cmd) from e
 
 
 def _env_scope(session: str | None) -> list[str]:
+    session = session or None
     return ["-t", f"={session}"] if session else ["-g"]  # "=": that session exactly
 
 
@@ -293,21 +551,47 @@ def set_env(name: str, value: str | None, session: str | None = None) -> None:
     """Set (or, given None, remove) a variable in a session's environment, else the
     server's global one, which new panes there inherit. A session's None marks it removed
     (-r) rather than unset, so a global value can't show through."""
+    session = session or None
     unset = ["-r" if session else "-u", name]
-    _run(["set-environment", *_env_scope(session), *(unset if value is None else [name, value])])
+    arg = unset if value is None else [name, value]
+    try:
+        _run(["set-environment", *_env_scope(session), *arg])
+    finally:
+        _invalidate_env(_socket_key(), session)
 
 
-def show_env(session: str | None = None) -> dict[str, str]:
+def show_env(session: str | None = None, *, fresh: bool = False) -> dict[str, str]:
     """A session's own environment, else the global one; a variable tmux marks removed
-    ("-NAME") reads as empty. {} when tmux can't say."""
+    ("-NAME") reads as empty. {} when tmux can't say. Cached briefly per verified live
+    server for display reads; pass fresh=True before mutations, launches, or snapshots."""
+    session = session or None
+    skey = _socket_key()
+    live = _verified_server(skey)
+    key = (skey, session)
+    now = time.monotonic()
+    with _meta_lock:
+        if not fresh and live is not None:
+            hit = _env_cache.get(key)
+            if hit is not None and hit[2] == live and now - hit[1] < _SHOW_ENV_TTL:
+                return dict(hit[0])
+        gen = _meta_gen[0]
     try:
         out = _run(["show-environment", *_env_scope(session)])
     except subprocess.CalledProcessError:
         return {}
-    return {k.lstrip("-"): v for k, _, v in (line.partition("=") for line in out.splitlines())}
-
-
-_server_uid: str | None = None
+    parsed = {k.lstrip("-"): v for k, _, v in (line.partition("=") for line in out.splitlines())}
+    if live is not None and _verified_server(skey) == live:
+        with _meta_lock:
+            if _meta_gen[0] == gen:
+                at = time.monotonic()
+                if len(_env_cache) >= _ENV_CACHE_MAX:
+                    for k in [k for k, (_, ts, _) in _env_cache.items()
+                              if at - ts >= _SHOW_ENV_TTL]:
+                        del _env_cache[k]
+                    if len(_env_cache) >= _ENV_CACHE_MAX:
+                        _env_cache.clear()
+                _env_cache[key] = (parsed, at, live)
+    return dict(parsed)
 
 
 def server_uid(*, strict: bool = False) -> str:
@@ -320,27 +604,63 @@ def server_uid(*, strict: bool = False) -> str:
     breaking if a read fails: an unreadable boot_id becomes the literal 'nobootid', and
     an unreachable tmux yields the last good uid (or '<boot>:0' if we never had one).
 
-    SUCCESS is cached, failure is not: started at boot by a systemd unit, the daemon can
-    outlive several tmux servers and — the case that bit us — start before any exists.
-    Caching the failed read froze every pane_uid at ':0' for the process's life, silently
-    fusing telemetry from unrelated tmux servers together. A pid CHANGE also re-derives:
-    same reason the watcher re-keys panes on pid, one tmux server is one identity."""
+    SUCCESS is cached for non-strict calls while `/proc/<pid>/stat` and the socket inode
+    confirm the same tmux server still owns the socket (within _SERVER_UID_TTL);
+    `strict=True` always queries the socket directly and refreshes the cache. Failure is
+    never cached: started at boot by a systemd unit, the daemon can outlive several tmux
+    servers and — the case that bit us — start before any exists. A pid CHANGE also
+    re-derives: one tmux server is one identity."""
     global _server_uid  # noqa: PLW0603 - the documented cache this function exists to fill
+    boot = _boot_id(strict=strict)
+    skey = _socket_key()
+    now = time.monotonic()
+    with _meta_lock:
+        fallback = _server_uid
+        entry = _server_uid_cache.get(skey)
+        has_any = bool(_server_uid_cache)
+    if (
+        not strict
+        and fallback is not None
+        and entry is not None
+        and entry[1] is not None
+        and entry[0] == f"{boot}:{entry[1][1]}"
+        and now - entry[2] < _SERVER_UID_TTL
+        and _verified_server(skey) == entry[1]
+    ):
+        return entry[0]
+    expected_sock = _expected_socket_path(skey)
+    before_stat = _sock_stat(expected_sock)
     try:
-        with open("/proc/sys/kernel/random/boot_id") as f:
-            boot = f.read().strip()
-    except OSError:
-        if strict: raise
-        boot = "nobootid"
-    try:
-        pid = _run(["display-message", "-p", "#{pid}"]).strip()
+        pid, _, sock_path = _run(
+            ["display-message", "-p", "#{pid}\t#{socket_path}"],
+        ).strip().partition("\t")
     except (OSError, subprocess.CalledProcessError):
-        if strict: raise
-        # No server (yet). Serve the last good identity if we have one rather than
-        # inventing a ':0' that would look like a different server to the backend.
-        return _server_uid or f"{boot}:0"
-    _server_uid = f"{boot}:{pid}"
-    return _server_uid
+        _invalidate_server(skey)
+        if strict:
+            raise
+        # No server (yet). Serve the last good identity for this socket if we have one
+        # rather than inventing a ':0' that would look like a different server to the backend.
+        if fallback is not None and (entry is not None or not has_any):
+            return entry[0] if entry is not None else fallback
+        return f"{boot}:0"
+    uid = f"{boot}:{pid}"
+    birth = _tmux_server_birth(pid)
+    after_stat = _sock_stat(sock_path) if birth is not None else None
+    same_sock = (
+        before_stat is not None
+        and after_stat == before_stat
+        and os.path.realpath(sock_path) == os.path.realpath(expected_sock)
+    )
+    ident = (uid, pid, birth, expected_sock, *after_stat) if birth and same_sock else None
+    with _meta_lock:
+        prev = _server_uid_cache.get(skey)
+        _server_uid = uid
+        _server_uid_cache[skey] = (uid, ident, time.monotonic())
+        if prev is not None and (prev[0] != uid or prev[1] != ident):
+            _meta_gen[0] += 1
+            _prefix_cache.pop(skey, None)
+            _drop_env_for_socket(skey)
+    return uid
 
 
 def pane_uid(pane: Pane) -> str:
@@ -363,19 +683,34 @@ def server_running() -> bool:
             "no server running" in message
             or ("no such file or directory" in message and "connect" in message)
         ):
+            _invalidate_server(_socket_key())
             return False
         raise
 
 
 def prefix_key() -> str:
-    """The tmux prefix key (e.g. 'C-a'), auto-detected so the phone's prefix button
-    matches the user's config instead of assuming the C-b default. Falls back to C-b."""
+    """The tmux prefix key (e.g. 'C-a'), sent in `/api/state` as a compatibility fallback
+    for older peers/clients (current clients use `send_prefix`). Falls back to C-b."""
+    skey = _socket_key()
+    live = _verified_server(skey)
+    now = time.monotonic()
+    with _meta_lock:
+        if live is not None:
+            hit = _prefix_cache.get(skey)
+            if hit is not None and hit[2] == live and now - hit[1] < _PREFIX_TTL:
+                return hit[0]
+        gen = _meta_gen[0]
     try:
         out = _run(["show-options", "-g", "prefix"]).strip()  # e.g. "prefix C-a"
         parts = out.split()
-        return parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
+        key = parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
     except subprocess.CalledProcessError:
         return "C-b"
+    if live is not None and _verified_server(skey) == live:
+        with _meta_lock:
+            if _meta_gen[0] == gen:
+                _prefix_cache[skey] = (key, time.monotonic(), live)
+    return key
 
 
 def active_pane_id() -> str | None:
@@ -684,8 +1019,11 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
         argv += ["-n", window]
     if size:
         argv += ["-x", str(size[0]), "-y", str(size[1])]
-    return _run([*argv, *_argv(command)], prefix=scope,
-                env=server_env() if env is None else env).strip()
+    try:
+        return _run([*argv, *_argv(command)], prefix=scope,
+                    env=server_env() if env is None else env).strip()
+    finally:
+        _invalidate_server(_socket_key())
 
 
 # OSC 8 hyperlink: ESC]8;params;URL(BEL|ESC\) LABEL ESC]8;;(BEL|ESC\). Terminals show
@@ -796,6 +1134,8 @@ def _cell_width(ch: str) -> int:
 
 def _bars(row: str) -> dict[int, int]:
     """Screen column -> string index of each bar or junction in a raw row."""
+    if row.isascii():
+        return {}
     bars, col, last = {}, 0, 0
     for m in _CELL_RE.finditer(row):
         if m[0] in _VERTICALS + _JUNCTIONS:
@@ -828,11 +1168,13 @@ def split_side_panel(text: str, width: int) -> str:
     trying each column of bars, most common first (a gutter may tie with the panel's).
     `width` is the pane's, in cells."""
     head, mark, screen = text.rpartition(VISIBLE_SCREEN)
+    if not mark or screen.isascii() or not any(v in screen for v in _VERTICALS):
+        return text
     rows = screen.split("\n")
     bars = list(map(_bars, rows))
     counts = Counter(col for row in bars for col in row)
-    halves = mark and next(filter(None, (_panel_halves(rows, bars, width, col)
-                                         for col, _ in counts.most_common())), None)
+    halves = next(filter(None, (_panel_halves(rows, bars, width, col)
+                                for col, _ in counts.most_common())), None)
     if not halves:
         return text
     for i, (left, right) in halves.items():  # the panel's styles stay, so later rows keep theirs
@@ -944,24 +1286,35 @@ def _bottom_viewport(out: str, width: int) -> str:
     """Move the VISIBLE_SCREEN boundary down to VIEWPORT_ROWS inked rows above the last,
     counted in the physical rows a -J-joined line wrapped across at `width` cells."""
     head, mark, screen = out.rpartition(VISIBLE_SCREEN)
+    if not mark:
+        return out
     rows = screen.split("\n")  # rows[0] ends the boundary's own line
+    if width > 0 and sum(-(-(len(r) if r.isascii() else len(r) * 2) // width)
+                         for r in rows[2:]) < VIEWPORT_ROWS:
+        return out
     last = max((i for i, row in enumerate(rows) if _ANSI.sub("", row).strip()), default=0)
     cut, height = last + 1, 0
     while cut > 1 and height < VIEWPORT_ROWS:
         cut -= 1
         height += -(-sum(map(_cell_width, _ANSI.sub("", rows[cut]).rstrip())) // width)
-    if not mark or cut < 2:
+    if cut < 2:
         return out
     return "\n".join([head + "\n".join(rows[1:cut]), mark, *rows[cut:]])
 
 
-def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -> str:
+def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
+                 *, pane: Pane | None = None) -> str:
     """Current visible text of a pane, most recent `lines` rows. `-p` prints to
     stdout, `-J` joins wrapped lines so long lines aren't split mid-word, `-e` keeps
     escape sequences so OSC 8 hyperlinks can be materialized before the rest are
     stripped. `mark_dim` (LLM-bound captures) labels the history/viewport boundary and
     re-encodes faint/gray runs as ⟪dim⟫ markers before stripping colors; phone-facing
-    snapshots skip it. The live view keeps colors instead: see capture_live."""
+    snapshots skip it. The live view keeps colors instead: see capture_live. When
+    `pane` is given and its `secret` cache is empty, a quiet-reader password-prompt
+    check rides the same tmux command queue so stable reads whose batched result can
+    be reused spawn no extra tmux subprocess (a fresh cursor-row check runs only when
+    post-capture checks cannot already rule out a prompt — restored echo caches False
+    immediately — and the batched row cannot be reused)."""
     capture = ["capture-pane", "-p", "-J", "-e", "-t", pane_id]
     nonce = os.urandom(16).hex()  # tmux <3.5 vis-escapes C0 in display-message.
     args = [*capture, "-S", f"-{lines}"]
@@ -976,7 +1329,36 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False) -
                 ";", *capture, "-S", "0",
                 ";", "display-message", "-p", "-t", pane_id,
                 "#{e|-|:#{cursor_y},#{pane_height}} #{pane_width} #{alternate_on}"]
+    prompt_nonce = ""
+    before: tuple[bool, bool, int | None] | None = None
+    check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
+    if check_secret:
+        # Piggyback the cursor-row capture only when a cheap local foreground sample
+        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` in capture_pane().
+        before = _tty_state(pane.tty, pane.pid)
+        if before and before[0] and before[2] is not None:
+            prompt_nonce = os.urandom(16).hex()
+            args = [*args, ";", "display-message", "-p", prompt_nonce,
+                    ";", *_prompt_capture_args(pane_id)]
     out = _run(args)
+    if check_secret:
+        prompt_out: str | None = None
+        if prompt_nonce:
+            head, sep, tail_out = out.rpartition(f"{prompt_nonce}\n")
+            if sep:
+                out, prompt_out = head, tail_out
+        after = _tty_state(pane.tty, pane.pid)
+        if not after:
+            pane.__dict__["secret"] = False
+            pane.__dict__["secret_state"] = None
+        elif not after[0]:
+            pane.__dict__["secret"] = False
+            pane.__dict__["secret_state"] = False
+        elif prompt_out is not None and after == before:
+            quiet = after[1] or after[2] != int(pane.pid)
+            val = quiet and _prompt_line(prompt_out)
+            pane.__dict__["secret"] = val
+            pane.__dict__["secret_state"] = val
     if mark_dim:
         size, _, out = out.partition("\n")
         out = out if size != "0" else out[out.find(nonce):]
@@ -1461,6 +1843,23 @@ def send_keys(
             if expected_pid is not None:
                 check_pane(pane_id, expected_pid)
             _run(["send-keys", "-t", pane_id, "Enter"])
+
+
+def send_prefix(
+    pane_id: str, *, expected_pid: str | None = None, guard: Callable[[], None] | None = None,
+) -> None:
+    """Send the target pane's current tmux prefix (`send-prefix -t`), respecting per-session
+    prefix overrides and never guessing a C-b fallback when options cannot be read."""
+    with _pane_lock(pane_id):
+        if expected_pid is not None:
+            check_pane(pane_id, expected_pid)
+        if at_password_prompt(pane_id):
+            raise PasswordPromptError(AT_PASSWORD)
+        if guard is not None:
+            guard()
+        if expected_pid is not None:
+            check_pane(pane_id, expected_pid)
+        _run(["send-prefix", "-t", pane_id])
 
 
 def send_secret(pane: Pane, secret: str) -> None:
