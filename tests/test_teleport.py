@@ -4,7 +4,6 @@ service answers with."""
 
 import io
 import json
-import subprocess
 import urllib.error
 
 import pytest
@@ -13,6 +12,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, plan_usage, teleport
+from tests.helpers import git
 
 SID = "session_01ExampleSeedPlanner"
 SESSION = {"id": "cse_01ExampleSeedPlanner", "title": "Seed  planner\nfrost dates", "config": {
@@ -56,8 +56,8 @@ def test_the_command_fetches_the_branch_then_teleports_into_a_worktree():
 
 
 def _repo(path, origin):
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
-    subprocess.run(["git", "-C", str(path), "remote", "add", "origin", origin], check=True)
+    git(path.parent, "init", "-q", path)
+    git(path, "remote", "add", "origin", origin)
     return str(path)
 
 
@@ -101,7 +101,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "server_path", lambda: "/nonexistent")
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c)
     monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
-    monkeypatch.setattr(T, "show_env", lambda session=None:  # the session's default account
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_:  # the session's default account
                         {"CLAUDE_CONFIG_DIR": str(tmp_path)} if session else {})
     monkeypatch.setattr(S.agent_history, "recent_dirs", lambda: [str(tmp_path / "planner")])
     monkeypatch.setattr(S, "_audit", lambda *a, **k: None)
@@ -138,7 +138,7 @@ def test_the_lookup_and_the_launch_share_one_account_under_tmuxs_home(
     monkeypatch.setenv("HOME", at("daemon"))
     (tmp_path / creds).mkdir(parents=True)
     _signed_in(tmp_path / creds, monkeypatch, {"title": "Notes"})
-    monkeypatch.setattr(T, "show_env", lambda session=None: {"HOME": at("tmux")}
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {"HOME": at("tmux")}
                         if session is None else {"CLAUDE_CONFIG_DIR": at(var)})
     monkeypatch.setattr(S.accounts, "find", lambda d, p: {"dir": d, "default": True})
     calls = []
