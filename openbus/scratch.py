@@ -1170,7 +1170,7 @@ def bar(root: Path, name: str, *who) -> tuple[str, str] | None:
     if not (u := update(_at(root, name), *who)):
         return u if u is None else ("", "")
     label, what = u["label"], u["what"]
-    return label, (f'<p id="update-bar" class="updating{" stopped" * u["stopped"]}" role="status">'
+    return label, (f'<p class="updating{" stopped" * u["stopped"]}" role="status">'
                    f'{label}: {escape(what)} · reloads when done'
                    '<span id="offline" hidden> · Reconnecting…</span></p>'
                    + _ask(hash((label, what, u["updated"])), 60000 if u["stopped"] else 5000))
