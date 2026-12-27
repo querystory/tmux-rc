@@ -33,7 +33,11 @@ demoTest("☰ opens the drawer, Side by side in it, before the first state arriv
   await page.click("#menu-open");
   await page.waitForSelector("#drawer[open]");
   assert.ok(await page.$('#drawer-nav [data-via="compare-nav"]:not([hidden])'));
+  await page.click('#drawer-nav [data-via="compare-nav"]');
+  await page.locator(".sbs-entry").first().waitFor(); // a run, from its list: whether its agents still work is not known yet
+  assert.equal(await page.locator('.sbs-card [data-pick]:not([disabled]), .sbs-card [data-commit][aria-disabled="false"]').count(), 0);
   release(); await opened;
+  await page.locator(".sbs-card [data-pick]:not([disabled])").first().waitFor();
 });
 
 demoTest("compare mode adds the tapped agents to one run", async (api) => {
@@ -575,7 +579,7 @@ demoTest("with no comparisons the place is still there, and its view says what i
   });
   await openSideBySide(page);
   await page.locator('.sbs-card p:has-text("could not be read") ~ .start-session').waitFor(); // unread is not empty, and a start stays offered
-  fail = false; await page.click('.sbs-card [data-act="refresh"]');
+  fail = false; await page.click(".sbs-card [data-retry]");
   await page.locator('.sbs-card h3:has-text("Nothing here yet")').waitFor();
   await page.click('.sbs-card .start-session[data-act="new"]');
   await page.locator('#launch-dialog[open] #launch-several:has-text("Start one agent instead")').waitFor(); // New session's sheet, comparing
