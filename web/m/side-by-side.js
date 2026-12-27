@@ -213,7 +213,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!panes || !runs.length && known === null ? '<p class="muted">Reading the comparisons...</p>' : !runs.length && !known ? '<p class="muted">The comparisons could not be read. <button type="button" data-act="refresh">Try again</button></p>' : !runs.length ? "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>"
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!panes || !runs.length && known === null ? '<p class="muted">Reading the comparisons...</p>' : !runs.length && !known ? "" : !runs.length ? "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>"
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
     } else {
       const prompt = `${run.id}/prompt`;
@@ -226,6 +226,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
+    if (known === false) card.querySelector(".landing-head").insertAdjacentHTML("afterend", '<p class="muted">The comparisons could not be read. <button type="button" data-act="refresh">Try again</button></p>'); // what shows may be out of date
     card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
     if (!runs.length && panes) card.append(start);
     const same = on?.isConnected ? on : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
@@ -260,6 +261,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
     if (at === undefined) at = null; // opened, the fresh list picks the run
     render();
+    return true;
   }
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
   const first = () => { if (panes && !loading && card.isConnected && current() && readFor !== current().id) read(); };
@@ -291,7 +293,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
   });
-  const show = () => { at = undefined; const ready = load(); render(); open(); ready.then(read); };
+  const show = () => { at = undefined; const ready = load(); render(); open(); ready.then((won) => won && read()); }; // a newer list reads for itself
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
@@ -448,7 +450,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   };
   function catchUp() {
     render(); first();
-    const run = current();
+    const run = panes && current();
     if (!run || loading || !card.isConnected || !card.offsetParent) return;
     const working = run.entries.some((e) => isRunning(paneOf(e) || {}));
     if (working ? Date.now() - loaded > REFRESH_MS : turns(run) !== seen) load().then(read);
