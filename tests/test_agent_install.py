@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import agents
+from tests.helpers import executable
 
 PATH = "/tmux-path-for-tests"
 # The known agents the host below has installed: each follows a configured list, by default.
@@ -42,9 +43,7 @@ def test_more_agents_lists_the_missing_and_drops_their_launchers():
 
 
 def test_a_launcher_by_its_own_path_stays(monkeypatch, tmp_path):
-    exe = tmp_path / "codex"
-    exe.write_text("#!/bin/sh\n")
-    exe.chmod(0o755)
+    exe = executable(tmp_path / "codex", "#!/bin/sh\n")
     mine = {"label": "Mine", "command": str(exe), "icon": "codex"}
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([mine]))
     got = TestClient(S.app).get("/api/launchers").json()

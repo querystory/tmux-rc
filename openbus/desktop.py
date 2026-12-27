@@ -142,6 +142,8 @@ class DesktopSender:
         tag = str(payload.get("tag", ""))
         if not self.available or not tag.startswith("block:"):
             return False
+        if payload.get("silent"):
+            return True  # renews a phone's buttons on a question the desktop already showed
         self.start(lambda: self.show(tag.removeprefix("block:"), payload))
         return True
 

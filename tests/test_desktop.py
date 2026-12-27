@@ -51,6 +51,7 @@ def test_only_blocks_reach_the_desktop(host):
     assert not sender.send({"title": "Chat needs you", "tag": "chat"})
     assert not sender.send({"title": "Ready: report", "tag": "scratch:report"})
     assert sender.send(BLOCK)
+    assert sender.send(BLOCK | {"silent": True})  # taken, with no second banner
     assert len(started) == 1
 
 
