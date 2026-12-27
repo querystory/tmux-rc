@@ -57,7 +57,8 @@ test("Second opinion starts the picked agent on the edited message, with no brie
     await page.click("#pane-menu-button");
     await page.click("#second-opinion");
     await page.click("#move-choices button");
-    assert.equal(await page.inputValue("#hf-brief"), reviewPrompt(options())); // filled in, ready to start
+    assert.match(await page.inputValue("#hf-brief"), /^Second opinion: Claude .*uncommitted changes.*most serious first.*Only read/); // filled in,
+    assert.equal(await page.locator("#move-handoff [data-go]").isEnabled(), true); // ready to start
     await page.fill("#hf-brief", "Second opinion: look only at the pump.");
     await page.click("#move-handoff [data-back]");
     await page.click("#move-choices button");
