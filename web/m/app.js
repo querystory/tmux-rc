@@ -473,7 +473,7 @@ function route() {
   // off it. The other way round the events request left on the old controller and was
   // aborted at once, so every navigation fetched events twice.
   restartDetail();
-  render();
+  render(true);
   if (page !== "graph" || !dashboardVisible()) graphView._full?.(false); // its full screen left the page inert, and focus goes there next
   // Focus follows: into the view's Back, then back to the card's Details.
   if (CARDS[wasPage] && !page && dashboardVisible()) { $(CARDS[wasPage]).scrollIntoView({ block: "center" }); $(CARDS[wasPage]).querySelector('[data-key^="details:"]')?.focus({ preventScroll: true }); }
@@ -1294,7 +1294,7 @@ function paintTab() {
   document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
   paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
 }
-function render() {
+function render(moved = false) {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
   const inPane = !!active;
@@ -1312,6 +1312,14 @@ function render() {
   const wide = WIDE.matches;
   if (document.hidden && pane && isRunning(pane)) awayPane = active;
   paintTab();
+  // A hidden tab's page is drawn as it is seen (visibilitychange). Drawn even so: a move (route()
+  // then focuses what it drew), and a pane not in the list, which may be one to leave.
+  if (document.hidden && !moved && (pane || !inPane)) {
+    // What drawing also does: a prompt that has ended must not leave a password (updateComposer),
+    // an open Reply or a tapped answer's hold to the one after it.
+    updateComposer(); renderSidebar.answers.prune(panes); panes.forEach(isAnswered);
+    return;
+  }
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
   show("brand", wide || !list); show("find", wide || list);
@@ -1323,6 +1331,8 @@ function render() {
   // The main column is never blank on a wide screen: with no pane chosen it answers the
   // question the sidebar cannot, which is what the whole fleet is doing right now.
   show("landing", dashboardVisible()); show("landing-main", !page); show("dash-page", !!page);
+  // What shows, as classes for style.css: asking #app:has() instead restyles the whole page on every poll.
+  $("app").classList.toggle("in-pane", inPane); $("app").classList.toggle("on-landing", dashboardVisible());
   show("graph-card", panes.length > 0); show("graph-nav", panes.length > 0); // and its ☰ row with it, wherever the app is
   show("divider", wide); show("fleet", wide); show("fleet-handle", wide);
   renderList();
@@ -2065,7 +2075,7 @@ async function pollState(signal) {
       stateStale = !!data.stale;
       const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
       text($("connection"), data.stale || stalled ? "Stalled" : "Live");
-      $("connection").classList.toggle("online", !data.stale && !stalled);
+      $("app").classList.toggle("online", !data.stale && !stalled);
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
@@ -2080,7 +2090,7 @@ async function pollState(signal) {
     } catch {
       if (signal.aborted) return;
       version = null;
-      text($("connection"), "Offline"); $("connection").classList.remove("online");
+      text($("connection"), "Offline"); $("app").classList.remove("online");
       await pause(1500, signal);
     }
   }
@@ -2125,7 +2135,7 @@ function updateComposer() {
   const why = sendBlock({ sending, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
 }
-const online = () => $("connection").classList.contains("online");
+const online = () => $("app").classList.contains("online");
 // Why the open pane's Send can't go now ("" when it can), from live state: the submit asks
 // again rather than trusting the button's last look.
 function sendWhy() {
@@ -3181,7 +3191,8 @@ function placeChrome() {
 // Plan usage follows none of them: it charts its own pick of accounts (usage-view.js), so its
 // head holds that pick's button instead, the one funnel there, and wide it sits by the range.
 function placePill() {
-  const phone = !WIDE.matches, bar = phone && $("dash-page").querySelector(":scope > .landing-head"), dash = phone && dashboard;
+  const phone = !WIDE.matches, viewHead = $("dash-page").querySelector(":scope > .landing-head"), bar = phone && viewHead, dash = phone && dashboard;
+  $("app").classList.toggle("view-bar", !!viewHead); // set wide too: style.css's media query picks the phone, with no lag on a resize
   const own = page === "usage" && (usageView._filter ||= usageView.querySelector(".uv-filter")), to = own && (bar || usageView.firstChild);
   if (own && own.parentElement !== to) to.append(own); // held by the view: another view drops the head it sat in
   const head = !own && CARDS[page] && bar;
@@ -3531,7 +3542,7 @@ function scratchNews(news = []) {
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"
+document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
 window.addEventListener("pageshow", () => { startState(); restartDetail(); fitViewport(); });
 window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });

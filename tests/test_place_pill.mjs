@@ -21,16 +21,17 @@ class Node {
   after(kid) { this.insert(kid, 1); }
 }
 
-function place(page, own = null) { // own: Plan usage's account picker, once its view is drawn
+function place(page, own = null, { wide = false, drawn = true } = {}) { // own: Plan usage's account picker, once its view is drawn
   const root = new Node("root"), nodes = {};
   for (const id of ["dash-page", "find", "new-window", "heat-card", "picker", "pill"]) root.append(nodes[id] = new Node(id));
   const bar = new Node("landing-head"), view = new Node("usage-view");
   view.append(new Node("uv-bar"));
   if (own) view.kids[0].append(own);
   nodes["dash-page"].append(bar);
-  nodes["dash-page"].querySelector = () => bar;
-  const sandbox = { page, dashboard: true, WIDE: { matches: false }, CARDS: { heat: "heat-card", usage: "usage-panel", graph: "graph-card" },
-    $: (id) => nodes[id], usageView: Object.assign(view, { firstChild: view.kids[0], querySelector: () => own }), renderSidebar: { picker: nodes.picker }, accounts: { pill: nodes.pill }, document: { querySelector: () => null }, };
+  nodes.app = { classList: { toggle: (name, on) => { nodes.app[name] = on; } } };
+  nodes["dash-page"].querySelector = () => drawn ? bar : null;
+  const sandbox = { page, dashboard: true, WIDE: { matches: wide }, CARDS: { heat: "heat-card", usage: "usage-panel", graph: "graph-card" },
+    $: (id) => nodes[id], usageView: Object.assign(view, { firstChild: view.kids[0], querySelector: () => own }), renderSidebar: { picker: nodes.picker }, accounts: { pill: nodes.pill }, document: { querySelector: () => nodes.find }, };
   vm.createContext(sandbox);
   vm.runInContext(`${block}; placePill();`, sandbox);
   return { bar, ...nodes };
@@ -54,4 +55,11 @@ test("a page without a card keeps the pill in the find row, out of its head", ()
   const { bar, find, pill } = place("scratch");
   assert.equal(pill.previousElementSibling, find);
   assert.equal(bar.kids.length, 0);
+});
+
+test("a view's own bar is marked before the window narrows, and unmarked once it is left", () => {
+  for (const wide of [true, false]) {
+    assert.equal(place("heat", null, { wide }).app["view-bar"], true);
+    assert.equal(place(null, null, { wide, drawn: false }).app["view-bar"], false);
+  }
 });
