@@ -39,7 +39,26 @@ export const idleWithin = v => { if (v) { within = v; try { localStorage.setItem
 const kept = (key, ok, fallback) => { try { const v = localStorage.getItem(key); return ok.includes(v) ? v : fallback; } catch { return fallback; } };
 const keep = (key, v) => { try { localStorage.setItem(key, v); } catch {} return v; };
 let mode = kept('tmuxrc-graph-mode', ['Live', 'History'], 'Live'), days = kept('tmuxrc-graph-days', IDLE_PICKS, '7d');
-let top = kept('tmuxrc-graph-top', hist.TOPS.map(t => t[0]), 'who'); // what the sessions picture's top row shows
+// What the sessions picture's top row breaks down by: one or more of who, account and tool.
+let top = (() => { try { const v = (localStorage.getItem('tmuxrc-graph-top') || '').split(',').filter(d => hist.TOPS.some(t => t[0] === d)); return v.length ? v : ['who']; } catch { return ['who']; } })();
+// The top-row menu: a checkbox per dimension, staying open while several are ticked; the last
+// one ticked cannot be unticked. One per picture (card and view), kept as each redraws.
+function topMenu(redraw) {
+  const menu = el('details', 'fg-top', `<summary></summary><div class="fg-top-menu">${hist.TOPS.map(([v, t]) => `<label><input type="checkbox" value="${v}"> ${t}</label>`).join('')}</div>`);
+  const boxes = [...menu.querySelectorAll('input')];
+  menu.onclick = e => e.stopPropagation(); // a tick stays in it, never opening the view
+  menu.onchange = e => {
+    const on = boxes.filter(b => b.checked).map(b => b.value);
+    if (!on.length) { e.target.checked = true; return; } // the row always shows something
+    top = on; keep('tmuxrc-graph-top', on.join(',')); redraw();
+  };
+  menu.sync = () => {
+    boxes.forEach(b => { b.checked = top.includes(b.value); b.disabled = top.length === 1 && b.checked; });
+    menu.firstChild.textContent = `Top: ${top.map(d => hist.TOPS.find(t => t[0] === d)[1].replace(' started', '')).join(' + ')}`;
+  };
+  document.addEventListener('click', e => { if (menu.open && !menu.contains(e.target)) menu.open = false; }); // a tap elsewhere closes it
+  return menu;
+}
 let group = kept('tmuxrc-graph-group', hist.GROUPS.map(g => g[0]), 'repo'); // and how it groups its circles
 // Each mode drawn as the radial or as the sessions picture, Live as the radial and History as
 // the picture until picked otherwise.
@@ -696,10 +715,8 @@ export function renderGraphView(root, panes, ctx) {
     const lenses = el('div', 'fg-lenses', '<span>Group by</span>'), box = el('div', 'fg-box'), tools = el('div', 'fg-tools'), hud = el('div', 'fg-hud');
     const stats = el('div', 'fg-stats'), legend = el('div', 'fg-legend'), call = el('details', 'fg-call', '<summary>Jump to</summary><div></div>');
     const modes = el('div', 'fg-modes'), stage = el('div', 'fg-stage'), ctl = root._ctl = modeControls(() => { root._drawn = null; renderGraphView(root, root._panes, ctx); });
-    const topSel = root._topSel = el('select', 'atlas-range fg-top-sel'); // the sessions picture's top row, beside the range
-    hist.TOPS.forEach(([v, t]) => topSel.append(new Option(`Top: ${t.replace(' started', '')}`, v)));
-    topSel.ariaLabel = 'What the top row shows';
-    topSel.onchange = () => { top = keep('tmuxrc-graph-top', topSel.value); root._drawn = null; renderGraphView(root, root._panes, ctx); };
+    const topSel = root._topSel = topMenu(() => { root._drawn = null; renderGraphView(root, root._panes, ctx); }); // the sessions picture's top row, with the grouping
+    topSel.classList.add('fg-top-sel');
     modes.append(...ctl.nodes);
     call.open = true;
     call.addEventListener('toggle', () => { root._g?.hud(); if (mode === 'History') root._hv.status(hist.stale(days), hist.retryButton(days)); }); // the warning moves below Jump to
@@ -707,7 +724,7 @@ export function renderGraphView(root, panes, ctx) {
     // The sessions picture's own grouping, in the lenses' place while it is drawn.
     const groups = el('div', 'fg-lenses fg-groups', '<span>Group by</span>');
     for (const [name, label] of hist.GROUPS) { const b = el('button', '', label); b.dataset.group = name; b.onclick = () => { group = keep('tmuxrc-graph-group', name); renderGraphView(root, root._panes, ctx); }; groups.append(b); }
-    groups.append(topSel); // what the top row shows, with the grouping
+    modes.append(topSel); // what the top row shows, beside the range: the chips' row scrolls and would clip its menu
     const at = e => e.getBoundingClientRect(), inset = () => { // what the HUD covers, for Fit
       const b = at(box), ph = phone();
       return { top: Math.max(at(modes).bottom, at(lenses).bottom, at(groups).bottom, at(call).bottom) - b.top + 6, bottom: b.bottom - at(ph ? stats : legend).top + 6, left: ph ? 0 : at(stats).right - b.left + 6, right: 52, tools: at(tools).bottom - b.top + 6 };
@@ -830,7 +847,7 @@ export function renderGraphView(root, panes, ctx) {
   root._panes = panes;
   const src = root._src = source(panes, ctx, root._redraw ||= () => renderGraphView(root, root._panes, ctx));
   root._shown = mode === 'Live' ? src.shown : [];
-  root._ctl.sync(); root._topSel.value = top; root._groups();
+  root._ctl.sync(); root._topSel.sync(); root._groups();
   root.classList.toggle('sess', !src.radial); root.classList.toggle('hist', mode === 'History');
   const g = root._g, want = root._lens;
   // The remembered lens once it can show: Account waits for the accounts, and is gone with one.
@@ -855,11 +872,10 @@ export function renderGraphCard(card, panes, ctx) {
     card._hist.append(card._pic = el('div'));
     card._warn.onclick = e => { if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); } };
     card._hist.onclick = e => { // Try again and the top row's menu are taps that stay in the card
-      if (e.target.closest('.fg-top')) e.stopPropagation();
       if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); }
     };
     new ResizeObserver(() => { if (style() === 'Sessions') redraw(); }).observe(card); // a narrower or wider card refits its top row
-    card._hist.onchange = e => { if (e.target.matches('.fg-top')) { top = keep('tmuxrc-graph-top', e.target.value); redraw(); } };
+    card._menu = topMenu(redraw); // laid over the picture's top row
   }
   card._ctl.sync();
   const src = source(panes, ctx, redraw), { shown, data } = src;
@@ -876,6 +892,6 @@ export function renderGraphCard(card, panes, ctx) {
   if ((card._drawn !== key || card._top !== top || card._width !== width || card._group !== group || card._why !== src.why) && width > 0) {
     Object.assign(card, { _drawn: key, _top: top, _width: width, _group: group, _why: src.why });
     if (src.why) card._pic.innerHTML = `<p class="muted">${esc(src.why)}</p>`;
-    else if (data?.sessions.length) hist.card(card._pic, data, days, width, top, mode === 'Live' ? LIVE_KEY : undefined, group); else card._pic.replaceChildren();
+    else if (data?.sessions.length) { card._menu.sync(); hist.card(card._pic, data, days, width, top, mode === 'Live' ? LIVE_KEY : undefined, group, card._menu); } else card._pic.replaceChildren();
   }
 }

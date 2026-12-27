@@ -42,14 +42,14 @@ test("the top row shows who started, each account or each tool, folding the smal
   const names = (top) => [...layout({ areas, sessions: mixed, links: [] }, 358, 358 * 358 * 0.14, 18, 30, top).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
   assert.deepEqual(names("who"), ["You", "Your agents"]);
   assert.deepEqual(names("tool").slice(0, 3), ["Claude", "Codex", "omp"]);
-  assert.equal(names("tool").at(-1), "Other");
+  assert.ok(names("tool").length <= 5, "four and Other at most on a phone");
   assert.ok(names("account").includes("claude-work") || names("account").includes("work"), "an account reads as its config dir");
   const twins = mixed.map((s, i) => ({ ...s, account: i % 2 ? "claude-work" : "codex-work" }));
   const twinNames = [...layout({ areas, sessions: twins, links: [] }, 358, 1e4, 18, 30, "account").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
   assert.deepEqual(twinNames.sort(), ["claude-work", "codex-work"], "two accounts that would read alike keep their full names");
   const loop = [{ ...mixed[1], tool: "codex", runs: 50 }, ...mixed.filter((s) => s.tool === "claude").slice(0, 3)];
   assert.equal(names.call(null, "tool") && [...layout({ areas, sessions: loop, links: [] }, 358, 1e4, 18, 30, "tool").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)][0][1], "Codex", "a box ranks by sessions, a loop's runs each counted");
-  assert.ok(names("account").length <= 4, "no more boxes than hold a name at phone width");
+  assert.ok(names("account").length <= 5, "no more boxes than hold a name at phone width");
 });
 
 test("accounts that fit to the same few letters keep their distinct ends", () => {
@@ -120,4 +120,17 @@ test("radial History's pane carries its session's cost for its card, or says the
   const [priced, unpriced] = asPanes({ areas, links: [], sessions: [{ ...sessions[0], id: "hist:a", steered: true, cost: 7 }, { ...sessions[0], id: "hist:b", steered: true }] });
   assert.equal(priced.cost, "$7.00");
   assert.equal(unpriced.cost, "no cost data");
+});
+
+test("ticked together, who and tool break the top row into combined boxes, a line each, four and Other at most", () => {
+  const mixed = sessions.map((s, i) => ({ ...s, tool: ["claude", "codex", "omp"][i % 3] }));
+  const L = layout({ areas, sessions: mixed, links: [] }, 358, 358 * 358 * 0.14, 18, 30, ["who", "tool"]);
+  const boxes = [...L.svg.matchAll(/<rect [^>]*height="(\d+)"[^>]*\/>((?:<text[^>]*>[^<]*<\/text>)+)/g)].map((m) => [+m[1], [...m[2].matchAll(/>([^<]+)</g)].map((t) => t[1])]);
+  assert.ok(boxes.length >= 2 && boxes.length <= 5, `${boxes.length} boxes`);
+  assert.ok(boxes.every(([h]) => h === L.BOX && h === 54), "a taller box for two lines and the count");
+  const named = boxes.map(([, t]) => t.slice(0, 2).join(" · "));
+  assert.ok(named.includes("You · Claude") || named.includes("Agents · Claude"), named.join(", "));
+  const many = mixed.map((s, i) => ({ ...s, steered: i % 2 === 0, tool: ["claude", "codex", "omp", "opencode", "freehand"][i % 5] }));
+  const top = [...layout({ areas, sessions: many, links: [] }, 358, 1e4, 18, 30, ["who", "tool"]).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
+  assert.ok(top.length <= 5 && top.at(-1) === "Other", `the rest fold into Other: ${top}`);
 });

@@ -5,7 +5,7 @@
 import { esc } from './pane-model.js';
 
 export const DAYS = { '1d': 1, '3d': 3, '7d': 7, All: 3650 };
-const BOX = 40, GREEN = '#1f5c3a', SLATE = '#46536a';
+const GREEN = '#1f5c3a', SLATE = '#46536a';
 const radius = s => 1.6 + 1.05 * Math.log2(1 + s.size / 2e4); // the transcript's bytes, on a log scale
 const ago = t => { const d = Math.max(0, Date.now() / 1000 - t) / 86400; return d < 1 / 24 ? `${Math.max(1, Math.round(d * 1440))}m ago` : d < 1 ? `${Math.round(d * 24)}h ago` : `${Math.round(d)}d ago`; };
 const mb = n => n.size >= 1e6 ? `${(n.size / 1e6).toFixed(1)} MB` : `${Math.round(n.size / 1e3)} kB`;
@@ -79,29 +79,41 @@ export const TOPS = [['who', 'Who started'], ['account', 'Account'], ['tool', 'T
 const TOOL_NAMES = { claude: 'Claude', codex: 'Codex', antigravity: 'Antigravity', freehand: 'Freehand', omp: 'omp', opencode: 'opencode' };
 const FILLS = [GREEN, SLATE, '#6b4f2a', '#4a3d6b', '#2f5f66', '#5e3b3b'];
 const fit = (t, w) => t.length * 7.2 <= w ? t : `${t.slice(0, Math.max(3, Math.floor(w / 7.2) - 1))}…`; // 13px bold, about 7px a letter
+// `top` is one or more of who, account and tool: ticked together they break the row down
+// further ("You · Codex"), a box per combination, each value a line of its name.
+const ACCOUNT_SHORT = a => a.split('-').slice(1).join('-') || a; // "claude-personal" reads "personal"
 function topRow(nodes, W, top) {
-  const key = n => top === 'tool' ? n.tool || 'Other' : top === 'account' ? n.account_dir || n.account || 'Other' : n.steered ? 'You' : 'Your agents'; // an account by its dir
-  const label = new Map(nodes.map(n => [key(n), top === 'account' ? n.account || 'Other' : key(n)]));
-  const by = new Map();
-  for (const n of nodes) { const k = key(n); if (!by.has(k)) by.set(k, []); by.get(k).push(n); }
+  const dims = [].concat(top), who = dims.length === 1 && dims[0] === 'who';
+  const part = (n, d) => d === 'tool' ? n.tool || 'Other' : d === 'account' ? n.account_dir || n.account || 'Other' : n.steered ? 'You' : 'Agents'; // an account by its dir
+  const key = n => dims.map(d => part(n, d)).join('\u0001');
+  const raw = new Map(), by = new Map();
+  for (const n of nodes) {
+    const k = key(n);
+    if (!by.has(k)) { by.set(k, []); raw.set(k, dims.map(d => d === 'account' ? n.account || 'Other' : d === 'who' && who ? (n.steered ? 'You' : 'Your agents') : part(n, d))); }
+    by.get(k).push(n);
+  }
   // Ranked and sized by sessions, a folded loop's runs each counted, as the box's number says.
-  let groups = [...by].sort((a, b) => top === 'who' ? (a[0] === 'You' ? -1 : 1) : runs(b[1]) - runs(a[1]));
-  const MIN = top === 'who' ? 110 : 80, most = Math.max(2, Math.floor(W / MIN)), room = n => W - 4 - 10 * (n - 1);
-  if (groups.length > most) groups = [...groups.slice(0, most - 1).filter(g => g[0] !== 'Other'), ['Other', groups.filter((g, i) => i >= most - 1 || g[0] === 'Other').flatMap(g => g[1])]];
-  // An account shows as its config dir past the tool ("claude-personal" reads "personal"), in
-  // full where two would read alike; a tool by its name.
-  const shortOf = k => { const l = label.get(k) || k; return top === 'tool' ? (Object.hasOwn(TOOL_NAMES, l) ? TOOL_NAMES[l] : l) : top === 'account' ? l.split('-').slice(1).join('-') || l : l; };
-  const shorts = groups.map(([k]) => shortOf(k)), alike = (list, i) => list.indexOf(list[i]) !== list.lastIndexOf(list[i]);
+  let groups = [...by].sort((a, b) => who ? (a[0] === 'You' ? -1 : 1) : runs(b[1]) - runs(a[1]));
+  // As many boxes as hold a name at the width (four and Other on a phone), never more than six to read.
+  const MIN = who ? 110 : 65, most = Math.max(2, Math.min(6, Math.floor(W / MIN))), room = n => W - 4 - 10 * (n - 1);
+  if (groups.length > most) {
+    const rest = groups.slice(most - 1).flatMap(g => g[1]);
+    groups = [...groups.slice(0, most - 1), ['Other', rest]];
+    raw.set('Other', ['Other']);
+  }
+  // A tool by its name, an account by its config dir past the tool, in full where two would read alike.
+  const lines = groups.map(([k]) => raw.get(k).map((v, j) => dims[j] === 'tool' && Object.hasOwn(TOOL_NAMES, v) ? TOOL_NAMES[v] : dims[j] === 'account' && v !== 'Other' ? ACCOUNT_SHORT(v) : v));
+  const shown = lines.map(l => l.join());
+  groups.forEach(([k], i) => { if (shown.some((t, j) => j !== i && t === shown[i])) lines[i] = raw.get(k); });
   const total = runs(nodes) || 1, want = groups.map(g => Math.max(MIN, room(groups.length) * runs(g[1]) / total)), k = room(groups.length) / want.reduce((a, b) => a + b, 0);
-  // Each name fitted to its box; two that would still read alike keep their ends instead ("…north").
-  const names = groups.map(([id], i) => alike(shorts, i) ? label.get(id) || id : shorts[i]), widths = want.map(w => w * k), space = (i) => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
-  let fitted = names.map((n, i) => fit(n, space(i)));
-  fitted = fitted.map((f, i) => alike(fitted, i) ? `…${names[i].slice(-Math.max(3, Math.floor(space(i) / 7.2) - 1))}` : f);
-  fitted = fitted.map((f, i) => alike(fitted, i) ? `${fit(names[i], space(i) - 16)} ${i + 1}` : f); // alike at both ends: numbered
+  const widths = want.map(w => w * k), space = i => widths[i] - 10 - (i === groups.length - 1 ? 14 : 0);
+  // Each line fitted to its box; two boxes that still read alike are numbered.
+  let fitted = lines.map((l, i) => l.map(v => fit(v, space(i))));
+  fitted = fitted.map((f, i) => fitted.some((g, j) => j !== i && g.join() === f.join()) ? [...f.slice(0, -1), `${fit(f.at(-1), space(i) - 16)} ${i + 1}`] : f);
   let x = 2;
   return groups.map(([id, ms], i) => {
-    const w = widths[i], you = top === 'who' && id === 'You', fill = top === 'who' ? (you ? GREEN : SLATE) : FILLS[(i + 1) % FILLS.length];
-    const box = [fill, you ? '#2e8b57' : fill, fitted[i], ms, x, w, you ? 0.5 : 0.14];
+    const w = widths[i], you = ms.every(n => n.steered) && dims.includes('who'), fill = who ? (you ? GREEN : SLATE) : FILLS[(i + 1) % FILLS.length];
+    const box = [fill, who && you ? '#2e8b57' : fill, fitted[i], ms, x, w, you ? 0.45 : 0.14];
     x += w + 10;
     return box;
   });
@@ -122,6 +134,7 @@ export function layout(data, W, room, gap = 18, rowGap = 30, top = 'who') {
   });
   const rows = [[]], labels = [];
   blobs.forEach(b => { const row = rows.at(-1); if (row.length && row.reduce((s, o) => s + o.w + gap, 0) + b.w > W - 4) rows.push([]); rows.at(-1).push(b); });
+  const BOX = 26 + 14 * [].concat(top).length; // a line per dimension, then the count
   let y = BOX + 46;
   rows.forEach(row => {
     let x = (W - row.reduce((s, b) => s + b.w, 0) - gap * (row.length - 1)) / 2;
@@ -142,13 +155,13 @@ export function layout(data, W, room, gap = 18, rowGap = 30, top = 'who') {
   })).concat(data.links.map(([a, b]) => `<path d="M${nodes[a].x},${nodes[a].y} L${nodes[b].x},${nodes[b].y}" stroke="#6b6b6b" stroke-width=".9" stroke-opacity=".45" vector-effect="non-scaling-stroke"/>`));
   const svg = lines.join('') + boxes.map(([fill, , name, ms, bx, bw], i) => { // the last box keeps room for the menu's chevron
     const cx = bx + (bw - (i === boxes.length - 1 ? 14 : 0)) / 2;
-    return `<rect x="${bx}" y="0" width="${bw}" height="${BOX}" rx="6" fill="${fill}"/>
-    <text x="${cx}" y="17" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">${esc(name)}</text>
-    <text x="${cx}" y="32" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)}${bw > 96 ? ' sessions' : ''}</text>`;
+    return `<rect x="${bx}" y="0" width="${bw}" height="${BOX}" rx="6" fill="${fill}"/>`
+      + name.map((line, j) => `<text x="${cx}" y="${17 + 14 * j}" text-anchor="middle" fill="#fff" font-size="${j ? 12 : 13}" font-weight="${j ? 600 : 700}">${esc(line)}</text>`).join('')
+      + `<text x="${cx}" y="${18 + 14 * name.length}" text-anchor="middle" fill="#e6efe9" font-size="11">${runs(ms)}${bw > 96 ? ' sessions' : ''}</text>`;
   }).join('')
     + nodes.map((n, i) => `<circle data-i="${i}" cx="${n.x.toFixed(1)}" cy="${n.y.toFixed(1)}" r="${n.r.toFixed(1)}" style="fill:${n.fill || colour[n.area]}" fill-opacity="${n.steered ? 1 : .42}" stroke="${n.r > 2 ? '#fff' : 'none'}" stroke-width=".6" vector-effect="non-scaling-stroke"/>`).join('');
   const X0 = Math.min(0, -most(nodes, n => n.r - n.x)), X1 = Math.max(W, most(nodes, n => n.x + n.r)); // a blob of tiny circles can outgrow W
-  return { nodes, labels, colour, svg, X0, W: X1 - X0, H: y - 14, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
+  return { nodes, labels, colour, svg, X0, W: X1 - X0, H: y - 14, BOX, you: you.length, boxes: boxes.map(([, , , , bx, bw]) => [bx, bw]) };
 }
 
 // A repository name's width in the chart's 12px bold, measured where a canvas is, else a wide
@@ -182,12 +195,15 @@ export function picture(data, width, top = 'who', note = KEY, by = 'repo') {
 }
 // The card: the top row is its own menu, a native select laid over it with a chevron in its
 // last box. The select stays mounted as the picture under it is redrawn, so focus stays put.
-export function card(box, data, days, width, top = 'who', note = KEY, by = 'repo') {
+// The card's picture, under the top-row menu `menu` (graph.js), which stays mounted as the
+// picture is redrawn and is laid over the row, so the row is the menu.
+export function card(box, data, days, width, top = 'who', note = KEY, by = 'repo', menu = null) {
   if (!data.sessions.length) { box.innerHTML = `<p class="muted">${summary(data, days)}.</p>`; return; }
-  if (!box.querySelector('.fg-top')) box.innerHTML = `<div class="fg-hist-pic"><select class="fg-top" aria-label="What the top row shows">${TOPS.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select><div></div></div><div></div>`;
-  const { L, svg, rest } = picture(data, width, top, note, by), sel = box.querySelector('.fg-top');
-  Object.assign(sel, { value: top }).style.height = `${100 * BOX / L.H}%`;
-  sel.nextElementSibling.innerHTML = svg;
+  if (!box.querySelector('.fg-hist-pic')) box.innerHTML = '<div class="fg-hist-pic"><div></div></div><div></div>';
+  const pic = box.querySelector('.fg-hist-pic'), { L, svg, rest } = picture(data, width, top, note, by);
+  if (menu && menu.parentElement !== pic) pic.prepend(menu);
+  if (menu) menu.style.height = `${100 * L.BOX / L.H}%`;
+  pic.lastElementChild.innerHTML = svg;
   box.lastElementChild.innerHTML = rest;
 }
 
@@ -208,7 +224,7 @@ export function view(stage, inset) {
   function apply() {
     g.setAttribute('transform', `translate(${t.x},${t.y}) scale(${t.k})`);
     const f = free(), placed = [], out = [], S = n => ({ x: t.x + n.x * t.k, y: t.y + n.y * t.k, r: n.r * t.k });
-    const circles = L.nodes.map(S), boxes = L.boxes.map(([bx, bw]) => ({ x0: t.x + bx * t.k, y0: t.y, x1: t.x + (bx + bw) * t.k, y1: t.y + BOX * t.k }));
+    const circles = L.nodes.map(S), boxes = L.boxes.map(([bx, bw]) => ({ x0: t.x + bx * t.k, y0: t.y, x1: t.x + (bx + bw) * t.k, y1: t.y + L.BOX * t.k }));
     const over = (r, p) => r.x0 < p.x1 && r.x1 > p.x0 && r.y0 < p.y1 && r.y1 > p.y0;
     const inView = r => r.x0 >= 2 && r.x1 <= (r.y0 < f.tools ? f.x + f.w : f.W - 4) && r.y0 >= f.y - 6 && r.y1 <= f.y + f.h + 6; // clear of the tools column
     const hit = r => placed.some(p => over(r, p)) || boxes.some(p => over(r, p)) || circles.some(c => over(r, { x0: c.x - c.r, x1: c.x + c.r, y0: c.y - c.r, y1: c.y + c.r }));
@@ -322,7 +338,7 @@ export function hud(data, days, top = 'who') {
       ['opt', new Set(S.map(s => s.repo || s.area)).size, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, most(ages, a => a)) / 86400)}d` : days, 'Days']],
     legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
       ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], // a line's colour is its box's: who started it, or its account or tool
-      ...[...top === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its ${top}'s box`]], ['#9a9a9a', 'Same branch / PR']]
+      ...[...[].concat(top).join() === 'who' ? [['#2e8b57', 'You started'], [SLATE, 'Agent started']] : [['var(--muted)', `To its box: ${[].concat(top).join(' · ')}`]], ['#9a9a9a', 'Same branch / PR']]
         .map(([c, t]) => [`width:16px;height:0;border-radius:0;border-top:2px solid ${c}`, t])].map(([css, t]) => `<span><i style="${css}"></i>${t}</span>`).join('')}</div>`,
     calls: [['Most expensive', big(([s]) => s.cost ?? -1), ([s]) => usd(s)], ['Biggest session', big(([s]) => s.size), ([s]) => mb(s)], ['Most agents started', big(([, i]) => kids[i]), ([, i]) => String(kids[i])]]
       .filter(([title, x]) => x && (title !== 'Most agents started' || kids[x[1]]) && (title !== 'Most expensive' || x[0].cost != null)).map(([title, x, v]) => ['', title, x[0].id, `${x[0].area} / ${x[0].title || 'Untitled session'}`, v(x)]),
