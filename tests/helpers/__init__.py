@@ -64,9 +64,9 @@ def close_panes(name):
     def tmux(*args):
         done = subprocess.run(["tmux", "-L", name, *args], capture_output=True, text=True,
                               check=False, timeout=10)
-        assert not done.returncode or re.search(
-            "no server running|No such file|can't find pane|server exited|lost server",
-            done.stderr), done.stderr
+        assert not done.returncode or re.match(
+            r"no server running|error connecting to .*\(No such file|can't find pane"
+            "|server exited|lost server", done.stderr), done.stderr
         return done.stdout.split()
     for pane in tmux("list-panes", "-a", "-F", "#{pane_id}"):
         tmux("kill-pane", "-t", pane)
