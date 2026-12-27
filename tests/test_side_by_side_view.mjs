@@ -551,21 +551,30 @@ demoTest("a card says when its agent needs you, or has exited", async (api) => {
   assert.match(await card(2).textContent(), /Exited.*Exited with code 2\./s);
 });
 
-demoTest("a run started or picked on another client shows up here", async (api) => {
-  let mine = false, stamp = "1", poll;
-  const other = new Promise((go) => { poll = go; });
+demoTest("a run started or picked on another client shows up here, in an open ☰ too", async (api) => {
+  let step = 0, served = 0; // 0: no runs, 1: one waits, 2: picked; each long poll waits for the step after the one it has
+  const gates = [0, 1, 2].map(() => { let go; const p = new Promise((r) => { go = r; }); return { p, go }; }), drawer = '#drawer-nav [data-via="compare-nav"] .count';
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
-    await withRun((run, d) => { if (!mine) d.runs = []; })(page);
-    await statePolls(page, (long) => long && (stamp === "2" ? never : other), (d) => { if (mine) stamp = "2"; d.version = mine ? 2 : 1; d.side_by_side = stamp; });
+    await withRun((_run, d) => { if (!step) d.runs = []; if (step === 2) for (const r of d.runs) r.pick ??= 0; })(page);
+    await statePolls(page, (long) => long && gates[served].p, (d) => { served = step; d.version = step + 1; d.side_by_side = String(step); });
   });
-  assert.equal(await page.textContent("#compare-nav .count"), "");
-  mine = true; poll();
-  await page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent === "1");
+  await page.click("#menu-open");
+  assert.equal(await page.textContent(drawer), "");
+  step = 1; gates[0].go();
+  await page.waitForFunction((sel) => document.querySelector(sel).textContent === "1", drawer);
+  step = 2; gates[1].go();
+  await page.waitForFunction((sel) => document.querySelector(sel).textContent === "", drawer);
 });
 
 demoTest("with no comparisons the place is still there, and its view says what it is and starts one", async (api) => {
-  const page = await api.open(demo.PHONE, "light", "", undefined, withRun((_run, d) => { d.runs = []; }));
+  let fail = true;
+  const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
+    await withRun((_run, d) => { d.runs = []; })(page);
+    await page.route("**/api/side-by-side", (r) => (fail ? r.abort() : r.fallback()));
+  });
   await openSideBySide(page);
+  await page.locator('.sbs-card p:has-text("could not be read") ~ .start-session').waitFor(); // unread is not empty, and a start stays offered
+  fail = false; await page.click('.sbs-card [data-act="refresh"]');
   await page.locator('.sbs-card h3:has-text("Nothing here yet")').waitFor();
   await page.click('.sbs-card .start-session[data-act="new"]');
   await page.locator('#launch-dialog[open] #launch-several:has-text("Start one agent instead")').waitFor(); // New session's sheet, comparing

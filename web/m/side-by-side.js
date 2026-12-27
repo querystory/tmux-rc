@@ -27,7 +27,7 @@ export function warning(n, src) {
 }
 
 export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, accounts, states, notice, open, link, pages, copy, go, launch }) {
-  let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, listTop = 0,
+  let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, listFailed = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, listTop = 0,
      quick = {}, asking = null; // what a quick read takes here; the run one was asked of from this page
   const opened = new Set(), failed = {}, card = document.createElement("div");
   card.className = "restore-card sbs-card";
@@ -205,14 +205,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     row.title = open.length ? `Side by side: ${todo}` : "Side by side"; // the folded rail shows neither label nor count
     const run = current();
     if (run) at = run.id;
-    const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
+    const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, listFailed, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? panes && !loading ? `<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p><button type="button" class="primary start-session" data-act="new">New comparison</button>` : '<p class="muted">Reading the comparisons...</p>'
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? panes && !loading ? `${listFailed ? '<p>The comparisons could not be read.</p><button type="button" data-act="refresh">Try again</button>' : "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>"}<button type="button" class="primary start-session" data-act="new">New comparison</button>` : '<p class="muted">Reading the comparisons...</p>'
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
     } else {
       const prompt = `${run.id}/prompt`;
@@ -252,8 +252,8 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     loading = true;
     try { got = await request("/api/side-by-side"); } catch { /* asked again below */ }
     if (mine !== lists) return; // a later list, or a tap's answer, is newer than this one
-    if (!got) { stamp = null; return; } // so the next state asks again, and the view says it is reading, not empty
-    loading = false;
+    loading = false; listFailed = !got;
+    if (!got) { stamp = null; render(); return; } // so the next state asks again
     ({ runs, most, longest = Infinity, server, quick = {} } = got);
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
     render();
@@ -287,7 +287,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "read" && !b.why) quickRead(at);
     if (b.act === "review" && !b.why) choose(current());
   });
-  const show = () => { at = null; render(); const ready = load(); open(); ready.then(read); };
+  const show = () => { at = null; render(); const guess = at, ready = load(), mine = lists; open(); ready.then(() => { if (at === guess && mine === lists) { at = null; render(); } read(); }); }; // its own list, if still the newest, picks where it opens
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
