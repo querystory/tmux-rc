@@ -1012,7 +1012,7 @@ function paintUpdate(available) {
 // Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
 // It spins only while that is known: not once its agent has stopped, nor after two asks
 // unanswered, when the line stays and says so.
-let viewerUpdating = null, missed = 0, sent = 0, heard = 0; // asks sent, and the last heard
+let viewerUpdating = null, missed = 0, polls = 0, pollHeard = 0; // asks made, and the last answered
 function paintUpdating({ version, update }) {
   missed = version ? 0 : missed + 1;
   if (version && (!update || update.label)) viewerUpdating = update; // empty: its meta.json is being written
@@ -1021,13 +1021,13 @@ function paintUpdating({ version, update }) {
   text(line, viewerUpdating ? `${viewerUpdating.label}: ${viewerUpdating.what}${lost ? " · can’t check now, trying again" : ""}` : "");
 }
 async function checkUpdate() {
-  const turn = ++sent;
+  const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
   const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
   if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
-  if (turn < heard) return; // one asked since was answered first
-  heard = turn;
+  if (turn < pollHeard) return; // one asked since was answered first
+  pollHeard = turn;
   const was = viewerUpdating;
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say

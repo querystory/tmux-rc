@@ -10,10 +10,11 @@ const ask = () => { const img = new Image(); let late; // an ask unanswered in 1
     document.getElementById("offline").hidden = ok || ++fails < 2;
     if (ok) fails = 0;
     if (ok && img.naturalWidth > 1 && !document.querySelector("a:hover")) {
-      if (document.documentElement.classList.contains("said")) return parent.postMessage({ reload: "offer" }, "*"); // the app's viewer offers it, or takes it with Auto-reload
-      if (window.top !== window) parent.postMessage({ reload: true }, "*"); return location.reload(); } // the app's viewer: a fresh frame (viewerFrame)
+      const framed = window.top !== window, bar = document.getElementById("update-bar"); // the app's viewer: a fresh frame (viewerFrame), only offered in place of a page being read
+      if (framed) parent.postMessage({ reload: bar ? "offer" : true }, "*");
+      if (!framed || !bar) return location.reload(); }
     setTimeout(ask, ok ? {every} : Math.min({every} * 2 ** fails, 30000)); };
   late = setTimeout(() => { end(false); img.src = ""; }, 10000);
   img.onload = () => end(true); img.onerror = () => end(false);
   img.src = location.pathname.match(/^\/[^/]+\/(\.archive\/)?[^/]+/)[0] + "/?seen=" + SEEN + "&t=" + Date.now(); }; // its folder's
-addEventListener("load", () => setTimeout(ask, {every})); // the viewer has said by then that it is one
+setTimeout(ask, {every});
