@@ -29,7 +29,7 @@ jobs:
     permissions:
       actions: write
     steps:
-      - run: gh workflow run qs-review.yml -R "$GITHUB_REPOSITORY" -f pr="$PR"
+      - run: gh workflow run qs-review.yml -R "$GITHUB_REPOSITORY" --ref main -f pr="$PR"  # --ref: no repo read needed
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
@@ -42,7 +42,7 @@ jobs:
     # Public repos get their own runner account: a public review must not see a private checkout.
     runs-on: [self-hosted, "${{ github.event.repository.private && 'qs-review' || 'qs-review-public' }}"]
     environment: qs-review  # holds QS_REVIEW_APP_KEY for runs on main only, not for any branch a writer pushes
-    timeout-minutes: 20  # a review takes 2-5 minutes; a hang must not hold the one runner for hours
+    timeout-minutes: 30  # a review takes 2-5 minutes; a hang must not hold the one runner for hours
     concurrency: qs-review-${{ github.repository }}-${{ inputs.pr || github.event.issue.number }}
     permissions:
       contents: read
@@ -58,6 +58,7 @@ jobs:
     steps:
       - name: Skip drafts and fork PRs
         id: pr
+        timeout-minutes: 1  # every step before cleanup is bounded, so together they end 5 minutes before the job
         run: |
           out=$(gh pr view "$PR" -R "$GITHUB_REPOSITORY" --json isDraft,isCrossRepository,headRefOid \
             --jq '"ok=\((.isDraft or .isCrossRepository) | not)\nsha=\(.headRefOid)"')
@@ -65,12 +66,14 @@ jobs:
           [[ $out == ok=true* ]] || echo "::notice::PR #$PR is a draft or from a fork: not reviewed"
       - if: steps.pr.outputs.ok == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        timeout-minutes: 4
         with:
           ref: ${{ steps.pr.outputs.sha }}  # the commit that was checked, not whatever the PR points at later
           fetch-depth: 0
           persist-credentials: false
       - name: Pin the Codex CLI
         if: steps.pr.outputs.ok == 'true'
+        timeout-minutes: 5
         run: |
           d="$RUNNER_TOOL_CACHE/codex-$CODEX_VERSION"
           [ -x "$d/node_modules/.bin/codex" ] || npm install --prefix "$d" "@openai/codex@$CODEX_VERSION"
@@ -79,8 +82,9 @@ jobs:
         if: steps.pr.outputs.ok == 'true'
         env:
           QS_REVIEW_APP_KEY: ${{ secrets.QS_REVIEW_APP_KEY }}
-        run: |  # check CODEX_HOME first: the last step can only delete the log from there
-          : "${CODEX_HOME:?set it in the .env of the runner}"
+        timeout-minutes: 15
+        run: |  # clear first too, in case a hard-killed run never reached its cleanup
+          rm -rf "${CODEX_HOME:?set it in the .env of the runner}/sessions"
           qs-review --pr "$PR" || [ $? -eq 1 ]  # findings are a review, not a failure; ERROR (2) fails
       - name: Delete the review's session log
         if: always() && steps.pr.outputs.ok == 'true'  # also after a timeout or a cancelled run
