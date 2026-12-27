@@ -577,11 +577,11 @@ demoTest("Side by side opens the run its fresh list has waiting, not one picked 
   let fresh = false, listed;
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     listed = page.waitForResponse((r) => r.url().endsWith("/api/side-by-side"));
-    await withRun((run, d) => { d.runs = [run]; if (!fresh) run.pick = 0; })(page);
+    await withRun((run, d) => { run.pick = 0; d.runs = fresh ? [run, { ...run, id: "f2e5a01", name: "Started elsewhere", pick: null }] : [run]; })(page);
   });
-  await listed; fresh = true; // another client started it again, unseen here yet
+  await listed; fresh = true; // another client started one, unseen here yet
   await openSideBySide(page);
-  await page.locator('.sbs-card [data-pick="-1"]').waitFor(); // Pick none of them: the run waiting
+  await page.waitForFunction(() => document.querySelector(".sbs-card h2")?.textContent === "Started elsewhere");
 });
 
 demoTest("with no comparisons the place is still there, and its view says what it is and starts one", async (api) => {
@@ -597,13 +597,14 @@ demoTest("an older list never replaces a newer one, and a failed one is asked fo
   const slow = new Promise((go) => { free = go; });
   const page = await api.open(demo.PHONE, "light", "", undefined, async (page) => {
     await page.route("**/api/side-by-side", async (r) => { const n = ++asked; if (n === 1) return r.abort(); // the first fails
-      const res = await r.fetch(), d = await res.json(); d.runs[0].pick = pick; if (n === 3) await slow; return r.fulfill({ json: d }); });
+      const was = pick, res = await r.fetch(), d = await res.json(); d.runs[0].pick = was; if (n === 4) await slow; return r.fulfill({ json: d }); });
     await statePolls(page, () => new Promise((go) => { setTimeout(go, 300); }), (d) => { d.version = ++version; });
   });
   await page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent); // asked again after the failure
   await openSideBySide(page);
   await page.waitForFunction(() => document.querySelector(".sbs-entry"));
-  while (asked < 3) await page.waitForTimeout(50); // opening the view asked: that one is slow, and knows no pick
+  await page.click('[data-act="refresh"]');
+  while (asked < 4) await page.waitForTimeout(50); // that one is slow, and knows no pick
   pick = 0;
   await page.click('[data-act="refresh"]');
   await page.waitForSelector(".sbs-entry.picked");
