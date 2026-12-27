@@ -194,7 +194,8 @@ to the session names what the user saw, so the agent merges rather than stopping
 disabled: the user decides, and sometimes an open finding is one they accept. Lines that are
 not Ready get it too, as that is where an override is needed. There is none for a draft or a
 pull request with conflicts, which GitHub can't merge as they are, nor before its head is known
-here, as the override pins the head the user saw.
+here, as the override pins the head the user saw, nor while the user holds it: a hold stands
+until they release it.
 
 What the export can't say, the list says it doesn't know. It counts open threads but not which
 ones, so the findings listed are the latest round's, matched to its review by time; it has no CI
