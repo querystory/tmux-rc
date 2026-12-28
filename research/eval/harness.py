@@ -32,6 +32,10 @@ JSON. It then scores the candidate against the sample's blessed `expected`:
   A sample PASSES only if structured fields match AND the judge agrees. Both signals
   are surfaced so a failure tells you which half broke.
 
+  A `"bootstrap": true` sample instead runs the session-summary read
+  (`openbus.classify.bootstrap` under `openbus/bootstrap_prompt.txt`) and grades only
+  its `summary`, with a judge prompt of its own (`_SUMMARY_JUDGE_SYSTEM`).
+
 This module holds the reusable machinery; `__main__.py` is the CLI. The single
 model-call helper (`run_classifier`) is the DRY consolidation of the three prior
 one-offs (research/probe.py `_parse`, validate_question_overfire `_classify`, the 3.5
@@ -117,7 +121,8 @@ def load_corpus(only: str | None = None) -> list[Sample]:
 
 
 def run_classifier(sample: Sample, llm_fn) -> dict:
-    """Run ONE sample through the production classify() path. `llm_fn(system, text)`
+    """Run ONE sample through the production classify() path (a bootstrap sample:
+    bootstrap(), the session-summary read). `llm_fn(system, text)`
     is the model call (the harness injects a real-Vertex one; tests can inject a stub).
     A synthetic Pane carries the sample's foreground process so the `[tmux: …]` prefix
     and tool-anchoring behave exactly as in production; `processes` stands in for the /proc
@@ -462,9 +467,9 @@ def _non_latin_scripts(text: object) -> frozenset[str]:
     return frozenset(name for name, pattern in _SCRIPT_PATTERNS if pattern.search(text))
 
 
-def _headline_language_rejected(sample: Sample, candidate: dict) -> bool:
-    """True when a summary-language headline shares no non-Latin writing system with the
-    expected one (Japanese may drop Han, and a kept filename may add another).
+def _language_rejected(sample: Sample, candidate: dict, field: str = "headline") -> bool:
+    """True when a summary-language headline (or `field`) shares no non-Latin writing
+    system with the expected one (Japanese may drop Han, a kept filename may add another).
 
     The judge call still happens, and its prompt names the language, but a PASS on
     meaning must not carry an English headline past a Chinese (or other non-Latin)
@@ -472,8 +477,8 @@ def _headline_language_rejected(sample: Sample, candidate: dict) -> bool:
     """
     if not sample.summary_language:
         return False
-    want = _non_latin_scripts(sample.expected.get("headline"))
-    return bool(want) and not _non_latin_scripts(candidate.get("headline")) & want
+    want = _non_latin_scripts(sample.expected.get(field))
+    return bool(want) and not _non_latin_scripts(candidate.get(field)) & want
 
 
 def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
@@ -481,9 +486,14 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
     returns the judge's parsed JSON dict; a malformed/None reply is treated as a FAIL
     (visible, not silently swallowed) with the reason noting it."""
     if sample.bootstrap:
-        reply = llm_fn(_SUMMARY_JUDGE_SYSTEM, json.dumps({
+        system = _SUMMARY_JUDGE_SYSTEM + (
+            " It must also be in the same language as the expected summary."
+            if sample.summary_language else "")
+        reply = llm_fn(system, json.dumps({
             "screen": sample.capture, "expected_summary": sample.expected["summary"],
             "candidate_summary": candidate.get("summary")}, ensure_ascii=False))
+        if _language_rejected(sample, candidate, "summary"):
+            return False, "summary is not in the same language as the expected summary"
         return _verdict(reply)
     fields = {
         "screen": sample.capture,
@@ -499,7 +509,7 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
     reply = llm_fn(_judge_system(sample), payload)
     # After the judge, so its prompt is the one a live run sends, and a meaning-only
     # PASS still cannot accept another writing system.
-    if _headline_language_rejected(sample, candidate):
+    if _language_rejected(sample, candidate):
         return False, "headline is not in the same language as the expected headline"
     return _verdict(reply)
 

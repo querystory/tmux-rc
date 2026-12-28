@@ -495,6 +495,13 @@ def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdi
         "candidate_summary": got})]
 
 
+def test_a_summary_in_another_writing_system_fails():
+    sample = Sample(name="t", description="", current_command="codex", capture="x",
+                    expected={"summary": "构建失败"}, bootstrap=True, summary_language="zh-CN")
+    model = lambda system, text: {"summary": "the build broke"}  # noqa: E731
+    assert not evaluate(sample, model, lambda system, text: {"verdict": "PASS"}).passed
+
+
 def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
     seen = []
     monkeypatch.setattr(classifier, "parser_prompt", classifier.parser_prompt)  # restored after
@@ -504,8 +511,9 @@ def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
     cli.main()
     assert seen and not any(s.bootstrap for s in seen)
     monkeypatch.setattr(sys, "argv", [*sys.argv, "--sample", "437_bootstrap_summary_not_mood"])
-    with pytest.raises(SystemExit):  # an explicitly picked summary sample is refused, not dropped
+    with pytest.raises(SystemExit) as refused:  # a picked summary sample is refused, not dropped
         cli.main()
+    assert refused.value.code == 2
 
 
 def test_a_translated_question_fails_the_pinned_prompt():
