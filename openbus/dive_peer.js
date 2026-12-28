@@ -43,6 +43,5 @@ globalThis.divePeer = (() => {
       source.start(at); at += buffer.duration;
     },
     async see(data) { const image = await createImageBitmap(new Blob([bytes(data)])); pen.drawImage(image, 0, 0, canvas.width, canvas.height); image.close(); track.requestFrame(); return call.connectionState; },
-    async sent() { const all = []; (await call.getStats()).forEach((s) => s.type === "outbound-rtp" && all.push([s.kind, s.bytesSent, s.framesSent, s.frameWidth, s.qualityLimitationReason])); return all; },
   };
 })();

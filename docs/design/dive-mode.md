@@ -39,9 +39,8 @@ screen, and then passes on what the user said.
 The model never writes those words. Told to quote word for word, it still tidied, reordered and
 dropped lines, and then said it had sent all of it, even when asked for the exact text. So it only
 names the line where the request starts, and tmux-rc pastes the call's own captions from there to
-the newest. It does not name the end: when it did, it once left out the last line, a "not today",
-and said it was in. Too much goes rather than too little, so a remark made to Dive on the way goes
-too. Words in quotes are as good as the captions, mishearings included.
+the newest. It does not name the end, as it then left out a limit that came last. Too much goes
+rather than too little, so a remark made to Dive on the way goes too. Words in quotes are as good as the captions, mishearings included.
 
 Beside the quotes stands what the words point at, only as names tmux-rc has for its agents and
 their pull requests: given room for a sentence, the model wrote orders there the user never gave
@@ -51,15 +50,13 @@ one place that Live mode can use too.
 
 The user talks to Dive, not to the agents. "Can you look into" and "summarize" are Dive's to answer.
 For work only an agent can do, with none named, it asks which one to tell. The prompt alone did not
-hold: "can you change that" still went to whichever agent seemed to fit. So a message goes without a
-tap only when the step also quotes the user's words that pick that agent, and those are checked to
-be theirs, part of this message, and said since the last one. That was not enough either: for a
-guess, the model quoted the words it had guessed from ("changelog titles"). So the agent's name must
-also have been said by the user since the last message: all of it, or two words of it in a row. If
-not, nothing is typed and the model is told to ask, and only what the user says after the voice
-asked by that name counts as their yes. A question of the voice's that tmux-rc did not call for
-proves nothing, so then a card asks. A title that states the very subject can still be matched by a
-wish about it, which leaves that one case to the model.
+hold: a wish still went to whichever agent seemed to fit. So a message goes without a tap only when
+the step quotes the user's words that pick that agent, and they said its name since the last
+message: all of it, or two words of it in a row. The quote alone is no proof, as for a guess the
+model quotes the words it guessed from. If they did not, nothing is typed and the model is told to
+ask, and only what the user says after the voice asked by that name counts as their yes. A question
+that tmux-rc did not call for proves nothing, so then a card asks. A title that states the very
+subject can still be matched by a wish about it, which leaves that one case to the model.
 
 "What's going on?" is not answered by the lists, which hold names and counts. The model has to open
 the agents and read them. It did open several in one call, but only the last screen came back, and
@@ -116,8 +113,7 @@ One function decides each request:
   asks like any other.
 - **Does not run until asked for again:** the very request that was already made, or that the user
   cancelled. GPT-Live splits one spoken order over several handoffs and repeats old speech at the
-  end of new, and each time the model acted on it anew: an "okay" after a Cancel brought the card
-  back. A repeat therefore has to quote the user's words from after the first one ended that ask
+  end of new, and each time the model acted on it anew, even after a Cancel. A repeat therefore has to quote the user's words from after the first one ended that ask
   for it. That there are such words, and that they are the user's, is checked here; whether they
   ask for it is the model's to judge. For the same reason its prompt ends on what was said and
   done, in order. A message put in other words is another request, which only the prompt covers.

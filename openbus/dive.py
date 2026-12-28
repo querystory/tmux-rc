@@ -164,17 +164,21 @@ class Gate:
             if verdict != "read":
                 reply += message.get("body", b"")
             await send(message)
+
+        async def no(why, detail, status=403):  # to the model, and to its page
+            end.set_result(why)
+            await answer({"detail": detail}, status)
         try:
             if verdict == "elsewhere":
-                end.set_result(f"nothing was sent: that button answers {to}, whose page is not the "
-                               "one open. If that is who the user means, open it first")
-                return await answer({"detail": f"Open {to} first"}, 409)
+                return await no(f"nothing was sent: that button answers {to}, whose page is not "
+                                "the one open. If that is who the user means, open it first",
+                                f"Open {to} first", 409)
             if verdict == "reworded":
-                end.set_result(f"nothing was sent: {to} gets the user's own words, whole. Type "
-                               "into its box with `said`, the mark of the line they start from, in "
-                               "place of `text`, and send that as it is, their asides and orders "
-                               "to you included")
-                return await answer({"detail": "Only the user's own words go to an agent"}, 403)
+                return await no(f"nothing was sent: {to} gets the user's own words, whole. Type "
+                                "into its box with `said`, the mark of the line they start from, "
+                                "in place of `text`, and send that as it is, their asides and "
+                                "orders to you included",
+                                "Only the user's own words go to an agent")
             if verdict != "read" and not by_hand:
                 settled = await dive.unsaid(order, asks, _said(fields), same, receive)
                 if settled is None:  # they talk on and on, so only they can say
@@ -182,21 +186,20 @@ class Gate:
             if verdict != "read" and dive.hung_up:  # and no card for no one
                 settled = "the call has ended"
             if settled:
-                end.set_result(f"nothing was sent: {settled}")
-                return await answer({"detail": settled.partition(", and ")[0]}, 403)
+                return await no(f"nothing was sent: {settled}", settled.partition(", and ")[0])
             if verdict != "read" and dive.who(pane, fields)[2]:  # by now
-                end.set_result(f"nothing was sent: {to} no longer asks that")
-                return await answer({"detail": f"{to} no longer asks that"}, 409)
+                return await no(f"nothing was sent: {to} no longer asks that",
+                                f"{to} no longer asks that", 409)
             heard = dive.lately()
             if verdict == "ask" and not by_hand and _on_pane(path)[1] == "send" and (
                     dive.who(pane, fields)[1]) and dive.stopped != order and (
                     set(_plain(heard)) - set(_plain(dive.doing))):
                 dive.stopped = order
-                end.set_result(
+                return await no(
                     f'nothing was sent yet. The user said: "{heard}". If "{dive.doing}" leaves out '
                     "any of that, as a limit or a wait, send it whole: a type step on the message "
-                    f"box of {to}, with `said` and `told`. If not, press this again")
-                return await answer({"detail": "Checking it against what you said"}, 403)
+                    f"box of {to}, with `said` and `told`. If not, press this again",
+                    "Checking it against what you said")
             if verdict != "read":
                 dive.settled[same] = None
                 upto = dive.upto if ours else len(dive.speech())
@@ -205,14 +208,12 @@ class Gate:
                     dive.passed = dive.passed[1], upto
             if verdict == "ask" and not (ok := await dive.allowed(
                     scope["method"], path, fields, receive, end)):
-                no = "the page stopped waiting" if ok is None else "the user tapped Cancel"
                 over = ok
-                end.set_result(f"{no}, so nothing went to {to}")
-                return await answer(
-                    {"detail": "you tapped Cancel, or the Dive ended"}, 403)
+                how = "the page stopped waiting" if ok is None else "the user tapped Cancel"
+                return await no(f"{how}, so nothing went to {to}",
+                                "you tapped Cancel, or the Dive ended")
             if verdict != "read" and dive.hung_up:  # meanwhile
-                end.set_result(f"the call has ended, so nothing went to {to}")
-                return await answer({"detail": "the Dive ended"}, 403)
+                return await no(f"the call has ended, so nothing went to {to}", "the Dive ended")
             await self.app(scope, replay, noted)
             if status < 300 and not by_hand and path.endswith("/compose"):
                 dive.sent[asks] = max(order, dive.sent.get(asks, order), key=lambda by: by[1])
@@ -592,7 +593,7 @@ class Dive:
                 dict(fields).get("birth", "") == self.typed_for) and (
                 self.draft[1] == self.order[1]) and _typed(fields):
             # Asked: a shell's command, an agent's own /command, an agent the user has not picked.
-            shell = (self._pane(pane) or {}).get("tool") not in AGENTS  # or not known yet
+            shell = (self.panes.get(pane) or {}).get("tool") not in AGENTS  # or not known yet
             if not (self.by_hand or self.relayed or shell or said.startswith("/")):
                 return "reworded"
             self.typed = ""
@@ -643,9 +644,6 @@ class Dive:
                 await self.tell({"type": "dive_asked", "id": ask, "ok": bool(ok)})
         return ok
 
-    def _pane(self, pane: str) -> dict | None:
-        return self.panes.get(pane)
-
     def saw(self, state: bytes) -> None:
         """An answer of /api/state's: all panes, or `ids` for all and only those that changed."""
         state = json.loads(state)
@@ -655,11 +653,11 @@ class Dive:
 
     def loggable(self, pane: str, words: str) -> str:
         """A request's words for the recording: a pane at a password prompt may be sent one."""
-        return "(not kept)" if (self._pane(pane) or {}).get("secret") else words
+        return "(not kept)" if (self.panes.get(pane) or {}).get("secret") else words
 
     def who(self, pane: str, fields: list) -> tuple[str, str | None, bool]:
         """A pane's name, what it asks, and whether these fields answer another question."""
-        known = self._pane(pane)
+        known = self.panes.get(pane)
         asks, to = (known or {}).get("question"), dict(fields).get("question")
         asks = asks if isinstance(asks, dict) else {}
         return (self.name(known or {"pane_id": pane}), asks.get("ask") or asks.get("prompt"),
@@ -760,7 +758,7 @@ class Dive:
         name, or in reply to being asked about it, as the step is stopped for if they did not. A
         card asks when that was not settled either."""
         pane = (self._showing() or [""])[0]
-        known, spoken = self._pane(pane) or {"pane_id": pane}, self.speech()
+        known, spoken = self.panes.get(pane) or {"pane_id": pane}, self.speech()
         name, reply, asked = self.name(known), "", False
         for who, words in itertools.takewhile(lambda line: line[0], reversed(self.past)):
             if asked := who != "User" and "?" in words and _names(name, words):
@@ -942,7 +940,7 @@ class Dive:
         zone = None
         with suppress(ValueError, KeyError, OSError):  # no such zone
             zone = ZoneInfo(self.zone or "")
-        return f"{datetime.fromtimestamp(at, zone).astimezone(zone):%A, %B %-d, %Y, %-I:%M %p}"
+        return f"{datetime.fromtimestamp(at, zone):%A, %B %-d, %Y, %-I:%M %p}"
 
     async def look(self) -> str:
         """The outline of all that shows, sent on when it is news."""
@@ -1144,7 +1142,7 @@ class Dive:
                 # To the newest line, it is to whatever that is once it goes.
                 self.relayed, self.upto = said, len(self.speech())
                 self.draft = self.typed, self.order[1]
-                pane = self._pane((self._showing() or [""])[0]) or {}
+                pane = self.panes.get((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")
                 await self.cdp.call("Input.insertText", self.ui, text=self.typed)
                 if step.get("enter") is True:
