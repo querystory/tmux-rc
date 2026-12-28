@@ -393,8 +393,8 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
                  if d.get("snoozed") else "waiting, but not on the user")
     head = f"{_handle(d, digest)} — {state}"
     # Idle AGE, not just the state: "idle for 2d" and "idle for 40s" are different routing
-    # candidates — the prompt tells the model a long-idle pane is rarely where a new
-    # instruction is destined (see live_prompt's targeting ladder).
+    # candidates: the prompt's targeting ladder has voice ask before typing into an
+    # unnamed window idle far longer than the user's others.
     idle = d.get("idle_seconds")
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
