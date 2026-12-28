@@ -370,6 +370,27 @@ test("an account renamed elsewhere, its filter's chip now a line taller, takes n
   } finally { await api.close(); }
 });
 
+test("phone: a live screen that goes idle under a finger lends its tap to none that slides in", { skip: !demo && "no Playwright" }, async () => {
+  let gone = null; // the last screen's pane, once it has gone idle: the strip shrinks and scrolls back
+  const { api, page } = await open({ ...demo.PHONE, height: 1600 }, "", "no-preference", (panes) =>
+    panes.map((p) => p.pane_id === gone ? { ...p, activity: "idle", waiting_on: null, question: null, agents: 0, subagents: [] } : p));
+  try {
+    const strip = page.locator("#screens-strip .sw-grid");
+    await strip.locator(".sw-tile").first().waitFor(); await pause(3500);
+    const last = await strip.evaluate((s) => { s.scrollLeft = s.scrollWidth; return s.lastElementChild._key; });
+    await pause(600);
+    const hash = new URL(page.url()).hash;
+    const early = page.evaluate((last) => {
+      const r = [...document.querySelectorAll("#screens-strip .sw-tile")].find((t) => t._key === last).getBoundingClientRect(), spot = [r.x + r.width / 2, r.y + 20];
+      return tapWhen(() => { const t = document.elementFromPoint(...spot)?.closest(".sw-tile"); return t?._key !== last && t; }, true, spot);
+    }, last);
+    await page.evaluate(() => {}); gone = last; // it is watching
+    assert.equal(await early, false);
+    await pause(300);
+    assert.equal(new URL(page.url()).hash, hash, "the screen that slid in was opened");
+  } finally { await api.close(); }
+});
+
 test("the usage meters take no tap meant for what stood where they appear", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {

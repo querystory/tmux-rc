@@ -19,7 +19,8 @@ const onScreen = ({ y, h }) => y < innerHeight && y + h > 0;
 const near = ({ y, h }) => y < 2 * innerHeight && y + h > -innerHeight; // or within a screen of it, to slide in from there
 const scrolled = (box) => box ? box.scrollTop + scrolled(box.parentElement) : 0;
 // How far an action's own strips (Live screens' swipe) have been scrolled sideways, up to its list's box:
-// a swipe moves the action, not the list.
+// a swipe moves the action, not the list. A press is judged where it was aimed: past the sideways scroll
+// the reader made since a change, not one the change made (a strip that shrank and scrolled back).
 const swiped = (el, box) => !el || el === box ? 0 : el.scrollLeft + swiped(el.parentElement, box);
 
 // `lists()` gives [a list's items, what it is a list of]: another pane's overview is another list, not
@@ -37,7 +38,7 @@ export function liveLists(lists) {
   // What is on screen, with its actions, or near it; of a long list's other rows only which way they are, as
   // measuring hundreds on every paint would cost a phone its scrolling.
   const read = () => lists().map(([nodes, of]) => {
-    const items = new Map(), away = new Map(), actions = new Map(), scrolls = new Map();
+    const items = new Map(), away = new Map(), actions = new Map(), scrolls = new Map(), strips = new Map();
     for (let start = 0, end; start < nodes.length; start = end) {
       const parent = nodes[start].parentElement;
       for (end = start; nodes[end]?.parentElement === parent;) end++;
@@ -56,9 +57,10 @@ export function liveLists(lists) {
     for (const item of items.values()) if (onScreen(item)) for (const el of [item.node, ...item.node.querySelectorAll(`${ACTION}, ${LINE}`)]) {
       const box = el.matches(`${ACTION}, ${LINE}`) && el.checkVisibility?.() !== false && el.getBoundingClientRect(); // not a closed menu's
       const sx = swiped(el.parentElement, item.node.parentElement);
-      if (box.height) actions.set(el, { ...identify(el, item.node), box, sx, x: box.x - item.dx + sx, y: box.y - item.dy });
+      strips.set(el.parentElement, sx);
+      if (box.height) actions.set(el, { ...identify(el, item.node), box, x: box.x - item.dx + sx, y: box.y - item.dy });
     }
-    return { of, items, away, actions, scrolls };
+    return { of, items, away, actions, scrolls, strips };
   });
   const apart = (a, b) => Math.abs(a.x - b.x) > 1 || Math.abs(a.y - b.y) > 1;
 
@@ -77,11 +79,11 @@ export function liveLists(lists) {
   function show(before, after) {
     const now = performance.now();
     shifts = shifts.filter((s) => now - s.at < HOLD_MS);
-    after.forEach(({ of, items, away, actions, scrolls }, i) => {
+    after.forEach(({ of, items, away, actions, scrolls, strips }, i) => {
       const was = before[i];
       if (!of || was.of !== of || !was.items.size && !was.away.size) { opened[i] = now; return; } // just opened: nothing has moved
       // `scrolls` as they are after: the browser may have held the reader's place through the change.
-      if ([...was.actions].some(([el, had]) => !actions.has(el) || had.asks !== actions.get(el).asks || apart(actions.get(el), had))) shifts.push({ ...was, list: i, scrolls, at: now, loading: now - opened[i] < LOAD_MS });
+      if ([...was.actions].some(([el, had]) => !actions.has(el) || had.asks !== actions.get(el).asks || apart(actions.get(el), had))) shifts.push({ ...was, list: i, scrolls, strips, at: now, loading: now - opened[i] < LOAD_MS });
       const filled = ![...items.keys()].some((key) => was.items.has(key) || was.away.has(key)); // nothing was there before: no room to wait for, nothing to tell apart
       const moves = [], move = (from, to) => { if ((onScreen(from) || onScreen(to)) && (apart(from, to) || from.node !== to.node && (from.dx || from.dy))) moves.push({ from, to, far: Math.abs(from.y - to.y) }); };
       for (const [key, to] of items) {
@@ -109,7 +111,8 @@ export function liveLists(lists) {
     return lately.some((s) => {
       const at = y + scroll - (s.scrolls.get(node.parentElement) ?? scroll); // scrolled since: where it was then
       const had = [...s.actions.values()].filter((a) => el.matches(LINE) || !a.el.matches(LINE)); // a line lies under its own actions
-      const there = had.filter(({ box: b, sx: bx }) => x + sx - bx >= b.left && x + sx - bx < b.right && at >= b.top && at < b.bottom);
+      const aim = x + sx - (s.strips.get(el.parentElement) ?? sx); // swiped since: where it was then
+      const there = had.filter(({ box: b }) => aim >= b.left && aim < b.right && at >= b.top && at < b.bottom);
       return !there.some((a) => same(a, it)) && (there.length > 0 || !s.loading && had.some((a) => same(a, it))); // one may lie over another
     });
   }

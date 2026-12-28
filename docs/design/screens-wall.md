@@ -35,8 +35,9 @@ The live view streams one pane through its own long poll (`/api/panes/{id}/live`
 every 250ms. Doing that per tile would be a capture loop and a held request per pane, and over
 the tunnel the bandwidth is the risk. The wall makes one batched read instead:
 
-- **No new capture and no LLM call.** The watcher already captures every pane each tick and
-  keeps a snapshot each time a screen really changes (spinner and timer churn excluded).
+- **No new capture and no LLM call.** The watcher already keeps a snapshot of each pane's
+  screen each time it really changes (spinner and timer churn excluded); the wall reuses those
+  and adds no capture of its own.
   `/api/screens` reads the visible screen of the newest snapshot of each pane asked for, never
   its scrollback, so an old prompt never passes for the current one. The snapshots are plain
   text, so tiles are monochrome; color would mean capturing again.
