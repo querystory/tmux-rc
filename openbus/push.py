@@ -938,8 +938,8 @@ class PushManager:
             items = (question or {}).get("items") or []
             # str(): raw model fields are unvalidated, and one bad headline must not stall
             # every pane's notifications.
-            lines = [(question or {}).get("ask") or (question or {}).get(
-                "prompt") or pane.get("headline") or "Needs your attention", *items]
+            lines = [str((question or {}).get("ask") or (question or {}).get(
+                "prompt") or pane.get("headline") or "Needs your attention").strip(), *items]
             if (subject := (question or {}).get("subject")) and (
                     len("\n".join(map(str, lines))) + len(str(subject)) < PUSH_BODY_MAX):
                 lines.insert(1, subject)

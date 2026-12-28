@@ -1357,12 +1357,14 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
     phone shows the same words either way: one push, whose buttons answer only off the
     screen they were read from."""
     prompt = "Shall I water the ferns?"
+    subject = "s" * (push.PUSH_BODY_MAX - len(prompt) - 2)  # fits only beside the bare prompt
     for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
         question = {"prompt": f"{prompt}   ", "answer_style": "text", "options": ["Yes", "No"],
+                    "subject": subject,
                     **({"ask": prompt} if read % 2 else {})}  # the prompt keeps its padding
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
-    assert [p["body"] for p in rig.payloads] == [prompt]
+    assert [p["body"] for p in rig.payloads] == [f"{prompt}\n{subject}"]
     _screen[0] = box(tapped)
     if tapped == "ls":  # the screen its buttons were read off
         assert rig.service.answer(rig.payloads[0]["nonce"], 0) == ("%1", "Yes")
