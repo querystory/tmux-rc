@@ -198,13 +198,14 @@ def test_repaint_elsewhere_does_not_stop_the_click(monkeypatch):
     assert report(sent[0]) == "\x1b[<0;6;3M\x1b[<0;6;3m"
 
 
-def test_line_wrapped_in_from_history_is_refused(monkeypatch):
-    # The phone joins the history piece to the screen's first row; tmux shows only the row.
+def test_line_wrapped_in_from_history_is_refused_but_not_the_row_below(monkeypatch):
+    # The phone joins the history piece to the screen's first row; tmux shows only the row,
+    # so its columns differ. The row below is the same on both, its text above too.
     sent = fake_tmux(monkeypatch, "> rest\nmenu\n")
     assert not T.click("%1", from_bottom=1, col=1, expected_pid="1234",
                        expected_text="> history > rest", expected_shown="> history > rest")
-    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text="> rest\nmenu",
-                   expected_shown="menu")
+    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234",
+                   expected_text="> history > rest\nmenu", expected_shown="menu")
     assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
 
 

@@ -2034,13 +2034,12 @@ def click(pane_id: str, from_bottom: int, col: int, *,
                      and _materialize_links(tapped) == tapped and not _shown_as_link(tapped))
         else:
             plain = [_ANSI.sub("", _materialize_links(r)) for r in rows]
-            top = row  # the rows with text running up to the tapped one, which may go on above
-            while top > 1 and plain[top - 2].strip(" "):  # the screen if they start it
-                top -= 1
+            top = row  # the rows with text running up to the tapped one, which may go on
+            while top > 1 and plain[top - 2].strip(" "):  # above the screen if they start it,
+                top -= 1  # even from inside a line wrapped in from history
             seen = "\n".join(plain[top - 1:row])
             fresh = expected_text is not None and _ANSI.sub("", tapped) == expected_shown and (
-                expected_text == seen
-                or (top == 1 and f"\n{expected_text}".endswith(f"\n{seen}")))
+                expected_text == seen or (top == 1 and expected_text.endswith(seen)))
         if not fresh:
             return False
         # tmux cannot atomically compare output and inject input.
