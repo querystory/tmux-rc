@@ -107,11 +107,12 @@ def test_click_endpoint_canonicalizes_and_always_reparses(monkeypatch, sent):
     monkeypatch.setattr(T, "click", click)
     monkeypatch.setitem(app.state._state, "watcher", watcher)
     response = TestClient(app).post("/api/panes/work:0.0/click",
-                                    json={"text": "x", "shown": "y", "from_bottom": 2, "col": 4})
+                                    json={"text": "x", "shown": "y", "frame": "f",
+                                          "from_bottom": 2, "col": 4})
     assert response.status_code == 200
     assert response.json() == {"sent": sent}
     click.assert_called_once_with("%7", 2, 4, expected_pid="42", expected_text="x",
-                                  expected_shown="y", expected_frame=None)
+                                  expected_shown="y", expected_frame="f")
     assert watcher.invalidate_input_actions.call_count == 2  # before and after delivery
     watcher.request_reparse.assert_called_once_with("%7")
 
