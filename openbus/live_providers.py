@@ -241,11 +241,6 @@ TOOLS = [
                     "type": "boolean",
                     "description": "Submit with Enter after typing (default true)",
                 },
-                "confirmed": {
-                    "type": "boolean",
-                    "description": "True only when resending a message the user just said "
-                    "yes to, after a refusal asked for it",
-                },
             },
             "required": ["pane_id", "text"],
         },

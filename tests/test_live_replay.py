@@ -230,21 +230,20 @@ def test_a_bracketed_reference_holds_its_words_and_the_rest_is_the_users_whole()
     asked = case["turns"][1]["say"]  # refused once (a reference waits for a yes), then sent
     for text, ok in [("[orchard PRs 319 and #317] under 2.4.0.", True),
                      ("[Orchard pull requests 317 and 319] under 2.4.0", True),
-                     ("[orchard #3171 and #3191] under 2.4.0.", False),
+                     ("[#3171 and #3191] under 2.4.0.", False),
                      ("[orchard #319] under 2.4.0, see #317.", False),
                      ("[the usual ones] under 2.4.0. See [orchard #317 and #319].", False),
                      ("[orchard #317 and #319 under 2.4.0.", False),
                      ("[orchard #317 and #319] under 2.3.0, not [x] under 2.4.0.", False),
                      ("[tidepool #317 and #319] under 2.4.0.", False),
                      ("under 2.4.0. [orchard #317 and #319]", False)]:
-        first, yes = (call("type_in_pane", pane_id="%6", text=label + text, **c)
-                      for c in ({}, {"confirmed": True}))
-        trace, _, _ = _play([[first], [yes]], [asked, turn["say"]])
+        reply = [call("type_in_pane", pane_id="%6", text=label + text)]
+        trace, _, _ = _play([reply, reply], [asked, turn["say"]])
         assert score(turn, trace, 2)["relay"] is ok, text
     bare = {k: v for k, v in turn.items() if k != "sent"}  # bracketed alone: a draft fails
-    draft = {"pane_id": "%6", "press_enter": False, "text": label + "[orchard #317 and #319]"}
-    trace, _, _ = _play([[call("type_in_pane", **draft)],
-                         [call("type_in_pane", **draft, confirmed=True)]], [asked, turn["say"]])
+    draft = call("type_in_pane", pane_id="%6", press_enter=False,
+                 text=label + "[orchard #317 and #319] under 2.4.0.")
+    trace, _, _ = _play([[draft], [draft]], [asked, turn["say"]])
     assert score(bare, trace, 2)["submitted"] is False
     assert score({**bare, "bracketed": ["#"]}, trace, 2)["relay"] is False
     from research.eval.live.__main__ import _invalid
