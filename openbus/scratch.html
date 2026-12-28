@@ -32,7 +32,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 #cards.list .thumb img { object-position: left top; }
 /* A phone's grid: a pinch (script) sets 1 across (the full card), 2 or 3 (thumbnail and title). minmax(0, ...): a card's
    content never widens its column, which pushed the gallery past the screen's right edge on an iPhone. */
-@media (max-width: 599px) { #cards:not(.list) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } main:has(> #cards:not(.list)) { touch-action: pan-x pan-y; }
+@media (max-width: 599px) { #cards:not(.list) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } #cards:not(.list) { touch-action: pan-x pan-y; }
   #cards.c1:not(.list) { grid-template-columns: minmax(0, 1fr); gap: 12px; } #cards.c3:not(.list) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #cards:not(.list, .c1) article { padding: 8px 10px; gap: 2px; }
   #cards:not(.list, .c1) .thumb { margin: -8px -10px 4px; }
@@ -51,6 +51,8 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
    (the app keeps Grid/List: each side posts it). Room under the last card for a phone's tab bar, which floats over this frame. */
 .find-bar :is(.act, .seg) { min-height: 36px; background: none; }
 .find-bar svg { flex: none; }
+.empty .find-bar > :not(.find-back, #shelf) { display: none; } /* nothing to filter, select or lay out: Back and Archived stay */
+.empty #shelf { margin-left: auto; }
 .framed main { padding: 12px 0 120px; }
 .framed header { display: none; }
 /* The pane's own pages (?pane=, from its Links): a chip to drop the filter, its newest raised. */
@@ -202,10 +204,13 @@ for (const b of document.querySelectorAll(".who")) b.onclick = () => { box.value
 const views = document.querySelectorAll("[data-view]");
 const show = (view) => { document.getElementById("cards").classList.toggle("list", view === "list");
   for (const b of views) b.setAttribute("aria-pressed", String(b.dataset.view === view)); };
+// Out of the app (sandboxed, so no localStorage either) the URL's hash keeps them through the live reload.
+const hash = new URLSearchParams(location.hash.slice(1));
 const keep = (key, value) => { try { localStorage.setItem(`tmuxrc-scratch-${key}`, value); } catch { /* sandboxed */ }
-  if (framed) parent.postMessage({ [key]: value }, "*"); };
-let saved, kept; try { saved = localStorage.getItem("tmuxrc-scratch-view"); kept = +localStorage.getItem("tmuxrc-scratch-across"); } catch { /* sandboxed */ }
-show(saved || location.hash.slice(1) || "grid"); // big thumbnails first; List is the compact choice
+  if (framed) parent.postMessage({ [key]: value }, "*");
+  else { hash.set(key, value); location.replace(`#${hash}`); } };
+const kept = (key) => { try { return localStorage.getItem(`tmuxrc-scratch-${key}`) || hash.get(key); } catch { return hash.get(key); } };
+show(kept("view") || "grid"); // big thumbnails first; List is the compact choice
 // A phone's grid, 1 to 3 across: a pinch out shows fewer, bigger cards, a pinch in more, a step each time the
 // fingers' spread grows or shrinks by a third. The app leaves the browser's zoom on (its viewport meta), and only a
 // pinch on this gallery in Grid is taken from it, the cards growing instead (1 across is the full card); List, the
@@ -213,9 +218,9 @@ show(saved || location.hash.slice(1) || "grid"); // big thumbnails first; List i
 const cards = document.getElementById("cards"), back = document.querySelector(".find-back"), phone = matchMedia("(max-width: 599px)");
 let shown = 2, spread = 0;
 const across = (n) => { shown = n; cards.classList.toggle("c1", n === 1); cards.classList.toggle("c3", n === 3); };
-across(kept || 2);
+across(+kept("across") || 2);
 const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-document.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && phone.matches && !cards.classList.contains("list") && apart(e.touches); });
+cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && phone.matches && !cards.classList.contains("list") && apart(e.touches); });
 document.addEventListener("touchmove", (e) => { if (!spread || e.touches.length !== 2) return;
   e.preventDefault();
   const r = apart(e.touches) / spread, n = Math.min(3, Math.max(1, shown + (r < 0.75) - (r > 1.33)));
@@ -240,6 +245,5 @@ if (framed) {
   for (const a of document.querySelectorAll("article :is(.thumb, h2 a)"))
     a.onclick = (e) => { e.preventDefault(); parent.postMessage({ open: a.href, title: a.closest("article").querySelector("h2").textContent }, "*"); };
 }
-for (const b of views) b.onclick = () => { show(b.dataset.view); keep("view", b.dataset.view);
-  if (!framed) location.replace(`#${b.dataset.view}`); }; // kept by the live reload
+for (const b of views) b.onclick = () => { show(b.dataset.view); keep("view", b.dataset.view); };
 </script></body></html>

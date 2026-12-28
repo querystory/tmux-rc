@@ -35,7 +35,8 @@ test("the filter bar stays pinned and looks the same on Sessions, PRs and Scratc
 });
 
 // A real two-finger pinch at (x, y), the fingers `from` px apart moving to `to` (Chrome's own touch input).
-async function pinch(page, from, to, x = 195, y = 450) {
+// (195, 200) is on the cards at any count across: only a pinch that starts there sets it.
+async function pinch(page, from, to, x = 195, y = 200) {
   const cdp = await page.context().newCDPSession(page), at = (d) => [{ x: x - d / 2, y, id: 0 }, { x: x + d / 2, y, id: 1 }];
   await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: at(from) });
   for (let i = 1; i <= 5; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: at(from + (to - from) * i / 5) });
@@ -57,7 +58,8 @@ test("a phone's views lead with their pill, Back at its left, and nothing scroll
       const top = await page.locator(row).boundingBox();
       assert.ok(top.y < 20, `${hash}: the pill is the top of the view, at ${top.y}`);
       assert.equal(await page.locator(".app-header").isVisible(), false);
-      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+      const landing = await page.evaluate(() => [document.getElementById("landing").scrollWidth, document.getElementById("landing").clientWidth]);
+      assert.equal(landing[0], landing[1], `${hash}: the list scrolls sideways`); // #landing scrolls, inside a fixed shell
       await page.click(`${row} .find-back`);
       await page.waitForFunction(() => !/view=(prs|stale)/.test(location.hash));
     }

@@ -493,7 +493,8 @@ function route() {
   // Focus follows: into the view's Back, then back to the card's Details.
   if (CARDS[wasPage] && !page && dashboardVisible()) { $(CARDS[wasPage]).scrollIntoView({ block: "center" }); $(CARDS[wasPage]).querySelector('[data-key^="details:"]')?.focus({ preventScroll: true }); }
   // Not into Restore: its first button is the Restore itself, which an Enter would press.
-  if (page && !wasPage) { $("landing").scrollTop = 0; if (page !== "restore") $("dash-page").querySelector(".landing-head h2")?.focus({ preventScroll: true }); }
+  // A phone's view whose pill leads (style.css hides its head) takes focus on the pill's Back.
+  if (page && !wasPage) { $("landing").scrollTop = 0; if (page !== "restore") [...$("dash-page").querySelectorAll(".find-back, .landing-head h2")].find((el) => el.getClientRects().length)?.focus({ preventScroll: true }); }
   if (dashboardVisible() && !wasDashboardVisible) refreshHistory(); // every poll keeps it fresh; forced, the refetch rebuilt every chart on each visit
   if (active && changed) {
     const id = active;

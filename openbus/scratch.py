@@ -1020,12 +1020,13 @@ def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # n
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
     listed.sort(key=lambda i: not i["pending"] or i["state"] == "stopped")  # in progress: first
-    shown = " ".join(c for c, on in (("archived", archived), ("publishing", publishing)) if on)
+    empty = not (listed or archived)  # what scratch is, and how agents come to publish here
+    shown = " ".join(c for c, on in (("archived", archived), ("publishing", publishing),
+                                     ("empty", empty)) if on)
     out = _PAGE.read_text().replace("/*tokens*/", scratch_markdown.tokens(style)).replace(
         "DOCS_URL", docs).replace("LISTING_TAG", seen).replace("<html>", f'<html class="{shown}">')
-    if not (listed or archived):  # what scratch is, and how agents come to publish here
-        out = out.replace('<section id="empty" hidden>', '<section id="empty">').replace(
-            '<div class="find-row"', '<div hidden class="find-row"')
+    if empty:
+        out = out.replace('<section id="empty" hidden>', '<section id="empty">')
     return out.replace("<!--cards-->", "".join(_card(i) for i in listed))
 
 
