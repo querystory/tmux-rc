@@ -677,11 +677,11 @@ def _work() -> None:
 def _search(todo: list[dict]) -> None:
     """Search the transcripts for each item's author, saving the one found."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
+        now = time.time()  # before any page is read again: a revision after it is seen
         due = [i for i in _due(todo)  # (an update begun since it was queued)
                if not ((_meta(i["folder"]) or {}).get("updating") or "").strip()]
         if not due:
             return
-        now = time.time()
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
