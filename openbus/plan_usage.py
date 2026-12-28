@@ -240,14 +240,19 @@ def read_codex(codex_home: Path, login: str | None = None, since: float = 0) -> 
     wins, not the newest-touched file; a log last written before that event cannot hold a
     newer one, which ends the scan."""
     # Every log is stat'ed (a long session keeps writing a file in an old date dir), but
-    # only the newest CODEX_FILES are kept: ~1ms for a few hundred logs.
-    files = heapq.nlargest(CODEX_FILES, (codex_home / "sessions").glob("*/*/*/*.jsonl"),
+    # only the newest are kept: ~1ms for a few hundred logs. Another login's logs cost a
+    # first line each, not a tail, so a burst of them cannot crowd this login's out.
+    files = heapq.nlargest(4 * CODEX_FILES, (codex_home / "sessions").glob("*/*/*/*.jsonl"),
                            key=lambda f: f.stat().st_mtime)
     best: list[dict] = []
+    tails = 0
     for path in files:
         if best and path.stat().st_mtime < best[0]["t"]:
             break
-        ran_on = _session_login(path) if login else None
+        if (ran_on := _session_login(path) if login else None) not in (None, login):
+            continue
+        if (tails := tails + 1) > CODEX_FILES:
+            break
         samples = [x for x in _last_limits(path) if ran_on == login or (
             ran_on is None and x["t"] >= since)]
         if samples and (not best or samples[0]["t"] > best[0]["t"]):
@@ -309,7 +314,8 @@ def codex_login(config: Path) -> tuple[str | None, float]:
     with suppress(OSError, ValueError, AttributeError, TypeError, LookupError, RecursionError):
         # One open for the checks and the read: Codex writes a small regular file, and a
         # pipe or a file swapped in between must neither block nor be read whole.
-        with os.fdopen(os.open(auth, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+        # (open() closes the descriptor itself if it is a directory.)
+        with open(auth, "rb", opener=lambda p, flags: os.open(p, flags | os.O_NONBLOCK)) as f:
             st = os.fstat(f.fileno())
             if not stat.S_ISREG(st.st_mode) or st.st_size > AUTH_MAX:
                 return None, 0.0

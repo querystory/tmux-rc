@@ -2,6 +2,7 @@
 import io
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 
@@ -65,6 +66,17 @@ def test_read_codex_counts_a_session_for_the_login_it_ran_on(tmp_path):
     assert [s["pct"] for s in read_codex(tmp_path, b, NOW - 7200)] == [19.0]
     assert [s["pct"] for s in read_codex(tmp_path, "someone-else", NOW - 7200)] == [50.0]
     assert read_codex(tmp_path, "someone-else", NOW) == []
+    # Another login's busy sessions, touched since, do not crowd this login's reading out.
+    for i in range(plan_usage.CODEX_FILES + 1):
+        jsonl(day / f"x{i}.jsonl", [meta("user-a"), _event(week(1), "2026-10-08T12:06:00Z")])
+    assert [s["pct"] for s in read_codex(tmp_path, b, NOW)] == [19.0]
+
+
+def test_a_codex_login_file_that_is_no_file_names_no_login(tmp_path):
+    (tmp_path / "auth.json").mkdir()
+    before = len(list(Path("/proc/self/fd").iterdir()))
+    assert plan_usage.codex_login(tmp_path) == (None, 0.0)
+    assert len(list(Path("/proc/self/fd").iterdir())) == before  # nothing left open
 
 
 def test_claude_response_windows():
