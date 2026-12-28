@@ -283,7 +283,10 @@ addEventListener("scroll", (e) => {
   jank.scrolled();
 }, { capture: true, passive: true });
 document.addEventListener("visibilitychange", () => jank.cancel());
-for (const type of ["touchstart", "touchend", "touchcancel"]) addEventListener(type, (e) => jank.touch(e.touches.length > 0), { passive: true });
+// A touch's end goes to where it began, which a repaint may have taken out of the page: listen there too.
+const lifted = (e) => jank.touch(e.touches.length > 0);
+addEventListener("touchstart", (e) => { jank.touch(true); for (const type of ["touchend", "touchcancel"]) e.target.addEventListener(type, lifted, { once: true, passive: true }); }, { passive: true });
+for (const type of ["touchend", "touchcancel"]) addEventListener(type, lifted, { passive: true });
 if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("longtask")) { // not in Safari: there the frames alone tell
   new PerformanceObserver((list) => { for (const t of list.getEntries()) jank.mark("longtask", t.startTime, "", t.startTime + t.duration); }).observe({ type: "longtask" });
 }

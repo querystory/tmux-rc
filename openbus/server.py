@@ -197,7 +197,10 @@ PICKER_SETTLE_S, PICKER_SETTLE_POLLS = 0.05, 30
 # Reports that also go to the journal, each kind at most this often so a reload loop can't flood
 # it: a boot failure (web/m/index.html's watchdog) and a scroll stutter (web/m/jank.js). One line
 # is enough to see what broke.
-JOURNAL_KINDS = {"boot": "client boot failed", "jank": "client scroll jank"}
+# Each with its label, level (a stutter is a timing sample, kept out of the warnings health
+# checks read) and message cap.
+JOURNAL_KINDS = {"boot": ("client boot failed", logging.WARNING, 500),
+                 "jank": ("client scroll jank", logging.INFO, 2000)}
 JOURNAL_INTERVAL_S = 10.0
 _journal_after: dict[str, float] = {}
 # The images the clipboard route embeds inline; any other upload is delivered by path.
@@ -3053,10 +3056,11 @@ async def client_error(request: Request):
         raise HTTPException(400, "invalid client-error report") from None
     # A page stuck on "couldn't start", or a stutter, has nothing else to go on, and OTel is
     # optional, so log what happened and on what browser where `journalctl` finds it.
-    label = JOURNAL_KINDS.get(body.kind)
-    if label and time.monotonic() >= _journal_after.get(body.kind, 0.0):
+    journal = JOURNAL_KINDS.get(body.kind)
+    if journal and time.monotonic() >= _journal_after.get(body.kind, 0.0):
         _journal_after[body.kind] = time.monotonic() + JOURNAL_INTERVAL_S
-        logger.warning("%s: %r [%r]", label, (body.message or "")[:2000],
+        label, level, cap = journal
+        logger.log(level, "%s: %r [%r]", label, (body.message or "")[:cap],
                        (request.headers.get("user-agent") or "")[:300])
     try:
         telemetry.emit_client_error(

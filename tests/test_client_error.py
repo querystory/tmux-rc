@@ -91,9 +91,10 @@ def test_untrusted_ua_class_ignores_client_claim(monkeypatch):
     assert seen["attrs"]["ua_class"] == "ios"
 
 
-def test_boot_failure_and_jank_log_rate_limited_warnings(monkeypatch, caplog):
+def test_boot_failures_and_stutters_reach_the_journal_rate_limited(monkeypatch, caplog):
     _capture(monkeypatch)
     monkeypatch.setattr(server, "_journal_after", {})
+    caplog.set_level("INFO", logger=server.logger.name)
     clock = [100.0]
     monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
     c = TestClient(server.app)
@@ -105,7 +106,8 @@ def test_boot_failure_and_jank_log_rate_limited_warnings(monkeypatch, caplog):
             continue
         c.post("/api/client-error", json={"kind": kind, "message": msg},
                headers={"user-agent": "iPhone Safari"})
-    warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
-    assert warned == ["client boot failed: 'failed to load /m/app.js' ['iPhone Safari']",
-                      """client scroll jank: '{"lost":180}' ['iPhone Safari']""",
-                      "client scroll jank: 'after the cooldown' ['iPhone Safari']"]
+    logged = [(r.levelname, r.getMessage()) for r in caplog.records if r.name == server.logger.name]
+    assert logged == [
+        ("WARNING", "client boot failed: 'failed to load /m/app.js' ['iPhone Safari']"),
+        ("INFO", """client scroll jank: '{"lost":180}' ['iPhone Safari']"""),
+        ("INFO", "client scroll jank: 'after the cooldown' ['iPhone Safari']")]
