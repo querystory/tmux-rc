@@ -243,9 +243,10 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
     return out
 
 
-def deciding(url: str) -> tuple[dict[str, str], str | None]:
+def deciding(url: str) -> tuple[dict[str, str], dict[str, str], str | None]:
     """Each pull request the app's own list has waiting on the person, with why and on which
-    pane: out of its export and local git, so GitHub is not asked. And what the page could not
+    pane: out of its export and local git, so GitHub is not asked. Those the person held there
+    (Not yet, Later), with the reason, by lowercase ref: never to merge. And what the page could not
     be held to: all of it where the app has no such list or could not refresh it just now, as
     old rows would hold the page to what has merged since, else the repositories it names."""
     none = "Whether every pull request that can merge is here: the app has no list of them now."
@@ -253,14 +254,16 @@ def deciding(url: str) -> tuple[dict[str, str], str | None]:
         with urllib.request.urlopen(f"{url}/api/prs", timeout=30) as reply:
             got = json.load(reply)
     except (OSError, ValueError):
-        return {}, none
+        return {}, {}, none
     if not (got["configured"] and got["complete"]) or got["failed"]:
-        return {}, none
+        return {}, {}, none
     old = sorted({p["repo"] for p in got["prs"] if p.get("stale") is not None})
     return {f"{p['repo']}#{p['number']}": f"{p['why']}, {p['pane'] or 'its session is closed'}"
             for p in got["prs"] if p["group"] != "more" and p.get("stale") is None
-            }, f"Pull requests in {', '.join(old)}: the app could not fetch them lately." if old \
-        else None
+            }, {f"{p['repo']}#{p['number']}".lower(): h.get("reason") or "for later"
+                for p in got["prs"] if (h := p.get("held"))
+                }, f"Pull requests in {', '.join(old)}: the app could not fetch them lately." \
+        if old else None
 
 
 def unplaced(data: Help, listed: dict[str, str]) -> list[str]:
@@ -716,14 +719,16 @@ def main(args: list[str]) -> str | None:
     with urllib.request.urlopen(f"{url}/api/state", timeout=30) as reply:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENTS}
-    listed, unsure = deciding(url)
+    listed, held, unsure = deciding(url)
     if wrong := problems(data, panes, run.get("pane")) + unplaced(data, listed):
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
     if wrong := [f"{ref} is {p['state'].lower()} now: check what still needs the person"
                  for ref, p in prs.items() if p and p["state"] != "OPEN"] + [
                      f"{r.pr.ref} {why}, so it is not ready: make it a decision or leave it out"
-                     for r in data.ready if (p := prs[r.pr.ref]) and (why := blocked(p))]:
+                     for r in data.ready if (why := (f"is held ({held[r.pr.ref.lower()]})"
+                                                     if r.pr.ref.lower() in held else
+                                                     (p := prs[r.pr.ref]) and blocked(p)))]:
         return "\n".join(wrong)
     data.unchecked += [unsure] if unsure else []
     page = Page(data, panes, said(panes), prs, time.time()).html()

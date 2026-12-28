@@ -392,6 +392,9 @@ def test_a_pull_request_the_app_has_waiting_is_placed_or_left_out_by_name(run, s
     assert 'why they are not here</h3><p class="cap">Held with the poster. ' in page
     assert 'href="https://github.com/example-org/lending/pull/20">lending #20</a>' in page
     assert "has no list of them" not in page
+    go.listed["prs"][1]["held"] = {"kind": "held", "reason": "after the poster"}
+    assert go() == ("example-org/lending#15 is held (after the poster), so it is not ready: make "
+                    "it a decision or leave it out")
 
 
 def test_without_a_list_to_compare_with_the_page_says_so(run):
@@ -430,8 +433,8 @@ def test_an_app_without_the_list_is_no_error(monkeypatch):
             raise help_page.urllib.request.HTTPError(url, got.status_code, "", {}, None)
         return io.BytesIO(got.content)
     monkeypatch.setattr(help_page.urllib.request, "urlopen", get)
-    listed, unsure = help_page.deciding("app")
-    assert listed == {}
+    listed, held, unsure = help_page.deciding("app")
+    assert listed == held == {}
     assert "has no list of them now" in unsure
 
 
