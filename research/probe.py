@@ -80,7 +80,7 @@ def _parse(parts, model: str | None = None) -> dict:
     # input (and cost) roughly 2x on every call.
     # `cached` is broken out because prompt_token_count INCLUDES it and it bills at 10% of
     # list — _tokens_cost already discounts it, so cost here is cache-aware like production's.
-    usage = in_tokens, cached, out_tokens, cost, _ = _tokens_cost(resp, model)
+    usage = in_tokens, cached, out_tokens, cost, unpriced = _tokens_cost(resp, model)
     _record(usage, provider(), model or _MODEL, "eval")
     # The daemon's own salvage, not a private one: llm._parse_json tolerates the trailing
     # garbage flash-lite sometimes emits. Re-implementing "did it parse?" here would score
@@ -90,7 +90,7 @@ def _parse(parts, model: str | None = None) -> dict:
     except Exception:  # noqa: BLE001 - a probe records unparseable output, it does not raise
         result = {"_raw": resp.text}
     return {"json": result, "in": in_tokens, "cached": cached, "out": out_tokens,
-            "latency": latency, "cost": cost}
+            "latency": latency, "cost": cost, "unpriced": unpriced}
 
 
 def _load_sample_text(path: Path) -> str:
@@ -130,15 +130,17 @@ def _bench_models(sample: Path, models: list[str | None], repeat: int) -> None:
 
         med_lat, cost = med("latency"), med("cost")
         itok, otok = round(med("in")), round(med("out"))
-        summary.append((name, itok, otok, med_lat, cost))
+        # A model with no known price shows as such, never as a cheap $0.
+        price = "unpriced" if any(r["unpriced"] for r in runs) else f"${cost * 1000:.3f}"
+        summary.append((name, itok, otok, med_lat, price))
         print(f"===== {name}  ({itok} in / {otok} out tok · "
-              f"median {med_lat:.2f}s over {repeat} · ${cost * 1000:.3f}/1k) =====")
+              f"median {med_lat:.2f}s over {repeat} · {price}/1k) =====")
         print(json.dumps(runs[-1]["json"], indent=2, ensure_ascii=False))
         print()
     print("===== SUMMARY =====")
     print(f"{'model':28} {'in':>6} {'out':>5} {'med lat':>8} {'$/1k':>8}")
-    for model, itok, otok, lat, cost in summary:
-        print(f"{model:28} {itok:>6} {otok:>5} {lat:>7.2f}s {cost * 1000:>7.3f}")
+    for model, itok, otok, lat, price in summary:
+        print(f"{model:28} {itok:>6} {otok:>5} {lat:>7.2f}s {price:>8}")
 
 
 def main() -> None:
