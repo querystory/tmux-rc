@@ -94,9 +94,9 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   const tick = async (ms) => { t.mock.timers.tick(ms); await new Promise(setImmediate); }; // and let its asks settle
   // A pane whose asks fail `failing` times; its repaint reads the row again, as the app's does.
   const pane = (failing) => {
-    const seen = { waits: [], markup: "", shown: undefined };
+    const seen = { waits: [], markup: "", shown: undefined, also: [] };
     const entries = setupPrEntries({ html: (_, said) => { seen.markup = said; }, text() {},
-      repaint: () => { seen.shown = entries.at(link); if (seen.shown) entries.paint(node, seen.shown, "list"); },
+      repaint: () => { seen.shown = entries.at(link); seen.also.forEach(entries.at); if (seen.shown) entries.paint(node, seen.shown, "list"); },
       request: async (_, __, wait) => { seen.waits.push(wait); if (failing-- > 0) throw new Error("timed out"); return { prs: [pr], states: { wait: "In progress" }, complete: true }; } });
     entries.at(link);
     return { entries, seen };
@@ -104,7 +104,9 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   const slow = pane(1);
   await tick(0);
   assert.equal(slow.seen.shown, null); // a slow machine's answer timed out: a plain row for now
-  await tick(5000); await tick(0); // the scheduled repaint asks again by itself
+  await tick(5000 - 1); slow.entries.at(link); await tick(0);
+  assert.equal(slow.seen.waits.length, 1);
+  await tick(1); await tick(0); // the scheduled repaint asks again by itself
   assert.equal(slow.seen.shown, pr);
   assert.match(slow.seen.markup, /pr-all"><b class="pr-add">\+52<\/b> <b class="pr-del">−3<\/b>/);
   assert.ok(slow.seen.waits.every((w) => w > 8000)); // longer than an ordinary request's wait
@@ -115,8 +117,13 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   assert.equal(down.seen.waits.length, 2); // one fast retry, then once a minute
   await tick(60000 - 1); down.entries.at(link); await tick(0);
   assert.equal(down.seen.waits.length, 2);
+  down.seen.also = ["https://github.com/example-org/shop-api/pull/8"]; // asked first in the same ask
   await tick(1); await tick(0); // the repaint due a minute on asks by itself
   assert.equal(down.seen.waits.length, 3);
+  await tick(5000); await tick(0); // #8's quick retry
+  assert.equal(down.seen.waits.length, 4);
+  await tick(55000); await tick(0); // and #7's a minute on, though #8's came between
+  assert.equal(down.seen.waits.length, 5);
 });
 
 test("an answer to an ask made before a forget doesn't overwrite the newer one", async () => {
