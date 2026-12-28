@@ -1053,8 +1053,6 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
     elif "]" in said.partition("[")[2]:
         if _typed(fc.args) is None:  # malformed: dispatch refuses it, the hold stays as it was
             return None
-        if not isinstance(fc.args.get("confirmed", False), bool):  # and it never sends unheld
-            return {"status": "rejected", "reason": "malformed call: confirmed is true or false"}
         key = text, _pane_arg(fc), fc.args.get("press_enter", True)  # exactly as it would go
         held = meter.relays.get(key)
         if (held and fc.args.get("confirmed") is True and request != held[0]
@@ -1062,9 +1060,11 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
             # One yes, one send: every version held for that window goes with it.
             meter.relays = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
             return None
-        if not held:  # a new version replaces the one held for that window: the yes is its own
-            meter.relays = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
-            meter.relays[key] = request, meter.spoken
+        others = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
+        if not held and (fc.args.get("confirmed") is not True or len(others) == len(meter.relays)):
+            # a new version replaces the one held for that window (a stale yes for another does
+            # not): the yes is its own
+            meter.relays = {**others, key: (request, meter.spoken)}
         why = ("it adds words in brackets, so it waits for a yes; read the user the whole "
                "message word for word, the bracketed words too, paths, links and numbers included "
                "(this readback is the exception to keeping it brief and to skipping links, paths "
@@ -1104,7 +1104,7 @@ def _typed(args: dict) -> tuple[str, bool] | None:
     bool("false") is True and would submit an unsent command, so a non-bool is malformed."""
     text, enter = args.get("text"), args.get("press_enter", True)
     ok = (isinstance(args.get("pane_id"), str) and isinstance(text, str) and text.strip()
-          and isinstance(enter, bool)
+          and isinstance(enter, bool) and isinstance(args.get("confirmed", False), bool)
           and not set(args) - {"pane_id", "text", "press_enter", "confirmed"})
     return (text, enter) if ok else None
 
