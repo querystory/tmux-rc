@@ -130,7 +130,7 @@ def main() -> int:
         ap.error("--repeat must be at least 1")
     if args.jobs < 1:
         ap.error("--jobs must be at least 1")
-    require_eval_env()
+    require_eval_env(files=(args.prompt,))
 
     samples = load_corpus(args.sample)
 

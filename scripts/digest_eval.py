@@ -80,7 +80,7 @@ def main(folder: Path) -> None:
     seed = folder / "themes.json"  # optional: the registry the model starts from
     # Gemini unless a compatible endpoint is named: the route the scheduled digest takes.
     require_eval_env(google=not llm_compatible.classifier_configured(),
-                     files=[folder / n for n in ("facts.json", "baseline.json", "model.json")])
+                     files=[folder / n for n in ("facts.json", "baseline.json", "themes.json", "model.json")])
     (ask, usage), start = digest.model(kind="eval"), time.time()
     reg = json.loads(seed.read_text()) if seed.exists() else {}
     first, model = (digest.build(facts, reg, ask) for _ in range(2))

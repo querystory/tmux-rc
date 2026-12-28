@@ -169,7 +169,7 @@ def main() -> int:
     rates, unpriced = _rates(args.model)
     model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
     # Billing and the log from the shell first, so the key file can't supply them.
-    require_eval_env(google=model.backend == "vertex-chat", files=(args.json,))
+    require_eval_env(google=model.backend == "vertex-chat", files=(args.json, args.prompt))
     _load_keys(model)
     if why := model.unavailable:  # named, never an account the SDK finds on disk
         ap.error(why)
