@@ -291,9 +291,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
   searched once. A page is never searched for while it is being updated: the reviser's
   mentions would be taken for its author's, and the latest-started session to mention the
-  folder wins (an agent that maps everyone's work mentions every folder). It follows its author
-  while that session runs in a pane, and otherwise the agent pane named with the `updating`
-  mark when that pane can vouch for itself (below). The pane named in `meta.json` stands only until the session is found, or when nobody can say
+  folder wins (an agent that maps everyone's work mentions every folder). It follows the pane
+  named with the `updating` mark while an agent runs there and that pane can vouch for
+  itself (below), else its author's pane, and never a shell its reviser has left. The pane named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps
   every session's `meta.json` with its first pane, and a running app-server daemon's
   `TMUX_PANE` names whatever that pane runs now. While that named pane stands, its tmux

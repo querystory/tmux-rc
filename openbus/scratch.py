@@ -610,7 +610,7 @@ def _due(todo: list[dict]) -> list[dict]:
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     # not while updated: the reviser's mentions would be taken, and saved, for the author's
-    return [i for i in todo if not i["session_id"] and not i["updating"] and (
+    return [i for i in todo if not i["session_id"] and not i["revising"] and (
         (key := _key(i)) not in _missed
         or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
@@ -665,8 +665,8 @@ def _search(todo: list[dict]) -> None:
         hits = agent_history.writers(_MENTION, {i["name"]: i["created"] for i in due},
                                      {i["name"] for i in due if i.get("codex")})
         for i in due:
-            if (_meta(i["folder"]) or {}).get("updating"):  # begun during the search: ask again
-                continue
+            if (meta := _meta(i["folder"])) is None or meta.get("updating"):  # begun since
+                continue  # (or mid-write): asked again
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
                 annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
@@ -888,8 +888,11 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
-    for i, named in zip(listed, claimed, strict=True):  # named by Codex's daemon: its own pane
-        i["codex"] = named in daemons and (i["pane"] == named or named not in panes)
+    others = {p for p, s in panes.items() if s.get("tool") not in ("codex", "shell")}
+    for i, named in zip(listed, claimed, strict=True):  # named by Codex's daemon: its own pane,
+        # unless that is another pane now or runs another agent, which may have written it
+        i["codex"] = named in daemons and (named not in panes or (
+            i["pane"] == named and named not in others))
     # Every page is its writer session's, wherever that session runs now: a pane id is only
     # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
     # one it noted before the restart (a subagent resumed days later). The named pane stands
@@ -921,14 +924,13 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
                   and i["name"] not in bound)  # a pane the page was moved to stands as chosen
         located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
         at = open_in[s["session_id"]] if located else stand
-        # An update its author is in no pane for is read from the agent pane named with it, as
-        # a pane the page was moved to stands as chosen.
-        revising = i["updating"] and not (located and at) and i["pane"] in sure and (
-            panes[i["pane"]].get("tool") not in (None, "unknown", "shell")) and i["pane"]
+        # An update follows the agent pane named with it, as a pane the page was moved to
+        # stands as chosen, and else its author: never a pane its reviser has left.
+        revising = i["updating"] and i["pane"] in sure & others and i["pane"]
         missed = missed and not revising
         i["sure"] = bool(at) if located else i["pane"] in sure and not missed
-        if i["updating"] and not located:  # no reply to a pane its reviser has left
-            i["sure"] = bool(revising)
+        if i["updating"] and not located:
+            at, i["sure"] = None, False
         if moved := bound.get(i["name"]) or revising:
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
