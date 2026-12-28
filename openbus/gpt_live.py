@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 
 import websockets
 
-from . import live, live_providers
+from . import live, live_chat, live_providers
 
 # GPT-Live's stand-in table entry. The adapter owns a whole SESSION, not the connection the
 # seam knows how to open, so it is deliberately not in the configured table — but
@@ -68,7 +68,8 @@ done, asks you to act, says yes to an action you offered, or corrects a request;
 none of their projects yourself, so leave any answer about them to the backend.
 Pass the user's complete wording and corrections, without summarizing away details, once
 they have finished saying it.
-Do not delegate greetings, requests to repeat a result, or brief clarifications.
+Do not delegate greetings, brief clarifications, or requests to repeat a result you
+gave in this session; the backend has any conversation from before it.
 Delegate before answering anything that depends on terminal state or an action.
 Say you will do something only in the turn you delegate it, and name the window
 something went to only from the backend's result, once it arrives.
@@ -227,6 +228,7 @@ class Session:
         # that pile in its context it chatted instead of delegating a request it misheard.
         self.pane_hints = self._hints()
         self.last_context = {}
+        self.restored = ""  # the client's transcript, after a reconnect (restore)
         self.context_lock = asyncio.Lock()
         self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
 
@@ -297,8 +299,8 @@ class Session:
         # bound even for terminal noise/non-English text. It is only a hint; pane answers
         # delegate.
         snapshot = text.startswith("[tmux update] current pane state:")
-        if snapshot:
-            text = await asyncio.to_thread(backend_instructions, self.watcher)
+        if snapshot:  # with any conversation a reconnect restored
+            text = await asyncio.to_thread(backend_instructions, self.watcher) + self.restored
         if text != self.last_context.get(snapshot):
             await self.send({"type": "session.update", "session": {"delegation": {
                 "type": "responses", "responses": {"instructions": text}}}} if snapshot
@@ -327,6 +329,17 @@ class Session:
         if text:
             await self._hint(text)
         self.pane_hints = hints
+
+    async def restore(self, rows) -> int:
+        """A reconnect's transcript, as the chat takes it (live_chat.restored): kept in the
+        backend's instructions from the next snapshot on, which goes before this returns."""
+        if self.restored:
+            return 0
+        text, kept = live_chat.restored(rows)
+        self.restored = text and "\n\n" + text
+        if kept:
+            await self.send_context("[tmux update] current pane state:")
+        return kept
 
     def _hints(self):
         # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane
