@@ -316,7 +316,9 @@ class GoogleQuota:
             def ask(method: str) -> dict:
                 return self.post(AGY_URL, method, login["token"], {}, AGY_AGENT)
             found = agy_samples(ask("retrieveUserQuotaSummary"), now)
-            if not any(s["window"].endswith(" Gemini") for s in found):
+            # No Gemini pool: what is read proves nothing of its weekly limit (a lift).
+            account["partial"] = not any(s["window"].endswith(" Gemini") for s in found)
+            if account["partial"]:
                 # Left out for a client it finds too old. Each model still has the tighter
                 # of its limits, so Gemini keeps a meter, but maybe not its weekly one.
                 logger.info("agy's quota summary has no Gemini pool: is AGY_AGENT too old?")
@@ -326,8 +328,6 @@ class GoogleQuota:
                     if not found:
                         raise
                     logger.info("agy's per-model quota is unreadable: %s", e)
-            # Still no Gemini: the pools read are shown, but prove nothing of the one missing.
-            account["partial"] = not any(s["window"].endswith(" Gemini") for s in found)
             return _some(found)
         project = account.get("project") or self._projects.get(account["key"])
         if not project:  # as Gemini CLI finds it: the project Code Assist assigns the login

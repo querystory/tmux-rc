@@ -421,8 +421,10 @@ class PlanUsage:
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
             google = self.google.accounts(google_envs(panes, born),
                                           [d for t, d in listed if t == "antigravity"])
-            for account in google.values():  # a Google pane's one login dir is one login
-                account["sole"] = {p: seen[p] for p in account["panes"]}
+            for (tool, _), account in google.items():  # one login dir is one login, but
+                # Gemini panes may each name a project, and fetch reads only one of them.
+                sure = tool == "antigravity" or len(account["panes"]) == 1
+                account["sole"] = {p: seen[p] for p in account["panes"] if sure}
             found |= google
         return found
 
@@ -489,7 +491,9 @@ class PlanUsage:
         "resets 3pm" is not matched: it is free text, which code must not read (AGENTS.md, Parser).
         So a limit the meter has no window for stays blocked unless one of its windows hit
         and reset after the notice too."""
-        with self._lock:
+        if not self._lock.acquire(blocking=False):  # a meter write under way: next tick
+            return None
+        try:
             on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
             if (len(on) != 1 or not self.history or not birth
                     or on[0][0] in self._unsaved
@@ -505,6 +509,8 @@ class PlanUsage:
             at = self.history.limit_reset(*on[0][0], since, now)
             # In the foreground: a second client suspended behind another shows no notice.
             return at if at and _agent(birth, program) == agent and _foreground(agent) else None
+        finally:
+            self._lock.release()
 
     def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
         """The latest reading, or none once a failed read leaves it older than STALE_OK:

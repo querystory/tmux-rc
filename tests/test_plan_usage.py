@@ -597,7 +597,7 @@ def test_a_reading_missing_a_pool_lifts_nothing_until_a_whole_one(tmp_path):
 def test_a_google_pane_lifts_from_discovery(tmp_path):
     class Google:
         def accounts(self, envs, agy_dirs):
-            return {("gemini", "g"): {"key": "g", "homes": [], "panes": ["%1"]}}
+            return {("gemini", "g"): {"key": "g", "homes": [], "panes": [p for _, _, p in envs]}}
     history = History(tmp_path / "h.sqlite3")
     history.record_usage([("gemini", "g", w, 18000, t, pct, r)
                           for w, t, pct, r in (("5h", 900, 100, 2000), ("1d", 2900, 0, 90000))])
@@ -608,3 +608,9 @@ def test_a_google_pane_lifts_from_discovery(tmp_path):
     assert usage.lifted("%1", "b1", since=1000, now=3000) is None  # not read whole since start
     usage._whole = set(found)
     assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000
+    with usage._lock:  # a meter write under way: retried next tick, never waited on
+        assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    # Two Gemini panes may name two projects, and the meter reads one: neither is sure.
+    found = usage.discover([{"pane_id": "%1", "tool": "gemini"},
+                            {"pane_id": "%2", "tool": "gemini"}], lambda p: "b" + p[1:])
+    assert found[("gemini", "g")]["sole"] == {}
