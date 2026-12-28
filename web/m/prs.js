@@ -205,7 +205,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   }
   function tick() { // apart from the markup, so a minute passing redraws no line
     const now = Date.now() / 1000;
-    for (const [url, node] of nodes) text(node.querySelector(".pr-wait"), node._pr.since ? span(now - node._pr.since) : "");
+    for (const node of nodes.values()) entries.ages(node);
     $(".pr-fresh").classList.toggle("late", failed || !!data?.failed || data?.configured === false);
     text($(".pr-fresh"), failed ? "The daemon didn't answer. Trying again…" : !data?.complete ? "Reading the pull requests from your panes…"
       : !data.configured ? "States and sizes need an export of your pull requests: set TMUXRC_PR_EXPORT (docs/design/pull-requests.md)."

@@ -19,6 +19,7 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
     await line(413).locator("[data-pr-open] >> visible=true").click(); // its pane's card holds it too, hidden
     assert.match(await line(413).locator(".pr-field").textContent(), /^How to test\nRefund half of a paid demo order/); // its template's field
+    assert.match(await line(413).locator(".pr-live >> visible=true").textContent(), /^Live \d+ h$/); // filled in apart from the markup, which a minute passing leaves alone
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);

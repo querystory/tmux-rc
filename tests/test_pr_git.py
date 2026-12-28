@@ -181,7 +181,7 @@ def test_the_fields_are_the_headings_of_the_repositorys_template(clone):
     clones, _ = _facts(clone)
     assert clones.fields(REPO) == ()
     clone.commit("main", {"docs/PULL_REQUEST_TEMPLATE.md":
-                          "Say what changes.\n\n## How to test\n\n### Steps\n## Risks\n"})
+                          "Say what changes.\n\n## How to test <!-- the steps -->\n\n### Steps\n## Risks\n"})
     clones.look(REPO)
     assert clones.fields(REPO) == ("How to test", "Risks")
 

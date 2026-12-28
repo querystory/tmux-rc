@@ -104,7 +104,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const sum = total(p.size), lv = liveChip(p), pills = [lv, ...chips(p)].filter(Boolean);
     const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
       <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
-      ${pills.length ? `<span class="pr-chips">${pills.map((c) => `<span class="${GOOD.includes(c) || c === lv ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
+      ${pills.length ? `<span class="pr-chips">${pills.map((c) => c === lv ? `<span class="good pr-live"></span>` : `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
@@ -115,6 +115,12 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   // anew makes another, and must not shut the file being read.
   const foldKey = (node, d) => `${node._fold} ${d.dataset.k}`;
   const keep = (node, d) => unfolded[d.open ? "add" : "delete"](foldKey(node, d));
+  // What ages, filled in apart from the markup, so a minute passing redraws no line (nor takes a reason being typed out of focus).
+  function ages(node) {
+    const p = node._pr, live = node.querySelector(".pr-live");
+    text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
+    if (live) text(live, liveChip(p));
+  }
   // Draw `p` into `node`, whose _key is its list's own (reconcile). `place` keeps the same PR opened in one place shut in another.
   function paint(node, p, place, own = {}) {
     for (const d of node.querySelectorAll("details")) keep(node, d);
@@ -122,7 +128,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     node.classList.add("pr-entry");
     html(node, draw(p, open.has(node._fold), own));
     for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
-    text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
+    ages(node);
     const late = node.querySelector(".pr-late"); // apart from the markup too, so it comes, ages and goes without a redraw
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
     own.after?.(node);
@@ -169,5 +175,5 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
-  return { paint, at, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
+  return { paint, ages, at, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
 }

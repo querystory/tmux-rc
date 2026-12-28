@@ -235,8 +235,8 @@ class Clones:
             return ()
         if (key := (self._at[repo], main)) not in self._fields:
             text = next((t for p in TEMPLATES if (t := git(key[0], "show", f"{main}:{p}"))), "")
-            self._fields[key] = tuple(line[3:].strip() for line in text.splitlines()
-                                      if line.startswith("## "))
+            self._fields[key] = tuple(line[3:].partition("<!--")[0].strip()
+                                      for line in text.splitlines() if line.startswith("## "))
         return self._fields[key]
 
     def landed(self, repo: str, base: str, number: int, since: float) -> bool:
