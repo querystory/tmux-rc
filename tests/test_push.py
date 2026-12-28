@@ -685,8 +685,9 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token, keys="1"):
-        body = {"keys": keys, "enter": False, "literal": len(keys) == 1, "question": token}
+    def tap(token, keys="1", literal=None):
+        literal = len(keys) == 1 if literal is None else literal
+        body = {"keys": keys, "enter": False, "literal": literal, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
@@ -759,6 +760,8 @@ def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _s
     assert sent == []
     # The frame showing rm -rf build brings its own token, and that one approves.
     assert shown() == token() != painted
+    assert tap(token(), "C-k", literal=True).status_code == 409  # a tab from before chords
+    assert sent == []
     assert tap(token(), "C-k").status_code == 200
     assert sent == ["C-k"]
     # The notice's rows are held verbatim: a duration alone is another command (the

@@ -1494,6 +1494,8 @@ def send(pane_id: str, body: SendBody, request: Request):
     # one ask says Yes to whatever replaced it. So a one-key answer names its question,
     # claimed under the send lock exactly as a push action is.
     w, fp = app.state.watcher, body.question
+    if fp and body.literal and len(body.keys) > 1:  # a chord typed by a tab from before chords
+        raise HTTPException(409, "This page is out of date. Reload it, then answer.")
     birth = w.pane_birth(pane.id) if fp else None  # the incarnation the question names
 
     shown = []  # the screen a menu answer lands on, read under the send lock

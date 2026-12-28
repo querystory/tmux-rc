@@ -778,15 +778,19 @@ def one_key(key: object) -> bool:
 
 def _key_shown(key: str, option: object, notice: str) -> bool:
     """Whether a key notice's rows pair `key` with `option` as its hint spells them ("ctrl+k
-    approve", the action a whole word): a chord approves a command its card never names,
-    so one pinned to the wrong action, or a bare letter where the hint needs a modifier
-    (typed, "k" lands in the composer), must not be offered."""
-    def hint(spelled: str) -> bool:
-        at = notice.casefold().split(f"{spelled} {option}".casefold())
-        return any(not after[:1].isalnum() for after in at[1:])
+    approve": the key's own case, the action any case and a whole word). A chord approves a
+    command its card never names, so one pinned to the wrong action or key ("M-J" is
+    Alt+Shift+J), or a bare letter where the hint needs a modifier (typed, "k" lands in the
+    composer), must not be offered."""
+    lower = notice.lower()
+    def hint(mod: str, char: str) -> bool:
+        pair = f"{mod}{char} {option}".lower()
+        at = [i for i in range(len(lower)) if lower.startswith(pair, i)]
+        return any(not lower[i + len(pair):][:1].isalnum()
+                   and (len(key) == 1 or notice[i + len(mod)] == char) for i in at)
     if len(key) == 1:
-        return not any(hint(f"{mod}{key}") for mod in ("ctrl+", "alt+"))
-    return hint({"C-": "ctrl+", "M-": "alt+"}[key[:2]] + key[2:])
+        return not any(hint(mod, key) for mod in ("ctrl+", "alt+"))
+    return hint({"C-": "ctrl+", "M-": "alt+"}[key[:2]], key[2:])
 
 
 def chorded(question: dict) -> bool:
@@ -801,8 +805,9 @@ def _framed(question: dict, visible: str) -> str:
     prompt's last whole row, or its last sentence in a paragraph (or that row), down to its
     last option. "" unless all are on screen in that order, and with no edge for an approval
     (its command may be anywhere) or a sentence (the paragraph's start is unknown). A chord
-    notice's rows start at its prompt's row, whole: agy draws the command it approves
-    between that row and its hint."""
+    notice's rows run from its prompt's row, whole, to its furthest action, in any order,
+    with a row between: agy draws the command it approves there, so a prompt that is the
+    hint row itself frames no command, and nothing."""
     prompt, options = _question_prompt(question), question.get("options")
     if not (prompt and isinstance(options, list) and options
             and all(isinstance(o, str) and o.strip() for o in options)):
@@ -814,7 +819,9 @@ def _framed(question: dict, visible: str) -> str:
         return ""
     edges = [m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, top.start())]
     if chorded(question):
-        span = visible[top.start():end.end()] if rows else ""
+        hits = [m for o in options for m in _occurrences(o, visible) if m.start() > top.end()]
+        span = visible[top.start():max(m.end() for m in hits)] if rows and hits and "\n" in (
+            visible[top.end():min(m.start() for m in hits)]) else ""
     else:
         span = "" if (is_approval(question) or not rows) and not edges else visible[
             (edges or [top.start()])[-1]:end.end()]

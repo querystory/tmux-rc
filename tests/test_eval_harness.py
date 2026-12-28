@@ -515,8 +515,9 @@ def test_keys_expectation_pins_each_action_to_its_key():
     assert score_structured(got(["Retry", "Fork"], ["r", "f"]), every)[0]
     _assert_misses(got(["retry"], ["r"]), every, "keys")
     hidden = got(["Retry", "Fork"], ["r", "f"])
-    hidden["question"]["free_text"] = 1
-    _assert_misses(hidden, every, "keys")
+    for free, drawn in ((1, False), (False, True)):  # false is no index: both are drawn
+        hidden["question"]["free_text"] = free
+        assert score_structured(hidden, every)[0] is drawn
 
 
 def test_a_pinned_free_text_rejects_a_hidden_button():

@@ -275,10 +275,11 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # draws must send its own action's key. An action left out sends nothing, so it is no
     # wrong key; a wrong or unknown one is. Opt-in `keys_all`: every action is drawn as a
     # button (the free-text row is none).
+    free = got_q.get("free_text")  # JS's !== never equates a bool with an index
     if isinstance(want := want_q.get("keys"), dict):
         lists = [v if isinstance(v, list) else [] for v in (opts, got_q.get("keys"))]
         sent = [(str(o).casefold(), k) for o, k in zip(*lists, strict=False)]
-        drawn = {o for i, (o, _) in enumerate(sent) if i != got_q.get("free_text")}
+        drawn = {o for i, (o, _) in enumerate(sent) if i != free or isinstance(free, bool)}
         if (not sent or len(lists[0]) != len(lists[1])
                 or any(o not in want or want[o] != k for o, k in sent)
                 or (want_q.get("keys_all") and drawn != set(want))):
@@ -287,7 +288,6 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # few replies. Counted as app.js answerOptions does: the question's options bar its
     # free-text row, then each reply offer (not a `! command`) not already among them.
     listed = lambda v: v if isinstance(v, list) else []  # noqa: E731  untrusted model JSON
-    free = got_q.get("free_text")
     pills = [o for i, o in enumerate(listed(opts))  # JS's !== never equates a bool
              if isinstance(o, str) and o.strip() and (i != free or isinstance(free, bool))]
     said = {o.strip().lower() for o in pills}

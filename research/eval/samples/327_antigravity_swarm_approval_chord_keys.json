@@ -10,7 +10,8 @@
       "present": true,
       "answer_style": "key",
       "keys": {"approve": "C-k", "manage": "M-j"},
-      "keys_all": true
+      "keys_all": true,
+      "rows_hold": "Bash(git -C /home/dev/src/ferry-planner log --oneline -5 --"
     },
     "headline": "A swarm worker asks to run git log on the ferry timetable export"
   }

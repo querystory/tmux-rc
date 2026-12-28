@@ -2245,7 +2245,8 @@ const isCommand = (offer) => offer.startsWith("! ");
 // it is a cursor list, whose walk redraws them (a long list scrolls) under one prompt.
 // What a tap on a pane's card would answer: its session's `offer`, or its question, as worded on its card, and the link that is about.
 const asksOf = (pane, offer) => JSON.stringify([pane?.birth, ...(offer ? [offer] : [questionKey(pane?.question), pane?.question?.ask || pane?.question?.prompt, askLink(pane)?.href])]);
-const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys]);
+// A chord notice's frame (its token's last part) too: the next worker's ask can repeat its words and keys.
+const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys, q?.keys?.some?.((k) => k.length > 1) ? q.fp?.split(":").pop() : null]);
 // The tapped answer while its question is still the one on the card, else null. Once the
 // pane shows another question, or none, the answer has landed and is forgotten; a sent
 // offer, once the pane's state has moved on (a question-less turn keeps the same key).
