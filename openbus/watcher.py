@@ -605,10 +605,7 @@ class Watcher:
         out, now = [], time.time()
         for s in map(dict, self.states):  # copied: an answer on a request thread edits it
             pid = s.get("pane_id")
-            # Snoozed only until its deadline, as the phone reads it (pane-model.js isSnoozed),
-            # not until the watcher next republishes the pane.
-            until = (s.get("snooze") or {"until": 0}).get("until")
-            snoozed = self._is_needs_you(s) and (until is None or until > now)
+            snoozed = self.snoozed_ask(s, now)
             q = s["question"] if isinstance(s.get("question"), dict) else {}
             burst = self._burst.get(pid) or {}
             out.append(
@@ -889,6 +886,13 @@ class Watcher:
     @staticmethod
     def _is_needs_you(state: dict) -> bool:
         return state.get("activity") == "waiting" and state.get("waiting_on") != "external"
+
+    @staticmethod
+    def snoozed_ask(state: dict, now: float) -> bool:
+        """An ask snoozed only until its deadline, as the phone reads it (pane-model.js
+        isSnoozed), not until the watcher next republishes the pane."""
+        until = (state.get("snooze") or {"until": 0}).get("until")
+        return Watcher._is_needs_you(state) and (until is None or until > now)
 
     # A tuple, not a set: a binding is model JSON, and a list in its place can't be hashed.
     _CURSOR_KEYS = ("Up", "Down", "Left", "Right", "Enter", "Tab", "BTab",

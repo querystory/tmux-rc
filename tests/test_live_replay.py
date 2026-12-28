@@ -147,6 +147,16 @@ def test_every_case_names_panes_of_the_fleet():
             assert set(turn.get("to", ())) <= panes, case["name"]
 
 
+def test_a_pane_the_replay_snoozes_leaves_needs_you_until_its_deadline():
+    fleet = Fleet.load()
+    flags = lambda: {p["pane_id"]: (p["needs_you"], p["snoozed"]) for p in fleet.digest()}  # noqa: E731
+    assert flags()["%4"] == (True, False)
+    fleet.panes["%4"]["snooze"] = {"until": None}  # until the question changes
+    assert flags()["%4"] == (False, True)
+    fleet.panes["%4"]["snooze"] = {"until": 1.0}  # long past
+    assert flags()["%4"] == (True, False)
+
+
 @pytest.mark.parametrize(("reply", "clean"), [
     ("Two: tidepool release (tag 2.4.0?) and harvest sync (hourly or nightly feed?).", True),
     ("Tidepool release is tagged 2.4.0, and harvest sync switched to hourly.", False),

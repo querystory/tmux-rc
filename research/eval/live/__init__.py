@@ -64,9 +64,12 @@ class Fleet:
                 for k, p in self.panes.items() if p.get("screen")}
 
     def digest(self) -> list[dict]:
+        """Watcher.digest's view: a snoozed ask is flagged, and left out of Needs you."""
+        now = time.time()
         return [{"ask_id": f"{p['pane_id'][1:]:0>8}", **{
                     k: v for k, v in p.items() if k not in {"screen", "pid"}},
-                 "needs_you": Watcher._is_needs_you(p)} for p in self.panes.values()]
+                 "needs_you": Watcher._is_needs_you(p) and not Watcher.snoozed_ask(p, now),
+                 "snoozed": Watcher.snoozed_ask(p, now)} for p in self.panes.values()]
 
     version = 1  # moved on by a change the replay makes to the fleet (a snooze)
 
