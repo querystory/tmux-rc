@@ -1289,7 +1289,8 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
         rig.settle({**waiting(), "offers": offers}, scans=1, turn="o")  # it settles on time
         assert len(rig.payloads) == 10 + (scan > 0)
     rig.settle({**waiting(), "offers": ["! wash up"]}, turn="o2")  # and a new turn is no news
-    assert len(rig.payloads) == 11
+    rig.settle(waiting({"prompt": "Approval needed", "answer_style": "text"}), turn="o3")
+    assert len(rig.payloads) == 11  # nor the same words read as a question
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # other rewind entries on one turn settle afresh
     for entry, scans in (("Sort the maps", 1), ("Dust the globe", 1), ("Dust the globe", 2)):
         rig.settle({**waiting(), "rewind": {"entries": [{"text": entry}]}}, scans=scans,

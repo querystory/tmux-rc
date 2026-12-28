@@ -862,7 +862,7 @@ class PushManager:
 
         rewind = pane.get("rewind") if isinstance(pane.get("rewind"), dict) else {}
         entries = rewind.get("entries") if isinstance(rewind.get("entries"), list) else []
-        waits = () if question else [
+        waits = [] if question else [
             (flat(e.get("text")), flat(e.get("note"))) for e in entries if isinstance(e, dict)]
         body = _push_text(body, PUSH_BODY_MAX)
         asked = (key, fp if offered else (
