@@ -195,7 +195,8 @@ def test_a_client_that_sends_back_since_gets_only_the_panes_that_changed(monkeyp
     server.app.state.watcher = w
     peer = {"pane_id": "far:%1", "activity": "idle", "idle_seconds": 1}
     monkeypatch.setattr(server.app.state, "fleet", SimpleNamespace(
-        seq=0, panes=lambda: [dict(peer)], machines=lambda host: [host, "far"]), raising=False)
+        seq=0, panes=lambda: [dict(peer)], machines=lambda host: [host, "far"],
+        hold=lambda wait: wait), raising=False)
     client = TestClient(server.app)
 
     def state(*panes, since=None):
@@ -209,12 +210,18 @@ def test_a_client_that_sends_back_since_gets_only_the_panes_that_changed(monkeyp
     assert delta["ids"] == ["%1", "%2", "far:%1"] and delta["panes"] == []
     delta = state({**A, "updated_at": 3}, {**B, "activity": "idle"}, since=delta["since"])
     assert [p["pane_id"] for p in delta["panes"]] == ["%2"]
-    # A since this process never issued gets the whole deck: another's, garbled, or one that
-    # only comes due while the request holds (the clock reads `ask` then, `ask + 2` after).
-    ask = time.monotonic_ns()
+    # The whole deck for another process's since, a garbled one, and one later than the request
+    # began, here due only once the hold ends (the clock reads `ask`, then `ask + 2` after it).
+    clock = [time.monotonic_ns()]
+    ask = clock[0]
+
+    async def hold(*_):
+        clock[0] = ask + 2
+
+    monkeypatch.setattr(server.time, "monotonic_ns", lambda: clock[0])
+    monkeypatch.setattr(w, "wait_for_state_change", hold)
     for since in ("gone:1", f"{server.BOOT}:²", f"{server.BOOT}:{ask + 1}"):
-        clock = iter((ask, ask + 2))
-        monkeypatch.setattr(server.time, "monotonic_ns", lambda c=clock: next(c, ask + 2))
-        r = client.get("/api/state", params={"since": since})
-        assert r.status_code == 200 and "ids" not in r.json()
+        clock[0] = ask
+        r = client.get("/api/state", params={"since": since, "v": w.state_version()})
+        assert r.status_code == 200 and "ids" not in r.json() and clock[0] == ask + 2
         assert [p["pane_id"] for p in r.json()["panes"]] == ["%1", "%2", "far:%1"]
