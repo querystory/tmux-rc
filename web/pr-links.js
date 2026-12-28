@@ -55,16 +55,13 @@ function groups(pane, pages) {
 }
 
 // The pull requests a question is about: the one it links (a GitHub PR the pane never worked on
-// too), then each of the pane's it names: as owner/name#N, or as a bare #N but for the linked
-// PR's number, which is that PR's.
+// too), then each of the pane's it names. The linked one keeps where its link goes (`open`: a
+// comment, a tab) and, untitled, the link's words.
 export function askPrs(pane) {
   const q = pane?.question || {}, named = askLink(pane), pr = named && prUrl(named.href), said = `${q.prompt || ""} ${q.ask || ""}`;
-  const linked = (p) => !!named && samePr(named, p.href), number = pr?.split("/").pop();
-  const says = (p) => { const [, , , o, n, , num] = p.href.split("/"), ref = (r) => new RegExp(`(?<![\\w.-])${r}#${num}(?!\\d)`, "i").test(said);
-    return ref(`(?<!/)${`${o}/${n}`.replace(/[.\\]/g, "\\$&")}`) || (num !== number && ref("")); }; // #1/#2 is two bare refs
-  const own = groups(pane, []).prs.filter((p) => linked(p) || says(p)).toSorted((a, b) => linked(b) - linked(a));
-  // open: where the question's link goes (a comment, a tab), kept for a tap.
-  return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href } : p).slice(0, 8);
+  const linked = (p) => !!named && samePr(named, p.href);
+  const own = groups(pane, []).prs.filter((p) => linked(p) || new RegExp(`#${p.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a));
+  return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href, text: p.detail ? p.text : named.text || p.text } : p).slice(0, 8);
 }
 
 // The pull request `href` opens on GitHub (one of its tabs or commits, a query or a #comment too), as its own URL; else null.

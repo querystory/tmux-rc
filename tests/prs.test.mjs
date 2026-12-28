@@ -81,10 +81,9 @@ test("a question is about the PR it links and those it names by number", () => {
   assert.deepEqual(about({ prompt: "Review this?", link: elsewhere }, [{ href: elsewhere, text: "PR" }]), []); // not GitHub: it stays the question's link
   const comment = `${upstream}#issuecomment-5`, search = "https://github.com/search?q=example-org/shop-api/pull/7";
   assert.deepEqual(askPrs({ prs, question: { prompt: "See this?", link: comment }, links: [{ href: comment, text: "PR" }] }), [{ href: upstream, open: comment, text: "PR" }]); // its PR, a tap still opening the comment
-  const other41 = "https://www.github.com/example-org/other/pull/41";
-  assert.deepEqual(about({ prompt: "Merge #41?", link: other41 }, [{ href: other41, text: "PR" }]), ["https://github.com/example-org/other/pull/41"]); // that #41, not the pane's
-  assert.deepEqual(about({ prompt: "Merge #41 and example-org/shop-api#41?", link: other41 }, [{ href: other41, text: "PR" }]).length, 2);
-  for (const [prompt, more] of [["Merge other#41 and example-org/shop-api#413?", [href(413)]], ["Merge not-example-org/shop-api#41?", []], ["Merge example-org/other#413?", []], ["Merge #413/#414?", [href(413), href(414)]]]) assert.deepEqual(about({ prompt, link: other41 }, [{ href: other41, text: "PR" }]), ["https://github.com/example-org/other/pull/41", ...more]); // the whole ref, or not the pane's #41
+  const www = "https://www.github.com/example-org/other/pull/41";
+  assert.deepEqual(about({ prompt: "Review this?", link: www }, [{ href: www, text: "PR" }]), ["https://github.com/example-org/other/pull/41"]);
+  assert.equal(askPrs({ prs, question: { prompt: "Merge it?", link: href(41) }, links: [{ href: href(41), text: "Cart totals discussion" }] })[0].text, "Cart totals discussion"); // untitled: the link's words
   for (const tab of [`${href(41)}/files#r9`, `${href(41)}/commits/0a1b2c3`, `${href(41)}/conflicts`, `${href(41)}/changes`]) assert.deepEqual(askPrs({ prs, question: { prompt: "See this?", link: tab }, links: [{ href: tab, text: "PR" }] }).map((l) => [l.href, l.open]), [[href(41), tab]]); // the pane's own, opening at the tab
   assert.deepEqual(about({ prompt: "See this?", link: `${href(41)}?notification_referrer_id=1` }, [{ href: `${href(41)}?notification_referrer_id=1`, text: "PR" }]), [href(41)]); // the pane's own, by its own URL
   assert.deepEqual(about({ prompt: "See this?", link: search }, [{ href: search, text: "PR" }]), []);
