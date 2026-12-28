@@ -596,20 +596,20 @@ class Dive:
                 if len(await self.look()) == len(before) > 0 and "\n" in before:
                     return
 
-    async def _meant(self, step: dict, frames: list[str]) -> tuple[int, str]:
-        """The control a step is for, and its frame: the one with its number, or else the only
-        one on screen with its name. The backend rereads its own old steps, so late in a call it
-        sends numbers of rows since redrawn. One that now holds something else, or a name two
-        controls have, is refused rather than guessed at."""
-        ref, name = step.get("ref") or 0, step.get("name")
+    async def _meant(self, step: dict, frames: list[str]) -> tuple[tuple[int, str], str]:
+        """The control a step is for, what it is called, and its frame: the one with its number,
+        or else the only one on screen with its name. The backend rereads its own old steps, so
+        late in a call it sends numbers of rows since redrawn. One that now holds something else,
+        or a name two controls have, is refused rather than guessed at."""
+        ref, name = 0 if step.get("ref") is None else step["ref"], step.get("name")
         if type(ref) is not int or not isinstance(name, str | None):
             raise RefusedError("ref is a control's number on the screen, and name its name")
-        got = [(await self._on(frame, f"meant({ref}, {json.dumps(name)})"), frame)
-               for frame in frames]
-        for one, frame in got:
+        got = []
+        for frame in frames:
+            got.append((one := await self._on(frame, f"meant({ref}, {json.dumps(name)})"), frame))
             if one.get("sure"):
-                return ref, frame
-        same, like = ([(n, f) for one, f in got for n in one[k]] for k in ("same", "like"))
+                return (ref, one["now"]), frame
+        same, like = ([(tuple(n), f) for one, f in got for n in one[k]] for k in ("same", "like"))
         if len(found := same or like) == 1:
             return found[0]
         now = next((one["now"] for one, _ in got if one["now"]), None)
@@ -621,16 +621,18 @@ class Dive:
     async def _do(self, step: dict) -> None:
         what = step.get("do")
         main, inner = await self._frames()
-        ref, frame = 0, inner["id"] if inner else main  # what a scroll of no named area scrolls
-        if what in ("click", "type") or step.get("ref"):
-            ref, frame = await self._meant(step, [main, *([inner["id"]] if inner else ())])
+        it, frame = "0", inner["id"] if inner else main  # what a scroll of no named area scrolls
+        if what in ("click", "type") or step.get("ref") is not None:
+            (ref, called), frame = await self._meant(
+                step, [main, *([inner["id"]] if inner else ())])
+            it = f"{ref}, {json.dumps(called)}"
         x0, y0 = (inner["x"], inner["y"]) if inner and frame == inner["id"] else (0, 0)
         if what in ("click", "type"):
             typing = json.dumps(what == "type")
-            at = await self._on(frame, f"place({ref}, {{ type: {typing} }})")
+            at = await self._on(frame, f"place({it}, {{ type: {typing} }})")
             if at["select"] and what == "type":
                 text = json.dumps(str(step.get("text") or ""))
-                await self._on(frame, f"choose({ref}, {text})")
+                await self._on(frame, f"choose({it}, {text})")
                 return
             await self.click(x0 + at["x"], y0 + at["y"])
             if what == "type":
@@ -640,7 +642,7 @@ class Dive:
                 if step.get("enter"):
                     await self._key("Enter", 13)
         elif what == "scroll":
-            at = await self._on(frame, f"area({ref})")
+            at = await self._on(frame, f"area({it})")
             by = {"up": -0.8 * HEIGHT, "top": -1e6, "bottom": 1e6}.get(step.get("to"), 0.8 * HEIGHT)
             await self.scroll(x0 + at["x"], y0 + at["y"], by)
         elif what == "key":

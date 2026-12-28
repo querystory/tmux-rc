@@ -108,9 +108,11 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
 
 
 @pytest.mark.parametrize(("app", "report", "means"), [
-    ({"sure": True}, {}, (7, "app")), ({}, {"sure": True}, (7, "report")),
-    ({}, {"same": [9]}, (9, "report")), ({"like": [8]}, {"same": [9]}, (9, "report")),
-    ({"same": [8]}, {"same": [9]}, "2 controls"), ({"now": "Close"}, {}, 'now "Close"'),
+    ({"sure": True, "now": "Merge"}, None, ((7, "Merge"), "app")),  # though the report is loading
+    ({}, {"sure": True, "now": "Merge"}, ((7, "Merge"), "report")),
+    ({}, {"same": [[9, "Merge"]]}, ((9, "Merge"), "report")),
+    ({"like": [[8, "Merge all"]]}, {"same": [[9, "Merge"]]}, ((9, "Merge"), "report")),
+    ({"same": [[8, "Merge"]]}, {"same": [[9, "Merge"]]}, "2 controls"), ({"now": "Close"}, {}, 'now "Close"'),
     ({}, {}, 'no control "Merge"')])
 def test_a_step_finds_its_control_by_number_or_else_by_name_in_the_app_and_a_report(
         app, report, means):

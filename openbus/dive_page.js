@@ -23,7 +23,7 @@ globalThis.divePage ||= (() => {
   const scrollable = (el) => el.scrollHeight > el.clientHeight + 8 && (el === document.scrollingElement || /auto|scroll/.test(getComputedStyle(el).overflowY));
   function ref(el, name) {
     if (!refs.has(el)) refs.set(el, ++last);
-    byRef.set(refs.get(el), { el, name }); if (name !== null) told.set(refs.get(el), el);
+    byRef.set(refs.get(el), { el, name });
     return refs.get(el);
   }
   // Every control and heading, in the page's order, one a line: `12 button "Merge"`. A name is
@@ -52,6 +52,7 @@ globalThis.divePage ||= (() => {
     // What is in view first when there is too much: the rest can be scrolled to.
     if (lines.length > LINES) for (let i = lines.length - 1; i >= 0 && lines.length > LINES; i--) if (/\((below|above|off side)\)$/.test(lines[i])) lines.splice(i, 1);
     if (scrollable(document.scrollingElement)) lines.unshift(`page ${Math.round(100 * scrollY / (document.scrollingElement.scrollHeight - innerHeight))}% down`);
+    for (const n of lines.slice(0, LINES).map(parseFloat)) if (byRef.get(n)?.name != null) told.set(n, byRef.get(n).el);
     return { text: lines.slice(0, LINES).join("\n"), used: last };
   }
   // What an area is known by: the first and last things in it.
@@ -69,15 +70,20 @@ globalThis.divePage ||= (() => {
   function meant(id, name) {
     const known = byRef.get(id), now = known && known.el.isConnected && seen(known.el) ? nameOf(known.el) : null;
     const begins = (called) => lasting(called).startsWith(lasting(name ?? ""));
-    if (now !== null && (known.name === null || (lasting(known.name) === lasting(now) && begins(now)))) return { sure: true };
+    if (now !== null && (known.name === null || (lasting(known.name) === lasting(now) && begins(now)))) return { sure: true, now: known.name && now };
     const like = lasting(name ?? "") ? [...told].filter(([, el]) => el.isConnected && seen(el) && begins(nameOf(el))) : [];
     const same = like.filter(([, el]) => lasting(nameOf(el)) === lasting(name));
-    return { now, same: same.map(([n]) => n), like: like.map(([n]) => n) };
+    const named = (list) => list.map(([n, el]) => [n, nameOf(el)]);
+    return { now, same: named(same), like: named(like) };
   }
-  const find = (id) => { const el = byRef.get(id)?.el; return el?.isConnected && seen(el) ? el : refuse(`${id} is gone`); };
+  // That control once more as it is acted on: a list can redraw in between.
+  function find(id, called) {
+    const el = byRef.get(id)?.el;
+    return el?.isConnected && seen(el) && (called == null || lasting(nameOf(el)) === lasting(called)) ? el : refuse(`${id} has just changed`);
+  }
   // Where to point for a step on `id`, brought into view first; or why it can't be done.
-  function place(id, { type = false } = {}) {
-    const el = find(id), link = el.closest("a[href]");
+  function place(id, called, { type = false } = {}) {
+    const el = find(id, called), link = el.closest("a[href]");
     if (type && !/^(field|select)$/.test(roleOf(el))) refuse(`${id} is not a field`);
     if (el.disabled || el.ariaDisabled === "true") refuse(`${id} is greyed out`);
     if (link && (link.host !== location.host || link.hasAttribute("download"))) refuse("that link leaves tmux-rc: only the user can open it");
@@ -98,19 +104,20 @@ globalThis.divePage ||= (() => {
     return { x: x + now.left - was.left, y: y + now.top - was.top, own };
   }
   // A native select draws its menu outside the page, where no click reaches: set it here.
-  function choose(id, text) {
-    const el = find(id), same = (o) => flat(o.text).toLowerCase() === flat(text).toLowerCase();
+  function choose(id, called, text) {
+    const el = find(id, called), same = (o) => flat(o.text).toLowerCase() === flat(text).toLowerCase();
     el.value = ([...el.options].find(same) || refuse(`no option "${flat(text)}": ${flat([...el.options].map((o) => o.text).join(", "), 300)}`)).value;
     for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
   }
   // Where to scroll: the area `id` is or is in, or the only one in reach.
-  function area(id) {
+  function area(id, called) {
+    const modal = [...document.querySelectorAll("dialog:modal")].at(-1);
     const middle = (el) => {
       const box = el === document.scrollingElement ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : el.getBoundingClientRect();
       return { x: (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2, y: (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) / 2 };
     };
-    const open = (el) => { const { x, y } = middle(el), top = document.elementFromPoint(x, y); return !!top && el.contains(top) && !(document.querySelector("dialog:modal") && !top.closest("dialog:modal")); };
-    const all = [...document.querySelectorAll("*")].filter((e) => scrollable(e) && seen(e)), at = id && find(id), free = all.filter(open);
+    const open = (el) => { const { x, y } = middle(el), top = document.elementFromPoint(x, y); return !!top && el.contains(top) && (!modal || modal.contains(el)); };
+    const all = [...document.querySelectorAll("*")].filter((e) => scrollable(e) && seen(e)), at = id && find(id, called), free = all.filter(open);
     const el = at ? all.findLast((e) => e.contains(at)) : free.length < 2 ? free[0] : refuse("more than one area scrolls: give the number of the one you mean");
     if (!el) refuse("nothing scrolls there: all of it is on screen");
     if (!open(el)) refuse("that area is covered by what is open over it: close that first");

@@ -162,8 +162,15 @@ async def main():
         out["below"] = next(x for x in d.screen.splitlines() if 'link "lint autofix' in x)
         await click(d, 'link "lint autofix')
         out["opened"] = await d._run(d.ui, "location.hash")
-        bad = await d.run([{"do": "click", "ref": ["1"]}])
-        assert "number on the screen" in bad["reason"]  # and the call goes on
+        for ref in (["1"], []):
+            bad = await d.run([{"do": "click", "name": "Dashboard", "ref": ref}])
+            assert "number on the screen" in bad["reason"]  # and the call goes on
+        # A row that redraws between the look-up and the press.
+        frame, row = (await d._frames())[0], await at(d, "link", "Dashboard")
+        try:
+            await d._on(frame, f"place({row}, 'Delete')")
+        except D.RefusedError as e:
+            out["changed"] = str(e)
         # Scrolling says which of the areas, by what each holds.
         out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
 logging.disable()
@@ -184,6 +191,7 @@ print(json.dumps(out))
     assert got["fold"] == [500, 500]
     assert "(below)" in got["below"]
     assert "pane=%2510" in got["opened"]
+    assert "just changed" in got["changed"]
     assert "more than one area" in got["scroll"]["reason"]
     assert 'scroll area from "Dashboard" to "' in got["scroll"]["screen"]
 
