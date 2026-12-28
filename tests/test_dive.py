@@ -79,6 +79,7 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
 
     async def go():
         dive = D.Dive(None)
+        dive.cards["b"] = {}, None, None  # of some other request
 
         async def step(_):
             if not dive.held:
@@ -89,7 +90,7 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
                     dive.held.append(beside := asyncio.get_running_loop().create_future())
                     beside.set_result(None)
                 if ended == "":
-                    dive.cards["a"] = {}, None
+                    dive.cards["a"] = {}, None, end
                 elif not looking and "still doing" not in (ended or ""):  # it has ended
                     end.set_result(ended)
 
@@ -187,9 +188,10 @@ def test_a_card_says_what_the_request_carries():
     send, cards = through(answer=False)
     send("POST", "/api/sessions?machine=&machine=lab&code=s3cret", json={"cwd": "/x" * 300})
     send("POST", "/api/sessions?machine=lab&machine=&code=s3cret", json={"cwd": "/x"})
-    send("GET", "/api/export?part=secrets&part=s3cret")
+    send("GET", "/api/export?part=secrets&part=secrets&part=s3cret")
+    words = "with: tmux-rc history & settings\nwith: Logins"
     assert cards[0]["words"].startswith("on machine: lab\ncwd: /x")
-    assert [c["words"] for c in cards[1:]] == ["cwd: /x", "with: Logins"]
+    assert [c["words"] for c in cards[1:]] == ["cwd: /x", words]
     assert "s3cret" not in str(cards)
     send, cards = through(answer=True)
     part = b'--a\r\nContent-Disposition: form-data; name="text"\r\n'
@@ -237,7 +239,7 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
         line = D.Line.current = D.Line(first, "mine")
         line.dive = D.Dive(line.send_json)
         line.heard.put_nowait({"action": "dive_hand"})  # on the picture before: not acted on
-        line.dive.cards["a"] = {"type": "dive_ask", "id": "a"}, None
+        line.dive.cards["a"] = {"type": "dive_ask", "id": "a"}, None, None
         listening = asyncio.ensure_future(line.listen())
         first.inbox.put_nowait(None)
         await asyncio.sleep(0.01)

@@ -94,7 +94,7 @@ class Gate:
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
         try:
-            fields = [*_asked_of(scope["query_string"].decode()),
+            fields = [*_asked_of(path, scope["query_string"].decode()),
                       *_fields(dict(scope["headers"]).get(b"content-type", b""), body)]
         except ValueError as e:
             return await answer({"detail": str(e)}, 400)
@@ -118,7 +118,7 @@ class Gate:
             await send(message)
         try:
             if verdict == "ask" and not await self.dive.allowed(
-                    scope["method"], path, fields, receive):
+                    scope["method"], path, fields, receive, end):
                 end.set_result("the user did not allow it, so it was not done")
                 return await answer(
                     {"detail": "Not allowed: you tapped Cancel, or the Dive ended"}, 403)
@@ -137,13 +137,15 @@ def _on_pane(path: str) -> tuple[str, str]:
     return ("", "") if before else (pane, what)
 
 
-def _asked_of(query: str) -> list[tuple[str, str]]:
+def _asked_of(path: str, query: str) -> list[tuple[str, str]]:
     """What an address says beside its path that a card must: the machine that will act, as
     peers.py reads it, and what an export takes in, logins above all."""
     said = parse_qs(query, keep_blank_values=True)
     machine, parts = said.get("machine", [""])[-1], said.get("part", ())
+    # A part with no choice (None) is always in it.
     return [*([("on machine", machine)] if machine else ()),
-            *(("with", export.PARTS[p][0]) for p in parts if p in export.PARTS)]
+            *(("with", label) for p, (label, _, on) in export.PARTS.items()
+              if path == "/api/export" and (on is None or p in parts))]
 
 
 def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
@@ -349,7 +351,8 @@ class Dive:
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
-        self.cards: dict[str, tuple[dict, asyncio.Future]] = {}  # held for the user's answer
+        # Held for the user: how it was put to them, their answer, and how it ends (Gate).
+        self.cards: dict[str, tuple[dict, asyncio.Future, asyncio.Future]] = {}
         self.picture, self.seen = asyncio.Event(), asyncio.Event()
         self.jpeg = ""
         self.tasks: set[asyncio.Task] = set()
@@ -385,12 +388,12 @@ class Dive:
         await self.tell({"type": "typed", "pane_id": pane, "label": pane, "text": said,
                          "payload": said, "submitted": True})
 
-    async def allowed(self, method: str, path: str, fields: list, receive) -> bool:
+    async def allowed(self, method: str, path: str, fields: list, receive, end) -> bool:
         """The user's answer to one held request; False if the page gave up on it."""
         ask, answer = secrets.token_hex(8), asyncio.get_running_loop().create_future()
         card = {"type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
                 "pane_id": _on_pane(path)[0], "words": _words(fields)}
-        self.cards[ask] = card, answer
+        self.cards[ask] = card, answer, end
         gone, ok = asyncio.ensure_future(receive()), False
         with suppress(Exception):  # a device that can't be asked has not allowed it
             try:
@@ -406,7 +409,7 @@ class Dive:
     def showing(self) -> list[dict]:
         """What a device that comes back has missed: the picture, and all that waits on it now."""
         return [{"type": "dive_back"}, {"type": "dive_frame", "jpeg": self.jpeg},
-                *(card for card, _ in self.cards.values())]
+                *(card for card, *_ in self.cards.values())]
 
     async def told(self, action: str, data: dict) -> None:
         """What the user did on their device: answered a held request, or touched the picture."""
@@ -558,8 +561,9 @@ class Dive:
                     ended, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
                     saved += sum(e.result() is None for e in ended)
                     if waiting:
+                        carded = any(end in waiting for *_, end in self.cards.values())
                         why = ("waiting for the user to tap Allow or Cancel; what is on the card "
-                               "is not done yet" if self.cards else "tmux-rc is still doing it")
+                               "is not done yet" if carded else "tmux-rc is still doing it")
                     else:
                         why = next(filter(None, (e.result() for e in held)), None)
                     if why:
@@ -784,7 +788,7 @@ async def _browser(exe: str, dive: Dive):
                 await dive.drawn()
                 yield
             finally:
-                for _, answer in dive.cards.values():
+                for _, answer, _ in dive.cards.values():
                     if not answer.done():
                         answer.set_result(False)
                 for task in (*work, *dive.tasks):
