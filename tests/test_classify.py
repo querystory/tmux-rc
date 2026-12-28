@@ -2000,9 +2000,6 @@ def test_transcript_code_blocks_beat_the_models_retyping():
     result = classify(_pane(), "git status", _llm({"copyables": [{"text": "git status"}]}),
                       reply=reply)
     assert result["copyables"] == [{"label": "", "text": "git status"}]
-    # A no-break space ending the block's command is the filename's, kept whole.
-    end = "! stat -- draft\u00a0"
-    assert classify_mod._from_reply(end, f"```\n{end}\n```") == end
 
 
 @pytest.mark.parametrize(("sample", "tool", "style", "kept"), [

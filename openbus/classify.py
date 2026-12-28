@@ -1222,7 +1222,7 @@ def _from_reply(offer: str, reply: str | None) -> str:
     the screen cut."""
     key = " ".join(offer.split())
     lines = [(" ".join(t.split()), t) for block in _code_blocks(reply)
-             if "\n" not in (t := block["text"].strip(" \t\n"))]  # as _one_line
+             if "\n" not in (t := block["text"].strip())]
     for hits in ({t for k, t in lines if k == key},  # exact, else a prefix; only one block
                  {t for k, t in lines if f"{k} ".startswith(f"{key} ")}):
         if hits:
