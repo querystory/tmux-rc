@@ -1198,11 +1198,13 @@ def _sent(label: str, *, submitted: bool = False) -> dict:
     """A delivered send. Not "done": the model read that as the work being done, and told the
     user what the pane was "now" doing before it had seen the pane react at all. A submitted
     one says so: told only "sent", Flash once asked to press Enter after a type_in_pane that
-    had already pressed it."""
+    had already pressed it. Told to say what it sent, the voice retold the user's words and
+    turned a "maybe" into a "should": it says only where they went."""
     return {"status": "sent", "pane": label, **({"submitted": True} if submitted else {}),
             "note": ("delivered and submitted with Enter, so don't press Enter again; "
                      if submitted else "delivered; ")
-            + "you haven't seen the pane react, so say only what you sent"}
+            + "you haven't seen the pane react, so say only that it went to this window, "
+            "without retelling what was typed"}
 
 
 def _send_failed(e: Exception, rec: dict, reason: str) -> dict:
