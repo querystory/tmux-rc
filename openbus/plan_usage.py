@@ -501,7 +501,7 @@ class PlanUsage:
                                                                   "panes": [], "sole": {}})
                 # One user in two organizations reads one meter here: lifted() trusts neither.
                 account.setdefault("orgs", set()).add(
-                    tool == "claude" and meta.get("organizationUuid"))
+                    tool == "claude" and str(meta.get("organizationUuid")))  # any shape
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
                 # omp may rotate among its profile's logins, as cached: never surely one.

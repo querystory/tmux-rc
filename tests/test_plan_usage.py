@@ -207,6 +207,9 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     monkeypatch.setattr(plan_usage.os, "readlink", lambda path: str(project))  # its cwd
     monkeypatch.setattr(plan_usage, "MANAGED", tmp_path / "managed")
     (tmp_path / "managed/managed-settings.d").mkdir(parents=True)
+    meta = json.loads((work / ".claude.json").read_text())
+    meta["oauthAccount"]["organizationUuid"] = ["org"]  # malformed: still discovered
+    (work / ".claude.json").write_text(json.dumps(meta))
     found = usage.discover(panes, lambda pane_id: pane_id[1:])
     assert {k: a["sole"] for (_, k), a in found.items()} == {
         "u-work": {"%1": ("1", "claude", "a1")}, "u-home": {}}
