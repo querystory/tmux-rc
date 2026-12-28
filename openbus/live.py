@@ -1364,8 +1364,11 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
 
 def _codex_in(pid: str | None, home: Path | None) -> bool:
     """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
-    return home is None or (bool(pid) and plan_usage.home(
-        "codex", plan_usage.pane_env(pid, "codex")).resolve() == home)
+    return home is None or (bool(pid) and _codex_home(pid) == home)
+
+
+def _codex_home(pid: str) -> Path:
+    return plan_usage.home("codex", plan_usage.pane_env(pid, "codex")).resolve()
 
 
 def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
@@ -1380,10 +1383,15 @@ def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
     sid = entry["session_id"]
     codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
     panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
-    if not panes and home:
-        shown, names = codex_status_line(home), codex_names(home)
-        panes = {p for p, title in codex.items()
-                 if codex_thread(names, title, shown, _screen(watcher, p)) == sid}
+    if not panes:  # by its name, as each pane's own account knows it
+        by_home: dict[Path, dict] = {}
+        for p, title in codex.items():
+            if home or (pid := watcher.pane_birth(p)):
+                by_home.setdefault(home or _codex_home(pid), {})[p] = title
+        for at, titles in by_home.items():
+            shown, names = codex_status_line(at), codex_names(at)
+            panes |= {p for p, title in titles.items()
+                      if codex_thread(names, title, shown, _screen(watcher, p)) == sid}
     return panes.pop() if len(panes) == 1 else None
 
 
