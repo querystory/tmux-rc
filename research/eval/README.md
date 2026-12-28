@@ -430,6 +430,15 @@ assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
 `misheard_window_name` varies from run to run with or without the change (3/10 on the
 old code): when it misses, it asks which window was meant and sends nothing.
 
+`resend_my_words_not_yours` comes from a Dec 28 session: Live said it would pass an idea
+along, and later said it would resend the user's previous turn, and sent nothing either time.
+Each time the target agent was already at work on the topic, and the backend, told never to
+repeat a completed action, read that screen as the message having landed and reported the
+agent's plan instead. The case puts that screen on the pane. GPT-Live backend, three runs:
+turns that sent what they should, 0/3 to 3/3 (the backend now repeats a send only when asked,
+and says when it sent nothing); the remaining relay misses forward the user's complaint to the
+assistant along with the request.
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases
