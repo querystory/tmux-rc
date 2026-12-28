@@ -50,7 +50,7 @@ OpenRouter,** even if its key is set too.
 | --- | --- | --- |
 | `GEMINI_API_KEY` | summaries, answers, chat | a key from [aistudio.google.com](https://aistudio.google.com/apikey), no Google Cloud project. Google may use free-tier requests to improve its products: enable billing on the key for private work |
 | `GOOGLE_CLOUD_PROJECT` | the same, on Vertex AI, and Gemini voice | for an org that already bills AI through Google Cloud ([setup](#run)). It wins over a Gemini key |
-| `OPENAI_API_KEY` | voice with GPT-Live 1.2, straight to OpenAI | beside one of the two above, or an OpenRouter key: it reads no panes itself |
+| `OPENAI_API_KEY` | voice with GPT-Live 1.2, straight to OpenAI | beside one of the two above, or an OpenRouter key, which does the background reading. A call sends your panes' text to OpenAI |
 
 Chat and voice also want `TMUXRC_LIVE_MODE=1` here. `ANTHROPIC_API_KEY` or Azure OpenAI add
 more models to them, and any [compatible endpoint](#config-env), a local one included, can do
