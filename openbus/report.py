@@ -135,7 +135,7 @@ def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
         left = [r for r in refs if r not in found]
         read = {}
         if left and pr_export.configured():  # as fetch_pr: GitHub asked only of what it lacks
-            rows, fresh, left = pr_export.shared().titles(left)  # an old copy vouches for merged only
+            rows, fresh, left = pr_export.shared().titles(left)  # an old copy: merged only
             read = {r: {**pr, "isDraft": pr["draft"]} for r, pr in rows.items()
                     if fresh or pr["state"] == "MERGED"}
             found.update(read)  # shown even if GitHub, asked next, never answers
