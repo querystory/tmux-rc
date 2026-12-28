@@ -612,7 +612,9 @@ def model():
     from openbus import llm
     if legacy:
         from openbus import live_providers
-        # Its own Vertex entry's stated rates only: a guessed one would pass as its price.
+        # Its own Vertex entry's stated rates, else its list price: never the parser's pin,
+        # and never a guessed one, which would pass as its price.
+        llm._IN_PER_M = llm._OUT_PER_M = None  # noqa: SLF001
         for m in live_providers.models():
             if (m.model, m.backend) == (name, "vertex-chat"):
                 if "text_in" not in m.guessed:

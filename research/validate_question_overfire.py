@@ -14,7 +14,8 @@ A minimal DRY extension of research/probe.py — reuses the real openbus.llm cli
 runs against FROZEN pane captures under research/samples/ (so both the baseline and the
 patched call see the identical text — live panes drift between calls). Regenerate the
 captures with `openbus.tmux.capture_pane(pid, mark_dim=True)` if you want a fresh set.
-Run from the worktree root:
+Run from the worktree root (it reads no .env, see research/eval/README.md):
+    export GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file>
     python -m research.validate_question_overfire
 """
 

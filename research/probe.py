@@ -5,7 +5,8 @@ and text+image — sends each to Flash Lite with the same parser prompt, and pri
 JSON each returns plus token counts. Lets us compare input modes empirically before
 committing the architecture.
 
-Usage (from repo root, venv active):
+Usage (from repo root, venv active; it reads no .env, see research/eval/README.md):
+    export GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file>
     python -m research.probe [pane_target]     # e.g. %0  or  session:win
     python -m research.probe --save NAME        # also save the capture+png to research/samples/
 

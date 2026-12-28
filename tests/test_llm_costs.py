@@ -260,8 +260,8 @@ def test_a_replay_loads_no_env_file():
 def test_the_digest_takes_only_its_own_stated_rates(monkeypatch):
     from scripts import digest
     monkeypatch.setattr(digest, "load_dotenv", lambda *_a: None)
-    monkeypatch.setattr(llm, "_IN_PER_M", None)
-    monkeypatch.setattr(llm, "_OUT_PER_M", None)
+    monkeypatch.setattr(llm, "_IN_PER_M", 1.0)  # the parser's pin, not the digest's
+    monkeypatch.setattr(llm, "_OUT_PER_M", 1.5)
     monkeypatch.setenv("TMUXRC_GEMINI_MODEL", "")
     monkeypatch.setenv("TMUXRC_DIGEST_MODEL", "example-digest")
     for v in ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_NO_LLM",
@@ -275,7 +275,7 @@ def test_the_digest_takes_only_its_own_stated_rates(monkeypatch):
         return llm._IN_PER_M, llm._OUT_PER_M
     assert digest_rates() == (None, None)  # Gemini 2.5's guess is no price of its own
     assert digest_rates(rates={"text_in": 2}) == (2, None)
-    assert digest_rates(backend="anthropic", rates={"text_in": 7, "text_out": 9}) == (2, None)
+    assert digest_rates(backend="anthropic", rates={"text_in": 7, "text_out": 9}) == (None, None)
 
 
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):
