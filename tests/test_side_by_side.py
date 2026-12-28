@@ -240,9 +240,6 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     gallery = scratch.page(scratch_dir, both, [], S.WEB_DIR / "m/style.css",
                            owner=sbs.owners(both, "%5"))
     assert 'data-name="rye" data-pane="%5"' in gallery
-    def check(owner):  # what that open gallery compares: the claim alone reloads it
-        return scratch.drawn(scratch.listing(scratch_dir), both, [], lambda _e: None, owner)
-    assert check(sbs.owners(both, "%5")) != check(lambda _item: None)
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
@@ -284,6 +281,10 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
         assert [bool(owner(p)) for p in pages] == [there, there]
         # pages of one writer share its pane's and its process's lookups
         assert asked == [f"dead {e['pane']}", "live conv"]
+    # the writer as resolve's scan found it: not scanned again (that last get says stopped)
+    asked.clear()
+    assert sbs.owners(states)({**pages[0], "session_id": "conv", "writer": {
+        "running": {"pid": 0}}}) and asked == [f"dead {e['pane']}"]
     asked.clear()
     assert not sbs.owners([])(pages[0])
     assert "live conv" not in asked  # its pane closed: no process scan

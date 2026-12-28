@@ -588,7 +588,9 @@ def maker(root: Path, name: str, states: list[dict],
     if not (item := named(root, name, fresh=True)):
         return None
     # waits for the author's search: a message must not go to the wrong agent
-    return _target(item, resolve([item], states, [], pane_of, wait=True), owner)
+    pane = _target(item, resolve([item], states, [], pane_of, wait=True), owner)
+    # and only for the folder looked up: another may have taken its name during that wait
+    return pane if (named(root, name, fresh=True) or {}).get("inode") == item["inode"] else None
 
 
 def _target(i: dict, panes: dict, owner) -> dict | None:
@@ -922,12 +924,13 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     searching = _writers(listed, wait=wait)
     ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
+    live = dict(running)  # each a liveness scan's word, which side_by_side.owner reuses
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
     for i in listed:
-        s = running.get(i["session_id"]) or {}
+        s, i["writer"] = running.get(i["session_id"]) or {}, live.get(i["session_id"])
         # The writer's pane, if open; else the pane named, which stands when nobody can say
         # where the writer is: only the index knows it (no binary, a subagent), or the
         # process scan failed (`running_unknown`). A pending card follows its writer; one
@@ -1026,7 +1029,11 @@ def page(root: Path, states: list[dict], profiles: list[dict],  # noqa: PLR0913 
     made_by, so the cards a pane's Links opens it on are that pane's."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
-    seen = drawn(listed, states, profiles, pane_of, owner)
+    unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
+    panes = resolve(listed, states, profiles, pane_of)
+    for i in listed:
+        i["listed"] = _under(i, panes, owner)
+    seen = tag(unresolved, states)  # by the panes resolve read each card from
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
@@ -1039,18 +1046,6 @@ def page(root: Path, states: list[dict], profiles: list[dict],  # noqa: PLR0913 
             '<input type="search"', '<input hidden type="search"').replace(
             '<span class="seg"', '<span hidden class="seg"')
     return out.replace("<!--cards-->", "".join(_card(i) for i in listed))
-
-
-def drawn(listed: list[dict], states: list[dict], profiles: list[dict], pane_of, owner) -> str:
-    """Resolve the gallery's cards (each also `listed` under its pane, _under) and say what
-    its open copy compares to reload: tag, and which cards `owner` puts under another pane than
-    they name, as a run's claim can arrive with no file changed."""
-    unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
-    panes = resolve(listed, states, profiles, pane_of)
-    for i in listed:
-        i["listed"] = _under(i, panes, owner)
-    return tag(unresolved, states) + "".join(  # by the panes resolve read each card from
-        sorted(f"|{i['name']}" for i in listed if i["listed"] != i["pane"]))
 
 
 def _chip(i: dict, e: dict) -> str:

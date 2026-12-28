@@ -872,8 +872,14 @@ def owners(states: list[dict], pane: str | None = None):
     here = {n for e in entries if e.get("pane") == pane for n in e.get("made") or {}}
     tree: list[dict] = []  # the index's sessions and parents, listed once for this look
     # each pane, and its session's process, asked about once a look: pages share them
-    left = functools.cache(lambda sid, at, birth: tmux.pane_dead(at) or _left(
-        agent_history.get(sid) or {}, at, birth))
+    dead, live = functools.cache(tmux.pane_dead), {}
+
+    def left(sid: str, at: str, birth: str, known: dict | None) -> bool:
+        if dead(at):  # asked first: most are, and need no scan
+            return True
+        if sid not in live:  # resolve's own scan, where it looked for this session
+            live[sid] = known if known is not None else agent_history.get(sid) or {}
+        return _left(live[sid], at, birth)
 
     def look(page: dict) -> dict | None:
         if page["name"] not in made or not (
@@ -909,8 +915,9 @@ def owner(page: dict, states: list[dict], entries: list[dict], tree: dict[str, s
         return None
     at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
     pane = next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
-    if not pane or left(e["session"], *at):
-        return None  # closed (asked first: most are, and need no more), exited but kept, or left
+    known = page.get("writer") if e["session"] == page["session_id"] else None
+    if not pane or left(e["session"], *at, known):
+        return None  # closed, exited but kept, or its conversation left
     return pane
 
 
