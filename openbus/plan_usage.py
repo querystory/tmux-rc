@@ -232,6 +232,13 @@ def _session_login(path: Path) -> str | None:
     return None
 
 
+def others_since(codex_home: Path, login: str, since: float) -> bool:
+    """Whether a session of another login logged under this home since then."""
+    return any(_session_login(f) not in (None, login)
+               for f in (codex_home / "sessions").glob("*/*/*/*.jsonl")
+               if f.stat().st_mtime >= since)
+
+
 def read_codex(codex_home: Path, login: str | None = None, since: float = 0) -> list[dict]:
     """The latest limits Codex logged under this home for this login. A session names the
     login it ran on, so one still running on the home's previous login after a sign-in is
@@ -241,7 +248,8 @@ def read_codex(codex_home: Path, login: str | None = None, since: float = 0) -> 
     newer one, which ends the scan."""
     # Every log is stat'ed (a long session keeps writing a file in an old date dir), but
     # only the newest are kept: ~1ms for a few hundred logs. Another login's logs cost a
-    # first line each, not a tail, so a burst of them cannot crowd this login's out.
+    # first line each, not a tail, so up to 3 * CODEX_FILES of them crowd none of this
+    # login's out (past that, its saved reading shows).
     files = heapq.nlargest(4 * CODEX_FILES, (codex_home / "sessions").glob("*/*/*/*.jsonl"),
                            key=lambda f: f.stat().st_mtime)
     best: list[dict] = []
@@ -469,16 +477,21 @@ class PlanUsage:
         to read is skipped while another answers with a reading as new as the one shown.
         Once per home and login, the readings it saved under its own key (meters were once
         keyed by home) since its login was written are copied to the login's, so its chart
-        carries on; the rows stay, for a rollback."""
+        carries on, unless another login's session logged there since, whose readings no
+        row tells apart; the rows stay, for a rollback."""
         reads, failed = [], None
         for config in homes:
             try:
                 login, since = codex_login(config)
                 if (login or str(config)) != key:  # signed in again since discover()
                     continue
-                reads.append(self.read(config, login, since))
-                if self.history and login == key and (config, key) not in self._adopted:
-                    self.history.copy_usage("codex", str(config), key, since)
+                samples = self.read(config, login, since)
+                if codex_login(config) != (login, since):  # ... or while it was read
+                    continue
+                reads.append(samples)
+                if self.history and login and (config, key) not in self._adopted:
+                    if not others_since(config, login, since):
+                        self.history.copy_usage("codex", str(config), key, since)
                     self._adopted.add((config, key))
             except Exception as e:  # noqa: BLE001 - raised below if no home answers
                 failed = e

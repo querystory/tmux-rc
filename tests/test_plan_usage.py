@@ -332,6 +332,19 @@ def test_a_codex_meter_follows_the_login_not_its_home(tmp_path):
     assert shown(NOW + 40) == [([str(main)], [19.0]), ([str(demo)], [90.0])]
 
 
+def test_history_is_not_carried_over_where_another_login_logged_since(tmp_path):
+    home = tmp_path / ".codex"
+    codex_signed_in(home, "user-b", "ws-1", at=NOW - 100)
+    # A session of the home's previous login, still running after the sign-in.
+    jsonl(home / "sessions/2026/10/08/a.jsonl", [{"type": "session_meta", "payload": {
+        "creator_user_id": "user-a", "creator_account_id": "ws-1"}}])
+    history = History(tmp_path / "h.sqlite3")  # its reading, saved under the home's key
+    history.record_usage([("codex", str(home), "7d", 604800, NOW - 60, 95.0, NOW + 86400)])
+    usage = PlanUsage(history, read=lambda *_: [], profiles=lambda: [("codex", home)])
+    usage.poll([], lambda _: None, now=NOW)
+    assert usage.report(now=NOW)[0]["windows"] == []
+
+
 def test_a_redirect_never_carries_the_token():
     request = plan_usage.urllib.request.Request(plan_usage.USAGE_URL)
     assert google_quota._NoRedirect().redirect_request(
