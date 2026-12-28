@@ -915,27 +915,27 @@ def _drawn_row(line: str) -> tuple[bool, str]:
     return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip()
 
 
-def _options(shown: list[tuple[bool, str]]) -> list[tuple[bool, str, str, str]]:
-    """The `_drawn_row`s as options: (marked, its "N." number or "", the row as drawn, its
-    text after the number with the rows it wraps onto, spaces folded). A row goes on the
-    option above it unless a blank row comes between, or it carries the marker or a number."""
+def _numbered_options(shown: list[tuple[bool, str]]) -> list[tuple[bool, str, str]]:
+    """The `_drawn_row`s opening on a number ("3. Dark"): (marked, the number, its text
+    after the number and the rows it wraps onto, up to a blank row, a marker or a number)."""
     found, joined = [], False
     for marked, row in shown:
         num, _, rest = row.partition(". ")
-        num = num if len(num) <= 2 and num.isascii() and num.isdigit() else ""
-        if row and joined and not marked and not num:
-            found[-1][3] += " " + row
-        elif row:
-            found.append([marked, num, row, rest if num else row])
-        joined = bool(row)
-    return [(marked, num, row, " ".join(text.split())) for marked, num, row, text in found]
+        if len(num) <= 2 and num.isascii() and num.isdigit():  # rows 1 to 99
+            found.append((marked, num, rest))
+            joined = True
+        elif row and joined and not marked:
+            found[-1] = (*found[-1][:2], f"{found[-1][2]}\n{row}")
+        else:
+            joined = False
+    return found
 
 
-def _opens(text: str, label, num: str = "") -> bool:
-    """Whether an option's folded `text` opens on the model's `label` (its own number, if
-    the model quoted one, dropped)."""
-    label = isinstance(label, str) and " ".join(label.removeprefix(f"{num}. ").split())
-    return bool(label) and text.startswith(label)
+def _opens(text: str, label, num: str) -> bool:
+    """Whether an option's `text` opens on the model's whole `label` (wrapped as the
+    terminal wraps, its own number dropped if the model quoted it)."""
+    label = isinstance(label, str) and label.removeprefix(f"{num}. ").strip()
+    return bool(label) and _quoted(f"\x02{label}", f"\x02{text}", whole=True) > 0
 
 
 def _words(text: str) -> list[str]:
@@ -1577,28 +1577,25 @@ def classify(  # noqa: PLR0913
         for key in ("numbered", "pointed"):
             question.pop(key, None)
         selected = question.get("selected")
-        # Where a row below the prompt opens on a ❯/› marking the highlight, it must hold the
-        # model's label (Claude's trust dialog highlights No while the model reads Yes; a
-        # Codex picker's "(current)" row was read as the highlight); else none binds.
+        # Where a ❯ row below the prompt marks the highlight, it must hold the model's label
+        # (Claude's trust dialog highlights No while the model reads Yes); else none binds.
         below = (found := asked and _occurrences(asked, visible, row=True)) and found[-1].end()
         tail = visible[below or 0:]
-        options = _options([_drawn_row(r) for r in tail.split("\n")])
-        pointer = next((o for o in options if o[0]), None)
+        pointer = next((r for r in tail.split("\n") if "❯" in r), None)
         rows = rows if isinstance(rows, list) else []
         # Rows 1 to N drawn once each behind their numbers, each opening on the model's label
         # for it: the walk presses a row's digit instead of counting moves from `selected` (a
         # cursor list keeps its digits only where a digit moves the highlight, or does
-        # nothing), and checks the digit's work against the marker's row (`pointed`).
-        drawn = [o for o in options if o[1]]
+        # nothing), and checks the digit's work against the ❯/› row (`pointed`), which also
+        # stands for the ❯ check above (a Codex "(current)" row is read as the highlight).
+        drawn = _numbered_options([_drawn_row(r) for r in tail.split("\n")])
         numbered = bool(rows) and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]
-        numbered = numbered and all(_opens(o[3], r, o[1]) for o, r in zip(drawn, rows, strict=True))
+        numbered = numbered and all(_opens(o[2], r, o[1]) for o, r in zip(drawn, rows, strict=True))
         pointed = next((i for i, o in enumerate(drawn) if o[0]), None) if numbered else None
-        # Unnumbered, the marker's row holds the label, or opens it and wraps on with it.
         marked = (type(selected) is int and 0 <= selected < len(rows)
                   and _quoted(rows[selected], visible)
-                  and (pointer is None or (selected == pointed if numbered else (
-                      (isinstance(label := rows[selected], str) and label in pointer[2])
-                      or _opens(pointer[3], label, pointer[1])))))
+                  and (selected == pointed if pointed is not None
+                       else pointer is None or rows[selected] in pointer))
         if numbered:  # and a reading the marker contradicts is no anchor for the walk
             question["numbered"] = True
             question["selected"] = selected if marked else None

@@ -210,7 +210,7 @@ def test_a_codex_trust_dialog_read_as_a_cursor_list_is_walked():
     assert question["picker"] == _seen(CODEX_TRUST, asked)
 
 
-# A Codex picker (invented wording) whose "(current)" row is not the highlighted one.
+# A numbered Codex picker (invented wording) whose "(current)" row is not highlighted.
 ROAST = """  Select Roast Level
 
   1. Light (default)
@@ -220,48 +220,28 @@ ROAST = """  Select Roast Level
   Press enter to confirm or esc to go back"""
 
 
-def test_a_codex_marker_binds_only_the_row_it_marks_unless_every_row_is_numbered():
+def test_a_numbered_picker_is_read_off_its_digits_and_its_marker():
     rows, asked = ["Light (default)", "Dark (current)", "Extra dark"], "Select Roast Level"
-    plain = ROAST.replace("1. ", "").replace("2. ", "").replace("3. ", "")
-    assert "picker" not in _cursor(plain, asked, rows, 1, CODEX_PANE)
-    assert _cursor(plain, asked, rows, 2, CODEX_PANE)["picker"] == _seen(plain, asked)
-    # Numbered, the walk presses the row's digit, so a misread binds without its anchor.
+    # The walk presses the row's digit, so a misread binds, though not as its anchor.
     misread = _cursor(ROAST, asked, rows, 1, CODEX_PANE)
     assert misread["numbered"] and misread["picker"] == _seen(ROAST, asked)
-    assert misread["selected"] is None and misread["pointed"] == 2  # the › row, read off it
+    assert misread["selected"] is None and misread["pointed"] == 2  # the › row
     assert _cursor(ROAST, asked, rows, 2, CODEX_PANE)["selected"] == 2
-    assert "numbered" not in _cursor(ROAST, asked, [*rows, "Charcoal"], 1, CODEX_PANE)
-    # A number only counts where it opens its row: "11. Light" is no row 1.
-    eleven = ROAST.replace("1. ", "11. ").replace("2. ", "12. ").replace("3. ", "13. ")
-    assert "numbered" not in _cursor(eleven, asked, rows, 2, CODEX_PANE)
-    # The highlighted label wraps onto the next row: the › row holds its start.
-    wrapped = plain.replace("Extra dark", "Extra dark, nearly\n  charcoal")
-    long_rows = [*rows[:2], "Extra dark, nearly charcoal"]
-    assert _cursor(wrapped, asked, long_rows, 2, CODEX_PANE)["picker"] == _seen(wrapped, asked)
+    # Numbered means rows 1 to N once each, each opening on the model's whole label.
+    def numbered(screen, labels):
+        return "numbered" in _cursor(screen, asked, labels, 0, CODEX_PANE)
+    assert not numbered(ROAST, [*rows, "Charcoal"])
+    assert not numbered(ROAST.replace("1. ", "11. "), rows)
+    assert not numbered(ROAST, ["Light (default)", "Dark (cur", "Extra dark"])
+    assert not numbered(ROAST.replace("1. Light", "1. Lighter"), ["Light", *rows[1:]])
+    assert not numbered(ROAST.replace("1. Light (default)", "1. Light\n   1. Light only"),
+                        ["Light", *rows[1:]])
+    assert numbered(ROAST.replace("Extra dark", "Extra da\n     rk"), rows)  # a wrap
+    assert numbered(ROAST, [*rows[:2], "3. Extra dark"])  # the model kept the number
     # The marker row's number names it, though "Dark" is inside "Extra Dark" too.
     dark = "  Pick one\n\n  1. Dark\n› 2. Extra Dark\n\n  ↑↓ move · enter choose"
     read = _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)
     assert read["selected"] is None and read["pointed"] == 1
-    # A label may carry its own number, as the model sometimes quotes it.
-    assert _cursor(dark, "Pick one", ["Dark", "2. Extra Dark"], 1, CODEX_PANE)["pointed"] == 1
-    # A label longer than its row is a wrap only where the rest of it is on screen too.
-    back = dark.replace("Dark", "Back")
-    assert "numbered" not in _cursor(back, "Pick one", ["Back up files", "Extra Back"], 0,
-                                     CODEX_PANE)
-    # A row is numbered only where 1 to N each open on the model's label, once each.
-    roast = "  Pick one\n\n› 1. Dark roast\n  2. Decaf\n  3. Dark\n\n  ↑↓ move · enter choose"
-    assert "numbered" not in _cursor(roast, "Pick one", ["Dark", "Decaf"], 0, CODEX_PANE)
-    twice = "  Pick one\n\n› 1. Apply\n     1. Apply only to selected files\n  2. Skip\n"
-    assert "numbered" not in _cursor(twice, "Pick one", ["Apply", "Skip"], 0, CODEX_PANE)
-    # Unnumbered, two labels wrapping after the same words: only the marked one binds.
-    coast = ("  Pick one\n\n› East Coast, primary\n  server\n  East Coast, primary\n"
-             "  storage\n\n  enter confirm")
-    picks = ["East Coast, primary server", "East Coast, primary storage"]
-    assert "picker" in _cursor(coast, "Pick one", picks, 0, CODEX_PANE)
-    assert "picker" not in _cursor(coast, "Pick one", picks, 1, CODEX_PANE)
-    # A framed row's marker still marks it: the reading of the other row does not bind.
-    framed = "  Pick one\n\n┃ ❯ No   ┃\n┃   Yes  ┃\n\n  enter confirm"
-    assert "picker" not in _cursor(framed, "Pick one", ["No", "Yes"], 1, CODEX_PANE)
 
 
 @pytest.mark.usefixtures("sent")

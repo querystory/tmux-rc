@@ -419,8 +419,8 @@ CASES = [
         {"sent": ["Enter"], "selected": 0, "notes": []},
     ),
     (
-        # Antigravity drops a digit: the marker stays put, so no Enter goes to that screen,
-        # and the arrows take over from it.
+        # A list that ignores digits: the marker stays put, so no Enter goes to that
+        # screen, and the arrows take over from it.
         "a dropped digit hands the row to the arrow walk",
         {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True, "dead_digits": True},
@@ -435,6 +435,16 @@ CASES = [
          "reads": True, "refuse_text": True, "reorder_on_refuse": True},
         "two", 1,
         {"sent": ["5", "Enter"], "selected": 4, "notes": []},
+    ),
+    (
+        # Two "blue" rows, one still at the tapped index once the others reorder: which
+        # one was tapped cannot be told, so nothing is sent.
+        "a refused digit stops when a twin of its row keeps the tapped index",
+        {"options": ["blue", "red", "blue", "green"], "selected": 1, "numbered": True,
+         "keymap": NO_SEARCH_KM, "reads": True, "refuse_text": True,
+         "reorder_on_refuse": ["blue", "green", "red", "blue"]},
+        "blue", 0,
+        {"sent": [], "selected": 1, "notes": 1},
     ),
     (
         # Enter refused (the screen moved on): sent again once the reparse confirms the row.
@@ -493,7 +503,8 @@ CASES = [
     ),
     (
         # The digit committed and the next dialog, under the same heading, holds the row too.
-        "no Enter goes to the dialog a digit opened",
+        # (Unnumbered, so neither a digit nor the arrows may answer it.)
+        "no key goes to the dialog a digit opened",
         {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True, "next_dialog": ["two", "zwei"]},
         "two", 1,
@@ -587,8 +598,9 @@ function fake(spec) {{
       if (p.lag && --p.lag.left <= 0) {{ p.selected += p.lag.step; p.lag = null; }}
       return p.open
       ? {{
-        answer_style: p.style, keymap: p.keymap, numbered: spec.numbered,
-        pointed: spec.numbered ? p.selected : undefined, // classify reads it off the marker
+        answer_style: p.style, keymap: p.keymap, numbered: spec.numbered && !p.plain,
+        // classify reads it off the marker row
+        pointed: spec.numbered && !p.plain ? p.selected : undefined,
         // The model's reading: `misread` until `misread_frames` sends have gone, if set.
         selected: "misread" in spec && !(p.sends >= spec.misread_frames)
           ? spec.misread : p.selected,
@@ -626,7 +638,11 @@ function fake(spec) {{
     sendText: async (t) => {{
       if (spec.refuse_text && !p.refused) {{
         p.refused = true; p.parsed_at += 1;
-        if (spec.reorder_on_refuse) p.options.reverse();
+        // A new array, as each parse brings: the old frame's rows stay as they were.
+        if (spec.reorder_on_refuse) {{
+          p.options = spec.reorder_on_refuse === true ? [...p.options].reverse()
+            : spec.reorder_on_refuse.slice();
+        }}
         return STALE;
       }}
       const ok = deliver(t);
@@ -634,7 +650,9 @@ function fake(spec) {{
       // rows past it: a redraw that is not the digit's work).
       const lands = Number(t) - 1 + (spec.stray_digit || 0);
       if (ok && spec.numbered && !spec.dead_digits) p.selected = lands;
-      if (ok && spec.next_dialog) {{ p.options = spec.next_dialog; p.selected = 0; }}
+      if (ok && spec.next_dialog) {{
+        p.options = spec.next_dialog; p.selected = 0; p.plain = true; // unnumbered
+      }}
       if (ok && spec.close_quietly) {{ p.open = false; p.parsed_at -= 1; }}
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
