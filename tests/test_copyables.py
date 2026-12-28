@@ -234,110 +234,91 @@ def test_copies(case, width):
     assert _copies(reply, picks, width=width)[0] == expected
 
 
-def test_the_latest_command_shows_beside_an_earlier_draft():
-    """The latest message's end is out of view, its command is not."""
-    draft = "**Post this**\n\n> Beans are late, and the peas are later still this year."
-    last = "**Then run**\n\n```\nmake greenhouse\n```\n\nIt takes an hour, so start before lunch."
-    screen = _draw(f"{draft}\n\nThen run:\n\n```\nmake greenhouse\n```", 110, 60)
-    assert [text for _, text in _copies(last, screen=screen, earlier=(draft,))[0]] == [
-        "make greenhouse", "Beans are late, and the peas are later still this year."]
+def _shot(*rows: str) -> str:
+    """A screen showing just these rows above the prompt."""
+    return "\n".join([VISIBLE_SCREEN, *rows, RULE, "❯ ", RULE])
 
 
-def test_a_short_link_shows_as_its_label():
-    """Its block is all that is in view of the last message."""
-    reply = ("> [North bed](https://example.com/north).\n\nThat goes on the sign by the gate, and "
-             "the wording is yours to change before it is painted on the board.")
-    assert _copies(reply, screen=f"{VISIBLE_SCREEN}\n● ▎ North bed.\n\n❯ ")[0] == [
-        ("Text: North bed.", "[North bed](https://example.com/north).")]
+def _both(*messages: str) -> str:
+    return _draw("\n\n".join(messages), 110, 60)
 
 
-def test_a_pick_is_one_messages_text():
-    earlier, last = "beds-old.txt\n\nThat was it.", "Now the new one.\n\nbeds-new.txt"
-    screen = _draw(f"{earlier}\n\n{last}", 110, 60)
-    assert _copies(last, ["beds-new.txt\nbeds-old.txt"], screen=screen, earlier=(earlier,))[0] == []
+LATE = "Beans are late, and the peas are later still this year."
+DRAFT = f"**Post this**\n\n> {LATE}"
+POSTED = f"**Post this**\n\n{_quote(POST)}"
+EXAMPLE = "Write it so:\n```bash\nmake seeds BED=north ROW=2\n```"
+DASHES = "printf '------------------------------------------'"
+RUN = "Run:\n\n```sh\nmake seeds\n```"
+BUILD = "Build it:\n\n```\ncd bed\nmake\n```"
+LINK = "[North bed](https://example.com/north)."
+TAIL = "\n\nThat goes on the sign by the gate, as it stands now."
+PROBE = _shot("● Reading the moisture probe", "  ⎿  41%")
+NEXT = _shot("● Next:", "", "  make")
+TWO = [RUN, "Or again:\n\n```sh\nmake seeds\n```"]
+GREP = ['Try `grep "a  b" beds.txt` first.', 'Or else `grep "a b" beds.txt` there.']
+FILES = ["beds-old.txt\n\nThat was it.", "Now the new one.\n\nbeds-new.txt"]
+NOTICE = "The probe check is still running."
+
+SHOWN = {  # reply, picks, screen, the turn's earlier messages, copies
+    "the latest command beside an earlier draft, the latest's end out of view": (
+        "**Then run**\n\n```\nmake greenhouse\n```\n\nIt takes an hour, so start at ten.", [],
+        _both(DRAFT, "Then run:\n\n```\nmake greenhouse\n```"), [DRAFT],
+        [("Then run", "make greenhouse"), ("Post this", LATE)]),
+    "a draft stays when the agent says one thing more, a gone one doesn't": (
+        NOTICE, [], _both(POSTED, NOTICE), ["Old draft:\n\n> Beans are late.", POSTED],
+        [("Post this", POST)]),
+    "one command in two messages is one button": (
+        TWO[1], [], _both(*TWO), TWO[:1], [("Code: make seeds", "make seeds")]),
+    "a pick takes the message that spells it so": (
+        GREP[1], ['grep "a  b" beds.txt'], _both(*GREP), GREP[:1],
+        [("Picked", 'grep "a  b" beds.txt')]),
+    "a pick spanning two messages": (
+        FILES[1], ["beds-new.txt\nbeds-old.txt"], _both(*FILES), FILES[:1], []),
+    "a short link shown as its label, the block all that is in view": (
+        f"> {LINK}{TAIL}", [], _shot("● ▎ North bed."), [], [("Text: North bed.", LINK)]),
+    "a screen command longer than the block's is its own": (
+        RUN, ["make seeds north"], _shot("$ make seeds north", "● Run:", "", "  make seeds"), [],
+        [("Code: make seeds", "make seeds"), ("Picked", "make seeds north")]),
+    "nor is a shorter one a part of it": (
+        RUN, ["make"], _shot("$ make", "● Run:", "", "  make seeds"), [],
+        [("Code: make seeds", "make seeds"), ("Picked", "make")]),
+    "only an example holding a fence of its own in view": (
+        f"An example:\n\n````\n{EXAMPLE}\n````{TAIL}", [],
+        _shot(*(f"  {row}" for row in EXAMPLE.split("\n"))), [],
+        [("Text: Write it so: bash make seeds BED=north R…", EXAMPLE)]),
+    "only a quote in view, its fence never on a screen": (
+        f"> ```sh\n> make seeds\n> ```{TAIL}", [], _shot("  ▎ make seeds"), [],
+        [("Text: sh make seeds", "```sh\nmake seeds\n```")]),
+    "a short command that wraps": (
+        f"Run:\n\n```sh\n{DASHES}\n```{TAIL}", [],
+        _shot("● Run:", "", f"  {DASHES[:30]}", f"  {DASHES[30:]}"), [],
+        [(f"Code: {DASHES[:40]}…", DASHES)]),
+    "a codex screen shows a link's target": (
+        "**Post this**\n\n> Plans are [on the wiki](https://example.com/wiki).", [],
+        _shot("• **Post this**", "", "  > Plans are on the wiki (https://example.com/wiki)."), [],
+        [("Post this", "Plans are [on the wiki](https://example.com/wiki).")]),
+    # The agent has gone on to other work, or another view covers the pane.
+    "a draft not on screen": (POSTED, [], PROBE, [], []),
+    "a command not on screen": ("Run `make seeds` now.", ["make seeds"], PROBE, [], []),
+    # A short block's letters inside other words are no sign of it.
+    "a short block inside a word": (
+        "End it:\n\n```\nfi\n```", [], _shot("● File search, then fi, returned nothing"), [], []),
+    "a block's last row alone": (BUILD, [], NEXT, [], []),
+    "a block's row in another case": ("Build it:\n\n```\nMake\n```", [], NEXT, [], []),
+    "a block's rows in another order": (
+        BUILD, [], _shot("● Next:", "", "  make", "  cd bed"), [], []),
+}
 
 
-def test_a_pick_takes_the_message_that_spells_it_so():
-    earlier, last = 'Try `grep "a  b" beds.txt` first.', 'Or else `grep "a b" beds.txt` there.'
-    screen = _draw(f"{earlier}\n\n{last}", 110, 60)
-    assert _copies(last, ['grep "a  b" beds.txt'], screen=screen, earlier=(earlier,))[0] == [
-        ("Picked", 'grep "a  b" beds.txt')]
-
-
-def test_a_screen_command_longer_than_the_blocks_is_its_own():
-    reply = "Run:\n\n```sh\nmake seeds\n```"
-    for other in ("make seeds north", "make"):  # nor is a shorter one a part of it
-        screen = f"{VISIBLE_SCREEN}\n$ {other}\n● Run:\n\n  make seeds\n\n❯ "
-        assert _copies(reply, [other], screen=screen)[0] == [
-            ("Code: make seeds", "make seeds"), ("Picked", other)]
-
-
-def test_a_fence_shown_as_text_is_seen():
-    """Only the example is in view, and it holds a fence of its own."""
-    example = "Write it so:\n```bash\nmake seeds BED=north ROW=2\n```"
-    reply = f"An example:\n\n````\n{example}\n````\n\nEach bed takes one of these, in its own file."
-    screen = f"{VISIBLE_SCREEN}\n" + "\n".join(f"  {row}" for row in example.split("\n")) + "\n\n❯ "
-    assert [text for _, text in _copies(reply, screen=screen)[0]] == [example]
-
-
-def test_a_quote_is_seen_as_it_is_drawn():
-    """Only the quote is in view; its fence is never on a screen."""
-    reply = "> ```sh\n> make seeds\n> ```\n\nThat goes on the sign by the gate, as it stands now."
-    copies, _ = _copies(reply, screen=f"{VISIBLE_SCREEN}\n  ▎ make seeds\n\n❯ ")
-    assert [text for _, text in copies] == ["```sh\nmake seeds\n```"]
-
-
-def test_one_command_in_two_messages_is_one_button():
-    earlier, last = (f"{lead}:\n\n```sh\nmake seeds\n```" for lead in ("Run", "Or again"))
-    screen = _draw(f"{earlier}\n\n{last}", 110, 60)
-    copies, _ = _copies(last, screen=screen, earlier=(earlier,))
-    assert copies == [("Code: make seeds", "make seeds")]
-
-
-def test_a_short_command_that_wraps_is_seen():
-    command = "printf '------------------------------------------'"
-    reply = f"Run:\n\n```sh\n{command}\n```\n\nIt draws the line under the bed plan, once for each."
-    screen = f"{VISIBLE_SCREEN}\n● Run:\n\n  {command[:30]}\n  {command[30:]}\n\n❯ "
-    assert [text for _, text in _copies(reply, screen=screen)[0]] == [command]
+@pytest.mark.parametrize("case", SHOWN)
+def test_copies_beside_other_text(case):
+    reply, picks, screen, earlier, expected = SHOWN[case]
+    assert _copies(reply, picks, screen=screen, earlier=tuple(earlier))[0] == expected
 
 
 def test_a_shells_quotes_are_data():
-    card = classify(PANE, f'{VISIBLE_SCREEN}\n"01234"\n$ ', lambda _s, _t, **_k: {
-        "tool": "shell", "activity": "idle", "copyables": [{"label": "Id", "text": '"01234"'}]})
-    assert [c["text"] for c in card["copyables"]] == ['"01234"']
-
-
-def test_a_message_not_on_screen_gives_no_button():
-    """The agent has gone on to other work, or another view covers the pane."""
-    reply = f"**Post this**\n\n{_quote(POST)}"
-    other = f"{VISIBLE_SCREEN}\n● Reading the moisture probe\n  ⎿  41%\n{RULE}\n❯ \n{RULE}"
-    assert _copies(reply, screen=other)[0] == []
-    assert _copies("Run `make seeds` now.", ["make seeds"], screen=other)[0] == []
-    # A short block's letters inside other words are no sign of it.
-    other = f"{VISIBLE_SCREEN}\n● File search, then fi, returned no results\n{RULE}\n❯ \n{RULE}"
-    assert _copies("End it:\n\n```\nfi\n```", screen=other)[0] == []
-    other = f"{VISIBLE_SCREEN}\n● Next:\n\n  make\n{RULE}\n❯ \n{RULE}"
-    assert _copies("Build it:\n\n```\ncd bed\nmake\n```", screen=other)[0] == []
-    assert _copies("Build it:\n\n```\nMake\n```", screen=other)[0] == []
-    other = f"{VISIBLE_SCREEN}\n● Next:\n\n  make\n  cd bed\n{RULE}\n❯ \n{RULE}"
-    assert _copies("Build it:\n\n```\ncd bed\nmake\n```", screen=other)[0] == []
-
-
-def test_a_draft_stays_when_the_agent_says_one_thing_more():
-    """A background agent's notice starts another message under the draft; a message of the
-    turn that has left the screen gives nothing."""
-    gone, draft = "Old draft:\n\n> Beans are late.", f"**Post this**\n\n{_quote(POST)}"
-    last = "The probe check is still running."
-    screen = _draw(f"{draft}\n\n{last}", 110, 60)
-    assert _copies(last, screen=screen, earlier=(gone, draft))[0] == [("Post this", POST)]
-
-
-def test_a_codex_screen_shows_a_links_target():
-    reply = "**Post this**\n\n> Plans are [on the wiki](https://example.com/wiki)."
-    screen = (f"{VISIBLE_SCREEN}\n• **Post this**\n\n"
-              "  > Plans are on the wiki (https://example.com/wiki).\n\n› ")
-    assert _copies(reply, screen=screen)[0] == [
-        ("Post this", "Plans are [on the wiki](https://example.com/wiki).")]
+    screen = f'{VISIBLE_SCREEN}\n"01234"\n$ '
+    assert _copies("", ['"01234"'], screen=screen, tool="shell")[0] == [("Picked", '"01234"')]
 
 
 def test_a_held_menu_keeps_the_draft_but_not_the_command_it_asks_about():

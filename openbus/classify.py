@@ -1213,19 +1213,24 @@ def _heading(lead: list[str]) -> str:
         title = rows[-1].lstrip("#").strip()
         if (closed := title.rstrip("#")).endswith((" ", "\t")):  # "## Title ##", not "## C#"
             title = closed.strip()
-        return title.replace("**", "").replace("`", "")
+        return _plain(title)
     row = rows[0].lstrip()
     if _list_item(row):
         row = row.partition(" ")[2].lstrip()
     bold = row.split("**")[1] if row.startswith("**") else ""
     if _list_item(bold):
         bold = bold.partition(" ")[2]
-    return bold.replace("`", "").strip(" :.")
+    return _plain(bold).strip(" :.")
+
+
+def _plain(text: str) -> str:
+    """Markdown as a terminal draws it: no bold or code marks."""
+    return text.replace("**", "").replace("`", "")
 
 
 def _first_words(text: str, kind: str = "Text") -> str:
     """A copyable's label when nothing names it: what it is and how it opens."""
-    opening = " ".join(_LINK_TARGET_RE.sub(r"\1", text).replace("**", "").replace("`", "").split())
+    opening = " ".join(_plain(_LINK_TARGET_RE.sub(r"\1", text)).split())
     return f"{kind}: {opening[:40].rstrip()}{'…' if len(opening) > 40 else ''}"
 
 
@@ -1288,7 +1293,7 @@ def _set_apart(reply: str | None) -> list[dict]:
             rows = [r[min(indent, len(r) - len(r.lstrip())):] for r in lines[start + 1:i]]
             i += 1
         elif body.startswith(">"):
-            rows, fence = [], ""
+            rows = []
             while i < len(lines) and (
                     (row := lines[i].lstrip()).startswith(">")
                     or (row and rows[-1].strip() and not _opens_block(row)
@@ -1327,8 +1332,7 @@ def _ends_on(screen: str, said: str) -> bool:
             continue
         want, shown = ("\n".join(["", *(r for row in fold(t).split("\n")
                                         if (r := row.strip().lstrip("●•▎│┃❯›$>#- "))), ""])
-                       for t in (s.replace("**", "").replace("`", "")
-                                 for s in (said, _FRAME_BARS_RE.sub("", screen))))
+                       for t in map(_plain, (said, _FRAME_BARS_RE.sub("", screen))))
         if want.strip() and want in shown:
             return True
     end, shown = ("".join(t.split()) for t in (said, _FRAME_BARS_RE.sub("", screen)))
@@ -1833,7 +1837,7 @@ def classify(  # noqa: PLR0913
     # with its bold and code marks off: the screen has scrolled, wrapped or drawn it since.
     as_is = [s.replace("\\\n", "") for s in (
         _FRAME_BARS_RE.sub("", visible), *messages,
-        *(m.replace("**", "").replace("`", "") for m in messages))]
+        *map(_plain, messages))]
     copy_sources = {*as_is, *(_LINK_TARGET_RE.sub(r"\1", s) for s in as_is)}
 
     def _word(word):
@@ -1844,11 +1848,9 @@ def classify(  # noqa: PLR0913
         return wrap.join(map(re.escape, word))
 
     def _shown(text):
-        """The pick as it is to be pasted, and whether that is a message's own spelling; or
-        None. Copy whole displayed rows, or what the agent put in code marks or quotation
-        marks, not invented summaries or fragments cut out of a longer prose paragraph.
-        Permit terminal wraps, and line continuations kept as shown or joined (both sides
-        drop them alike). What a message has is taken from it, spacing and all."""
+        """The pick as it is to be pasted, and whether that is a message's own spelling, spacing
+        and all; or None. Copy whole displayed rows, or what the agent put in code marks or
+        quotation marks, not invented summaries or fragments cut out of a longer paragraph."""
         words = r"\s+".join(map(_word, text.replace("\\\n", "").split()))
         # A value after "Name: " reaches to the end of its row (a sign-in code's). A pick with
         # its own quotation marks is delimited by them.
@@ -1875,7 +1877,7 @@ def classify(  # noqa: PLR0913
 
     def _same(text, heading, block):
         """Whether a pick is this block: marked up or not, with its heading or without."""
-        plain = _LINK_TARGET_RE.sub(r"\1", block.replace("**", "").replace("`", ""))
+        plain = _LINK_TARGET_RE.sub(r"\1", _plain(block))
         return bare(text) in {bare(h + b) for h in ("", f"{heading} ", f"{heading}: ")
                               for b in (block, plain)}
 
@@ -1890,10 +1892,9 @@ def classify(  # noqa: PLR0913
             room -= len(text)
             good.append({"label": label[:200], "text": text, "code": code})
 
-    # What the agent set apart in a message is exact, so it is offered whole even where its
-    # top, or all of it, has scrolled off. The last message's blocks also count while only
-    # they are in view. Its heading names it, else the model's label for the same text, else
-    # the heading of the block it follows straight on (the next option).
+    # What the agent set apart is exact, so it is offered whole even where its top, or all of
+    # it, has scrolled off; the last message's blocks also count while only they are in view.
+    # Named by its heading, the model's label, else the heading of the block it follows on.
     for m in dict.fromkeys((reply, *messages)):
         above = ""
         for c in _set_apart(m):
@@ -1922,11 +1923,9 @@ def classify(  # noqa: PLR0913
             _offer(label or _first_words(text), text, code=True)
     question = result.get("question")
     if good and isinstance(question, dict) and question.get("answer_style") in ("menu", "cursor"):
-        # A held selection expects a key, not a pasted command. Keep the payload as
-        # supporting question context instead of offering the wrong input affordance,
-        # unless the question already carries its widget's own rows, which show it once.
-        # A quoted draft is for elsewhere ("Post it?" asked under the post), so it stays,
-        # unless it is what the question names: that awaits the answer.
+        # A held selection expects a key, not a pasted command: it moves to the question's
+        # context, unless the question carries its widget's own rows. A quoted draft is for
+        # elsewhere ("Post it?" asked under the post) and stays, unless the question names it.
         asked = bare(" ".join(map(str, question.values())))
         for c in good:
             c["code"] |= bare(c["text"]) in asked
@@ -1937,7 +1936,7 @@ def classify(  # noqa: PLR0913
             ]
         good = [c for c in good if not c["code"]]
     if good:
-        result["copyables"] = [{"label": c["label"][:200], "text": c["text"]} for c in good]
+        result["copyables"] = [{"label": c["label"], "text": c["text"]} for c in good]
     else:
         result.pop("copyables", None)
     # The status line's model, context and cost have chips of their own; the parser copies
