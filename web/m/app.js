@@ -951,7 +951,7 @@ addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
   if (e.data?.hello && e.source === shown?.contentWindow) return tellScratch();
-  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadOrHold(); // an updating page or a placeholder (viewerFrame)
+  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadOrHold("page"); // an updating page or a placeholder (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
@@ -1001,7 +1001,7 @@ function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; paintUpdating({ version: true }); paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; viewerHeld = false; paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled, hash });
@@ -1014,15 +1014,15 @@ function viewerFrame(href, title) {
 const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe"); viewerFrame(src, title); if (!viewerTo) findMaker(src); };
 // Not on its own while a message is being written below it: the fresh frame takes the box's focus
 // (WebKit) and the next keystrokes are lost. It is held, and checkUpdate reloads it once the box is
-// left, empty.
-const reloadOrHold = () => { const box = $("viewer-form").querySelector("#viewer-reply"); viewerHeld = !!box && !$("viewer-form").hidden && (box.contains(document.activeElement) || !!box.textContent); return viewerHeld || reloadViewer(); };
+// left, empty. What is held: "page", a placeholder's landing, or "update", Auto-reload's.
+const reloadOrHold = (what) => { const box = $("viewer-form").querySelector("#viewer-reply"); viewerHeld = !!box && !$("viewer-form").hidden && (box.contains(document.activeElement) || !!box.textContent) && what; return viewerHeld || reloadViewer(); };
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once.
 let viewerVersion = null, viewerHeld = false;
 $("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
-  if (available && $("viewer-auto").checked) return reloadOrHold();
+  if (available && $("viewer-auto").checked) return reloadOrHold("update");
   $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
 }
 // Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
@@ -1049,7 +1049,7 @@ async function checkUpdate() {
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
   if (!version) return; // no answer
   paintPublish(answer);
-  if (viewerHeld) return reloadOrHold(); // answered: the page it reloads to is there
+  if (viewerHeld) return reloadOrHold(viewerHeld); // answered: the page it reloads to is there
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
@@ -1080,7 +1080,8 @@ $("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown no
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {
   store("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : "");
-  const held = viewerHeld; viewerHeld = false; paintUpdate(held || !$("viewer-reload").hidden); // held, unchecked: offered instead
+  const held = viewerHeld === "update"; if (held) viewerHeld = false;
+  paintUpdate(held || !$("viewer-reload").hidden); // held, unchecked: offered instead
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
