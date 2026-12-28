@@ -931,11 +931,17 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, home, 
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
     monkeypatch.setattr(S, "_shows", lambda *_: False)  # gone by the last check: not started
-    assert [send(close=True).json()[k] for k in ("closed", "started")] == [False, False]
+    def outcome():  # one send's
+        r = send(close=True).json()
+        return r["closed"], r["started"]
+    assert outcome() == (False, False)
+    looks = [True]  # shown at first, gone by the recheck: not started either
+    monkeypatch.setattr(S, "_shows", lambda *_: bool(looks and looks.pop()))
+    assert outcome() == (False, False)
     monkeypatch.setattr(S, "_shows", lambda *_: True)
     log = home / f".claude/projects/-p/{SID}.jsonl"  # the source takes a turn mid-send
     monkeypatch.setattr(S.agent_move, "move", lambda *_: log.open("a").write("{}\n") and "thread-1")
-    assert send(close=True).json()["closed"] is False
+    assert outcome() == (False, True)
     monkeypatch.setattr(S, "_resumed", lambda *_: False)  # the window never shows the session
     assert send(close=True).json() == {"ok": True, "pane_id": "%42", "copied": [],
                                        "closed": False, "started": False}

@@ -2797,12 +2797,13 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
     # Closed only once the new window shows the session, checked again before and after the
     # source is, and the source took no turn since it was sent, checked last of all. Not shown
-    # (or gone by then): reported as not started, so the sheet asks to check first.
+    # (or gone by the last look): reported as not started, so the sheet asks to check first.
     opened = body.close and _resumed(new, moved.session_id) and _shows(new, moved.session_id)
     closed = opened and _close_source(request, pane.id, body, lambda: _shows(
         new, moved.session_id) and _sizes(agent_move.transcripts(s)) == sent)
+    started = closed or (opened and _shows(new, moved.session_id))
     return {**_opened(new), "copied": copied, "closed": closed,
-            **({"started": opened} if body.close else {})}
+            **({"started": started} if body.close else {})}
 
 
 def _sizes(logs: list[Path]) -> list[tuple[Path, int]]:
