@@ -641,7 +641,7 @@ def _spoken(e: dict) -> tuple[str | None, object]:
     for the agent, "message" for other text sent in. (None, None) for anything else."""
     if e.get("type") == "event_msg" and isinstance(event := e.get("payload"), dict):
         item = event["item"] if isinstance(event.get("item"), dict) else event
-        return _CODEX_WHO.get(item.get("type")), item.get("content") or item.get("message")
+        return _CODEX_WHO.get(str(item.get("type"))), item.get("content") or item.get("message")
     if e.get("type") not in ("user", "assistant") or e.get("isSidechain"):
         return None, None
     msg = e.get("message")

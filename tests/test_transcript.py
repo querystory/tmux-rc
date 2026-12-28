@@ -130,7 +130,9 @@ def test_codex_messages_written_as_events_date_the_conversation(tmp_path, messag
         {"type": "response_item", "timestamp": "2026-10-09T09:00:00Z", "payload": {}},
         {"type": "event_msg", "timestamp": "2026-10-09T10:00:00Z", "payload": message},
         {"type": "event_msg", "timestamp": "2026-10-09T11:00:00Z",
-         "payload": {"type": "token_count"}}])
+         "payload": {"type": "token_count"}},
+        {"type": "event_msg", "timestamp": "2026-10-09T12:00:00Z",  # malformed: not a message
+         "payload": {"type": ["agent_message"]}}])
     assert transcript.said_at(path) == datetime(2026, 10, 9, 10, tzinfo=UTC).timestamp()
 
 
