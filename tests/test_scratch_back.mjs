@@ -69,13 +69,13 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.tap("#close-viewer"); await left(page, "");
       await page.context().close();
     });
-    for (const way of ["its Back", "the browser's Back", "the browser's Back, without the Navigation API, its first check failing"]) await t.test(`a Restore offer spent under it leaves the page open, over the dashboard: ${way}`, async () => {
-      let spent = false, fail = false, flip = false;
+    for (const way of ["its Back", "the browser's Back", "the browser's Back, without the Navigation API, offline"]) await t.test(`a Restore offer spent under it leaves the page open, over the dashboard: ${way}`, async () => {
+      let spent = false, offline = false;
       const page = await open("#view=dashboard", async (p) => {
         if (way.includes("without")) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
-        await edited((state) => spent ? { ...state, tmux_running: flip === state.tmux_running } : state)(p); // each flip has the app ask again
+        await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
-        await p.route("**/api/restore", (route) => fail ? (fail = false, route.abort()) : spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
+        await p.route("**/api/restore", (route) => offline ? route.abort() : spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
       });
       await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
       await page.evaluate(() => document.getElementById("restore").click());
@@ -84,10 +84,8 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       spent = true; await refresh(page);
       await page.waitForFunction(() => location.hash.startsWith("#view=dashboard"));
       assert.equal((await at(page)).reading, true);
-      fail = way.endsWith("failing");
-      const failed = fail && page.waitForEvent("requestfailed", (r) => r.url().includes("/api/restore"));
+      offline = way.endsWith("offline"); // the offer known spent: left without asking again
       await (ways[way] || ways["the browser's Back"])(page);
-      if (failed) { await failed; assert.equal((await at(page)).hash, "#view=restore"); flip = true; await refresh(page); } // asked again
       await left(page, "#view=dashboard");
       if (way !== "its Back") { await page.evaluate(() => history.forward()); await reading(page); } // past the spent offer's entry
       await page.context().close();
@@ -122,6 +120,19 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       seq = 1; await refresh(page); await page.waitForFunction(() => document.body.textContent.includes("Step 1")); // the new sequence, drawn under the page
       assert.equal(asked, 0);
       const resumed = page.waitForRequest((r) => r.url().includes("/events"));
+      await page.tap("#close-viewer"); await resumed;
+      await page.context().close();
+    });
+    await t.test("a page over a terminal pauses its stream until it closes", async () => {
+      let live = 0;
+      const page = await open(`${PANE}&view=terminal`, (p) => p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] })));
+      page.on("request", (r) => { if (r.url().includes("/live")) live++; });
+      await page.waitForRequest((r) => r.url().includes("/live"));
+      const stopped = page.waitForEvent("requestfailed", (r) => r.url().includes("/live")); // the poll out when it opened
+      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor(); await stopped;
+      const covered = live; await page.waitForTimeout(1500); // a stream restarted would ask again at once
+      assert.equal(live, covered);
+      const resumed = page.waitForRequest((r) => r.url().includes("/live"));
       await page.tap("#close-viewer"); await resumed;
       await page.context().close();
     });

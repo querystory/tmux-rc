@@ -323,7 +323,9 @@ const paintLive = (paint) => showMoves(paint)(); // for what an answer from the 
 const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, logos: LOGOS, licon, notice: (...a) => notice(...a), running: () => tmuxRunning, live: paintLive,
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
-  closed: () => { if (page === "restore") history.state?.under ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); } }); // under a page (setUrl): in place, so Forward still reaches it
+  closed: leaveRestore });
+// A spent offer leaves Restore: in place when a page was opened over it (setUrl), so Forward still reaches that page.
+function leaveRestore() { if (page === "restore") history.state?.under ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -478,7 +480,8 @@ function route() {
   const opening = scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
-  if (page === "restore" && page !== wasPage && $("restore").hidden) restore.refresh(); // Back to an offer spent meanwhile: asked again, it closes
+  // Back to an offer known spent: left at once from under a page (offline too), else asked again, which closes it.
+  if (page === "restore" && page !== wasPage && $("restore").hidden) history.state?.under ? queueMicrotask(leaveRestore) : restore.refresh();
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {
@@ -1292,7 +1295,7 @@ $("send-cancel").onclick = () => $("send-dialog").close();
 // replaced. Straight to that view's entry, over the page's own moves in its frame (each adds an entry, unseen from here);
 // without the Navigation API a Back may land on one, still naming the page, so it is replaced then.
 // Not a close queued before a reopen. Cleared in place, the pane under it resumes here (route() resumes it when history moves).
-const unview = () => viewer.open || !parseHash(location.hash).open || (writeHash(formatHash({ ...parseHash(location.hash), open: null })), restartDetail());
+const unview = () => viewer.open || !parseHash(location.hash).open || (writeHash(formatHash({ ...parseHash(location.hash), open: null })), restartDetail(), render());
 viewer.addEventListener("close", () => {
   if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;
@@ -1728,7 +1731,7 @@ function restartDetail() {
   eventsKey = null;
   // Leaving the terminal, by pane, view or hidden page, sends a scrolled app home first, so the
   // watcher never keeps parsing old history nobody is looking at.
-  if (detailId !== active || !viewer.open && (!terminalVisible() || document.hidden)) wheelHome(detailId); // under a page it stays where you were, for when the page closes (scratch-previews.md)
+  if (detailId !== active || document.hidden || !viewer.open && !terminalVisible()) wheelHome(detailId); // under a page it stays where you were, for when the page closes (scratch-previews.md)
   fitCols = 0; fitAlt = undefined; // a terminal stream reports afresh: attachment, or the pane's app, may have changed
   if (detailId !== active) {
     $("events").replaceChildren(); text($("events-empty"), "Loading activity..."); show("events-empty", true);
