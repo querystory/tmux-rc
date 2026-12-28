@@ -43,43 +43,22 @@ def test_row_counts_up_from_visible_last_line(monkeypatch):
     assert report(sent[0]) == "\x1b[<0;5;3M\x1b[<0;5;3m"
 
 
-@pytest.mark.parametrize("mouse", ["0 1", "1 0"])  # no SGR encoding; no mouse tracking
-def test_no_mouse_mode_sends_nothing(monkeypatch, mouse):
-    sent = fake_tmux(monkeypatch, "a\nb", mouse=mouse)
-    assert not T.click("%1", expected_pid="1234",
-                       expected_text="b", expected_shown="b",
-                       from_bottom=0, col=1)
-    assert sent == []
-
-
-def test_tap_on_history_sends_nothing(monkeypatch):
-    sent = fake_tmux(monkeypatch, "a\nb")
-    assert not T.click("%1", expected_pid="1234",
-                       expected_text="b", expected_shown="b",
-                       from_bottom=2, col=1)
-    assert sent == []
-
-
-def test_wrapped_screen_is_not_safe_to_click(monkeypatch):
-    sent = fake_tmux(monkeypatch, "long joined line\nlast", physical="long\njoined line\nlast")
-    assert not T.click("%1", expected_pid="1234",
-                       expected_text="last", expected_shown="last",
-                       from_bottom=0, col=1)
-    assert sent == []
-
-
-def test_out_of_bounds_coordinates_send_nothing(monkeypatch):
-    sent = fake_tmux(monkeypatch, "a\nb")
-    assert not T.click("%1", expected_pid="1234",
-                       expected_text="b", expected_shown="b",
-                       from_bottom=-1, col=1)
-    assert not T.click("%1", expected_pid="1234",
-                       expected_text="b", expected_shown="b",
-                       from_bottom=0, col=0)
-    assert not T.click("%1", expected_pid="1234",
-                       expected_text="b", expected_shown="b",
-                       from_bottom=0, col=81)
-    assert sent == []
+@pytest.mark.parametrize(("mouse", "physical", "from_bottom", "col", "sends"), [
+    ("1 1", None, 0, 1, True),  # the tap each other case changes one thing about
+    ("0 1", None, 0, 1, False),  # no SGR encoding
+    ("1 0", None, 0, 1, False),  # no mouse tracking
+    ("1 1", "long\njoined line\n\nb", 0, 1, False),  # a wrapped screen
+    ("1 1", None, 3, 1, False),  # history
+    ("1 1", None, -1, 1, False),
+    ("1 1", None, 0, 0, False),
+    ("1 1", None, 0, 81, False),  # past the pane's width
+])
+def test_a_tap_goes_only_where_the_app_takes_it(monkeypatch, mouse, physical, from_bottom, col,
+                                               sends):
+    sent = fake_tmux(monkeypatch, "long joined line\n\nb", mouse=mouse, physical=physical)
+    assert T.click("%1", from_bottom=from_bottom, col=col, expected_pid="1234",
+                   expected_text="b", expected_shown="b") is sends
+    assert len(sent) == sends
 
 
 def test_recycled_pane_never_receives_a_stale_click(monkeypatch):

@@ -2035,7 +2035,7 @@ def click(pane_id: str, from_bottom: int, col: int, *,
         else:
             plain = [_ANSI.sub("", _materialize_links(r)) for r in rows]
             top = row  # the rows with text running up to the tapped one, which may go on above
-            while top > 1 and plain[top - 2].strip():  # the screen if they start it
+            while top > 1 and plain[top - 2].strip(" "):  # the screen if they start it
                 top -= 1
             seen = "\n".join(plain[top - 1:row])
             fresh = _ANSI.sub("", tapped) == expected_shown and (

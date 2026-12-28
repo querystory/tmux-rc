@@ -178,7 +178,7 @@ export const keptRows = (lines) => lines.flatMap((line, i) => blankRow(line) && 
 export function tappedRow(frame, lines, row) {
   const plain = frame.raw.map((raw) => raw.replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, ""));
   let i = frame.kept[row], top = i;
-  while (top > 0 && plain[top - 1].trim()) top--;
+  while (top > 0 && plain[top - 1].replaceAll(" ", "")) top--; // a row of spaces alone is blank, as in tmux.click
   return { from_bottom: frame.count - 1 - i, text: plain.slice(top, i + 1).join("\n"), shown: lines[row].textContent.replace(/\n$/, "") };
 }
 
