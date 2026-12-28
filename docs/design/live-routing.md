@@ -79,7 +79,7 @@ the card and every attempt would start the loop again. And on Gemini and the oth
 providers behind the seam, the receiver would wait on the card inside its event loop, so
 audio, transcripts and the next turn would stop until someone tapped. So voice confirms
 by voice: a gate refuses and says why, and the model asks aloud or retries as that
-reason directs, in the user's next request. The seam answers tool calls off its event loop, in order,
+reason directs. The seam answers tool calls off its event loop, in order,
 so no slow call stalls the conversation either. Text keeps its card and its supersede,
 and none of these voice gates.
 
