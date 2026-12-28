@@ -225,6 +225,7 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     # The model read "(current)" as the highlight: the › row anchors the walk instead.
     misread = _cursor(ROAST, asked, rows, 1, CODEX_PANE)
     assert misread["pointed"] == 2 and misread["picker"] == _seen(ROAST, asked)
+    assert misread["selected"] is None  # what a page on the old walk counts from
 
     # Rows 1 to N once each, each opening on the model's whole label, or nothing is read.
     def pointed(screen, labels):
@@ -239,6 +240,10 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
                    rows) is None  # the marker is on an input, not a numbered row
     wrap = ROAST.replace("Extra dark", "Extra da\n     rk")
     assert pointed(wrap, rows) == 2
+    assert pointed(wrap, [*rows[:2], "Extra da\n     rk"]) == 2  # quoted with its break
+    # Scrolled (no `pointed`), a wrapped ❯ row still binds its whole label.
+    scrolled_wrap = "  Pick one\n\n  2. Dark\n❯ 3. Extra\n     dark\n\n  ↑↓ move"
+    assert "picker" in _cursor(scrolled_wrap, "Pick one", ["Dark", "Extra dark"], 1, CODEX_PANE)
     # A row under a label at its text's column wraps it on; one indented elsewhere
     # describes it, and the label ends above it.
     assert pointed(ROAST.replace("Extra dark", "Extra da\n     rk\n       charcoal"), rows) == 2

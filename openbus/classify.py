@@ -962,7 +962,8 @@ def _opens(option: tuple[bool, str, str, int], label, columns: set[int]) -> bool
     num, text = option[1], "\n".join(row.strip() for row in option[2].split("\n"))
     for quote in {label, label.removeprefix(f"{num}. ")} if isinstance(label, str) else ():
         rest = text
-        for char in quote.strip() or "\n":
+        # A break the model quoted is a wrap like any other.
+        for char in " ".join(row.strip() for row in quote.strip().split("\n")) or "\n":
             if rest[:1] == "\n":
                 rest = rest[1:]
                 if char == " ":
@@ -1640,11 +1641,13 @@ def classify(  # noqa: PLR0913
         if (mark is not None and isinstance(rows, list) and len(rows) == len(drawn)
                 and all(map(_opens, drawn, rows, [shared] * len(rows)))):
             question["pointed"] = mark
+            if selected != mark:  # a page still on the old walk reads only `selected`
+                question["selected"] = None
         if (asked and ("pointed" in question or (
                 isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(label := rows[selected], visible)
-                and (pointer is None or label in pointer)
-                and (not drawn or not markers or (one and _opens(one, label, shared)))))
+                and (_opens(one, label, shared) if drawn and markers == 1
+                     else not (drawn and markers) and (pointer is None or label in pointer))))
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):
