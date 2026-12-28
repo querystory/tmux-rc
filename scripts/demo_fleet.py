@@ -37,7 +37,7 @@ ROWS = """\
 0|codex|run|migration planner|now||Mapping table dependencies before proposing an order.
 0|opencode|run|schema reviewer|now||Checking the new column constraints against live data.
 0|claude|run|api contract diff|now||Drafting the v3 migration note for the two changed endpoints.
-0|claude|need|preview deploy|6m|Preview is up. Run the checks yourself before I merge: ! make test|
+0|claude|need|preview deploy|6m|Preview is up. Open it, then check it before I merge: ! make test|
 0|shell|idle|zsh ~/src/shop-api|41m||git status: clean, on main.
 0|codex|idle|seed data refresh|5h||Refreshed 12 fixtures. Tests green.
 1|claude|idle|flaky test hunter|4m|u|Quarantined 2 flaky e2e specs. Issue filed for each.
@@ -289,7 +289,8 @@ CAPTURES = {
         f"{dim('-- INSERT --')} {mag('⏵⏵ accept edits on')} {dim('(shift+tab to cycle)')}",
     ]),
     "preview deploy": "\n".join([
-        f"{b('●')} Preview is up. Run the checks yourself before I merge:",
+        f"{b('●')} Preview is up at https://{ORG}/shop-api/deployments/preview",
+        "  Open it, then check it before I merge:",
         "", f"  {blu('! make test')}", "",
         '  Or say "ship it" and I\'ll merge it behind CI.', "",
         f"{dim('✻ Worked for 41s · done 2:14 PM')}", "", RULE, "❯ ", RULE,
@@ -322,7 +323,7 @@ DETAIL = {
                     "elapsed": "1m", "tokens": "4.0k"}],
         "agents": 1,
         "prs": [{"repo": "example-org/shop-web", "number": 412,
-              "title": "Stabilize checkout.spec under slow iframes"}],
+              "title": "Stabilize checkout.spec under slow iframes", "state": "OPEN"}],
         "links": [{"href": f"https://{ORG}/shop-web/actions/runs/1029384756", "text": "CI run"}]},
     # Idle at its own prompt while its background agents work: the graph shows it as waiting.
     "release notes agent": {
@@ -339,7 +340,7 @@ DETAIL = {
         "session_summary": "Moving money fields to a structured type changed two public "
                         "endpoints. Both break existing clients, so they move to a v3 API.",
         "prs": [{"repo": "example-org/shop-api", "number": 409,
-              "title": "Structured money type for order totals", "draft": True}]},
+              "title": "Structured money type for order totals", "draft": True, "state": "OPEN"}]},
     # The tmux-rc session (TMUXRC_DEMO_GRAPH=1): what the zoomed Fleet graph labels.
     "graph zoom controls": {"model": "Opus 5", "context_pct": 52, "cost": "$1.12"},
     "docs screenshot refresh": {
@@ -367,14 +368,17 @@ DETAIL = {
         "session_summary": "Both PRs passed CI and have an approving review. #414 builds on "
                            "#413, so merging both ships partial refunds end to end.",
         "prs": [{"repo": "example-org/shop-api", "number": 413,
-                 "title": "Partial refunds in the payments service"},
+                 "title": "Partial refunds in the payments service", "state": "OPEN"},
                 {"repo": "example-org/shop-api", "number": 414,
-                 "title": "Refund button on the order page"}]},
+                 "title": "Refund button on the order page", "state": "OPEN"}]},
     # A finished turn in auto mode that hands the user a command: classify()'s offers, and
     # the question its _final_ask leaves (no reply options, since the command is the answer).
     "preview deploy": {"offers": ["! make test", "ship it"],
                        "headline": "Preview deployed; the checks are yours to run.",
-                       # A link the question points at: its card leads with it (and Copy link).
+                       # A link the question names: its card leads with it (and Copy link).
+                       "question": {"prompt": "Open it, then check it before I merge:",
+                                    "options": [], "answer_style": "text",
+                                    "link": f"https://{ORG}/shop-api/deployments/preview"},
                        "links": [{"href": f"https://{ORG}/shop-api/deployments/preview",
                                   "text": "Preview link"}]},
     # A finished turn whose reply holds code blocks: classify()'s copyables, each with Copy.
@@ -484,7 +488,7 @@ PULLS = [
     (401, "shop-web", "Remember the shipping address", "ready",
      "reviewed and clean, no approval needed", 30, None, {"code": [58, 4]}),
     (409, "shop-api", "Move stock reservation to a background job", "fix",
-     "2 unresolved threads", 0.1, "%4", {"code": [126, 48], "tests": [57, 9]}),
+     "4 unresolved threads", 0.1, "%4", {"code": [126, 48], "tests": [57, 9]}),
     (77, "docs", "Reference pages for the v3 endpoints", "wait",
      "draft: its session is still building it", 0.2, "%21", {"docs": [420, 35]}),
     (414, "shop-api", "Refund button on the order page", "ready", "approved by mara", 4, "%48",
@@ -493,6 +497,21 @@ PULLS = [
      "ready, but its latest commit is not in the running copy", 7, "%47",
      {"code": [18, 5], "tests": [44, 0]}),
 ]
+
+# What each says the user will notice, its description's opening sentence (pr_export.summary).
+PULL_SUMMARY = {
+    398: "Cancelling an order now asks the shopper why, and the reason shows on the order.",
+    388: "The database keeps a snapshot a day for a week, so a bad deploy can be rolled back.",
+    412: "Checkout is one page instead of four, with the total always in view.",
+    413: "Support can refund part of an order, not only all of it.",
+    81: "The refund guide explains each state a refund can be in.",
+    377: "The old search box is gone; the new one is the only search.",
+    401: "A returning shopper's last shipping address is filled in for them.",
+    414: "The order page gets a Refund button for orders that can still be refunded."}
+
+
+# The one the user held, with why: the merge nudge leaves it out of its batch.
+PULL_HELD = ("example-org/shop-web", 412, f"{412:040x}", "Split the address step into its own PR")
 
 
 # What reviews say some of them do, (word, reason) in pr_export.IMPACT's order, and their shots.
@@ -531,6 +550,32 @@ PULL_TEST_DIFF = """@@ -8,3 +8,5 @@ def test_a_refund_that_fails(provider):
      provider.down()
 +    refund(ORDER, provider, queue)
 +    assert queue.delays == [60]"""
+# What its reviews left outstanding (pull_requests.facts' review): every other one is clean on its
+# latest commit. 409's latest round found four things to fix; two commits since, no round has seen
+# whether they fixed them, and Copilot missed the last.
+def _finding(level, title, text, path, n):
+    return {"level": level, "title": title, "text": text, "path": path,
+            "url": f"https://{ORG}/shop-api/pull/409#discussion_r{n}"}
+
+
+PULL_REVIEW = {409: {"threads": 4, "review": {"qs": {"behind": 2, "fix": True, "findings": [
+    _finding("P2", "Release the reservation when the job gives up",
+             "After the third failed try the job stops, but the units it reserved stay held, so "
+             "the shop shows them as sold out until someone frees them by hand.",
+             "src/stock/jobs.py", 1),
+    _finding("P2", "Keep two jobs from reserving the same last unit",
+             "Both jobs read the count before either writes it, so two orders can each get the "
+             "last unit.", "src/stock/reserve.py", 2),
+    _finding("P2", "Show the order as pending while the job runs",
+             "The order page says Confirmed before the job has reserved anything.",
+             "src/orders/status.py", 3),
+    _finding("P2", "Test a job that runs after its order was cancelled",
+             "Nothing covers a cancel arriving first, which is the case the old code got wrong.",
+             "tests/test_reserve_job.py", 4),
+    _finding("P3", "Name the retry delay", "The 30 is a bare number in two places.",
+             "src/stock/jobs.py", 5)]}, "copilot": {"behind": 1}}}}
+PULL_CLEAN = {"threads": 0, "review": {"qs": {"behind": 0, "fix": False, "findings": []},
+                                       "copilot": None}}
 PULL_SHOTS = {412: ["wide-checkout", "mobile-checkout"], 377: ["mobile-search"]}
 
 
@@ -538,7 +583,7 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
     """What GET /api/prs answers, with the words its `states` have."""
     return {"prs": [{
         "repo": f"example-org/{repo}", "number": n, "title": title, "state": state, "why": why,
-        "url": f"https://{ORG}/{repo}/pull/{n}", "size": size,
+        "summary": PULL_SUMMARY.get(n, ""), "url": f"https://{ORG}/{repo}/pull/{n}", "size": size,
         "files": len(PULL_FILES.get(n, size)),
         "areas": ["src", "tests", "docs"][:len(size)], "since": NOW - hours * 3600,
         "group": state if state in ("call", "ready") and pane else "more", "people": ["mara"],
@@ -546,8 +591,10 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
         "changed": PULL_FILES.get(n) or [
             [{"code": "src/app.py", "tests": "tests/test_app.py", "docs": "docs/guide.md"}[kind],
              *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
-        "threads": 0,
+        **PULL_REVIEW.get(n, PULL_CLEAN), "draft": n == 77,
         "flags": ["Workflow changed"] if n == 388 else [],
+        "decided": ["Deleted the old step pages outright: nothing else links to them",
+                    "Put the total in a sticky footer, as the cart has it"] if n == 412 else [],
         "impact": {"older": False, "lines": [
             {"name": name, "word": word, "why": why.strip("-")}
             for name, (word, why) in zip(impact, PULL_IMPACT[n], strict=True)]}
@@ -603,19 +650,14 @@ _SHOWCASE = "5d27b9e4"
 WEBSITE = os.environ.get("TMUXRC_DEMO_GRAPH") == "1"
 
 
-def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
-               cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+def _entry(n: int, icon: str, label: str, model: str | None, ran: str | None, title: str,
+           cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+    """An entry working in the pane of that title."""
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
     return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
             "branch": f"side-by-side-{run}-{n}-{icon}",
             "worktree": f"/work/side-by-side/{run}/{repo}-{n}-{icon}",
-            "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
-
-
-def _entry(n: int, icon: str, label: str, model: str | None, ran: str, title: str,
-           *more) -> dict:
-    """An entry working in the pane of that title."""
-    titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    return _run_entry(n, icon, label, model, ran, titles.index(title) + 1, *more)
+            "pane": f"%{titles.index(title) + 1}", "birth": None, "started": NOW - 1500}
 
 
 def side_by_side_runs() -> list[dict]:
@@ -703,9 +745,8 @@ def quick_read() -> dict:
 
 def review(launcher: dict, model: str | None, *, transcripts: bool) -> dict:
     """An agent sent to review them: the fleet's busiest pane stands in for it."""
-    titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    return _run_entry(9, launcher["icon"], launcher["label"], model, None,
-                      titles.index("e2e triage") + 1) | {"transcripts": transcripts}
+    return _entry(9, launcher["icon"], launcher["label"], model, None,
+                  "e2e triage") | {"transcripts": transcripts}
 
 
 def side_by_side_facts(n: int) -> dict:
@@ -828,7 +869,7 @@ def seed_history(history: History) -> History:
     # One transaction: ~28k rows committed (and fsynced) one by one take minutes, long past
     # the demo server's start-up wait. The class's durable connect comes back after.
     db = sqlite3.connect(history.path)
-    history.connect = lambda: nullcontext(db)
+    history.connect = lambda **_: nullcontext(db)
     for i in range(n):
         alive, run, need, walk = _counts(i, n, rng, walk)
         if i in gaps:
@@ -843,9 +884,12 @@ def seed_history(history: History) -> History:
             acts = ["running"] * run + ["waiting"] * need + ["quota_blocked"] * (i % 96 >= 88)
             states = [p | {"activity": acts[k] if k < len(acts) else "idle",
                            "waiting_on": None, "subagents": []} for k, p in enumerate(busy)]
+        # Recorded once, then carried to the step's last heartbeat: what a record every
+        # COVERAGE seconds would leave, without building the same inventory eight times.
         t0 = int(NOW) - (n - 1 - i) * STEP
-        for t in range(t0, min(t0 + STEP, int(NOW) + 1), COVERAGE):
-            history.record(states, "demo", now=t)
+        history.record(states, "demo", now=t0)
+        db.execute("UPDATE snapshot_intervals SET last_seen=? WHERE t=(SELECT max(t) FROM "
+                   "snapshot_intervals)", (range(t0, min(t0 + STEP, int(NOW) + 1), COVERAGE)[-1],))
     db.commit()
     db.close()
     del history.connect
@@ -894,8 +938,7 @@ def seed_usage(usage, two: bool = False):
                     rows.append((tool, name, window, seconds, t,
                                  min(100, round(peak * x ** 1.2)), e))
                     t -= 300 if t > NOW - 8 * 86400 else 3600
-        # "short": what a base tree from before accounts.py labels a meter by.
-        usage.accounts[(tool, name)] = {"homes": [name], "short": PROFILES[name][0], "panes": [
+        usage.accounts[(tool, name)] = {"homes": [name], "panes": [
             p["pane_id"] for p in panes if p["tool"] == tool and p["session"] in sessions],
             "error": "unavailable" if tool in STALE else None}
     usage.history.record_usage(rows)
@@ -1194,8 +1237,9 @@ DIGEST = {
 
 def seed_scratch(root) -> None:
     """Write SCRATCH's folders: each its page (PAGES), its meta.json, and a thumbnail shot
-    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them).
-    The digest's folder holds its summary too."""
+    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them),
+    or a blank one when the suite asks (TMUXRC_DEMO_THUMBS=blank, in make test). The
+    digest's folder holds its summary too."""
     from openbus import scratch_sidecars
     from openbus.server import WEB_DIR
 
@@ -1214,6 +1258,9 @@ def seed_scratch(root) -> None:
                 "pane": pane, "created": datetime.fromtimestamp(created, UTC).isoformat(),
                 **dict(zip(["updating"], updating, strict=False)),
                 **SCRATCH_PUBLISHED.get(name, {})}))
-            scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
+            if os.environ.get("TMUXRC_DEMO_THUMBS") == "blank":  # the suite's (Makefile)
+                Image.new("RGB", scratch_sidecars.THUMB, "white").save(folder / "thumb.webp")
+            else:
+                scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
             for path in folder.iterdir():
                 os.utime(path, (created, changed if path.suffix != ".json" else created))

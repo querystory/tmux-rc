@@ -1,13 +1,12 @@
 // Exercise the app's actual touch handlers without booting its API streams.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { cut, read } from "./helpers/web.mjs";
 
-const source = readFileSync(new URL("../web/m/app.js", import.meta.url), "utf8");
+const source = read("m/app.js");
 // The drawer's handlers (up to the handlers that follow them) and the edge and header swipes.
-const from = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-const block = from("let drag = null", "\nfor (const ") + from("let edge = null", "// Typing only rewrites");
+const block = cut(source, "let drag = null", "\nfor (const ") + cut(source, "let edge = null", "// Typing only rewrites");
 
 function app(overrides = {}) {
   const handlers = new Map(), navigated = [], clicks = [], animations = [], cancelled = [], settled = [], els = {};
@@ -33,8 +32,7 @@ function app(overrides = {}) {
     addEventListener: (name, handler) => handlers.set(name, [...handlers.get(name) || [], handler]),
     ...overrides,
   };
-  vm.createContext(sandbox);
-  vm.runInContext(`${block}; this.dropGesture = dropGesture;`, sandbox);
+  vm.runInNewContext(`${block}; this.dropGesture = dropGesture;`, sandbox);
   const emit = (name, x = 200, y = 50, options = {}) => {
     now += 20;
     const point = { clientX: x, clientY: y };
@@ -47,6 +45,11 @@ function app(overrides = {}) {
   const swipe = (dx, dy = 0, x = 200) => { emit("touchstart", x); emit("touchmove", x + dx, 50 + dy); return emit("touchend", x + dx, 50 + dy); };
   return { sandbox, navigated, clicks, animations, cancelled, settled, drawer, emit, swipe, list, elsewhere: new Element(false), advance: (ms) => { now += ms; },
     shifted: () => ["overview", "terminal"].map((id) => els[id].style.transform) };
+}
+// The same with its timers held: the test runs them.
+function held() {
+  const timers = new Map();
+  return { timers, ...app({ setTimeout: (fn) => timers.set(timers.size + 1, fn) && timers.size, clearTimeout: (id) => timers.delete(id) }) };
 }
 
 test("left and right follow rendered session order and keep the selected view", () => {
@@ -219,14 +222,14 @@ test("the finger takes the view back from a glide still running, and the hand-ov
   assert.deepEqual(a.cancelled, ["overview", "terminal"]);
   assert.deepEqual(a.shifted(), ["translateX(-50px)", "translateX(-50px)"]);
   for (const [moved, navigated] of [[() => {}, [["%2", "terminal"]]], [(b) => { b.sandbox.location.href += "&q=moon"; }, []], [(b) => b.sandbox.ending.set("%2", {}), []], [(b) => { b.sandbox.WIDE.matches = true; }, []]]) {
-    const timers = new Map(), b = app({ setTimeout: (fn) => timers.set(timers.size + 1, fn) && timers.size, clearTimeout: (id) => timers.delete(id) });
+    const { timers, ...b } = held();
     b.swipe(-90);
     assert.deepEqual(b.navigated, []);
     moved(b);
     for (const fn of timers.values()) fn();
     assert.deepEqual(b.navigated, navigated);
   }
-  const timers = new Map(), c = app({ setTimeout: (fn) => timers.set(timers.size + 1, fn) && timers.size, clearTimeout: (id) => timers.delete(id) });
+  const { timers, ...c } = held();
   c.swipe(-90);
   c.emit("touchstart");
   c.emit("touchmove", 290); // a drag the other way within the hand-over: the open it cancelled must not follow

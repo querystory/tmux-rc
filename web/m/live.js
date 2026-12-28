@@ -171,12 +171,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     $("voice-switch").replaceChildren(...chatModels().map((model) => Object.assign(document.createElement("option"), { value: model.label, textContent: model.label })));
     $("voice-models").replaceChildren(...models.map((model) => {
       const button = document.createElement("button");
-      const image = document.createElement("img"); image.alt = "";
-      image.src = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
-      const label = document.createElement("span"), title = document.createElement("strong"), hint = document.createElement("small");
-      title.textContent = model.label; hint.textContent = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
-      label.append(title, hint); button.append(image, label);
-      button.insertAdjacentHTML("beforeend", mic);
+      const logo = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
+      const hint = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
+      button.innerHTML = `<img alt="" src="${logo}"><span><strong>${esc(model.label)}</strong><small>${esc(hint)}</small></span>${mic}`;
       button.disabled = !!model.unavailable;
       button.onclick = () => { $("voice-model").value = model.value ?? model.label; start(); };
       return button;
@@ -457,6 +454,18 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.rendered = current.rendered.filter((s) => (cut ? s.at : s.from) <= at)
       .map((s) => (cut ? { ...s, end: Math.min(s.end, at) } : s));
   }
+  // The user is speaking (a provider with no interruption event of its own): drop the voice
+  // queued beyond what is playing, the backlog a stall leaves. What is playing, and audio
+  // that keeps pace, plays on; while muted, nothing the user says reaches the model.
+  function catchUp(current) {
+    if (current.muted || !current.play) return;
+    const keep = current.play.currentTime + CATCH_UP_S;
+    current.queued.forEach((source) => {
+      if (source.at > keep) { try { source.stop(); } catch {} current.queued.delete(source); }
+    });
+    current.playAt = Math.max(current.play.currentTime,
+      ...[...current.queued].map((source) => source.at + source.buffer.duration));
+  }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||
         (current.wakeLock && !current.wakeLock.released)) return;
@@ -527,14 +536,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       try {
         if (current.audioSession?.type === "play-and-record") current.audioSession.type = current.previousAudioType;
       } catch { /* Audio Session is optional. */ }
-      current.stream?.getTracks().forEach((track) => {
-        track.onmute = track.onunmute = track.onended = null; track.stop();
-      });
-      if (current.capture) current.capture.onstatechange = null;
-      if (current.output) {
-        current.output.onpause = current.output.onplaying = null;
-        current.output.pause(); current.output.srcObject = null;
-      }
+      // The handlers watchAudio() set on these do nothing once `run` has moved on.
+      current.stream?.getTracks().forEach((track) => track.stop());
+      if (current.output) { current.output.pause(); current.output.srcObject = null; }
       current.destination?.stream.getTracks().forEach((track) => track.stop());
       current.destination?.disconnect(); current.duck?.disconnect();
       current.nodes.forEach((node) => { try { node.disconnect(); } catch {} });
