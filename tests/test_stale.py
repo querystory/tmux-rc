@@ -10,6 +10,7 @@ import signal
 import subprocess
 import threading
 import time
+import uuid
 from dataclasses import replace
 from types import SimpleNamespace
 from unittest import mock

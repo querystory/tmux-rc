@@ -114,7 +114,7 @@ def test_each_tmux_server_that_appears_is_told_once(inventory, monkeypatch):
     told, server, ok = [], None, True
     w._on_server = lambda: told.append(server) or ok
     monkeypatch.setattr(W.tmux, "server_running", lambda: server is not None)
-    monkeypatch.setattr(W.tmux, "server_uid", lambda: server)
+    monkeypatch.setattr(W.tmux, "server_uid", lambda **_: server)
     w._tick()
     assert told == []
     server = "boot:100"
