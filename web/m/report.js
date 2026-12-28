@@ -84,7 +84,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   function send(at, title, session) {
     queued.delete(at);
     rename(pane, title, session).then((ok) => {
-      if (!ok) queued.set(at, { title, session, failed: !asking(pane) }); // a new question: it waits again
+      if (ok === "held" || !ok) queued.set(at, { title, session, failed: !ok }); // held by a question there: it waits again
       else if (key === at) sent = { title, session }; // shown only on that conversation's report
       if (key === at) render();
     });

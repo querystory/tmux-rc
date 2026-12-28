@@ -1459,6 +1459,11 @@ async def _attempt(attempt: Callable, *args, **kwargs):
         stop.set()
 
 
+class _QuestionHeldError(tmux.PaneChangedError):
+    def __init__(self) -> None:
+        super().__init__("It is asking something, so the title waits for the question to end.")
+
+
 @app.post("/api/panes/{pane_id}/send")
 def send(pane_id: str, body: SendBody, request: Request):
     detail = f"enter={body.enter} literal={body.literal}"
@@ -1492,14 +1497,16 @@ def send(pane_id: str, body: SendBody, request: Request):
         return (_composer_text(_screen(pane.id, mark_dim=True) or "", s.harness)
                 if expunge.in_front(s) else None)
 
-    def free() -> None:
-        session.append(s := _pane_session(pane.id, body.birth, body.session)[1])
+    def asking() -> None:
         # A text question leaves the box empty: the pane's card, as the phone's, says it asks.
         card = _card(pane.id)
         if (Watcher._is_needs_you(card) or card.get("unconfirmed")  # noqa: SLF001
                 or card.get("activity") == "unknown"):
-            msg = "It is asking something, so the title waits for the question to end."
-            raise tmux.PaneChangedError(msg)
+            raise _QuestionHeldError
+
+    def free() -> None:
+        session.append(s := _pane_session(pane.id, body.birth, body.session)[1])
+        asking()
         if box() != "":
             msg = "Its input box has unsent text or a menu open, so nothing was sent."
             raise tmux.PaneChangedError(msg)
@@ -1513,6 +1520,7 @@ def send(pane_id: str, body: SendBody, request: Request):
     def typed() -> None:
         # Last before the Enter, after the wait it needs: a menu may have opened meanwhile.
         tmux._settle_before_return(pane.id)  # noqa: SLF001
+        asking()
         if box() != body.keys:
             msg = "Something opened as the title was typed, so it was not entered. Check the pane."
             raise tmux.PaneChangedError(msg)
@@ -1558,7 +1566,9 @@ def send(pane_id: str, body: SendBody, request: Request):
             # repaints (a timer, a cost) the picker digest counts: reread, so a refused
             # walk can go again on the next parse instead of staying refused.
             app.state.watcher.request_reparse(pane.id)
-            raise HTTPException(409, str(e)) from e
+            held = isinstance(e, _QuestionHeldError)  # the phone queues the title again
+            raise HTTPException(409, {"message": str(e), "held": "question"} if held
+                                else str(e)) from e
         raise
     _audit(request, "send_keys", pane_id, detail, audit_key)
     # A walk's step forces a second reparse once /send has read the redraw back: the one

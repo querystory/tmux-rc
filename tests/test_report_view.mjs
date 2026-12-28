@@ -158,10 +158,13 @@ test("under a question the title waits for it to end, past a visit elsewhere, an
   assert.match(v.body(), /Watering rota<\/b><button[^>]*data-retitle/); // sent: the newer suggestion stands
 });
 
-test("a title refused because a new question came waits for that one to end", async () => {
-  const v = view([titled({ session_id: "s1" })], { rename: async () => { v.update(pane({ activity: "waiting", waiting_on: "user" })); return false; } });
+test("only the daemon's question hold queues a refused title again, whatever pane is on screen", async () => {
+  let answer = false; // refused for another reason, while a question shows on screen
+  const v = view([titled({ session_id: "s1" })], { rename: async () => { v.update(pane({ activity: "waiting", waiting_on: "user" })); return answer; } });
   v.update(pane()); v.open(); await settle();
   await v.tap("[data-retitle]"); await settle();
+  assert.doesNotMatch(v.body(), /Sent when the question is answered/);
+  answer = "held"; v.update(pane()); await v.tap("[data-retitle]"); await settle();
   assert.match(v.body(), /Garden bed plan.*Sent when the question is answered/s);
 });
 

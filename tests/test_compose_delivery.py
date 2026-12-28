@@ -213,11 +213,14 @@ def test_a_title_goes_out_alone_in_its_own_sessions_empty_box(
     assert asked == [("%1", "1234", "s1")]  # it, not the session on screen now, was reported on
 
 
-def test_an_agent_stopped_as_the_title_is_typed_gets_no_enter(client, monkeypatch):
+@pytest.mark.parametrize("asks", [False, True])  # stopped by ^Z, or a text question came
+def test_an_agent_stopped_or_asking_as_the_title_is_typed_gets_no_enter(
+        client, monkeypatch, asks):
     calls = []
     session = SimpleNamespace(harness="claude", session_id="s1", root=None, pid=5)
     monkeypatch.setattr(server, "_pane_session", lambda *a: (None, session, None))
-    monkeypatch.setattr(tmux, "proc_stat", lambda p: [*"S1711", "8" if calls else "7"])
+    monkeypatch.setattr(server, "_card", lambda _: ASKS if calls and asks else {"activity": "idle"})
+    monkeypatch.setattr(tmux, "proc_stat", lambda p: [*"S1711", "8" if calls and not asks else "7"])
     monkeypatch.setattr(tmux, "pane_pid", lambda p: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda p: False)
     monkeypatch.setattr(tmux, "capture_pane", lambda *a, **k: BOX.format(*calls or [""]))
@@ -225,6 +228,7 @@ def test_an_agent_stopped_as_the_title_is_typed_gets_no_enter(client, monkeypatc
     response = client.post("/api/panes/%1/send", json={
         "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
     assert (response.status_code, calls) == (409, ["/rename Garden beds"])
+    assert ("held" in response.json()["detail"]) == asks  # the phone queues it for the question
 
 
 ASKS = {"activity": "waiting", "waiting_on": "user"}
@@ -250,7 +254,9 @@ def test_a_title_another_session_has_or_a_stopped_or_asking_agent_is_refused(
     monkeypatch.setattr(tmux, "_run", lambda *a: pytest.fail("typed into the pane"))
     response = client.post("/api/panes/%1/send", json={
         "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
-    assert (response.status_code, response.json()["detail"][:21]) == (409, why)
+    detail = response.json()["detail"]
+    message = detail["message"] if isinstance(detail, dict) else detail  # a question: held
+    assert (response.status_code, message[:21]) == (409, why)
 
 
 def test_concurrent_sender_cannot_split_a_composer(monkeypatch):

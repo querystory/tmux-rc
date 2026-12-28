@@ -2211,7 +2211,7 @@ async function sendKeys(body, id = active) {
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
-    else if (body.session && error.status === 409) notice(error.detail, 6000);
+    else if (body.session && error.status === 409) { notice(error.detail, 6000); delivered = error.held ? "held" : false; } // held: a question came up
     else notice("Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending = false; render(); }
   return delivered;
