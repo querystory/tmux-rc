@@ -487,8 +487,9 @@ def test_codex_thread_is_found_by_its_name_in_the_pane_title(tmp_path, monkeypat
     assert pane("t3") is None  # two threads share the name
     # Running, its indexed copy on an account no pane is on: found by name on the pane's own.
     assert pane("t1", "/x/.codex-b/sessions/2026/01/02/rollout-x.jsonl") == "%4"
-    (tmp_path / "config.toml").write_text("tui = false\n")  # a bad config is no status line
-    assert pane("t1") == "%4"
+    for bad in ("tui = false", "[tui]\nstatus_line = false"):  # a bad config is no status line
+        (tmp_path / "config.toml").write_text(bad + "\n")
+        assert pane("t1") == "%4"
     # A pane the user named shows the name on its status bar, at thread-title's place in
     # the configured order: never another segment (a branch can share it), and never on a
     # bar showing another thread's id.
