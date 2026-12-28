@@ -286,10 +286,14 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                                     json={"keys": keys, "question": "7"})
                     assert "has not spoken since" in (await again()).json()["detail"]
                     dive.heard("User", "Okay.", new=True)
-                    for dive.again in ("", "merge it"):  # words from before are no new order
+                    for dive.again in ("", "merge it", "Oka"):  # their words, and from since
                         assert 'the user said: "Okay."' in (await again()).json()["detail"]
-                    assert not dive.cards
                     dive.past.pop()
+                    shown = dive.past.copy()
+                    dive.past.clear()  # out of the prompt, it still stands
+                    assert (await again()).status_code == 409
+                    assert not dive.cards
+                    dive.past.extend(shown)
     asyncio.run(go())
     no = "the user tapped Cancel, so nothing went to docs"
     idle = "docs did not react to it: its question is still open"

@@ -460,7 +460,8 @@ class Session:
     async def _tell(self) -> None:
         await asyncio.sleep(0.2)  # a few captions at a time
         with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-            await self.looked()
+            while not self.closing and dive_instructions(self.dive) != self.prompt:
+                await self.looked()  # and what was said while that went out
 
     async def looked(self, _screen=None) -> None:
         """What a Dive's backend goes by changed: the screen, or what was said or done. Sent

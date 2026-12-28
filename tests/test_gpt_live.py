@@ -663,8 +663,15 @@ def test_a_dives_backend_has_what_was_said_and_done_in_order():
         await hear(said("input", "Press the", 0), said("output", "Pressing", 200),
                    said("input", " merge button", 400))
         made.past.append(["", "Not done: cancelled"])
-        await hear(said("input", " there", 800), said("input", "No, go on", 9000))
-        await asyncio.sleep(0.3)
+        await hear(said("input", " there", 800))
+        send = s.ws.send
+
+        async def slow(event):  # and the last words come while the ones before still go out
+            s.ws.send = send
+            await hear(said("input", "No, go on", 9000))
+            await send(event)
+        s.ws.send = slow
+        await asyncio.sleep(0.5)
         return s.ws.sent[-1]["session"]["delegation"]["responses"]["instructions"]
     assert asyncio.run(go()).endswith("""
 User: Press the merge button
