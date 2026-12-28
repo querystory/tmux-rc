@@ -126,7 +126,7 @@ class Control:
         with self._lock:  # never one started after close()
             if self._closed:
                 return False
-            if old := self._clients.get(sid):
+            if old := self._clients.pop(sid, None):  # its replacement goes last, as attached
                 self._detach(old)
             try:
                 c = self._clients[sid] = _Client(sid)
