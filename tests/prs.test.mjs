@@ -126,6 +126,10 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   const gathering = pane(1, () => ({ prs: [], states: {}, complete: false })); // an answer still being gathered
   await tick(0); await tick(5000); await tick(0);
   assert.equal(gathering.seen.shown, pr);
+  let calls = 0;
+  const late = pane(2, () => { if (!calls++) throw new Error("timed out"); return { prs: [], states: {}, complete: false }; });
+  await tick(0); await tick(5000); await tick(0);
+  assert.equal(late.seen.shown, null); // still its clone's lines while the rest is gathered
   for (const complete of [false, true]) { // a failure the server reports, on a first read or a later one, backs off the same
     const unread = pane(Infinity, () => ({ prs: [], states: {}, complete, failed: "the pull requests can't be read" }));
     await tick(0); for (let i = 0; i < 4; i++) await tick(5000);
