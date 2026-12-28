@@ -36,6 +36,7 @@ WIDTH, HEIGHT = 1440, 1300
 ZOOM = 2.5  # a close-up, at most
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
+LOAD_SECONDS = 15  # tmux-rc, in that browser
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
 QUIET_SECONDS = 2.5  # with no word from the user, and they have finished: few pauses are longer
 TALK_SECONDS = 8  # for them to finish, before what waits for it is asked about instead
@@ -866,13 +867,20 @@ class Dive:
                 await self._on(inner["id"], "settled()")
 
     async def drawn(self) -> None:
-        """Once the app has loaded and held still, so the first request needs no look."""
-        for _ in range(20):
-            before = self.screen
-            await asyncio.sleep(0.25)
-            with suppress(StepError):
-                if len(await self.look()) == len(before) > 0 and "\n" in before:
-                    return
+        """Once the app has started and held still, so the first request needs no look. One that
+        never starts is a failed call, before the provider's is opened."""
+        before = None
+        with suppress(TimeoutError):
+            async with asyncio.timeout(LOAD_SECONDS):
+                while True:
+                    await asyncio.sleep(0.25)
+                    with suppress(StepError):
+                        if await self._run(self.ui, "document.documentElement.matches('.booted')"):
+                            if (now := await self.look()) == before:
+                                return
+                            before = now
+        if before is None:
+            raise live_providers.Unreachable("Dive's browser could not load tmux-rc. Try again.")
 
     async def _meant(self, step: dict, frames: list[str]) -> tuple[tuple[int, str], str]:
         """The control a step is for, what it is called, and its frame: the one with its number,

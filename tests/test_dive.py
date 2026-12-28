@@ -337,6 +337,26 @@ def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet()
     assert shot == [1]
 
 
+@pytest.mark.parametrize("started", [True, False])
+def test_no_call_opens_on_an_app_that_never_starts(monkeypatch, started):
+    monkeypatch.setattr(D, "LOAD_SECONDS", 1.2)
+    dive, reads, screens = D.Dive(None), [], iter(["one", "two", "two"])
+
+    async def run(*_):
+        return started
+
+    async def look():
+        reads.append(next(screens))
+        return reads[-1]
+    dive.ui, dive._run, dive.look = "ui", run, look
+    if started:
+        asyncio.run(dive.drawn())
+        assert reads == ["one", "two", "two"]
+    else:
+        with pytest.raises(D.live_providers.Unreachable):
+            asyncio.run(dive.drawn())
+
+
 def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
     said, screens, events = [], [], []
