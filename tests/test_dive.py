@@ -45,7 +45,7 @@ def through(answer=None, typed="", at="/m/#pane=%251", app=APP):
                 asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(
                     dive.told("dive_answer", {"id": message["id"], "ok": answer})))
     dive = D.Dive(tell)
-    dive.typed, dive.at = typed, at
+    dive.typed, dive.at, dive.typed_for = typed, at, "42"
     through.dive = dive
 
     async def send(method, path, **body):
@@ -196,7 +196,8 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     through.dive.heard("User", "again", new=True)
     through.dive.again = "again"
     assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 403
-    for body in (message("Merge PR #8"), message("typed", secret=(None, "typed")),
+    for body in (message("Merge PR #8"), message("typed", birth=(None, "43")),  # since restarted
+                 message("typed", secret=(None, "typed")),
                  message("typed", file=("a.sh", b"typed"))):
         send, cards = through(answer=False, typed="typed")
         assert send("POST", "/api/panes/%1/compose", **body).status_code == 403

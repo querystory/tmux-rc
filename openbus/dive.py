@@ -433,6 +433,7 @@ class Dive:
         self.say = None  # tells the voice what came late
         self.by_hand = False  # the user's own tap, not a step, is what asks now
         self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
+        self.typed_for = ""  # the run of the agent whose page that was
         # How each read and each write of the step under way ended (Gate).
         self.asked: list[asyncio.Future] = []
         self.held: list[asyncio.Future] = []
@@ -467,13 +468,17 @@ class Dive:
         # The very words this Dive just typed (_do), sent from that box (click) to the agent on
         # screen, so the user sees who gets them. A button's message (Merge, an offer, a canned
         # reply) looks the same and is asked about, as are a password, a file and a key press.
-        said, showing = _said(fields), parse_qs(urlsplit(self.at).fragment).get("pane")
+        said, showing = _said(fields), self._showing()
         if what == "compose" and said and said == self.typed and showing == [pane] and (
+                dict(fields).get("birth", "") == self.typed_for) and (
                 {k for k, _ in fields} <= {"text", "birth"}):
             self.typed = ""
             return "typed"
         # A list beside the open agent holds other agents' answers, and two can read alike.
         return "elsewhere" if pane and showing and showing != [pane] and not self.by_hand else "ask"
+
+    def _showing(self) -> list[str] | None:
+        return parse_qs(urlsplit(self.at).fragment).get("pane")
 
     async def allowed(self, method: str, path: str, fields: list, receive, end) -> bool | None:
         """The user's answer to one held request; None if the page gave up on it."""
@@ -856,6 +861,8 @@ class Dive:
             if what == "type":
                 await self._key("a", 65, commands=["selectAll"])
                 self.typed = str(step.get("text") or "")
+                pane = self._pane((self._showing() or [""])[0]) or {}
+                self.typed_for = str(pane.get("birth") or "")
                 await self.cdp.call("Input.insertText", self.ui, text=self.typed)
                 if step.get("enter"):
                     await self._key("Enter", 13)
