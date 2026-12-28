@@ -1,10 +1,16 @@
 import ctypes
 import os
+import shutil
+import subprocess
 import sys
+import uuid
+from pathlib import Path
+from shlex import quote
 
 import pytest
 
-from openbus import google_quota, push, tmux, transcript, watcher
+from openbus import google_quota, llm, push, server, session_pins, tmux, transcript, watcher
+from tests.helpers import close_panes, executable, listens, until
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -15,16 +21,77 @@ if sys.platform == "linux":
         raise OSError(ctypes.get_errno(), "PR_SET_NO_NEW_PRIVS")
 
 
+class _NoLoginShell:
+    """subprocess, but a `shell -lc cmd` runs as `shell -c cmd`."""
+
+    def __getattr__(self, name):
+        return getattr(subprocess, name)
+
+    def run(self, argv, *args, **kwargs):
+        if argv[1:2] == ["-lc"]:
+            argv = [argv[0], "-c", *argv[2:]]
+        return subprocess.run(argv, *args, **kwargs)
+
+
 @pytest.fixture(scope="session", autouse=True)
-def _no_github(tmp_path_factory):
-    """A gh that fails stands before the real one, for everything a test starts, so a run of the
-    suite makes no API call."""
-    stub = tmp_path_factory.mktemp("bin") / "gh"
-    stub.write_text("#!/bin/sh\nexit 1\n")
-    stub.chmod(0o755)
+def _stubs(tmp_path_factory):
+    """Stand before the real programs, for everything a test starts, whatever environment the
+    app gives it: a gh that fails, so a run of the suite makes no API call, a tmux whose new
+    servers ignore the dev's tmux.conf, and a git without the dev's configuration."""
+    bin_dir = tmp_path_factory.mktemp("bin")
+    executable(bin_dir / "gh", "#!/bin/sh\nexit 1\n")
+    for name, first in {
+            "git": "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "
+                   "XDG_CONFIG_HOME=/dev/null",  # where a personal ignore file is
+            # A test with a home of its own keeps the tmux.conf it put there.
+            "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"'}.items():
+        if real := shutil.which(name):
+            executable(bin_dir / name, f'#!/bin/sh\n{first}\nexec {quote(real)} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        patch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        for key in [k for k in os.environ if k.startswith("GIT_")]:
+            patch.delenv(key)  # a git hook's GIT_DIR would turn every git here on its repository
+        for who in ("AUTHOR", "COMMITTER"):
+            patch.setenv(f"GIT_{who}_NAME", "Ada")
+            patch.setenv(f"GIT_{who}_EMAIL", "ada@example.org")
+        # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
+        # (tmux.server_env), and a profile can take a second or more, every time. That one
+        # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.
+        patch.setattr(tmux, "subprocess", _NoLoginShell())
+        # Nor the agents installed on the dev's machine: a test that wants some names its own.
+        patch.setattr(tmux, "AGENT_DIRS", ())
         yield
+
+
+@pytest.fixture
+def fresh_socket(monkeypatch):
+    """Call it to point tmux-rc at a socket of this test's own, never the user's server; it
+    returns the socket's name. Call it again for another. No server runs there yet."""
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is not installed")
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
+    made = {}
+
+    def fresh():
+        name = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
+        monkeypatch.setenv("TMUXRC_TMUX_SOCKET", name)
+        made[name] = Path(tmux._expected_socket_path(tmux._socket_key()))
+        return name
+
+    yield fresh
+    for name, file in made.items():
+        close_panes(name)
+        until(lambda file=file: not listens(file), lambda file=file: f"tmux still runs on {file}")
+        file.unlink(missing_ok=True)  # tmux leaves it behind
+
+
+@pytest.fixture
+def private_tmux(fresh_socket):
+    """Start a session on this test's own tmux server: takes new-session's arguments, returns
+    the pane's id."""
+    fresh_socket()
+    return lambda *args: tmux.run("new-session", "-d", "-P", "-F", "#{pane_id}", *args)
 
 
 @pytest.fixture(autouse=True)
@@ -34,14 +101,20 @@ def _test_client_host(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def _no_leftover_watcher():
-    """Tests put a stand-in on the shared app; the next test, whichever it is, starts without."""
-    if server := sys.modules.get("openbus.server"):
-        server.app.state._state.pop("watcher", None)
+def _no_llm_brake(monkeypatch):
+    """llm's failure brake is process-wide and lasts 15s or more: one test that arms it must not
+    make the next test on the same worker, whichever it is, find the model refusing calls."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
 
 
 @pytest.fixture(autouse=True)
-def _vertex_project(monkeypatch):
+def _no_leftover_watcher():
+    """Tests put a stand-in on the shared app; the next test, whichever it is, starts without."""
+    server.app.state._state.pop("watcher", None)
+
+
+@pytest.fixture(autouse=True)
+def _vertex_project(monkeypatch, tmp_path):
     """Vertex entries are offered only when a project is set. Supply one so the suite does
     not depend on the checkout's .env (a worktree has none) for what it offers."""
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
@@ -50,12 +123,23 @@ def _vertex_project(monkeypatch):
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
+    # Nor the dev's agent-history: its index and binary would have tests grep and reconcile
+    # every real transcript, for seconds, as CI (which has neither) never does.
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
+    monkeypatch.setenv("TMUXRC_AGENT_HISTORY", "/nonexistent")
+    monkeypatch.setenv("TMUXRC_THUMB_BROWSER", "/nonexistent")  # nor a Chromium per thumbnail
 
 
 @pytest.fixture(autouse=True)
 def _no_agent_transcripts(monkeypatch, tmp_path):
     """The watcher reads agent transcripts from these homes; never the dev's real ones."""
     monkeypatch.setattr(transcript, "_home", lambda pane, tool: tmp_path / tool)
+
+
+@pytest.fixture(autouse=True)
+def _own_session_pins(monkeypatch, tmp_path):
+    """Every watcher reads and saves the pinned sessions: never the dev's real ones."""
+    monkeypatch.setattr(session_pins, "store", lambda: tmp_path / "session_pins.json")
 
 
 @pytest.fixture(autouse=True)
@@ -76,11 +160,16 @@ def _no_enter_settle(monkeypatch):
     zero by default here. test_send_enter_settle.py opts back in."""
     monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "CONFIRM_SECONDS", 0)  # likewise a new question's recapture
+    # and a send's wait for the screen to redraw, which a stand-in screen never does
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)
     monkeypatch.setattr(watcher, "SUMMARY_UNVIEWED_SECONDS",  # never the dev's setting
                         watcher.SUMMARY_REFRESH_SECONDS)
     # Unit tests never address a real pane. Identity-specific tests override this.
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "1234")
     monkeypatch.setattr(tmux, "at_password_prompt", lambda pane_id: False)
+    # Nor list the dev's real server and scan all of /proc for a reboot-restore snapshot
+    # (test_restore.py drives restore.Recorder itself, on its own server).
+    monkeypatch.setattr(watcher, "Recorder", lambda history: None)
     monkeypatch.setattr(tmux, "_last_paste", {})
     tmux.clear_metadata_cache()
     # No picker is open: a typed message goes (test_push tests the hold itself).
