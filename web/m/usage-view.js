@@ -295,7 +295,7 @@ export function renderUsageView(root, all, options) {
 }
 
 function setup(root, refetch, icon) {
-  root.innerHTML = '<div class="uv-bar"><div class="uv-errs"></div><span class="uv-span"></span></div><div class="uv-stack"></div>'
+  root.innerHTML = '<div class="uv-bar"><div class="uv-errs"></div><span class="uv-span"><span></span><span hidden> · <button type="button" class="uv-jump">By session</button></span></span></div><div class="uv-stack"></div>'
     + '<section class="uv-card uv-by" hidden><div class="uv-head"><h3>By session <small>on this machine<span role="status"></span></small></h3><span class="uv-by-accts" role="group" aria-label="Account"></span></div>'
     + '<div class="uv-chart" role="img" aria-label="Usage over time by session, its shares listed below"></div><div class="uv-tip" hidden></div><ul></ul></section>'
     // No plan, no meters: say how to get them rather than show empty charts.
@@ -406,7 +406,8 @@ function init(c) {
   c.chart = window.echarts.init(c.chartEl);
   c.chart.group = 'usage'; // one zoom and one hover line for every chart (echarts.connect)
   c.chart.on('datazoom', () => {
-    const z = c.chart.getOption().dataZoom[0];
+    const z = c.chart.getOption().dataZoom?.[0];
+    if (!z) return; // the sessions' chart, cleared while an account loads
     zoomTo(z.startValue, z.endValue - z.startValue);
     if (zoom.startValue !== z.startValue || zoom.endValue !== z.endValue) paint(); else { spanText(); ask(view.by); } // corrected: held back from all-forecast, or to an hour
   });
@@ -432,7 +433,7 @@ function sessions(css) {
   if (by.acct !== m.acct) Object.assign(by, { acct: m.acct, provider: m.provider, dir: m.dir, got: null, url: null, list: null });
   ask(by);
   const { got } = by;
-  if (!got || !by.chartEl.clientWidth) { by.listEl.textContent = ''; by.chart?.clear(); return; }
+  if (!got || !by.chartEl.clientWidth) { by.listEl.textContent = by.list = ''; by.chart?.clear(); return; }
   const rest = got.sessions.slice(TOP), rows = got.sessions.slice(0, TOP).map((s, i) => ({ ...s, slot: i }));
   if (rest.length) rows.push({ slot: TOP, buckets: rest[0].buckets.map((_, i) => rest.reduce((n, s) => n + s.buckets[i], 0)) });
   const line = (name, slot, n, of) => `<i class="uv-dot" style="background:var(--sess-${slot})"></i> <span>${esc(name)}</span> <b>${Math.round(n / of * 100)}%</b>`;
@@ -477,6 +478,7 @@ function ask(by) {
 // Draw every chart: stacked to fill the view, or on a phone stacked to scroll, each its own height.
 let painting = null;
 async function paint() {
+  if (view) view.by.el.hidden = !view.types.length; // no meters: no shares
   if (!view?.types.length) return;
   const narrow = view.narrow;
   view.range.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === rangeOf())));
@@ -502,5 +504,6 @@ function spanText() {
   const { startValue: s, endValue: e } = zoom || windowOf(view.extent, view.now), short = e - s < 2 * D;
   const when = t => short ? `${day(t)}, ${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : day(t);
   const back = Math.max(0, Math.min(e, view.now) - s), n = back >= 1.5 * D ? `${Math.round(back / D)} days` : `${Math.round(back / H)} hours`;
-  view.span.innerHTML = `<b>${when(s)} – ${when(e)}</b> · ${zoom ? `${n} shown` : SPAN[rangeOf()]}${view.by.el.hidden ? '' : ' · <button type="button" class="uv-jump">By session</button>'}`; // down to it: below the charts, a phone's screen or two away
+  view.span.firstChild.innerHTML = `<b>${when(s)} – ${when(e)}</b> · ${zoom ? `${n} shown` : SPAN[rangeOf()]}`;
+  view.span.lastChild.hidden = view.by.el.hidden; // the link down to it, below the charts, a phone's screen or two away; kept, so it keeps focus
 }

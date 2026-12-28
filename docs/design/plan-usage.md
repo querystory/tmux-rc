@@ -462,8 +462,9 @@ the sums on the charts' own axis and lists each session's share of the span on s
   and the meter would look unexplained. Grouped by the folder they ran in, with a run count,
   they name the worktree that drove it, and the label says what share ran with no pane.
 - **The unit is list-price dollars, as a weight.** The plans' formulas are not published, and
-  raw tokens overrate cache reads. It is for shares, never a bill. All models count, so a
-  model's own quota (Fable) is a part of the account's.
+  raw tokens overrate cache reads. It is for shares, never a bill. Codex calls are priced at
+  one reference rate whatever the model, as its rollouts' models change faster than a price
+  table would. All models count, so a model's own quota (Fable) is a part of the account's.
 - **Only this machine's sessions count**, as the label says. Scaling them up to the meter would
   charge them for use from elsewhere.
 - **Helpers count for the session that started them**, the one a person can open; a session

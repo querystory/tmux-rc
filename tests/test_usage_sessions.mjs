@@ -26,8 +26,7 @@ test("The fullest account's sessions show; a Codex row switches to its; a pane's
     assert.equal((await by.locator("[data-acct][aria-pressed=true]").textContent()).trim(), "Codex");
     // A new range asks for that span.
     await page.locator(".uv-bar button", { hasText: "1d" }).click();
-    await page.waitForFunction(() => document.querySelector(".uv-by li"));
-    await page.waitForTimeout(600);
+    await items.filter({ hasText: "tokenizer bench" }).waitFor({ state: "detached" }); // a week ago: not in a day
     assert.deepEqual(asked.map((q) => [q.get("provider"), Math.round((q.get("until") - q.get("since")) / 864e5)]).slice(-2), [["codex", 7], ["codex", 1]]);
     await by.locator("[data-acct]", { hasText: "Claude" }).click();
     await items.locator("a[href]").first().click();

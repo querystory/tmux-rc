@@ -45,8 +45,9 @@ def session_of(name: str) -> str:
 
 
 def rollouts(config: str | Path) -> Iterator[tuple[Path, str]]:
-    """(file, thread id) under one Codex home."""
-    for f in Path(config, "sessions").glob("*/*/*/rollout-*.jsonl"):
+    """(file, thread id) under one Codex home, archived threads' too."""
+    for f in [*Path(config, "sessions").glob("*/*/*/rollout-*.jsonl"),
+              *Path(config, "archived_sessions").glob("rollout-*.jsonl")]:
         yield f, session_of(f.name)
 
 
@@ -98,8 +99,9 @@ def claude(record: dict, about: dict) -> tuple[str, float, float] | None:
 
 def codex(record: dict, about: dict) -> tuple[str, float, float] | None:
     """A Codex rollout's model call (a token_count event), noting from its first record where
-    it ran, the thread that started it and whether `codex exec` ran it. A count repeated, or
-    copied into a resumed thread's rollout, keeps its id: the thread's running total."""
+    it ran, the thread that started it and whether `codex exec` ran it. A count repeated is
+    the same call, skipped; one copied into a resumed thread's rollout keeps its id, the
+    thread's running total."""
     p = record.get("payload")
     if not isinstance(p, dict):
         return None
@@ -110,6 +112,9 @@ def codex(record: dict, about: dict) -> tuple[str, float, float] | None:
     try:
         info = p["info"]
         u, total = info["last_token_usage"], info["total_token_usage"]["total_tokens"]
+        if total == about.get("total"):
+            return None
+        about["total"] = total
         cached = u.get("cached_input_tokens") or 0
         usage = {"input_tokens": (u.get("input_tokens") or 0) - cached,
                  "cache_read_input_tokens": cached, "output_tokens": u.get("output_tokens")}
@@ -189,7 +194,7 @@ class Spend:
                     if k not in seen and since <= at * 1000 < until:
                         row["total"] += usd
                         row["buckets"][int(at * 1000 - start) // step] += usd
-                        row["runs"].add(sid)
+                        row["runs"].add(about.get("parent") or sid)  # a helper is its run's
                     seen.add(k)
         sessions = sorted(({**r, "runs": len(r["runs"])} for r in rows.values() if r["total"]),
                           key=lambda r: -r["total"])

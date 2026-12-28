@@ -124,10 +124,12 @@ def test_codex_threads_helpers_and_headless_runs(tmp_path):
     rollout = lambda t: day / f"rollout-2027-01-15T08-00-00-{t}.jsonl"  # noqa: E731
     index = {"id": THREAD + "1", "thread_name": "Prune"}
     (tmp_path / "session_index.jsonl").write_text(json.dumps(index) + "\n")
-    # $10 per 1M output, $1.25 fresh input, $0.125 cached; a repeated count is one call.
+    # $10 per 1M output, $1.25 fresh input, $0.125 cached.
+    # A repeat, even out of the window, stays the first call's; an archived thread counts.
     write(rollout(THREAD + "1"), meta(THREAD + "1"), count(1, 10, out=100_000),
-          count(1, 10, out=100_000), count(2, 20, fresh=800_000, cached=8_000_000))
-    write(rollout(THREAD + "2"), meta(THREAD + "2", parent=THREAD + "1"), count(3, 5, out=100_000))
+          count(400, 10, out=100_000), count(2, 20, fresh=800_000, cached=8_000_000))
+    write(tmp_path / f"archived_sessions/rollout-2027-01-15T08-00-00-{THREAD}2.jsonl",
+          meta(THREAD + "2", parent=THREAD + "1"), count(3, 5, out=100_000))
     for n in (3, 4):  # two `codex exec` runs in one folder, and a helper of one
         write(rollout(THREAD + str(n)), meta(THREAD + str(n), None, "/w/shed", "codex_exec"),
               count(4, 5, out=200_000))
@@ -136,7 +138,7 @@ def test_codex_threads_helpers_and_headless_runs(tmp_path):
     rows = Spend().report("codex", [str(tmp_path)], START, END)["sessions"]
     assert [(r["id"], r["title"], r["headless"], r["runs"], round(r["total"], 2))
             for r in rows] == [
-        ("cwd:/w/shed", None, True, 3, 5.0), (THREAD + "1", "Prune", False, 2, 4.0)]
+        ("cwd:/w/shed", None, True, 2, 5.0), (THREAD + "1", "Prune", False, 1, 4.0)]
 
 
 def test_a_headless_claude_run_counts_for_its_folder(tmp_path):
