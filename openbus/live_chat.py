@@ -19,6 +19,7 @@ import json
 import logging
 from asyncio import Queue
 from collections import deque
+from itertools import accumulate
 
 from . import llm
 from .live_providers import Event, LiveModel, Split, ToolCall, Unreachable, tools
@@ -90,8 +91,11 @@ def restored(rows) -> tuple[str, int]:
             rows.remove(tools.pop(0))
             continue
         cut, old = "(earlier turns omitted)\n", rows[0]["text"]
-        if excess < len(old) or len(rows) == 1:
-            rows[0] = {**rows[0], "text": old[excess:]}
+        # the shortest head whose quoted size covers the excess (a newline quotes as two)
+        sizes = accumulate(len(json.dumps(c, ensure_ascii=False)) - 2 for c in old)
+        head = next((i + 1 for i, n in enumerate(sizes) if n >= excess), len(old))
+        if head < len(old) or len(rows) == 1:
+            rows[0] = {**rows[0], "text": old[head:]}
         else:
             rows.pop(0)
     text = cut + joined()

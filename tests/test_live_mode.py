@@ -318,6 +318,27 @@ def test_a_tool_line_survives_a_name_that_is_not_utf8():
     assert ws.tools == ["read_scratch plan?: no_match"]
 
 
+def test_a_send_to_a_window_that_closed_names_it_by_id(monkeypatch):
+    """A window that closes under a send is gone from the list when its tool line goes out:
+    named by its id for a reconnect, not by the error."""
+    class Closing(_Watcher):
+        gone = False
+
+        def digest(self):
+            return [d for d in super().digest() if not (self.gone and d["pane_id"] == "%1")]
+
+    def close(*_a, **_k):
+        w.gone = True
+        raise subprocess.CalledProcessError(1, "tmux")
+
+    w, ws = Closing(), _WS()
+    monkeypatch.setattr(L.tmux, "send_keys", close)
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    _run(L._handle_tool_call(ws, _Session(), _FC(args={"pane_id": "%1", "text": "ls"}), w,
+                             L._Meter("s1", "tester", P._DEFAULT[0])))
+    assert ws.tools == ["type_in_pane %1: error"]
+
+
 def test_open_pane_finds_a_window_opened_before_the_watcher_saw_it(monkeypatch):
     """resume_session returns a pane id the digest may not hold yet; tmux vouches for it,
     and it is named as the watcher would: the agent's own title over tmux's "claude", and
