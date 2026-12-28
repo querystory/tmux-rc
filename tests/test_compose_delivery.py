@@ -228,7 +228,7 @@ def test_an_agent_stopped_or_asking_as_the_title_is_typed_gets_no_enter(
     response = client.post("/api/panes/%1/send", json={
         "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
     assert (response.status_code, calls) == (409, ["/rename Garden beds"])
-    assert ("held" in response.json()["detail"]) == asks  # the phone queues it for the question
+    assert isinstance(response.json()["detail"], dict) == asks  # held: the phone queues it
 
 
 ASKS = {"activity": "waiting", "waiting_on": "user"}
