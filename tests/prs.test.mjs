@@ -32,6 +32,7 @@ test("the line shows only what there is to weigh", () => {
   const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "mixed"], ["Performance", "mixed"]].map(([name, word]) => ({ name, word }));
   assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
   assert.deepEqual(chips({ impact: null, flags: [] }), []);
+  assert.deepEqual(chips({ impact: null, flags: [], approved: { ana: false, bo: true, cy: false } }), ["Approved by ana, cy", "bo approved an earlier version"]);
 });
 
 test("a diff is text, and says what it leaves out", () => {

@@ -637,11 +637,14 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
 
 def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(world):
     world.prs = [exported(1, pr_requested_reviewers='["ana"]')]
-    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet.")]
+    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet."),
+                    event(1, "bo", detail="APPROVED", text=""),  # and cy's, before the commit
+                    event(1, "cy", detail="APPROVED", text="", at="2000-01-01T00:00:00Z")]
     world.write()
     world.pane(1)
     card = world.look()[1]
     assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
+    assert card["approved"] == {"bo": False, "cy": True}
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):
