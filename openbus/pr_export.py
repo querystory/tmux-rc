@@ -189,11 +189,13 @@ class Export:
 
     def disowns(self, repo: str, number: int) -> bool:
         """Whether a PR the titles don't list is none at all: one far past the newest they list
-        (a commit hash read as a PR). Above the newest by less, it may be too new for them."""
+        (a commit hash read as a PR), from a bucket's file, published whole (a folder's may be
+        half written). Above the newest by less, it may be too new for them."""
         with self._lock:
             seen, listed = self._titles
             numbers = [n for r, n in listed if r == repo.lower()]
-            return bool(seen and numbers) and number > max(numbers) + AHEAD
+            return bool(seen and numbers) and self.source.startswith("gs://") \
+                and number > max(numbers) + AHEAD
 
     @property
     def failed(self) -> bool:

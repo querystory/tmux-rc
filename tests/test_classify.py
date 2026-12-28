@@ -659,6 +659,10 @@ def test_a_short_sha_of_digits_is_no_working_pr():
     r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}),
                  repository="acme/shop-app")
     assert [p["number"] for p in r["working_prs"]] == [57, 58, 59, 60]
+    # Nor does a qualified reference to a commit cite the number it starts with.
+    r = classify(_pane(), "npm install acme/shop-app#481302e", _llm(
+        {"activity": "idle", "working_prs": guessed[:1]}), repository="acme/shop-app")
+    assert not r.get("working_prs")
 
 
 def test_gh_hint_url_grounds_no_working_pr():

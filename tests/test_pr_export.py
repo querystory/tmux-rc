@@ -254,20 +254,17 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
         pr_titles.fetch_pr("elsewhere/shed", 1)
 
 
-def test_a_number_the_export_cannot_hold_is_missing(monkeypatch, tmp_path):
+def test_a_number_far_past_a_buckets_newest_is_missing(bucket, monkeypatch):
     """A link to a number that is no PR (a commit hash read as one) goes: one far past the
-    newest the export lists. One just past it may be too new for it, and stays."""
-    monkeypatch.setattr(pr_titles, "run_gh", lambda *_, **__: pytest.fail("asked GitHub"))
-    (folder := tmp_path / "local").mkdir()
-    fifth = ROW.splitlines()[1].replace("garden,1,", "garden,5,").replace("/pull/1,", "/pull/5,")
-    (folder / "github_prs.csv").write_text(ROW + fifth + "\n")
-    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(folder))
-    export = Export(tmp_path / "copy")
-    monkeypatch.setattr(pr_export, "shared", lambda: export)
-    assert pr_titles.fetch_pr("example-org/garden", 5)["state"] == "OPEN"
-    assert pr_titles.fetch_pr("example-org/garden", 3) is None  # a folder may be half written
-    assert pr_titles.fetch_pr("example-org/garden", 481302) == {"title": None, "state": "MISSING"}
-    assert pr_titles.fetch_pr("example-org/garden", 6 + pr_export.AHEAD - 1) is None
+    newest a bucket's export lists. One just past it may be too new for it, and stays; and a
+    folder's export may be half written, so it proves nothing."""
+    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
+    assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) == {
+        "title": None, "state": "MISSING"}
+    assert pr_titles.fetch_pr("example-org/garden", 1 + pr_export.AHEAD) is None
+    bucket.export.source = "~/export"
+    assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) is None
 
 
 def test_a_file_cut_as_it_is_opened_stays_cut_though_its_name_is_replaced(tmp_path):
