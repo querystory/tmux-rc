@@ -182,7 +182,9 @@ class Line:
         self.changed = asyncio.Event()
         self.over = False
         self.status = {"type": "status", "status": "connecting"}  # as last told
-        self.work: asyncio.Task | None = None  # its session, from before the browser opens
+        self.work: asyncio.Task | None = None  # its session (run)
+        self.heard: asyncio.Queue = asyncio.Queue()  # from the device, for the session
+        self.begun = False  # the session reads it, so an End is its to act on
         self.telling = asyncio.Lock()  # one message at a time to this page, in order
 
     @classmethod
@@ -236,7 +238,24 @@ class Line:
                         self.ws = None
             return
 
+    async def run(self, session) -> None:
+        """`session`, a Dive from its browser's start, until it ends or `over` cancels it: the
+        user's End counts from the first moment, before there is a paid call to end."""
+        self.work, hearing = asyncio.ensure_future(session), asyncio.ensure_future(self.listen())
+        if self.over:
+            self.work.cancel()
+        try:
+            await self.work
+        finally:
+            hearing.cancel()
+
     async def receive_json(self) -> dict:
+        self.begun = True
+        if (message := await self.heard.get()) is None:
+            raise WebSocketDisconnect(1001)
+        return message
+
+    async def listen(self) -> None:
         while not self.over:
             ws = self.ws
             if not ws:
@@ -248,14 +267,17 @@ class Line:
             try:
                 await asyncio.wait({heard, changed}, return_when=asyncio.FIRST_COMPLETED)
                 if heard.done():
-                    return heard.result()
+                    self.heard.put_nowait(message := heard.result())
+                    if message.get("action") == "stop" and not self.begun:
+                        self.over = True
+                        self.work.cancel()
             except (WebSocketDisconnect, RuntimeError, ValueError):
                 if self.ws is ws:
                     self.ws = None
             finally:
                 heard.cancel()
                 changed.cancel()
-        raise WebSocketDisconnect(1001)
+        self.heard.put_nowait(None)
 
 
 # --- The browser. ---
@@ -303,7 +325,6 @@ class Dive:
 
     def __init__(self, tell, zone: str | None = None):
         self.base, self.tell, self.zone, self.looked = "", tell, zone, None
-        self.submits = False  # the step under way sends a form, so a write must follow
         self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
         # How each read and each write of the step under way ended (Gate).
         self.asked: list[asyncio.Future] = []
@@ -495,10 +516,9 @@ class Dive:
     async def run(self, steps: list[dict]) -> dict:
         """The steps in order, until one can't be done or the user takes over."""
         async with self.lock:
-            mine, done, why = self.turn, 0, None
+            mine, done, saved, why = self.turn, 0, 0, None
             for step in steps[:STEPS]:
                 self.asked, self.held = asked, held = [], []
-                self.submits = False
                 try:
                     async with self.hands:
                         if mine != self.turn:
@@ -512,13 +532,8 @@ class Dive:
                     if asked:  # a send may look something up first
                         _, slow = await asyncio.wait(asked, timeout=READ_SECONDS)
                         await self._settle()
-                    for _ in range(10):  # its write may start a moment late
-                        if held or not self.submits:
-                            break
-                        await asyncio.sleep(0.1)
-                    if not held and (slow or self.submits):
-                        raise StepError("the app sent nothing yet: look for why before trying "  # noqa: TRY301
-                                        "again" if self.submits else "the app is still loading")
+                    if slow and not held:
+                        raise StepError("the app is still loading")  # noqa: TRY301
                 except StepError as e:
                     why = str(e)[:300]
                     break
@@ -528,10 +543,13 @@ class Dive:
                                "yet" if waiting else next(filter(None, (
                                    e.result() for e in held)), None)):
                         break
+                    saved += len(held)
                     await self._settle()
             with suppress(StepError):
                 await self.look()
             return {"status": "stopped" if why else "ok", "steps_done": done,
+                    # What got through to tmux-rc: 0 after a send means it did not go.
+                    "sent_or_changed": saved,
                     **({"reason": why} if why else {})}
 
     async def _settle(self) -> None:
@@ -568,13 +586,12 @@ class Dive:
             if at["select"] and what == "type":
                 await self._on(frame, f"choose({ref}, {json.dumps(str(step.get('text') or ''))})")
                 return
-            self.submits = await self.click(x0 + at["x"], y0 + at["y"]) and what == "click"
+            await self.click(x0 + at["x"], y0 + at["y"])
             if what == "type":
                 await self._key("a", 65, commands=["selectAll"])
                 self.typed = str(step.get("text") or "")
                 await self.cdp.call("Input.insertText", self.ui, text=self.typed)
                 if step.get("enter"):
-                    self.submits = at["form"]
                     await self._key("Enter", 13)
         elif what == "scroll":
             at = await self._on(frame, f"place({ref})" if step.get("ref") else "area()")
@@ -594,8 +611,7 @@ class Dive:
     async def _mouse(self, kind: str, x: float, y: float, **more) -> None:
         await self.cdp.call("Input.dispatchMouseEvent", self.ui, type=kind, x=x, y=y, **more)
 
-    async def click(self, x: float, y: float) -> bool:
-        """Whether it was on a button that sends a form."""
+    async def click(self, x: float, y: float) -> None:
         main, _ = await self._frames()
         at = await self._on(main, f"steady({x}, {y})")
         x, y = at["x"], at["y"]
@@ -605,7 +621,6 @@ class Dive:
         await self._mouse("mouseMoved", x, y)
         for kind in ("mousePressed", "mouseReleased"):
             await self._mouse(kind, x, y, button="left", clickCount=1)
-        return at["submits"]
 
     async def scroll(self, x: float, y: float, by: float) -> None:
         await self.tell({"type": "dive_at", "x": x, "y": y})
@@ -706,25 +721,29 @@ async def surface(app, tell, zone: str | None = None):
 @asynccontextmanager
 async def _browser(exe: str, dive: Dive):
     """Its browser, on the pipe `dive.cdp` speaks, with the app and the call's page open."""
-    (to_read, to_write), (from_read, from_write) = os.pipe(), os.pipe()
-    with tempfile.TemporaryDirectory(prefix="tmux-rc-dive-", ignore_cleanup_errors=True) as profile:
+    # Files, not bare descriptors: closed whenever its start is cut short.
+    (to_read, to_write), (from_read, from_write) = (
+        (os.fdopen(r, "rb", 0), os.fdopen(w, "wb", 0)) for r, w in (os.pipe(), os.pipe()))
+    with (to_read, to_write, from_read, from_write,
+          tempfile.TemporaryDirectory(prefix="tmux-rc-dive-",
+                                      ignore_cleanup_errors=True) as profile):
+        its = to_read.fileno(), from_write.fileno()
         argv = [*_isolated(exe, profile, dive.base), "--remote-debugging-pipe",
                 "--autoplay-policy=no-user-gesture-required", "--disable-smooth-scrolling",
                 "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                 # A sandboxed scratch page in the app's own process, so one connection reaches it.
                 "--disable-features=IsolateSandboxedIframes", "--block-new-web-contents",
                 "about:blank"]
-        with _shell(["sh", "-c", f'exec "$@" 3<&{to_read} 4>&{from_write}', "sh", *argv],
-                    pass_fds=(to_read, from_write), stdout=subprocess.DEVNULL,
+        with _shell(["sh", "-c", f'exec "$@" 3<&{its[0]} 4>&{its[1]}', "sh", *argv],
+                    pass_fds=its, stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL) as proc:
-            os.close(to_read)
-            os.close(from_write)
+            to_read.close()
+            from_write.close()
             loop = asyncio.get_running_loop()
             reader = asyncio.StreamReader(limit=2**26)
-            await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(reader),
-                                         os.fdopen(from_read, "rb", 0))
-            writer, _ = await loop.connect_write_pipe(asyncio.BaseProtocol,
-                                                      os.fdopen(to_write, "wb", 0))
+            hears, _ = await loop.connect_read_pipe(
+                lambda: asyncio.StreamReaderProtocol(reader), from_read)
+            writer, _ = await loop.connect_write_pipe(asyncio.BaseProtocol, to_write)
             dive.cdp = _Cdp(reader, writer, dive._heard)  # noqa: SLF001
             dive.pid = proc.pid
             listen = asyncio.ensure_future(dive.cdp.listen())
@@ -749,3 +768,4 @@ async def _browser(exe: str, dive: Dive):
                     task.cancel()
                 await asyncio.gather(*work, *dive.tasks, return_exceptions=True)
                 writer.close()
+                hears.close()

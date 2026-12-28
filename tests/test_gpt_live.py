@@ -607,7 +607,7 @@ def test_a_page_coming_back_to_an_ended_dive_does_not_start_another(monkeypatch,
 
 
 @pytest.mark.parametrize(("at", "done"), [
-    ("before", []), ("offer", ["browser"]), ("post", ["browser", "paid"])])
+    ("before", []), ("offer", ["browser"]), ("post", ["browser", "paid"]), ("end", ["browser"])])
 def test_a_replaced_dive_stops_wherever_its_start_had_got_to(monkeypatch, app, at, done):
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
     calls = []
@@ -628,6 +628,8 @@ def test_a_replaced_dive_stops_wherever_its_start_had_got_to(monkeypatch, app, a
 
         async def offer(self):
             await replaced("offer")
+            if at == "end":
+                await asyncio.sleep(5)
 
         async def accept(self, _):
             calls.append("accepted")
@@ -645,9 +647,12 @@ def test_a_replaced_dive_stops_wherever_its_start_had_got_to(monkeypatch, app, a
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
     url = "/api/live-mode?mode=dive&fresh=1&session=new&model=GPT-Live%201.2"
     with pytest.raises(WebSocketDisconnect) as ended, app.websocket_connect(url) as ws:
+        if at == "end":  # the user's own
+            ws.send_json({"action": "stop"})
         while True:
             assert ws.receive_json()["type"] == "status"
-    assert (ended.value.code, ended.value.reason) == (1008, "Another Dive started")
+    assert (ended.value.code, ended.value.reason) == (
+        (1000, "") if at == "end" else (1008, "Another Dive started"))
     assert calls == done
 
 

@@ -62,11 +62,12 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
         await dive.told("dive_hand", {"x": 5, "y": 5})  # the user's own tap, too
         return await dive.run([{"do": "scroll"}, {"do": "back"}])
     assert asyncio.run(go()) == {
-        "status": "stopped", "steps_done": 0, "reason": "the app did not answer in time"}
+        "status": "stopped", "steps_done": 0, "sent_or_changed": 0,
+        "reason": "the app did not answer in time"}
 
 
 @pytest.mark.parametrize(("ended", "does"), [
-    (None, {"status": "ok", "steps_done": 2}),  # and the second step goes ahead
+    (None, {"status": "ok", "steps_done": 2, "sent_or_changed": 2}),  # both
     ("the user did not allow it, so it was not done", {"status": "stopped", "steps_done": 1}),
     ("tmux-rc refused it (409)", {"status": "stopped", "steps_done": 1}),
     ("", {"status": "stopped", "steps_done": 1}),  # no one has answered yet
@@ -92,7 +93,7 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
         return await dive.run([{"do": "click"}, {"do": "click"}])
     got = asyncio.run(go())
     why = got.pop("reason", None)
-    assert got == does
+    assert got == {"sent_or_changed": 0, **does}
     assert why == ended or (ended == "" and why.startswith("waiting for the user"))
 
 
@@ -221,6 +222,7 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkey
         line = D.Line.current = D.Line(first, "mine")
         line.dive = D.Dive(line.send_json)
         line.dive.cards["a"] = {"type": "dive_ask", "id": "a"}, None
+        listening = asyncio.ensure_future(line.listen())
         reading = asyncio.ensure_future(line.receive_json())
         first.inbox.put_nowait(None)
         await asyncio.sleep(0.01)
@@ -249,12 +251,28 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkey
         with pytest.raises(WebSocketDisconnect):
             await line.receive_json()
         assert not await D.Line.rejoined(second, "mine")
-        monkeypatch.setattr(D, "CLOSE_SECONDS", 0.01)  # a page that never takes it in
-        line = D.Line(Phone(), "stuck")
+        await listening
+        monkeypatch.setattr(D, "CLOSE_SECONDS", 0.2)  # for all of it, on a page stuck throughout
+        line = D.Line(stuck := Phone(), "stuck")
+        stuck.close = lambda *_: asyncio.sleep(9)
         await line.telling.acquire()
-        await asyncio.wait_for(line.end(last={"type": "error"}), 0.1)
+        await asyncio.wait_for(line.end(last={"type": "error"}), 0.35)
         assert line.ws is None
     asyncio.run(main())
+
+
+def test_a_call_cut_off_is_told_though_the_screen_is_still(monkeypatch):
+    monkeypatch.setattr(D, "VIEW_SECONDS", 0.01)
+
+    async def nothing(_):
+        pass
+
+    async def cut(*_):
+        return "failed"
+    dive = D.Dive(nothing)
+    dive._run, dive.peer = cut, "peer"
+    with pytest.raises(D.live_providers.Unreachable, match="cut off"):  # whose words are shown
+        asyncio.run(asyncio.wait_for(dive._show(), 1))
 
 
 def test_no_browser_greys_it_out_with_the_reason(monkeypatch):

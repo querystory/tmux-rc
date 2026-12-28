@@ -1994,7 +1994,7 @@ def pick(label: str | None, *, text: bool = False) -> live_providers.LiveModel |
 
 
 async def _dive(line, websocket, watcher, meter) -> None:
-    """A Dive from its browser's start, as one task, so another can end it at any point."""
+    """A Dive from its browser's start (dive.Line.run)."""
     from . import gpt_live  # noqa: PLC0415 - as in live_mode
 
     await line.send_json({"type": "status", "status": "connecting"})
@@ -2055,10 +2055,7 @@ async def live_mode(websocket: WebSocket) -> None:
                        fresh=bool(websocket.query_params.get("fresh")))
         if use_gpt:
             if dive:
-                line.work = asyncio.ensure_future(_dive(line, websocket, watcher, meter))
-                if line.over:  # another took its place already
-                    line.work.cancel()
-                await line.work
+                await line.run(_dive(line, websocket, watcher, meter))
             else:
                 await gpt_live.run_session(websocket, watcher, meter)
         else:
@@ -2068,7 +2065,7 @@ async def live_mode(websocket: WebSocket) -> None:
     except asyncio.CancelledError:
         if not (dive and line.over):  # the daemon is stopping
             raise
-        reason = "replaced"
+        reason = "stop" if dives.Line.current is line else "replaced"
     except Exception as e:  # noqa: BLE001 - the session's last stop: report it, never crash the WS
         reason, outcome = "error", f"error: {type(e).__name__}"  # the class, never provider text
         meter.rec.event("error", error=repr(e))  # local, so the provider's words are kept

@@ -100,14 +100,13 @@ async def main():
         told = await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
                              "text": "Hold until Friday\\nthen ask"},
                             {"do": "click", "ref": await at(d, 'button "Send message"')}])
-        assert told == {"status": "ok", "steps_done": 2}
+        assert told == {"status": "ok", "steps_done": 2, "sent_or_changed": 1}
         assert len(out["cards"]) == asked, out
-        # A Send that sends nothing, as when the app finds why not, is told every time.
+        # A Send that sends nothing, as when the app finds why not, is told.
         await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
             (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, { capture: true }); 1''')
         await d.run([{"do": "type", "ref": await at(d, "field", "Message"), "text": "hi"}])
-        out["unsent"] = [await d.run([{"do": "click", "ref": await at(d, "Send message")},
-                                      *more]) for more in ([], [{"do": "back"}])]
+        out["unsent"] = await click(d, "Send message")
         await d._run(d.ui, "location.href = 'http://example.org/'; 1")
         await asyncio.sleep(0.5)
         out["at"] = await d._run(d.ui, "location.pathname")
@@ -127,9 +126,7 @@ print(json.dumps(out))
     assert got["export"] == 403
     assert got["typed"] == ["Hold until Friday\nthen ask"], got
     assert got["at"] == "/m/"
-    for unsent in got["unsent"]:
-        assert (unsent["status"], unsent["steps_done"]) == ("stopped", 1)
-        assert "sent nothing" in unsent["reason"]
+    assert got["unsent"] == {"status": "ok", "steps_done": 1, "sent_or_changed": 0}
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]
 

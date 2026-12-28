@@ -75,18 +75,17 @@ globalThis.divePage ||= (() => {
     const box = el.getBoundingClientRect(), select = el.tagName === "SELECT";
     if (reachable(el, box) !== true) refuse(`${id} is covered by something else`);
     if (type) wrote = el.closest("form");
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2, select, form: !!el.closest("form") };
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, select };
   }
   // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.
   async function steady(x, y) {
-    const el = document.elementFromPoint(x, y), field = document.activeElement, button = el?.closest("button");
-    const is = { own: !!wrote && el?.closest("form") === wrote, submits: !!button?.form && button.type === "submit" };
-    if (!el || !typed(field) || field.contains(el)) return { x, y, ...is };
+    const el = document.elementFromPoint(x, y), field = document.activeElement, own = !!wrote && el?.closest("form") === wrote;
+    if (!el || !typed(field) || field.contains(el)) return { x, y, own };
     const was = el.getBoundingClientRect(); field.blur();
     await new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); });
     const now = el.getBoundingClientRect();
-    return { x: x + now.left - was.left, y: y + now.top - was.top, ...is };
+    return { x: x + now.left - was.left, y: y + now.top - was.top, own };
   }
   // A native select draws its menu outside the page, where no click reaches: set it here.
   function choose(id, text) {
