@@ -104,9 +104,9 @@ is left alone.
 
 The model trace log, when `TMUXRC_LLM_LOG` turns one on, and the replay capture
 (`TMUXRC_LLM_CAPTURE`) are emptied whole, along with
-the full log kept beside each (`<file>.1`). A trace entry is a screen and the model's answer;
-the capture also keeps each system prompt once and whole inputs (transcript excerpts, scratch
-page text). Neither names its session, so removing only
+the full log kept beside each (`<file>.1`). A trace entry is the tail of a screen and the
+model's answer; a capture entry is the whole input (a screen, transcript excerpts or scratch
+page text) and its answer, with each system prompt kept once. Neither names its session, so removing only
 this session's would be a guess. Losing the rest costs little in a debugging log. That cost
 is also why tracing is off by default: it used to run for everyone, in a world-readable
 file that Expunge never touched, and not writing the text protects it better than any

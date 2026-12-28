@@ -160,8 +160,10 @@ def dated():
 
 
 def vertex_region() -> str:
-    """The region the client is given; blank means unset, not the SDK's own fallback."""
-    return os.environ.get("VERTEX_AI_REGION_GEMINI") or "global"
+    """The region the client is given, and a capture names: blank leaves it to the SDK's own
+    fallback, named here so a replay can tell regions apart."""
+    return os.environ.get("VERTEX_AI_REGION_GEMINI", "global") or os.environ.get(
+        "GOOGLE_CLOUD_LOCATION", "")
 
 
 def destination(endpoint) -> str:

@@ -53,7 +53,8 @@ def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
     prompts, calls, rates, lost = {}, [], [(0, None)], 0
     for part in (path + ".1", path):  # the log kept aside is the older one
         mine, seen, made = [], [], 0  # this kind's replayable calls; every call's time
-        with suppress(FileNotFoundError), open(part, encoding="utf-8", opener=_owner_only) as f:
+        # Bytes: json.loads skips a line of damaged UTF-8 (a ValueError) like any other.
+        with suppress(FileNotFoundError), open(part, "rb", opener=_owner_only) as f:
             for line in f:
                 try:
                     rec = json.loads(line)
@@ -87,6 +88,12 @@ def lines(output) -> list[str]:
                    for c in text).split("\n")
 
 
+def home(model: str) -> str:
+    """The project and region a Vertex model name carries ("projects/P/locations/R/..."), or
+    "" for one the client's own project and region serve."""
+    return model.partition("/publishers/")[0] if model.startswith("projects/") else ""
+
+
 def pricer(llm, endpoint, named: str | None, given: list[float] | None):
     """cost(model, usage) in USD, or None where the model's rates aren't known."""
     configured = endpoint.model if endpoint else llm._MODEL  # noqa: SLF001
@@ -96,6 +103,7 @@ def pricer(llm, endpoint, named: str | None, given: list[float] | None):
     def public(model: str):  # a compatible endpoint's models have none
         if endpoint:
             return None
+        model = model.rpartition("/")[2]  # "models/m", "publishers/google/models/m": m's
         if model in llm._RATES:  # noqa: SLF001
             return llm.rates(model)
         return llm.DEFAULT_RATES if model == llm.DEFAULT_MODEL else None
@@ -181,10 +189,8 @@ def main(argv: list[str] | None = None) -> int:
 
     for c in calls[-a.n:]:
         system = c["system"]
-        # On Vertex, a model named by its full resource path carries its own project: a different
-        # model there, or in place of it, would go elsewhere.
-        moved = (dest.startswith("vertex:") and a.model and a.model != c["model"]
-                 and "/" in a.model + c["model"])
+        # On Vertex, a model named by its full resource path carries its own project and region.
+        moved = dest.startswith("vertex:") and a.model and home(a.model) != home(c["model"])
         if c.get("dest") != dest or moved:
             skipped["captured at another destination"] += 1  # never send it elsewhere
             continue

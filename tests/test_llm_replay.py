@@ -29,7 +29,8 @@ def capture(tmp_path):
     rows += [_call(day) for day in range(3)]
     rows.append({**_call(0, None), "kind": "summary", "output": "x"})
     rows += [None, {"kind": "parse"}]  # valid JSON, not capture lines
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows) + '{"cut off')
+    path.write_bytes(("".join(json.dumps(r) + "\n" for r in rows) + '{"cut off\n').encode()
+                     + b'{"damaged": "\xff"}')
     return path
 
 
@@ -115,6 +116,10 @@ def test_calls_from_elsewhere_or_without_their_prompt_never_go_out(tmp_path, ask
     path.write_text(json.dumps({**_call(0, None), "model": "projects/b/models/m"}) + "\n")
     assert llm_replay.main(["--capture", str(path), "--model", "m"]) == 1  # project b's, not ours
     assert not ask
+    path.write_text(json.dumps(_call(0, None)) + "\n")
+    assert llm_replay.main(["--capture", str(path), "--model", "publishers/google/models/n"]) == 0
+    assert len(ask) == 1  # the same project and region, by another name
+    ask.clear()
     monkeypatch.setattr(llm, "destination", lambda _endpoint: "openai:gateway")  # one URL for all
     path.write_text(json.dumps({**_call(0, None, "openai:gateway"), "model": "vendor/old"}) + "\n")
     assert llm_replay.main(["--capture", str(path), "--model", "vendor/new"]) == 0
@@ -219,10 +224,10 @@ def test_a_call_with_no_usage_reported_is_not_priced_as_free(tmp_path, ask, caps
 def test_each_price_override_stands_alone(monkeypatch):
     monkeypatch.setenv("TMUXRC_IN_PER_M", "10")
     monkeypatch.delenv("TMUXRC_OUT_PER_M", raising=False)
-    for model in (llm.QUALITY, "unpriced"):
+    for model in (llm.QUALITY, f"models/{llm.QUALITY}", "unpriced"):
         monkeypatch.setattr(llm, "_MODEL", model)
         assert llm_replay.pricer(llm, None, None, None)(model, (10**6, 0, 10**6, 0.0)) == (
-            10 + llm.rates(llm.QUALITY)[1] if model == llm.QUALITY else None)
+            10 + llm.rates(llm.QUALITY)[1] if llm.QUALITY in model else None)
 
 
 def test_the_diff_shows_invisible_differences():
