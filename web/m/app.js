@@ -1609,7 +1609,7 @@ function renderRichContent(pane) {
   const askKey = ask && linkKey(ask.href), isAsk = (link) => !!askKey && linkKey(link.href) === askKey;
   const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => !isAsk(link)));
   const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
-  renderLinks($("ask-link"), ask && !asked(ask) ? [all.pages.find(isAsk) || ask] : [], true);
+  renderLinks($("ask-link"), ask && !asked(ask) ? [{ ...ask, ...all.pages.find(isAsk), href: ask.href }] : [], true); // its page, at the address asked: the row is keyed by it
   show("link-section", !!(links.length || prs.length || pages.length));
   for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
   // Three of each kind (every PR the question names); the header unfolds the rest of the PRs, or opens all the pages.
