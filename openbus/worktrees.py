@@ -15,11 +15,11 @@ logger = logging.getLogger(__name__)
 REFRESH = 900  # a scan is a git call per pane and per repository
 
 
-def _git(*args: str) -> str | None:
+def _git(*args: str, timeout: float = 10) -> str | None:
     """No optional locks: a scan must never take an index.lock an agent then hits."""
     try:
         return subprocess.run(["git", "--no-optional-locks", *args], capture_output=True,
-                              text=True, timeout=10, check=True).stdout
+                              text=True, timeout=timeout, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
 

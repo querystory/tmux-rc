@@ -58,7 +58,7 @@ func creates(line []byte) bool {
 // (||), whose URL may be the fallback's.
 var (
 	prCreate = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*gh(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+pr(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+create\b`)
-	quoted   = regexp.MustCompile(`'[^']*'|"(?:\\.|[^"\\])*"`)
+	quoted   = regexp.MustCompile(`\\.|'[^']*'|"(?:\\.|[^"\\])*"`) // an escape first: \' opens no quote
 	prURL    = regexp.MustCompile(`(?m)^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+\s*$`)
 )
 

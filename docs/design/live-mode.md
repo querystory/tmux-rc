@@ -45,7 +45,15 @@ in both directions; audio messages carry their playback rate, and the server req
 40 ms microphone batches. Muting the mobile mic disables the capture track but keeps
 silent audio flowing, so the Live clock and backend speech continue. There is no VAD
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
-timestamps provide display-only gap grouping; overlapping fragments never run tools.
+timestamps group captions for display, and never run tools. GPT-Live sends no event when
+the user talks over its voice, and its docs leave the queued audio to the client, so each
+caption of the user's words tells the phone the user is speaking, and the phone drops the
+voice queued to start more than 0.3 s past what it is playing: the backlog a stall leaves,
+which it otherwise played out after the user said stop. The cut is by a chunk's start, so a
+chunk that starts inside the 0.3 s plays whole, and the voice can run on by up to 0.3 s plus
+that chunk's length; cutting mid-chunk would buy a few tenths of a second for more code. With no backlog nothing is dropped, so a
+caption that is not the user talking over it (a late one, or a pane hint GPT-Live has
+captioned as the user's words) costs nothing; while the phone is muted it is ignored.
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every
@@ -204,10 +212,14 @@ The shared handler:
 
 Deliberately **absent**: pane switching (the model doesn't need focus to act —
 `send_keys` targets any pane), pane creation ("open claude in a new pane in ~/src/x" is
-the obvious v0.2; `POST /api/windows` already opens configured launchers),
+the obvious v0.2; `POST /api/windows` already opens configured launchers), and
 kill/destroy (destructive, needs the risk tiers in
-[the control plane](agentic-control-plane.md)), and any read tool for pane state (state
-is pushed, not pulled). Scratch pages are the one thing pulled; see below.
+[the control plane](agentic-control-plane.md)). Pane state is pushed as summaries; three
+things are pulled on demand: a scratch page (below), the page list as it stands
+(read_scratch with no folder, newest made first), and one pane with read_pane: the end of
+its screen and, for a Claude or Codex agent, its last turns with each one's time, from its
+transcript, within 8,000 characters. That is for saying what a window did rather than
+guessing from its summary.
 
 ## Scratch pages: an index pushed, a page pulled
 
@@ -604,10 +616,9 @@ pane idle for two days over the window titled "acmelinux codex installation", an
 named it only by its tmux address, so nothing on it said which window that was. The card
 now names the pane as the list row does (title, tool and session chip, "example-app · codex in
 example-app"), and Open lets the user look before answering. It used to lead with the window
-number and append the tmux address, but the phone shows the number only in a row's small
-print and the address nowhere, so leading with them read as jargon on the one surface
+number and append the tmux address, but the phone's rows show neither, so leading with them read as jargon on the one surface
 where the user must recognise the target; the address now goes only to the audit record. The window number comes back only to tell two otherwise
-identical panes apart, since nothing else on their rows differs. Opening does not answer
+identical panes apart, on the card, their list rows and the Send sheet alike. Opening does not answer
 the card: it stays pending on the chat bubble until Send or Cancel, since looking is the
 point and a card that resolved on navigation would force a choice before the look.
 
