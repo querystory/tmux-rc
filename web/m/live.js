@@ -195,8 +195,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const follow = following();
     let row = !newSegment && voiceRow(role);
     // Words joining a bubble that said nothing yet (just an Open button) come after any tool
-    // line past it: those go above it, so a restore replays what happened in order.
-    if (row && !row.said) { const rows = [...log.children]; rows.slice(rows.indexOf(row) + 1).filter((r) => r.hidden).forEach((r) => log.insertBefore(r, row)); }
+    // line right after it: those go above it, so a restore replays what happened in order.
+    if (row && !row.said) { const rows = [...log.children]; for (const r of rows.slice(rows.indexOf(row) + 1)) { if (!r.hidden) break; log.insertBefore(r, row); } }
     if (!row) {
       row = document.createElement("div"); row.className = "voice-entry";
       row.dataset.role = role; row.hidden = role === "tool"; // a tool line is kept for restore, unseen
@@ -553,7 +553,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       }
       else if (message.type === "typed") {
         heard.add(message.label);
-        add("typed", `${message.label}: ${message.text}`).lastChild.innerHTML = drawn(message)
+        add("typed", `${message.label}: ${message.text}${message.submitted ? " (Enter)" : ""}`).lastChild.innerHTML = drawn(message)
           ? action({ ...message, enter: message.submitted }, true) : `${paneTag(message.pane_id, message.label)}: ${esc(message.text)}`;
         // A delivery out of any turn (a parked card approved after a reconnect) is its card alone.
         if (current.turns || !current.text) current.delivered.set(message.pane_id, message.label);

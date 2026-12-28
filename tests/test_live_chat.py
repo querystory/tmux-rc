@@ -401,6 +401,8 @@ def test_restored_text_is_bounded_to_its_tail():
     asyncio.run(s.restore([{"role": "user", "text": "x" * C.RESTORED_CHARS},
                            {"role": "model", "text": "end?"}]))
     assert "(earlier turns omitted)" in s._restored and s._restored.count("x") < C.RESTORED_CHARS
+    alone, _ = C.restored([{"role": "user", "text": "x" * 2 * C.RESTORED_CHARS}])
+    assert '\nUser: "xxx' in alone and 'xxx"\n' in alone  # its tail, still labelled and quoted
 
 
 def test_restored_tool_lines_give_way_to_turns():

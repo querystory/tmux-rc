@@ -82,13 +82,19 @@ def restored(rows) -> tuple[str, int]:
     def joined():  # quoted, so no row's text can close the block and speak outside it
         return "\n".join(f"{_RESTORED_ROLES[r['role']]}: "
                          + json.dumps(r["text"], ensure_ascii=False) for r in rows)
-    # Over the cap, tool lines go first, oldest first: every turn is still on the phone.
-    tools = [r for r in rows if r["role"] == "tool"]
-    while tools and len(joined()) > RESTORED_CHARS:
-        rows.remove(tools.pop(0))
-    text = joined()
-    if len(text) > RESTORED_CHARS:
-        text = "(earlier turns omitted)\n" + text[-RESTORED_CHARS:]
+    # Over the cap whole rows go, tool lines first (every turn is still on the phone), then
+    # the oldest turns; a turn too long alone keeps its tail. Each kept row stays quoted.
+    tools, cut = [r for r in rows if r["role"] == "tool"], ""
+    while len(joined()) > RESTORED_CHARS:
+        if tools:
+            rows.remove(tools.pop(0))
+            continue
+        cut = "(earlier turns omitted)\n"
+        if len(rows) > 1:
+            rows.pop(0)
+        else:  # halved each pass: quoting can lengthen it
+            rows[0] = {**rows[0], "text": rows[0]["text"][len(rows[0]["text"]) // 2:]}
+    text = cut + joined()
     return (_RESTORED.format(text) if rows else ""), len(rows)
 
 

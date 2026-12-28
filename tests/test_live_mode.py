@@ -1553,7 +1553,7 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     assert not any(m["type"] == "propose" for m in ws.sent)
     # A reconnect still knows which window refused, and that the send pressed Enter.
     assert ws.tools[0].startswith("type_in_pane shell") and ws.tools[0].endswith(": rejected")
-    assert ws.tools[-1].endswith(": sent with Enter")
+    assert ws.tools[-1] == "type_in_pane shell · shell: sent"
 
 
 def test_a_bare_yes_answers_only_this_conversations_question_in_both_modes():
