@@ -17,6 +17,8 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
     for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
+    const tones = (n) => line(n).locator(".pr-chips span").evaluateAll((spans) => spans.map((s) => `${s.className || "-"} ${s.textContent}`));
+    assert.deepEqual([await tones(412), await tones(388)], [["good Simpler", "good Faster", "- Held: Split the address step into its own PR"], ["warn Can't be undone", "- Workflow changed"]]); // orange only for a downside
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
