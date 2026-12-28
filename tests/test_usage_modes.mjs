@@ -82,11 +82,11 @@ test("the session list's strip draws a ring card per window, the account by its 
   renderStrip(el, [{ provider: "claude", label: "Work", chip: '<span class="acct-badge">Work</span>', windows: [win] }], { now });
   assert.match(el.innerHTML, /class="usage-card " [^>]*style="--p:40"><i class="usage-ring">/);
   assert.ok(el.innerHTML.includes(`<small>· resets ${clock(win.resets_at, now)}</small>`));
-  assert.match(el.innerHTML, /<span><span class="acct-badge">Work<\/span> · 7d<\/span>/);
-  renderStrip(el, [{ provider: "claude", windows: [{ ...win, limit_at: now + H }] }], { now });
+  assert.match(el.innerHTML, /<span><span class="acct-badge">Work<\/span> · Weekly<\/span>/); // the window in words: "7d" beside a 5h card read as the week
+  renderStrip(el, [{ provider: "claude", windows: [{ ...win, window: "5h", limit_at: now + H }] }], { now });
   const fill = `may fill ~${clock(now + H, now)}`, reset = `resets ${clock(win.resets_at, now)}`;
   assert.ok(el.innerHTML.includes(`<small class="out">· ${fill}</small>`)); // the forecast, and the reset still beside the window
-  assert.ok(el.innerHTML.includes(`alt="" width="12" height="12">Claude · 7d · ${reset}</span>`)); // one account: the provider, by its logo
+  assert.ok(el.innerHTML.includes(`alt="" width="12" height="12">Claude · 5-hour · ${reset}</span>`)); // one account: the provider, by its logo
   assert.ok(el.innerHTML.includes(`40% used, ${fill}, ${reset};`)); // and to a screen reader, in the same words
 });
 

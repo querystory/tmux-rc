@@ -8,7 +8,7 @@
 import { load } from './atlas-charts.js';
 import { segmented } from './atlas.js';
 import { dismissable } from './header-picker.js';
-import { clock, countdown, logo, NAMES, percent, times, who } from './usage.js';
+import { clock, countdown, logo, NAMES, percent, times, who, windowName } from './usage.js';
 import { badge } from './accounts.js';
 import { esc } from './pane-model.js';
 
@@ -16,7 +16,6 @@ const H = 3600e3, D = 24 * H, NARROW = 700;
 const RANGES = { '1d': D, '7d': 7 * D, '30d': 30 * D, All: Infinity };
 const SPAN = { '1d': 'last 24 hours', '7d': 'last 7 days', '30d': 'last 30 days', All: 'all history' };
 // Windows: 5h, 7d; Gemini CLI's quotas are daily (1d).
-const title = name => name.replace(/^5h\b/, '5-hour').replace(/^1d\b/, 'Daily').replace(/^7d\b/, 'Weekly');
 const order = name => name === '5h' ? 0 : name === '7d' ? 1 : 2;
 const day = t => new Date(t).toLocaleDateString([], { month: 'short', day: 'numeric' });
 const stamp = t => new Date(t).toLocaleString([], { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
@@ -272,7 +271,7 @@ export function renderUsageView(root, all, options) {
       focusBy[card.type] = card.meters.reduce((a, b) => b.w.pct > a.w.pct ? b : a).id; // by its dirs: names need not be unique
     if (!isolated(card)) delete pickBy[card.type]; // a pick the account filter hid
     // An account's rows as one group (`uv-acct`), so a wrapping legend never parts a quota from its account.
-    const head = `<h3>${esc(title(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map((m, i, ms) => `${m.sub ? '' : '<span class="uv-acct">'}${readout(m, now, card.type)}${ms[i + 1]?.sub ? '' : '</span>'}`).join('')
+    const head = `<h3>${esc(windowName(card.type))} <small>${esc(card.type)}</small></h3>${card.meters.map((m, i, ms) => `${m.sub ? '' : '<span class="uv-acct">'}${readout(m, now, card.type)}${ms[i + 1]?.sub ? '' : '</span>'}`).join('')
       || '<span class="uv-none">Not reported for the accounts selected</span>'}`;
     if (card.head !== head) { // against what was written: the DOM re-spells entities, and a rewrite drops focus, so it is put back
       const was = card.headEl.contains(document.activeElement) && document.activeElement.dataset.id;
@@ -281,7 +280,7 @@ export function renderUsageView(root, all, options) {
     }
     mark(card.headEl, card.type);
     // The chart in words: what the canvas shows past the heading's numbers.
-    card.chartEl.setAttribute('aria-label', `${title(card.type)} usage over time. ${card.meters.map(m => `${m.name}: ${(m.w.past || []).length} earlier windows loaded, `
+    card.chartEl.setAttribute('aria-label', `${windowName(card.type)} usage over time. ${card.meters.map(m => `${m.name}: ${(m.w.past || []).length} earlier windows loaded, `
       + `${m.hits.length ? `${m.hits.length} hit the limit, the last ${stamp(Math.max(...m.hits))}` : 'none hit the limit'}; now ${percent(m.w.pct)}%`
       + (m.w.projected != null ? `, ${Math.round(m.w.projected)}% by the reset at this pace` : '')).join('. ')}. Plus and minus zoom, left and right arrows pan.`);
   }
