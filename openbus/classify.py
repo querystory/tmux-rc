@@ -632,8 +632,8 @@ def superseded_ask(card: dict, text: str, reply: str | None) -> str | None:
     does not show settles nothing. A command it handed over may be handed over again
     ("run the command above"), so a `! command` stays the model's call."""
     prompt = _question_prompt(card.get("question"))
-    offers = [o for o in card.get("offers") or () if isinstance(o, str) and not o.startswith("!")
-              and card.get("activity") != "quota_blocked"]  # a stopped tool's, not the turn's
+    offers = [o for o in card.get("offers") or () if isinstance(o, str)  # a stopped tool's
+              and not o.lstrip().startswith("!") and card.get("activity") != "quota_blocked"]
     split = (card.get("tool") == "claude" and VISIBLE_SCREEN in text and reply
              and (prompt or offers) and _reply_rows(text, reply))
     if not split:
@@ -785,9 +785,14 @@ def _ground_visible_fields(
             and (not _supported_question(result["question"], text, result.get("tool"), pane)
                  or superseded_ask({**result, "offers": None}, text, reply))
         ) or (result.get("rewind") and not _supported_rewind(result["rewind"], visible))
-        if isinstance(result.get("offers"), list):
-            result["offers"] = [o for o in result["offers"] if not superseded_ask(
+        if isinstance(offers := result.get("offers"), list):
+            result["offers"] = [o for o in offers if not superseded_ask(
                 {"tool": result.get("tool"), "offers": [o]}, text, reply)]
+            # A wait on the user whose only action was such a reply is no read either.
+            unsupported_action = unsupported_action or (
+                offers and not result["offers"] and result.get("activity") == "waiting"
+                and result.get("waiting_on") != "external"
+                and not (result.get("question") or result.get("rewind")))
         if unsupported_action:
             for key in state_fields:
                 result.pop(key, None)

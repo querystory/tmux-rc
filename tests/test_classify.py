@@ -1260,12 +1260,18 @@ def test_a_reread_keeps_its_question_beside_an_offer_written_past():
     classify(_pane("claude"), _kiln_screen(ask, green), lambda *_: calls.append(1) or {
         "tool": "claude", "activity": "quota_blocked", "offers": ["go green"]}, reply=green)
     assert len(calls) == 1
+    # A re-read that waits only on that old reply again is no read.
+    reads = [{"tool": "claude", "activity": "waiting", "offers": ["go green"]}] * 2
+    result = classify(_pane("claude"), _kiln_screen(ask, green), lambda *_: dict(reads.pop(0)),
+                      reply=green)
+    assert result["activity"] == "unknown" and result["parse_ok"] is False
 
 
-def test_a_command_an_older_message_handed_over_stays_offered():
+@pytest.mark.parametrize("command", ["! make tea", "  ! make tea"])
+def test_a_command_an_older_message_handed_over_stays_offered(command):
     newest = "The checks passed. Run the command above to finish."
     offering = {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-                "offers": ["! make tea"]}
+                "offers": [command]}
     result = classify(_pane("claude"), _kiln_screen("Then run:\n\n  ! make tea", newest),
                       lambda *_: dict(offering), reply=newest)
     assert result.get("offers") == ["! make tea"] and result["activity"] == "waiting"
