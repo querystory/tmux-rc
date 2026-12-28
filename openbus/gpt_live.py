@@ -361,8 +361,7 @@ class Session:
                 continue
             if kind == "session.output_audio.delta":
                 # Live streams continuous audio; it has no Realtime speech-start /
-                # output-done events. Do not infer interruptions from transcripts:
-                # brief user backchannels can intentionally overlap model speech.
+                # output-done events (the user's words are the only sign of them below).
                 self.meter.rec.model(base64.b64decode(event["delta"]), 16000)
                 await self.browser.send_json(
                     {"type": "audio", "data": event["delta"], "sample_rate": 16000}
@@ -379,6 +378,13 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
+                # The user speaking: the phone drops the voice it has queued beyond what it
+                # is playing now. GPT-Live stops its own speech when talked over but sends no
+                # event for it, and its docs leave the queue to the client, which played out
+                # seconds of backlog after the user said stop. With no backlog nothing is
+                # dropped, so a caption that is not the user talking over it costs nothing.
+                if role == "user" and event["delta"].strip():
+                    await self.browser.send_json({"type": "user_speaking"})
             elif kind == "session.delegation.created":
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
@@ -490,6 +496,7 @@ async def run_session(browser, watcher, meter):
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
     meter.usage = Usage(backend)
     await browser.send_json({"type": "status", "status": "connecting"})
+    version = watcher.state_version()
     instructions = await asyncio.to_thread(backend_instructions, watcher)
     async with _connect(key) as ws:
         session = Session(ws, browser, watcher, meter)
@@ -528,14 +535,16 @@ async def run_session(browser, watcher, meter):
                 raise RuntimeError("GPT-Live session startup failed")
         tasks = []
         try:
+            version = await live._catch_up(session, watcher, version, tries=3)  # noqa: SLF001 - shared Live adapter internals
             await browser.send_json(
-                {"type": "status", "status": "listening", "frame_ms": 40}
+                # talk_over: no interruption event comes, so the phone stops its own voice
+                {"type": "status", "status": "listening", "frame_ms": 40, "talk_over": "phone"}
             )
             tasks = [
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
                 asyncio.create_task(session.execute()),
-                asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
+                asyncio.create_task(live._context_updater(session, watcher, version)),  # noqa: SLF001 - shared Live adapter internals
             ]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
