@@ -419,13 +419,14 @@ def test_many_panes_changing_at_once_send_one_hint():
     change at once; a hint each ended it with GPT-Live's too_many_pending_appends."""
     async def run():
         s = session()
-        s.watcher.digest = lambda: [{"pane_id": f"%{i}", "label": f"o{i}"} for i in range(2, 42)]
+        s.watcher.digest = lambda: [{"pane_id": f"%{i}", "label": f"o{i}", "activity": "waiting",
+                                     "needs_you": i == 41} for i in range(2, 42)]
         await s.send_context("[tmux update] something")
         return [e["content"] for e in s.ws.sent if e["type"] == "session.thinking.append"]
 
-    hints = asyncio.run(run())
+    hints = asyncio.run(run())  # a pane that needs the user leads, so the cut never drops it
     assert len(hints) == 1 and len(hints[0].encode()) <= 480
-    assert '"o2"' in hints[0] and "Pane %1 is no longer present" in hints[0]
+    assert hints[0].startswith('[tmux update] ## "o41" (id=%41) — needs you')
 
 
 def test_an_idle_panes_age_ticking_sends_no_hint_and_each_hint_is_recorded():

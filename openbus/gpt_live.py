@@ -306,9 +306,9 @@ class Session:
         # hint per update: after a restart every pane is parsed afresh, and a hint each
         # overran GPT-Live's pending appends (too_many_pending_appends) and ended the call.
         hints = self._hints()
-        news = [f"[tmux update] Pane {pane} is no longer present."
-                for pane in self.pane_hints.keys() - hints.keys()]
-        news += [h for pane, h in hints.items() if self.pane_hints.get(pane) != h]
+        news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
+            f"[tmux update] Pane {pane} is no longer present."
+            for pane in self.pane_hints.keys() - hints.keys()]
         self.pane_hints = hints
         if news:
             await self._hint("\n\n".join(news).encode()[:480].decode("utf-8", errors="ignore"))
@@ -320,7 +320,7 @@ class Session:
         block = live._pane_block  # noqa: SLF001 - shared Live adapter internals
         return {
             d["pane_id"]: "[tmux update] " + block({**d, "idle_seconds": None}, None, digest)
-            for d in digest
+            for d in sorted(digest, key=lambda d: not d.get("needs_you"))  # first, never cut
         }
 
     async def _hint(self, content):
