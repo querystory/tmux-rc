@@ -88,28 +88,34 @@ def lines(output) -> list[str]:
                    for c in text).split("\n")
 
 
-def home(model: str) -> str:
-    """The project and region a Vertex model name carries ("projects/P/locations/R/..."), or
-    "" for one the client's own project and region serve."""
-    return model.partition("/publishers/")[0] if model.startswith("projects/") else ""
+def home(model: str, dest: str) -> str:
+    """The Vertex project and region a call on `model` goes to, from `dest`'s
+    ("vertex:P:R:...") unless the name carries its own ("projects/P/locations/R/...")."""
+    if model.startswith("projects/"):
+        return model.partition("/publishers/")[0]
+    project, region = dest.split(":")[1:3]
+    return f"projects/{project}/locations/{region}"
 
 
 def pricer(llm, endpoint, named: str | None, given: list[float] | None):
     """cost(model, usage) in USD, or None where the model's rates aren't known."""
-    configured = endpoint.model if endpoint else llm._MODEL  # noqa: SLF001
+    def name(model: str) -> str:  # Google's "models/m", "publishers/google/models/m": m
+        return model if endpoint else model.rpartition("/")[2]
+
+    configured = name(endpoint.model if endpoint else llm._MODEL)  # noqa: SLF001
     # The configured model's own prices, each side on its own; unset, its public one.
     overrides = [os.environ.get(f"TMUXRC_{way}_PER_M") for way in ("IN", "OUT")]
 
     def public(model: str):  # a compatible endpoint's models have none
         if endpoint:
             return None
-        model = model.rpartition("/")[2]  # "models/m", "publishers/google/models/m": m's
         if model in llm._RATES:  # noqa: SLF001
             return llm.rates(model)
         return llm.DEFAULT_RATES if model == llm.DEFAULT_MODEL else None
 
     def rates(model: str):
-        if given and model == named:
+        model = name(model)
+        if given and model == name(named or ""):
             return given
         if model != configured:
             return public(model)
@@ -190,7 +196,8 @@ def main(argv: list[str] | None = None) -> int:
     for c in calls[-a.n:]:
         system = c["system"]
         # On Vertex, a model named by its full resource path carries its own project and region.
-        moved = dest.startswith("vertex:") and a.model and home(a.model) != home(c["model"])
+        moved = (dest.startswith("vertex:") and a.model
+                 and home(a.model, dest) != home(c["model"], dest))
         if c.get("dest") != dest or moved:
             skipped["captured at another destination"] += 1  # never send it elsewhere
             continue
