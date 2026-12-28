@@ -570,7 +570,7 @@ class Relayed(Session):
         self.chat = live_chat._OpenRouter(live_providers.OPENROUTER_CHAT, instructions)  # noqa: SLF001 - its other user
         self.dialog = []  # [role, words] no request has taken yet
         self.quiet = 0.0  # seconds since the user's last words landed
-        self.handoffs = asyncio.Queue()
+        self.ready = asyncio.Queue()  # requests as made up by collect(), for execute()
 
     async def send_text(self, text, images=()):
         if not self.closing:
@@ -598,13 +598,16 @@ class Relayed(Session):
             self.quiet = 0.0
 
     def handed_off(self, delegation):
-        self.handoffs.put_nowait(delegation)
+        self.work.put_nowait((delegation, None, ()))
 
     async def collect(self):
-        """Each request as it is said, so one waiting its turn doesn't run into the next."""
+        """Each request as it is said, so one waiting its turn doesn't run into the next. A
+        typed one (no delegation) keeps its place among them."""
         while True:
-            delegation = await self.handoffs.get()
-            await self.work.put((delegation, await self._request(), ()))
+            delegation, text, images = await self.work.get()
+            if delegation is not None:
+                text = await self._request()
+            self.ready.put_nowait((delegation, text, images))
 
     async def _request(self):
         """What was asked, whole, or None if the user said nothing."""
@@ -630,7 +633,7 @@ class Relayed(Session):
     async def execute(self):
         events = self.chat.events()
         while True:
-            delegation, text, images = await self.work.get()
+            delegation, text, images = await self.ready.get()
             if delegation is None:  # typed: a request of its own (live._Meter.asking)
                 self.meter.answered = True
             elif not text:
@@ -722,7 +725,8 @@ async def _run(browser, watcher, meter):
                 {"type": "status", "status": "listening", "frame_ms": 40}
             )
             tasks = [
-                asyncio.create_task(live._forward_client(session.browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
+                asyncio.create_task(live._forward_client(  # noqa: SLF001 - shared Live adapter internals
+                    session.browser, session, meter, IDLE_SECONDS)),
                 asyncio.create_task(session.receive()),
                 asyncio.create_task(session.execute()),
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
