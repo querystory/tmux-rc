@@ -2504,6 +2504,7 @@ def test_an_address_a_quote_spells_out_is_the_one_on_screen():
     linked = f"Ship [plan]({u}) ({u})?"
     assert found(f"Ship plan ({u})?", linked) and not found(f"Ship plan ({u.lower()})?", linked)
     assert found(f"Open [{u}]({u})?", f"Open {u}?")
+    assert not found(f"Open [{u}]({u})?", f"Open {u}?mode=preview?")
     for screen in (f"Open {u.lower()}?", f"Open [{u}](https://example.org/other)?"):
         assert not found(f"Open [{u}]({u})?", screen)
     assert not found(f"Open [{u}](https://example.org/other)?", f"Open {u}?")
