@@ -901,7 +901,8 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
     assert r.status_code == 409 and "no transcript" in r.json()["detail"]
 
 
-def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving, monkeypatch):
+def test_a_send_closes_its_window_only_once_the_new_agent_started(client, home, moving,
+                                                                  monkeypatch):
     kills, pane, session = [], *S._pane_session("%9", "1", SID)[:2]
     shown = []  # the sheet's binding, rechecked before closing: a raise is a changed pane
     monkeypatch.setattr(S, "_handoff_source", lambda *_: shown.pop(0)() or (pane, 0, session, ""))
@@ -929,11 +930,11 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
     monkeypatch.setattr(T, "kill_window", lambda *_: [])  # a newer pane under the id: kept
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
-    monkeypatch.setattr(S, "_shows", lambda *_: False)  # gone by the last check
-    assert send(close=True).json()["closed"] is False
+    monkeypatch.setattr(S, "_shows", lambda *_: False)  # gone by the last check: not started
+    assert [send(close=True).json()[k] for k in ("closed", "started")] == [False, False]
     monkeypatch.setattr(S, "_shows", lambda *_: True)
-    grew = iter(range(99))
-    monkeypatch.setattr(S, "_sizes", lambda _logs: [next(grew)])  # the source took a turn
+    log = home / f".claude/projects/-p/{SID}.jsonl"  # the source takes a turn mid-send
+    monkeypatch.setattr(S.agent_move, "move", lambda *_: log.open("a").write("{}\n") and "thread-1")
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(S, "_resumed", lambda *_: False)  # the window never shows the session
     assert send(close=True).json() == {"ok": True, "pane_id": "%42", "copied": [],

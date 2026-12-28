@@ -2796,10 +2796,10 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
     # Closed only once the new window shows the session, checked again before the source is,
-    # and the source took no turn since it was sent, checked last. Not shown: reported as not
-    # started, so the sheet asks to check first.
-    opened = body.close and _resumed(new, moved.session_id)
-    closed = opened and _shows(new, moved.session_id) and _close_source(
+    # and the source took no turn since it was sent, checked last. Not shown (or gone by then):
+    # reported as not started, so the sheet asks to check first.
+    opened = body.close and _resumed(new, moved.session_id) and _shows(new, moved.session_id)
+    closed = opened and _close_source(
         request, pane.id, body, lambda: _sizes(agent_move.transcripts(s)) == sent)
     return {**_opened(new), "copied": copied, "closed": closed,
             **({"started": opened} if body.close else {})}
@@ -2815,7 +2815,7 @@ def _close_source(request: Request, pane_id: str, body: MoveBody, ready) -> bool
     audit), while it still holds the agent, conversation and account it was sent from and
     `ready()` holds, checked last before the kill. Whether it closed; anything changed leaves
     it open and the send standing."""
-    with suppress(HTTPException, subprocess.CalledProcessError, OSError, ValueError):
+    with suppress(Exception):  # any doubt keeps it open: the send already stands
         _handoff_source(pane_id, body.birth, body)
         if ready():
             _kill_window(request, pane_id, "kill_window", "after a send", pid=body.birth)
