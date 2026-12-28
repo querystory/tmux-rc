@@ -48,8 +48,9 @@ Claude Code records the ones it links. Codex records none, so the index reads th
 session only viewed. Subagents' count as the session's: a delegating session opens few itself.
 The watcher's own associations ([PR/session associations](pr-session-associations.md)) add those
 the session worked on without opening, when they carry its id. One without an id may belong to
-an earlier conversation in the same pane, so it is left out. Codex's never carry one, so a Codex
-session that only worked on someone else's pull request reads "Can't tell".
+an earlier conversation in the same pane, so it is left out. A Codex association carries the
+thread its screen or title named when it was read. Where neither did, or the association is older
+than that tag, it stays without one until a later read sees the session work on the PR again.
 
 ## Stepping in is a count, not a score
 
@@ -67,7 +68,8 @@ agent got which work, so a difference between them would mostly describe that ch
 
 Nothing is asked for until the card is opened. One small call then reads the session, kept
 until what it read changes, so reopening a quiet session costs a GitHub read and no model call.
-An open card is read again when the session next goes quiet, never while it works. A second call
+An open card is read again when the session next goes quiet, never while it works, and in a
+hidden tab only once the tab is seen, so nothing is spent on a report nobody reads. A second call
 runs only when a closed pull request has candidates. Merged is final and never asked about
 again, so a session with hundreds of pull requests is slow once.
 

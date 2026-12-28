@@ -48,6 +48,8 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
     w = W.Watcher(None, use_llm=True, history=history or History(db))
     monkeypatch.setattr(w, "_pane_event", lambda *args, **kwargs: None)
     monkeypatch.setattr(w, "_repository_for", lambda pane: None)
+    # The workspace recorder would list the real tmux server's panes and scan every process.
+    monkeypatch.setattr(w, "_recorder", None)
     w._tick()
     return w, calls
 
@@ -265,45 +267,52 @@ def test_tmux_restart_mid_tick_writes_no_checkpoint(monkeypatch, tmp_path):
     assert w.history.load_checkpoints() == {}
 
 
-def test_a_pr_merging_rewrites_the_checkpoint(monkeypatch, tmp_path):
+@pytest.mark.parametrize(("was", "now"), [
+    pytest.param({"state": "OPEN"}, {"state": "MERGED"}, id="merged"),
+    # A restart reads it ready, as the verdict's key does.
+    pytest.param({"state": "OPEN", "draft": True}, {"state": "OPEN", "draft": False},
+                 id="marked ready"),
+])
+def test_a_pr_changing_rewrites_the_checkpoint(monkeypatch, tmp_path, was, now):
     w, _ = daemon(monkeypatch, tmp_path / "h.db")
     w._prs["%1"] = [{"repo": "o/r", "number": 1}]
-    w._pr_titles._cache[("o/r", 1)] = (float("inf"), {"title": "t", "state": "OPEN"})
+    w._pr_titles._cache[("o/r", 1)] = (float("inf"), {"title": "t", **was})
     w._tick()  # the PR joins the card
     saves = []
     monkeypatch.setattr(w.history, "save_checkpoints", lambda rows, now=None: saves.append(rows))
-    w._pr_titles._cache[("o/r", 1)] = (float("inf"), {"title": "t", "state": "MERGED"})
+    w._pr_titles._cache[("o/r", 1)] = (float("inf"), {"title": "t", **now})
     w._tick()
-    assert w._prs["%1"][0]["state"] == "MERGED" and len(saves) == 1  # kept, for stale.verdict
-    assert w.states[0]["prs"] == []  # but no longer a link
+    assert len(saves) == 1
+    if now["state"] == "MERGED":
+        assert w._prs["%1"][0]["state"] == "MERGED"  # kept, for stale.verdict
+        assert w.states[0]["prs"] == []  # but no longer a link
 
 
-def test_a_draft_marked_ready_rewrites_the_checkpoint(monkeypatch, tmp_path):
-    w, _ = daemon(monkeypatch, tmp_path / "h.db")
-    w._prs["%1"] = [{"repo": "o/r", "number": 1}]
-    pr = {"title": "t", "state": "OPEN", "draft": True}
-    w._pr_titles._cache[("o/r", 1)] = (float("inf"), pr)
-    w._tick()
-    saves = []
-    monkeypatch.setattr(w.history, "save_checkpoints", lambda rows, now=None: saves.append(rows))
-    w._pr_titles._cache[("o/r", 1)] = (float("inf"), {**pr, "draft": False})
-    w._tick()
-    assert len(saves) == 1  # a restart reads it ready, as the verdict's key does
+def _checkpointed_without(monkeypatch, db, field):
+    """The daemon restarted over a card saved before `field` was kept."""
+    daemon(monkeypatch, db)
+    with sqlite3.connect(db) as conn:
+        (raw,) = conn.execute("SELECT card FROM pane_checkpoints").fetchone()
+        old = json.loads(raw)
+        old["state"].pop(field)
+        conn.execute("UPDATE pane_checkpoints SET card = ?", (json.dumps(old),))
+    return daemon(monkeypatch, db, now=20_000.0, activity="19000")
 
 
 def test_a_card_checkpointed_without_a_frame_is_parsed_again(monkeypatch, tmp_path):
     """The checkpoint key strips durations, so "sleep 10s" can restore over "sleep 20s":
     a frame taken off today's screen would let the old question's digit approve it."""
-    db = tmp_path / "h.db"
-    daemon(monkeypatch, db)
-    with sqlite3.connect(db) as conn:
-        (raw,) = conn.execute("SELECT card FROM pane_checkpoints").fetchone()
-        old = json.loads(raw)
-        old["state"].pop("frame")
-        conn.execute("UPDATE pane_checkpoints SET card = ?", (json.dumps(old),))
-    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000")
+    w, calls = _checkpointed_without(monkeypatch, tmp_path / "h.db", "frame")
     assert "parse" in calls
     assert w.states[0]["frame"]
+
+
+def test_a_card_checkpointed_without_its_screen_gets_it_back_unparsed(monkeypatch, tmp_path):
+    """Push judges a misread by the screen hash (push._held): a card restored from before
+    it was kept carries today's."""
+    w, calls = _checkpointed_without(monkeypatch, tmp_path / "h.db", "screen")
+    assert calls == []
+    assert w.states[0]["screen"] == w.frame_fp(SCREEN)
 
 
 def test_an_expunged_pane_is_never_checkpointed_again(monkeypatch, tmp_path):

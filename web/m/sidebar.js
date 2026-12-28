@@ -12,8 +12,8 @@
 import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
-import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
-import { paneLinks, askLink } from "/pr-links.js";
+import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
+import { paneLinks, askLink, askPrs } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
 const prefs = { by: "state", rail: false, fold: {}, cards: {}, subagents: true };
@@ -27,14 +27,16 @@ export const SORTS = { updated: "Last activity", session: "Session order" }; // 
 const HOVER_MS = 350;
 const bySession = () => prefs.by === "session" && !oneSession(); // one session is one group: by state instead
 
-// Needs you first, then the groups; a group with nothing in it is not drawn.
+// Pinned first (in the order pinned, whatever the sort), then Needs you, then the groups; a
+// group with nothing in it is not drawn.
 const searched = { query: "", fold: {} };
 function groups(subset, query, sort) {
   if (searched.query !== query) Object.assign(searched, { query, fold: {} });
   const now = Date.now();
   // Session order is the order the watcher publishes, tmux's own: a stable sort that ties keeps it.
   const order = sort === "session" ? () => 0 : (a, b) => rank(a) - rank(b) || newestFirst(a, b);
-  const rest = subset.filter((p) => !needsYou(p, now)).sort(order); // in session order, the sessions are too
+  const quiet = subset.filter((p) => !needsYou(p, now));
+  const rest = quiet.filter((p) => !p.pinned).sort(order); // in session order, the sessions are too
   const list = bySession()
     ? [...new Set(rest.map((p) => p.session))].map((s) => {
       const panes = rest.filter((p) => p.session === s);
@@ -45,9 +47,8 @@ function groups(subset, query, sort) {
       panes.forEach((p) => rest.splice(rest.indexOf(p), 1)); // each pane lands in its first matching state
       return { id, label, panes };
     });
-  list.unshift({ id: "need", label: "Needs you", panes: subset.filter((p) => needsYou(p, now)), alert: true });
+  list.unshift({ id: "pinned", label: "Pinned", panes: pinnedOf(quiet), icon: "pin" }, { id: "need", label: "Needs you", panes: subset.filter((p) => needsYou(p, now)).sort(order), icon: "alert" });
   for (const g of list) {
-    g.panes.sort(order);
     g.cards = prefs.cards[g.id] ?? g.id === "need";
     // Open unless folded (only explicit folds are stored). A search opens every section, and a
     // fold tapped during it holds until the search changes.
@@ -175,7 +176,7 @@ export function setupSidebar(ctx) {
     node._g = g;
     const fold = node.firstChild, density = node.lastChild, running = g.panes.filter(isRunning).length;
     fold.setAttribute("aria-expanded", String(g.open));
-    ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.alert ? licon("alert", 13) : g.id === "snoozed" ? licon("clock", 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.panes.length}</span>`);
+    ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.icon ? licon(g.icon, 13) : g.id === "snoozed" ? licon("clock", 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.panes.length}</span>`);
     fold.lastChild.dataset.s = g.id; // its state's colour; set as data, since a session's id holds its name
     text(fold.querySelector(".l"), g.label);
     density.setAttribute("aria-pressed", String(g.cards));
@@ -211,7 +212,7 @@ export function setupSidebar(ctx) {
   new ResizeObserver(fitAll).observe(root);
   // A Needs-you card's answer buttons and its Reply composer, for the pane in `node._p`.
   function addAnswers(node) {
-    node.insertAdjacentHTML("beforeend", `<div class="sb-replies"></div><form class="sb-compose" hidden><button type="button" class="sb-icon" aria-label="Cancel" title="Cancel">${licon("x", 15)}</button><button type="submit" class="sb-icon primary" aria-label="Send message" title="Send message">${licon("up", 15)}</button></form>`);
+    node.insertAdjacentHTML("beforeend", `<div class="sb-prs pr-in"></div><div class="sb-replies"></div><form class="sb-compose" hidden><button type="button" class="sb-icon" aria-label="Cancel" title="Cancel">${licon("x", 15)}</button><button type="submit" class="sb-icon primary" aria-label="Send message" title="Send message">${licon("up", 15)}</button></form>`);
     const form = node.querySelector("form");
     // Pasted images are object URLs: release them with the draft, as pruneDrafts does.
     const done = (id) => { drafts.get(id)?.files.forEach((_, chip) => URL.revokeObjectURL(chip.src)); drafts.delete(id); if (replyTo === id) replyTo = null; repaint(); };
@@ -227,21 +228,12 @@ export function setupSidebar(ctx) {
     };
   }
   function updateRow(node, { p, g, card }) {
-    node._p = p;
-    ctx.paneLink(node.firstChild, p.pane_id);
-    markEnding(node, p);
+    markPane(node, p, node.firstChild);
     node.classList.toggle("need", ctx.asks(p));
-    node.classList.toggle("outside", ctx.outside(p)); // needs you, shown though the filter leaves it out
-    // On the card for its styling and on its link, which is what assistive tech lands on.
-    for (const el of [node, node.firstChild]) {
-      if (p.pane_id === ctx.active()) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
-    }
-    const img = node.querySelector("img");
-    img.alt = p.tool || "tmux";
-    markWorking(img, p, ctx.logos);
+    node.querySelector("img").alt = p.tool || "tmux";
     // By state the session is context; by session it is the group heading already.
     text(node.querySelector("b"), paneName(p));
-    text(node.querySelector(".s"), (!bySession() || g.id === "need") && sessionOf(p) ? ` · ${sessionOf(p)}` : "");
+    text(node.querySelector(".s"), (!bySession() || g.icon) && sessionOf(p) ? ` · ${sessionOf(p)}` : "");
     ctx.html(node.querySelector(".sb-acct"), ctx.badge(p.pane_id));
     text(node.querySelector(".a"), p.ending || (isSnoozed(p) ? (snoozeRemaining(p) || "snoozed") : age(p)));
     // Needs you is about the question and its answers, so its cards only count sub-agents.
@@ -262,13 +254,17 @@ export function setupSidebar(ctx) {
   // /compose like its footer. A question about a link leads with Open link.
   function replies(node, p) {
     const answered = ctx.answered(p);
-    const options = ctx.answers(needsYou(p) ? p.question : null, p), link = needsYou(p) && askLink(p);
+    const options = ctx.answers(needsYou(p) ? p.question : null, p), asks = needsYou(p);
+    const about = (asks ? askPrs(p) : []).flatMap((pr) => ctx.prEntries.at(pr.href) || []);
+    reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`));
+    const named = asks && askLink(p), link = named && !about.some((pr) => pr.url.toLowerCase() === named.href.toLowerCase()) && named;
     // A finished turn's first command offer rides every card, Needs you or not (app.js render shows all).
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
     const snoozed = isSnoozed(p);
     const tail = answered ? [{ note: answered.note }] : snoozed ? [{ wake: true }, { snooze: true }] : needsYou(p) ? [{ reply: true }, { snooze: true }] : [];
-    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...tail];
-    reconcile(node.querySelector(".sb-replies"), items, (o) => o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
+    const items = [...(link ? [{ link }] : []), ...options, ...offers, ...(tail[1] ? [{ tail }] : tail)];
+    const paint = (box, items) => reconcile(box, items, (o) => o.tail ? "tail" : o.note != null ? "note" : o.reply ? "reply" : o.snooze ? "snooze" : o.wake ? "wake" : o.link ? `link:${o.link.href}` : o.part ? `${o.part}:${o.offer}` : `${o.index}:${o.option}`, (o) => {
+      if (o.tail) return Object.assign(document.createElement("span"), { className: "sb-tail" });
       if (o.note != null) return Object.assign(document.createElement("span"), { className: "sb-note", role: "status" });
       if (o.part === "text") return Object.assign(document.createElement("code"), { className: "sb-offer" });
       if (o.link) return ctx.linkPair(o.link.href);
@@ -277,9 +273,11 @@ export function setupSidebar(ctx) {
       button.onclick = () => o.reply ? openReply(node._p.pane_id, node._p.secret) : o.snooze ? ctx.snooze(node._p.pane_id) : o.wake ? ctx.wake(node._p.pane_id) : o.part === "copy" ? ctx.copy(o.offer) : ctx.answer(node._p.pane_id, o.option, o.index, !!o.part || !!o.offer);
       return button;
     }, (el, o) => {
+      if (o.tail) return paint(el, o.tail);
       if (o.note != null) return text(el, o.note);
       if (o.part === "text") return text(el, o.offer);
       if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
+      el._asks = o.option && ctx.asksOf(p, o.part && o.offer); // a suggested reply (no part) answers the question
       const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
       el.classList.toggle("sb-snooze", !!o.snooze || !!o.wake);
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);
@@ -288,6 +286,7 @@ export function setupSidebar(ctx) {
       block(el, o.part === "copy" || o.snooze || o.wake ? "" : answered?.note || sendBlock({ sending: ctx.sending() }));
       el.classList.toggle("picked", !o.reply && !o.snooze && !o.wake && o.part !== "copy" && ctx.picked(p, o));
     });
+    paint(node.querySelector(".sb-replies"), items);
     const form = node.querySelector(".sb-compose"); // a secret pane's draft: see app.js pruneDrafts
     form.hidden = replyTo !== p.pane_id || !!p.secret;
     if (form.hidden) return form.querySelector("#side-reply")?.remove();
@@ -322,18 +321,25 @@ export function setupSidebar(ctx) {
       b.innerHTML = '<span class="sb-logo"><img alt=""></span><span class="sb-acct"></span>';
       return b;
     }, (b, p) => {
-      b._p = p;
-      ctx.paneLink(b, p.pane_id);
-      markEnding(b, p);
+      markPane(b, p, b);
       const agents = subagentCount(p);
       b.ariaLabel = `${[sessionOf(p), paneName(p)].filter(Boolean).join(" / ")}${agents ? `, ${agents} sub-agent${agents === 1 ? "" : "s"} working` : ""}${ctx.outside(p) ? ", outside filter" : ""}`;
       b.classList.toggle("need", ctx.asks(p));
       b.dataset.state = ctx.asks(p) ? "need" : isRunning(p) ? "run" : "";
-      b.classList.toggle("outside", ctx.outside(p));
-      if (p.pane_id === ctx.active()) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
-      markWorking(b.querySelector("img"), p, ctx.logos);
       ctx.html(b.lastChild, ctx.badge(p.pane_id));
     });
+  }
+  // What a row, a card and a rail icon all show of pane `p`; `link` is the part that opens it.
+  function markPane(node, p, link) {
+    node._p = p;
+    ctx.paneLink(link, p.pane_id);
+    markEnding(node, p);
+    node.classList.toggle("outside", ctx.outside(p)); // needs you, shown though the filter leaves it out
+    // On the card for its styling and on its link, which is what assistive tech lands on.
+    for (const el of [node, link]) {
+      if (p.pane_id === ctx.active()) el.setAttribute("aria-current", "true"); else el.removeAttribute("aria-current");
+    }
+    markWorking(node.querySelector("img"), p, ctx.logos);
   }
 
   // The hover card: what the pane overview would tell you, from the same /api/state record
@@ -350,7 +356,7 @@ export function setupSidebar(ctx) {
     markWorking($c("img"), p, ctx.logos);
     text($c("b"), paneName(p));
     text($c(".h small"), [p.tool, p.model].filter(Boolean).join(" · "));
-    text($c(".w"), [sessionOf(p), p.window_name, p.window_index !== "" && p.window_index != null ? `Window ${p.window_index}` : "", p.pane_id].filter(Boolean).join(" / "));
+    text($c(".w"), [sessionOf(p), p.window_name, p.pane_id].filter(Boolean).join(" / "));
     ctx.html($c(".sb-acct"), ctx.badge(p.pane_id));
     $c(".badge").className = `badge ${ctx.badgeOf(p).cls}`;
     text($c(".badge"), [ctx.badgeOf(p).label, since(p)].filter(Boolean).join(" · "));
