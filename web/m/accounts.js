@@ -212,7 +212,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.className = "acct-picker";
     const picks = {}, done = new AbortController(); // picks: the accounts tapped, kept across sessions
     let step = null; // { provider, start, pick } while the account step shows; pick: the account shown
-    let saving = null; // { session, provider, checked, dir } while a session default saves: its box holds that, disabled
+    const saving = {}; // session \n provider: { checked, dir } while that default saves; its box holds it, disabled
     const paint = () => {
       const session = select.value;
       // An account signed out elsewhere: forget its tap, and with one account left, the agents again.
@@ -223,7 +223,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
         if (provider !== step?.provider) return "";
         // The account shown: the one tapped, else the session's default (what would start today).
         const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
-        const pick = byDir(picks[provider]) || def || mine[0], held = saving?.session === session && saving.provider === provider;
+        const pick = byDir(picks[provider]) || def || mine[0], held = saving[`${session}\n${provider}`];
         step.pick = pick.dir;
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
@@ -231,7 +231,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
           // The session's default, as a sentence: make the picked account every new window's
           // here (tmux set-environment on change), and what happens otherwise.
           + (!(provider in ENV) ? "" : !session ? `<p class="acct-default">${startsOn(def)}</p>`
-            : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${(held ? saving.checked : set(session, provider) && pick === def) ? "checked" : ""}${held ? " disabled" : ""}> Use <b>${esc(pick.name)}</b> for every new window in <b>${esc(session)}</b></label>`
+            : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${(held ? held.checked : set(session, provider) && pick === def) ? "checked" : ""}${held ? " disabled" : ""}> Use <b>${esc((held && byDir(held.dir) || pick).name)}</b> for every new window in <b>${esc(session)}</b></label>`
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
       }).join("")); // unchanged, it keeps its buttons (and keyboard focus) through a refresh
@@ -247,9 +247,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.onchange = async (e) => {
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
-      const save = saving = { session: select.value, provider, checked: e.target.checked, dir: step.pick }; paint();
-      try { await post("/api/accounts/default", { session: save.session, dir: save.checked ? save.dir : "", provider }); } catch { notice("The session default could not be set.", 6000); }
-      await refresh(); if (saving === save) saving = null;
+      const session = select.value, k = `${session}\n${provider}`, save = saving[k] = { checked: e.target.checked, dir: step.pick }; paint();
+      try { await post("/api/accounts/default", { session, dir: save.checked ? save.dir : "", provider }); } catch { notice("The session default could not be set.", 6000); }
+      await refresh(); delete saving[k];
       if (!done.signal.aborted) paint(); // unless the sheet moved on meanwhile
     };
     // Another session keeps the step and the account tapped; its default line is redrawn.
