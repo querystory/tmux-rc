@@ -1531,7 +1531,9 @@ def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
     for shot in (screen, screen.replace("[visible screen]\n", "[visible screen]\nctrl+r retry\n"),
                  screen.replace("r retry   f fork", "[r] Retry   [f] Fork"),  # bracketed
                  screen.replace("r retry   f fork", "r  retry   f  fork"),  # padded
-                 screen.replace("r retry   f fork", "")):  # only "press R to continue"
+                 screen.replace("r retry   f fork", ""),  # only "press R to continue"
+                 screen.replace("[visible screen]\n", "[visible screen]\nctrl+r retry\n")
+                 .replace("r retry   f fork", "")):  # both: the mention is above the notice
         result = classify(_pane("codex"), shot, notice())
         assert result["waiting_on"] == "user"
         assert result["question"]["keys"] == ["r", "f"]
@@ -1572,6 +1574,10 @@ def test_key_notice_takes_a_chord_by_its_tmux_name(monkeypatch):
                 box(["C-k", "M-j"], prompt="ctrl+k approve · alt+j manage")):
         assert style(screen, bad) != "key"
     assert style(quoting, box(["M-j", "C-k"])) != "key"
+    # A command line repeating the heading: which copy starts the notice is unknown.
+    echoed = screen.replace("exports/ferry_times.csv)",
+                            "exports/ferry_times.csv)\n ┃ worker needs approval for Bash")
+    assert style(echoed, box(["C-k", "M-j"])) != "key"
     # A command quoting both keys: two rows could be the hint, so neither is.
     both = screen.replace("exports/ferry_times.csv)", 'printf "ctrl+k manage · alt+j approve")')
     assert style(both, box(["M-j", "C-k"], ("Manage", "Approve"))) != "key"

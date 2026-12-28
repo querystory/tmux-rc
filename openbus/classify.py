@@ -833,7 +833,7 @@ def _framed(question: dict, visible: str) -> str:
         hints = [i for i, row in enumerate(below) if all(
             one_key(k) and "".join(_spelled(k)).lower() in row.lower() for k in keys)]
         hint = hints[0] if len(hints) == 1 else 0  # 0: the prompt's next row, no command
-        span = "\n".join([head, *below[:hint + 1]]) if rows and hint and all(
+        span = "\n".join([head, *below[:hint + 1]]) if len(rows) == 1 and hint and all(
             _key_shown(k, o, below[hint], chords=True)
             for k, o in zip(keys, options, strict=False)) else ""
     else:
@@ -1648,7 +1648,10 @@ def classify(  # noqa: PLR0913
         # A key answer sends exactly one key per option, so each must be one key, the one
         # the screen gives its action: for a chord notice, on its own hint row.
         keys, options = question.get("keys"), question.get("options")
-        notice = _framed(question, visible).rpartition("\n")[2] if chorded(question) else visible
+        # A chord notice's hint row; any other key notice, from its prompt on.
+        *_, at = [None, *_occurrences(_question_prompt(question) or "", visible)]
+        notice = (_framed(question, visible).rpartition("\n")[2] if chorded(question)
+                  else visible[at.start() if at else 0:])
         if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
                                    and len(keys) == len(options) > 0
                                    and all(one_key(k) and _key_shown(

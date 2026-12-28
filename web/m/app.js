@@ -1844,13 +1844,16 @@ function frameLines() {
 // is drawn (a selection can hold one back; reading history above leaves it out of view). On
 // screen is rendered, not just selected: a full-screen chat hides the pane behind it.
 const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty && following();
-// The card's notice is in view: its prompt's row (any case, as the server matches it) below
-// the terminal box's top, the foot too (showsLatest), and no row from there down cut off at
-// either side, so the command drawn between them is on screen whole.
+// The card's notice is in view: its rows, from its prompt's row (any case, as the server
+// matches it) down to the first row spelling every key, inside all four sides of the
+// terminal's box, so the command drawn between them is on screen whole.
+const spelled = (k) => [...k].length > 1 ? { "C-": "ctrl+", "M-": "alt+" }[k.slice(0, 2)] + k.slice(2) : k;
 const noticeInView = (id) => {
-  const prompt = panes.find((p) => p.pane_id === id)?.question?.prompt?.toLowerCase(), at = prompt ? captureLines.findLastIndex((n) => n.textContent.toLowerCase().includes(prompt)) : -1;
-  const box = $("terminal-scroll").getBoundingClientRect(), rows = at < 0 ? [] : captureLines.slice(at).map((n) => n.getBoundingClientRect());
-  return rows.length > 0 && rows[0].top >= box.top && rows.every((r) => r.left >= box.left && r.right <= box.right);
+  const q = panes.find((p) => p.pane_id === id)?.question, prompt = q?.prompt?.toLowerCase(), keys = (q?.keys || []).map((k) => spelled(k).toLowerCase());
+  const at = prompt ? captureLines.findLastIndex((n) => n.textContent.toLowerCase().includes(prompt)) : -1;
+  const end = at < 0 ? -1 : captureLines.findIndex((n, i) => i > at && keys.every((k) => n.textContent.toLowerCase().includes(k)));
+  const box = $("terminal-scroll").getBoundingClientRect(), rows = end < 0 ? [] : captureLines.slice(at, end + 1).map((n) => n.getBoundingClientRect());
+  return rows.length > 0 && rows.every((r) => r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right);
 };
 const noteChord = () => { if (showsLatest(active)) seenChord = [active, liveQuestion, noticeInView(active)]; }; // "" too: a newer frame unparsed
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
@@ -2254,7 +2257,7 @@ const isCommand = (offer) => offer.startsWith("! ");
 // What a tap on a pane's card would answer: its session's `offer`, or its question, as worded on its card, and the link that is about.
 const asksOf = (pane, offer) => JSON.stringify([pane?.birth, ...(offer ? [offer] : [questionKey(pane?.question), pane?.question?.ask || pane?.question?.prompt, askLink(pane)?.href])]);
 // A chord notice's frame (its token's last part) too: the next worker's ask can repeat its words and keys.
-const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys, q?.keys?.some?.((k) => k.length > 1) ? q.fp?.split(":").pop() : null]);
+const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys, q?.keys?.some?.((k) => [...k].length > 1) ? q.fp?.split(":").pop() : null]);
 // The tapped answer while its question is still the one on the card, else null. Once the
 // pane shows another question, or none, the answer has landed and is forgotten; a sent
 // offer, once the pane's state has moved on (a question-less turn keeps the same key).
