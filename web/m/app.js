@@ -3524,9 +3524,10 @@ const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
 $("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
 // An entry reached by Back or Forward may have one ahead that setUrl never saw (a link typed in, another site),
-// a page kept in the back/forward cache too (pageshow).
+// a page kept in the back/forward cache too (pageshow), or loaded afresh by Back or Forward.
 const markAhead = () => history.replaceState({ ...history.state, ahead: true }, "");
 addEventListener("popstate", markAhead);
+if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") markAhead();
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
