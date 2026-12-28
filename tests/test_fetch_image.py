@@ -329,18 +329,19 @@ def test_server_routes_headers_origin_disconnect_and_parse_paste(monkeypatch):
         asyncio.run(server.app(scope, receive, send))
         return sent[0]["status"]
 
-    reads = 0
+    reads, cap_reads = 0, 4 * fetch_image.MAX_HTML_CHARS // 2**20 + 1
 
-    async def endless():
+    async def endless():  # fails fast, rather than filling memory, should the cap stop holding
         nonlocal reads
         reads += 1
+        assert reads <= cap_reads, "read past the body cap"
         return {"type": "http.request", "body": b"a" * 2**20, "more_body": True}
 
     async def leaves():
         return {"type": "http.disconnect"}
 
     assert post_paste(endless) == 413
-    assert reads == 4 * fetch_image.MAX_HTML_CHARS // 2**20 + 1
+    assert reads == cap_reads
     assert post_paste(leaves) == 499
 
     started, cancelled = asyncio.Event(), asyncio.Event()

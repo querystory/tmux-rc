@@ -575,7 +575,7 @@ export class Composer {
       }
     };
     transfer(other.editor);
-    this.editor.append(...other.editor.childNodes);
+    for (const node of [...other.editor.childNodes]) this.editor.append(node); // a spread of a huge draft would overflow
     other.editor.replaceChildren();
     this.edited();
   }
