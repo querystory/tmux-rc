@@ -293,7 +293,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
   searched once. A page is never searched for while it is being updated: the reviser's
   mentions would be taken for its author's, and the latest-started session to mention the
-  folder wins (an agent that maps everyone's work mentions every folder). An update follows
+  folder wins (an agent that maps everyone's work mentions every folder). A search after an
+  update can still take a reviser active when the page appeared for its author, as the
+  mentions it finds are not dated. An update follows
   the pane named with its `updating` mark while an agent runs there and that pane can
   vouch for itself (below). Replies go there only to an agent tmux-rc knows, of the
   author's kind when the author is known (Claude's page, Claude revising), and only if

@@ -630,8 +630,7 @@ def _due(todo: list[dict]) -> list[dict]:
     # not while updated: the reviser's mentions would be taken, and saved, for the author's
     return [i for i in todo if not i["session_id"] and not i["revising"] and (
         (key := _key(i)) not in _missed
-        or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH)
-        or i["named"] > _missed[key])]  # meta.json rewritten since (repaired, say)
+        or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
 
 def _writers(todo: list[dict], *, wait: bool) -> set[str]:
@@ -688,7 +687,7 @@ def _search(todo: list[dict]) -> None:
                             hit["session_id"], i["inode"], unless="updating",
                             since=now) is None:  # an update under way, or rewritten during
                     # the search (one begun and over: the hit may be its reviser), or
-                    _missed[_key(i)] = now  # unreadable: asked again once rewritten
+                    _missed[_key(i)] = now  # unreadable: a miss, not asked again at once
                     continue
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
