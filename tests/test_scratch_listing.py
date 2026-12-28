@@ -641,7 +641,8 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
               {"pane_id": "%31", "tool": "claude", "session": "s", "activity": "running"}]
     items, _ = _resolved(tmp_path, states,
                          pane_of=lambda e: e.get("running", {}).get("tmux_pane"))
-    assert (items["page"]["pane"], items["page"]["state"]) == ("%29", "working")
+    assert (items["page"]["pane"], items["page"]["state"], items["page"]["sure"]) == (
+        "%29", "working", False)  # Antigravity on Claude's page: no reply without a choice
     assert (items["left"]["pane"], items["left"]["state"], items["left"]["sure"]) == (
         "%31", "working", False)  # b, back in a pane: as a link (another may have revised)
     assert items["unsure"]["pane"] == "%31"  # an unidentified pane gives way to b's

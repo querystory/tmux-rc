@@ -295,9 +295,10 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   mentions would be taken for its author's, and the latest-started session to mention the
   folder wins (an agent that maps everyone's work mentions every folder). An update follows
   the pane named with its `updating` mark while an agent runs there and that pane can
-  vouch for itself (below). Replies go there only to an agent tmux-rc knows, and only if
-  Codex's daemon, which names its first pane for every session, did not name it; an agent
-  not identified yet gives way to the author. Otherwise the update follows its author's
+  vouch for itself (below). Replies go there only to an agent tmux-rc knows, of the
+  author's kind when the author is known (Claude's page, Claude revising), and only if
+  Codex's daemon, which names its first pane for every session, did not name it; else the
+  viewer asks you to choose a pane. An agent not identified yet gives way to the author. Otherwise the update follows its author's
   pane, as a link only unless that is the pane named: nothing else says the author is the
   one revising. With neither, it runs
   on by time while the pane named is Codex's (its daemon's, even closed or a shell, or a

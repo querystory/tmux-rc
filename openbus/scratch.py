@@ -630,7 +630,8 @@ def _due(todo: list[dict]) -> list[dict]:
     # not while updated: the reviser's mentions would be taken, and saved, for the author's
     return [i for i in todo if not i["session_id"] and not i["revising"] and (
         (key := _key(i)) not in _missed
-        or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
+        or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH)
+        or i["named"] > _missed[key])]  # meta.json rewritten since (repaired, say)
 
 
 def _writers(todo: list[dict], *, wait: bool) -> set[str]:
@@ -686,8 +687,9 @@ def _search(todo: list[dict]) -> None:
                 if annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                             hit["session_id"], i["inode"], unless="updating",
                             since=now) is None:  # an update under way, or rewritten during
-                    continue  # the search (one begun and over: the hit may be its reviser),
-                    # or unreadable: asked again
+                    # the search (one begun and over: the hit may be its reviser), or
+                    _missed[_key(i)] = now  # unreadable: asked again once rewritten
+                    continue
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
                 _missed[_key(i)] = now
@@ -873,7 +875,8 @@ def _progress(listed: list[dict], states: list[dict]) -> dict:
     for i in listed:
         pane = _open(i, panes)
         at, named = pane, i["pane"]  # an update's, Recent's too: by time while Codex's daemon
-        if i["revising"] and _daemons_pane(i["pane"], pane, panes):  # named the pane, stopped
+        if i["revising"] and (_daemons_pane(i["pane"], pane, panes) or (  # or Codex named
+                panes.get(pane) or {}).get("tool") == "codex"):  # the pane, stopped
             at = named = None  # once its reviser left it for a shell
         elif i["revising"] and (panes.get(pane) or {}).get("tool") == "shell":
             at = None
@@ -1013,8 +1016,9 @@ def _writer(i: dict, s: dict, panes: dict, sure: set, daemons: set, open_in: dic
     located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
     at = open_in[s["session_id"]] if located else stand
     i["sure"] = bool(at) if located else i["pane"] in sure and not missed
-    if moved := bound.get(i["name"]):
+    if moved := bound.get(i["name"]):  # read there, even under the id meta.json names
         at, i["sure"] = moved, True
+        _read(i, panes, moved, moved)
     if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
         named = at or (None if unknown or s.get("running") else i["pane"])
         i["pane"] = at
