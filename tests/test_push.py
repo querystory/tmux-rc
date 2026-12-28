@@ -301,19 +301,19 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
 
 def test_a_quiet_button_refresh_skips_apple_devices(monkeypatch):
     """Safari shows no buttons to refresh, and an iPhone banners every push it gets, so a
-    held ask's quiet re-sends (one per reworded read) reached it as the same ask over and
-    over. They go only to devices that show buttons."""
-    sent = []
-    monkeypatch.setattr(push, "webpush", lambda **kwargs: sent.append(
-        kwargs["subscription_info"]["endpoint"]))
-    sender = object.__new__(push.PushSender)
+    held ask's quiet re-sends reached it as the same ask over and over. They go only to
+    devices that show buttons; every push delivered is recorded for its tap."""
+    monkeypatch.setattr(push, "webpush", lambda **_kwargs: None)
+    apple, fcm = subscription(), subscription("https://fcm.googleapis.com/fcm/send/x")
+    sender = push.PushSender(Store())
     payload = {"title": "Question", "body": "Water the ferns?", "tag": "block:%7",
                "url": "/m#pane=%257", "actions": [{"action": "answer:0", "title": "Yes"}]}
-    for silent in (False, True, True):
-        for item in (subscription(), subscription("https://fcm.googleapis.com/fcm/send/x")):
-            sender._deliver({**item, "origin": "https://app.example.org"},
-                            {**payload, "silent": silent}, "test-key")
-    assert sent == [subscription()["endpoint"]] + ["https://fcm.googleapis.com/fcm/send/x"] * 3
+    try:
+        assert [sender._deliver(item, {**payload, "silent": silent}, "test-key")
+                for silent in (False, True) for item in (apple, fcm)] == [True, True, False, True]
+        assert [len(sender.delivered(item["endpoint"])) for item in (apple, fcm)] == [1, 2]
+    finally:
+        sender.close()
 
 
 def test_option_mapping_matches_card_semantics():
@@ -1313,7 +1313,7 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("the ferns", "t1")  # and back
     settle("a fern", "t1", scans=1)  # a reading too brief to settle voids its buttons,
     settle("the ferns", "t1")  # so they go again once it settles back
-    settle("the ferns", "t2", screen=box("du"))  # output scrolls by: buttons for it
+    settle("the ferns", "t2", screen=box("du"))  # output scrolls by: nothing new
     settle("", "t2", scans=1, screen=box("du"), question=held("du"))  # a brief misread of
     settle("some ferns", "t2", screen=box("du"))  # the same screen, then new words
     _screen[0] = box("du")
@@ -1333,23 +1333,23 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     # answered at the keys before the transcript caught up
     settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
     settle("ferns anew", "t7")  # the same words, other choices: a new question
-    assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 6 + [False] * 5
+    assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 5 + [False] * 5
 
 
 def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(rig, sent, _screen):
     """The model restates a plain question as its own prompt on one read and leaves the
     ask out on the next, while a background agent's output keeps the screen moving. The
-    phone shows the same words either way: one buzz, whose buttons follow the screen."""
+    phone shows the same words either way: one push, whose buttons answer off the screen
+    they were read from."""
     prompt = "Shall I water the ferns?"
-    for read, command in enumerate(("ls", "ls", "du", "du", "df", "df")):
+    for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
         question = {"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
                     **({"ask": prompt} if read % 2 else {})}
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
-    assert [(p["body"], p["silent"]) for p in rig.payloads] == [
-        (prompt, False), (prompt, True), (prompt, True)]
-    _screen[0] = box("df")
-    assert rig.service.answer(rig.payloads[-1]["nonce"], 0) == ("%1", "Yes")
+    assert [p["body"] for p in rig.payloads] == [prompt]
+    _screen[0] = box("ls")  # the screen its buttons were read off
+    assert rig.service.answer(rig.payloads[0]["nonce"], 0) == ("%1", "Yes")
 
 
 def test_another_command_between_two_alike_ends_the_button_hold(rig):

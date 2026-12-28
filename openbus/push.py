@@ -400,7 +400,9 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         "subject": question.get("subject") if question else None,
         # The body is the restatement: one that arrives late (a retried call) re-notifies.
         # An ask that only repeats the prompt is the same body, and the model drops and
-        # restores such an ask between reads: hashed as itself, each read was a new ask.
+        # restores such an ask between reads: hashed as itself, each read was a new ask
+        # (whose quiet re-send also happened to re-mint buttons for a screen moved on;
+        # like any unchanged ask's, they now open the app once output moves under them).
         "ask": question.get("ask") if question and question.get("ask") != question.get(
             "prompt") else None,
     }
@@ -951,14 +953,11 @@ class PushManager:
                                               *renderable_options(question or {})))
             # The model rewords a held question's ask and labels between reads while its
             # prompt stays put: while the pane holds it unanswered, its buttons go out again
-            # whenever they change, a reading in between voided them (the nonce cleanup
-            # above) or the screen they were minted on moved (an answer's guard refuses a
-            # tap off another screen), to answer the ask as it now reads, in place,
-            # unbuzzed. Once another question was read, only the exact ask they answered
-            # can bring them back.
+            # whenever they change or a reading in between voided them (the nonce cleanup
+            # above), to answer the ask as it now reads, in place, unbuzzed. Once another
+            # question was read, only the exact ask they answered can bring them back.
             shown = self._held.get(key)
-            void = shown and now < shown[3] and self._nonces.get(shown[2], {}).get(
-                "frame") != pane.get("frame", "")
+            void = shown and shown[2] not in self._nonces and now < shown[3]
             quiet = bool(offered and shown) and _same_ask(
                 shown[0], same, shown[5] == pane.get("screen")) and (
                 void if shown[1] == fp else shown[4])
