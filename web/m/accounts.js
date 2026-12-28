@@ -265,8 +265,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       account: (provider) => step?.provider === provider ? step.pick : undefined, // the account Start shows
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
-      // The agents again: the sheet changed what a tap on one does. With a start, only if its step shows.
-      back: (start) => (!start || step?.start === start) && back(),
+      // The agents again: the sheet changed what a tap on one does. With a start, only if its step
+      // shows, and the account tapped for it goes too (a teleport's, not the launchers').
+      back: (start) => { if (start && step?.start !== start) return; if (start) delete picks[step.provider]; back(); },
       remove: () => { done.abort(); box.remove(); choices.hidden = false; if (openPicker === paint) openPicker = null; },
     };
   }
