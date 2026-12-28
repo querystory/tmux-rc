@@ -1368,6 +1368,9 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     for minute in range(60):  # the agent keeps writing under the same ask for an hour
         settle(held(), f"t{minute}")
         clock[0] += 60
+    for tick in range(150):  # then faster than it settles, for longer than the cooldown
+        rig.settle(waiting(held()), scans=1, turn=f"r{tick}")
+    settle(held(), "r")
     assert len(rig.payloads) == 1
     settle(held("rm"), "t3")  # a different ask is news at once
     assert len(rig.payloads) == 2

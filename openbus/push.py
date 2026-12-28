@@ -594,8 +594,9 @@ class PushManager:
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
-        self._asked: dict[tuple[str, str | tuple], float] = {}
+        # (pane key, fp or body and rows) -> when it was pushed or since last seen up, and the
+        # fp it was last seen with; changed only under snooze_lock
+        self._asked: dict[tuple[str, str | tuple], tuple[float, str]] = {}
         # pane key -> the prompt, command and input generation its shown buttons answer,
         # their fp, nonce and its expiry, whether no other question was read since, and screen
         self._held: dict[str, tuple] = {}
@@ -861,6 +862,9 @@ class PushManager:
                     generation, str((question or {}).get("items")),
                     str((question or {}).get("subject") or ""))
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
+                for asked, (at, seen) in list(self._asked.items()):  # settled or not, an ask
+                    if (asked[0], seen) == (key, fp) and now - at < ASK_COOLDOWN_SECONDS:
+                        self._asked[asked] = (now, fp)  # still up keeps its cooldown
                 if held := self._held.get(key):
                     if _same_ask(held[0], same, held[5] == pane.get("screen")):
                         self._held[key] = (*held[:5], pane.get("screen"))
@@ -880,8 +884,8 @@ class PushManager:
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}
-            for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
-                self._asked.pop(asked, None)
+            self._asked = {k: v for k, v in self._asked.items()
+                           if now - v[0] < ASK_COOLDOWN_SECONDS}
         self._stable = {pid: value for pid, value in self._stable.items()
                         if (pid, value[0]) in active}
         # Keep only the rolling 15-minute cap. Pane ids are recycled, so the birth token
@@ -953,7 +957,7 @@ class PushManager:
             if not quiet and asked in self._asked:
                 with self.snooze_lock:  # its cooldown runs from when it was last up, but
                     if asked in self._asked:  # a snooze's forget since must not be undone
-                        self._asked[asked] = now
+                        self._asked[asked] = (now, fp)
                 continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
@@ -1009,7 +1013,7 @@ class PushManager:
                             self._nonces.pop(nonce, None)
                     continue
                 self.store.tell(key, turn)
-                self._asked[asked] = now
+                self._asked[asked] = (now, fp)
                 if offered:
                     # a quiet refresh keeps the heading the held ask was last read with
                     self._held[key] = ((*same[:4], same[4] or shown[0][4]) if quiet else same,
