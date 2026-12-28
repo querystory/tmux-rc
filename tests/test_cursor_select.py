@@ -220,35 +220,32 @@ ROAST = """  Select Roast Level
   Press enter to confirm or esc to go back"""
 
 
-def test_a_numbered_picker_is_read_off_its_digits_and_its_marker():
+def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     rows, asked = ["Light (default)", "Dark (current)", "Extra dark"], "Select Roast Level"
-    # The walk presses the row's digit, so a misread binds, though not as its anchor.
+    # The model read "(current)" as the highlight: the › row anchors the walk instead.
     misread = _cursor(ROAST, asked, rows, 1, CODEX_PANE)
-    assert misread["numbered"] and misread["picker"] == _seen(ROAST, asked)
-    assert misread["selected"] is None and misread["pointed"] == 2  # the › row
-    assert _cursor(ROAST, asked, rows, 2, CODEX_PANE)["selected"] == 2
-    # Numbered means rows 1 to N once each, each opening on the model's whole label.
-    def numbered(screen, labels):
-        return "numbered" in _cursor(screen, asked, labels, 0, CODEX_PANE)
-    assert not numbered(ROAST, [*rows, "Charcoal"])
-    assert not numbered(ROAST.replace("1. ", "11. "), rows)
-    assert not numbered(ROAST, ["Light (default)", "Dark (cur", "Extra dark"])
-    assert not numbered(ROAST.replace("1. Light", "1. Lighter"), ["Light", *rows[1:]])
-    assert not numbered(ROAST.replace("1. Light (default)", "1. Light\n   1. Light only"),
-                        ["Light", *rows[1:]])
-    assert numbered(ROAST.replace("Extra dark", "Extra da\n     rk"), rows)  # a wrap
-    assert numbered(ROAST.replace("3. ", "3.  "), rows)  # padded after the number
-    assert numbered(ROAST.replace("Extra dark", "Extra dark\n  42"), rows)  # no "42." row
-    # The model kept a number: the card's label drops it, as the next parse may.
-    kept = _cursor(ROAST, asked, [*rows[:2], "3. Extra dark"], 0, CODEX_PANE)
-    assert kept["numbered"] and kept["options"] == rows
-    # A marker on a row outside the numbered ones (an input): no digit is pressed into it.
-    typed = ROAST.replace("› 3. Extra dark", "  3. Extra dark\n❯ Type a custom value")
-    assert not numbered(typed, rows)
+    assert misread["pointed"] == 2 and misread["picker"] == _seen(ROAST, asked)
+
+    # Rows 1 to N once each, each opening on the model's whole label, or nothing is read.
+    def pointed(screen, labels):
+        return _cursor(screen, asked, labels, 0, CODEX_PANE).get("pointed")
+    assert pointed(ROAST, [*rows, "Charcoal"]) is None
+    assert pointed(ROAST.replace("1. ", "11. "), rows) is None
+    assert pointed(ROAST, ["Light (default)", "Dark (cur", "Extra dark"]) is None
+    assert pointed(ROAST.replace("1. Light", "1. Lighter"), ["Light", *rows[1:]]) is None
+    assert pointed(ROAST.replace("1. Light (default)", "1. Light\n   1. Light only"),
+                   ["Light", *rows[1:]]) is None
+    assert pointed(ROAST.replace("› 3. Extra dark", "  3. Extra dark\n❯ Type a value"),
+                   rows) is None  # the marker is on an input, not a numbered row
+    assert pointed(ROAST.replace("Extra dark", "Extra da\n     rk"), rows) == 2  # a wrap
+    assert pointed(ROAST.replace("3. ", "3.  "), rows) == 2  # padded after the number
+    assert pointed(ROAST.replace("Extra dark", "Extra dark\n  42"), rows) == 2  # no "42."
     # The marker row's number names it, though "Dark" is inside "Extra Dark" too.
     dark = "  Pick one\n\n  1. Dark\n› 2. Extra Dark\n\n  ↑↓ move · enter choose"
-    read = _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)
-    assert read["selected"] is None and read["pointed"] == 1
+    assert _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)["pointed"] == 1
+    # The model kept a number: the label drops it (and its padding), as a reread may.
+    kept = _cursor(ROAST, asked, [*rows[:2], "3.  Extra dark"], 0, CODEX_PANE)
+    assert kept["options"] == rows
 
 
 @pytest.mark.usefixtures("sent")

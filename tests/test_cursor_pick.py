@@ -395,121 +395,20 @@ CASES = [
         {"sent": [], "selected": 1.5, "notes": 1},
     ),
     (
-        # A Codex picker numbers its rows: a digit moves the highlight there and Enter
-        # commits. The model read the "(current)" row as the highlight; the digit needs no
-        # anchor, so the tapped row is the one committed.
-        "a numbered picker commits the tapped row by its digit, whatever `selected` says",
+        # A numbered Codex picker: the model read the "(current)" row as the highlight, and
+        # classify read the › row's number (`pointed`), which the walk counts from instead.
+        "a numbered picker is walked from the marker's row, whatever `selected` says",
         {"options": SIX, "selected": 3, "misread": 2, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True},
         "two", 1,
-        {"sent": ["2", "Enter"], "selected": 1, "notes": []},
+        {"sent": ["Up", "Up", "Enter"], "selected": 1, "notes": []},
     ),
     (
-        # classify read the marker onto the tapped row: Enter alone commits it.
         "the row the marker is on already is committed with Enter alone",
-        {"options": SIX, "selected": 3, "numbered": True, "keymap": NO_SEARCH_KM, "reads": True},
+        {"options": SIX, "selected": 3, "misread": 1, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True},
         "four", 3,
         {"sent": ["Enter"], "selected": 3, "notes": []},
-    ),
-    (
-        "a one-row numbered picker commits its row",
-        {"options": ["only"], "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
-         "reads": True},
-        "only", 0,
-        {"sent": ["Enter"], "selected": 0, "notes": []},
-    ),
-    (
-        # A list that ignores digits: the marker stays put, so no Enter goes to that
-        # screen, and the arrows take over from it.
-        "a dropped digit hands the row to the arrow walk",
-        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
-         "reads": True, "dead_digits": True},
-        "three", 2,
-        {"sent": ["3", "Down", "Down", "Enter"], "selected": 2, "notes": []},
-    ),
-    (
-        # The refusal's reparse lists the rows in a new order: the digit is the tapped
-        # row's on that list, not its old index's.
-        "a refused digit finds the tapped row again in the reordered list",
-        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
-         "reads": True, "refuse_text": True, "reorder_on_refuse": True},
-        "two", 1,
-        {"sent": ["5", "Enter"], "selected": 4, "notes": []},
-    ),
-    (
-        # Two "blue" rows, one still at the tapped index once the others reorder: which
-        # one was tapped cannot be told, so nothing is sent.
-        "a refused digit stops when a twin of its row keeps the tapped index",
-        {"options": ["blue", "red", "blue", "green"], "selected": 1, "numbered": True,
-         "keymap": NO_SEARCH_KM, "reads": True, "refuse_text": True,
-         "reorder_on_refuse": ["blue", "green", "red", "blue"]},
-        "blue", 0,
-        {"sent": [], "selected": 1, "notes": 1},
-    ),
-    (
-        # Enter refused (the screen moved on): sent again once the reparse confirms the row.
-        "a refused Enter is retried, never reported as sent",
-        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
-         "reads": True, "refuse_first": True},
-        "three", 2,
-        {"sent": ["3", "Enter"], "selected": 2, "notes": []},
-    ),
-    (
-        # Row 10 has no digit: the arrows walk from the marker's row, not the misread.
-        "past row 9 the arrow walk anchors on the marker's row",
-        {"options": [*SIX, "seven", "eight", "nine", "ten"], "selected": 0, "misread": None,
-         "numbered": True, "keymap": NO_SEARCH_KM, "reads": True},
-        "ten", 9,
-        {"sent": [*["Down"] * 9, "Enter"], "selected": 9, "notes": []},
-    ),
-    (
-        # The refusal's reparse puts the two "blue" rows where neither is the tapped one.
-        "a refused digit stops once its row's text names two rows",
-        {"options": ["red", "blue", "green", "blue"], "selected": 0, "numbered": True,
-         "keymap": NO_SEARCH_KM, "reads": True, "refuse_text": True, "reorder_on_refuse": True},
-        "blue", 1,
-        {"sent": [], "selected": 0, "notes": 1},
-    ),
-    (
-        # The picker went with the digit (cancelled at the desk, or a digit that commits
-        # after all): nothing says the row was chosen, so the tap does not claim it.
-        "a digit whose picker goes is not reported as chosen",
-        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
-         "reads": True, "close_after": 1},
-        "two", 1,
-        {"sent": ["2"], "selected": 1, "notes": 1},
-    ),
-    (
-        # The digit redraws the list with the marker on another row: no Enter goes to it,
-        # and the arrows bring the marker back to the tapped row first.
-        "a digit that lands the marker elsewhere is corrected by the arrows",
-        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
-         "reads": True, "stray_digit": 1},
-        "two", 1,
-        {"sent": ["2", "Up", "Enter"], "selected": 1, "notes": []},
-    ),
-    (
-        "a numbered picker with no select key sends nothing",
-        {"options": SIX, "selected": 1, "numbered": True, "keymap": {"next": "Down"},
-         "reads": True},
-        "two", 1,
-        {"sent": [], "selected": 1, "notes": 1},
-    ),
-    (
-        # Typing filters this list, so a digit would too: the arrows walk it as before.
-        "a numbered picker that filters by typing is walked with arrows",
-        {"options": SIX, "selected": 0, "numbered": True, "keymap": FULL_KM, "reads": True},
-        "three", 2,
-        {"sent": ["Down", "Down", "Enter"], "selected": 2, "notes": []},
-    ),
-    (
-        # The digit committed and the next dialog, under the same heading, holds the row too.
-        # (Unnumbered, so neither a digit nor the arrows may answer it.)
-        "no key goes to the dialog a digit opened",
-        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
-         "reads": True, "next_dialog": ["two", "zwei"]},
-        "two", 1,
-        {"sent": ["2"], "selected": 0, "notes": 1},
     ),
     (
         # Unnumbered: a misread first frame sends one wrong move, and the next parse's
@@ -591,9 +490,8 @@ function fake(spec) {{
       if (p.lag && --p.lag.left <= 0) {{ p.selected += p.lag.step; p.lag = null; }}
       return p.open
       ? {{
-        answer_style: p.style, keymap: p.keymap, numbered: spec.numbered && !p.plain,
-        // classify reads it off the marker row
-        pointed: spec.numbered && !p.plain ? p.selected : undefined,
+        answer_style: p.style, keymap: p.keymap,
+        pointed: spec.numbered ? p.selected : undefined, // classify reads the › row
         // The model's reading: `misread` until `misread_frames` sends have gone, if set.
         selected: "misread" in spec && !(p.sends >= spec.misread_frames)
           ? spec.misread : p.selected,
@@ -629,27 +527,12 @@ function fake(spec) {{
       return spec.reads ? {{ picker: k === km.select ? null : digest() }} : true;
     }},
     sendText: async (t) => {{
-      if (spec.refuse_text && !p.refused) {{
-        p.refused = true; p.parsed_at += 1;
-        // A new array, as each parse brings: the old frame's rows stay as they were.
-        if (spec.reorder_on_refuse) {{
-          p.options = spec.reorder_on_refuse === true ? [...p.options].reverse()
-            : spec.reorder_on_refuse.slice();
-        }}
-        return STALE;
-      }}
+      if (spec.refuse_text && !p.refused) {{ p.refused = true; p.parsed_at += 1; return STALE; }}
       const ok = deliver(t);
-      // A numbered picker: the row's digit moves the highlight onto it (`stray_digit`
-      // rows past it: a redraw that is not the digit's work).
-      const lands = Number(t) - 1 + (spec.stray_digit || 0);
-      if (ok && spec.numbered && !spec.dead_digits) p.selected = lands;
-      if (ok && spec.next_dialog) {{
-        p.options = spec.next_dialog; p.selected = 0; p.plain = true; // unnumbered
-      }}
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}
-      return ok && spec.reads ? {{ picker: p.open ? digest() : null }} : ok;
+      return ok && spec.reads ? {{ picker: digest() }} : ok;
     }},
     note: (m) => p.notes.push(m),
   }};

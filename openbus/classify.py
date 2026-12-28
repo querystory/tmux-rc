@@ -1574,38 +1574,31 @@ def classify(  # noqa: PLR0913
         # The screen /send holds a walk's keys to, read off it and never passed through: the
         # model's highlighted row is trusted wherever its label is on that screen.
         question.pop("picker", None)
-        for key in ("numbered", "pointed"):
-            question.pop(key, None)
+        question.pop("pointed", None)
         selected = question.get("selected")
         # Where a ❯ row below the prompt marks the highlight, it must hold the model's label
         # (Claude's trust dialog highlights No while the model reads Yes); else none binds.
         below = (found := asked and _occurrences(asked, visible, row=True)) and found[-1].end()
         tail = visible[below or 0:]
         pointer = next((r for r in tail.split("\n") if "❯" in r), None)
-        rows = rows if isinstance(rows, list) else []
-        # Rows 1 to N drawn once each behind their numbers, each opening on the model's label
-        # for it: the walk presses a row's digit instead of counting moves from `selected` (a
-        # cursor list keeps its digits only where a digit moves the highlight, or does
-        # nothing), and checks the digit's work against the ❯/› row (`pointed`), which also
-        # stands for the ❯ check above (a Codex "(current)" row is read as the highlight).
-        shown = [_drawn_row(r) for r in tail.split("\n")]
-        drawn = _numbered_options(shown)
-        numbered = bool(rows) and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]
-        numbered = numbered and all(_opens(o[2], r, o[1]) for o, r in zip(drawn, rows, strict=True))
-        pointed = next((i for i, o in enumerate(drawn) if o[0]), None) if numbered else None
-        # A marker on a row that is not one of them (a custom-value input) is no list of digits.
-        numbered = numbered and (pointed is not None or not any(m for m, _ in shown))
-        marked = (type(selected) is int and 0 <= selected < len(rows)
-                  and _quoted(rows[selected], visible)
-                  and (selected == pointed if pointed is not None
-                       else pointer is None or rows[selected] in pointer))
-        if numbered:  # and a reading the marker contradicts is no anchor for the walk
-            question["numbered"] = True
-            question["options"] = [r.removeprefix(f"{i}. ") for i, r in enumerate(rows, 1)]
-            question["selected"] = selected if marked else None
-            if pointed is not None:
-                question["pointed"] = pointed
-        if asked and (numbered or marked) and (digest := picker_digest(text, asked)):
+        # A numbered list (rows 1 to N drawn once each, each opening on the model's label for
+        # it) shows where its highlight is: the ❯/› row (`pointed`), read off the screen,
+        # anchors the walk in place of `selected`, which a Codex row tagged "(current)" pulls
+        # off the real highlight. Its labels drop a number the model quoted, as rereads vary.
+        drawn = _numbered_options([_drawn_row(r) for r in tail.split("\n")])
+        pointed = next((i for i, o in enumerate(drawn) if o[0]), None) if (
+            isinstance(rows, list) and rows
+            and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]
+            and all(_opens(o[2], r, o[1]) for o, r in zip(drawn, rows, strict=True))) else None
+        if pointed is not None:
+            question["pointed"] = pointed
+            question["options"] = rows = [r.removeprefix(f"{i}. ").strip()
+                                          for i, r in enumerate(rows, 1)]
+        if (asked and (pointed is not None or (
+                isinstance(rows, list) and type(selected) is int
+                and 0 <= selected < len(rows) and _quoted(rows[selected], visible)
+                and (pointer is None or rows[selected] in pointer)))
+                and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):
         # The widget's rows and their restatement are read here, never passed through. A

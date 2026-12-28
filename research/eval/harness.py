@@ -195,10 +195,8 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
     subject, so items are scored by the labels they lead with ("1", "B") and subject by its
     presence; `context` is read by code and is exact. `picker` is scored by presence: code
     sets it where the model's highlighted label is on screen (on the ❯ row, if one is
-    drawn), so a tap can walk it, or where every row is drawn behind its digit
-    (`numbered`), whatever the model reads as highlighted: the tap then presses that digit
-    and checks `pointed`, the ❯/› row among them (› is read only there). Both are exact, a
-    bool apart from a number. An
+    drawn), so a tap can walk it, or on a numbered list, whose ❯/› row (`pointed`, exact,
+    a number apart from a bool) anchors the walk whatever the model reads. An
     `ask` pinned null asserts a menu is NOT restated (a present one is left to the judge)."""
     if field is None:
         return None
@@ -212,7 +210,7 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
 
 
 _PRESENCE = {"subject", "picker"}  # question fields scored by presence
-_TYPED = {"free_text", "numbered", "pointed"}  # and by value with its JS type: bool or not
+_TYPED = {"free_text", "pointed"}  # and by value with its JS type: bool or not
 
 
 def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
@@ -259,8 +257,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # question — presence + answer_style, plus whichever cursor/context fields the sample pins
     want_q = expected.get("question")
     extra = tuple(k for k in ("selected", "keymap", "context", "items", "subject",
-                              "free_text", "options", "ask", "picker", "numbered",
-                              "pointed")
+                              "free_text", "options", "ask", "picker", "pointed")
                   # ask: only its absence
                   if isinstance(want_q, dict) and k in want_q and (k != "ask" or not want_q[k]))
     cq, eq = _shape(candidate.get("question"), extra), _shape(want_q, extra)
