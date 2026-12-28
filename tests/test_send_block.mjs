@@ -23,19 +23,27 @@ test("a send in flight blocks only its own pane", () => {
   assert.equal(sendBlock({ sending, pane: "%2", empty: false }), "");
 });
 
-test("overlapping sends' warnings share the bar, each with its own button, until another notice", () => {
+test("overlapping sends' warnings share the bar, each with its own named button, until their pane sends again", () => {
   const app = read("m/app.js"), box = { hidden: true, children: [], append(...nodes) { this.children.push(...nodes); } };
   const sandbox = { $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text: (node, said) => { node.children = [said]; },
     clearTimeout() {}, setTimeout() {}, noticeTimer: 0, document: { createElement: (tagName) => ({ tagName }) } };
   vm.runInNewContext(`${cut(app, "function notice(", "const accounts = ")}${cut(app, "function warn(", "async function sendKeys(")}
     this.notice = notice; this.warn = warn;`, sandbox);
   const said = () => box.children.map((n) => n.textContent ?? n).join("");
-  sandbox.warn("Build", "Held, not sent.", ["Send anyway", () => {}]);
-  sandbox.warn("Docs", "Nothing was sent.");
-  sandbox.warn("Docs", "Delivery could not be confirmed.");
-  assert.equal(said(), "Build: Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
+  const retried = [], retry = (id) => ["Send anyway", () => retried.push(id)];
+  sandbox.warn("%1", "Build", "Held, not sent.", retry("%1"));
+  sandbox.warn("%2", "Build (b, %2)", "Held, not sent.", retry("%2"));
+  sandbox.warn("%3", "Docs", "Nothing was sent.");
+  sandbox.warn("%3", "Docs", "Delivery could not be confirmed.");
+  assert.equal(said(), "Build: Held, not sent. Send anyway Build (b, %2): Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
+  const buttons = box.children.filter((n) => n.tagName);
+  assert.deepEqual(buttons.map((b) => b.ariaLabel), ["Send anyway: Build", "Send anyway: Build (b, %2)"]);
+  buttons[0].onclick();
+  assert.deepEqual(retried, ["%1"]);
+  sandbox.warn("%1"); // its send starts
+  assert.equal(said(), "Build (b, %2): Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
   sandbox.notice("Copied");
-  sandbox.warn("Docs", "Nothing was sent.");
+  sandbox.warn("%3", "Docs", "Nothing was sent.");
   assert.equal(said(), "Docs: Nothing was sent.");
 });
 
