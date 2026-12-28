@@ -267,13 +267,14 @@ def test_fetch_asks_each_online_peer_and_drops_a_failure():
         if request.url.host == "odd.test":  # answers, but nothing the merges can read
             return httpx.Response(200, json={"profiles": [profile("/x", "X", ["id"])]}
                                   if request.url.path == "/api/accounts"
-                                  else {"accounts": [{"provider": "agy", "family": []},
-                                                     {"provider": "claude",
-                                                      "windows": [{"past": {}}]}]})
+                                  else {"accounts": [{"provider": "agy", "family": []}]})
+        if request.url.host == "odder.test":  # a window whose history is not one
+            return httpx.Response(200, json={"accounts": [{"provider": "claude",
+                                                           "windows": [{"past": [None]}]}]})
         return httpx.Response(200, json={"profiles": [], "asked": request.url.path,
                                          "past": request.url.params.get("past")})
     fleet = peers.Fleet(peers.parse("lab=http://lab.test:1 gpu=http://gpu.test:1 "
-                                    "odd=http://odd.test:1"))
+                                    "odd=http://odd.test:1 odder=http://odder.test:1"))
     fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(peer))
     for p in fleet.peers.values():
         p.state = STATE
@@ -302,9 +303,11 @@ def test_usage_is_one_meter_per_login():
     assert "error" not in work
     # The hub's read failed and it kept its last windows (as_of): lab's fresh reading wins.
     # The hub's agy launcher stays its own; a peer's never comes along.
+    # Nor does its markup.
     cached = [{**blank[0], "windows": [{"pct": 5}], "as_of": 1, "adc": "hub-adc"}]
-    (work,) = peers.merge_usage(merged, cached, {"lab": [{**lab[0], "adc": "lab-adc"}]})
-    assert (work["windows"], work["adc"]) == ([{"pct": 10}], "hub-adc")
+    (work,) = peers.merge_usage(merged, cached, {"lab": [{**lab[0], "adc": "lab-adc",
+                                                          "chip": "<b>x</b>"}]})
+    assert (work["windows"], work["adc"], "chip" in work) == ([{"pct": 10}], "hub-adc", False)
 
 
 def test_a_shared_meter_keeps_a_peers_second_dir_on_that_login():

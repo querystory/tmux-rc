@@ -125,6 +125,10 @@ def _strings(*lists) -> bool:
     return all(isinstance(xs, list) and all(isinstance(x, str) for x in xs) for xs in lists)
 
 
+def _dicts(xs) -> bool:
+    return isinstance(xs, list) and all(isinstance(x, dict) for x in xs)
+
+
 def _well_formed(doc) -> bool:
     """A peer's reply the merges can read: its profiles with the fields they read, its usage
     rows with a provider and lists where lists go, its sessions each an object. Any other is
@@ -141,9 +145,8 @@ def _well_formed(doc) -> bool:
                     and isinstance(r.get("family"), str | None)
                     and isinstance(r.get("name"), str | None)
                     and isinstance(r.get("windows", []), list)
-                    and all(isinstance(w, dict) and isinstance(w.get("past", []), list)
-                            and isinstance(w.get("samples", []), list)
-                            for w in r.get("windows", []))
+                    and all(isinstance(w, dict) and isinstance(w.get("samples", []), list)
+                            and _dicts(w.get("past", [])) for w in r.get("windows", []))
                     and _strings(r.get("dirs", []), r.get("panes", [])) for r in rows)
             and all(isinstance(v, dict) for v in sessions.values()))
 
@@ -369,6 +372,9 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
     return {**local, "profiles": out, "sessions": sessions}
 
 
+REMOTE_DROP = {"adc", "chip", "label"}  # what a peer's usage row never brings
+
+
 def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]) -> list[dict]:
     """GET /api/usage across the fleet: one row per account. A peer's row for a login
     already metered (the hub's, or an earlier peer's) is the same plan, so it is dropped
@@ -387,8 +393,8 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
         return [(owner.get(d, d), row.get("family")) for d in dirs]
     for name, rows in [("", local), *remote.items()]:
         for row in rows:
-            if name:  # an agy launcher is its machine's own: never a hub pane's restart
-                row = {k: v for k, v in row.items() if k != "adc"}  # noqa: PLW2901
+            if name:  # data only: an agy launcher is its machine's own, and markup is the hub's
+                row = {k: v for k, v in row.items() if k not in REMOTE_DROP}  # noqa: PLW2901
             dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
             if kept := next((metered[k] for k in keys(row, dirs) if k in metered), None):
