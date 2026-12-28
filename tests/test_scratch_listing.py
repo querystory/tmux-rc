@@ -345,7 +345,7 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
     day.mkdir(parents=True)  # (not tmp_path: their glob would walk every pytest dir)
     (tmp_path / "b.jsonl").rename(rollout := day / "rollout-2026-01-01T09-00-00-b.jsonl")
     _entry(index, "codex", "b", rollout, "2026-01-01T09:00:00Z", "2026-01-01T12:00:00Z")
-    _entry(index, "omp", "codex", tmp_path / "none.jsonl", "2026-01-01T09:00:00Z",
+    _entry(index, "codex", "codex", tmp_path / "none.jsonl", "2026-01-01T09:00:00Z",
            "2026-01-01T09:01:00Z")  # named as b's harness folder: not b's parent
     _entry(index, "claude", "mid", tmp_path / "none.jsonl", "2026-01-01T10:20:00Z",
            "2026-01-01T10:50:00Z", parent="a")
@@ -609,10 +609,11 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
         meta = tmp_path / "new" / "meta.json"
         meta.write_text(json.dumps({**json.loads(meta.read_text()), "updating": "it"}))
         os.utime(tmp_path / "quick" / "meta.json", (time.time() + 5,) * 2)
-        return {n: {"session_id": "c"} for n in ("new", "quick", "marked")}
+        return {n: {"session_id": "c"} for n in ("new", "quick", "marked", "broken")}
     _folder(tmp_path, "new", time.time(), {"pane": "%29"})
     _folder(tmp_path, "quick", time.time(), {"pane": "%29"})
     _folder(tmp_path, "marked", time.time() - 60, {"pane": "%29"})
+    _folder(tmp_path, "broken", time.time(), "{")  # malformed
     monkeypatch.setattr(agent_history, "writers", writers)
     listed = scratch.items(tmp_path)  # then "marked" gets its mark, before the search
     quick = scratch._key(next(i for i in listed if i["name"] == "quick"))
@@ -623,9 +624,10 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     assert ("marked", (tmp_path / "marked").stat().st_ino) not in scratch._found
     assert "marked" not in asked  # its mark read again before the search
     assert quick not in scratch._missed  # save is retried however old the page is by then
-    due = lambda listing: {i["name"] for i in scratch._due(listing)}  # noqa: E731
-    assert "quick" not in due(listed) and "quick" in due(scratch.items(tmp_path))  # once
-    # its meta.json changed, never in vain over one unchanged
+    due = lambda: {i["name"] for i in scratch._due(scratch.items(tmp_path))}  # noqa: E731
+    assert "quick" in due() and "broken" not in due()  # rewritten during the search: again;
+    (tmp_path / "broken" / "meta.json").write_text("{}")  # unreadable: once it changes
+    assert "broken" in due()
     for name in ("new", "quick", "marked"):
         assert "agent_session" not in json.loads((tmp_path / name / "meta.json").read_text())
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})

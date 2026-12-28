@@ -56,7 +56,7 @@ _INDEX_LOCK = threading.Lock()
 _INDEXES: dict[str, object] = {}  # scratch root path -> active ScratchIndex
 _FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probes per call
 _missed: dict[tuple, float] = {}  # when each (name, inode) was last not found
-_refused: dict[tuple, float] = {}  # meta.json's time when one's author could not be saved
+_refused: dict[tuple, tuple | None] = {}  # meta.json's _stamp when its author was not saved
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
@@ -631,8 +631,8 @@ def _due(todo: list[dict]) -> list[dict]:
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     # not while updated: the reviser's mentions would be taken, and saved, for the author's
     return [i for i in todo if not i["session_id"] and not i["revising"]
-            and _refused.get(key := _key(i)) != i["named"] and (
-                key not in _missed
+            and ((key := _key(i)) not in _refused or _refused[key] != _stamp(i["folder"]))
+            and (key not in _missed
                 or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
 
@@ -674,12 +674,21 @@ def _work() -> None:
                 return
 
 
+def _stamp(folder: Path) -> tuple | None:
+    """Which meta.json `folder` holds: its time and inode, None for none."""
+    with suppress(OSError):
+        st = (folder / "meta.json").stat()
+        return st.st_mtime_ns, st.st_ino
+    return None
+
+
 def _search(todo: list[dict]) -> None:
     """Search the transcripts for each item's author, saving the one found."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
         now = time.time()  # before any page is read again: a revision after it is seen
         due = [i for i in _due(todo)  # (an update begun since it was queued)
                if not ((_meta(i["folder"]) or {}).get("updating") or "").strip()]
+        stamps = {_key(i): _stamp(i["folder"]) for i in due}  # as read before the search
         if not due:
             return
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
@@ -692,8 +701,8 @@ def _search(todo: list[dict]) -> None:
                             hit["session_id"], i["inode"], unless="updating",
                             since=now) is None:  # an update under way, or rewritten during
                     # the search (one begun and over: the hit may be its reviser), or
-                    _refused[_key(i)] = i["named"]  # unreadable: asked again once meta.json
-                    _missed.pop(_key(i), None)  # changes, however old the page (_due)
+                    _refused[_key(i)] = stamps[_key(i)]  # unreadable: asked again once
+                    _missed.pop(_key(i), None)  # meta.json changes, however old the page
                     continue
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
