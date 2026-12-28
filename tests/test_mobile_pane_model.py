@@ -560,7 +560,9 @@ const paneBindings = Object.fromEntries(
     return [name, paneModel[name]];
   }),
 );
-const functionNames = ["updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane"];
+const functionNames = [
+  "updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane", "cursorIO",
+];
 const functions = functionNames.map((name) => {
   const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -632,7 +634,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    sending: false, block, sendBlock, draftForm,
+    sending: false, block, sendBlock, draftForm, viewerOpens: 0,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -736,6 +738,28 @@ test("A stalled watcher keeps a launched pane sendable", async () => {
   assert.deepEqual(requests, [
     { url: "/api/panes/%257/send", method: "POST", body: JSON.stringify(keys) },
   ]);
+});
+
+test("A walk's step waiting behind an input when a page opens over it is not sent", async () => {
+  const { context, nodes, requests } = app({ panes: [{ pane_id: active }], launched: null });
+  let release;
+  context.paneInput.run(active, () => new Promise((done) => { release = done; })); // still out
+  const step = context.cursorIO(active, () => {}).sendKey("Down", { picker: "d1", prompt: "" });
+  await setImmediate();
+  const later = context.paneInput.run(active, async () => "typed after"); // queued behind the step
+  context.viewerOpens++; release(); // a page opened (and maybe shut) while it waited
+  assert.equal(await step, false);
+  assert.equal(await later, "typed after"); // skipped, not failed: what follows still goes
+  assert.deepEqual(requests, []);
+  assert.notEqual(nodes["draft-status"].textContent, "Sent");
+});
+
+test("A walk's step failing after a page opened over it says nothing over the page", async () => {
+  const { context, notices } = app({ panes: [{ pane_id: active }], launched: null, status: 504 });
+  const step = context.cursorIO(active, () => {}).sendKey("Down", { picker: "d1", prompt: "" });
+  context.viewerOpens++; // opened while the step was out
+  assert.equal(await step, false);
+  assert.ok(!notices.some((n) => /Delivery/.test(n)));
 });
 
 test("Terminal passthrough 404 clears the launch grace", async () => {

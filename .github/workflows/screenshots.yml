@@ -11,7 +11,7 @@ on:
     paths: ["web/**", "scripts/demo_*", "scripts/screenshots*", "openbus/server.py", "openbus/scratch*", "Makefile",
       ".github/workflows/screenshots.yml", ".github/actions/apt-install/**",
       "tests/test_live_lists.mjs", "tests/test_working_logo.mjs", "tests/test_hidden_render.mjs",
-      "tests/test_failed_send.mjs", "tests/test_scratch_updating.mjs"]
+      "tests/test_failed_send.mjs", "tests/test_scratch_updating.mjs", "tests/test_scratch_back.mjs"]
 
 concurrency:
   group: screenshots-${{ github.event.pull_request.number }}
@@ -56,13 +56,14 @@ jobs:
           path: |
             ~/.cache/tmux-rc/playwright
             ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('Makefile') }}
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('Makefile') }}
       # scripts/screenshots.mjs pins the UI font to Liberation Sans.
       - uses: ./.github/actions/apt-install
         with:
           packages: fonts-liberation
       - run: make screenshots-diff BASE="$(git rev-parse --short HEAD^1)"
-      - run: node --test tests/test_working_logo.mjs tests/test_hidden_render.mjs tests/test_failed_send.mjs tests/test_scratch_updating.mjs  # the test job has no browser and skips them
+      - run: node ~/.cache/tmux-rc/playwright/node_modules/playwright/cli.js install --with-deps webkit  # test_scratch_back also runs in Safari's engine
+      - run: node --test tests/test_working_logo.mjs tests/test_hidden_render.mjs tests/test_failed_send.mjs tests/test_scratch_updating.mjs tests/test_scratch_back.mjs  # the test job has no browser and skips them
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: screenshots-pr-${{ github.event.pull_request.number }}

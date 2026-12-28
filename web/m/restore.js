@@ -8,7 +8,7 @@ const key = (wid, p) => `${wid}:${p.index}`;
 const WORKING = new Set(["running", "compacting"]); // mid-task when tmux died: an idle time would read 0s
 
 export function setupRestore({ mount, request, slow, logos, licon, notice, running, open, opened, closed, live = (paint) => paint() }) {
-  let offer = null, picked = new Map(), pending = false;
+  let offer = null, picked = new Map(), pending = false, known = false; // known: the daemon has answered
   const card = document.createElement("div");
   card.className = "restore-card";
   mount.onclick = open;
@@ -111,7 +111,7 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
     }
     if (mine !== asks) return; // a later ask answers instead: an older one would bring a spent offer back
     const before = targets(offer);
-    offer = next;
+    offer = next; known = true;
     const changed = offer?.server !== was;
     if (changed) picked = new Map(allPanes(offer).map(([w, p]) => [key(w, p), p.default]));
     // A pick was for the account its note named: one whose account changed is picked again or not at all.
@@ -122,5 +122,6 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
   }
   // Asked again now and then, so an offer spent elsewhere goes and a failed ask is retried.
   const due = () => Date.now() - asked > 60000;
-  return { refresh, render, card, due };
+  const spent = () => known && !offer; // answered with none, not merely not asked yet
+  return { refresh, render, card, due, spent };
 }

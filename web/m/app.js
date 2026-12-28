@@ -323,8 +323,13 @@ const paintLive = (paint) => showMoves(paint)(); // for what an answer from the 
 const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, logos: LOGOS, licon, notice: (...a) => notice(...a), running: () => tmuxRunning, live: paintLive,
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
-  closed: () => { if (page === "restore") closePage(); } });
-const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
+  closed: leaveRestore });
+// A spent offer leaves Restore: Back to where its button opened it from while nothing has happened since
+// (restoreFresh), so nothing can be ahead of it; else it turns into the dashboard in place, so Forward still leads on.
+let restoreFresh = false;
+// A page closing over it (its URL not yet cleared) settles first: the route that follows leaves then.
+function leaveRestore() { if (page === "restore" && (viewer.open || !scratchUrl(parseHash(location.hash).open, location.href))) restoreFresh ? closePage() : navigate(null, "dashboard", { mode: "replace" }); }
+const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon, unseen: () => unseen() });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
@@ -372,12 +377,16 @@ const leaveChatFull = () => $("voice-dialog").classList.contains("max") && $("vo
 // by hand reach route() through hashchange instead. Never call this from a poll.
 // `draft`: a scratch page's suggested reply, offered by route() as a link's would be.
 function navigate(id = null, nextView = "summary", { mode, acct = accounts.key(), draft } = {}) {
-  const next = hashFor(id, nextView, acct) + (typeof draft === "string" ? `&draft=${encodeURIComponent(draft)}` : "");
+  let next = hashFor(id, nextView, acct) + (typeof draft === "string" ? `&draft=${encodeURIComponent(draft)}` : "");
   const current = location.hash.slice(1);
+  // Replaced, it is the app's move (a pane closed, an offer came): the page being read over it stays
+  // open, and closing it shows this view, not the entry it was opened from.
+  const reading = mode === "replace" && viewer.open && parseHash(current).open; // open now: not refused, nor closing
+  if (reading) next = formatHash({ ...parseHash(next), open: reading });
   if (next !== current) {
     // A replaced entry keeps its state (a card's view stays "from its card"); a new screen starts bare.
     const how = mode || historyMode(current, next);
-    writeHash(next, how, how === "replace" ? history.state : null);
+    writeHash(next, how, how === "replace" && !reading ? history.state : null);
   }
   route();
 }
@@ -389,8 +398,8 @@ const kids = (box, which = "*") => [...$(box).children].filter((node) => node.ma
 // (forget() takes a list by its place here.)
 const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
-const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
-const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+const prEntries = setupPrEntries({ request, html, text, live: paintLive, unseen: () => unseen(), repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
+const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, unseen: () => unseen(), request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
     here ? null : (p) => { if (!repo) return; mergeTos[repo] = viewerKey(p); store(MERGE_KEY, JSON.stringify(mergeTos)); }) });
@@ -408,8 +417,8 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 // Not the view already open: that adds no entry, so its Back would leave the app.
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
 const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
-const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
-const closePage = () => history.state?.fromCard ? history.back() : navigate(null, "dashboard", { mode: "replace" });
+const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); restoreFresh = name === "restore"; } };
+const closePage = () => history.state?.fromCard && !viewer.open ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
 // sort, which are not filters; focus goes to the search box, else (a phone's dashboard or
@@ -463,11 +472,13 @@ function route() {
   if (accounts.follow(state.acct)) paintUsage(); // the strip and meters are filtered too
   if (page !== wasPage) { $("dash-page").replaceChildren(); $("dash-page")._signature = null; } // each view builds afresh
   if (changed || page !== wasPage || state.compose || state.draft) leaveChatFull(); // a push or draft link asks for the pane
-  // The viewer shows the URL's page (a link, a reload, a "Ready" push, Forward), and only on Scratch:
-  // Back, a push or Safari's swipe off it closes the viewer.
-  const opening = page === "scratch" && scratchUrl(state.open, location.href);
+  // The viewer shows the URL's page (a link, a reload, a "Ready" push, Forward), over whichever view
+  // the URL names: Back, a push or Safari's swipe off it closes the viewer.
+  const opening = scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
+  if (page !== "restore") restoreFresh = false;
+  if (page === "restore" && !viewer.open && restore.spent()) queueMicrotask(leaveRestore); // shown again (Back, Forward, a page over it closed) and known spent, offline too
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {
@@ -988,6 +999,7 @@ function scratchPage() {
 // like every /scratch/ page), under a bar: Back, its title, and a real link out to a tab.
 // A fresh frame each time, so its loads add nothing to the app's history; gone once closed.
 const viewer = $("scratch-viewer");
+let viewerOpens = 0; // each opening ends a picker walk under it (cursorIO)
 // A page that navigates its frame shows something else: the box is for the page opened, so it goes.
 // Nor does what it navigates to (or a reload) run script: from its first load on, the frame is
 // sandboxed for every later document, so only the page opened can ask to send (askSend) or post
@@ -1083,12 +1095,12 @@ function viewScratch(href, title) {
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
-  viewer.showModal(); viewer.focus(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
+  viewer.showModal(); viewer.focus(); viewerOpens++; restartDetail(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
   const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
-  // The URL bar names the page; Back is the gallery. The same page, spelled otherwise (an old push link), is replaced.
+  // The URL bar names the page; Back is the view it was opened from, still there under it. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
-  // `viewer` keys the gallery's entry (the Navigation API), the way back past any moves in the frame.
-  if (to !== location.hash.slice(1)) writeHash(to, how, how === "push" ? { ...history.state, viewer: globalThis.navigation?.currentEntry?.key || true } : history.state); // the gallery's way back (fromCard) too
+  // `viewer` keys that view's entry (the Navigation API), the way back past any moves in the frame.
+  if (to !== location.hash.slice(1)) writeHash(to, how, how === "push" ? { ...history.state, viewer: globalThis.navigation?.currentEntry?.key || true } : history.state); // the view's own way back (fromCard) too
 }
 // Scratch pages pinned to the menu (GET/PUT /api/pins: the daemon keeps them, so every device
 // shows the same): rows after the sidebar's nav, and a Pinned group in the phone's ☰, whose rows
@@ -1113,10 +1125,9 @@ function paintPins(list) {
 }
 const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // Every scratch page's link in the app (a pin, a recent page, a pane's Links, a card's ask) opens
-// in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
-// anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
+// in the viewer, over the view it is on, as the gallery's own pages do. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent); };
+const viewLink = (a) => viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent);
 const scratchLink = (a) => !!scratchUrl(a?.href, location.href);
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.
@@ -1219,7 +1230,7 @@ $("viewer-quote").onclick = () => {
   if (frame) frame.quote = "";
   paintViewerForm();
 };
-$("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
+$("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // its URL names no page, which closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
@@ -1278,13 +1289,13 @@ async function deliver(pane, line) {
   notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
 }
 $("send-cancel").onclick = () => $("send-dialog").close();
-// The page leaves the URL: Back to the gallery when the viewer added the entry, else replaced. Straight
-// to the gallery's entry, over the page's own moves in its frame (each adds an entry, unseen from here);
+// The page leaves the URL: Back to the view it was opened from when the viewer added the entry, else
+// replaced. Straight to that view's entry, over the page's own moves in its frame (each adds an entry, unseen from here);
 // without the Navigation API a Back may land on one, still naming the page, so it is replaced then.
-// Not a close queued before a reopen.
-const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
+// Not a close queued before a reopen. Cleared in place, it is routed as a move would be: the view under it resumes.
+const unview = () => viewer.open || !parseHash(location.hash).open || (writeHash(formatHash({ ...parseHash(location.hash), open: null })), route());
 viewer.addEventListener("close", () => {
-  if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
+  if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); prs.refresh(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;
   if (!back) return unview();
   if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
@@ -1572,7 +1583,7 @@ function paneAsk(path, shape) {
   const kept = new Map();
   return (pane) => {
     const id = pane?.pane_id, key = paneKey(id), had = kept.get(key); // a reused id is another pane
-    if (id && overviewVisible() && !document.hidden && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
+    if (id && overviewVisible() && !unseen() && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
       kept.set(key, { at: Date.now(), value: had?.value });
       const repaint = () => { if (paneKey(active) === key) showMoves(renderRichContent)(panes.find((p) => p.pane_id === active)); };
       const settle = (value, soon) => { // soon: asked again in 2s
@@ -1684,8 +1695,8 @@ function renderItems(el, values, agents = false) {
 
 async function loadEvents(pane) {
   const key = `${pane.pane_id}:${pane.events_seq ?? pane.updated_at}:${panePending(pane)}`;
-  // Same hidden-tab rule as restartDetail, which used to be the only path that ran first.
-  if (eventsKey === key || document.hidden || !detailController || detailController.signal.aborted) return;
+  // Same unseen rule as restartDetail, which used to be the only path that ran first.
+  if (eventsKey === key || unseen() || !detailController || detailController.signal.aborted) return;
   eventsKey = key;
   const signal = detailController.signal;
   try {
@@ -1707,6 +1718,8 @@ async function loadEvents(pane) {
   }
 }
 
+// A hidden tab, or a scratch page over the pane: nothing streams or fetches behind it.
+const unseen = () => document.hidden || viewer.open;
 function restartDetail() {
   detailController?.abort();
   detailController = new AbortController();
@@ -1716,13 +1729,13 @@ function restartDetail() {
   eventsKey = null;
   // Leaving the terminal, by pane, view or hidden page, sends a scrolled app home first, so the
   // watcher never keeps parsing old history nobody is looking at.
-  if (detailId !== active || !terminalVisible() || document.hidden) wheelHome(detailId);
+  if (detailId !== active || !terminalVisible() || unseen()) wheelHome(detailId);
   fitCols = 0; fitAlt = undefined; // a terminal stream reports afresh: attachment, or the pane's app, may have changed
   if (detailId !== active) {
     $("events").replaceChildren(); text($("events-empty"), "Loading activity..."); show("events-empty", true);
     latestCapture = ""; clearCapture(); detailId = active;
   }
-  if (!active || document.hidden) return;
+  if (!active || unseen()) return;
   const pane = panes.find((p) => p.pane_id === active);
   if (terminalVisible()) streamTerminal(active, detailController.signal);
   if (pane && overviewVisible()) loadEvents(pane);
@@ -1760,7 +1773,7 @@ const fitMode = (id) => fitPicks[paneKey(id)] || fitDefault;
 function fitTo(id, cols) {
   // Not before the pane is in state: its own pick is filed under its incarnation, which
   // only state knows. fitCols stays 0, so the stream's next frame tries again.
-  if (!id || !cols || !panes.some((p) => p.pane_id === id)) return; // a hidden view measures nothing
+  if (!id || !cols || unseen() || !panes.some((p) => p.pane_id === id)) return; // a hidden view measures nothing, nor one under a page
   const pick = fitPicks[paneKey(id)], mode = fitMode(id);
   if (mode === "off" && !pick) { fitCols = cols; return; } // nothing to send: the window is left as it is
   const body = { cols, mode, rows: tallRows, force: !!pick }, signal = detailController?.signal;
@@ -1922,7 +1935,7 @@ async function loadEarlier() {
   };
   try {
     for (;;) {
-      if (captureDirty) return;
+      if (captureDirty || viewer.open) return; // a page over it: no more until it closes
       // Only on the way up: off the tail, or by a gesture up at the top of a frame too short
       // to scroll (a few long wrapped lines), one chunk per gesture. Older rows also need you
       // within a screen of the top.
@@ -2191,16 +2204,16 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
-async function sendKeys(body, id = active) {
+async function sendKeys(body, id = active, still = () => true) { // still: asked again at its turn in the pane's queue
   if (sending || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
   sending = true;
   try {
     notice(); render(); // inside the try: a render that throws must not keep `sending` held
-    const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
+    const sent = await paneInput.run(id, async () => still() ? post(paneUrl(id, "send"), body) : false);
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
     if (sent?.took === false) notice(UNTAKEN);
-    else delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made
+    else if (sent !== false) delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made; false: `still` held it back
     if (delivered && active === id) text($("draft-status"), "Sent");
     startState();
   } catch (error) {
@@ -2209,7 +2222,7 @@ async function sendKeys(body, id = active) {
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
-    else notice("Delivery could not be confirmed. Check the terminal before retrying.");
+    else if (still()) notice("Delivery could not be confirmed. Check the terminal before retrying."); // a walk out of sight: nothing said over what covers it
   } finally { sending = false; render(); }
   return delivered;
 }
@@ -2337,19 +2350,19 @@ function cursorIO(id, committed) {
   // must not rely on. And question() reports nothing once `active` has moved off that
   // pane, which STOPS the walk: a picker the user has navigated away from should not go on
   // being driven, let alone committed, out of sight.
-  const pane = () => (active === id ? panes.find((p) => p.pane_id === id) : null);
+  const covers = viewerOpens, pane = () => (active === id && covers === viewerOpens ? panes.find((p) => p.pane_id === id) : null); // a page opened over it ends it, as leaving it did
   // What /send holds a step to: the picker screen q was read off. No pane birth is needed:
   // another pane under a recycled id refuses unless it shows that very screen, and then
   // the key does exactly what the walk computed. With no digest (classify grounded no
   // highlight) there is nothing to hold a key to, so none is sent and the walk stops here.
   const send = (body, q) => q.picker
-    && sendKeys({ ...body, enter: false, prompt: q.prompt ?? "", picker: q.picker }, id);
+    && sendKeys({ ...body, enter: false, prompt: q.prompt ?? "", picker: q.picker }, id, pane);
   return {
     question: () => pane()?.question || null,
     parsedAt: () => pane()?.parsed_at || 0,
     sendKey: (k, q) => send({ keys: k, literal: false }, q),
     sendText: (t, q) => send({ keys: t, literal: true }, q),
-    note: notice,
+    note: (...said) => pane() && notice(...said), // a walk ended out of sight says nothing over what covers it
     committed,
   };
 }
@@ -2602,7 +2615,7 @@ addEventListener("touchstart", (e) => {
       ids: [...$("pane-list").children].filter((n) => n._p && !ending.has(n._p.pane_id)).map((n) => n._p.pane_id) };
   }
   edge = standalone() && !(globalThis.navigation?.canGoBack ?? history.length > 1) && !WIDE.matches && e.touches.length === 1 && t.clientX < 20 && !scrolled(e.target) && !document.querySelector("dialog[open]:not(#scratch-viewer)") ? { x: t.clientX, y: t.clientY, href: location.href } : null;
-  drag = !WIDE.matches && e.touches.length === 1 && (drawer.open || edge && !active && !page) ? { x: t.clientX, y: t.clientY, at: t.clientX, t: e.timeStamp, v: 0, open: drawer.open } : null;
+  drag = !WIDE.matches && e.touches.length === 1 && (drawer.open || edge && !active && !page && !viewer.open) ? { x: t.clientX, y: t.clientY, at: t.clientX, t: e.timeStamp, v: 0, open: drawer.open } : null;
 }, { passive: true });
 // A gesture the page moved under (a touchcancel, or a route() mid-swipe) springs back to where it began.
 const dropGesture = () => { settleSwipe(); edge = null; if (drag?.live) settle(drag.open); drag = null; };
@@ -3507,6 +3520,7 @@ $("move-pane").onclick = async () => {
 const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
 $("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
+addEventListener("popstate", () => { restoreFresh = false; }); // returned to by history: something may be ahead of it
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
@@ -3567,15 +3581,16 @@ function scratchNews(news = []) {
   newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
   const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
-  const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
+  const landed = one && scratchUrl(parseHash(new URL(one.url, location.href).hash).open, location.href);
+  const open = landed ? [() => viewScratch(landed, ""), landed] : [gallery, "#view=scratch"];
   if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
-window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
-window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); restore.refresh(); } fitViewport(); }); // a first load has already started both
+window.addEventListener("pagehide", () => { restoreFresh = false; stateController?.abort(); detailController?.abort(); }); // fresh no more: a page kept for Back comes back by history
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
 // A draft link holds 500 characters (url-state.js linkDraft): a longer one is refused, not cut.

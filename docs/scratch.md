@@ -33,8 +33,8 @@ title, one line of description, when it was made and changed, and who made it. T
 shows it as **Scratch**: a tab in the phone's tab bar, a place in the wide sidebar.
 
 - **Open** a card and the page fills the screen over the app, under a slim bar. Back,
-  Escape or a swipe from the left edge returns to the gallery; **Open in browser** gives
-  the page a window of its own. A page's link opened in a tab of its own (one an agent
+  Escape or a swipe from the left edge returns to the gallery, or to wherever in the app
+  you opened it from; **Open in browser** gives the page a window of its own. A page's link opened in a tab of its own (one an agent
   handed out) lands in the app's viewer too, so the message bar is always there.
 - **Who made it** names the session and window, the agent and its account, and links to
   that pane while it is open. Tap it to jump there. The trail runs both ways: a pane's

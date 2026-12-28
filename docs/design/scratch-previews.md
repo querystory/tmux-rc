@@ -88,7 +88,24 @@ card opens over the whole app in a viewer, a fresh frame under a slim bar. This 
 over a new tab because an installed phone app has no tab strip to come back from. The
 viewer's own frame can't drive the app, and the daemon's CSP sandboxes it as it does every
 scratch page. The bar keeps "Open in browser", a plain link, for a page that wants a whole
-window.
+window. A page linked from anywhere else in the app opens over that view, not over the
+gallery: the view stays as it was beneath, so closing the page is one step back to it, at
+the same scroll position, with nothing to remember or restore. A view that ends meanwhile
+gives way under the page, and closing the page shows what replaced it: a pane that closes
+leaves the list, and a spent Restore offer leaves the dashboard. Without a page over it, a
+spent offer goes Back to where its button opened it from, if nothing has happened since.
+Anything else (Restore returned to by Back or Forward, opened by itself, or by a link) turns
+it into the dashboard in place: what is ahead of such an entry can't be known, and a Back
+from it would leave Forward bouncing off the spent offer. For a page opened from inside the
+app, the browser's own Back does the same as the page's, after undoing any links followed
+inside it; a page reached by a link from elsewhere has no entry of its own, so the browser's
+Back goes back to where that link was.
+
+While the page covers it, a pane's terminal stream, activity, report and scratch links pause,
+and so do the lookups of pull request links and the board's periodic refresh: these are the costly asks, made
+for a reader looking at them. A page opening starts no new ones; one already on its way may finish. They start again when it closes. The rest goes on as before, the poll of every pane and
+the dashboard's own refreshes (usage, history) among it, so the view is current underneath. A terminal app scrolled
+back returns to its live screen, as leaving the view does, so what the watcher reads is current.
 
 A page opened in a tab of its own, as an agent's link usually is, is sent to the viewer
 rather than shown bare. The viewer is where the app's chrome lives, the message bar and the

@@ -84,7 +84,7 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
-export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint() }) {
+export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint(), unseen = () => document.hidden }) {
   const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map();
   let words = {}, asking = null;
 
@@ -145,7 +145,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   // paint's links ASK_MAX to an ask, and repaints with each answer: nothing waits for it.
   function at(link) {
     const key = link.toLowerCase(), had = known.get(key);
-    if (!(had?.until > Date.now()) && !document.hidden) {
+    if (!(had?.until > Date.now()) && !unseen()) { // unseen: asked once it is seen again, at its next paint
       known.set(key, { ...had, until: Date.now() + KEPT_MS });
       if (!asking || asking.length >= ASK_MAX) setTimeout(ask, 0, asking = []);
       asking.push(key);
@@ -154,6 +154,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   }
   async function ask(links) {
     if (links === asking) asking = null;
+    if (unseen()) { for (const key of links) known.set(key, { ...known.get(key), until: 0 }); return; } // covered since: asked at the next paint seen
     const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`).catch(() => null);
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));

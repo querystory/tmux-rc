@@ -34,12 +34,12 @@ test("a working session is not given an ending", () => {
   assert.doesNotMatch(text, /Loose end|Where it ended/);
 });
 
-function view(answers) {
+function view(answers, unseen) {
   const node = () => ({ kids: [], html: "", attrs: {}, listeners: {}, append(...k) { this.kids = k; }, setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(t, fn) { this.listeners[t] = fn; }, set innerHTML(v) { this.html = v; } });
   globalThis.document = { createElement: node };
   const asked = [], mount = node();
-  const update = setupReport({ mount, licon, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
+  const update = setupReport({ mount, licon, slow: 0, unseen, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
   return { update, asked, mount, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html };
 }
 const pane = (more = {}) => ({ pane_id: "%4", birth: "100", tool: "claude", activity: "idle", state_since: 1, ...more });
@@ -98,4 +98,20 @@ test("a reopening keeps its own answer, though the first one's arrives later", a
   first(report({ stepped_in: 1 }));
   await settle();
   assert.match(v.body(), /4 messages/);
+});
+
+test("covered by a page, a new conversation still resets it, and nothing is asked until it is seen", async () => {
+  let covered = false;
+  const v = view([report(), report({ stepped_in: 9 })], () => covered);
+  v.update(pane()); v.open(); await settle();
+  covered = true;
+  v.update(pane({ state_since: 5 }), true); // a new conversation in the same pane: folded afresh
+  v.update(pane({ activity: "running", state_since: 6 }));
+  covered = false; v.update(pane({ activity: "running", state_since: 6 }));
+  assert.doesNotMatch(v.body(), /Plan the beds/); // seen again, the old conversation's report is gone
+  covered = true;
+  v.update(pane({ state_since: 7 })); v.open(); covered = true; v.update(pane({ state_since: 8 }));
+  assert.equal(v.asked.length, 2); // its own tap asks; a covered render does not
+  covered = false; v.update(pane({ state_since: 8 })); await settle();
+  assert.equal(v.asked.length, 3); // seen again, it catches up
 });
