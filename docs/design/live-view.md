@@ -243,10 +243,10 @@ event loop or the interpreter, which the frame shares with everything else the d
 
 Most of it was `/api/state`. Every open tab holds that poll, hidden ones included, so one
 change on a busy fleet wakes all of them in the same instant. Each used to match the panes
-to their worktrees and encode a few hundred KB on the event loop, one tab after another, then
-compress its own copy, and a frame asked for meanwhile came after the last. Now a change
-makes one answer, encoded and compressed on a worker thread, and every tab it woke is sent
-those bytes (`openbus/shared.py`).
+to their worktrees and encode a few hundred KB on the event loop, one tab after another, and
+a frame asked for meanwhile came after the last. Now a change makes one answer, encoded and
+compressed once on a worker thread, and every tab it woke is sent those bytes
+(`openbus/shared.py`).
 
 A request only joins an answer whose snapshot has not been taken yet. A cache with a short
 lifetime would be simpler still, but could hand a tab a card from before the change that
