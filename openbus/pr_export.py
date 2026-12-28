@@ -30,6 +30,7 @@ from . import accounts, scratch_markdown
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 120  # seconds between looks at a bucket: only a new generation is downloaded (_fetch)
+SKEW = 300  # seconds this clock may trail GitHub's
 # What a qs-review says a change does beyond its size: a table's rows, each one of its words.
 IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
           "Irreversible": {"none", "yes", "unclear"},
@@ -173,7 +174,9 @@ class Export:
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
-            return self._titles[1].get((repo.lower(), number))
+            if found := self._titles[1].get(key := (repo.lower(), number)):
+                self._unlisted.pop(key, None)
+            return found
 
     def covers(self, repo: str) -> bool:
         """Whether the titles read last list any PR of `repo`, or none could be read yet (an
@@ -193,12 +196,11 @@ class Export:
         once the same titles list a higher number of its repository, or one opened since."""
         key = (repo.lower(), number)
         with self._lock:
+            asked = self._unlisted.setdefault(key, time.time())
             seen, listed, opened = self._titles
             if not seen or key in listed:
-                self._unlisted.pop(key, None)
                 return False
-            asked = self._unlisted.setdefault(key, time.time())
-            return opened.get(key[0], 0) > asked or any(
+            return opened.get(key[0], 0) > asked + SKEW or any(
                 r == key[0] and n > number for r, n in listed)
 
     @property

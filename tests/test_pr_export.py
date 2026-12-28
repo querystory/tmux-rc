@@ -270,14 +270,19 @@ def test_a_pr_the_export_still_lacks_once_it_lists_a_newer_one_is_missing(monkey
     now = pr_export.when("2026-02-01T00:00:00+00:00")
     monkeypatch.setattr(pr_export.time, "time", lambda: now)
     assert pr_titles.fetch_pr("example-org/garden", 4210) is None  # maybe too new for it
-    os.utime(prs, (now + 9999, now + 9999))  # rewritten hours later, nothing new
+    row = ROW.splitlines()[1]
+
+    def opened(number, at):
+        return row.replace("1,https", f"{number},https").replace("/pull/1,", f"/pull/{number},") \
+            .replace("2026-01-01T00:00:00Z", at) + "\n"
+    # One opened a minute later, within how far this clock may trail GitHub's: maybe too new.
+    prs.write_text(ROW + opened(2, "2026-02-01T00:01:00Z"))
+    os.utime(prs, (now + 9999, now + 9999))
     assert pr_titles.fetch_pr("example-org/garden", 4210) is None
-    newer = ROW.splitlines()[1].replace("/pull/1,Bed", "/pull/2,Path").replace(
-        "2026-01-01", "2026-02-02").replace("garden,1,", "garden,2,")
-    prs.write_text(ROW + newer + "\n")
+    prs.write_text(ROW + opened(2, "2026-02-01T00:01:00Z") + opened(3, "2026-02-02T00:00:00Z"))
     os.utime(prs, (now + 99999, now + 99999))
     assert pr_titles.fetch_pr("example-org/garden", 4210) == {"title": None, "state": "MISSING"}
-    now += 2 * 86400  # after #2 opened
+    now += 2 * 86400  # after #3 opened
     assert pr_titles.fetch_pr("example-org/garden", 4211) is None  # first asked now
     assert pr_titles.fetch_pr("example-org/garden", 2)["state"] == "OPEN"
 

@@ -1133,7 +1133,10 @@ def _alone(text: str, number: int) -> bool:
     n = str(number)
     at = text.find(n)
     while at >= 0:
-        start = at - 2 if text[max(at - 2, 0):at].lower() == "pr" else at
+        start = at
+        while start and text[start - 1] == "0":  # #0057
+            start -= 1
+        start -= 2 if text[max(start - 2, 0):start].lower() == "pr" else 0
         end = at + len(n)
         before = text[max(start - 1, 0):start]
         if not any(c.isalnum() or c == "_" for c in (before, text[end:end + 1])):
