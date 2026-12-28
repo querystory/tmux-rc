@@ -336,15 +336,16 @@ const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-d
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null, warned = []; // warned: the send warnings on show (warn())
 // Over a scratch page in the viewer (a modal, so the app's own bar is hidden), the viewer's bar.
-// `message` may be a list of [text, action], each action's button after its text (warn(), whose
-// own action clears just its part: [label, go, href, aria-label]).
+// With nothing new to say it shows the sends' warnings (warn()), the list `message` may set: each
+// [text, action], the action's button after its text, clearing just its own part ([label, go, href, aria-label]).
 function notice(message = "", ms = 0, action = null) {
   shared = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
-  const box = $($("scratch-viewer").open ? "viewer-notice" : "notice"), parts = Array.isArray(message) ? message : [[message, action]];
-  box.hidden = !parts[0][0]; warned = Array.isArray(message) ? message : [];
+  if (Array.isArray(message)) warned = message;
+  const box = $($("scratch-viewer").open ? "viewer-notice" : "notice"), parts = message && !Array.isArray(message) ? [[message, action]] : warned;
+  text(box, ""); box.hidden = !parts[0]?.[0];
   parts.forEach(([said, act], i) => {
-    if (i) box.append(" ", said); else text(box, said);
-    if (act) { const [label, go, href, aria] = act, run = Array.isArray(message) ? go : () => { notice(); go(); };
+    box.append(i ? " " : "", said);
+    if (act) { const [label, go, href, aria] = act, run = parts === warned ? go : () => { notice(); go(); };
       box.append(" ", Object.assign(document.createElement(href ? "a" : "button"), { textContent: label, onclick: href ? inApp(run) : run }, href ? { href } : { type: "button" }, aria && { ariaLabel: aria })); }
   });
   if (message && ms) noticeTimer = setTimeout(() => notice(), ms);
@@ -1092,7 +1093,7 @@ function viewScratch(href, title) {
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
-  viewer.showModal(); viewer.focus(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
+  viewer.showModal(); viewer.focus(); if (warned.length) warn(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
   const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
   // The URL bar names the page; Back is the gallery. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
@@ -1294,6 +1295,7 @@ $("send-cancel").onclick = () => $("send-dialog").close();
 const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
 viewer.addEventListener("close", () => {
   if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
+  if (warned.length) warn(); // into the app's own bar
   const back = parseHash(location.hash).open && history.state?.viewer;
   if (!back) return unview();
   if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
@@ -2202,11 +2204,12 @@ document.addEventListener("click", (event) => {
 // step one row out and commits the wrong row.
 // Sends to several panes overlap, so a send's warning names the pane it went to, taken as it began
 // (its session and id too where another pane has its name), and joins the other panes' warnings
-// still on show, each with its own button; no `message` (a send starting) clears just pane `id`'s.
+// until that pane sends again or is gone, each with its own button; no `message` (a send starting)
+// clears just pane `id`'s, and no `id` too repaints the list (a pane or page opened).
 const sentTo = (id) => { const p = panes.find((q) => q.pane_id === id), name = p ? paneName(p) : id; return p && panes.some((q) => q !== p && paneName(q) === name) ? `${name} (${p.session}, ${id})` : name; };
 function warn(id, to, message, action) {
-  const shown = warned.filter((part) => part[2] !== id), parts = message ? [...shown, [`${to}: ${message}`, action && [action[0], action[1], null, `${action[0]}: ${to}`], id]] : shown;
-  notice(parts.length ? parts : "");
+  const shown = warned.filter((part) => part[2] !== id && panes.some((p) => p.pane_id === part[2])), parts = message ? [...shown, [`${to}: ${message}`, action && [action[0], action[1], null, `${action[0]}: ${to}`], id]] : shown;
+  notice(parts);
 }
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
@@ -2415,7 +2418,8 @@ async function compose(id, value, birth, fields = {}) {
     // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
     // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
     // The viewer's composer keeps its own.
-    const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
+    const live = (v) => [...viewerDrafts.values(), renderSidebar.drafts.get(id), drafts.get(id)].includes(v); // a composer holds it
+    const owner = secret || live(value) ? value : draft(id), typed = secret ? [] : owner.segments();
     if (!secret) owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
@@ -2430,7 +2434,7 @@ async function compose(id, value, birth, fields = {}) {
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
-      warn(id, to, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
+      warn(id, to, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, offer && ["Send anyway", () => live(owner) ? compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {}) : warn(id, to, "That draft has moved: send it from where it is now.")]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { inFlight(id, -1); render(); }

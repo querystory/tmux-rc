@@ -23,10 +23,10 @@ test("a send in flight blocks only its own pane", () => {
   assert.equal(sendBlock({ sending, pane: "%2", empty: false }), "");
 });
 
-test("overlapping sends' warnings share the bar, each with its own named button, until their pane sends again", () => {
+test("overlapping sends' warnings share the bar, each with its own named button, until their pane sends again or is gone", () => {
   const app = read("m/app.js"), box = { hidden: true, children: [], append(...nodes) { this.children.push(...nodes); } };
   const sandbox = { $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text: (node, said) => { node.children = [said]; },
-    clearTimeout() {}, setTimeout() {}, noticeTimer: 0, warned: [], document: { createElement: (tagName) => ({ tagName }) } };
+    clearTimeout() {}, setTimeout() {}, noticeTimer: 0, warned: [], panes: ["%1", "%2", "%3"].map((pane_id) => ({ pane_id })), document: { createElement: (tagName) => ({ tagName }) } };
   vm.runInNewContext(`${cut(app, "function notice(", "const accounts = ")}${cut(app, "function warn(", "async function sendKeys(")}
     this.notice = notice; this.warn = warn;`, sandbox);
   const said = () => box.children.map((n) => n.textContent ?? n).join("");
@@ -43,9 +43,13 @@ test("overlapping sends' warnings share the bar, each with its own named button,
   sandbox.warn("%1"); // its send starts
   sandbox.warn(); // another pane opens
   assert.equal(said(), "Build (b, %2): Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
-  sandbox.notice("Copied");
-  sandbox.warn("%3", "Docs", "Nothing was sent.");
-  assert.equal(said(), "Docs: Nothing was sent.");
+  sandbox.notice("Copied"); // a passing word, then the warnings again
+  assert.equal(said(), "Copied");
+  sandbox.notice();
+  assert.equal(said(), "Build (b, %2): Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
+  sandbox.panes.splice(1, 1); // %2 closes
+  sandbox.warn();
+  assert.equal(said(), "Docs: Delivery could not be confirmed.");
 });
 
 test("a cursor pick waits for another pane's pick before it opens its pane", async () => {

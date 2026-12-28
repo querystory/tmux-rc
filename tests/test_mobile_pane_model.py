@@ -638,6 +638,7 @@ function app({
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
     block, sendBlock, draftForm, warned: [],
+    drafts: new Map([[active, draft], [other, draft]]),
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -837,6 +838,25 @@ test("a held draft offers Send anyway, which sends it unchecked", async () => {
   assert.equal(label, "Send anyway");
   assert.equal(await go(), true);
   assert.equal(requests.at(-1).body.get("anyway"), "1");
+});
+
+test("a Reply's Send anyway does nothing once its draft has moved into the pane", async () => {
+  const { context, requests, actions, notices } = app({ panes: [{ pane_id: active }] });
+  let segments = message;
+  const reply = {
+    segments: () => segments, replace: (value) => { segments = value; }, adopt: (value) => value,
+  };
+  context.renderSidebar.drafts.set(active, reply);
+  const { request } = context;
+  context.request = async () => {
+    context.request = request;
+    throw Object.assign(new Error("held"), { held: true, detail: "A picker is up.", birth: "b" });
+  };
+  assert.equal(await context.compose(active, reply), null);
+  context.renderSidebar.drafts.delete(active); // the pane opened: its composer took the draft
+  actions.at(-1)[1]();
+  assert.equal(requests.length, 0);
+  assert.match(notices.at(-1), /moved/);
 });
 
 test("a failed send's warning tells apart panes that share a name", async () => {
