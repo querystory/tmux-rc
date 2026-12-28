@@ -260,7 +260,7 @@ actually hit:
 | `138_claude_quota_blocked_after_a_closing_question` | synthetic: an auto-mode turn ending "Want me to merge…?", then the limit hit → `quota_blocked`, no question, not Needs you |
 | `156_claude_decision_list_with_defaults_is_one_ask` | synthetic: a finished auto-mode turn sets out seven decisions with proposed defaults → one text user-wait, at most three reply buttons, none a list row |
 | `220_claude_api_error_stops_the_turn` | synthetic: Claude Code's "⎿ API Error: 529" ends an auto-mode turn mid-task → a text user-wait to retry, the error as headline |
-| `375_claude_login_expired_no_chat_replies` | synthetic: Claude Code answers each message with "Login reached its time limit · Please run /login" → `quota_blocked` with `block` signed_out, no question, its only button the tool's own `/login`, no chat reply like "Run /login now" |
+| `375_claude_login_expired_no_chat_replies` | synthetic: Claude Code answers each message with "Login reached its time limit · Please run /login", an older usage-limit notice above → `quota_blocked` with `block` signed_out and no `resets`, no question, its only button the tool's own `/login`, no chat reply like "Run /login now" |
 | `376_gemini_signed_out_offers_auth` | synthetic: Gemini CLI answers each message with "Use /auth to sign in again" → `quota_blocked`, `block` signed_out, its only button `/auth` |
 | `377_claude_out_of_credit_no_reply_buttons` | synthetic: Claude Code's billing error answers each message → `quota_blocked`, `block` no_credit, no buttons and no offers |
 | `221_claude_report_closing_line_quotes_a_question` | synthetic: an auto-mode report whose last line ends in a quoted "…?" (a FAQ title it added) → idle, nothing asked |
