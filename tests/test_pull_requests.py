@@ -748,7 +748,8 @@ def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monke
     answers[0] = ValueError("the model's key has expired")
     assert "key has expired" in get(2).json()["detail"]  # the model's own reason
     for answers[0] in ({"how": []}, {"what": "Beds water.", "how": []}, {"what": " ", "how": "x"},
-                       {"what": "Beds water.", "how": 5}):  # nothing to show: not kept either
+                       {"what": "Beds water.", "how": 5}, {"what": "Beds water.", "how": [None]},
+                       {"what": {"a": 1}, "how": "x"}):  # nothing to show: not kept either
         assert get(2).status_code == 502
     answers[0] = {"what": "Beds water.", "how": "x"}
     assert get(2).status_code == 200 and get(99).status_code == 404

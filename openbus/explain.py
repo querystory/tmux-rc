@@ -57,9 +57,10 @@ def shape(out: dict) -> dict | None:
     def said(key: str) -> list[str]:
         got = out.get(key)
         got = [got] if isinstance(got, str) else got  # one bullet, given bare
-        return [s for x in got if (s := str(x).strip()[:300])][:6] if isinstance(got, list) else []
-    what, how = str(out.get("what") or "").strip()[:300], said("how")
-    return {"what": what, "how": how, "risks": said("risks")} if what and how else None
+        return [s for x in got if isinstance(x, str) and (s := x.strip()[:300])][:6] \
+            if isinstance(got, list) else []
+    what, how = said("what")[:1], said("how")
+    return {"what": what[0], "how": how, "risks": said("risks")} if what and how else None
 
 
 def build(f: dict) -> dict | None:
