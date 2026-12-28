@@ -639,18 +639,18 @@ class Relayed(Session):
         mine = [line for line in self.dialog if line[0] < at]
         self.dialog = [line for line in self.dialog if line[0] >= at]
         self.taken = max(self.taken, at)
-        passages = []  # [role, words, its last fragment's start and end]
+        passages = []  # [role, words, began, ended]
         for start, role, words, _, end in mine:
             # A speaker's fragments are one passage, even talked over, until the clock shows a
-            # turn: a pause, or the other beginning after the last one ended and finishing.
+            # turn: a pause, or the other beginning after the last one ended.
             own = next((p for p in reversed(passages) if p[0] == role), None)
-            ended, other = own and own[3], passages and passages[-1]
-            if own is None or (ended is not None and (start - ended > 1500 or (
-                    other is not own and other[3] is not None
-                    and ended <= other[2] and other[3] <= start))):
-                own = [role, "", 0, None]
+            if own is None or (own[3] is not None and (
+                    start - own[3] > 1500
+                    or (passages[-1] is not own and passages[-1][2] >= own[3]))):
+                own = [role, "", start, None]
                 passages.append(own)
-            own[1:] = own[1] + words, start, end
+            own[1] += words
+            own[3] = end
         return self.REQUEST + "".join(
             f"\n{'User' if role == 'user' else 'Voice assistant'}: {words.strip()}"
             for role, words, *_ in passages) if whole else None

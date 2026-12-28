@@ -306,17 +306,19 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
 
 
 @pytest.mark.parametrize("first, voice, then, joined", [
-    ((0, 1700), (500, 1400), 1700, True),   # talked over, however briefly
-    ((0, 1700), (500, None), 1700, True),   # and for however long
-    ((0, None), (500, 1400), 1700, True),   # no telling when the first ended
-    ((0, 1000), (1050, 1160), 1180, False), # a quick answer to a question
-    ((0, 0), None, 2500, False)])           # a pause, from a caption that ended at zero
+    ((0, 1700), [(500, 1400)], 1700, True),                # talked over, however briefly
+    ((0, 1700), [(500, None)], 1700, True),                # and for however long
+    ((0, 1700), [(500, 1750), (1750, 1900)], 2000, True),  # and in however many fragments
+    ((0, None), [(500, 1400)], 1700, True),                # no telling when the first ended
+    ((0, 1000), [(1050, 1160)], 1180, False),              # a quick answer to a question
+    ((0, 1000), [(1050, None)], 1300, False),              # whenever the question ended
+    ((0, 0), [], 2500, False)])                            # a pause, after an end at zero
 def test_a_passage_ends_only_at_a_turn_the_clock_shows(first, voice, then, joined):
     s = relayed(Client())
     s.SETTLED_SECONDS = 0
     s.said("user", {**heard("/tmp/pro", at=first[0]), "end_ms": first[1]})
-    if voice:
-        s.said("model", {**heard("Hm?", at=voice[0]), "end_ms": voice[1]})
+    for at, end in voice:
+        s.said("model", {**heard("Hm?", at=at), "end_ms": end})
     s.said("user", heard("ject", at=then))
     assert ("/tmp/project" in asyncio.run(s._request(9000))) == joined
 
