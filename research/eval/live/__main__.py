@@ -150,14 +150,14 @@ def _pane(p) -> bool:
 
 def _clock(h: str) -> bool:
     """A snooze's local end spelled as the scorer writes it, "+days HH:MM" ("+1 09:00" is 9
-    tomorrow), from tomorrow to a day the 30-day limit always allows: no time of today, which
-    may have passed by the run."""
+    tomorrow), from tomorrow to a day the 30-day limit allows across a clock change: no time
+    of today, which may have passed by the run."""
     day, _, at = h.partition(" ")
     try:
         canonical = time.strftime("%H:%M", time.strptime(at, "%H:%M")) == at
     except ValueError:
         return False
-    return canonical and day in {f"+{d}" for d in range(1, server.MAX_SNOOZE_SECONDS // 86400)}
+    return canonical and day in {f"+{d}" for d in range(1, server.MAX_SNOOZE_SECONDS // 86400 - 1)}
 
 
 def _invalid(every: list) -> str | None:

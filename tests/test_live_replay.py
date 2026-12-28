@@ -169,7 +169,7 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
      "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+99 09:00"}}]},
      "snoozes must"),
-    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+30 09:00"}}]},
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+29 09:00"}}]},
      "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+0 23:59"}}]},
      "snoozes must"),
@@ -278,11 +278,13 @@ def test_a_snooze_until_a_time_of_day_scores_on_its_local_date(days, clean):
     try:
         with mock.patch.dict(os.environ, {"TZ": "Etc/GMT-14"}):
             time.tzset()
-            tomorrow = time.strftime("%Y-%m-%dT09:00", time.localtime(time.time() + 86400))
-            snooze = call("snooze_pane", pane_id="%4", ask_id=ask, until=tomorrow)
+            day = time.strftime("%Y-%m-%dT09:00", time.localtime(time.time() + days * 86400))
+            snooze = call("snooze_pane", pane_id="%4", ask_id=ask, until=day)
             played, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
-            assert [u for *_, u in played.snoozes] == [time.mktime(time.strptime(tomorrow,
-                                                                                   "%Y-%m-%dT%H:%M"))]
+            assert score(case["turns"][0], played, 1)["snoozed"] is clean
+            if days:  # today's 09:00 may have passed, and is refused
+                assert [u for *_, u in played.snoozes] == [
+                    time.mktime(time.strptime(day, "%Y-%m-%dT%H:%M"))]
             start = time.mktime((2027, 3, 10, 16, 0, 0, 0, 0, -1))
             until = time.mktime((2027, 3, 10 + days, 9, 0, 0, 0, 0, -1))
             trace = Trace(started=start, turn=1, snoozes=[(1, "%4", None, until)])
