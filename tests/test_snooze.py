@@ -112,6 +112,23 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until)[0] == "not_needs_you"
 
 
+def test_snooze_expiry_moves_the_version_without_a_publish(tmp_path: Path):
+    """Live re-sends the deck on a version move, so a lapsed snooze must make one itself."""
+    w, _ = _watcher(tmp_path)
+
+    async def expire() -> tuple[int, int]:
+        w._evloop = asyncio.get_running_loop()
+        assert w.snooze_pane("%4", time.time() + 0.05)[0] == "ok"
+        v = w.state_version()
+        assert w.digest()[0]["snoozed"]
+        return v, await w.wait_for_state_change(v, timeout=2.0)
+
+    v, after = asyncio.run(expire())
+    assert after > v
+    assert w.digest()[0]["needs_you"]
+    assert w.states[0]["snooze"]  # the pane itself was never republished
+
+
 def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
     w, hist = _watcher(tmp_path)
     future = time.time() + 3600

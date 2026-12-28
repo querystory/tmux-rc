@@ -985,6 +985,8 @@ class Watcher:
         read = (s.get("parsed_at") and s.get("parse_ok") is not False
                 and self._parse_valid.get(pid, True))
         if read and (held := self._held_snooze_locked(pid)):
+            if pid not in self._snoozes:
+                self._nudge_at(held[0])
             self._snoozes[pid] = held
             self._preloaded_snoozes.pop(held[2], None)
         if pid not in self._snoozes:
@@ -994,6 +996,14 @@ class Watcher:
             self._clear_snooze_locked(pid)
         else:
             s["snooze"] = {"until": until}
+
+    def _nudge_at(self, until: float | None) -> None:
+        """Pass the version on when a snooze runs out: digest() drops it at its deadline, and
+        Live rereads it then rather than at the pane's next publish, which a long tick delays."""
+        if until is not None and self._evloop is not None:
+            with contextlib.suppress(RuntimeError):  # loop closed: nobody is listening
+                self._evloop.call_soon_threadsafe(
+                    self._evloop.call_later, max(0.0, until - time.time()), self.nudge)
 
     def is_snoozed(self, pane_id: str, now: float | None = None) -> bool:
         """Whether `pane_id` currently has an active snooze (for push serialization)."""
@@ -1023,6 +1033,7 @@ class Watcher:
             if uid:
                 self._unsaved_snoozes[uid] = (server, until, ask_digest)
             self._snoozes[pane_id] = (until, ask_digest, uid)
+            self._nudge_at(until)
             shown["snooze"] = {"until": until}
             self._bump_state_if_changed(self.states)
         self._write_snoozes()
