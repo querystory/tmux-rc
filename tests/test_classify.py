@@ -1570,6 +1570,7 @@ def test_key_notice_takes_a_chord_by_its_tmux_name(monkeypatch):
     # composer), nor a prompt that is the hint row, whose frame holds no command.
     for bad in (box(["ctrl+k", "M-j"]), box(["C-", "M-j"]), box(["C-kk", "M-j"]),
                 box(["S-k", "M-j"]), box(["M-j", "C-k"]), box(["k", "M-j"]), box(["C-k", "M-J"]),
+                box(["K", "J"]),  # a chord's tail in the other case is still its tail
                 box(["a", "M-j"]),  # a bare letter the hint never gives Approve
                 box(["C-k", "M-j"], prompt="ctrl+k approve · alt+j manage")):
         assert style(screen, bad) != "key"

@@ -588,18 +588,20 @@ def test_each_command_a_chord_notice_asks_about_is_news(tmp_path, retry):
     question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
                 "options": ["Approve", "Manage", "Retry"][:2 + retry],
                 "keys": ["C-k", "M-j", "r"][:2 + retry]}
-    def notice(command, turn):
+    def notice(command, turn, labels=str):
         screen = (f" ┃ worker needs approval for Bash\n ┃ ● Bash({command})\n"
                   f" ┃ ctrl+k approve · alt+j manage{' · r retry' * retry}\n")
-        return [{**waiting(question, screen), "turn": turn}]
+        q = {**question, "options": [labels(o) for o in question["options"]]}
+        return [{**waiting(q, screen), "turn": turn}]
     clock, watcher = [100.0], Watcher()
     service, sender = manager(tmp_path, watcher, clock)
-    for state in (notice("git log -5", "1"), notice("rm -rf build", "2")):
+    # The model may reword the labels as it reads the next command: still a new ask.
+    for state in (notice("git log -5", "1"), notice("rm -rf build", "2", str.lower)):
         watcher.states = state
         service.evaluate()
         clock[0] += push.SETTLE_SECONDS
         service.evaluate()
-    assert len(sender.payloads) == 2
+    assert [p["silent"] for p in sender.payloads] == [False, False]
 
 
 def test_action_refuses_a_screen_advanced_from_the_keyboard(rig, sent, _screen):

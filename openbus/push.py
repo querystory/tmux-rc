@@ -863,8 +863,11 @@ class PushManager:
             # another question read off that same screen is a misread; off a new one, or
             # over another command where both name one (the normalized screen may not tell
             # "sleep 10s" from "sleep 20s"), it ends the hold. The rows and heading a generic
-            # prompt names ("Do 1 now?") are part of the question too (_same_ask).
-            same = (str((question or {}).get("prompt")), (question or {}).get("context"),
+            # prompt names ("Do 1 now?") are part of the question too (_same_ask). A chord
+            # notice keeps no context: its frame holds the command.
+            context = (question or {}).get("context") or (
+                pane.get("frame") if chorded(question or {}) else None)
+            same = (str((question or {}).get("prompt")), context,
                     generation, str((question or {}).get("items")),
                     str((question or {}).get("subject") or ""))
             with self.snooze_lock:  # a snooze's forget_turn must not be undone

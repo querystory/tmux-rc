@@ -769,9 +769,9 @@ def _widget_text(prompt: str, visible: str) -> str:
 
 
 def one_key(key: object) -> bool:
-    """A key answer's key: one printable character, typed as itself, or a chord of Ctrl
-    or Alt and one ("C-k", "M-j", tmux's own names), sent by name. Nothing else: a word
-    sent by name could be any tmux key, and typed it is a line, not a key."""
+    """A key answer's key: one printable character, which the card types as itself, or a
+    chord of Ctrl or Alt and one, in tmux's own names ("C-k", "M-j"), which no card or
+    notification sends: its tap opens the terminal. Nothing else is one key."""
     char = key[2:] if isinstance(key, str) and key[:2] in ("C-", "M-") else key
     return isinstance(char, str) and len(char) == 1 and char.isprintable() and not char.isspace()
 
@@ -793,7 +793,7 @@ def _key_shown(key: str, option: object, row: str, *, chords: bool = False) -> b
                    for r in rows for i in range(len(r) - n + 1))
     mod, char = _spelled(key)
     return shown(mod, char) if mod or chords else shown("", char) or not any(
-        shown(m, char) for m in ("ctrl+", "alt+"))
+        shown(m, c) for m in ("ctrl+", "alt+") for c in (char.lower(), char.upper()))
 
 
 def _spelled(key: str) -> tuple[str, str]:
