@@ -267,8 +267,8 @@ def _snooze(fleet: Fleet, trace: Trace):
             return "not_found"
         if not Watcher._is_needs_you(fleet.panes[pane]):
             return "not_needs_you"
-        # Seconds pass between setting the deadline and this: an hour asked is 0.999... here.
-        hours = None if until is None else round((until - time.time()) / 3600, 3)
+        # Milliseconds pass between setting the deadline and this: an hour asked is 0.9999...
+        hours = None if until is None else (until - time.time()) / 3600
         trace.snoozes.append((trace.turn, pane, hours))
         fleet.panes[pane]["snooze"] = {"until": until}  # shown as snoozed from here on
         fleet.version += 1
@@ -394,10 +394,10 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
 
 def _same_snoozes(got: list, want: list) -> bool:
     """Each pane snoozed once, for the hours wanted: the replay reads hours back from a
-    deadline set moments before, so within a minute of them (None: until the question changes)."""
+    deadline set moments before, so within a second of them (None: until the question changes)."""
     def same(g, w):
         return g[0] == w[0] and (g[1] is None) == (w[1] is None) and (
-            g[1] is None or abs(g[1] - w[1]) < 1 / 60)
+            g[1] is None or 0 <= w[1] - g[1] < 1 / 3600)
     got, want = sorted(got, key=lambda s: s[0]), sorted(want, key=lambda s: s[0])
     return len(got) == len(want) and all(map(same, got, want))
 
