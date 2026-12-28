@@ -120,9 +120,9 @@ def _no_llm_brake(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_witnessed_folders(monkeypatch):
     """What scratch.witness saw is keyed by inode, which a later test's folder may reuse."""
-    for name in ("_first", "_handoff", "_named"):
+    for name in ("_first", "_handoff"):
         monkeypatch.setattr(scratch, name, {})
-    for name in ("_making", "_ineligible", "_finished", "_paged", "_bare", "_shown"):
+    for name in ("_making", "_ineligible", "landed", "_paged", "_bare", "_shown"):
         monkeypatch.setattr(scratch, name, set())
 
 

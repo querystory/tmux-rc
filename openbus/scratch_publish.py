@@ -233,13 +233,14 @@ def stamp(meta: Path, fields: dict) -> None:
     writer is dropped, so the worker's pane is recorded. Whether it has a page is scratch's
     own call (a report.html published without an index is one). A recorded writer
     ("agent_pane") is saved only once a page lands, so a page pending again (a PDF just
-    replaced, an index removed for a moment) keeps it; a searched one is kept while any file
-    of the page is there, as an older tmux-rc saved one into placeholders too. Read and
+    replaced, an index removed for a moment) keeps it; a searched one is kept so only once
+    this daemon saw the page land, as an older tmux-rc saved some into placeholders. Read and
     written under opt()'s lock, so an Unpublish made meanwhile is never undone by a stale read."""
     card = scratch.read(meta.parent.parent, meta.parent, fresh=True)
     with scratch.locked(meta.parent):
         old = scratch.load(meta, {})
-        paged = bool(old.get("agent_pane") or (card and (card["page"] or not card["pending"])))
+        paged = bool(old.get("agent_pane") or (card and (not card["pending"] or (
+            card["name"], card["inode"]) in scratch.landed)))
         kept = {k: v for k, v in old.items() if k in (
             "publish", "publish_failed", "updating", *(_WRITER if paged else ()))}
         made = old.get("generated")  # malformed, as annotate reads it: none

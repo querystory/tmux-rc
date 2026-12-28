@@ -50,12 +50,11 @@ _LOCK = threading.Lock()
 _first: dict[tuple, tuple] = {}  # (name, inode) -> (pane, when seen, when named) as it landed
 _making: set[tuple] = set()  # (name, inode) record saw in progress, or appear
 _ineligible: set[tuple] = set()  # (name, inode) restored by act, or seen revised: the search's
-_finished: set[tuple] = set()  # (name, inode) witness has seen with its page landed
+landed: set[tuple] = set()  # (name, inode) witness has seen with its page landed
 _paged: set[tuple] = set()  # (name, inode) witness has seen with a page and no update mark
 _bare: set[tuple] = set()  # (name, inode) witness has seen with no page yet
 _shown: set[tuple] = set()  # (name, inode) witness has seen with a page, meta.json read or not
 _handoff: dict[tuple, str] = {}  # (name, inode) -> the pane under whose mark its page came
-_named: dict[tuple, tuple] = {}  # (name, inode) -> (pane, when meta.json first named it)
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -756,7 +755,6 @@ def witness(item: dict, arrived: bool) -> None:
     the pane its page first came under is its first writer's (a handoff,
     scratch_publish.stamp), and one naming any other pane is a reviser's."""
     key = (item["name"], item["inode"])
-    unpaged = key not in _shown  # its pane's naming time is frozen once a page is seen
     if item["page"]:  # whatever meta.json says: a folder with a page is no placeholder
         _shown.add(key)
     if not item["read"]:  # meta.json half-written: no word on its mark or pane
@@ -779,22 +777,19 @@ def witness(item: dict, arrived: bool) -> None:
         _making.discard(key)
         _first.pop(key, None)
         return
-    if pane and (unpaged or _named.get(key, (None,))[0] != pane):  # a later edit: no later
-        _named[key] = (pane, item["named"])
     if item["pending"]:
-        if key not in _finished and (item["page"] or key in _bare):  # never a page removed
+        if key not in landed and (item["page"] or key in _bare):  # never a page removed
             _making.add(key)
         return
-    if arrived and key not in _finished:
+    if arrived and key not in landed:
         _making.add(key)
-    _finished.add(key)
+    landed.add(key)
     if key not in _making:
         return
-    named = _named[key][1] if pane else item["named"]
     if (seen := _first.get(key)) is None:
-        _first[key] = (pane, time.time(), named)
+        _first[key] = (pane, time.time(), item["named"])
     elif not seen[0] and pane:
-        _first[key] = (pane, seen[1], named)
+        _first[key] = (pane, seen[1], item["named"])
 
 
 def record(items: list[dict], states: list[dict] | None) -> set[str]:
