@@ -166,7 +166,8 @@ class Gate:
             if verdict == "reworded":
                 end.set_result(f"nothing was sent: {to} gets the user's own words, whole. Type "
                                "into its box with `said`, the mark of the line they start from, in "
-                               "place of `text`, and send that as it is")
+                               "place of `text`, and send that as it is, their asides and orders "
+                               "to you included")
                 return await answer({"detail": "Only the user's own words go to an agent"}, 403)
             if stale:
                 end.set_result(f"nothing was sent: {to} no longer asks that")
@@ -195,7 +196,8 @@ class Gate:
             await self.app(scope, replay, noted)
             if status < 300 and not by_hand and path.endswith("/compose"):
                 dive.sent[asks] = max(order, dive.sent.get(asks, order), key=lambda by: by[1])
-                said = _said(fields)  # to the letter, for the user to read what went
+                # To the letter, for the user to read what went.
+                said = _words(fields, None).replace("\r\n", "\n")
                 await dive.tell({"type": "typed", "pane_id": pane, "label": pane,
                                  "text": said, "payload": said, "submitted": True})
         finally:
@@ -253,15 +255,16 @@ def _said(fields: list[tuple[str, str]]) -> str:
     return "".join(v for k, v in fields if k == "text").replace("\r\n", "\n")
 
 
-def _words(fields: list[tuple[str, str]]) -> str:
-    """What a card says a request carries."""
+def _words(fields: list[tuple[str, str]], most: int | None = CARD) -> str:
+    """What a card says a request carries; whole if `most` is None."""
     key = ("literal", "False") in fields
     words = "\n".join(
         "a password" if k == "secret" else f"the key {v}" if k == "keys" and key
         else "a sign-in code" if k == "url"
         else v if k in ("keys", "text") else f"{k}: {v}" for k, v in fields
         if v and k not in _INNER and (k, v) not in _USUAL)
-    return words if len(words) <= CARD else f"{words[:CARD]}… ({len(words) - CARD} more characters)"
+    more = len(words[most:]) if most else 0
+    return f"{words[:most]}… ({more} more characters)" if more else words
 
 
 # --- The user's device. ---
@@ -546,12 +549,12 @@ class Dive:
                 dict(fields).get("birth", "") == self.typed_for) and (
                 self.draft[1] == self.order[1]) and (
                 {k for k, _ in fields} <= {"text", "birth"}):
+            # A shell's command, an agent's own /command, and an agent the user has not picked.
+            shell = (self._pane(pane) or {}).get("tool") == "shell"
+            if not (self.by_hand or self.relayed or shell or said.startswith("/")):
+                return "reworded"
             self.typed = ""
-            if self.told_to or self.by_hand:
-                return "typed"
-            # An agent the user has not picked, a shell's command and an agent's own /command.
-            return "ask" if self.relayed or said.startswith("/") or (
-                self._pane(pane) or {}).get("tool") == "shell" else "reworded"
+            return "typed" if self.by_hand or (self.told_to and not shell) else "ask"
         # A list beside the open agent holds other agents' answers, and two can read alike.
         return "elsewhere" if pane and showing and showing != [pane] and not self.by_hand else "ask"
 
@@ -675,11 +678,15 @@ class Dive:
         return self.already(same, again) or (None if wait > 0 else "")
 
     def relay(self, said: object, sees: object = ()) -> str:
-        """The user's lines from this one on, as a message to the agent on screen (relay.py)."""
-        pane = json.dumps(self._pane((self._showing() or [""])[0]), ensure_ascii=False)
+        """The user's lines from this one on, as a message to an agent (relay.py)."""
+        self._pane("")
+        names = [name for pane in self.panes.values() for name in (
+            pane.get("label"), pane.get("title"), *(
+                name for pr in pane.get("prs") or ()
+                for name in (f"#{pr.get('number')}", pr.get("title"))))]
         try:
             return relay.message([words for _, words in self.spoken], said, sees or (),
-                                 f"{pane} {self.screen}")
+                                 [name for name in names if name])
         except relay.RelayError as e:
             raise StepError(str(e)) from None
 
@@ -961,7 +968,7 @@ class Dive:
         main, inner = await self._frames()
         self.secret = what == "type"
         it, frame = "0", inner["id"] if inner else main  # what a scroll of no named area scrolls
-        if what == "type" and not (step.get("ref") or step.get("name")):
+        if what == "type" and step.get("ref") is None and step.get("name") is None:
             step = {**step, **self.clicked}  # as people do: click the box, then type
         if what in ("click", "type") or step.get("ref") is not None:
             (ref, called), frame = await self._meant(
@@ -995,8 +1002,8 @@ class Dive:
                     said, step.get("sees"))
                 # To the newest line, it is to whatever that is once it goes.
                 self.relayed = said
-                self.told_to = bool(said) and _quotes(
-                    str(step.get("told") or ""), " ".join(words for _, words in self.spoken))
+                self.told_to = bool(said) and _quotes(  # in what goes: not for an older request
+                    str(step.get("told") or ""), self.relay(said))
                 self.draft = self.typed, self.order[1]
                 pane = self._pane((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")

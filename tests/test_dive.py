@@ -259,7 +259,7 @@ def test_nothing_goes_while_the_user_is_still_saying_what_they_want(
 
 def test_an_agent_gets_the_users_words_and_never_the_models():
     message = {"files": {"text": (None, "typed"), "birth": (None, "42")}}
-    for tool, words, cards_shown in (("claude", "typed", 0), ("shell", "typed", 1),
+    for tool, words, cards_shown in (("claude", "typed", 0), ("shell", "long " * 400, 1),
                                      ("claude", "/compact", 1)):
         message["files"]["text"] = (None, words)
         send, cards = through(answer=True, typed=words)
@@ -269,6 +269,15 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
         assert len(cards) == cards_shown
         assert bool(ran) == bool(cards_shown)
         assert through.shown == [words] * cards_shown  # what went is shown, card or not
+        # The same again is no way round it; nor does a shell take their words without a tap.
+        if not cards_shown:
+            assert send("POST", "/api/panes/%1/compose", **message).is_error
+            assert not cards
+        elif tool == "shell":
+            send, cards = through(answer=False, typed=words)
+            through.dive.state = json.dumps({"panes": [{"pane_id": "%1", "tool": tool}]}).encode()
+            assert send("POST", "/api/panes/%1/compose", **message).is_error
+            assert cards
     # Theirs, to an agent they have not picked: they are asked.
     message["files"]["text"] = (None, "typed")
     send, cards = through(answer=False, typed="typed")

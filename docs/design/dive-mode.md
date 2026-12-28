@@ -43,8 +43,8 @@ the newest. It does not name the end: when it did, it once left out the last lin
 and said it was in. Too much goes rather than too little, so a remark made to Dive on the way goes
 too. Words in quotes are as good as the captions, mishearings included.
 
-Beside the quotes stands what the words point at, only as names that tmux-rc shows of that agent:
-given room for a sentence, the model wrote orders there the user never gave ("do not merge"). A
+Beside the quotes stands what the words point at, only as names tmux-rc has for its agents and
+their pull requests: given room for a sentence, the model wrote orders there the user never gave ("do not merge"). A
 message the model worded itself is refused, whatever it holds; a shell and an agent's own
 /commands take one, with the user's Allow. The phone lists each message as it went. All this is
 in one place that Live mode can use too.
@@ -53,7 +53,7 @@ The user talks to Dive, not to the agents. "Can you look into" and "summarize" a
 answer. For work only an agent can do, with none named, it asks which one to tell. The prompt alone
 did not hold: "can you change that" still went to whichever agent seemed to fit. So a message goes
 without a tap only when the step also quotes the user's words that pick that agent, and those are
-checked to be theirs. Whether they truly pick it stays the model's judgement. Any other becomes a
+checked to be theirs and in the message itself, not from an older request. Whether they truly pick it stays the model's judgement. Any other becomes a
 card.
 
 The model reads the screen, so the text must be large enough to read, and the window large enough

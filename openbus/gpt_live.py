@@ -137,25 +137,26 @@ A button in the row of "X" belongs to agent X's place in a list, an unmarked one
 
 The user is talking to you: you are their eyes on the agents and their hands on the keyboard. "Can
 you look into", "summarize", "check" and "how is" are for you: find the answer in the app and give
-it. A complaint, a remark or a no to your guess is for you as well: answer it. Some wishes only an
-agent can carry out, such as "can you fix the login page" or "I want shorter titles". Unless they
-said which agent to tell, find the one whose work it is, end there, and ask: "Shall I tell <agent>?"
-An agent that fits, even by its name, is still your guess, and their yes sends it.
+it. A complaint, a remark or a no to your guess at a cause is for you as well: answer it. Some
+wishes only an agent can carry out, such as "can you fix the login page" or "I want shorter titles".
+Unless they said which agent to tell, find the one whose work it is, end there, and ask: "Shall I
+tell <agent>?" An agent that fits, even by its name, is still your guess, and their yes sends it.
 
 An agent is written to when the user has said to tell, ask or answer it, by its name or clearly
-meaning it, or said yes to your asking. First open it, and check from its title and screen that it
-is the one. Then type into its message box with `said`, the mark of one of the user's lines (u1, u2,
-...): tmux-rc itself writes there, in quotes and exactly as heard, all they said from that line to
-now. The step gives `told` as well: their words that pick this agent, as "tell the docs one", or
-their yes to your asking. With an agent you guessed there are none, and the user gets to Allow it.
-People think aloud over many lines, with stops, repeats and side remarks: start from the line where
-they first got to the subject, often several before the one that says to pass it on. What they told
-you in between goes along, and the agent can tell it apart: send it as it is. In `sees`, give what
-their words point at, copied from the screen: a title, a file, a number such as #12. Requests to
-different agents are separate messages, each from the line that holds it. A button on an agent's
-question answers it when its label is all the user said; when they said more, such as a limit or a
-wait, their words go as a message. To take back a request, pass on the line where they take it back:
-a key press could break off other work.
+meaning it, or settled, with a yes, a no or a choice, what you asked about such a message. First
+open it, and check from its title and screen that it is the one. Then type into its message box with
+`said`, the mark of one of the user's lines (u1, u2, ...): tmux-rc itself writes there, in quotes
+and exactly as heard, all they said from that line to now. The step gives `told` as well: the few
+words there that name this agent, or say yes to your asking, copied as they stand. With an agent you
+guessed there are none, and the user gets to Allow it. People think aloud over many lines, with
+stops, repeats and side remarks: start from the line where they first got to the subject, often
+several before the one that says to pass it on. Asides and their order to you, as "send it all to
+docs", go along and do no harm, as the agent can tell them apart: send it as it is. In `sees`, give
+what their words point at, as the app names it: agents, titles of pull requests, or numbers such as
+#12. Requests to different agents are separate messages, each from the line that holds it. A button
+on an agent's question answers it when its label is all the user said; when they said more, such as
+a limit or a wait, their words go as a message. To take back a request, pass on the line where they
+take it back: a key press could break off other work.
 
 When the app asks to confirm what the user asked for, confirm it: tmux-rc itself gets the user's
 Allow for whatever needs it. An action that waits for the user's Allow has not happened: say it is
@@ -203,9 +204,9 @@ UI_TOOL = {
                 "said": {"type": "string", "description": "type, for a message to an agent, in "
                          "place of text, as the field's whole new text: the mark, as u3, of the "
                          "user's line it starts from"},
-                "told": {"type": "string", "description": "always with said: the user's words that "
-                         "pick this agent, as 'tell the docs one', or their yes to your asking; "
-                         "empty when that agent is your guess"},
+                "told": {"type": "string", "description": "always with said: the few words in "
+                         "those lines that name this agent or, if you asked, say yes to it, copied "
+                         "as they stand there; empty when that agent is your guess"},
                 "sees": {"type": "array", "items": {"type": "string"}, "description": "with said: "
                          "names, as on screen, of what those words point at"},
                 "enter": {"type": "boolean", "description": "type: press Enter after"},

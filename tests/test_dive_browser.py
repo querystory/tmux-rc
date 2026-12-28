@@ -172,6 +172,11 @@ async def main():
         d.spoke, d.order = 0, (None, d.said_at)
         told = await d.run([{"do": "type", "ref": box, "text": "Hold; ask on Friday"}, send])
         assert "gets the user's own words" in told["reason"], told
+        for told, picks in (("then ask", True), ("ship it", False), ("#413", False)):
+            await d.run([{"do": "click", "ref": box}, {"do": "type", "told": told, "sees": ["#413"],
+                                                       "said": f"u{len(d.spoken)}"}])
+            assert d.told_to == picks, told  # in the message's own quote, not an older line
+        assert (await d.run([{"do": "type", "ref": [], "text": "x"}]))["status"] == "stopped"
         told = await d.run([{"do": "click", "ref": box}, {  # typed where it just clicked
             "do": "type", "told": "Hold until friday.",
             "said": f"u{len(d.spoken) - 1}", "sees": ["#413", "do it now"]},
