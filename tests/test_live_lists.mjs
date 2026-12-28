@@ -405,12 +405,22 @@ test("phone: the live screens a long swipe lands on are read, one read at a time
     await page.route("**/api/screens", async (route) => { asked.push(JSON.parse(route.request().postData()).panes); await hold; await route.fallback(); });
     await to(37); await pause(300); // its read is out, and held
     for (const i of [38, 42]) { await to(i); await pause(300); }
-    const shown = await to(40); await pause(300); // width alone, without the gaps, is two tiles off here
+    await to(40); await pause(300); // width alone, without the gaps, is two tiles off here
+    const near = await strip.evaluate((s) => [39, 40, 41].map((i) => s.children[i]._key)); // in view, and its neighbours
     assert.equal(asked.length, 1, "a second read went out while one was held");
     release();
     await pause(600);
     assert.equal(asked.length, 2, "the swipes meanwhile make exactly one more read");
-    assert.ok(asked[1].includes(shown), `the tile in view was not asked for: ${asked[1]}`);
+    assert.deepEqual(asked[1], near, "the read asks for the tile in view and its neighbours, no more");
+  } finally { await api.close(); }
+});
+
+test("wide: the dashboard's live screens ask for every tile on the card", { skip: !demo && "no Playwright" }, async () => {
+  const { api, page } = await open(demo.WIDE, "", "no-preference", (panes) => panes);
+  try {
+    const asked = page.waitForRequest("**/api/screens").then((r) => JSON.parse(r.postData()).panes);
+    await page.locator("#screens-card .sw-tile").first().waitFor();
+    assert.deepEqual(await asked, await page.locator("#screens-card .sw-tile").evaluateAll((tiles) => tiles.map((t) => t._key)));
   } finally { await api.close(); }
 });
 
