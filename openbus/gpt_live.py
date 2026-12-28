@@ -330,9 +330,9 @@ class Session:
     async def _tell(self):
         await asyncio.sleep(0.2)  # a few captions at a time
         async with self.context_lock:
-            if not self.closing:
-                with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-                    await self._instruct()
+            with contextlib.suppress(websockets.exceptions.ConnectionClosed):
+                while not self.closing and self.prompt() != self.instructions:
+                    await self._instruct()  # and what was said while that went out
 
     def _hints(self):
         # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane

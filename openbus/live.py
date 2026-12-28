@@ -178,6 +178,7 @@ class _Meter:
         self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
         self.said: list[str] = []  # the user's caption lines this call, oldest first (relay)
         self.shown = 0  # how many of them the model has been shown with their marks
+        self.speaking: int | None = None  # the index of their spoken line still captioning
         self.spoke = 0.0  # when the user last said something (monotonic)
         self.started = time.monotonic()
         self._lines: list[str] = []
@@ -193,21 +194,22 @@ class _Meter:
             self.request, self.answered = self.request + 1, False
         return self.request
 
-    def hear(self, words: str, new: bool = False) -> int:
-        """Keep the user's words as lines: a new one at a pause or after the model's turn. Its
-        number."""
-        if new or self.answered or not self.said:
+    def hear(self, words: str, new: bool = False, *, typed: bool = False) -> None:
+        """Keep the user's words as lines: a typed turn is one, and speech starts one at a pause
+        or after the model's turn, else goes on its own line, past any typed since."""
+        if typed or new or self.answered or self.speaking is None:
             self.said.append(words)
+            self.speaking = self.speaking if typed else len(self.said) - 1
         else:
-            self.said[-1] += words
+            self.said[self.speaking] += words
         self.spoke = time.monotonic()
-        return len(self.said)
 
-    def lines(self) -> str:
-        """The user's latest lines, each after its mark, for a model to pick `said` from."""
-        self.shown = len(self.said)
+    def lines(self, start: int = 0) -> str:
+        """The user's latest lines from index `start`, each after its mark, for a model to pick
+        `said` from; all are shown to it then."""
         marked = [f"{relay.mark(n)}: {_flat(line)}" for n, line in enumerate(self.said, 1)]
-        return "\n".join(marked[-SAID_SHOWN:])
+        self.shown = len(self.said)
+        return "\n".join(marked[start:][-SAID_SHOWN:])
 
     def keep_images(self, images: list[tuple[str, bytes]]) -> None:
         """Number a delivered turn's images (a turn without any still ages the older ones)."""
@@ -602,14 +604,14 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         pinned = meter.image(fc.args.get("image_number"))
         if pinned:  # a bad or aged-out number stays as asked, and is refused at dispatch
             call = ToolCall(fc.id, fc.name, {**fc.args, "image_number": pinned[0]})
-    elif fc.name == "type_in_pane" and isinstance(fc.args, dict) and not meter.text:
-        call, quoted = await _quoted(meter, fc, watcher)
     # The name is provider data: anything but a known string (a list is unhashable) is
     # refused here, before it can reach a set lookup.
     known = isinstance(fc.name, str) and fc.name in _TOOLS
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
+        if fc.name == "type_in_pane" and isinstance(fc.args, dict) and not meter.text:
+            call, quoted = await _quoted(meter, fc, watcher)
         if known and (refused := quoted or _other_pane(meter, request, call)
                                 or _stale(meter, call, watcher)):
             result = refused
@@ -1113,17 +1115,20 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
         return fc, {"status": "rejected", "reason": (
             "the model's own words under the user's label; give said alone, the mark of their "
             f"line to start from, and tmux-rc types theirs. Their lines:\n{meter.lines()}")}
-    if said not in [relay.mark(n) for n in range(1, meter.shown + 1)]:
+    if meter.shown < len(meter.said):
         return fc, {"status": "rejected", "reason": (
-            f"said names none of the user's lines shown to you; they are:\n{meter.lines()}")}
+            f"the user has said more than you were shown; pick said from:\n{meter.lines()}")}
     by = time.monotonic() + TALK_SECONDS
-    while time.monotonic() < min(by, meter.spoke + QUIET_SECONDS):  # noqa: ASYNC110 - a pause in captions fires no event
+    while time.monotonic() < meter.spoke + QUIET_SECONDS:  # a pause in captions fires no event
+        if time.monotonic() > by:
+            return fc, {"status": "rejected", "reason": "the user is still talking; send later"}
         await asyncio.sleep(0.1)
-    names = [name for d in watcher.digest() for name in (d.get("label"), d.get("title"), d.get(
-        "window_name"), *(f"{pr['repo']}#{pr['number']}" for pr in d.get("prs") or ()))]
+    digest = watcher.digest()
+    names = [name for d in digest for name in (
+        _pane_name(d, digest), d.get("label"), d.get("title"), d.get("window_name"),
+        *(f"{pr['repo']}#{pr['number']}" for pr in d.get("prs") or ()))]
     try:
-        text = relay.message(meter.said, said, sees,
-                             [name for name in [*names, *_labels(watcher).values()] if name])
+        text = relay.message(meter.said, said, sees, [name for name in names if name])
     except relay.RelayError as e:
         return fc, {"status": "rejected", "reason": str(e)}
     # On one line: send-keys types a line break as Enter, which would send a part early.
@@ -1131,7 +1136,7 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
 
 
 SAID_SHOWN = 40  # lines a model is shown to pick from; a relay can still start further back
-QUIET_SECONDS, TALK_SECONDS = 1.0, 5.0  # a pause that ends their words, and the longest wait
+QUIET_SECONDS, TALK_SECONDS = 1.5, 10.0  # a pause that ends their words, and the longest wait
 
 
 def _held(held: push.Held) -> dict:
@@ -1797,11 +1802,13 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
             elif text or images:
                 # The model reads each image's number off its turn, and names it in a tool call.
                 numbers = range(meter.image_total + 1, meter.image_total + len(images) + 1)
+                said = text
+                if text and not meter.text:  # with its mark, and any line not shown (relay)
+                    shown = meter.shown
+                    meter.hear(text, typed=True)
+                    said = meter.lines(shown)
                 labelled = "\n".join(
-                    filter(None, [text, *(f"(image {n} attached)" for n in numbers)]))
-                if text and not meter.text:  # its mark, as the user's line it is (relay)
-                    meter.shown = meter.hear(text, new=True)
-                    labelled = f"{relay.mark(meter.shown)}: {labelled}"
+                    filter(None, [said, *(f"(image {n} attached)" for n in numbers)]))
                 try:  # handed over first: a chat session with a full queue refuses the turn
                     await (session.send_text(labelled, images) if images
                            else session.send_text(labelled))
