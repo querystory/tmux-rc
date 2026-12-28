@@ -776,21 +776,33 @@ def one_key(key: object) -> bool:
     return isinstance(char, str) and len(char) == 1 and char.isprintable() and not char.isspace()
 
 
-def _key_shown(key: str, option: object, visible: str) -> bool:
-    """Whether the screen pairs chord `key` with `option` as its hint spells it ("ctrl+k
-    approve"): a chord approves a command its card never names, so one the model pinned to
-    the wrong action must not be offered. A one-character key is typed, and stays as read."""
+def _key_shown(key: str, option: object, notice: str) -> bool:
+    """Whether a key notice's rows pair `key` with `option` as its hint spells them ("ctrl+k
+    approve", the action a whole word): a chord approves a command its card never names,
+    so one pinned to the wrong action, or a bare letter where the hint needs a modifier
+    (typed, "k" lands in the composer), must not be offered."""
+    def hint(spelled: str) -> bool:
+        at = notice.casefold().split(f"{spelled} {option}".casefold())
+        return any(not after[:1].isalnum() for after in at[1:])
     if len(key) == 1:
-        return True
-    hint = {"C-": "ctrl+", "M-": "alt+"}[key[:2]] + key[2:]
-    return f"{hint} {option}".casefold() in visible.casefold()
+        return not any(hint(f"{mod}{key}") for mod in ("ctrl+", "alt+"))
+    return hint({"C-": "ctrl+", "M-": "alt+"}[key[:2]] + key[2:])
+
+
+def chorded(question: dict) -> bool:
+    """A key question with a chord ("C-k") among its keys."""
+    keys = question.get("keys")
+    return question.get("answer_style") == "key" and isinstance(keys, list) and any(
+        isinstance(k, str) and len(k) > 1 for k in keys)
 
 
 def _framed(question: dict, visible: str) -> str:
     """The rows of the dialog the model's question names: from its top edge above the
     prompt's last whole row, or its last sentence in a paragraph (or that row), down to its
     last option. "" unless all are on screen in that order, and with no edge for an approval
-    (its command may be anywhere) or a sentence (the paragraph's start is unknown)."""
+    (its command may be anywhere) or a sentence (the paragraph's start is unknown). A chord
+    notice's rows start at its prompt's row, whole: agy draws the command it approves
+    between that row and its hint."""
     prompt, options = _question_prompt(question), question.get("options")
     if not (prompt and isinstance(options, list) and options
             and all(isinstance(o, str) and o.strip() for o in options)):
@@ -801,8 +813,11 @@ def _framed(question: dict, visible: str) -> str:
     if not (end and top and top.start() < end.start()):
         return ""
     edges = [m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, top.start())]
-    span = "" if (is_approval(question) or not rows) and not edges else visible[
-        (edges or [top.start()])[-1]:end.end()]
+    if chorded(question):
+        span = visible[top.start():end.end()] if rows else ""
+    else:
+        span = "" if (is_approval(question) or not rows) and not edges else visible[
+            (edges or [top.start()])[-1]:end.end()]
     return span if all(_occurrences(o, span) for o in options) else ""
 
 
@@ -810,11 +825,12 @@ def question_rows(question: dict, text: str) -> str:
     """What a staleness check holds `question` to, verbatim, so "sleep 10s" becoming "sleep
     20s" changes it: its dialog's rows (_framed), so a spinner or countdown outside them may
     move. Without them a menu, whose digit answers whatever is up, holds the whole screen
-    less a spinner cell (still); "" for anything else, for a key question (a countdown may
-    tick in its rows) and for a typed one (its reply buttons are no dialog, and an approval
-    opening below would take its Enter): the normalized screen is then the frame."""
+    less a spinner cell (still); "" for anything else, for a key question bar a chord
+    notice (a countdown may tick in its rows) and for a typed one (its reply buttons are no
+    dialog, and an approval opening below would take its Enter): the normalized screen is
+    then the frame, which a chord notice's rows never hash to."""
     style, visible = question.get("answer_style", "text"), _visible(text)
-    if style in ("key", "text"):
+    if style == "text" or (style == "key" and not chorded(question)):
         return ""
     return _framed(question, visible) or (still(visible) if style == "menu" else "")
 
@@ -1608,11 +1624,13 @@ def classify(  # noqa: PLR0913
             # without buttons the user types exactly what the screen asks for.
             style = question["answer_style"] = "text"
             question.pop("options", None)
-        # A key answer sends exactly one key per option, so each must be one key.
+        # A key answer sends exactly one key per option, so each must be one key, the one
+        # the notice's own rows give its action.
         keys, options = question.get("keys"), question.get("options")
+        notice = _framed(question, visible) if chorded(question) else visible
         if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
                                    and len(keys) == len(options) > 0
-                                   and all(one_key(k) and _key_shown(k, o, visible)
+                                   and all(one_key(k) and _key_shown(k, o, notice)
                                            for k, o in zip(keys, options, strict=True))):
             style = question["answer_style"] = "text"
             question.pop("options", None)

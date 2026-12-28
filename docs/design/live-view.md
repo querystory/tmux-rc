@@ -49,12 +49,13 @@ and all color was stripped server-side.
   so the bandwidth argument for deltas is weak at this size.
 - **Spinners spin.** The change hash is over the raw frame, so every visible change —
   including a spinner tick or ticking timer — is a new frame. Live means live.
-- **A key question's token rides with its frame.** While the pane's card is a key notice,
-  the reply carries `question`, the card's answer token, read from the same capture as
-  the frame. A client that sends `question` (the token it holds, "" for none) is answered
-  at once when that token changes, even on an unchanged screen: a chord tap goes only
-  while the painted frame's token is its card's. A client that never sends it (a tab from
-  before) keeps the plain hold.
+- **A key question's token rides with its frame.** The reply carries `question`, the
+  card's answer token, only when the pane's card is a key notice and the frame's capture
+  still shows the rows it was parsed from; an omitted `question` clears the client's
+  token (a new screen whose parse has not landed). A client that sends `question` (the
+  token it holds, "" for none) is answered at once when that changes, even on an
+  unchanged screen: a chord tap goes only while the painted frame's token is its card's.
+  A client that never sends it (a tab from before) keeps the plain hold.
 
 ### Client (web/terminal.js — the one capture→HTML path)
 

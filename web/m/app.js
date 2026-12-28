@@ -2310,9 +2310,10 @@ async function answer(id, option, index, offer = false) {
   // behind by a stream that ran ahead, waits.
   const chord = body && !body.literal;
   const tap = chord && chordTap(q, seenChord[0] === id ? seenChord[1] : "", showsLatest(id));
-  // A terminal on screen that pairs its frame with another token asks for a fresh parse.
+  // A terminal that paired its frame with another token, on screen now or at the last
+  // look, asks for a fresh parse: a first look reuses the card's reading.
   if (tap === "look") { leaveChatFull(); navigate(id, "terminal"); }
-  if (tap === "changed") post(paneUrl(id, "reread")).catch(() => {});
+  if (tap === "changed" || (tap === "look" && seenChord[0] === id)) post(paneUrl(id, "reread")).catch(() => {});
   if (chord && tap !== "send") {
     notice(tap === "look" ? "Check the command on screen, then tap again." : CHANGED);
     startState(); return settle(false);

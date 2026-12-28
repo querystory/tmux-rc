@@ -1547,8 +1547,10 @@ def test_key_notice_takes_a_chord_by_its_tmux_name(monkeypatch):
     assert result["question"]["answer_style"] == "key"
     assert result["question"]["keys"] == ["C-k", "M-j"]
     # Only Ctrl or Alt and one key: the screen's own spelling or a bare prefix is no key.
-    # Nor a chord the screen pairs with another action: Manage on ctrl+k would approve.
-    for bad in (["ctrl+k", "M-j"], ["C-", "M-j"], ["C-kk", "M-j"], ["S-k", "M-j"], ["M-j", "C-k"]):
+    # Nor a chord the screen pairs with another action (Manage on ctrl+k would approve), nor
+    # the bare letter of one (typed, "k" lands in the composer).
+    for bad in (["ctrl+k", "M-j"], ["C-", "M-j"], ["C-kk", "M-j"], ["S-k", "M-j"], ["M-j", "C-k"],
+                ["k", "M-j"]):
         assert classify(_pane("agy"), screen, box(bad)).get("question", {}).get(
             "answer_style") != "key"
 

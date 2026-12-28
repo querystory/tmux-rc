@@ -761,6 +761,16 @@ def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _s
     assert shown() == token() != painted
     assert tap(token(), "C-k").status_code == 200
     assert sent == ["C-k"]
+    # The notice's rows are held verbatim: a duration alone is another command (the
+    # normalized screen drops it), while a timer ticking below the notice is no change.
+    watcher.states = [waiting(question, notice("sleep 10s"))]
+    _screen[0] = notice("sleep 10s")
+    ten = shown()
+    assert ten == token()
+    _screen[0] = notice("sleep 20s")
+    assert shown() is None
+    _screen[0] = notice("sleep 10s") + "  ● Agent(worker)  Reading file · 3m02s\n"
+    assert shown() == ten
 
 
 def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):
