@@ -286,12 +286,15 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     payload = {"title": "Question", "body": "Ship it?", "tag": "block:%7", "url": "/m#pane=%257",
                "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
     # A quiet re-send refreshes buttons: Safari shows none and an iPhone banners every
-    # push, so it reaches only the device that shows buttons.
+    # push, so it reaches only the device that shows buttons, or an iPhone whose relay
+    # missed the first alert.
     quiet, sender = {**payload, "silent": True}, push.PushSender(Store())
+    missed = subscription("https://web.push.apple.com/Q3/missed")
     try:
         for item in manager.store.subscriptions():
             for body in (payload, {**payload, "chat": "card"}, quiet):
                 sender._deliver(item, body, "test-key")
+        sender._deliver(missed, quiet, "test-key")
         delivered = [len(sender.delivered(item["endpoint"]))
                      for item in manager.store.subscriptions()]
     finally:
@@ -303,7 +306,8 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     assert sent == [(subscription()["endpoint"], declarative),
                     (subscription()["endpoint"], {**payload, "chat": "card"})] + [
         (fcm, body) for body in (payload, {**payload, "chat": "card"}, quiet)] + [
-        (bare, body) for body in (payload, {**payload, "chat": "card"})]
+        (bare, body) for body in (payload, {**payload, "chat": "card"})] + [
+        (missed["endpoint"], quiet)]
     assert delivered == [1, 2, 1]  # each push a tap may come back from is recorded
 
 

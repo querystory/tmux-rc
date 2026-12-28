@@ -326,9 +326,10 @@ class PushSender:
 
     def _deliver(self, subscription: dict, payload: dict, private: str) -> bool:
         # A quiet re-send refreshes a held ask's buttons and wording. Safari shows no
-        # buttons, and iOS shows every push as a new banner, so an Apple device keeps the
-        # first alert's wording rather than get the same ask again.
-        if payload.get("silent") and _apple(subscription):
+        # buttons, and iOS shows every push as a new banner, so an Apple device whose relay
+        # took the first alert keeps its wording rather than get the same ask again.
+        if payload.get("silent") and _apple(subscription) and any(
+                d["tag"] == payload.get("tag") for d in self.delivered(subscription["endpoint"])):
             return False
         try:
             # pywebpush mutates this dict with endpoint-specific aud/exp claims,

@@ -142,11 +142,12 @@ while a pane holds the prompt, command and named rows its shown
 buttons went out on, unanswered,
 each change to them is sent again silently under the same tag: the phone's buttons
 answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate cap.
-An iPhone gets none of these re-sends, since iOS banners every push and Safari shows
-no buttons, so it keeps the first alert's wording. Buttons answer only while the part
-of the screen an answer is checked against holds still (a framed menu's own rows, a
-typed question's whole screen): output that changes it under an unchanged ask turns a
-tap into opening the app. A
+An iPhone whose relay took the first alert gets none of these re-sends, since iOS
+banners every push and Safari shows no buttons, so it keeps that alert's wording.
+Buttons answer only while the part of the screen an answer is checked against holds
+still (a framed menu's own rows, a typed question's screen with timers and spinners
+normalized away): output that changes it under an unchanged ask turns a tap into
+opening the app. A
 pane that stops waiting, takes an answer, moves to another prompt or sends a push
 without buttons ends that hold, so the same prompt asked later buzzes. So does a new
 screen whose list heading differs from the held one: the model reads a heading only now
