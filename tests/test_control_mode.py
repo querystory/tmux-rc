@@ -46,8 +46,8 @@ def test_reports_output_and_focus_and_is_no_terminal(private_tmux, monkeypatch):
         assert c.silent_since("old", old, at)
         assert c.silent_since("nope", old, at) is None  # a session it does not watch
         with monkeypatch.context() as m:  # output its client sent and nobody read yet
-            real = control.select  # the reader's own wait stays real
-            m.setattr(control, "select", lambda r, w, x, *t: (r, w, x) if t else real(r, w, x))
+            real = control._pending  # the reader's own wait stays real
+            m.setattr(control, "_pending", lambda f, t=None: t == 0 or real(f, t))
             assert c.silent_since("new", sibling, at) is None
 
         moved.clear()
@@ -165,18 +165,23 @@ def test_a_reattach_keeps_tmux_pick_or_a_failed_one_lets_every_client_go(private
     try:
         c.watch(tmux.list_panes())
         assert _clients() == 3
+        real, a = tmux.control_client, tmux.run("display-message", "-p", "-t", "a", "#{session_id}")
         ours = tmux.run("list-clients", "-F", "#{client_name}", "-f", "#{==:#{client_session},a}")
         tmux.run("detach-client", "-t", ours)
-        until(lambda: _clients() == 2)
-        real, a = tmux.control_client, tmux.run("display-message", "-p", "-t", "a", "#{session_id}")
+        until(lambda: c._clients[a].proc.poll() is not None)
         if refused:
             monkeypatch.setattr(tmux, "control_client", lambda s: real("$999" if s == a else s))
         c.watch(tmux.list_panes())  # all again in their order, or "a" refused: all go
         until(lambda: _clients() == (0 if refused else 3))
         if not refused:  # tmux's pick, and the one after it once it closes
             assert tmux.run("display-message", "-p", "#{session_name}") == "c"
+            gone = c._clients[tmux.run("display-message", "-p", "-t", "c", "#{session_id}")]
             tmux.run("kill-window", "-t", "c")  # its only window: the session ends
             assert tmux.run("display-message", "-p", "#{session_name}") == "b"
+            kept = tmux.run("list-clients", "-F", "#{client_name}")
+            gone.proc.wait(5)
+            c.watch(tmux.list_panes())  # its client's end costs the others nothing
+            assert tmux.run("list-clients", "-F", "#{client_name}") == kept
     finally:
         c.close()
 

@@ -14,7 +14,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Callable
-from select import select
+from select import POLLIN, poll
 
 from . import tmux
 
@@ -34,6 +34,14 @@ def _harmless(destroy_unattached: str, detach_on_destroy: str, exit_unattached: 
     """Our client leaving changes nothing (flag options read 0/1, newer choices off/on)."""
     return (destroy_unattached in ("off", "0") and detach_on_destroy in ("on", "1")
             and exit_unattached in ("off", "0"))
+
+
+def _pending(f, timeout_ms: int | None = None) -> bool:
+    """Whether `f` has something to read (or has ended), waiting up to `timeout_ms`.
+    poll, not select: select fails on a descriptor past 1023."""
+    p = poll()
+    p.register(f, POLLIN)
+    return bool(p.poll(timeout_ms))
 
 
 class _Client:
@@ -96,7 +104,7 @@ class Control:
             for gone in [p for p in list(self._printed) if p not in alive]:
                 self._printed.pop(gone, None)
             had = {sid: i for i, sid in enumerate(self._clients)}  # in the order they attached
-            lost = any(c.proc.poll() is not None for c in self._clients.values())
+            lost = any(c.proc.poll() is not None for sid, c in self._clients.items() if sid in used)
             for sid in list(self._clients):  # one lost: all again, in their order
                 if not ok or lost or sid not in used:
                     self._detach(self._clients.pop(sid))
@@ -143,7 +151,7 @@ class Control:
         if not live or live > at:
             return None
         with c.lock:
-            if c.rest or select([c.proc.stdout], [], [], 0)[0]:
+            if c.rest or _pending(c.proc.stdout, 0):
                 return None
         return self._printed.get(pane_id, 0.0) < at
 
@@ -156,7 +164,7 @@ class Control:
     def _read(self, c: _Client) -> None:
         """One client's notifications, until it exits. Its output lines carry the pane's
         bytes, octal-escaped, after the id; only the id is read."""
-        while select([c.proc.stdout], [], [])[0]:
+        while _pending(c.proc.stdout):
             with c.lock:
                 if not (chunk := os.read(c.proc.stdout.fileno(), 1 << 16)):
                     break
