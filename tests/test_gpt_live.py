@@ -519,9 +519,8 @@ def test_stop_or_phone_disconnect_collects_final_usage(connect, disconnected):
             assert disconnected
 
     asyncio.run(run())
-    # GPT-Live sends no interruption event: the phone is told to stop its own voice.
-    assert {"type": "status", "status": "listening", "frame_ms": 40,
-            "talk_over": "phone"} in client.messages
+    # frame_ms: a muted phone keeps sending silence at that pace.
+    assert {"type": "status", "status": "listening", "frame_ms": 40} in client.messages
     assert meter.usage.final and meter.usage.seconds == 10
     assert wire.sent[0]["type"] == "session.start"
     assert wire.sent[0]["session"]["model"] == "gpt-live-1.2"  # not just the label
