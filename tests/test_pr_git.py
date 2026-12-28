@@ -1,7 +1,6 @@
 """What local git says of a pull request (openbus/pr_git.py), over real repositories."""
 import io
 import os
-import subprocess
 import time
 from threading import Event
 
@@ -11,6 +10,7 @@ from PIL import Image
 from openbus import pr_git, pr_lines
 from openbus.pr_git import Clones, kind
 from openbus.pr_lines import DIFF, WIDE, patch
+from tests import helpers
 
 REPO = "example-org/garden"
 
@@ -29,11 +29,7 @@ def clone(tmp_path):
     copy.mkdir(parents=True)
 
     def git(*args, date="2026-01-01T00:00:00Z"):
-        return subprocess.run(
-            ["git", "-C", str(copy), "-c", "user.name=a", "-c", "user.email=a@b", *args],
-            check=True, capture_output=True, text=True, env={
-                "PATH": "/usr/bin:/bin", "GIT_COMMITTER_DATE": date, "HOME": str(tmp_path)},
-        ).stdout.strip()
+        return helpers.git(copy, *args, GIT_COMMITTER_DATE=date)
 
     def commit(branch, files, date="2026-01-01T00:00:00Z"):
         for path, text in files.items():
@@ -81,17 +77,25 @@ def test_a_conflict_a_stack_and_whose_commit_was_last(clone):
     clone("merge", "-q", "--no-edit", "main", date="2026-01-04T00:00:00Z")
     clone("update-ref", "refs/remotes/origin/bed", "HEAD")
     _, got = _facts(clone)
-    assert got["wrote_at"] == 1767312000.0  # merging its base in writes nothing of its own
+    # Merging its base in writes nothing of its own.
+    assert got["own"] == [1767312000.0] == [got["wrote_at"]]
     (clone.copy / "b.py").write_text("changed in the merge\n")
     clone("commit", "-q", "-a", "--amend", "--no-edit", date="2026-01-05T00:00:00Z")
     clone("update-ref", "refs/remotes/origin/bed", "HEAD")
-    assert _facts(clone)[1]["wrote_at"] == 1767571200.0  # but a merge that changes it does
+    own = [1767571200.0, 1767312000.0]
+    assert _facts(clone)[1]["own"] == own  # but a merge that changes it does
+    clone("checkout", "-q", "main")
+    clone.commit("main", {"c.py": "c\n"})
+    clone("checkout", "-q", "bed")
+    clone("merge", "-q", "--no-edit", "main", date="2026-01-05T12:00:00Z")
+    clone("update-ref", "refs/remotes/origin/bed", "HEAD")
+    assert _facts(clone)[1]["own"] == own  # and a second clean one of its base still nothing
     clone("checkout", "-q", "-b", "topic", "main")
     clone.commit("topic", {"t.py": "t\n"}, date="2026-01-06T00:00:00Z")
     clone("checkout", "-q", "bed")
     clone("merge", "-q", "--no-edit", "topic", date="2026-01-07T00:00:00Z")
     clone("update-ref", "refs/remotes/origin/bed", "HEAD")
-    assert _facts(clone)[1]["wrote_at"] == 1767744000.0  # and so does a clean one of another
+    assert _facts(clone)[1]["own"] == [1767744000.0, *own]  # a clean one of another does
     clone.commit("top", {"a.py": "8\n2\n3\n"})
     assert _facts(clone, "top", "bed")[1]["stacked"]
     clone("checkout", "-q", "main")
@@ -130,9 +134,8 @@ def test_a_pr_has_landed_when_its_squash_or_its_head_is_on_the_base(clone):
 
 def test_a_clone_is_found_beside_one_a_pane_is_in(clone, tmp_path):
     other = tmp_path / "src" / "shed"
-    subprocess.run(["git", "init", "-q", str(other)], check=True)
-    subprocess.run(["git", "-C", str(other), "remote", "add", "origin",
-                    "https://github.com/example-org/shed.git"], check=True)
+    helpers.git(tmp_path, "init", "-q", other)
+    helpers.git(other, "remote", "add", "origin", "https://github.com/example-org/shed.git")
     clones = Clones(clone.copy.parent / "fetched.json")
     clones.find([{"key": str(clone.copy / ".git"), "path": str(clone.copy)}],
                 {REPO, "example-org/shed", "someone-else/shed"})
@@ -184,7 +187,7 @@ def test_the_fields_are_the_headings_of_the_repositorys_template(clone):
 
 def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
     remote = tmp_path / "remote.git"
-    subprocess.run(["git", "clone", "-q", "--bare", str(clone.copy), str(remote)], check=True)
+    clone("clone", "-q", "--bare", ".", remote)
     Image.new("RGB", (300, 600), "white").save(clone.copy / "beds.png")
     for side in ("base", "head"):
         (clone.copy / side).mkdir()
@@ -222,16 +225,15 @@ def test_the_fetch_brings_the_shots_of_the_prs_asked_for(clone, tmp_path):
 
 def test_a_remote_that_never_answers_holds_up_no_other(clone, tmp_path, monkeypatch):
     slow = tmp_path / "src" / "pond"
-    subprocess.run(["git", "clone", "-q", str(clone.copy), str(slow)], check=True)
-    subprocess.run(["git", "clone", "-q", "--bare", str(clone.copy), str(tmp_path / "r.git")],
-                   check=True)
+    clone("clone", "-q", ".", slow)
+    clone("clone", "-q", "--bare", ".", tmp_path / "r.git")
     clone("push", "-q", str(tmp_path / "r.git"), "HEAD:refs/heads/pushed-since")
     clone("remote", "set-url", "origin", str(tmp_path / "r.git"))
     # A login's helper waiting on a locked keyring, say: a child of git's that never ends.
     pid = tmp_path / "pid"
     for key, value in (("remote.origin.url", "git@example.invalid:pond.git"),
                        ("core.sshCommand", f"echo $$ > {pid}; sleep 600; :")):
-        subprocess.run(["git", "-C", str(slow), "config", key, value], check=True)
+        helpers.git(slow, "config", key, value)
     monkeypatch.setattr(pr_lines, "FETCH_LIMIT", 3)
     clones, began = Clones(tmp_path / "fetched.json"), time.monotonic()
     clones._at = {REPO: str(clone.copy / ".git"), "example-org/pond": str(slow / ".git")}
@@ -239,8 +241,14 @@ def test_a_remote_that_never_answers_holds_up_no_other(clone, tmp_path, monkeypa
     next(ready)
     assert clone("rev-parse", "origin/pushed-since") and time.monotonic() - began < 3
     assert list(ready) == [] and time.monotonic() - began < 10
-    with pytest.raises(ProcessLookupError):
-        os.kill(int(pid.read_text()), 0)
+
+    def gone():
+        try:
+            os.kill(int(pid.read_text()), 0)
+        except ProcessLookupError:
+            return True
+    # Killed with git, it is an orphan, whose pid lasts until init reaps it.
+    helpers.until(gone, lambda: "the helper outlived its git")
 
 
 def test_a_clone_that_cannot_be_fetched_says_so_and_since_when(clone, tmp_path, monkeypatch,
