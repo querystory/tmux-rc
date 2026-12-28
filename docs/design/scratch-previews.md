@@ -101,9 +101,9 @@ app, the browser's own Back does the same as the page's, after undoing any links
 inside it; a page reached by a link from elsewhere has no entry of its own, so the browser's
 Back goes back to where that link was.
 
-While the page covers it, a pane's terminal stream, activity and report pause, and so do pull
-request lookups and the board's refresh: these are the costly asks, made for a reader looking
-at them. They start again when it closes. The rest goes on as before, the poll of every pane and
+While the page covers it, a pane's terminal stream, activity and report pause, and so do the
+lookups of pull request links and the board's periodic refresh: these are the costly asks, made
+for a reader looking at them (a diff already being read may still finish). They start again when it closes. The rest goes on as before, the poll of every pane and
 the dashboard's own refreshes (usage, history) among it, so the view is current underneath. A terminal app scrolled
 back returns to its live screen, as leaving the view does, so what the watcher reads is current.
 

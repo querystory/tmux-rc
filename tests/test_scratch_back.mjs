@@ -211,6 +211,26 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.waitForFunction(() => location.hash === "#view=dashboard", null, { timeout: 5000 }); // not at the next minute's recheck
       await page.context().close();
     });
+    await t.test("a page opened over a picker being walked ends the walk: no key after the one already out", async () => {
+      let sel = 0, parsed = 1, sends = 0, release, stepped;
+      const out = new Promise((done) => { stepped = done; });
+      const question = () => ({ prompt: "Which bed?", options: ["North", "South", "East"], answer_style: "cursor", selected: sel,
+        keymap: { next: "Down", prev: "Up", select: "Enter" }, picker: `bed-${sel}` });
+      const page = await open(PANE, async (p) => {
+        await edited((state) => ({ ...state, panes: state.panes.map((q) => q.pane_id === "%5" ? { ...q, activity: "waiting", waiting_on: "user", question: question(), parsed_at: parsed } : q) }))(p);
+        await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
+        await p.route("**/api/panes/*/send", async (route) => {
+          if (++sends === 1) await new Promise((done) => { release = done; stepped(); }); // the walk's first step, held
+          sel++; parsed++; await route.fulfill({ json: { ok: true } });
+        });
+      });
+      await page.click('#options button:has-text("East")');
+      await out; // the walk's first step is out
+      await pin(page); await frame(page).waitFor();
+      release(); await refresh(page); await page.waitForTimeout(2500); // a walk left going would send its next step within this
+      assert.equal(sends, 1);
+      await page.context().close();
+    });
     await t.test("a page over the PR board pauses its refresh until it closes", async () => {
       let board = 0, loaded;
       const page = await open("#view=prs", async (p) => {
