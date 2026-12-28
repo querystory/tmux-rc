@@ -171,12 +171,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     $("voice-switch").replaceChildren(...chatModels().map((model) => Object.assign(document.createElement("option"), { value: model.label, textContent: model.label })));
     $("voice-models").replaceChildren(...models.map((model) => {
       const button = document.createElement("button");
-      const image = document.createElement("img"); image.alt = "";
-      image.src = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
-      const label = document.createElement("span"), title = document.createElement("strong"), hint = document.createElement("small");
-      title.textContent = model.label; hint.textContent = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
-      label.append(title, hint); button.append(image, label);
-      button.insertAdjacentHTML("beforeend", mic);
+      const logo = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
+      const hint = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
+      button.innerHTML = `<img alt="" src="${logo}"><span><strong>${esc(model.label)}</strong><small>${esc(hint)}</small></span>${mic}`;
       button.disabled = !!model.unavailable;
       button.onclick = () => { $("voice-model").value = model.value ?? model.label; start(); };
       return button;
@@ -557,14 +554,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       try {
         if (current.audioSession?.type === "play-and-record") current.audioSession.type = current.previousAudioType;
       } catch { /* Audio Session is optional. */ }
-      current.stream?.getTracks().forEach((track) => {
-        track.onmute = track.onunmute = track.onended = null; track.stop();
-      });
-      if (current.capture) current.capture.onstatechange = null;
-      if (current.output) {
-        current.output.onpause = current.output.onplaying = null;
-        current.output.pause(); current.output.srcObject = null;
-      }
+      // The handlers watchAudio() set on these do nothing once `run` has moved on.
+      current.stream?.getTracks().forEach((track) => track.stop());
+      if (current.output) { current.output.pause(); current.output.srcObject = null; }
       current.destination?.stream.getTracks().forEach((track) => track.stop());
       current.destination?.disconnect();
       current.nodes.forEach((node) => { try { node.disconnect(); } catch {} });

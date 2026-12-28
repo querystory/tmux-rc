@@ -1,7 +1,9 @@
 """PR associations are semantic classifier evidence accumulated for a pane lifetime."""
 
+import itertools
 import json
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -13,9 +15,6 @@ SAMPLES = Path(__file__).parent.parent / "research/eval/samples"
 
 
 class _Pane:
-    id = "%1"
-    pid = "100"
-    cwd = "/repo/worktree"
     label = "work:0"
     display_title = "Address review"
     title = ""
@@ -26,22 +25,68 @@ class _Pane:
     current_command = "codex"
     window_activity = ""
 
+    def __init__(self, pane_id="%1", pid="100", cwd="/repo/worktree"):
+        self.id, self.pid, self.cwd = pane_id, pid, cwd
+
+
+APP = "example-org/example-app"
+
+
+def _pr(number, **fields):
+    return {"repo": APP, "number": number, **fields}
+
+
+def _start(fn, *args):
+    """Run `fn` on a thread of its own: `.result(5)` waits for it and raises what it raised."""
+    return ThreadPoolExecutor(1).submit(fn, *args)
+
+
+def _fleet(monkeypatch, lookup, list_panes, births):
+    """A watcher whose real ticks and input-driven reads run over `list_panes`, every capture a
+    new screen, every repository `lookup`'s answer, and every read an idle Codex."""
+    monkeypatch.setattr(W.time, "sleep", lambda _s: None)
+    monkeypatch.setattr(W, "github_repository", lookup)
+    monkeypatch.setattr(W, "backing_off", lambda: False)
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", list_panes)
+    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"server:{pane.id}")
+    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
+    frames = itertools.count(1)  # one step of it is atomic, so no two threads share a frame
+    monkeypatch.setattr(W.tmux, "capture_pane",
+                        lambda pane_id, *_a, **_k: f"screen-{pane_id}-{next(frames)}")
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
+        "tool": "codex", "activity": "idle", "events": [], "working_prs": []})
+    w = Watcher(None, use_llm=True)
+    # Known births: _reparse_now recognizes live panes before the first tick finishes.
+    w._birth.update(births)
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    return w
+
+
+def _input(w, pane_id, at=1_000.0):
+    """The read input from the phone asks for."""
+    w._queued[pane_id] = at
+    w._reparse_now(pane_id)
+
 
 def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
     frames = iter(["working on 4955", "all open PRs: 1 2 3", "now fixing 4960"])
     results = iter([
         {"tool": "codex", "activity": "running", "events": [],
-         "working_prs": [{"repo": "example-org/example-app", "number": 4955}]},
+         "working_prs": [_pr(4955)]},
         {"tool": "codex", "activity": "idle", "events": []},
         {"tool": "codex", "activity": "running", "events": [],
-         "working_prs": [{"repo": "example-org/example-app", "number": 4960}]},
+         "working_prs": [_pr(4960)]},
     ])
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *args, **kwargs: next(frames))
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
-    monkeypatch.setattr(W, "github_repository", lambda cwd: "example-org/example-app")
+    monkeypatch.setattr(W, "github_repository", lambda cwd: APP)
 
     def classify(*args, **kwargs):
-        assert kwargs["repository"] == "example-org/example-app"
+        assert kwargs["repository"] == APP
         return dict(next(results))
 
     monkeypatch.setattr(W, "classify", classify)
@@ -50,24 +95,21 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
     w._forced_this_tick = set()
 
     first = w._tick_pane(pane)
-    assert first["prs"] == [{"repo": "example-org/example-app", "number": 4955}]
+    assert first["prs"] == [_pr(4955)]
     assert first["working_prs"] == first["prs"]  # what this read works on (pr_titles.shown)
 
     listed = w._tick_pane(pane)
     assert listed["prs"] == first["prs"]
 
     second = w._tick_pane(pane)
-    assert second["prs"] == [
-        {"repo": "example-org/example-app", "number": 4955},
-        {"repo": "example-org/example-app", "number": 4960},
-    ]
+    assert second["prs"] == [_pr(4955), _pr(4960)]
 
 
 def test_pr_associations_leave_with_the_pane(monkeypatch):
     w = Watcher(None)
     monkeypatch.setattr(w, "_pane_event", lambda *args, **kwargs: None)
-    w._prs["%1"] = [{"repo": "example-org/example-app", "number": 4955}]
-    w._repositories["%1"] = ("/repo/worktree", "example-org/example-app")
+    w._prs["%1"] = [_pr(4955)]
+    w._repositories["%1"] = ("/repo/worktree", APP)
     w._forget("%1")
     assert "%1" not in w._prs and "%1" not in w._repositories
 
@@ -78,8 +120,8 @@ def test_pr_associations_clear_when_the_last_pane_disappears(monkeypatch, server
     monkeypatch.setattr(W.tmux, "server_running", lambda: server_exists)
     monkeypatch.setattr(W.tmux, "list_panes", list)
     monkeypatch.setattr(w, "_pane_event", lambda *args, **kwargs: None)
-    w._prs["%1"] = [{"repo": "example-org/example-app", "number": 4955}]
-    w._repositories["%1"] = ("/repo", "example-org/example-app")
+    w._prs["%1"] = [_pr(4955)]
+    w._repositories["%1"] = ("/repo", APP)
     w._birth["%1"] = "100"
     w._tick()
     assert not w._prs and not w._repositories and not w._birth
@@ -90,18 +132,16 @@ def test_unmatched_target_is_not_proof_of_pane_death(monkeypatch):
     w = Watcher("renamed-label", use_llm=False)
     monkeypatch.setattr(W.tmux, "server_running", lambda: True)
     monkeypatch.setattr(W.tmux, "find_pane", lambda target: None)
-    w._prs["%1"] = [{"repo": "example-org/example-app", "number": 4955}]
+    w._prs["%1"] = [_pr(4955)]
     w._tick()
-    assert w._prs["%1"] == [{"repo": "example-org/example-app", "number": 4955}]
+    assert w._prs["%1"] == [_pr(4955)]
 
 
 def test_digest_exposes_accumulated_prs():
     w = Watcher(None)
     w.states = [{"pane_id": "%1", "label": "work", "cwd": "/repo/worktree"}]
-    w._prs["%1"] = [{"repo": "example-org/example-app", "number": 4955}]
-    assert w.digest()[0]["prs"] == [
-        {"repo": "example-org/example-app", "number": 4955}
-    ]
+    w._prs["%1"] = [_pr(4955)]
+    assert w.digest()[0]["prs"] == [_pr(4955)]
     assert w.digest()[0]["cwd"] == "/repo/worktree"
 
 
@@ -119,14 +159,11 @@ def test_digest_window_name_is_only_one_the_user_gave():
 def test_associations_keep_recent_evidence_with_a_fixed_budget():
     w = Watcher(None)
     for number in range(1, W.MAX_PRS_PER_PANE + 1):
-        w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": number}])
+        w._accumulate_prs("%1", [_pr(number)])
     w._accumulate_prs("%1", [{"repo": "EXAMPLE-ORG/example-app", "number": 1}])
-    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1000}])
+    w._accumulate_prs("%1", [_pr(1000)])
     assert len(w._prs["%1"]) == W.MAX_PRS_PER_PANE
-    assert w._prs["%1"][-2:] == [
-        {"repo": "example-org/example-app", "number": 1},
-        {"repo": "example-org/example-app", "number": 1000},
-    ]
+    assert w._prs["%1"][-2:] == [_pr(1), _pr(1000)]
     assert not any(p["number"] == 2 for p in w._prs["%1"])
 
 
@@ -178,9 +215,7 @@ def test_known_repositories_are_the_fleets_checkouts(monkeypatch):
     monkeypatch.setattr(W, "github_repository", repos.get)
     w = Watcher(None)
     for i, cwd in enumerate([*repos, "/a"]):
-        pane = _Pane()
-        pane.id, pane.cwd = f"%{i}", cwd
-        w._repository_for(pane)
+        w._repository_for(_Pane(f"%{i}", cwd=cwd))
     assert w._known_repositories() == ("example-org/gears", "example-org/widgets")
 
 
@@ -194,11 +229,8 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
         lambda cwd: calls.append(cwd) or f"example-org/{cwd.rsplit('/', 1)[-1]}",
     )
     w = Watcher(None, use_llm=True)
-    panes = []
-    for i, cwd in enumerate(["/repo/alpha", "/repo/alpha", "/repo/alpha", "/repo/beta"]):
-        p = _Pane()
-        p.id, p.pid, p.cwd = f"%{i}", str(100 + i), cwd
-        panes.append(p)
+    panes = [_Pane(f"%{i}", str(100 + i), cwd) for i, cwd in enumerate(
+        ["/repo/alpha", "/repo/alpha", "/repo/alpha", "/repo/beta"])]
     live = list(panes)
     monkeypatch.setattr(W.tmux, "server_running", lambda: True)
     monkeypatch.setattr(W.tmux, "list_panes", lambda: list(live))
@@ -265,8 +297,7 @@ def test_panes_sharing_a_cwd_dedupe_repository_lookups(monkeypatch):
 
     # Concurrent lookup during a tick (e.g. input-driven reparse) for a pane that just
     # moved into a shared cwd updates _repositories and drops its old repo at once.
-    moved = _Pane()
-    moved.id, moved.cwd = "%9", "/repo/alpha"
+    moved = _Pane("%9", cwd="/repo/alpha")
     seen_mid_tick = []
 
     def check_mid_tick_move(pane, *_):
@@ -307,42 +338,11 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
         return repos.get(cwd)
 
     monkeypatch.setattr(W.time, "monotonic", lambda: now[0])
-    monkeypatch.setattr(W.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(W, "github_repository", lookup)
-    monkeypatch.setattr(W, "backing_off", lambda: False)
-    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
-    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
-    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
-    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"server:{pane.id}")
-    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
-
-    frame_n = [0]
-    frame_lock = threading.Lock()
-
-    def capture(pane_id, *_a, **_k):
-        with frame_lock:
-            frame_n[0] += 1
-            return f"screen-{pane_id}-{frame_n[0]}"
-
-    monkeypatch.setattr(W.tmux, "capture_pane", capture)
-
-    old_p1 = _Pane()
-    old_p1.id, old_p1.pid, old_p1.cwd = "%1", "100", "/repo/old"
-    p2 = _Pane()
-    p2.id, p2.pid, p2.cwd = "%2", "101", "/repo/new"
-    p3 = _Pane()
-    p3.id, p3.pid, p3.cwd = "%3", "102", "/repo/slow"
-    moved_p1 = _Pane()
-    moved_p1.id, moved_p1.pid, moved_p1.cwd = "%1", "100", "/repo/new"
-
+    old_p1, moved_p1 = _Pane("%1", "100", "/repo/old"), _Pane("%1", "100", "/repo/new")
+    p2, p3 = _Pane("%2", "101", "/repo/new"), _Pane("%3", "102", "/repo/slow")
     listed = [old_p1, p2, p3]
-    monkeypatch.setattr(W.tmux, "list_panes", lambda: list(listed))
-
-    w = Watcher(None, use_llm=True)
-    # Seed birth pids so _reparse_now recognizes live panes before the first tick finishes.
-    w._birth.update({"%1": "100", "%2": "101", "%3": "102"})
-    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
-    monkeypatch.setattr(w._pr_titles, "enrich", list)
+    w = _fleet(monkeypatch, lookup, lambda: list(listed),
+               {"%1": "100", "%2": "101", "%3": "102"})
 
     classify_seen = []
     classify_lock = threading.Lock()
@@ -365,9 +365,8 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
             barrier = threading.Barrier(2)
 
             def run_input(pid):
-                w._queued[pid] = 2_000.0
                 barrier.wait(5)
-                w._reparse_now(pid)
+                _input(w, pid, 2_000.0)
 
             t1 = threading.Thread(target=run_input, args=("%1",))
             t2 = threading.Thread(target=run_input, args=("%2",))
@@ -384,11 +383,8 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
             # Also move %2 into shared /repo/slow while _tick_repos is active: real
             # _reparse_now must record the move (proving live reads update _repositories
             # even when reusing _tick_repos).
-            moved_p2 = _Pane()
-            moved_p2.id, moved_p2.pid, moved_p2.cwd = "%2", "101", "/repo/slow"
-            listed[:] = [moved_p1, moved_p2, p3]
-            w._queued["%2"] = 3_000.0
-            w._reparse_now("%2")
+            listed[:] = [moved_p1, _Pane("%2", "101", "/repo/slow"), p3]
+            _input(w, "%2", 3_000.0)
             mid_tick_reparse_done.set()
         return {"tool": "codex", "activity": "idle", "events": [], "working_prs": []}
 
@@ -404,29 +400,17 @@ def test_mid_tick_reparse_move_is_not_reverted_by_bootstrap(monkeypatch):
 
     # Start the scheduled tick on a thread; while /repo/slow blocks its lookup workers,
     # move %1 to /repo/new via real _reparse_now, then let the scheduled tick finish.
-    tick_err = []
-
-    def run_tick():
-        try:
-            w._tick()
-        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
-            tick_err.append(exc)
-
-    tick_thread = threading.Thread(target=run_tick)
-    tick_thread.start()
+    tick = _start(w._tick)
     try:
         assert slow_entered.wait(5)
         # Switch tmux listing to reflect %1's move to /repo/new, then run real _reparse_now.
         listed[:] = [moved_p1, p2, p3]
-        w._queued["%1"] = 1_000.0
-        w._reparse_now("%1")
+        _input(w, "%1")
         assert w._repositories["%1"] == ("/repo/new", "example-org/new")
     finally:
         slow_release.set()
 
-    tick_thread.join(10)
-    assert not tick_thread.is_alive()
-    assert not tick_err
+    tick.result(10)
     assert mid_tick_reparse_done.is_set()
 
     # Every distinct cwd was looked up at most once (zero extra calls on the two expired
@@ -455,62 +439,13 @@ def test_slow_reparse_does_not_overwrite_newer_tick_directory(monkeypatch):
             assert old_release.wait(5)
         return repos.get(cwd)
 
-    monkeypatch.setattr(W.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(W, "github_repository", lookup)
-    monkeypatch.setattr(W, "backing_off", lambda: False)
-    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
-    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
-    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
-    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"server:{pane.id}")
-    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
-
-    frame_n = [0]
-    frame_lock = threading.Lock()
-
-    def capture(pane_id, *_a, **_k):
-        with frame_lock:
-            frame_n[0] += 1
-            return f"screen-{pane_id}-{frame_n[0]}"
-
-    monkeypatch.setattr(W.tmux, "capture_pane", capture)
-    monkeypatch.setattr(
-        W,
-        "classify",
-        lambda pane, text, **kwargs: {
-            "tool": "codex",
-            "activity": "idle",
-            "events": [],
-            "working_prs": [],
-        },
-    )
-
-    old_p1 = _Pane()
-    old_p1.id, old_p1.pid, old_p1.cwd = "%1", "100", "/repo/old"
-    new_p1 = _Pane()
-    new_p1.id, new_p1.pid, new_p1.cwd = "%1", "100", "/repo/new"
-    listed = [old_p1]
-    monkeypatch.setattr(W.tmux, "list_panes", lambda: list(listed))
-
-    w = Watcher(None, use_llm=True)
-    w._birth["%1"] = "100"
+    listed = [_Pane(cwd="/repo/old")]
+    w = _fleet(monkeypatch, lookup, lambda: list(listed), {"%1": "100"})
     monkeypatch.setattr(w, "_maybe_bootstrap", lambda ps: None)
-    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
-    monkeypatch.setattr(w._pr_titles, "enrich", list)
 
     # Start _reparse_now while %1 is still in /repo/old; it observes /repo/old and blocks
     # in github_repository("/repo/old") while holding %1's pane lock.
-    reparse_err = []
-
-    def run_reparse():
-        try:
-            w._queued["%1"] = 1_000.0
-            w._reparse_now("%1")
-        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
-            reparse_err.append(exc)
-
-    t = threading.Thread(target=run_reparse)
-    t.start()
-    tick_thread = None
+    reparse = _start(_input, w, "%1")
     try:
         assert old_entered.wait(5)
 
@@ -520,33 +455,22 @@ def test_slow_reparse_does_not_overwrite_newer_tick_directory(monkeypatch):
         real_submit = w._pool.submit
 
         def spy_submit(fn, *args, **kwargs):
-            if fn == w._tick_pane:
+            target = args[0] if args else None
+            if fn == w._tick_pane or getattr(target, "func", target) == w._tick_pane:
                 tick_recorded.set()
             return real_submit(fn, *args, **kwargs)
 
         monkeypatch.setattr(w._pool, "submit", spy_submit)
-        listed[:] = [new_p1]
-        tick_err = []
-
-        def run_tick():
-            try:
-                w._tick()
-            except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
-                tick_err.append(exc)
-
-        tick_thread = threading.Thread(target=run_tick)
-        tick_thread.start()
+        listed[:] = [_Pane(cwd="/repo/new")]
+        tick = _start(w._tick)
         assert tick_recorded.wait(5)
         assert w._repositories["%1"] == ("/repo/new", "example-org/new")
     finally:
         # Always release the blocked phone read so neither thread can hang on failure.
         old_release.set()
 
-    t.join(5)
-    assert tick_thread is not None
-    tick_thread.join(5)
-    assert not t.is_alive() and not tick_thread.is_alive()
-    assert not reparse_err and not tick_err
+    reparse.result(5)
+    tick.result(5)
     assert w._repositories["%1"] == ("/repo/new", "example-org/new")
     assert w._known_repositories() == ("example-org/new",)
 
@@ -566,14 +490,7 @@ def test_resolve_cwd_coalesces_concurrent_cold_lookups(monkeypatch):
     monkeypatch.setattr(W, "github_repository", lookup)
 
     w = Watcher(None)
-    results = []
-
-    def call():
-        results.append(w._resolve_cwd("/repo/cold"))
-
-    t1 = threading.Thread(target=call)
-    t1.start()
-    t2 = None
+    first = _start(w._resolve_cwd, "/repo/cold")
     try:
         assert entered.wait(5)
         # Wrap only this inflight entry's Event.wait so second_waiting fires strictly when
@@ -586,17 +503,12 @@ def test_resolve_cwd_coalesces_concurrent_cold_lookups(monkeypatch):
             return real_wait(timeout)
 
         inflight_event.wait = tracked_wait
-        t2 = threading.Thread(target=call)
-        t2.start()
+        second = _start(w._resolve_cwd, "/repo/cold")
         assert second_waiting.wait(5)
     finally:
         release.set()
 
-    t1.join(5)
-    assert t2 is not None
-    t2.join(5)
-    assert not t1.is_alive() and not t2.is_alive()
-    assert results == ["example-org/cold", "example-org/cold"]
+    assert [first.result(5), second.result(5)] == ["example-org/cold", "example-org/cold"]
     assert calls == ["/repo/cold"]
 
 
@@ -616,49 +528,9 @@ def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch
             assert release_t2_git.wait(5)
         return repos.get(cwd)
 
-    monkeypatch.setattr(W.time, "sleep", lambda _s: None)
-    monkeypatch.setattr(W, "github_repository", lookup)
-    monkeypatch.setattr(W, "backing_off", lambda: False)
-    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
-    monkeypatch.setattr(W.tmux, "dedupe_grouped", list)
-    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
-    monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: f"server:{pane.id}")
-    monkeypatch.setattr(W.fit, "release_attached", lambda rows: None)
-
-    frame_n = [0]
-    frame_lock = threading.Lock()
-
-    def capture(pane_id, *_a, **_k):
-        with frame_lock:
-            frame_n[0] += 1
-            return f"screen-{pane_id}-{frame_n[0]}"
-
-    monkeypatch.setattr(W.tmux, "capture_pane", capture)
-    monkeypatch.setattr(
-        W,
-        "classify",
-        lambda pane, text, **kwargs: {
-            "tool": "codex",
-            "activity": "idle",
-            "events": [],
-            "working_prs": [],
-        },
-    )
-
     listings = iter(["/repo/old", "/repo/new"])
-
-    def list_panes():
-        p = _Pane()
-        p.id, p.pid, p.cwd = "%1", "100", next(listings)
-        return [p]
-
-    monkeypatch.setattr(W.tmux, "list_panes", list_panes)
-
-    w = Watcher(None, use_llm=True)
-    w._birth["%1"] = "100"
+    w = _fleet(monkeypatch, lookup, lambda: [_Pane(cwd=next(listings))], {"%1": "100"})
     monkeypatch.setattr(w, "_maybe_bootstrap", lambda ps: None)
-    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
-    monkeypatch.setattr(w._pr_titles, "enrich", list)
 
     real_lock = threading.Lock()
     enter_count = [0]
@@ -679,45 +551,21 @@ def test_overlapping_listings_keep_most_recently_observed_repository(monkeypatch
 
     w._list_panes_lock = _PausingLock()
 
-    reparse_err = []
-    tick_err = []
-
-    def run_reparse():
-        try:
-            w._queued["%1"] = 1_000.0
-            w._reparse_now("%1")
-        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
-            reparse_err.append(exc)
-
-    def run_tick():
-        try:
-            w._tick()
-        except Exception as exc:  # noqa: BLE001 — surface thread failures to main thread
-            tick_err.append(exc)
-
-    t_reparse = threading.Thread(target=run_reparse)
-    t_tick = None
-    t_reparse.start()
+    reparse = _start(_input, w, "%1")
     try:
-        # t_reparse pauses right before acquiring _list_panes_lock; t_tick acquires it
-        # first, observes /repo/old, releases the lock (waking t_reparse), and blocks in git.
+        # The reparse pauses right before acquiring _list_panes_lock; the tick acquires it
+        # first, observes /repo/old, releases the lock (waking the reparse), and blocks in git.
         assert t1_before_lock.wait(5)
-        t_tick = threading.Thread(target=run_tick)
-        t_tick.start()
+        tick = _start(w._tick)
         assert t2_in_git.wait(5)
-        # t_reparse observes /repo/new second and finishes before t_tick leaves git.
-        t_reparse.join(5)
-        assert not t_reparse.is_alive()
+        # The reparse observes /repo/new second and finishes before the tick leaves git.
+        reparse.result(5)
         assert w._repositories["%1"] == ("/repo/new", "example-org/new")
     finally:
         t2_listed_old.set()
         release_t2_git.set()
 
-    t_reparse.join(5)
-    assert t_tick is not None
-    t_tick.join(5)
-    assert not t_reparse.is_alive() and not t_tick.is_alive()
-    assert not reparse_err and not tick_err
+    tick.result(5)
     assert w._repositories["%1"] == ("/repo/new", "example-org/new")
     assert w._known_repositories() == ("example-org/new",)
 
@@ -761,34 +609,17 @@ def test_concurrent_pane_listings_do_not_overlap(monkeypatch):
     monkeypatch.setattr(W.tmux, "list_panes", list_panes)
     w = Watcher(None)
     w._list_panes_lock = _TrackedLock()
-    seqs: dict[str, int] = {}
-    errors: list[Exception] = []
-
-    def call(name: str):
-        try:
-            seqs[name] = w._list_panes_with_seq()[1]
-        except Exception as exc:  # noqa: BLE001 — surface assertion failures to main thread
-            errors.append(exc)
-
-    t1 = threading.Thread(target=call, args=("first",))
-    t2 = None
-    t1.start()
+    first = _start(w._list_panes_with_seq)
     try:
         assert in_first.wait(5)
-        t2 = threading.Thread(target=call, args=("second",))
-        t2.start()
+        second = _start(w._list_panes_with_seq)
         assert second_at_lock.wait(5)
         assert not overlapped.is_set()
     finally:
         release_first.set()
 
-    t1.join(5)
-    assert t2 is not None
-    t2.join(5)
-    assert not t1.is_alive() and not t2.is_alive()
-    assert not errors
+    assert [first.result(5)[1], second.result(5)[1]] == [1, 2]
     assert not overlapped.is_set()
-    assert seqs == {"first": 1, "second": 2}
 
 
 def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
@@ -797,20 +628,20 @@ def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
 
     def bootstrap(pane, text, llm_fn, repository=None, known=()):
-        assert repository == "example-org/example-app"
+        assert repository == APP
         return {
             "summary": "Addressed review feedback",
             "name": "Review 4955",
             "events": [],
-            "working_prs": [{"repo": "example-org/example-app", "number": 4955}],
+            "working_prs": [_pr(4955)],
         }
 
     monkeypatch.setattr(W, "bootstrap", bootstrap)
-    monkeypatch.setattr(W, "github_repository", lambda cwd: "example-org/example-app")
+    monkeypatch.setattr(W, "github_repository", lambda cwd: APP)
     w = Watcher(None)
     w._maybe_bootstrap([_Pane()])
 
-    assert w._prs["%1"] == [{"repo": "example-org/example-app", "number": 4955}]
+    assert w._prs["%1"] == [_pr(4955)]
     assert "working_prs" not in w._boot["%1"]
 
 
@@ -828,9 +659,8 @@ def test_a_pane_outside_a_checkout_publishes_only_the_pr_its_screen_names(monkey
         "tool": "claude", "activity": "idle", "events": [], "working_prs": guessed})
     w = Watcher(None, use_llm=True)
     w._forced_this_tick = set()
-    pane = _Pane()
-    monkeypatch.setattr(pane, "cwd", "/home/dev/src/acme")
-    assert w._tick_pane(pane)["prs"] == [{"repo": "acme/shop", "number": 817}]
+    card = w._tick_pane(_Pane(cwd="/home/dev/src/acme"))
+    assert card["prs"] == [{"repo": "acme/shop", "number": 817}]
 
 
 def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
@@ -854,10 +684,10 @@ def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():
 def test_a_new_conversation_in_the_pane_does_not_inherit_the_last_ones_prs(monkeypatch):
     w, on = Watcher(None), {"sessionId": "old"}
     monkeypatch.setattr(W.transcript, "claude_session", lambda pane: on)
-    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1}], _Pane())
+    w._accumulate_prs("%1", [_pr(1)], _Pane())
     on = {"sessionId": "new"}
-    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 2}], _Pane())
-    w._prs["%1"].append({"repo": "example-org/example-app", "number": 3})  # an older card's
+    w._accumulate_prs("%1", [_pr(2)], _Pane())
+    w._prs["%1"].append(_pr(3))  # an older card's
     monkeypatch.setattr(W.stale, "check", lambda s, p: {"session_id": "new"})
     monkeypatch.setattr(w._pr_titles, "enrich", list)
     w._parse_valid["%1"], w.use_llm = True, False
@@ -872,9 +702,9 @@ def _numbers(prs):
 
 def test_a_codex_threads_prs_carry_its_id_and_an_untied_one_gains_it(monkeypatch):
     w, shown = Watcher(None), None
+    pr = _pr(1)
     monkeypatch.setattr(W.transcript, "claude_session", lambda pane: None)
     monkeypatch.setattr(W.transcript, "codex_session", lambda pane, text: shown)
-    pr = {"repo": "example-org/example-app", "number": 1}
     w._accumulate_prs("%1", [pr, {**pr, "number": 2}], _Pane(), "a bar cut short")
     assert _numbers(w._prs["%1"]) == [(1, None), (2, None)]  # as before: the thread is unknown
     shown = (Path("/x/.codex"), "thread-1")
@@ -889,7 +719,7 @@ def test_a_codex_threads_prs_carry_its_id_and_an_untied_one_gains_it(monkeypatch
 def test_a_moved_sessions_prs_are_in_its_new_pane_at_once_and_outlive_the_tick_under_way(
         monkeypatch, moves):
     w = Watcher(None, use_llm=False)
-    pr = {"repo": "example-org/example-app", "number": 1}
+    pr = _pr(1)
     w._prs["%1"] = [{**pr, "session": "old", "state": "MERGED"}, {**pr, "number": 2},
                     {**pr, "number": 3, "session": "another conversation"}]
 
@@ -924,12 +754,12 @@ def test_a_moved_sessions_prs_are_in_its_new_pane_at_once_and_outlive_the_tick_u
 def test_both_reads_tie_a_codex_pr_to_the_thread_on_their_screen(monkeypatch, read):
     sid = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
     screen = f"› Ask Codex to do anything\n  {sid} · gpt-6-sol medium · ~/src/app · Ready"
-    found = {"working_prs": [{"repo": "example-org/example-app", "number": 1}], "events": []}
+    found = {"working_prs": [_pr(1)], "events": []}
     monkeypatch.setattr(W.transcript, "_programs", lambda pid: {"codex"})
     monkeypatch.setattr(W.transcript, "claude_session", lambda pane: None)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *_a, **_k: screen)
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "server:%1")
-    monkeypatch.setattr(W, "github_repository", lambda cwd: "example-org/example-app")
+    monkeypatch.setattr(W, "github_repository", lambda cwd: APP)
     monkeypatch.setattr(W, "classify", lambda *_a, **_k: {"tool": "codex", "activity": "idle",
                                                            **found})
     monkeypatch.setattr(W, "bootstrap", lambda *_a, **_k: {"summary": "s", "name": None, **found})

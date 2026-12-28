@@ -3,9 +3,10 @@
     uv run python -m scripts.screenshots_diff [base-ref] [out-dir]    (or: make screenshots-diff)
 
 The base is checked out as a throwaway worktree, and this tree's demo scripts are copied
-into it, so both sides render the SAME fleet and only the UI under test differs — a base
-that predates the demo dataset still diffs. Writes <out>/{base,head,diff}/*.png and
-<out>/summary.md, a table of changed-pixel percentages to paste into a PR body.
+into it, so both sides render the SAME fleet and only the UI under test differs. They skip
+what a recent base lacks; one from before side by side (2026-12-16) no longer renders.
+Writes <out>/{base,head,diff}/*.png and <out>/summary.md, a table of changed-pixel
+percentages to paste into a PR body.
 """
 from __future__ import annotations
 
