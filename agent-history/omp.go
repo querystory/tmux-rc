@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -100,10 +99,5 @@ func RunningOmp() (map[string]Running, error) {
 }
 
 func ompSessionsDir() string {
-	dir := os.Getenv("PI_CODING_AGENT_DIR")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".omp", "agent")
-	}
-	return filepath.Join(dir, "sessions")
+	return filepath.Join(configured("PI_CODING_AGENT_DIR", ".omp/agent"), "sessions")
 }
