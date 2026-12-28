@@ -786,8 +786,15 @@ def test_the_ledger_hard_linked_under_another_name_stays_out(home, monkeypatch):
         (old / alias).hardlink_to(config.metrics_log())
     write(old / "pages/demo/index.html")
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(old / "pages"))
+    write(old / "locked/f")  # a link into a dir this user cannot enter is still archived
+    (old / ".config/tmux-rc/elsewhere").symlink_to(old / "locked/f")
+    (old / "locked").chmod(0)
     out = io.BytesIO()
-    export.export(out, list(export.PARTS))
+    try:
+        export.export(out, list(export.PARTS))
+    finally:
+        (old / "locked").chmod(0o700)
     with tarfile.open(fileobj=io.BytesIO(out.getvalue())) as tar:
         assert "scratch/demo/index.html" in tar.getnames()
+        assert [n for n in tar.getnames() if n.endswith("/elsewhere")]
         assert not [m for m in tar if m.isfile() and tar.extractfile(m).read() == b"ledger"]

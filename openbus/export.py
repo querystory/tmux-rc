@@ -18,6 +18,7 @@ import os
 import shutil
 import socket
 import sqlite3
+import stat
 import subprocess
 import sys
 import tarfile
@@ -188,8 +189,10 @@ def _inode(path: Path):
 def _aliases(kind: str, path: Path, inodes: set, local: set) -> bool:
     """Whether `path`, going as part `kind`, is a login's file under a name that is no
     agent's sign-in, or in any part a file this host keeps (_local): a hard link to it."""
-    at = path.is_file() and _inode(path)
-    return at in local or (kind != "secrets" and at in inodes)
+    with contextlib.suppress(OSError):  # a link into a dir this user cannot enter is no alias
+        at = stat.S_ISREG((s := path.stat()).st_mode) and (s.st_dev, s.st_ino)
+        return at in local or (kind != "secrets" and at in inodes)
+    return False
 
 
 def _db() -> Path:
