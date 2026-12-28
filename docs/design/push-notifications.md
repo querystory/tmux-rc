@@ -135,7 +135,9 @@ a pane the app sent input to in the last thirty seconds stays quiet entirely: th
 user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
 of the last one leaving the screen does not buzz. "Up" means read on screen, so ten
 minutes with no successful read (the parser down) count as away, though only for the
-cooldown: a held ask's buttons are still updated silently. Nor is anything re-sent
+cooldown: a held ask's buttons are still updated silently. A push every relay refused
+counts as sent too (the sender's queue took it, and its turn is told), so that ask waits
+for ten minutes off the screen like any other. Nor is anything re-sent
 to renew a long-held ask's buttons once they expire after ten minutes: a re-send would bring
 back a notification the user dismissed, and a tap on an expired button opens the pane
 instead, as one on a screen that has moved since already does. Likewise a pane that goes

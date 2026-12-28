@@ -858,11 +858,12 @@ class PushManager:
         # that rewords a prompt the body does not show is no news.
         body = _push_text(body, PUSH_BODY_MAX)
         rewind = pane.get("rewind") if isinstance(pane.get("rewind"), dict) else {}
+        entries = rewind.get("entries") if isinstance(rewind.get("entries"), list) else []
         waits = () if question else (sorted(map(str, pane.get("offers") or ())), [
-            e.get("text") for e in rewind.get("entries") or () if isinstance(e, dict)])
+            (e.get("text"), e.get("note")) for e in entries if isinstance(e, dict)])
         asked = (key, fp if offered else (
             body, (question or {}).get("context"), *renderable_options(question or {}),
-            str(items), str(waits)))
+            str([str(item).strip() for item in items]), str(waits)))
         return offered, body, asked
 
     def evaluate(self) -> None:
