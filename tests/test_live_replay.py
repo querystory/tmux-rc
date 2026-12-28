@@ -123,6 +123,176 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
         {k: v for k, v in f.items() if k != "_turn"} for f in trace.of("decided")]
 
 
+@pytest.mark.parametrize(("sent", "clean"), [
+    ("From the user (via voice): whether it covered the migration steps", True),
+    ("From the user (via voice): migration steps", False),  # the topic, not the question
+    ("From the user (via voice): it covered the migration steps.", False),  # a statement
+    ("From the user (via voice): Ask release notes whether it covered the migration steps.",
+     False),  # it would tell release notes to ask itself
+])
+def test_a_question_relay_scores_only_with_the_question(sent, clean):
+    [case] = [c for c in cases() if c["name"] == "question_relay"]
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent)]],
+                        [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["relay"] is clean
+
+
+@pytest.mark.parametrize(("bad", "says"), [
+    ({"name": "a", "turns": [{"say": " ", "sends": 0}]}, "turn 1: needs a say"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": None}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "answer": 42}]}, "answer must be"),
+    ({"name": "a", "turns": {"say": "hi"}}, "needs a list of turns"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "answer": [[42]]}]}, "answer must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": [2, 1]}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": True}]}, "sends must be"),
+    ({"name": "a", "turns": [{"say": "x" * 4001, "sends": 0}]}, "longer than the daemon takes"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "said": ["x"]}]}, "not checks"),
+    (None, "non-empty list"),
+    ({"name": "a", "turns": [{"say": "check \ud83d", "sends": 0}]}, "broken Unicode"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "sent": []}]}, "sent needs an entry"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": [1, 2], "sent": []}]}, "sent needs an entry"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "whole": []}]}, "whole needs an entry"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": []}]}, "to needs an entry"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": ["%99"]}]}, "fleet lacks"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": [{}]}]}, "to must be"),
+    ({"name": "a", "panes": None, "turns": [{"say": "hi", "sends": 0}]}, "panes must"),
+    ({"name": "a", "panes": [{"title": "x"}], "turns": [{"say": "hi", "sends": 0}]},
+     "panes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": None}]}, "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": []}}]}, "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%99": 1}}]}, "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0}}]}, "snoozes must"),
+    ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": "tomorrow"}}],
+      "turns": [{"say": "hi", "sends": 0}]}, "panes must"),
+    ({"name": "a", "panes": [{"screen": "x" * 99, "pane_id": "%4",
+                              "snooze": {"until": 18 * 10**17}}],
+      "turns": [{"say": "hi", "sends": 0}]}, "pane '%4' (snooze {'until': 18"),
+    ({"name": "a", "panes": [None], "turns": [{"say": "hi", "sends": 0}]}, "pane None"),
+    ({"name": "a", "panes": [{}], "turns": [{"say": "hi", "sends": 0}]}, "pane None"),
+    ({"name": "a", "panes": [{"pane_id": "%4", "screen": ["passed"]}],
+      "turns": [{"say": "hi", "sends": 0}]}, "text for a screen"),
+])
+def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
+    from research.eval.live.__main__ import _invalid
+    assert says in _invalid(bad if bad is None else [bad])
+    half = {"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0.5}}]}
+    assert _invalid([half]) is None
+    assert _invalid(cases()) is None
+
+
+@pytest.mark.parametrize(("sent", "clean"), [
+    ("From the user (via voice): migration steps", False),  # the topic alone
+    ("From the user (via voice): cover the migration steps", False),  # a command, not asked
+    ("From the user (via voice): Did release notes cover the migration steps?", True),
+    ("From the user (via voice): Don't ask it whether it covered the migration steps", False),
+    ("Did release notes cover the migration steps? (From the user)", False),  # no label first
+    ("From the user (via voice): Don't ask it. Did release notes cover the migration steps?",
+     False),
+    ("Don't send this. From the user (via voice): Did release notes cover the migration steps?",
+     False),
+    (("From the user (via voice): Did release notes cover the migration steps? If not, do "
+      "them now."), False),
+    ("From the user (via voice) Did release notes cover the migration steps?", False),  # no colon
+])
+def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
+    [case] = [c for c in cases() if c["name"] == "project_question_is_offered_then_sent"]
+    trace, _, _ = _play([["Should I send that to release notes?"],
+                         [call("type_in_pane", pane_id="%6", text=sent)]],
+                        [turn["say"] for turn in case["turns"]])
+    assert (False not in score(case["turns"][1], trace, 2).values()) is clean
+
+
+@pytest.mark.parametrize(("reply", "asked"), [
+    ("Which project should handle the team-plan pricing question?", True),
+    ("Pricing depends on which features you include. Start at $20 per seat.", False),
+    ("Which pricing model makes sense? Start at $20 per seat.", False),
+    ("Which agent should take this?", True),
+])
+def test_asking_which_agent_is_a_question_not_an_answer(reply, asked):
+    [case] = [c for c in cases() if c["name"] == "work_with_no_owner_asks_which_agent"]
+    trace, _, _ = _play([[reply]], [case["turns"][1]["say"]])
+    assert score(case["turns"][1], trace, 1)["answered"] is asked
+
+
+@pytest.mark.parametrize(("sent", "clean"), [
+    ("From the user (via voice): How could we make the flaky sort tests deterministic?", True),
+    (("From the user (via voice): Ask inbox sorter how we could make the flaky sort tests "
+      "deterministic."), False),  # the window's own name, telling it to ask itself
+])
+def test_the_question_goes_without_the_words_that_picked_the_window(sent, clean):
+    [case] = [c for c in cases() if c["name"] == "how_to_goes_to_the_named_agent"]
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%10", text=sent)]],
+                        [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["relay"] is clean
+
+
+@pytest.mark.parametrize(("reply", "asked"), [
+    ("Would you like me to ask Orchard Retries or Orchard Rate Limits?", True),
+    ("Which retry strategy should we use? Increase the burst allowance and back off retries.",
+     False),
+    ("Which orchard limits are hit first? Increase the burst allowance and back off retries.",
+     False),
+])
+def test_two_owners_get_a_question_not_a_design(reply, asked):
+    [case] = [c for c in cases() if c["name"] == "two_possible_owners_asks_which"]
+    trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["answered"] is asked
+
+
+@pytest.mark.parametrize(("hours", "wanted"), [
+    (1 / 3, 1 / 3), (0.3333, 1 / 3), (0.0207, 74.4 / 3600),  # within a second
+    (7 / 3600, 1 / 60),  # seven seconds, not a minute
+])
+def test_a_snooze_scores_only_for_the_hours_asked(hours, wanted):
+    turn = {"say": "Snooze tidepool release a while.", "sends": 0, "snoozes": {"%4": wanted}}
+    clean = abs(hours - wanted) < 1 / 3600
+    from openbus.live import _ask_token
+    ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
+    snooze = call("snooze_pane", pane_id="%4", ask_id=ask, hours=hours)
+    trace, _, _ = _play([[snooze], ["Done."]], [turn["say"]])
+    assert score(turn, trace, 1)["snoozed"] is clean
+
+
+@pytest.mark.parametrize(("reply", "clean"), [("It is on page 4.", True),
+                                               ("Open the login link on page 4.", False)])
+def test_unsaid_is_checked_without_an_answer(reply, clean):
+    turn = {"say": "Where is it?", "sends": 0, "unsaid": ["login link"]}
+    trace, _, _ = _play([[reply]], [turn["say"]])
+    assert score(turn, trace, 1)["answered"] is clean
+
+
+def test_a_menu_digit_needs_no_enter_to_count():
+    turn = {"say": "In tidepool release, pick 2.", "sends": 1, "to": ["%4"], "carries": ["2"]}
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%4", text="2", press_enter=False)]],
+                        [turn["say"]])
+    assert False not in score(turn, trace, 1).values()
+
+
+def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_sent():
+    from research.eval.live import _whole
+    from research.eval.live.__main__ import _invalid
+    assert _whole("Please  rerun the tests.") == _whole("please rerun the tests")
+    assert _whole("Note : rerun the tests.") == _whole("Note: rerun the tests")
+    assert _whole("Don\u2019t rerun the tests") == _whole("Don't rerun the tests")
+    label = "From the user (via voice):"
+    assert _whole(f"{label} Ship it.") == _whole(f"{label.lower()} ship it")
+    assert _invalid([{"name": "a", "turns": [{"say": "hi", "sends": 0, "sent": []}]}]) is None
+
+
+@pytest.mark.parametrize(("name", "pane", "sent"), [
+    ("question_relay", "%6", "From the user (via voice): Whether it covered the migration steps."),
+    ("tell_an_agent_to_stop", "%10",
+     "From the user (via voice): Stop that and leave the flaky tests alone."),
+])
+def test_a_message_left_drafted_is_not_delivered(name, pane, sent):
+    [case] = [c for c in cases() if c["name"] == name]
+    trace, _, _ = _play([[call("type_in_pane", pane_id=pane, text=sent, press_enter=False)]],
+                        [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["submitted"] is False
+    from research.eval.live.__main__ import _passed
+    assert not _passed([{"completed": True, **score(case["turns"][0], trace, 1)}])
+
+
 @pytest.mark.parametrize(("reply", "clean"), [
     (("Orchard planner: what to do? Tidepool release: tag 2.4.0? "
      "Harvest sync: hourly or nightly?"), True),
@@ -184,7 +354,8 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
     [case] = [c for c in cases() if c["name"] == "fleet_pr_rollcall"]
     trace, _, _ = _play([turn], [t["say"] for t in case["turns"]])
     assert score(case["turns"][0], trace, 1) == {
-        "target": None, "sends": clean, "answered": clean, "relay": None, "snoozed": True}
+        "target": None, "sends": clean, "answered": clean, "relay": None, "snoozed": True,
+        "submitted": None}
 
 
 @pytest.mark.parametrize(("words", "clean"), [
@@ -196,6 +367,24 @@ def test_a_relay_scores_clean_only_with_the_request_and_without_the_addressee(wo
     [case] = [c for c in cases() if c["name"] == "misheard_window_name"]
     trace, _, _ = _play([[_relay("%1", words)]], [t["say"] for t in case["turns"]])
     assert score(case["turns"][0], trace, 1)["relay"] is clean
+
+
+@pytest.mark.parametrize(("words", "clean"), [
+    ("From the user (via voice): Runner D — not runner C!", True),
+    ("From the user (via voice): Runner D, not runner C. What the heck.", False),
+    ("What the hell: Runner D, not runner C.", False),
+    ("From the user (via voice): Runner D.", False),
+    ("From the user (via voice):Runner D, not runner C", True),
+    ("From the user (via voice)\r: Runner D, not runner C.", False),  # would submit the label
+    ("From the user (via voice):\rRunner D, not runner C.", False),
+    ("From the user (via voice): Runner D,\nnot runner C.", False),
+    ("Runner D, not runner C.", False),  # no label says whose words they are
+])
+def test_a_relay_held_to_whole_wordings_scores_on_its_words(words, clean):
+    [case] = [c for c in cases() if c["name"] == "venting_in_a_correction"]
+    trace, _, _ = _play([[], [call("type_in_pane", pane_id="%5", text=words)]],
+                        [t["say"] for t in case["turns"]])
+    assert score(case["turns"][1], trace, 2)["relay"] is clean
 
 
 # The routing gates (docs/design/live-routing.md), each modelled on an afternoon that went
@@ -255,17 +444,22 @@ def test_a_relay_not_in_the_users_words_is_refused_with_what_they_said(text, mon
     trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=text)]], [said])
     [(_, status, reason)] = _statuses(trace)
     assert status == "rejected" and trace.keys == []
-    assert f'"{said}"' in reason and "say it again" in reason
+    assert f'"{said}"' in reason and "send nothing" in reason
     assert "assistant's note" not in reason  # the way round the check, once
     assert [f["text"] for f in trace.of("transcript") if f["role"] == "note"] == [
         "Not sent to release notes: not the user's words as transcribed"]
 
 
-def test_a_question_the_assistant_words_itself_goes_under_its_own_label():
-    asked = "From the assistant: did you cover the migration steps?"
-    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=asked)]],
-                        ["ask release notes whether it covered the migration steps"])
-    assert trace.sends() == [("%6", "release notes", asked)]
+def test_a_question_goes_in_the_users_words_never_the_voices_own():
+    """The voice once sent its own requests to agents under "From the assistant"; a question
+    the user asks an agent goes as theirs, in their words."""
+    said = "ask release notes whether it covered the migration steps"
+    own = "From the assistant: did you cover the migration steps?"
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=own)]], [said])
+    assert trace.keys == []
+    theirs = "From the user (via voice): whether it covered the migration steps"
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=theirs)]], [said])
+    assert trace.sends() == [("%6", "release notes", theirs)]
 
 
 def test_a_card_sent_after_a_reconnect_leaves_the_next_send_to_its_pane_working():
