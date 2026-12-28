@@ -632,7 +632,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    sending: false, block, sendBlock, draftForm,
+    sending: new Set(), block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -779,6 +779,23 @@ test("compose sends to its explicit target while another pane is active", async 
   const { context, draft, requests } = app({ panes: [{ pane_id: other }] });
   assert.equal(await context.compose(other, draft), true);
   assertComposeRequest(requests, "/api/panes/%258/compose");
+});
+
+test("a send in flight holds only its own pane", async () => {
+  const { context, draft, requests } = app({ panes: [{ pane_id: active }, { pane_id: other }] });
+  const request = context.request;
+  let release;
+  context.request = (...args) => new Promise((done) => { release = () => done(request(...args)); });
+  const pending = context.compose(other, draft);
+  await setImmediate();
+  draft.replace(message);
+  assert.equal(context.sendWhy(), "");
+  assert.equal(await context.sendKeys(keys, other), false);
+  context.request = request;
+  assert.equal(await context.sendKeys(keys, active), true);
+  release();
+  assert.equal(await pending, true);
+  assert.deepEqual(requests.map((r) => r.url), ["/api/panes/%257/send", "/api/panes/%258/compose"]);
 });
 
 test("sendKeys sends to its explicit target while another pane is active", async () => {
