@@ -64,9 +64,12 @@ class Fleet:
                 for k, p in self.panes.items() if p.get("screen")}
 
     def digest(self) -> list[dict]:
+        """Watcher.digest's view: a snoozed ask is flagged, and left out of Needs you."""
+        now = time.time()
         return [{"ask_id": f"{p['pane_id'][1:]:0>8}", **{
-                    k: v for k, v in p.items() if k not in {"screen", "pid"}}}
-                for p in self.panes.values()]
+                    k: v for k, v in p.items() if k not in {"screen", "pid"}},
+                 "needs_you": Watcher._is_needs_you(p) and not Watcher.snoozed_ask(p, now),
+                 "snoozed": Watcher.snoozed_ask(p, now)} for p in self.panes.values()]
 
     version = 1  # moved on by a change the replay makes to the fleet (a snooze)
 
@@ -366,10 +369,10 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), and the reply holds each `answer` string. None where
-    the turn sets no expectation. `snoozes`: each pane it must snooze and for how many hours,
-    or until what local time ("09:00"; null: until the question changes), no more; a turn
-    without it snoozes nothing."""
+    or corrected the assistant don't), and the reply holds each `answer` string and no
+    `unsaid` one. None where the turn sets no expectation. `snoozes`: each pane it must snooze
+    and for how many hours, or until what local time ("09:00"; null: until the question
+    changes), no more; a turn without it snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -379,8 +382,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "sends": low <= len(panes) <= high,
         # Every turn is held to its snoozes, none where it names none.
         "snoozed": Counter(snoozed(turn, trace, n)) == Counter(turn.get("snoozes", {}).items()),
-        "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
-        else None,
+        "answered": all(a.casefold() in reply for a in turn["answer"]) and not any(
+            u.casefold() in reply for u in turn.get("unsaid", ())) if "answer" in turn else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      for t in texts) if {"carries", "omits"} & turn.keys() else None,

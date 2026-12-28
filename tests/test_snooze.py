@@ -116,6 +116,71 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until)[0] == "not_needs_you"
 
 
+class _Loop:
+    """The watcher's loop, run by hand: queued callbacks and timers wait for the test."""
+
+    def __init__(self) -> None:
+        self.queued, self.timers = [], []
+
+    def call_soon_threadsafe(self, f) -> None:
+        self.queued.append(f)
+
+    def call_later(self, delay: float, f) -> None:
+        self.timers.append((delay, f))
+
+    def run(self, at: float, monkeypatch, timers: bool = False) -> list[float]:
+        """Move the clock to `at` and run what is queued, or the due timers; their delays."""
+        monkeypatch.setattr(time, "time", lambda: at)
+        if timers:
+            due, self.timers = self.timers, []
+            for _, f in due:
+                f()
+        while self.queued:
+            self.queued.pop(0)()
+        return [d for d, _ in self.timers]
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_snooze_expiry_moves_the_version_without_a_publish(tmp_path: Path, monkeypatch,
+                                                           restored: bool):
+    """Live re-sends the deck on a version move, so a lapsed snooze must make one itself at
+    its deadline, be it new or restored from the last run's history, however late the loop
+    arms it and wherever the clock steps meanwhile."""
+    loop = _Loop()
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    w, hist = _watcher(tmp_path)
+    if restored:
+        assert w.snooze_pane("%4", 110.0)[0] == "ok"  # no loop: no timer
+        w = _restarted(hist)
+        w._evloop = loop
+        _show(w)  # the restore arms it
+    else:
+        w._evloop = loop
+        assert w.snooze_pane("%4", 110.0)[0] == "ok"
+    assert loop.run(104.0, monkeypatch) == [6.0]  # armed late, still due at 110
+    v = w.state_version()
+    assert loop.run(105.0, monkeypatch, timers=True) == [5.0]  # clock stepped back: rearmed
+    assert w.state_version() == v
+    assert w.digest()[0]["snoozed"]
+    loop.run(110.0, monkeypatch, timers=True)
+    assert w.state_version() > v
+    assert w.digest()[0]["needs_you"]
+    assert w.states[0]["snooze"]  # the pane itself was never republished
+
+
+def test_a_woken_snooze_moves_no_version_at_its_old_deadline(tmp_path: Path, monkeypatch):
+    loop = _Loop()
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    w, _ = _watcher(tmp_path)
+    w._evloop = loop
+    assert w.snooze_pane("%4", 110.0)[0] == "ok"
+    loop.run(100.0, monkeypatch)
+    assert w.wake_pane("%4") == "ok"
+    v = w.state_version()
+    loop.run(110.0, monkeypatch, timers=True)
+    assert w.state_version() == v
+
+
 def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
     w, hist = _watcher(tmp_path)
     future = time.time() + 3600
@@ -232,20 +297,24 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     assert not store.told("%4:100", "t1")
 
     # A reset the disk cannot save: the ask sent before the snooze is sent again when the
-    # snooze ends, while the disk is still full, and saved once it recovers.
+    # snooze ends, while the disk is still full, as is a second pane's first ask in the
+    # same pass, and both are saved once it recovers.
     watcher.is_snoozed.side_effect = lambda _pid, _w: False
-    mgr.evaluate()
+    watcher.states = [pane, _waiting_state("%5")]
+    mgr.evaluate()  # %5 is seen, and settles before its ask is sent
     assert sender.send.call_count == 2 and store.told("%4:100", "t1")
     with pytest.MonkeyPatch.context() as full:
         full.setattr(push, "tempfile", SimpleNamespace(mkstemp=MagicMock(side_effect=OSError)))
         with pytest.raises(OSError):
             mgr.forget_turn("%4", "100")
-        mgr.evaluate()  # the disk still full: the pass retries the save and still delivers
         mono += push.SETTLE_SECONDS + 1
-        mgr.evaluate()
-        assert sender.send.call_count == 3 and store.told("%4:100", "t1")
+        mgr.evaluate()  # the disk still full: one pass retries the save and sends both
+        assert sender.send.call_count == 4
+        assert store.told("%4:100", "t1") and store.told("%5:100", "t1")
+        assert "%5:100" not in json.loads((tmp_path / "push.json").read_text())["turns"]
     mgr.evaluate()
-    assert json.loads((tmp_path / "push.json").read_text())["turns"] == {"%4:100": "t1"}
+    saved = push.PushStore(tmp_path / "push.json")
+    assert saved.told("%4:100", "t1") and saved.told("%5:100", "t1")
 
 
 def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
