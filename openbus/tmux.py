@@ -606,7 +606,7 @@ def set_env(name: str, value: str | None, session: str | None = None) -> None:
     (-r) rather than unset, so a global value can't show through."""
     session = session or None
     unset = ["-r" if session else "-u", name]
-    arg = unset if value is None else [name, value]
+    arg = unset if value is None else [name, _literal(value)]
     try:
         _run(["set-environment", *_env_scope(session), *arg])
     finally:

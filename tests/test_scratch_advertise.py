@@ -32,7 +32,7 @@ def test_advertise_scratch_only_when_opted_in(tmp_path, monkeypatch):
     try:
         monkeypatch.setattr(tmux, "_run", run)
         monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
-        monkeypatch.setenv("TMUXRC_SCRATCH_URL", "https://host.example/scratch")
+        monkeypatch.setenv("TMUXRC_SCRATCH_URL", "https://host.example/scratch;")  # ';' kept
         monkeypatch.delenv("TMUXRC_SCRATCH_ADVERTISE", raising=False)
         monkeypatch.setenv("TMUXRC_HOST", "::")  # a wildcard bind is reached on loopback
         monkeypatch.setenv("TMUXRC_PORT", "18999")
@@ -41,7 +41,7 @@ def test_advertise_scratch_only_when_opted_in(tmp_path, monkeypatch):
         monkeypatch.setenv("TMUXRC_SCRATCH_ADVERTISE", "1")
         server._advertise_scratch()
         assert f"TMUXRC_SCRATCH_DIR={tmp_path}\n" in shown()
-        assert "TMUXRC_SCRATCH_URL=https://host.example/scratch\n" in shown()
+        assert "TMUXRC_SCRATCH_URL=https://host.example/scratch;\n" in shown()
         assert "TMUXRC_SCRATCH_LOCAL_URL=http://[::1]:18999/scratch\n" in shown()
         # tmux outlives the daemon: a restart with less configured clears what went away.
         monkeypatch.delenv("TMUXRC_SCRATCH_URL")

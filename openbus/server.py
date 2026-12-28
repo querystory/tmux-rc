@@ -617,9 +617,10 @@ async def lifespan(app: FastAPI):
         logger.warning("Pane history unavailable; recording disabled", exc_info=True)
         app.state.history = None
     # A server the daemon starts (after a reboot) has it from its first pane on.
-    tmux.SERVER_EXTRA.update({k: v for k, v in (_scratch_env() or {}).items() if v})
+    scratch_env = _scratch_env()
+    tmux.SERVER_EXTRA.update({k: v for k, v in (scratch_env or {}).items() if v})
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history,
-                                on_server=_advertise_scratch)
+                                on_server=_advertise_scratch if scratch_env else None)
     names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
     app.state.scratch_index = ScratchIndex(Path(_scratch_dir)) if _scratch_dir else None
