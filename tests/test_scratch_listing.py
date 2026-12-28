@@ -884,8 +884,8 @@ def test_a_panes_pages_ask_once_where_sessions_run(tmp_path, monkeypatch, fails)
                             for sid in ids}))
     monkeypatch.setattr(agent_history, "indexed", lambda _ids: {})
     _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9", "agent_session": "s1"})
-    _folder(tmp_path, "revised", time.time() - 90, {
-        "pane": "%9", "agent_session": "s1", "updating": "the chart"})
+    _folder(tmp_path, "revised", time.time() - 90, {  # its reviser's while updating
+        "pane": "%9", "agent_session": "s0", "updating": "the chart"})
     revised = scratch.read(tmp_path, tmp_path / "revised")
     monkeypatch.setitem(scratch._found, scratch._key(revised), "s2")
     monkeypatch.setitem(scratch._found, (*scratch._key(revised)[:2], revised["since"] - 9), "s3")

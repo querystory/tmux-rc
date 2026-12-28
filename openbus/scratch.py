@@ -996,14 +996,15 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve), so one made before a
     restore still finds the session in its new pane. Only the folders that may be its are
-    read (makers): those naming the pane or a move to it, being updated (its reviser is
-    known only in memory), or with no author saved, for resolve to search, then those whose
+    read (makers): those naming the pane, being updated (its reviser is known only in
+    memory), or with no author saved, for resolve to search, then those moved to it or whose
     saved author runs in it. Reading every folder took seconds on a busy daemon, and an
     author search is never waited on: a page it finds joins at the next ask."""
-    claims = makers(root) if root.is_dir() else []  # scratch unmounted: none, not a 500
-    moved = {n for n, p in _bound(states).items() if p == pane}
-    first = moved | {c["name"] for c in claims
-                     if c["pane"] == pane or c["updating"] or not c["session"]}
+    try:
+        claims = makers(root)
+    except (FileNotFoundError, NotADirectoryError):  # scratch unmounted: none, not a 500
+        claims = []
+    first = {c["name"] for c in claims if c["pane"] == pane or c["updating"] or not c["session"]}
     listed = _read_all(root, first)
     # One scan, which can take seconds to fail, for every session resolve will ask about:
     # each read page's writer as resolve takes it (_writers), and the rest's saved authors.
@@ -1011,8 +1012,9 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     known = _locate(sorted(({i["session_id"] or noted.get(_key(i)) for i in listed}
                             | {c["session"] for c in claims if c["name"] not in first})
                            - {None}), pane_of)
-    listed += _read_all(root, {c["name"] for c in claims if c["name"] not in first
-                               and (known.get(c["session"]) or ((), None))[1] == pane})
+    moved = {n for n, p in _bound(states).items() if p == pane}  # after the scan, as resolve
+    listed += _read_all(root, {c["name"] for c in claims if c["name"] not in first and (
+        c["name"] in moved or (known.get(c["session"]) or ((), None))[1] == pane)})
     listed.sort(key=lambda i: (-i["updated"], i["name"]))
     resolve(listed, states, profiles, pane_of, known=known)
     return [thumbed(i) for i in listed if i["pane"] == pane]

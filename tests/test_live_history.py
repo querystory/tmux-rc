@@ -388,6 +388,7 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
     assert agent_history.get_many(["x"]) == {}  # 1: only an unknown id
     fake.write_text("#!/bin/sh\necho usage >&2\nexit 2\n")
     assert agent_history.get_many(["x", "y"]) is None  # an outdated binary's usage error
+    assert agent_history.get_many(["a b", 7]) == {}  # ids it would refuse: never asked
     # An inherited account override must not narrow the liveness scan to one account.
     fake.write_text('#!/bin/sh\nprintf \'{"session_id":"x","cfg":"%s"}\\n\' '
                     '"${CLAUDE_CONFIG_DIR-unset}"\n')
