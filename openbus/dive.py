@@ -18,13 +18,13 @@ import time
 from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 import uvicorn
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from . import export, live_providers
+from . import live_providers
 from .scratch_sidecars import _isolated, _shell, browser
 
 logger = logging.getLogger(__name__)
@@ -62,7 +62,7 @@ MARK = b"x-tmuxrc-dive"  # goes with a request the hub passes to another machine
 _INNER = {"birth", "ask_id", "question", "picker", "prompt"}
 _USUAL = {("enter", "True"), ("literal", "True"), ("literal", "False"), ("prefix", "False")}
 _POLLS = ("/api/state", "/live")  # open for as long as nothing changes, so no step waits for one
-_TAKES = {"/api/export"}  # a GET that hands over everything
+_TAKES = "/api/export"  # a GET that hands over everything, to a browser with nowhere to put it
 
 
 class Gate:
@@ -94,11 +94,16 @@ class Gate:
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
         try:
-            fields = [*_asked_of(path, scope["query_string"].decode()),
+            # The one part of an address beside its path that a card needs: which machine acts.
+            machine = dict(parse_qsl(scope["query_string"].decode(),
+                                     keep_blank_values=True)).get("machine")
+            fields = [*([("on machine", machine)] if machine else ()),
                       *_fields(dict(scope["headers"]).get(b"content-type", b""), body)]
         except ValueError as e:
             return await answer({"detail": str(e)}, 400)
         verdict = self.dive.verdict(scope["method"], path, fields)
+        if verdict == "refuse":
+            return await answer({"detail": "Download it in your own tmux-rc, not in a Dive"}, 403)
         if verdict == "pretend":
             return await answer({"ok": True, "sent": False, "attached": False})
         whole = iter([{"type": "http.request", "body": body, "more_body": False}])
@@ -135,17 +140,6 @@ def _on_pane(path: str) -> tuple[str, str]:
     before, _, rest = path.partition("/api/panes/")
     pane, _, what = rest.partition("/")
     return ("", "") if before else (pane, what)
-
-
-def _asked_of(path: str, query: str) -> list[tuple[str, str]]:
-    """What an address says beside its path that a card must: the machine that will act, as
-    peers.py reads it, and what an export takes in, logins above all."""
-    said = parse_qs(query, keep_blank_values=True)
-    machine, parts = said.get("machine", [""])[-1], said.get("part", ())
-    # A part with no choice (None) is always in it.
-    return [*([("on machine", machine)] if machine else ()),
-            *(("with", label) for p, (label, _, on) in export.PARTS.items()
-              if path == "/api/export" and (on is None or p in parts))]
 
 
 def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
@@ -363,12 +357,15 @@ class Dive:
 
     def verdict(self, method: str, path: str, fields: list[tuple[str, str]]) -> str:
         """What happens to a request of this browser's: it runs ("read", or "typed": a message of
-        its own), it is held until the user answers ("ask"), or it is answered as done without
-        running ("pretend"). The one place that decides; anything it does not know is asked."""
+        its own), it is held until the user answers ("ask"), or it does not run and is
+        answered as done ("pretend") or as not ("refuse"). The one place that decides; anything
+        it does not know is asked."""
         pane, what = _on_pane(path)
         if what in _VIEWS or path.startswith(_DEVICE):
             return "pretend"
-        if method in ("GET", "HEAD") and path not in _TAKES:
+        if path == _TAKES:
+            return "refuse"
+        if method in ("GET", "HEAD"):
             return "read"
         # A message in the very words this Dive just typed into the box (_do), which the user
         # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
@@ -667,6 +664,7 @@ class Dive:
         # Between two steps, never inside one: a tap while a message is typed would move it.
         with suppress(StepError):  # a page still loading misses a tap; the call goes on
             async with self.hands:
+                self.asked, self.held = [], []  # what it asks for is not the last step's
                 await (self.scroll(x, y, by) if "by" in data else self.click(x, y))
 
     # Its call (gpt_live).

@@ -79,7 +79,6 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
 
     async def go():
         dive = D.Dive(None)
-        dive.cards["b"] = {}, None, None  # of some other request
 
         async def step(_):
             if not dive.held:
@@ -95,7 +94,11 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
                     end.set_result(ended)
 
         async def nothing(*_):
-            pass
+            if "still doing" in (ended or "") and len(dive.held) == 1:  # and a tap of the user's
+                await dive.hand({"by": 1})
+                dive.held.append(asked := asyncio.get_running_loop().create_future())
+                dive.cards["b"] = {}, None, asked
+        dive.scroll = nothing
         dive._do, dive._settle, dive.look = step, nothing, nothing
         return await dive.run([{"do": "click"}, {"do": "click"}])
     got = asyncio.run(go())
@@ -108,7 +111,7 @@ ACTS = [  # merge, send, close, delete, and what no one has thought of
     ("POST", "/api/panes/%1/send", {"json": {"keys": "C-c", "literal": False}}),
     ("POST", "/api/panes/%1/compose", {"files": {"text": (None, "Merge PR #7")}}),
     ("POST", "/api/panes/%1/close", {}), ("DELETE", "/api/scratch/report", {}),
-    ("POST", "/api/not-yet-written", {"json": {}}), ("GET", "/api/export", {})]
+    ("POST", "/api/not-yet-written", {"json": {}})]
 
 
 @pytest.mark.parametrize(("method", "path", "body"), ACTS)
@@ -188,10 +191,8 @@ def test_a_card_says_what_the_request_carries():
     send, cards = through(answer=False)
     send("POST", "/api/sessions?machine=&machine=lab&code=s3cret", json={"cwd": "/x" * 300})
     send("POST", "/api/sessions?machine=lab&machine=&code=s3cret", json={"cwd": "/x"})
-    send("GET", "/api/export?part=secrets&part=secrets&part=s3cret")
-    words = "with: tmux-rc history & settings\nwith: Logins"
     assert cards[0]["words"].startswith("on machine: lab\ncwd: /x")
-    assert [c["words"] for c in cards[1:]] == ["cwd: /x", words]
+    assert cards[1]["words"] == "cwd: /x"
     assert "s3cret" not in str(cards)
     send, cards = through(answer=True)
     part = b'--a\r\nContent-Disposition: form-data; name="text"\r\n'

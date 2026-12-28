@@ -120,7 +120,7 @@ asyncio.run(main())
 print(json.dumps(out))
 """, tmp_path)
     asked = ("%48/send Merge both", "%5/send ! make test", "ship it", "resume",
-             *["%48/compose merge"] * 3, "erge", "/api/export")
+             *["%48/compose merge"] * 3, "erge")
     for card, words in zip(got["cards"], asked, strict=True):
         assert words in card, got
     assert got["export"] == 403

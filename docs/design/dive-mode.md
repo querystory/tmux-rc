@@ -54,7 +54,8 @@ the user's own.
 
 One function decides each request:
 
-- **Runs:** reading, except the export, which hands over everything.
+- **Runs:** reading. The export is refused: it hands over everything, to a browser with nowhere
+  to put it. The user downloads it in their own app.
 - **Runs:** a message in exactly the words Dive has just typed, sent once from that box to the agent open on
   screen. The user asked for it aloud, sees who gets it, and has it in the conversation once it
   is sent. A message from a button, as Merge, an offer or a canned reply sends it, is held, and
