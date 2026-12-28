@@ -97,12 +97,12 @@ def test_edit_elsewhere_passes(tmp_path):
     assert guard(event, tmp_path / "root") == 0
 
 
-def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None):
+def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None, **extra):
     moved = {"FREEHAND_HOME": freehand_home, "XDG_CONFIG_HOME": xdg_config_home}
     env = {k: v for k, v in os.environ.items()
            if k not in {"CLAUDE_CONFIG_DIR", "CODEX_HOME", *moved}
            and not k.startswith("OPENCODE_DISABLE")}
-    env.update({k: str(v) for k, v in moved.items() if v is not None})
+    env.update({k: str(v) for k, v in {**moved, **extra}.items() if v is not None})
     path = str(home / "bin") if path is None else path
     return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
                           text=True, env={**env, "HOME": str(home), "PATH": path})
@@ -238,10 +238,17 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     gemini_md.unlink()
     mine.unlink()  # opencode falls back to ~/.claude/CLAUDE.md, so its rules move first
     assert "opencode reads" in agent_hooks("link", tmp_path).stdout
+    for off, value in (("", "0"), ("_PROMPT", "true")):  # as opencode parses its switches
+        out = agent_hooks("check", tmp_path, **{f"OPENCODE_DISABLE_CLAUDE_CODE{off}": value})
+        assert ("opencode reads" in out.stdout) == (value == "0")
     claude.write_text("@~/.config/agents/AGENTS.md\n")
     agent_hooks("link", tmp_path)
     for link in (".gemini/AGENTS.md", ".config/opencode/AGENTS.md"):
         assert (tmp_path / link).resolve() == shared.resolve()
+    (tmp_path / ".gemini/AGENTS.md").unlink()  # a regular memory file is never named
+    gemini_md.write_text("saved\n")
+    (tmp_path / ".gemini/AGENTS.md").symlink_to(gemini_md)
+    assert "GEMINI.md: Gemini may save" not in agent_hooks("check", tmp_path).stdout
     shared.unlink()
     assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
 
