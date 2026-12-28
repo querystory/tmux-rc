@@ -12,6 +12,7 @@ import pytest
 
 from openbus import llm, watcher
 
+pytestmark = pytest.mark.usefixtures("private_files")
 
 @pytest.fixture
 def log(tmp_path, monkeypatch):
@@ -43,6 +44,21 @@ def test_trace_is_owner_only_even_over_an_existing_file(log, monkeypatch):
     assert stat.S_IMODE(log.stat().st_mode) == 0o600
     assert "shed colours" in log.read_text()
     assert " OUT: {" in log.read_text()
+
+
+def test_a_log_others_could_write_is_left_alone(log, monkeypatch):
+    log.write_text("planted")
+    log.chmod(0o620)
+    assert _call(monkeypatch)
+    assert log.read_text() == "planted"
+    assert stat.S_IMODE(log.stat().st_mode) == 0o620  # never adopted as the user's own
+
+
+def test_an_unmetered_empty_answer_is_not_priced_as_free(monkeypatch):
+    monkeypatch.setattr(llm, "_generate", lambda **_: SimpleNamespace(text="", usage_metadata=None))
+    with pytest.raises(llm.llm_compatible.InvalidCompletionError) as e:
+        llm._complete(None, "system", "shed colours")
+    assert e.value.usage is None
 
 
 def test_a_symlink_is_never_followed(log, tmp_path, monkeypatch):

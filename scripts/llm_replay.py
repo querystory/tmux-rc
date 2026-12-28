@@ -38,7 +38,7 @@ def is_call(rec) -> bool:
         and all(isinstance(rec.get(k), str) for k in ("kind", "dest", "model", "text"))
         and all(k in rec and isinstance(rec[k], str | None) for k in ("prompt", "thinking"))
         and isinstance(usage := rec.get("usage"), list) and len(usage) == 4
-        and all(map(_amount, usage))
+        and all(map(_amount, usage)) and usage[1] <= usage[0]  # cached input is part of input
     )
 
 
@@ -88,19 +88,24 @@ def lines(output) -> list[str]:
 def pricer(llm, endpoint, named: str | None, given: list[float] | None):
     """cost(model, usage) in USD, or None where the model's rates aren't known."""
     configured = endpoint.model if endpoint else llm._MODEL  # noqa: SLF001
-    is_set = all(os.environ.get(f"TMUXRC_{way}_PER_M") for way in ("IN", "OUT"))
+    # The configured model's own prices, each side on its own; unset, its public one.
+    overrides = [os.environ.get(f"TMUXRC_{way}_PER_M") for way in ("IN", "OUT")]
 
-    def rates(model: str):
-        if given and model == named:
-            return given
-        if model == configured and (is_set or (not endpoint and model == llm.DEFAULT_MODEL)):
-            return (llm._COMPAT_IN_PER_M, llm._COMPAT_OUT_PER_M) if endpoint else (  # noqa: SLF001
-                llm.rates())
+    def public(model: str):  # a compatible endpoint's models have none
         if endpoint:
             return None
         if model in llm._RATES:  # noqa: SLF001
             return llm.rates(model)
         return llm.DEFAULT_RATES if model == llm.DEFAULT_MODEL else None
+
+    def rates(model: str):
+        if given and model == named:
+            return given
+        if model != configured:
+            return public(model)
+        known = public(model) or (None, None)
+        merged = [float(o) if o else p for o, p in zip(overrides, known, strict=True)]
+        return None if None in merged else merged
 
     def cost(model: str, usage) -> float | None:
         if (per_m := rates(model)) is None:

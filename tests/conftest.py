@@ -64,6 +64,14 @@ def _stubs(tmp_path_factory):
 
 
 @pytest.fixture
+def private_files():
+    """A capture or trace others can write is refused, whatever the umask of who runs the tests."""
+    umask = os.umask(0o077)
+    yield
+    os.umask(umask)
+
+
+@pytest.fixture
 def fresh_socket(monkeypatch):
     """Call it to point tmux-rc at a socket of this test's own, never the user's server; it
     returns the socket's name. Call it again for another. No server runs there yet."""

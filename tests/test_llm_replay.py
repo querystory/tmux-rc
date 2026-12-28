@@ -1,7 +1,6 @@
 """scripts/llm_replay.py reruns invented captured calls under a candidate prompt."""
 
 import json
-import os
 from pathlib import Path
 
 import pytest
@@ -18,12 +17,7 @@ def _call(day, prompt="p1", dest="vertex:garden:global"):
             "output": {"headline": "Carrots"}, "usage": [100, 0, 10, 0.002]}
 
 
-@pytest.fixture(autouse=True)
-def _private_files():
-    """A capture others can write is refused, whatever the umask of who runs the tests."""
-    umask = os.umask(0o077)
-    yield
-    os.umask(umask)
+pytestmark = pytest.mark.usefixtures("private_files")
 
 
 @pytest.fixture
@@ -156,6 +150,7 @@ def test_a_capture_others_can_write_is_refused(capture, ask, monkeypatch):
 @pytest.mark.parametrize("bad", [
     {"usage": None}, {"usage": [1, 0, 1]}, {"usage": [1, 0, 1, "free"]}, {"text": 5},
     {"thinking": 1}, {"prompt": 7}, {"model": None}, {"ts": "0"}, {"ts": float("nan")},
+    {"usage": [10, 1000, 0, 0.0]},  # more cached than input: a negative cost
 ])
 def test_a_malformed_call_is_never_sent_nor_counted(tmp_path, ask, capsys, bad):
     path = tmp_path / "capture.jsonl"
@@ -188,6 +183,15 @@ def test_costs_compare_models_at_their_own_rates(tmp_path, ask, capsys):
     assert "total" not in out
     llm_replay.main(["--capture", str(path), "--model", "newer", "--rates", "2", "4"])
     assert "$0.000020 -> $0.000120" in capsys.readouterr().out
+
+
+def test_each_price_override_stands_alone(monkeypatch):
+    monkeypatch.setenv("TMUXRC_IN_PER_M", "10")
+    monkeypatch.delenv("TMUXRC_OUT_PER_M", raising=False)
+    for model in (llm.QUALITY, "unpriced"):
+        monkeypatch.setattr(llm, "_MODEL", model)
+        assert llm_replay.pricer(llm, None, None, None)(model, (10**6, 0, 10**6, 0.0)) == (
+            10 + llm.rates(llm.QUALITY)[1] if model == llm.QUALITY else None)
 
 
 def test_the_diff_shows_invisible_differences():

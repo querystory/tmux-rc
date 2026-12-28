@@ -179,11 +179,11 @@ def _vet(fd: int, path: str, flags: int) -> None:
     info = os.fstat(fd)
     if not stat.S_ISREG(info.st_mode):  # a FIFO would hand the text to its reader
         raise OSError(f"{path} is not a regular file")
+    if info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        # Its contents may be someone else's words, which a replay would send on as the user's.
+        raise OSError(f"{path} belongs to, or can be written by, another user")
     if flags & (os.O_WRONLY | os.O_RDWR):
         os.fchmod(fd, 0o600)  # a file that already existed kept its own mode
-    elif info.st_uid != os.geteuid() or info.st_mode & 0o022:
-        # A reader leaves the mode alone, and sends on what it reads: only the user's words.
-        raise OSError(f"{path} belongs to, or can be written by, another user")
 
 
 def _owner_only(path: str, flags: int) -> int:
@@ -1043,7 +1043,8 @@ def _complete(
     usage = _tokens_cost(resp, model)
     if not isinstance(answer, str) or not answer.strip():
         e = llm_compatible.InvalidCompletionError()
-        e.usage = usage  # billed all the same: all of it thought, say
+        # Billed all the same (all of it thought, say), unless the reply reported no usage.
+        e.usage = usage if getattr(resp, "usage_metadata", None) else None
         raise e
     return answer, usage
 
