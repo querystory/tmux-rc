@@ -17,7 +17,9 @@ SHELL = browser()  # here, since conftest hides it from tests
 pytestmark = pytest.mark.skipif(not SHELL, reason="no headless browser (Playwright's) here")
 ROOT = Path(__file__).parents[1]
 START = """
-import asyncio, json, logging, re
+import asyncio, json, logging, os, re
+if os.environ.get("DEMO"):  # first, as its scratch pages are mounted with the server
+    from scripts import demo_server
 from openbus import dive as D, server
 async def at(d, *words):
     # The ref of the control named so, once it shows.
@@ -27,7 +29,7 @@ async def at(d, *words):
                     w in line for w in words) and ("disabled" in line) == ("disabled" in words):
                 return line.split()[0]
         await asyncio.sleep(0.2)
-    raise AssertionError(f"no {words} in {d.screen}")
+    raise AssertionError(f"{d.screen} has no {words}")
 async def click(d, *words):
     done = await d.run([{"do": "click", "ref": await at(d, *words)}])
     assert done["status"] == "ok", [words, done]
@@ -55,7 +57,6 @@ def test_the_apps_own_buttons_ask_and_only_typed_words_go(tmp_path):
     """A button's words are the app's, so each asks, whatever route it posts to; and the
     download of everything is only for the user's own app."""
     got = run("""
-from scripts import demo_server
 demo_server.FLEET["%10"].update(fresh=True, resumable=True)
 demo_server.install()
 out = {"cards": [], "typed": []}
@@ -110,6 +111,13 @@ async def main():
         await tap(d, "document.getElementById('export-open')")
         assert not await d._run(d.ui, "document.getElementById('export-dialog').open")
         await d.run([{"do": "key", "key": "Escape"}])
+        await click(d, "link", "Scratch")
+        await click(d, "Prompt A/B sweep")
+        await at(d, "Download")
+        await tap(d, "document.getElementById('viewer-get')")
+        assert "own tmux-rc" in await d._run(
+            d.ui, "document.getElementById('viewer-notice').innerText")
+        await d.run([{"do": "key", "key": "Escape"}])
         asked = len(out["cards"])
         await click(d, "link", "refunds")
         told = await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
@@ -133,7 +141,7 @@ async def main():
 logging.disable()
 asyncio.run(main())
 print(json.dumps(out))
-""", tmp_path)
+""", tmp_path, DEMO="1")
     asked = ("%48/send Merge both", "%5/send ! make test", "ship it", "resume",
              *["%48/compose merge"] * 3, "erge")
     for card, words in zip(got["cards"], asked, strict=True):
@@ -149,7 +157,7 @@ def test_no_phone_is_told_it_listens_before_sound_and_picture_connect(tmp_path):
     """The provider's yes with no way through is not a call: not to this phone, nor to the same
     page coming back meanwhile, which hears why it ended."""
     got = run("""
-import os, threading
+import threading
 import httpx
 from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
@@ -198,7 +206,6 @@ def test_opening_a_real_pane_never_resizes_or_focuses_it(tmp_path):
         shape = "#{window_name} #{window_width}x#{window_height} #{window_active}"
         before = tmux("list-windows", "-F", shape)
         got = run("""
-import os
 async def main():
     async def tell(m): pass
     async with server.app.router.lifespan_context(server.app), D.surface(server.app, tell) as d:

@@ -96,7 +96,7 @@ class Gate:
             # What an address says beside its path: which machine acts, and that it is a file.
             query = dict(parse_qsl(scope["query_string"].decode(), keep_blank_values=True))
             fields = [*([("on machine", query["machine"])] if query.get("machine") else ()),
-                      *([("download", "")] if "download" in query else ()),
+                      *([("download", "")] if query.get("download") else ()),
                       *_fields(dict(scope["headers"]).get(b"content-type", b""), body)]
         except ValueError as e:
             return await answer({"detail": str(e)}, 400)

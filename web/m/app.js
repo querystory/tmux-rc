@@ -1108,7 +1108,7 @@ function paintPins(list) {
   const folder = viewedFolder(), on = list.some((p) => p.name === folder), full = !on && list.length >= 6;
   $("viewer-pin").hidden = !folder || folder.startsWith(".");
   const get = new URL($("viewer-out").href || location.href); get.searchParams.set("download", 1);
-  Object.assign($("viewer-get"), { hidden: !folder || DIVING, href: get.href }); // a navigation, not <a download>: iOS's standalone PWA saves it
+  Object.assign($("viewer-get"), { hidden: !folder, href: get.href }); // a navigation, not <a download>: iOS's standalone PWA saves it
   const pinTitle = full ? "Six pins at most: unpin one first" : on ? "Unpin from the menu" : "Pin to the menu";
   Object.assign($("viewer-pin"), { disabled: full, title: pinTitle, ariaLabel: pinTitle }).setAttribute("aria-pressed", on);
   html($("viewer-pin"), licon("pin") + `<span>${on ? "Pinned" : "Pin"}</span>`); // the label only where it fits (style.css)
@@ -3393,7 +3393,8 @@ const exportSum = () => {
 };
 $("export-parts").onchange = exportSum;
 $("close-export").onclick = $("export-go").onclick = () => $("export-dialog").close();
-if (DIVING) { // whose browser has nowhere to put the file, as for viewer-get
+if (DIVING) { // whose browser has nowhere to put a file
+  $("viewer-get").onclick = (e) => { e.preventDefault(); notice("Download it from your own tmux-rc.", 4000); };
   text($("export-open"), "Export all: only from your own tmux-rc"); block($("export-open"), $("export-open").textContent);
 }
 $("export-open").onclick = async () => {
