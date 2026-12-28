@@ -1144,8 +1144,8 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 // Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
-// keep: the pane whose draft Reload's sheet opened the page for. It shows at once and stays, wherever the page
-// goes now; Send checks that before it sends, as always.
+// keep: the pane whose draft Reload's sheet opened the page for, shown at once to read or copy; the page takes
+// messages once its answer names where they go.
 async function findMaker(href, keep) {
   viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const frame = viewer.querySelector("iframe");
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
@@ -1157,7 +1157,7 @@ async function findMaker(href, keep) {
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   viewerIcon = to.icon; paintTab();
   if (frame.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
-  shotChip(true); useMaker({ ...to, ...own });
+  shotChip(true); useMaker(to);
 }
 // An edit clears a failed send's warning; the user's own, on screen, also marks the page Reload's sheet opens the draft on.
 function viewerEdited(own, typed, { pane, birth }) {
@@ -1210,6 +1210,7 @@ function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
+  for (const id of ["viewer-about", "viewer-shot", "viewer-send"]) $(id).hidden = !viewerTo.about; // not till then
   html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
@@ -1236,7 +1237,7 @@ $("viewer-quote").onclick = () => {
 $("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
-  const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
+  const p = viewerPane(), why = !viewerTo.about ? "This page takes no messages now. Copy your draft to keep it." : p ? viewerWhy(p) : "Choose the pane to send to.";
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked.
   const to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
