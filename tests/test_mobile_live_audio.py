@@ -985,10 +985,13 @@ const loud = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base6
 mic(0.001, 100); say('audio', loud);
 ctx.currentTime = ctx.sources.at(-1).startedAt + 0.01;  // while that audible chunk plays
 mic(0.4, 6); mic(0.001, 20); mic(0.4, 100);  // a cough, then sustained noise
+const during = ctx.sources.length; say('audio', loud);  // a voiced chunk arriving meanwhile
+assert.equal(ctx.sources.length, during + 1, 'is scheduled, not held');
 assert.ok(ctx.sources.every((s) => !s.stopped), 'mic sound alone stops nothing');
+assert.ok(outputs.every((o) => (o.volume ?? 1) === 1), 'nor lowers the voice');
 const rows = document.getElementById('voice-log').children.length;
 sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: '', sample_rate: 16000})});
-assert.equal(ctx.sources.length, 41, 'an empty chunk plays nothing');
+assert.equal(ctx.sources.length, 42, 'an empty chunk plays nothing');
 assert.equal(document.getElementById('voice-log').children.length, rows, 'no error shown');
 ctx.currentTime = 0.4;
 say('user_speaking');
