@@ -3093,7 +3093,7 @@ async function loadLaunch(switched = false) {
   } catch {
     if (!mine()) return;
     const again = document.createElement("button");
-    again.textContent = "Try again"; again.onclick = () => loadLaunch(switched);
+    again.textContent = "Try again"; again.onclick = showMoves(() => loadLaunch(switched)); // a second tap meant for it lands on no agent
     $("launch-choices").replaceChildren(again); listSay("Could not load the agents.", true);
     launchBody.classList.remove("waiting");
   }
