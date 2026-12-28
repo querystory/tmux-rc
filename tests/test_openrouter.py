@@ -118,6 +118,7 @@ def test_an_unused_key_says_what_keeps_it_unused(monkeypatch):
 
 def test_the_key_alone_turns_on_chat_and_voice(monkeypatch):
     assert L.enabled()
+    monkeypatch.setenv("OPENAI_API_KEY", " ")  # blank is unset
     monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([  # left from keys since removed
         {"label": "Gemini 3 Flash", "model": "example", "backend": "vertex-chat"}]))
     assert L.pick(None) is G.VIA_OPENROUTER and L.pick(None, text=True) is P.OPENROUTER_CHAT
@@ -193,6 +194,12 @@ def heard(words, role="input", at=0):
             "end_ms": at}
 
 
+def lines(message):
+    """The speaker and the exact words of each line of a request."""
+    return [(who.rpartition("] ")[2], json.loads(words)) for who, _, words in (
+        line.partition(": ") for line in message.split("\n")[1:])]
+
+
 def handed(id_, at):
     return {"type": "session.delegation.created", "offset_ms": at,
             "delegation": {"id": id_, "target": "client"}}
@@ -227,7 +234,8 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
         worker.cancel()
         await asyncio.gather(worker, *L._tasks, return_exceptions=True)
     asyncio.run(go())
-    assert "User: Tell the shell to run make." in client.messages(0)[1]["content"][0]["text"]
+    assert lines(client.messages(0)[1]["content"][0]["text"]) == [
+        ("User", "Tell the shell to run make.")]
     assert [args[:2] for args in typed] == [("%1", "make")]
     said = [e for e in s.ws.sent if e["type"] == "session.commentary.append"]
     assert [e["delegation_id"] for e in said] == ["d1"] * (len(said) - 1) + [None]
@@ -269,16 +277,15 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
     s.ws.send = sent
     asyncio.run(go())
     asked = [m["content"][0]["text"] for m in client.messages() if m["role"] == "user"]
-    assert [a.rpartition("User: ")[2] for a in asked] == [
-        "check the shell", "read the report", "which one was it?"]
+    assert [lines(a) or a for a in asked] == [
+        [("User", "check the shell")], [("User", "read the report")], "which one was it?"]
     assert [(e["delegation_id"], e["content"]) for e in s.ws.sent] == [
         ("d1", "Done."), ("d2", "Done."), (None, "Done."), ("d3", s.UNHEARD)]
 
 
 def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
-    """Cut off by late captions, it isn't run. A line breaks only at a pause the clock shows
-    (half a path is not a line of its own), even when the voice talks over it;
-    an answer stays after its question."""
+    """Cut off by late captions, it isn't run. Whole, the model gets each line in the order it
+    was spoken, its exact words and times, and judges for itself what a talk-over split."""
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
     s.said("user", heard("run the check"))
@@ -301,26 +308,12 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
         s.SETTLED_SECONDS = 0
         return await s._request(9800)
     assert asyncio.run(go()) == s.REQUEST + (
-        "\nUser: Read /tmp/project/report\nVoice assistant: Sure.\nVoice assistant: Draft?"
-        "\nUser: No, the final one\nUser: Then stop")
-
-
-@pytest.mark.parametrize("first, voice, then, joined", [
-    ((0, 1700), [(500, 1400)], 1700, True),                # talked over, however briefly
-    ((0, 1700), [(500, None)], 1700, True),                # and for however long
-    ((0, 1700), [(500, 1750), (1750, 1900)], 2000, True),  # and in however many fragments
-    ((0, None), [(500, 1400)], 1700, True),                # no telling when the first ended
-    ((0, 1000), [(1050, 1160)], 1180, False),              # a quick answer to a question
-    ((0, 1000), [(1050, None)], 1300, False),              # whenever the question ended
-    ((0, 0), [], 2500, False)])                            # a pause, after an end at zero
-def test_a_passage_ends_only_at_a_turn_the_clock_shows(first, voice, then, joined):
-    s = relayed(Client())
-    s.SETTLED_SECONDS = 0
-    s.said("user", {**heard("/tmp/pro", at=first[0]), "end_ms": first[1]})
-    for at, end in voice:
-        s.said("model", {**heard("Hm?", at=at), "end_ms": end})
-    s.said("user", heard("ject", at=then))
-    assert ("/tmp/project" in asyncio.run(s._request(9000))) == joined
+        '\n[1000-?] User: "Read /tmp/pro"'
+        '\n[1500-2800] Voice assistant: "Sure."'
+        '\n[2700-5000] User: "ject/report"'
+        '\n[5050-5160] Voice assistant: "Draft?"'
+        '\n[5180-6000] User: "No, the final one"'
+        '\n[9000-9500] User: "Then stop"')
 
 
 @pytest.mark.parametrize("event", [
@@ -402,8 +395,8 @@ def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(
         asyncio.run(asyncio.wait_for(G.run_session(Phoneless(), Watcher(), meter), 10))
     asked = [m["content"][0]["text"] for m in client.messages() if m["role"] == "user"
              ] if client.bodies else []
-    assert [a.rpartition("User: ")[2] for a in asked] == (
-        [] if lost else ["run the check in staging", "which one?"])
+    assert [lines(a) or a for a in asked] == (
+        [] if lost else [[("User", "run the check in staging")], "which one?"])
     assert [args[:2] for args in typed] == ([] if lost else [("%1", said)])
 
 

@@ -111,7 +111,7 @@ The voice reads your results aloud: name each pane by its title, never its id.
 
 def entry() -> live_providers.LiveModel | None:
     """GPT-Live as this machine's keys reach it, or None."""
-    if os.environ.get("OPENAI_API_KEY"):
+    if os.environ.get("OPENAI_API_KEY", "").strip():
         return ENTRY
     return VIA_OPENROUTER if llm_compatible.openrouter_key() else None
 
@@ -570,8 +570,10 @@ class Relayed(Session):
 
     # Captions trail the voice: a request's are in once none has landed for this long.
     SETTLED_SECONDS = 0.4
-    REQUEST = ("[Voice conversation since the last request, as transcribed. Do what the user "
-               "asks for in it.]")
+    REQUEST = ("[Voice conversation since the last request, as transcribed, with the milliseconds "
+               "each line was spoken at. Do what the user asks for in it. When the voice "
+               "assistant talks over the user, the user's sentence, or even a word or path, goes "
+               "on in their next line: read the two as one, joined exactly as quoted.]")
     UNHEARD = ("This request was not heard clearly, so nothing was done. If the one before it "
                "doesn't cover it, ask the user to say it again.")
     APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
@@ -639,21 +641,20 @@ class Relayed(Session):
         mine = [line for line in self.dialog if line[0] < at]
         self.dialog = [line for line in self.dialog if line[0] >= at]
         self.taken = max(self.taken, at)
-        passages = []  # [role, words, began, ended]
-        for start, role, words, _, end in mine:
-            # A speaker's fragments are one passage, even talked over, until the clock shows a
-            # turn: a pause, or the other beginning after the last one ended.
-            own = next((p for p in reversed(passages) if p[0] == role), None)
-            if own is None or (own[3] is not None and (
-                    start - own[3] > 1500
-                    or (passages[-1] is not own and passages[-1][2] >= own[3]))):
-                own = [role, "", start, None]
-                passages.append(own)
-            own[1] += words
-            own[3] = end
+        # Which words belong together across a talk-over is the model's to judge, so it gets
+        # the exact text and times. Only one speaker's own run is joined, up to a pause.
+        lines = []  # [role, began, ended, words]
+        for start, role, words, _, end in sorted(mine, key=lambda line: line[0]):
+            last = lines[-1] if lines else None
+            if last and last[0] == role and (last[2] is None or start - last[2] <= 1500):
+                last[2:] = end, last[3] + words
+            else:
+                lines.append([role, start, end, words])
         return self.REQUEST + "".join(
-            f"\n{'User' if role == 'user' else 'Voice assistant'}: {words.strip()}"
-            for role, words, *_ in passages) if whole else None
+            f"\n[{began}-{'?' if ended is None else ended}] "
+            f"{'User' if role == 'user' else 'Voice assistant'}: "
+            f"{json.dumps(words, ensure_ascii=False)}"
+            for role, began, ended, words in lines) if whole else None
 
     async def _say(self, delegation, text):
         for part in textwrap.wrap(text, self.APPEND_CHARS):

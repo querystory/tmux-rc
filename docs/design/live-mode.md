@@ -102,7 +102,9 @@ guarded dispatcher and audit. A handoff carries no task text, so the request is 
 since the last one, up to the handoff's own time on the audio clock that captions carry too,
 so two quick requests keep their own words. Captions trail the voice, so it is taken once none
 has landed for 0.4 s; if they are still landing 1.5 s after its turn comes, the user is asked to
-say it again, since half a request can be the opposite of the whole. Requests are worked one at a time, in
+say it again, since half a request can be the opposite of the whole. The words go as they were heard, each
+line with its times: whether one the voice talked over goes on in the next, or answers a
+question, is the model's to judge, which it does better than a rule about gaps. Requests are worked one at a time, in
 order, and each answer goes back for the voice to say. The voice gets no pane hints here:
 GPT-Live has captioned one as the user's words, and those are what this backend acts on.
 
