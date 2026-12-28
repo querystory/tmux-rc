@@ -1,5 +1,5 @@
 {
-  "description": "Synthetic: a finished turn asks whether to run the tests and recommends a `! make test` command. A command is its own offer's to send, so no reply button stands in for it: there is no pick.",
+  "description": "Synthetic: a finished turn asks whether to run the tests and recommends a `! make test` command. The command stays its own Send it offer, no reply buttons stand in for it, and there is no pick.",
   "current_command": "claude",
   "capture": "\u001e[visible screen]\u001f\n❯ add the tide table to the harbor guide\n\n● The tide table page is in, with a test for each month.\n\n  Run the tests before I push? I'd run this first:\n\n  ! make test\n\n\n✻ Worked for 34s · done 2:12 PM\n──────────────────────────────────────────────────────────────────────────────────\n❯\n──────────────────────────────────────────────────────────────────────────────────\n  ~/src/harbor/guide on feat/tides | Opus 5.5 | dev@example.com\n  session: +18/-4 lines · 8% ctx · 14m · $0.66\n  ⏵⏵ accept edits on (shift+tab to cycle)",
   "expected": {
@@ -10,6 +10,10 @@
       "answer_style": "text",
       "pick": null
     },
-    "headline": "Asking whether to run the tests before pushing the tide table"
+    "headline": "Asking whether to run the tests before pushing the tide table",
+    "offers": [
+      "! make test"
+    ],
+    "buttons_at_most": 0
   }
 }

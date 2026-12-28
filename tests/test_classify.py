@@ -1885,6 +1885,7 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
     (["Wait"], ["push"], "push", None, "push --tags origin"),  # the offer as the card shows it
     (["Push"], ["push"], "push", None, "push --tags origin"),  # an exact offer beats case
     (["Push --tags origin"], ["push"], "push", None, "Push --tags origin"),  # drawn as the reply
+    (["Straße"], [], "STRASSE", None, None),  # equal casefolded, but the phone lowers
     ([], ["push"], "ship", {"options": [], "pick": "push"}, "push --tags origin"),
     # A reply keeps its own words beside a code block that starts with them.
     ([], [], "run it", {"options": ["Yes, run it", "No"], "pick": "Yes, run it "}, "Yes, run it"),
@@ -1895,6 +1896,8 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
                                     "pick": "merge it"}, None),
     # A command is no pick, whatever button the reply call would name for it.
     ([], [], "! make tea", {"options": ["Yes, run it", "No"], "pick": "Yes, run it"}, None),
+    ([], [], "!important", {"options": ["Yes, add !important", "No"],  # no command: no space
+                            "pick": "Yes, add !important"}, "Yes, add !important"),
 ])
 def test_a_pick_is_the_exact_text_of_an_answer_left_on_the_card(
         replies, options, offers, pick, said, want):

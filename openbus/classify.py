@@ -1243,14 +1243,15 @@ def _from_reply(offer: str, reply: str | None) -> str:
 
 def _named_answer(pick: object, replies: list, offers: dict[str, str]) -> str | None:
     """The card's own text for the answer `pick` names: a reply it is exactly, else an offer
-    (`offers`: as the screen shows each -> as the card does), else a reply it is but for case.
+    (`offers`: as the screen shows each -> as the card does), else a reply it is but for case
+    (lower(), as the phone compares them).
     An offer a reply says but for case is drawn as that reply, so the pick is the reply. A
     `! command` is its own offer's to send, never a pick."""
-    if not isinstance(pick, str) or not (pick := pick.strip()) or pick.startswith("!"):
+    if not isinstance(pick, str) or not (pick := pick.strip()) or pick.startswith("! "):
         return None
     said = [r for r in replies if isinstance(r, str)]
     def blind(text: str) -> str | None:
-        return next((r for r in said if r.strip().casefold() == text.strip().casefold()), None)
+        return next((r for r in said if r.strip().lower() == text.strip().lower()), None)
     offer = next((o for seen, o in offers.items() if pick in (seen, o)), None)
     return next((r for r in said if r.strip() == pick), None) or (
         offer and (blind(offer) or offer)) or blind(pick)
@@ -1551,7 +1552,7 @@ def classify(  # noqa: PLR0913
         pick = _card_line(question.get("pick"), ASK_MAX)
         options, kept, question["pick"] = _reply_options(
             _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn, offers,
-            "" if pick.startswith("!") else pick)  # no button may stand in for a command
+            "" if pick.startswith("! ") else pick)  # no button may stand in for a command
         if options:
             question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field
