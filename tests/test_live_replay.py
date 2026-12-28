@@ -163,6 +163,8 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0}}]}, "snoozes must"),
     ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": "tomorrow"}}],
       "turns": [{"say": "hi", "sends": 0}]}, "panes must be"),
+    ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": 18 * 10**17}}],
+      "turns": [{"say": "hi", "sends": 0}]}, "panes must be"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid
@@ -229,6 +231,14 @@ def test_two_owners_get_a_question_not_a_design(reply, asked):
     [case] = [c for c in cases() if c["name"] == "two_possible_owners_asks_which"]
     trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
     assert score(case["turns"][0], trace, 1)["answered"] is asked
+
+
+def test_a_fractional_snooze_scores_as_asked():
+    turn = {"say": "Snooze tidepool release for 20 minutes.", "sends": 0, "snoozes": {"%4": 1 / 3}}
+    ask = L._ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
+    snooze = call("snooze_pane", pane_id="%4", ask_id=ask, hours=1 / 3)
+    trace, _, _ = _play([[snooze], ["Done."]], [turn["say"]])
+    assert score(turn, trace, 1)["snoozed"] is True
 
 
 @pytest.mark.parametrize(("reply", "clean"), [("It is on page 4.", True),
