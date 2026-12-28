@@ -138,9 +138,11 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       spent = true; await refresh(page);
       await page.waitForFunction(() => location.hash === "#view=dashboard");
       assert.equal(await page.evaluate(() => history.length), length); // Back, not a second dashboard pushed or replaced in
-      await page.evaluate(() => { globalThis.seen = []; addEventListener("popstate", () => seen.push(location.hash)); history.forward(); });
+      await page.evaluate(() => { history.replaceState({ ...history.state, first: true }, ""); globalThis.seen = []; addEventListener("popstate", () => seen.push(location.hash)); history.forward(); });
       await page.waitForFunction(() => seen.includes("#view=restore")); // the Restore entry is still ahead
-      await page.waitForFunction(() => location.hash === "#view=dashboard"); // known spent, it leaves again: Back, or in place where nothing tells what is ahead
+      await page.waitForFunction(() => location.hash === "#view=dashboard"); // known spent, it leaves again
+      assert.ok(!(await page.evaluate(() => history.state?.first))); // in place, not Back: reached by Forward, what is ahead of it can't be known
+      await page.evaluate(() => history.back()); await page.waitForFunction(() => history.state?.first); // one Back to the first dashboard
       await page.context().close();
     });
     await t.test("Back to Restore before a reload has asked keeps an offer that still stands", async () => {

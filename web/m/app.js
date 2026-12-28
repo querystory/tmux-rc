@@ -324,8 +324,9 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: leaveRestore });
-// A spent offer leaves Restore as its Back button does, but in place when anything may be ahead of it (setUrl's
-// and popstate's mark, or the Navigation API), so Forward still leads on.
+// A spent offer leaves Restore: Back to the screen it was opened from (closePage) while nothing may be ahead
+// of it, else it turns into the dashboard in place (setUrl's and popstate's mark, or the Navigation API), so
+// Forward still leads on.
 function leaveRestore() { if (page === "restore") history.state?.ahead || globalThis.navigation?.canGoForward ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon, unseen: () => unseen() });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
