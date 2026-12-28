@@ -1,15 +1,83 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sendBlock } from "../web/m/composer.js";
+import vm from "node:vm";
+import { demoTest, demo } from "./helpers/demo.mjs";
+import { cut, read } from "./helpers/web.mjs";
+import { answerBody } from "../web/cursor-pick.js";
 
 test("a draft that can go has no reason", () => {
-  assert.equal(sendBlock({ sending: false, empty: false }), "");
+  assert.equal(sendBlock({ empty: false }), "");
 });
 
 test("each block names its reason, an in-flight send first", () => {
-  assert.match(sendBlock({ sending: true, available: false, empty: true }), /sending/);
-  assert.match(sendBlock({ sending: false, available: false, online: false, empty: false }), /Reconnecting/);
-  assert.match(sendBlock({ sending: false, available: false, empty: false }), /not available/);
-  assert.match(sendBlock({ sending: false, empty: true }), /Nothing to send/);
-  assert.match(sendBlock({ sending: false, secret: true, empty: true }), /password/);
+  assert.match(sendBlock({ sending: new Set(["%1"]), pane: "%1", available: false, empty: true }), /sending/);
+  assert.match(sendBlock({ available: false, online: false, empty: false }), /Reconnecting/);
+  assert.match(sendBlock({ available: false, empty: false }), /not available/);
+  assert.match(sendBlock({ empty: true }), /Nothing to send/);
+  assert.match(sendBlock({ secret: true, empty: true }), /password/);
+});
+
+test("a send in flight blocks only its own pane", () => {
+  const sending = new Set(["%1"]);
+  assert.match(sendBlock({ sending, pane: "%1", empty: false }), /sending/);
+  assert.equal(sendBlock({ sending, pane: "%2", empty: false }), "");
+});
+
+test("an answer that would open its pane waits for another pane's pick", async () => {
+  for (const answer_style of ["cursor", "menu"]) { // a menu's tenth option has no key, so it opens its pane too
+    const navigated = [], noticed = [], pane = { pane_id: "%2", question: { prompt: "Pick", answer_style } };
+    const sandbox = { panes: [pane], active: "%1", sending: new Map(), offersOf: () => [], rawNeedsYou: () => true,
+      isAnswered: () => false, hold: () => () => {}, questionKey: (q) => q.prompt, navigate: (id) => navigated.push(id),
+      notice: (said) => noticed.push(said), picking: () => "busy", answerBody, pickCursorRow() {} };
+    vm.runInNewContext(`${cut(read("m/app.js"), "async function answer(", "// A brand-new session")} this.answer = answer;`, sandbox);
+    await sandbox.answer("%2", "Option ten", 9);
+    assert.deepEqual([navigated, noticed], [[], ["busy"]], answer_style);
+  }
+});
+
+test("a password Reply waits for another pane's row pick before it opens its pane", () => {
+  const navigated = [], noticed = [];
+  const ctx = { wide: () => true, active: () => "%1", picking: () => "busy", notice: (said) => noticed.push(said), navigate: (id) => navigated.push(id) };
+  const openReply = vm.runInNewContext(`(${cut(read("m/sidebar.js"), "function openReply(", "\n  }\n", { through: true })})`, { ctx });
+  openReply("%2", true);
+  assert.deepEqual([navigated, noticed], [[], ["busy"]]);
+});
+
+// The wide layout's case: a sidebar card's Reply goes while the open pane's message is still out.
+// That first message failing after the user has moved on and sent from another pane leaves its Sent alone.
+demoTest("a sidebar Reply goes while another pane is still sending", { timeout: 60000 }, async (api) => {
+  const { panes } = await (await fetch(`${api.base}/api/state`)).json();
+  const asking = panes.find((p) => p.question?.options?.length && p.activity === "waiting" && !p.secret);
+  const own = panes.find((p) => p !== asking && p.activity === "running" && !p.secret && !p.question);
+  const [mine, theirs] = [own, asking].map((p) => encodeURIComponent(p.pane_id));
+  const reached = { [mine]: Promise.withResolvers(), [theirs]: Promise.withResolvers() };
+  const answer = { [mine]: Promise.withResolvers(), [theirs]: Promise.withResolvers() };
+  const page = await api.open(demo.WIDE, "light", `#pane=${mine}`, undefined, (page) =>
+    page.route("**/compose", async (route) => {
+      const pane = route.request().url().split("/").at(-2);
+      reached[pane].resolve();
+      await route.fulfill(await answer[pane].promise).catch(() => {});
+    }));
+  try {
+    await page.fill("#reply", "Sort the seed packets");
+    await page.click("#send");
+    await reached[mine].promise;
+    const first = Date.now(), card = page.locator(`#side-list .sb-card:has(a[href*="${theirs}"])`);
+    await card.getByRole("button", { name: "Reply" }).click();
+    await page.fill("#side-reply", "Water the basil");
+    await card.locator("button[type=submit]").click();
+    await reached[theirs].promise;
+    assert.ok(Date.now() - first < 30000, "the Reply waited for the first send to time out"); // the app's is 45s
+    answer[theirs].resolve({ json: { ok: true } });
+    const title = await page.textContent("#pane-title");
+    await page.evaluate((to) => { location.hash = `#pane=${to}`; }, theirs);
+    await page.waitForFunction((was) => document.querySelector("#pane-title").textContent !== was, title); // its composer is up
+    await page.fill("#reply", "Label the trays");
+    await page.click("#send");
+    await page.waitForFunction(() => document.querySelector("#draft-status").textContent === "Sent");
+    answer[mine].resolve({ status: 500, json: {} });
+    await page.getByText("Delivery could not be confirmed").waitFor();
+    assert.equal(await page.textContent("#draft-status"), "Sent");
+  } finally { for (const a of Object.values(answer)) a.resolve({ json: { ok: true } }); }
 });

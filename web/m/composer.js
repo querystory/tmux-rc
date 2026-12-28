@@ -206,8 +206,8 @@ export function quoteOf(selected, max = 280) {
 // Why a Send can't go now, or "" when it can: one answer for both the greyed look and what
 // a tap on it says. A greyed Send with no reason left the user relaunching the app to learn
 // it was waiting on a send that would never finish.
-export function sendBlock({ sending, available = true, online = true, secret = false, empty }) {
-  if (sending) return "Still sending the last message…";
+export function sendBlock({ sending, pane, available = true, online = true, secret = false, empty }) {
+  if (sending?.has(pane)) return "Still sending the last message…";
   if (!available) return online ? "This pane is not available right now." : "Reconnecting to tmux-rc…";
   return empty ? (secret ? "Type the password first." : "Nothing to send yet.") : "";
 }

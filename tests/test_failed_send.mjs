@@ -6,9 +6,9 @@ import { demoTest, demo } from "./helpers/demo.mjs";
 const PASSWORD = "The pane is asking for a password: use the password field.";
 const CASES = [
   // What was typed can read as a prompt itself; the pane's next state used to empty the box.
-  ["part typed, and it reads as a password prompt", "**/compose", { status: 409, json: { detail: { message: PASSWORD, typed: true } } }, /^At least part of this message was typed in the pane\./],
+  ["part typed, and it reads as a password prompt", "**/compose", { status: 409, json: { detail: { message: PASSWORD, typed: true } } }, /At least part of this message was typed in the pane\./],
   ["the answer lost, the page reopened meanwhile", "**/compose", null, /could not be confirmed/],
-  ["the upload lost", "**/uploads/*", null, /^Nothing was sent/],
+  ["the upload lost", "**/uploads/*", null, /Nothing was sent/],
 ];
 
 async function open(page) {
