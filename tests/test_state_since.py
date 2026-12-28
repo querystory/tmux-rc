@@ -6,18 +6,7 @@ across unchanged re-parses so the clock keeps climbing (the frozen-idle_seconds 
 
 import openbus.watcher as W
 from openbus.watcher import Watcher
-
-
-class _Pane:
-    def __init__(self, pid="%1", label="work"):
-        self.id = pid
-        self.pid = None  # no process: no agent transcript to read
-        self.label = label
-        self.display_title = label
-        self.session = "work"
-        self.window_index = "0"
-        self.window_name = label
-        self.session_active = True
+from tests.test_parse_cadence import _Pane
 
 
 def _harness(monkeypatch, frame_holder, state_holder, clock):
@@ -36,6 +25,11 @@ def _harness(monkeypatch, frame_holder, state_holder, clock):
     return Watcher(target=None, use_llm=False)
 
 
+def _tick(w, pane, *, forced=False):
+    w._forced_this_tick = {pane.id} if forced else set()
+    return w._tick_pane(pane)
+
+
 def test_state_since_persists_across_unchanged_reparses(monkeypatch):
     # A pane that parses idle once and then sits still: state_since must stay put, so the
     # client-computed duration (now - state_since) keeps growing — the frozen-snapshot fix.
@@ -45,14 +39,12 @@ def test_state_since_persists_across_unchanged_reparses(monkeypatch):
     w = _harness(monkeypatch, frame, state, clock)
     pane = _Pane()
 
-    w._forced_this_tick = set()
-    first = w._tick_pane(pane)
+    first = _tick(w, pane)
     entered = first["state_since"]
     assert entered == 1000.0
 
     clock[0] = 1300.0  # 5 minutes later, screen never changed → cached fast-path
-    w._forced_this_tick = set()
-    later = w._tick_pane(pane)
+    later = _tick(w, pane)
     assert later["state_since"] == entered, "state_since must not drift on an unchanged pane"
     # The daemon does NOT bake in the elapsed seconds; the client derives them live.
     assert clock[0] - later["state_since"] == 300.0
@@ -66,14 +58,12 @@ def test_state_since_resets_on_activity_change(monkeypatch):
     w = _harness(monkeypatch, frame, state, clock)
     pane = _Pane()
 
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1000.0
+    assert _tick(w, pane)["state_since"] == 1000.0
 
     clock[0] = 1200.0
     frame[0] = "$ make\nbuilding..."          # real content change → re-parse
     state[0] = {"activity": "running", "events": [], "tool": "shell"}
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1200.0, "activity change must reset the clock"
+    assert _tick(w, pane)["state_since"] == 1200.0, "activity change must reset the clock"
 
 
 def test_state_since_resets_on_new_question_but_persists_on_same(monkeypatch):
@@ -86,43 +76,25 @@ def test_state_since_resets_on_new_question_but_persists_on_same(monkeypatch):
     w = _harness(monkeypatch, frame, state, clock)
     pane = _Pane()
 
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1000.0
+    assert _tick(w, pane)["state_since"] == 1000.0
 
     # Same question, screen churned (re-parse) 60s on: clock must keep climbing.
     clock[0] = 1060.0
     frame[0] = "Proceed? > _"                 # cursor blink churn → re-parse, same question
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1000.0, "same question keeps counting"
+    assert _tick(w, pane)["state_since"] == 1000.0, "same question keeps counting"
 
-    # A different question replaces it: waiting clock restarts.
-    clock[0] = 1100.0
-    frame[0] = "Overwrite file? > "
-    state[0] = {"activity": "waiting", "question": {"prompt": "Overwrite file?"},
-                "events": [], "tool": "claude"}
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1100.0, "a new question restarts the clock"
-
-    # The same prompt over a different command (widget context) is a new ask too.
-    clock[0] = 1150.0
-    frame[0] = "Overwrite file? > (b)"
-    state[0] = {**state[0], "question": {"prompt": "Overwrite file?", "context": "b.txt"}}
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1150.0, "a new context restarts the clock"
-
-    # As is the same "Do 1 now?" over a different row 1.
-    clock[0] = 1200.0
-    frame[0] = "Overwrite file? > (c)"
-    state[0] = {**state[0], "question": {**state[0]["question"], "items": ["1. c.txt"]}}
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1200.0, "new rows restart the clock"
-
-    # And the same rows under a different decision.
-    clock[0] = 1250.0
-    frame[0] = "Overwrite file? > (d)"
-    state[0] = {**state[0], "question": {**state[0]["question"], "subject": "Backups:"}}
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1250.0, "a new subject restarts the clock"
+    # A different question replaces it: waiting clock restarts. So it does for the same prompt
+    # over a different command (widget context), the same "Do 1 now?" over a different row 1,
+    # and the same rows under a different decision.
+    question = {}
+    for step, (new, more) in enumerate((
+            ("question", {"prompt": "Overwrite file?"}), ("context", {"context": "b.txt"}),
+            ("rows", {"items": ["1. c.txt"]}), ("subject", {"subject": "Backups:"}))):
+        clock[0] = 1100.0 + 50 * step
+        frame[0] = f"Overwrite file? > ({new})"
+        question = {**question, **more}
+        state[0] = {**q1, "question": question}
+        assert _tick(w, pane)["state_since"] == clock[0], f"a new {new} restarts the clock"
 
 
 def test_restart_seeds_idle_clock_from_tmux_activity(monkeypatch):
@@ -157,11 +129,12 @@ def test_list_panes_populates_window_activity(monkeypatch):
     (and an 11-field line would be dropped by the length guard entirely)."""
     tmux = W.tmux
     fields = ["work", "0", "work", "0", "%1", "bash", "title", "/home/u", "42",
-              "1", "1", "4000", "1", "", "", ""]
+              "1", "1", "4000", "1", "", "", "", "120", "40", "0", "0"]
     monkeypatch.setattr(tmux, "_run", lambda args: "\t".join(fields) + "\n")
     (pane,) = tmux.list_panes()
     assert pane.window_activity == "4000"
     assert (pane.id, pane.pane_active) == ("%1", "1")  # order intact around the new column
+    assert (pane.width, pane.height, pane.in_mode, pane.dead) == ("120", "40", "0", "0")
 
 
 def test_last_activity_survives_refresh_and_restart(monkeypatch):
@@ -175,8 +148,7 @@ def test_last_activity_survives_refresh_and_restart(monkeypatch):
     cached = w._tick_pane(pane)
     assert cached["updated_at"] == 11_000.0
     assert cached["last_activity_at"] == 4000.0
-    w._forced_this_tick = {pane.id}
-    assert w._tick_pane(pane)["last_activity_at"] == 4000.0
+    assert _tick(w, pane, forced=True)["last_activity_at"] == 4000.0
     frame[0] = "new output, same idle classification"
     clock[0] = 12_000.0
     changed = w._tick_pane(pane)
@@ -194,8 +166,7 @@ def test_a_parse_read_before_an_answer_cannot_put_its_question_back(monkeypatch)
     state, clock = [asking], [1000.0]
     w = _harness(monkeypatch, frame, state, clock)
     pane = _Pane()
-    w._forced_this_tick = set()
-    w._tick_pane(pane)
+    _tick(w, pane)
     w.drop_question(pane.id, "Another prompt?")  # not this card's ask: untouched
     assert w._state[pane.id]["question"]
     clock[0] = 1001.0
@@ -205,18 +176,15 @@ def test_a_parse_read_before_an_answer_cannot_put_its_question_back(monkeypatch)
     assert w._state[pane.id]["state_since"] == 1001.0  # running since the answer
     w.drop_question(pane.id, "Trust this folder?")  # reported twice: the guard stands
     clock[0] = 1000.5  # this parse's capture predates the answer
-    w._forced_this_tick = {pane.id}
-    stale = w._tick_pane(pane)
+    stale = _tick(w, pane, forced=True)
     assert stale["question"] is None and stale["state_since"] == 1001.0
     # The same prompt over another command is a new ask, even off an early capture.
     state[0] = {**asking, "question": {"prompt": "Trust this folder?", "context": "rm -rf x"}}
     frame[0] = "another dialog"
-    w._forced_this_tick = {pane.id}
-    assert w._tick_pane(pane)["question"]["context"] == "rm -rf x"
+    assert _tick(w, pane, forced=True)["question"]["context"] == "rm -rf x"
     state[0] = asking
     clock[0], frame[0] = 1002.0, "a new ask"  # read after it: the parse stands
-    w._forced_this_tick = {pane.id}
-    assert w._tick_pane(pane)["question"] == {"prompt": "Trust this folder?"}
+    assert _tick(w, pane, forced=True)["question"] == {"prompt": "Trust this folder?"}
 
 
 def test_input_generations_never_repeat_across_runs():
@@ -241,17 +209,14 @@ def test_a_reparse_before_the_answer_is_drawn_reissues_no_token(monkeypatch):
     state = [{"activity": "waiting", "events": [], "tool": "claude", "question": question}]
     w = _harness(monkeypatch, frame, state, clock)
     pane = _Pane()
-    w._forced_this_tick = set()
-    held = w._tick_pane(pane)
+    held = _tick(w, pane)
     issued = held["input_generation"]
     w.consume_answer("%1", w.frame_fp(frame[0]), held["frame"])  # claim_question's call
     for screen in (frame[0], f"● Bash(mkdir s1)\n⎿ streamed\n{menu}"):
         frame[0] = screen
-        w._forced_this_tick = {"%1"}
-        assert w._tick_pane(pane)["input_generation"] == issued  # the consumed one
+        assert _tick(w, pane, forced=True)["input_generation"] == issued  # the consumed one
     frame[0], state[0] = "● Done.\n> ", {"activity": "idle", "events": [], "tool": "claude"}
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["input_generation"] == w.pane_input_generation("%1")
+    assert _tick(w, pane)["input_generation"] == w.pane_input_generation("%1")
     assert w._answered == {}
 
 
@@ -268,6 +233,5 @@ def test_a_claim_during_a_parse_outlives_that_parse(monkeypatch):
         return parse(*a, **kw)
 
     monkeypatch.setattr(W, "classify", claimed_mid_parse)
-    w._forced_this_tick = set()
-    w._tick_pane(_Pane())
+    _tick(w, _Pane())
     assert w._answered["%1"][1:] == ("the claimed screen", "its frame")

@@ -53,9 +53,11 @@ stay attached to the same session at the same time.
 - **tmux** — the system of record. Every pane is a running program (an AI agent, a
   shell). tmux-rc reads panes with `capture-pane` (non-disruptive, works from an
   unrelated process) and injects input with `send-keys`. Nothing here holds a pty.
-- **The watcher** — a background poll loop in the daemon. Each tick it captures the
-  target panes, decides whether anything meaningful changed, and (when it did) asks the
-  LLM to turn the raw screen into a structured card. See [the observation loop](#the-observation-loop).
+- **The watcher** — a background poll loop in the daemon. Each tick it polls pane
+  metadata, captures active panes (reusing the previous capture for settled silent panes
+  between periodic reconciliations), decides whether anything meaningful changed, and
+  (when it did) asks the LLM to turn the raw screen into a structured card. See
+  [the observation loop](#the-observation-loop).
 - **The parser LLM** — a small, cheap model given a context-cached prompt. It reads a
   screen of terminal text and returns JSON: a headline, an activity state
   (running / waiting / idle), a pending question with its options, a task list, links,
@@ -132,12 +134,19 @@ feed the LLM economically, not to drive the eyes (that's live mode's job, below)
 
 ```mermaid
 flowchart TD
-  tick["every tick"] --> cap["capture-pane (all panes)"]
+  tick["every tick: poll pane metadata"] --> idle{"settled silent pane<br/>within reconcile window?"}
+  idle -->|yes| skip["reuse cached capture<br/>(skip capture-pane)"]
+  idle -->|no: activity, resize/mode,<br/>tty change, input, or 30s reconcile| cap["capture-pane"]
   cap --> fp["fingerprint:<br/>strip volatile churn<br/>(timers, spinners, token counts)"]
-  fp --> changed{"changed vs<br/>last fingerprint?"}
-  changed -->|no, and no heartbeat due| reuse["reuse cached card<br/>(just tick idle timer)"]
-  changed -->|yes, or heartbeat| parse["LLM parse<br/>→ structured card"]
-  parse --> store["update per-pane state<br/>+ append to events log<br/>+ ring-buffer snapshot"]
+  fp --> moved{"screen moved?"}
+  moved -->|yes| snap["append ring-buffer snapshot"]
+  moved -->|no| trigger
+  snap --> trigger
+  skip --> trigger
+  trigger{"changed vs last parse,<br/>transcript updated,<br/>or forced by input?"}
+  trigger -->|no| reuse["reuse cached card<br/>(tick idle timer + identity)"]
+  trigger -->|yes| parse["LLM parse<br/>→ structured card"]
+  parse --> store["update per-pane state<br/>+ append to events log"]
   reuse --> serve
   store --> serve["/api/state serves the cards"]
 ```
@@ -307,13 +316,16 @@ never becomes one. The shell's tpgid in Linux `/proc/<pid>/stat` is next, and
 cursor row was read; the send path treats an unreadable check as a password prompt, so
 a raw pane on macOS (echo and line editing both off, nothing asking for a password)
 refused every send. That group check keeps sudo on a raw tty (its own job) and `read -s`
-(line editing on) while ruling out a shell that is merely waiting for a command. "Not the
+(line editing on) while ruling out a shell that is merely waiting for a command. An agent's draft can end like a prompt too ("the map pin:"),
+and was refused as one. So a matching row on a tty with echo, line editing
+and ^C handling all off is a draft when `ps` finds an agent in the foreground group, asked only once the row matches. Terminal modes alone cannot settle it: a
+`read -s` keeps the raw keys and bracketed paste an earlier app left on. "Not the
 shell" alone was rejected as the rule: it would miss `read -s`, and an agent TUI is never
 the shell anyway. Asking the classifier instead would cost a model call, and a misread would put a
 password field over an agent's prompt, or leave a plain composer echoing a password onto
 the screen. The check reads the tty's termios flags with a local ioctl before and after the screen
 capture (plus the foreground process group from `tcgetpgrp` or Linux `/proc` whenever echo
-is off, never spawning `ps` inside `capture_pane`), and at most one tmux call when echo is
+is off, never spawning `ps` for these samples), and at most one tmux call when echo is
 off (`capture-pane -E #{cursor_y}` — skipped when the tty and foreground checks already
 rule out a prompt, as with an idle macOS Bash readline shell). Steady-state watcher reads piggyback that cursor-row
 capture onto the existing screen capture whenever echo is off and a cheap non-subprocess
