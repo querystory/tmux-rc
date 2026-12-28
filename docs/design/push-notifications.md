@@ -134,7 +134,7 @@ whatever the turn (a fixed ten minutes re-buzzed an agent with no transcript eve
 minutes, its ticking screen a new turn each time), and
 a pane the app sent input to in the last thirty seconds stays quiet entirely: the
 user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
-of the last one leaving the screen does not buzz. "Up" means read on screen, so ten
+of the last one leaving the screen does not buzz. "Up" means read on screen two scans running (one scan's flash renews nothing), so ten
 minutes with no successful read (the parser down) count as away, though only for the
 cooldown: after it, the same ask on a new turn buzzes, while a held one the model
 merely rewords is still updated silently. A push every relay refused

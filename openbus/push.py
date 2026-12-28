@@ -914,16 +914,18 @@ class PushManager:
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation, str((question or {}).get("items")),
                     str((question or {}).get("subject") or ""))
+            previous = self._stable.get(pane_id)
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
-                if now - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS:
-                    self._asked[asked] = now  # settled or not, an ask still up stays quiet
+                # An ask up two scans running, whatever the turn, stays quiet; one flash does not
+                if previous and previous[3] == asked and (
+                        now - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS):
+                    self._asked[asked] = now
                 if held := self._held.get(key):
                     if _same_ask(held[0], same, held[5] == pane.get("screen")):
                         self._held[key] = (*held[:5], pane.get("screen"))
                     elif held[5] != pane.get("screen") or (
                             held[0][1] and same[1] and held[0][1] != same[1]):
                         self._held[key] = (*held[:4], False, held[5])
-            previous = self._stable.get(pane_id)
             if previous is None or (previous[0], *previous[2:]) != (fp, pane.get("turn"), asked):
                 self._stable[pane_id] = (fp, now, pane.get("turn"), asked)
                 continue
