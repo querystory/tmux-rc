@@ -73,8 +73,8 @@ def get(session_id: str, account: str | None = None) -> dict | None:
     threads are seen open in every account the binary scans (_every_codex), Claude's in the
     dirs `scans` says, so one elsewhere is asked after in its own, and is `running_unknown`
     when that fails. With `account`, the copy there is meant: one open in another account is
-    not it. Without, the thread is: the copy the index names if that is open, else one seen open in
-    another account, as starting it again would run it twice."""
+    not it. Without, the thread is: a copy open in any account counts, as starting it again
+    would run it twice."""
     found = _run("get", session_id) or {}
     home = (account or account_of(found)) if found else None
     var = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR"}.get(found.get("harness"))
