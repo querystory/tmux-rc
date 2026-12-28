@@ -309,6 +309,15 @@ def test_open_pane_offers_a_button_and_never_touches_the_pane(monkeypatch, text)
     assert ws.tools == ["open_pane work · claude in dev: button_shown"]  # for a reconnect
 
 
+def test_a_tool_line_survives_a_name_that_is_not_utf8():
+    """A model-made page name with a lone surrogate cannot go out as JSON: replaced, so the
+    call still gets its result."""
+    ws = _WS()
+    _run(L._history(ws, _Watcher(), "read_scratch", {"detail": "plan\ud800"},
+                    {"status": "no_match"}))
+    assert ws.tools == ["read_scratch plan?: no_match"]
+
+
 def test_open_pane_finds_a_window_opened_before_the_watcher_saw_it(monkeypatch):
     """resume_session returns a pane id the digest may not hold yet; tmux vouches for it,
     and it is named as the watcher would: the agent's own title over tmux's "claude", and

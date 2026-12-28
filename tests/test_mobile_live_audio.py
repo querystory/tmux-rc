@@ -834,6 +834,7 @@ def test_a_reconnect_hands_back_a_line_per_tool_call():
   say(sockets[0], {type: 'open_pane', pane_id: '%1', label: 'work'});
   say(sockets[0], {type: 'tool', text: 'open_pane work: button_shown'});
   say(sockets[0], {type: 'transcript', role: 'model', text: 'Tap to open it.'});
+  assert.deepEqual(log.children.map((row) => row.dataset.role), ['user', 'tool', 'model']);
   for (let i = 0; i < 45; i++) say(sockets[0], {type: 'tool', text: `read_pane work: ok ${i}`});
   const shown = log.children.filter((row) => !row.hidden);
   assert.deepEqual(shown.map((row) => row.said), ['open work', 'Tap to open it.']);

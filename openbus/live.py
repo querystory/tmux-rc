@@ -581,8 +581,9 @@ async def _history(websocket, watcher, name: str, rec: dict, result: dict) -> No
     d = next((d for d in digest if d["pane_id"] == rec.get("pane_id")), None)
     where = _pane_name(d, digest) if d else (
         result.get("pane") or result.get("window") or rec.get("detail") or "")
-    await websocket.send_json({"type": "tool", "text": " ".join(filter(None, (
-        name, where))) + f": {result['status']}"})
+    text = " ".join(filter(None, (name, where))) + f": {result['status']}"
+    await websocket.send_json({"type": "tool",  # a model-made name may not encode as UTF-8
+                               "text": text.encode(errors="replace").decode()})
 
 
 async def _not_sent(websocket, watcher, call, result: dict) -> None:

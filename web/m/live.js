@@ -194,6 +194,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function add(role, message, newSegment = false, images = []) {
     const follow = following();
     let row = !newSegment && voiceRow(role);
+    // Words joining a bubble come after any tool line past it: those go above it, so a
+    // restore replays what happened in order.
+    if (row) { const rows = [...log.children]; rows.slice(rows.indexOf(row) + 1).filter((r) => r.hidden).forEach((r) => log.insertBefore(r, row)); }
     if (!row) {
       row = document.createElement("div"); row.className = "voice-entry";
       row.dataset.role = role; row.hidden = role === "tool"; // a tool line is kept for restore, unseen
