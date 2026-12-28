@@ -119,7 +119,7 @@ class Gate:
         dive, asks = self.dive, f"{scope['method']} {path}"
         ours = _typed(fields) and _said(fields) == dive.typed  # which the verdict uses up
         verdict = dive.verdict(scope["method"], path, fields)
-        pane = _on_pane(path)[0]
+        pane, what = _on_pane(path)
         kept = {} if verdict == "read" else {
             "verdict": verdict, "request": asks, "words": dive.loggable(pane, _words(fields)),
             "by": "user" if dive.by_hand else "dive"}
@@ -194,7 +194,7 @@ class Gate:
                 return await no(f"nothing was sent: {to} no longer asks that",
                                 f"{to} no longer asks that", 409)
             heard = dive.lately()
-            if verdict == "ask" and not by_hand and _on_pane(path)[1] == "send" and (
+            if verdict == "ask" and not by_hand and what == "send" and (
                     dive.who(pane, fields)[1]) and dive.stopped != order and (
                     set(_plain(heard)) - set(_plain(dive.doing))):
                 dive.stopped = order
@@ -234,7 +234,7 @@ class Gate:
                                ms=round((time.monotonic() - began) * 1000))
                 if not settled:
                     became = f"Not done ({end.result()})" if end.result() else "Done"
-                    news = (f"{became}: {_on_pane(path)[1] or asks} for {to}: "
+                    news = (f"{became}: {what or asks} for {to}: "
                             + json.dumps(_words(fields)))
                     # One order may press a key or look a thing up twice, not say or make it twice.
                     repeats = ("literal", "False") in fields or path.endswith(_LOOKUPS) or (
@@ -296,6 +296,18 @@ def _words(fields: list[tuple[str, str]]) -> str:
 
 
 # --- The user's device. ---
+
+@asynccontextmanager
+async def _either(*work, within: float | None = None):
+    """What came of these once the first is done, or it is time; none outlives the block."""
+    tasks = [asyncio.ensure_future(w) for w in work]
+    try:
+        await asyncio.wait(tasks, timeout=within, return_when=asyncio.FIRST_COMPLETED)
+        yield tasks
+    finally:
+        for task in tasks:
+            task.cancel()
+
 
 async def _read(ws) -> dict:
     """What a page says next. Starlette's receive_json reads no more once a send has failed, and
@@ -382,16 +394,11 @@ class Line:
         """Whether this page took it. A dead link can hold one for long, until the page is back."""
         if self.ws is not ws:
             return False
-        sending, left = map(asyncio.ensure_future, (ws.send_json(message), self.changed.wait()))
-        try:
-            await asyncio.wait({sending, left}, return_when=asyncio.FIRST_COMPLETED)
+        async with _either(ws.send_json(message), self.changed.wait()) as (sending, _):
             if self.ws is not ws and (not sending.done() or sending.exception()):
                 return False
             sending.result()
             return True
-        finally:
-            sending.cancel()
-            left.cancel()
 
     async def run(self, session) -> None:
         """`session`, a Dive from its browser's start, until it ends or `over` cancels it: the
@@ -417,28 +424,24 @@ class Line:
                 await self.changed.wait()
                 continue
             # A new connection replaces one still half open, so wait on either.
-            heard, changed = (asyncio.ensure_future(w) for w in (_read(ws),
-                                                                 self.changed.wait()))
             try:
-                await asyncio.wait({heard, changed}, return_when=asyncio.FIRST_COMPLETED)
-                if heard.done() and self.ws is ws:  # not a page since replaced
+                async with _either(_read(ws), self.changed.wait()) as (heard, _):
+                    if not heard.done() or self.ws is not ws:  # a page since replaced
+                        continue
                     if not isinstance(message := heard.result(), dict):
                         continue
-                    self.heard.put_nowait(message)
-                    if message.get("action") == "stop":
-                        if self.dive:
-                            self.dive.hung_up = True
-                        if not self.begun:
-                            self.over = True
-                            self.work.cancel()
+                self.heard.put_nowait(message)
+                if message.get("action") == "stop":
+                    if self.dive:
+                        self.dive.hung_up = True
+                    if not self.begun:
+                        self.over = True
+                        self.work.cancel()
             except (KeyError, TypeError):  # a binary frame
                 continue
             except (WebSocketDisconnect, RuntimeError, ValueError):
                 if self.ws is ws:
                     self.ws = None
-            finally:
-                heard.cancel()
-                changed.cancel()
         self.heard.put_nowait(None)
 
 
@@ -513,7 +516,7 @@ def _carried(card: dict) -> str:
 
 
 class Dive:
-    """One open browser. `tell(frame)` reaches the user's device; `looked(screen)`, once there is
+    """One open browser. `tell(frame)` reaches the user's device; `looked()`, once there is
     a session to set it, gets the outline whenever it changed."""
 
     def __init__(self, tell, zone: str | None = None):
@@ -610,24 +613,25 @@ class Dive:
     async def allowed(self, method: str, path: str, fields: list, receive, end) -> bool | None:
         """The user's answer to one held request; None if the page gave up on it."""
         ask, answer = secrets.token_hex(8), asyncio.get_running_loop().create_future()
-        to, asks, _ = self.who(_on_pane(path)[0], fields)
+        pane, what = _on_pane(path)
+        to, asks, _ = self.who(pane, fields)
         card = {"type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
                 "to": to, "asks": asks, "words": _words(fields),
                 # Its words are all there is to it; anything else shows its request too.
-                "plain": bool(to) and _on_pane(path)[1] in ("send", "compose"),
+                "plain": bool(to) and what in ("send", "compose"),
                 # An answer's own words may leave out some of theirs.
-                "said": self.lately() if _on_pane(path)[1] == "send" and not self.by_hand else ""}
+                "said": self.lately() if what == "send" and not self.by_hand else ""}
         self.cards[ask] = card, answer, end
         gone, ok, began = asyncio.ensure_future(receive()), None, time.monotonic()
         self.rec.event("card", **{k: v for k, v in card.items()
                                   if k not in ("type", "words", "said")},
-                       words=self.loggable(_on_pane(path)[0], card["words"]),
+                       words=self.loggable(pane, card["words"]),
                        picture=self.rec.picture(self.jpeg))
         with suppress(Exception):  # a device that can't be asked has not allowed it
             try:
                 await self.tell(card)
                 if self.looked:
-                    self._soon(self.looked(self.screen))
+                    self._soon(self.looked())
                 await asyncio.wait({answer, gone}, return_when=asyncio.FIRST_COMPLETED)
                 ok = answer.result() if answer.done() else None
             finally:
@@ -638,7 +642,7 @@ class Dive:
                 if ok:
                     self.running[end] = f"Allowed, not over yet, for {_carried(card)}"
                 if self.looked:
-                    self._soon(self.looked(self.screen))
+                    self._soon(self.looked())
                 if end in self.announced and self.say:
                     self.announced.discard(end)
                     how = {True: "The user tapped Allow", False: "The user tapped Cancel"}
@@ -676,7 +680,7 @@ class Dive:
         else:
             self.settled.pop(same, None)
         if self.looked:
-            await self.looked(self.screen)
+            await self.looked()
         if end in self.late and self.say:
             self.late.discard(end)
             await self.say(news)
@@ -963,7 +967,7 @@ class Dive:
             self.screen = screen
             self.rec.event("screen", page=self.at, text=screen)
             if self.looked:
-                await self.looked(screen)
+                await self.looked()
         return screen
 
     # Its hands.
@@ -1029,14 +1033,8 @@ class Dive:
             # Said here, not from the step's result: that is spoken seconds later, when the user
             # may have tapped. The step waits on for what became of it.
             self._soon(self._announce(waiting))
-            either = [asyncio.ensure_future(asyncio.wait(held)),
-                      asyncio.ensure_future(self.wanted.wait())]
-            try:
-                await asyncio.wait(either, timeout=HOLD_SECONDS,
-                                   return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                for one in either:
-                    one.cancel()
+            async with _either(asyncio.wait(held), self.wanted.wait(), within=HOLD_SECONDS):
+                pass
             ended, waiting = ({e for e in held if e.done() is done} for done in (True, False))
         sent = sum(e.result() is None for e in ended)
         if not waiting:
