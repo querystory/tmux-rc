@@ -499,11 +499,12 @@ def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdi
 def test_a_summary_in_another_writing_system_fails():
     sample = Sample(name="t", description="", current_command="codex", capture="x",
                     expected={"summary": "构建失败"}, bootstrap=True, summary_language="zh-CN")
-    model = lambda system, text: {"summary": "the build broke"}  # noqa: E731
     systems = []
+    model = lambda system, text: systems.append(system) or {"summary": "the build broke"}  # noqa: E731
     judge = lambda system, text: systems.append(system) or {"verdict": "PASS"}  # noqa: E731
     assert not evaluate(sample, model, judge).passed
-    assert "same language" in systems[0]  # the judge's job where the alphabet is shared
+    assert "Simplified Chinese" in systems[0]  # the summary read is asked for the language
+    assert "same language" in systems[1]  # and the judge checks it where the alphabet is shared
 
 
 def test_a_blocked_reply_is_no_verdict(monkeypatch):
