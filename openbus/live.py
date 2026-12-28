@@ -169,7 +169,7 @@ class _Meter:
         self.reached: dict = {}
         self.used: set[str] = set()  # panes an action reached this session (_stale)
         self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
-        self.relays: dict[tuple, tuple] = {}  # (text, pane) -> (request, spoken) held (_foreign)
+        self.relays: dict[tuple, tuple] = {}  # (text, pane, Enter) -> (request, spoken) (_foreign)
         self.spoken = 0  # the user's caption fragments so far: a yes comes after its question
         self.started = time.monotonic()
         self._lines: list[str] = []
@@ -1050,8 +1050,8 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
     elif not said.strip():
         why = "no request after the label: send the user's words for this window after it"
     elif "]" in said.partition("[")[2]:
-        pane = fc.args.get("pane_id")
-        key = plain, pane if isinstance(pane, str) else None
+        pane, enter = fc.args.get("pane_id"), fc.args.get("press_enter", True) is not False
+        key = text.strip(), pane if isinstance(pane, str) else None, enter  # exactly as sent
         held = meter.relays.get(key)
         if (held and fc.args.get("confirmed") is True and request != held[0]
                 and held[1] < meter.spoken):
