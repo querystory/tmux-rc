@@ -9,14 +9,11 @@ import pytest
 import openbus.tmux as T
 
 
-def fake_tmux(monkeypatch, screen, sgr="1", physical=None, history=""):
+def fake_tmux(monkeypatch, screen, sgr="1", physical=None):
     """`screen` is the visible screen joined (-J); `physical` its rows, if it wraps."""
     sent = []
 
     def run(argv):
-        if argv[-1] == f"-{T.LIVE_ROWS}":  # capture_live, for an older app's frame
-            nonce = argv[argv.index("display-message", 1) + 2]
-            return f"0 80 0\n{nonce}\n{history}{screen}\n"
         if argv[0] == "display-message":  # the size and flags, both screens, in one list
             assert argv.count("-0") == 2 and "-J" in argv and "-N" in argv and "-T" in argv
             nonce = argv[argv.index("display-message", 1) + 2]
@@ -107,12 +104,11 @@ def test_click_endpoint_canonicalizes_and_always_reparses(monkeypatch, sent):
     monkeypatch.setattr(T, "click", click)
     monkeypatch.setitem(app.state._state, "watcher", watcher)
     response = TestClient(app).post("/api/panes/work:0.0/click",
-                                    json={"text": "x", "shown": "y", "frame": "f",
-                                          "from_bottom": 2, "col": 4})
+                                    json={"text": "x", "shown": "y", "from_bottom": 2, "col": 4})
     assert response.status_code == 200
     assert response.json() == {"sent": sent}
     click.assert_called_once_with("%7", 2, 4, expected_pid="42", expected_text="x",
-                                  expected_shown="y", expected_frame="f")
+                                  expected_shown="y")
     assert watcher.invalidate_input_actions.call_count == 2  # before and after delivery
     watcher.request_reparse.assert_called_once_with("%7")
 
@@ -192,9 +188,8 @@ def test_changed_row_under_the_tap_never_receives_click(monkeypatch, seen):
 def test_repaint_elsewhere_does_not_stop_the_click(monkeypatch):
     # A working agent's spinner and timer repaint other rows between the paint and the tap.
     sent = fake_tmux(monkeypatch, "\x1b[33m* Working (12s)\x1b[0m\n+--- x +\n| note |")
-    stale = T.frame_id("* Working (11s)\n+--- x +\n| note |", 0, "x")  # as the phone also sends
     assert T.click("%1", from_bottom=1, col=6, expected_pid="1234", expected_text="+--- x +",
-                   expected_shown="+--- x +", expected_frame=stale)
+                   expected_shown="+--- x +")
     assert report(sent[0]) == "\x1b[<0;6;2M\x1b[<0;6;2m"
 
 
@@ -246,11 +241,13 @@ def post_tap(monkeypatch, body):
                                 json={"from_bottom": 0, "col": 1, **body}).json()
 
 
-def test_endpoint_refuses_an_overlong_row(monkeypatch):
-    """A row longer than any screen's answers sent:false (no 422, which would drop keys
-    queued behind it) and sends nothing."""
-    sent = fake_tmux(monkeypatch, "\n\n")
-    assert post_tap(monkeypatch, {"text": "x" * 5000, "shown": "x" * 5000}) == {"sent": False}
+@pytest.mark.parametrize("body", [{"frame": "a" * 32}, {"text": "x" * 5000, "shown": "x" * 5000}])
+def test_endpoint_refuses_an_older_apps_tap_and_an_overlong_row(monkeypatch, body):
+    """A tab opened before this daemon names only its frame, which cannot say where its
+    columns fell; it and a row longer than any screen's answer sent:false (no 422, which
+    would drop keys queued behind it) and send nothing."""
+    sent = fake_tmux(monkeypatch, "menu\nitem\n")
+    assert post_tap(monkeypatch, body) == {"sent": False}
     assert sent == []
 
 
@@ -278,20 +275,3 @@ def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, row, shown):
                        expected_text=T._ANSI.sub("", T._materialize_links(row)),
                        expected_shown=shown)
     assert sent == []
-
-
-@pytest.mark.parametrize(("screen", "history", "fresh"), [
-    ("menu\nitem\n", "", True),
-    ("\n\n", "old output\n", False),  # history above a blank screen is no screen row
-    ("menu\nx \x1b]8;;https://example.org/a(1)\x07Guide\x1b]8;;\x07 [A][B]", "", False),
-    ("menu\nx [Guide]\x1b[34m(https://example.org) [A][B]", "", False),  # a styled literal one
-    ("menu\nhandlers[key](event) [A]\n", "", True),  # no link: shown as it is
-])
-def test_an_older_tab_clicks_only_its_unchanged_frame(monkeypatch, screen, history, fresh):
-    # A tab opened before this daemon names only its frame. It cannot say how it showed a
-    # row with a link, so such a row's columns are unverified and it is refused.
-    sent = fake_tmux(monkeypatch, screen, history=history)
-    frame = T.frame_id(*T.capture_live("%1"))
-    assert post_tap(monkeypatch, {"frame": T.frame_id("old menu", 0, "x")}) == {"sent": False}
-    assert post_tap(monkeypatch, {"frame": frame}) == {"sent": fresh}
-    assert [report(argv) for argv in sent] == ["\x1b[<0;1;2M\x1b[<0;1;2m"] * fresh
