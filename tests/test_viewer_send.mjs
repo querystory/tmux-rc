@@ -54,6 +54,11 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
     await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "true");
     const busy = await look();
     assert.equal(busy.spin, true); assert.equal(busy.label, "Sending");
+    const turns = () => page.evaluate(() => getComputedStyle(document.getElementById("viewer-send"), "::before").animationName);
+    await page.evaluate(() => [...document.querySelectorAll("style")].find((s) => s.textContent.includes("demo-still")).remove());
+    assert.equal(await turns(), "none"); // reduced motion: the ring stands still
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    assert.equal(await turns(), "logo-spin");
     assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("viewer-send")).opacity), "1"); // spinning, not greyed
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#viewer-send svg")).display), "none");
     await page.screenshot({ path: process.env.VIEWER_SHOT || "/dev/null", clip: await page.locator("#viewer-form").boundingBox() }).catch(() => {});
