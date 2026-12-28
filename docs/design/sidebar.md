@@ -106,6 +106,44 @@ search: the button's count and tint say a filter is on, and a narrowed list ends
 "8 Codex panes of 47 · Show all", which clears the state and account filters. The phone's
 dashboard, which has no search row, still names the account filter under its header.
 
+## Pinned sessions
+
+With a hundred panes, the few you care about are never where you left them: the list moves
+every pane as it starts, finishes and goes idle. **Pin**, in the pane's ⋯ menu, keeps one in a
+Pinned group at the top, in the order pinned, whatever its state or the sort. The list's rows
+have no menu of their own, so Pin is not offered there; a new gesture for it was rejected.
+
+- **First, and once.** Pinned is the sidebar's top group, above Needs you: the panes you chose
+  stay where you left them. A pinned pane leaves its other section, so the counts still add up.
+  In the sidebar, one that needs you is under Needs you until it is answered. The
+  phone's list has no such section (its asking panes stay in their sorted place), so there it
+  becomes an answerable card where it is, and the Needs you tab lists it with the others. Below
+  the pinned ones, a phone sorted by activity heads the rest "Other sessions"; with nothing
+  pinned neither heading is drawn.
+- **Not past a filter.** A pin orders the list and never adds to it: search and the filters
+  leave a pinned pane out as they would any other. One the list shows only because it needs you,
+  outside the filter, stays with the other sessions.
+- **The row you work in.** While its pane is open a pin stays there, through `/clear`, a fresh
+  conversation, or the agent exiting and another starting: to you it is the same row. A pin that
+  belonged to one conversation was tried first, and vanished at every `/clear`. An old
+  conversation resumed elsewhere meanwhile takes nothing with it, so one pin is never two.
+- **Then its latest conversation's.** When the pane closes the pin leaves the list, and returns
+  with that conversation, in whichever pane resumes it or a tmux restore puts it. If that pane is
+  pinned already, the two become one. A pane that only reuses the id gets nothing: a pane is told
+  by its tmux server, id and process, as checkpoints are.
+- **Which conversation** is looked up at the tap, as Expunge does, and then followed with the
+  record [reboot restore](reboot-restore.md) takes once a minute, so a resumed session can take
+  that long to return, and one the pane closes on before a sample sees it is missed (Pin and
+  Unpin ask for a sample at once).
+  A pin ends with its pane where no conversation was ever known: a plain shell, an agent whose
+  live sessions agent-history can't list (opencode, Freehand), or no record at all (agent-history
+  not installed, the history database unopenable). A plain `codex` is followed through `/new` or
+  `/resume` only where its status line or title names the live thread; otherwise the pin waits
+  for the last conversation it knew.
+- **On every device.** The daemon keeps the pins, in `session_pins.json` in its state folder
+  (`pins.json` there is the scratch pages'). Another machine's panes are pinned by that machine's
+  own daemon, like every call that names one, so a hub shows them among its own.
+
 ## Panels dock beside the sidebar
 
 Settings and New session open as a panel docked to the sidebar's right edge, over the left of
@@ -196,5 +234,33 @@ wide list's, Needs you keeps its own tab because it is the one view you go to on
 Sessions leaves Needs you for the list without clearing a filter the menu set. The header is
 the title, a quiet + (New session, which used to float over the list's foot and the rows'
 right edge) and the gear for Settings. The pill floats over the page's foot, so the list and
-the dashboard leave it room at their ends. Rows keep their density: the mock's calmer,
-roomier rows cost too many panes per screen.
+the dashboard leave it room at their ends.
+
+### The phone's rows
+
+A row is a name and one line of what it is doing. It used to be four lines, the last a run of
+tags (session, account, agent, model, window) that read nearly the same on every row, so the
+list was busy and few sessions fit. Each fact is now said once, by the thing that says it best:
+
+- **State** has the top right corner to itself, and only when the logo cannot say it: nothing
+  while it animates, "Idle 25m", the amber wait of a question, or the name of a rarer state
+  (Compacting, which the same animation would pass off as work). A stale session adds its memory.
+- **Session and account** follow the summary as a small grey name and a dot in the account's
+  colour. A question's row has them by its time instead, so the question keeps the full width.
+  Each shows only where there are several, so someone with one of each sees no tmux at all.
+- **Agent** is the logo; the model is in the opened session, and search finds both.
+
+They sit on the right because the filter does too: open it and the same dot stands beside the
+account's name, which is where a colour is explained (an agent with one signed-in account
+has a dot in neither, and two that share one of the six colours are named on their rows). The two share one style, so they cannot
+drift apart.
+
+The icons line up with the search pill, which gives the text the width the gutter took. The
+gutter keeps the green dot of a session that just finished and the amber one of a question. The
+green one means exactly what the Just finished filter shows: a session whose own turn is over
+but whose subagents still run is working, and once wore the dot and the working ring at once.
+
+Not chosen, after trying each: nothing beside the summary (cleanest, but silent about whose limit a
+session spends); the icon tinted in the account's colour (muddies the logos); a coloured line at
+the row's edge (account only, never the session); rows grouped under session headings (gives up
+latest first across sessions, and sessions mix accounts).

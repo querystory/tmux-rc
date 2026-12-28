@@ -41,7 +41,8 @@ GOOGLE_APPLICATION_CREDENTIALS=/absolute/path/to/service-account.json \
 Pane content is sent to the classifier provider. Classification calls are metered;
 the dashboard reports usage. `TMUXRC_NO_LLM=1` disables that pass.
 
-For configuration, service installation, and development from a checkout, see the
+On a Mac, follow [Mac setup](mac-setup.md) to install it and run it as a service. For
+configuration, service installation on Linux, and development from a checkout, see the
 [repository README](https://github.com/querystory/tmux-rc#run).
 
 ## GitHub CLI (optional)

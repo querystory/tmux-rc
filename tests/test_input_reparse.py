@@ -50,7 +50,7 @@ def test_input_reparses_its_pane_before_the_full_pass(monkeypatch):
         await asyncio.sleep(full_pass / 2)  # mid-pass, as a tap usually lands
         tmux.send_keys(target, "pong", enter=True)
         sent = time.monotonic()
-        w.note_input(target)  # what every send route does after delivery
+        w.request_reparse(target)  # what every send route does after delivery
         await until(lambda: card().get("probe"))
         latency = time.monotonic() - sent
         await w.stop()
