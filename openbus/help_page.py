@@ -737,16 +737,19 @@ def main(args: list[str]) -> str | None:
     with urllib.request.urlopen(f"{url}/api/state", timeout=30) as reply:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENTS}
+    def holding(held: dict[str, str]) -> list[str]:
+        return [f"{p.ref} is held ({held[p.ref.lower()]}): put it in left_out with that reason"
+                for p in pulls(data) if p.ref.lower() in held]
     listed, held, unsure = deciding(url)
-    if wrong := problems(data, panes, run.get("pane")) + unplaced(data, listed) + [
-            f"{p.ref} is held ({held[p.ref.lower()]}): put it in left_out with that reason"
-            for p in pulls(data) if p.ref.lower() in held]:
+    if wrong := problems(data, panes, run.get("pane")) + unplaced(data, listed) + holding(held):
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
-    if wrong := [f"{ref} is {p['state'].lower()} now: check what still needs the person"
-                 for ref, p in prs.items() if p and p["state"] != "OPEN"] + [
-                     f"{r.pr.ref} {why}, so it is not ready: make it a decision or leave it out"
-                     for r in data.ready if (p := prs[r.pr.ref]) and (why := blocked(p))]:
+    held = deciding(url)[1]  # again after those lookups: a hold put on meanwhile stands
+    if wrong := holding(held) + [
+            f"{ref} is {p['state'].lower()} now: check what still needs the person"
+            for ref, p in prs.items() if p and p["state"] != "OPEN"] + [
+            f"{r.pr.ref} {why}, so it is not ready: make it a decision or leave it out"
+            for r in data.ready if (p := prs[r.pr.ref]) and (why := blocked(p))]:
         return "\n".join(wrong)
     data.unchecked += [unsure] if unsure else []
     page = Page(data, panes, said(panes), prs, time.time()).html()

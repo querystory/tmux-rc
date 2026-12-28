@@ -401,7 +401,8 @@ def test_a_pull_request_that_merged_is_no_question(run, monkeypatch):
     assert not folder.exists()
 
 
-def test_a_pull_request_the_app_has_waiting_is_placed_or_left_out_by_name(run, sample):
+def test_a_pull_request_the_app_has_waiting_is_placed_or_left_out_by_name(run, sample,
+                                                                          monkeypatch):
     folder, go = run
 
     def waits(number: int, group: str = "ready") -> dict:
@@ -422,6 +423,14 @@ def test_a_pull_request_the_app_has_waiting_is_placed_or_left_out_by_name(run, s
         go.listed["prs"][i]["held"] = {"kind": "held", "reason": "after the poster"}
         assert go() == f"{ref} is held (after the poster): put it in left_out with that reason"
         del go.listed["prs"][i]["held"]
+    pull = help_page.pull
+
+    def held_meanwhile(ref: str) -> dict | None:  # Not yet, tapped while GitHub is asked
+        go.listed["prs"][0]["held"] = {"kind": "held", "reason": "after the poster"}
+        return pull(ref)
+    monkeypatch.setattr(help_page, "pull", held_meanwhile)
+    assert go() == ("example-org/lending#12 is held (after the poster): put it in left_out with "
+                    "that reason")
 
 
 def test_without_a_list_to_compare_with_the_page_says_so(run):
