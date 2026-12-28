@@ -39,8 +39,8 @@ The dashboard's card draws a meter per window. Its first version showed a bare "
 
 ### When the phone shows it
 
-Even as one row, the strip sits above the list, and most of the time nothing in it
-asks for anything. So Settings has a Plan usage choice of Auto, On and Off,
+Even as one row, the strip sits at the top of the list (under any Pinned group, so a tall one
+puts it a scroll down), and most of the time nothing in it asks for anything. So Settings has a Plan usage choice of Auto, On and Off,
 remembered per browser like the theme. On is the full strip and Off hides it. Auto, the
 default, shows the meters worth a glance and folds the rest into a "+N", the strip's last
 card, which opens Plan usage. A meter qualifies when the projection has it full before the
