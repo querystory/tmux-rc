@@ -3178,12 +3178,6 @@ async def upload_slice(pane_id: str, upload_id: str, request: Request):  # noqa:
     return {"ok": True}
 
 
-def _makers() -> tuple:
-    """What scratch.maker and scratch.update find a page's agent by."""
-    watcher = app.state.watcher
-    return list(watcher.states), lambda entry: live.running_pane(entry, watcher)
-
-
 @app.post("/api/panes/{pane_id}/compose")
 async def compose(pane_id: str, request: Request):
     """Audit every attempt, including upload validation and staging failures."""
@@ -3264,12 +3258,6 @@ async def _compose(pane_id: str, request: Request):
         line = _scratch_dir and await asyncio.to_thread(scratch.about, Path(_scratch_dir), page)
         if secret or not line:
             raise HTTPException(400, "no such scratch page")
-        # once moved (from any device), it goes where it goes now, not where the viewer looked
-        to = page in scratch.load(scratch.BINDINGS, {}) and await asyncio.to_thread(
-            scratch.maker, Path(_scratch_dir), page, *_makers())
-        if to is not False and (to or {}).get("pane_id") != pane.id:
-            _unstage(segments)
-            raise HTTPException(422, "This page was moved to another pane: reopen it to see which.")
         # The whole page the user saw, attached as a pasted image is, and said so when cut
         # short; a failed render sends the words alone. It goes last, so the line and the
         # words are one paste: the line typed alone could be all that arrived.
@@ -3310,15 +3298,10 @@ def _draft_attempt(pane_id: str, expected_pid: str, segments: list, *, typed: bo
     try:
         return _input_attempt(pane_id, deliver, reply=True, typed=typed, **kwargs)
     except BaseException:
-        _unstage(() if started else segments)
+        for staged in () if started else segments:
+            if isinstance(staged, tuple):
+                Path(staged[1]).unlink(missing_ok=True)
         raise
-
-
-def _unstage(segments) -> None:
-    """Drop a draft's staged files: it ends unsent."""
-    for staged in segments:
-        if isinstance(staged, tuple):
-            Path(staged[1]).unlink(missing_ok=True)
 
 
 def _deliver_composer(pane_id: str, expected_pid: str, segments: list) -> str | None:
@@ -3550,6 +3533,11 @@ if _scratch_dir:
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 "about": scratch.about(root, name), "title": page.get("title"),
                 "icon": page.get("icon")}
+
+    def _makers() -> tuple:
+        """What scratch.update finds a page's agent by."""
+        watcher = app.state.watcher
+        return list(watcher.states), lambda entry: live.running_pane(entry, watcher)
 
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:

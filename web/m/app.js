@@ -1224,9 +1224,16 @@ $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
   if (why) return text($("viewer-status"), why);
-  // The To chip's pane is open (viewerPane): it goes there, and the server refuses it if
-  // another device has moved the page since.
-  const to = viewerTo, value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  // Where the page goes now: another device may have moved it since this visit asked. Asked
+  // again while the daemon can't answer (a 503 as it starts: Send greyed, the message kept), each
+  // time as long as the search for the page's author takes, as at its opening (findMaker).
+  const to = viewerTo, ask = async () => { for (let tries = 30; ; await pause(2000)) { const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`, {}, 180000).catch(() => null); if (now || !--tries || moving !== check) return now; } };
+  const check = moving = ask(), now = await check;
+  if (moving !== check || viewerTo !== to || !viewer.open) return; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
+  moving = null;
+  if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
+  if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
+  const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // "Sent" only on the visit it was sent from, and not over a next draft typed meanwhile; a
   // failure wherever the box shows the draft put back.
   if (sent ? viewer.open && viewerTo === to : $("viewer-form").contains(value.editor)) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length ? "" : "Sent");
