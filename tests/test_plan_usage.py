@@ -203,6 +203,8 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     found = usage.discover(panes, lambda pane_id: pane_id[1:])
     assert {k: a["sole"] for (_, k), a in found.items()} == {
         "u-work": {"%1": ("1", "claude", "a1")}, "u-home": {}}
+    environ["a1"] += "\0CLAUDE_CODE_USE_BEDROCK=1"  # signed in elsewhere: not this login
+    assert all(a["sole"] == {} for a in usage.discover(panes, lambda p: p[1:]).values())
 
 
 def test_report_drops_a_reset_window_and_keeps_a_recent_reading_on_error(tmp_path, monkeypatch):

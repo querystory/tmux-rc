@@ -37,6 +37,10 @@ STALE_OK = 3 * CLAUDE_TTL
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+# Names that sign an agent in elsewhere than its config dir's login (a token, an API key,
+# Bedrock, Vertex): that login's meter says nothing of the limit such a pane hits.
+ELSEWHERE = {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+             "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "OPENAI_API_KEY", "CODEX_API_KEY"}
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
 GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
               "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
@@ -423,10 +427,12 @@ class PlanUsage:
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
                 # omp may rotate among its profile's logins, as cached: never surely one.
                 # Else surely this login if it was read from the agent holding the terminal:
-                # not another client's, nor an unreadable env (another user's) read as none.
+                # not another client's, nor an unreadable env (another user's) read as none,
+                # and signed in by that login, not by a name in ELSEWHERE (only names read).
                 agent = pane_id and tools.get(pane_id) != "omp" and seen[pane_id][2]
-                if agent and tmux.proc_read(agent, "environ") and env == _environ(
-                        agent, ("HOME", ENV[tool])):
+                names = {v.partition("=")[0] for v in
+                         ((agent and tmux.proc_read(agent, "environ")) or "").split("\0") if v}
+                if names and not names & ELSEWHERE and env == _environ(agent, ("HOME", ENV[tool])):
                     account["sole"][pane_id] = seen[pane_id]
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
             found |= self.google.accounts(google_envs(panes, birth),
