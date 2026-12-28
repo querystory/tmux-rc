@@ -82,9 +82,14 @@ def get(session_id: str, account: str | None = None) -> dict | None:
             var == "CLAUDE_CONFIG_DIR" and not account and scans(home)):
         return found or None
     own = _run("get", session_id, env={**os.environ, var: home})
-    unsure = var == "CODEX_HOME" and found.get("running_unknown")  # another account unchecked
-    if (found.get("running") or unsure) and not account and not (own or {}).get("running"):
-        return found
+    codex = var == "CODEX_HOME"
+    if not account and not (own or {}).get("running"):  # open, or perhaps, elsewhere only
+        if found.get("running"):
+            # A Codex client is paired with the thread by id alone and may have moved on since:
+            # its pid proves nothing, so only a pane showing the thread names where it is.
+            return {**found, "running": {"harness": "codex"}} if codex else found
+        if codex and found.get("running_unknown"):
+            return found
     return own or {**found, "running_unknown": True}
 
 

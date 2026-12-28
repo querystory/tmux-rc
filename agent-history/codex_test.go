@@ -10,6 +10,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unsafe"
 )
 
 // No test may read the real ~/.codex (or any harness's data); each one that needs it
@@ -375,15 +376,22 @@ func TestRunningCodex(t *testing.T) {
 	}
 	// start runs `argv0 args...`, waiting until it holds its file when it will; a
 	// command line is readable at once.
-	noTTY := false // start the next in a session of its own: no terminal, so in no pane
+	// tty, when set, starts the next in a session of its own: on that terminal (a pty,
+	// so in a pane), or with none ("none", so in no pane). Unset, it shares the test's.
+	tty := ""
 	start := func(argv0 string, holds bool, args ...string) *exec.Cmd {
 		cmd := exec.Command(codex, args...)
 		cmd.Args[0], cmd.Dir = argv0, bin
-		stdin, err := cmd.StdinPipe()
-		must(t, err)
-		t.Cleanup(func() { stdin.Close() })
 		cmd.Env = append(os.Environ(), "TMUX_PANE=%99")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: !noTTY, Setsid: noTTY}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: tty == "", Setsid: tty != ""}
+		if tty == "pty" {
+			cmd.Stdin = openPTY(t)
+			cmd.SysProcAttr.Setctty = true
+		} else {
+			stdin, err := cmd.StdinPipe()
+			must(t, err)
+			t.Cleanup(func() { stdin.Close() })
+		}
 		must(t, cmd.Start())
 		for deadline := time.Now().Add(5 * time.Second); holds && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			if _, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/3", cmd.Process.Pid)); err == nil {
@@ -465,16 +473,16 @@ func TestRunningCodex(t *testing.T) {
 		stop(daemon)
 	}
 	// Two clients, one in a pane and one in none: the pane's, whichever starts (and is
-	// read) first. Under CI neither has a terminal, and nothing tells them apart.
+	// read) first.
 	for i := range copies {
 		for _, paneFirst := range []bool{true, false} {
-			noTTY = !paneFirst
+			tty = map[bool]string{true: "pty", false: "none"}[paneFirst]
 			first := start(codex, true, "hold", copies[i])
-			noTTY = paneFirst
+			tty = map[bool]string{true: "none", false: "pty"}[paneFirst]
 			second := start(codex, true, "hold", copies[1-i])
-			noTTY = false
+			tty = ""
 			inPane := map[bool]*exec.Cmd{true: first, false: second}[paneFirst]
-			if r, ok := running(); pane != "" && (!ok || r.PID != inPane.Process.Pid) {
+			if r, ok := running(); !ok || r.PID != inPane.Process.Pid || r.TmuxPane != "%99" {
 				t.Errorf("client in a pane in %s, pane first %v = %+v, %v", copies[i], paneFirst, r, ok)
 			}
 			stop(first)
@@ -573,4 +581,21 @@ func TestCodexSessionsListEveryAccountAndKeepTheNewerCopy(t *testing.T) {
 		}
 	}
 	check(t, "session <id> source", source, newest)
+}
+
+// openPTY is a new pseudo-terminal's far end, for a process to take as its terminal.
+func openPTY(t *testing.T) *os.File {
+	ptmx, err := os.OpenFile("/dev/ptmx", os.O_RDWR, 0)
+	must(t, err)
+	t.Cleanup(func() { ptmx.Close() })
+	var unlock, n uint32
+	for req, arg := range map[uintptr]*uint32{syscall.TIOCSPTLCK: &unlock, syscall.TIOCGPTN: &n} {
+		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, ptmx.Fd(), req, uintptr(unsafe.Pointer(arg))); errno != 0 {
+			t.Fatal(errno)
+		}
+	}
+	pts, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", n), os.O_RDWR|syscall.O_NOCTTY, 0)
+	must(t, err)
+	t.Cleanup(func() { pts.Close() })
+	return pts
 }
