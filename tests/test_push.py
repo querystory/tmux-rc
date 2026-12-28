@@ -1289,6 +1289,7 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
                            (["! wash up", "! make coffee"], 12)):  # reordered: no news
         rig.settle({**waiting(), "offers": offers}, turn=str(offers))
         assert len(rig.payloads) == pushes
+    rig.clock[0] += push.RATE_WINDOW_SECONDS
     rig.settle({**waiting(text("Which shelf?")), "offers": ["! make tea"]}, turn="q0")
     rig.settle({**waiting(text("Which shelf?")), "offers": ["! wash up"]}, turn="q1")
     assert len(rig.payloads) == 13  # a question's own words decide it, not offers beside it
@@ -1311,7 +1312,7 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     assert len(rig.payloads) == 18
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # two short rows, the first given an edge space
     for first, pushes in (("1. Dust the shelf", 19), ("1. Dust the shelf ", 19),
-                          ("1. Dust the\n   shelf", 19), ("1. Dust the shelves", 20)):
+                          ("1. Dust the\n   shelf", 19), ("1. Dust the  shelf", 20)):
         settle({"prompt": "Do 1 now?", "answer_style": "text", "items": [first, "2. Sweep"]},
                first + "-short")
         assert len(rig.payloads) == pushes

@@ -592,7 +592,7 @@ class PushManager:
         self.sender = sender or PushSender(self.store)
         self.clock = clock
         self.wall_clock = wall_clock
-        self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
+        self._stable: dict[str, tuple] = {}  # fp, since, turn and the ask a push would be
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         # (pane key, fp or body and rows) -> when it was pushed, then last seen up; changed only
         # under snooze_lock
@@ -826,7 +826,8 @@ class PushManager:
         # nothing; classify._restate), else the prompt itself, then the list rows
         # it names ("Do 1 now?" alone says nothing either), led by what is being decided
         # when that still fits: the rows must, the subject is a bonus.
-        items = [" ".join(str(item).split()) for item in (question or {}).get("items") or []]
+        items = [" ".join(line.strip() for line in str(item).splitlines())  # unwrapped
+                 for item in (question or {}).get("items") or []]
         # str(): raw model fields are unvalidated, and one bad headline must not stall
         # every pane's notifications.
         lines = [(question or {}).get("ask") or (question or {}).get(
@@ -920,8 +921,8 @@ class PushManager:
                             held[0][1] and same[1] and held[0][1] != same[1]):
                         self._held[key] = (*held[:4], False, held[5])
             previous = self._stable.get(pane_id)
-            if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
-                self._stable[pane_id] = (fp, now, pane.get("turn"))
+            if previous is None or (previous[0], *previous[2:]) != (fp, pane.get("turn"), asked):
+                self._stable[pane_id] = (fp, now, pane.get("turn"), asked)
                 continue
             if now - previous[1] >= SETTLE_SECONDS:
                 candidates.append((pane, fp, question, same, offered, body, asked))
