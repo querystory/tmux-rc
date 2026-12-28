@@ -139,7 +139,7 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]), \
          patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons
         if sample.bootstrap:  # a malformed reply is a failed sample, not a crashed run
-            with contextlib.suppress(Exception):
+            with contextlib.suppress(TypeError):
                 return classify_mod.bootstrap(pane, sample.capture, llm_fn, sample.repository,
                                               sample.known_repositories) or {}
             return {}
@@ -417,7 +417,8 @@ _SUMMARY_JUDGE_SYSTEM = (
     "under way; wording may differ) AND describes the work and the system, not the "
     "user. FAIL if it is missing, if it says anything about the user's mood, feelings, "
     "frustration or tone in any words (e.g. 'the user was frustrated', 'the user was "
-    "experiencing'), or if it quotes or restates what the user said. "
+    "experiencing'), or if it quotes the user or narrates their complaint; stating the "
+    "behavior the session confirmed, in neutral terms, is the story and passes. "
     'Reply with compact JSON only: {"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
 )
 

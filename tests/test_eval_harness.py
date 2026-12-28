@@ -476,20 +476,23 @@ def test_a_sample_without_summary_language_keeps_the_judge_prompt():
     assert seen == [_JUDGE_SYSTEM]
 
 
-@pytest.mark.parametrize(("reply", "passes"), [
-    ({"summary": "the build broke"}, True),
-    ({"summary": " "}, False),  # no usable summary fails even past a lenient judge
-    ({"summary": "the build broke", "events": 1}, False),  # malformed: failed, not raised
+@pytest.mark.parametrize(("reply", "verdict", "passes"), [
+    ({"summary": "the build broke"}, "PASS", True),
+    ({"summary": "the build broke"}, "FAIL", False),  # the judge alone can fail it
+    ({"summary": " "}, "PASS", False),  # no usable summary fails even past a lenient judge
+    ({"summary": "the build broke", "events": 1}, "PASS", False),  # malformed: failed, not raised
 ])
-def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, passes):
+def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdict, passes):
     sample = load_corpus("437_bootstrap_summary_not_mood")[0]
     systems, judged = [], []
     model = lambda system, text: systems.append(system) or reply  # noqa: E731
-    judge = lambda system, text: judged.append((system, json.loads(text))) or {"verdict": "PASS"}  # noqa: E731
+    judge = lambda system, text: judged.append((system, json.loads(text))) or {"verdict": verdict}  # noqa: E731
     assert evaluate(sample, model, judge).passed is passes
     assert systems[0].startswith(classifier.bootstrap_prompt())
-    assert judged[0][0] == _SUMMARY_JUDGE_SYSTEM
-    assert judged[0][1]["expected_summary"] == sample.expected["summary"]
+    got = "the build broke" if passes or verdict == "FAIL" else None
+    assert judged == [(_SUMMARY_JUDGE_SYSTEM, {
+        "screen": sample.capture, "expected_summary": sample.expected["summary"],
+        "candidate_summary": got})]
 
 
 def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
@@ -500,6 +503,9 @@ def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
     monkeypatch.setattr(sys, "argv", ["eval", "--prompt", str(prompt)])
     cli.main()
     assert seen and not any(s.bootstrap for s in seen)
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--sample", "437_bootstrap_summary_not_mood"])
+    with pytest.raises(SystemExit):  # an explicitly picked summary sample is refused, not dropped
+        cli.main()
 
 
 def test_a_translated_question_fails_the_pinned_prompt():

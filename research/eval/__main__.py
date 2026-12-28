@@ -24,7 +24,12 @@ from itertools import islice
 from pathlib import Path
 
 from openbus import llm
-from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
+from openbus.classify import (
+    PARSER_SUMMARY_FIELDS,
+    bootstrap_prompt,
+    compose_prompt,
+    parser_prompt,
+)
 from openbus.config import summary_language_prompt
 
 from .harness import Result, Sample, evaluate, format_table, load_corpus, majority
@@ -135,6 +140,9 @@ def main() -> int:
     # duplicated call logic — this is HOW a prompt edit gets regression-tested.
     if args.prompt:
         # --prompt swaps the parser prompt only; a summary sample would grade production's.
+        if args.sample and samples[0].bootstrap:
+            ap.error("--prompt swaps the parser prompt; to A/B a summary sample, run it in "
+                     "a worktree holding the candidate bootstrap_prompt.txt")
         samples = [s for s in samples if not s.bootstrap]
         # Read the candidate verbatim, matching the production loader. Boundary
         # whitespace changes tokenization and must not differ between A/B and live.
@@ -148,6 +156,8 @@ def main() -> int:
         print(f"prompt:  {args.prompt} (candidate)")
     else:
         print(f"prompt:  openbus/parser_prompt.txt (production, {len(parser_prompt())} chars)")
+    if any(s.bootstrap for s in samples):
+        print(f"summary: openbus/bootstrap_prompt.txt ({len(bootstrap_prompt())} chars)")
     print(f"model:   {args.model}")
     print(f"judge:   {args.judge_model}")
     print(f"samples: {len(samples)}\n")
