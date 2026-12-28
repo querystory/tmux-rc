@@ -3721,8 +3721,10 @@ def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
     old = f"nobootid:{server.rpartition(':')[2]}:"
     panes, shown = [], set()
     for key, at in seen("pane"):
-        mac = key.startswith(old) and tmux.same_server(old[:-1], at, server)
-        if (pane := alive.get(f"{server}:{key[len(old):]}" if mac else key)) and pane not in shown:
+        new = key.startswith(old) and f"{server}:{key[len(old):]}"
+        if new in alive and not tmux.same_server(old[:-1], at, server):  # asked for live panes only
+            continue
+        if (pane := alive.get(new or key)) and pane not in shown:
             shown.add(pane)
             panes.append({"pane_id": pane, "at": at})
     return {"panes": panes[:n], "scratch": _recent_scratch(n)}
