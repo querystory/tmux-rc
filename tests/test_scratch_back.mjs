@@ -197,6 +197,11 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.goForward(); assert.equal(page.url(), "about:blank"); // and Forward still reaches the other page
       await page.context().close();
     });
+    await t.test("a link to a spent Restore with a page the viewer refuses shows the dashboard", async () => {
+      const page = await open("#view=restore&open=/scratch/old%255Cname/", (p) => p.route("**/api/restore", (route) => route.fulfill({ json: { candidate: null } })));
+      await page.waitForFunction(() => location.hash.startsWith("#view=dashboard"));
+      await page.context().close();
+    });
     await t.test("a page back from the back/forward cache asks Restore again at once", async () => {
       let spent = false;
       const page = await open("#view=dashboard", (p) => p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue()));
