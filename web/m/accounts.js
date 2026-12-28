@@ -222,19 +222,21 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     const box = document.createElement("div");
     box.className = "acct-picker";
     const picks = {}, done = new AbortController();
-    const sent = {}; // each painted pick's dir as its machine knows it, kept through a refresh that drops it
+    const sent = {}; // the shown step's pick, by its dir there, kept through a refresh that drops it
     let step = null; // { provider, start } while the account step shows
     const here = (provider) => signedIn().filter((p) => p.provider === provider && dirOn(p, machine()));
     const choose = (provider) => here(provider).length > 1;
     const sole = (provider) => { const [p, ...more] = here(provider); return p && !more.length && p !== defaultOf(select.value, provider, machine()) ? dirOn(p, machine()) : undefined; };
     const paint = () => {
       const session = select.value;
+      if (step && !choose(step.provider)) step = null; // a refresh left it one account there: the agents again
       choices.hidden = !!step; box.hidden = !step;
       box.innerHTML = PROFILED.filter(choose).map((provider) => {
         const mine = here(provider), def = defaultOf(session, provider, machine());
         const pick = byDir(picks[provider]) || def || mine[0];
-        picks[provider] = pick.dir; sent[provider] = dirOn(pick, machine());
+        picks[provider] = pick.dir;
         if (provider !== step?.provider) return "";
+        sent[provider] = dirOn(pick, machine()); // only a step shown: what Start sends
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
           // Adding signs in on the hub: offered only when the window opens there.
@@ -259,7 +261,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
       try { await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? dirOn(byDir(picks[provider]), machine()) : "", provider }); } catch { notice("The session default could not be set.", 6000); }
-      delete picks[provider]; delete sent[provider]; await refresh(); paint();
+      delete picks[provider]; await refresh(); paint();
     };
     // Another session (or New session…) is a fresh choice: its default, and the agents again.
     select.addEventListener("change", () => { for (const o of [picks, sent]) for (const k of Object.keys(o)) delete o[k]; back(); }, { signal: done.signal });
@@ -269,7 +271,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       // where that is not what a window there starts on anyway.
       account: (provider) => sent[provider] ?? sole(provider),
       // An agent picked: its account step when it has several accounts there, else straight to start.
-      pick: (provider, start) => { if (!choose(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
+      pick: (provider, start) => { delete sent[provider]; if (!choose(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       back, // the agents again: the sheet changed what a tap on one does
       remove: () => { done.abort(); box.remove(); choices.hidden = false; },
     };
@@ -512,7 +514,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     offered: (provider) => provider in ENV ? hubs(provider) : [],
     // Every signed-in account of a provider here, with its line under the name (Move to another agent).
     signedInTo: (provider) => hubs(provider).map((p) => ({ ...p, sub: sub(p) })),
-    profile: byDir, list: () => profiles, creditsOff: (id) => { const p = owning(id); return p?.credits_off_on ? p.credits_off_on.includes(machineOfPane(id)) : !!p?.credits_off; }, // the pane's own machine's setting chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
+    profile: byDir, list: () => profiles, chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
+    // agy's credits setting, as the pane's own machine has it.
+    creditsOff: (id) => { const p = owning(id); return p?.credits_off_on ? p.credits_off_on.includes(machineOfPane(id)) : !!p?.credits_off; },
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a
     // poll never wipes what is being typed.

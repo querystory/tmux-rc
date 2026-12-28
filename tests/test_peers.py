@@ -265,7 +265,7 @@ def test_fetch_asks_each_online_peer_and_drops_a_failure():
         if request.url.host == "gpu.test":
             return httpx.Response(500)
         if request.url.host == "odd.test":  # answers, but nothing the merges can read
-            return httpx.Response(200, json={"profiles": None})
+            return httpx.Response(200, json={"profiles": [{}], "sessions": {"main": None}})
         return httpx.Response(200, json={"profiles": [], "asked": request.url.path,
                                          "past": request.url.params.get("past")})
     fleet = peers.Fleet(peers.parse("lab=http://lab.test:1 gpu=http://gpu.test:1 "
@@ -296,9 +296,10 @@ def test_usage_is_one_meter_per_login():
     assert (work["windows"], work["panes"]) == ([{"pct": 10}], ["%1", "lab:%3"])
     assert "error" not in work
     # The hub's read failed and it kept its last windows (as_of): lab's fresh reading wins.
-    cached = [{**blank[0], "windows": [{"pct": 5}], "as_of": 1}]
-    (work,) = peers.merge_usage(merged, cached, {"lab": lab[:1]})
-    assert work["windows"] == [{"pct": 10}]
+    # The hub's agy launcher stays its own; a peer's never comes along.
+    cached = [{**blank[0], "windows": [{"pct": 5}], "as_of": 1, "adc": "hub-adc"}]
+    (work,) = peers.merge_usage(merged, cached, {"lab": [{**lab[0], "adc": "lab-adc"}]})
+    assert (work["windows"], work["adc"]) == ([{"pct": 10}], "hub-adc")
 
 
 def test_a_shared_meter_keeps_a_peers_second_dir_on_that_login():

@@ -117,13 +117,25 @@ def _tag_reply(doc: dict, name: str) -> dict:
     return {**doc, **fix}
 
 
+PROFILE = {"dir": str, "tilde": str, "name": str, "panes": list, "signed_in": bool,
+           "default": bool}  # what merge_accounts reads of a peer's profile
+
+
 def _well_formed(doc) -> bool:
-    """A peer's reply the merges can read: an object whose row lists (profiles, accounts) hold
-    objects and whose sessions is one. Any other is left out, as a peer that is down is, so it
-    cannot sink the hub's own answer."""
-    rows = [doc.get(k, []) for k in ("profiles", "accounts")] if isinstance(doc, dict) else [None]
-    return (all(isinstance(r, list) and all(isinstance(x, dict) for x in r) for r in rows)
-            and isinstance(doc.get("sessions", {}), dict))
+    """A peer's reply the merges can read: its profiles with the fields they read, its usage
+    rows with a provider and lists where lists go, its sessions each an object. Any other is
+    left out, as a peer that is down is, so it cannot sink the hub's own answer."""
+    if not isinstance(doc, dict):
+        return False
+    profiles, rows, sessions = (doc.get("profiles", []), doc.get("accounts", []),
+                                doc.get("sessions", {}))
+    return (isinstance(profiles, list) and isinstance(rows, list) and isinstance(sessions, dict)
+            and all(isinstance(p, dict) and isinstance(p.get("same_as", []), list)
+                    and all(isinstance(p.get(k), t) for k, t in PROFILE.items()) for p in profiles)
+            and all(isinstance(r, dict) and isinstance(r.get("provider"), str)
+                    and all(isinstance(r.get(k, []), list) for k in ("dirs", "panes", "windows"))
+                    for r in rows)
+            and all(isinstance(v, dict) for v in sessions.values()))
 
 
 class Fleet:
@@ -365,6 +377,8 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
         return [(owner.get(d, d), row.get("family")) for d in dirs]
     for name, rows in [("", local), *remote.items()]:
         for row in rows:
+            if name:  # an agy launcher is its machine's own: never a hub pane's restart
+                row = {k: v for k, v in row.items() if k != "adc"}  # noqa: PLW2901
             dirs = [tag(d, name) if name else d for d in row.get("dirs", [])]
             panes = [tag(x, name) if name else x for x in row.get("panes", [])]
             if kept := next((metered[k] for k in keys(row, dirs) if k in metered), None):
@@ -376,8 +390,9 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
                 # A reading beats none, and a fresh one a cached one (as_of: the read failed).
                 if row.get("windows") and (not kept.get("windows")
                                            or (kept.get("as_of") and not row.get("as_of"))):
+                    launcher = {k: kept[k] for k in ("adc",) if k in kept}  # the hub's stays
                     kept.clear()
-                    kept.update(row)
+                    kept.update(row, **launcher)
                 kept["panes"], kept["dirs"] = both, every
                 for k in keys(row, dirs):
                     metered.setdefault(k, kept)

@@ -119,8 +119,9 @@ phone asks it, and merges them (`peers.merge_accounts`, `peers.merge_usage`):
 - Usage is one meter per login: a peer's row for a login already metered is the same
   plan, so its panes join that meter and it is not counted twice.
 - The New session sheet offers, for a window on a peer, the accounts signed in there,
-  and sends that machine's dir. A machine that does not answer is left out, as its panes
-  are.
+  and sends that machine's dir. Those come from the machine's accounts reply, apart from
+  its panes: a reply that times out offers none of its accounts, even while its panes
+  are still listed.
 
 The machine itself shows as a chip on a peer's panes and as a filter
 ([machine-chip.md](machine-chip.md)).
