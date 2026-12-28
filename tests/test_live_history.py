@@ -158,6 +158,21 @@ def test_a_resumed_session_is_starting_until_its_agent_is_at_its_prompt(history,
     assert L.starting == {}
 
 
+def test_a_starting_agent_outlasts_a_tmux_too_slow_to_answer(monkeypatch):
+    # An unanswered pid may be a slow tmux: the hold ends on three running, not one.
+    answers, slept, real = iter([None, "5", None, None, None]), [], asyncio.sleep
+
+    async def sleep(_s):
+        slept.append(1)
+        await real(0)
+    monkeypatch.setattr(tmux, "pane_pid", lambda _pane: next(answers))
+    monkeypatch.setattr(tmux, "pane_dead", lambda _pane: False)
+    monkeypatch.setattr(L.restore.asyncio, "sleep", sleep)
+    L.starting["s"] = up = asyncio.Event()
+    _run(L._settle("s", up, type("W", (), {"states": []})(), "%40", "5"))
+    assert (len(slept), up.is_set(), "s" in L.starting) == (4, True, False)
+
+
 @pytest.mark.parametrize("consent", ["approved", None])
 def test_resume_jumps_to_the_window_only_when_the_user_tapped_send(history, monkeypatch, consent):
     # A tapped Send asked to go there: the client gets open_pane with auto, which also

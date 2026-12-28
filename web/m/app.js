@@ -1185,6 +1185,7 @@ async function moveTo(ask, failure, queued) {
   if (moving !== move || !viewer.open || $("viewer-out").href !== out || viewer.querySelector("iframe")?.loads > 1) return;
   moving = null; text($("viewer-status"), to ? "" : `${failure}: ${failed.detail || failed.message}`);
   if (to) useMaker({ ...viewerTo, ...to }); else paintViewerForm();
+  if (!to && queued && viewerTo.waking) moveTo((f) => makerOf(f), "Could not check where this page goes"); // a failed pick dropped the wait for a starting agent: again
   return to;
 }
 $("viewer-move").onchange = () => {

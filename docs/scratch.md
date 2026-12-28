@@ -113,7 +113,8 @@ the chip reads **Choose a pane**; picking any agent pane there moves the page to
 every device, until that pane closes.
 
 A page outlives its pane. When the maker's pane has closed and tmux-rc knows which
-conversation wrote the page, **Resume its conversation** takes the box's place: a tap reopens
+conversation wrote the page, and it can come back (its directory is still there),
+**Resume its conversation** takes the box's place: a tap reopens
 it in a new window, as Live Mode's resume does (one still running is found, never started
 twice), and the box comes back addressed to it once the agent is at its prompt (or after a
 minute, if it is still busy or tmux-rc cannot tell, as without a model).

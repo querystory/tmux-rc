@@ -1354,10 +1354,17 @@ def _settled(sid: str, up: asyncio.Event) -> None:
 
 
 async def _settle(sid: str, up: asyncio.Event, watcher, pane: str, pid: str) -> None:
-    """Hold `sid` as starting till its agent, process `pid`, is at its prompt or has left."""
+    """Hold `sid` as starting till its agent, process `pid`, is at its prompt or has left: a
+    pid unanswered (gone, or a tmux too slow to say) three checks running."""
+    misses = 0
+
+    def alive() -> bool:
+        nonlocal misses
+        now = tmux.pane_pid(pane)
+        misses = misses + 1 if now is None else 0
+        return (now == pid or 0 < misses < 3) and not tmux.pane_dead(pane)
     try:
-        await restore.ready(watcher, pane, pid, lambda: tmux.pane_pid(pane) == pid
-                            and not tmux.pane_dead(pane))
+        await restore.ready(watcher, pane, pid, alive)
     finally:
         _settled(sid, up)
 
