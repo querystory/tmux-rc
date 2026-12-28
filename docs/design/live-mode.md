@@ -45,7 +45,9 @@ in both directions; audio messages carry their playback rate, and the server req
 40 ms microphone batches. Muting the mobile mic disables the capture track but keeps
 silent audio flowing, so the Live clock and backend speech continue. There is no VAD
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
-timestamps group captions for display, and never run tools. GPT-Live sends no event when
+timestamps group fragments for display and mark the word boundary a relay's words are checked
+against (a pause starts a new word); they never trigger a tool, and overlapping fragments never run
+one. GPT-Live sends no event when
 the user talks over its voice, and its docs leave the queued audio to the client, so each
 caption of the user's words tells the phone the user is speaking, and the phone drops the
 voice queued to start more than 0.3 s past what it is playing: the backlog a stall leaves,
@@ -628,8 +630,19 @@ approved a card they read as the reopen, and the model then described work the p
   already holds. The client's copy is also exactly what the user is answering. It cannot
   skip consent: it is text in a user turn, never a tool call, result or approval (those
   exist only as futures in the live process), and anything in it the user could just as
-  well have typed. It is bounded like a turn, keeping the tail. The log row saying it was
-  handed back is the visible marker.
+  well have typed. It is bounded like a turn, keeping the tail. The log row saying it is
+  being passed back is the visible marker: it claims the send, not that the provider took it
+  (a chat stages it for the next message; GPT-Live writes it to the provider at once).
+- The handed-back log carries a line per Live tool call (what was read, sent, opened or
+  refused), which the phone keeps unseen. Text alone lost what the assistant had looked at:
+  after a tunnel drop the voice no longer knew which page it had just read and named
+  another. Unseen lines have their own budget, so they never push a visible turn out.
+  A GPT-Live voice session takes the same transcript, into its backend's instructions
+  (its backend has no turn to put it in front of), before it reads the next turn; the
+  voice delegates a "repeat that" it has no record of. The "passing the conversation above
+  back" row appears only once the daemon has queued or written it, which is not the
+  provider's receipt: Gemini and OpenAI Realtime voice sessions start fresh, and a marker
+  there would claim a memory they lack.
 - What a bare "yes" agrees to is the chat model's reading, not a word list's. A list of
   agreement words and a question-mark test once refused such turns in code; they judged
   meaning with rules (every new phrasing was a new pattern) and were removed. The consent

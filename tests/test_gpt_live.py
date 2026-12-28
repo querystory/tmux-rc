@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from openbus import gpt_live as G
 from openbus import live as L
 from openbus import live_record, server
+from tests.test_live_mode import _ScriptedWS
 
 
 class Watcher:
@@ -359,6 +360,44 @@ def test_a_fleet_snapshot_replaces_the_backends_pane_state_instead_of_piling_up(
     assert '"quarry"' in prompts[1] and '"orchard"' not in prompts[1]
 
 
+def test_a_reconnect_hands_the_backend_what_it_read_and_sent(monkeypatch):
+    """A tunnel drop started a new voice session that no longer knew which page it had read;
+    the phone's transcript, a line per tool call among it, is in the backend's instructions
+    before restore returns (so before the next turn), and stays through later snapshots."""
+    pages = iter(["", "orchard-plan"])
+    monkeypatch.setattr(G.live, "_scratch_index", lambda w: next(pages))
+
+    async def run():
+        s = session()
+        assert await s.restore([{"role": "user", "text": "what does the plan page say?"},
+                                {"role": "tool", "text": "read_scratch orchard-plan: ok"}]) == 2
+        sent = len(s.ws.sent)
+        await s.send_context("[tmux update] current pane state: later")  # a new page
+        assert await s.restore([{"role": "user", "text": "again"}]) == 0  # once a connection
+        return sent, [e["session"]["delegation"]["responses"]["instructions"]
+                      for e in s.ws.sent if e["type"] == "session.update"]
+
+    sent, prompts = asyncio.run(run())
+    assert sent == 1 and len(prompts) == 2 and "orchard-plan" in prompts[1]
+    assert all('Tool call: "read_scratch orchard-plan: ok"' in p for p in prompts)
+
+
+def test_a_turn_right_after_a_reconnect_reaches_the_backend_after_the_history():
+    """The phone resumes and, at once, sends the turn it held: the daemon reads the turn only
+    once the restored history is in the backend's instructions, then tells the phone."""
+    async def run():
+        s = session()
+        phone = _ScriptedWS([
+            {"action": "resume", "transcript": [{"role": "tool", "text": "read_pane work: ok"}]},
+            {"action": "text", "text": "and now?"}, {"action": "stop"}])
+        await L._client_actions(phone, s, s.meter, lambda: None)
+        return phone.sent, [e["type"] for e in s.ws.sent]
+
+    phone, provider = asyncio.run(run())
+    assert provider == ["session.update", "response.item.create", "response.create"]
+    assert phone[0] == {"type": "restored"}
+
+
 def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):
     """A scratch page or an inactive pane's screen is in the backend's prompt but not in
     the snapshot text, so a repeat of that text must still carry a change to either."""
@@ -414,6 +453,36 @@ def test_panes_as_they_stand_at_the_start_are_never_hinted():
         '[tmux update] ## "orchard" (id=%2) — unknown']
 
 
+def test_many_panes_changing_at_once_send_one_hint():
+    """A call reconnected after a restart saw every pane change at once, and a hint each ended
+    it (too_many_pending_appends). A pane that needs the user leads; the rest is counted."""
+    gone = "[tmux update] Pane %1 is no longer present."
+
+    def pane(i, size=1, **more):
+        return {"pane_id": f"%{i}", "label": "x" * size, **more}
+
+    async def hints(*digest, fail=False):
+        s = session()
+        s.watcher.digest = lambda: digest
+        if fail:  # a failed send is sent again by the next update
+            hint, s._hint = s._hint, None
+            with pytest.raises(TypeError):
+                await s.send_context("[tmux update] something")
+            s._hint = hint
+        await s.send_context("[tmux update] something")
+        return [e["content"].split("\n\n") for e in s.ws.sent
+                if e["type"] == "session.thinking.append"]
+
+    assert asyncio.run(hints(pane(2), pane(3), fail=True)) == [[
+        '[tmux update] ## "x" (id=%2) — unknown', '[tmux update] ## "x" (id=%3) — unknown', gone]]
+    [[long, closed]] = asyncio.run(hints(pane(2, 600)))  # all of it fits: nothing counted
+    assert len(long.encode()) == 400 and closed == gone
+    [[urgent, closed, count]] = asyncio.run(hints(pane(3, 600), pane(2, needs_you=True)))
+    assert "(id=%2)" in urgent and closed == gone and count == "[tmux update] 1 more panes changed."
+    [[_, count]] = asyncio.run(hints(*[pane(i, 600) for i in range(2, 42)]))
+    assert count == "[tmux update] 40 more panes changed."
+
+
 def test_an_idle_panes_age_ticking_sends_no_hint_and_each_hint_is_recorded():
     """Only news reaches the voice: a pane idle a minute longer is not a change. Each hint
     sent is in the recording, to match against a transcript the provider attributes to
@@ -466,7 +535,7 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
     assert said[2]["new_segment"]
     assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
-    assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
+    assert list(s.meter.heard) == ["hello", " again"]  # a new utterance starts with a space
 
 
 def test_each_of_the_users_words_tells_the_phone_they_are_speaking():

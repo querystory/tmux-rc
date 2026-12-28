@@ -71,6 +71,7 @@ def enabled() -> bool:
 # Ambient [tmux update] messages: at most one per this many seconds, and only when the
 # watcher's state_version moved (the same change signal /api/state long-polls on).
 UPDATE_MIN_SECONDS = 2.5
+SCREEN_LABEL = "screen (a link here: say where it is, never copy it out):"
 # Screen tail sent per pane in the connect snapshot and in post-type refreshes. Enough
 # to answer "what's it doing / asking"; SCREEN_BUDGET_CHARS below is what keeps N of
 # these cheap — the per-pane cap alone is not.
@@ -174,6 +175,7 @@ class _Meter:
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
+        self.heard_count = 0  # fragments ever heard: moves on every one, unlike a full deque
         self.started = time.monotonic()
         self._lines: list[str] = []
         # Extra OTel fields a provider adapter wants folded into each record (GPT-Live
@@ -431,7 +433,9 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
             f" (a menu: {' / '.join(map(_flat, menu))})" if menu
             else " (a menu)" if menu is not None else ""))
     if screen:
-        parts.append(f"screen:\n{screen}")
+        # Said here, where a link on the screen is read: the replay gave the URL whole in
+        # every run when only the prompt's own guidance said it.
+        parts.append(f"{SCREEN_LABEL}\n{screen}")
     return "\n".join(parts)
 
 
@@ -604,7 +608,28 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         # The phone shows what the voice did not do too: the voice may not say so (GPT-Live's
         # stays quiet while its backend retries).
         await _not_sent(websocket, watcher, call, result)
+    if known:
+        await _history(websocket, watcher, call, rec, result)
     await session.send_tool_result(fc, result)
+
+
+async def _history(websocket, watcher, call, rec: dict, result: dict) -> None:
+    """A line the phone keeps, unseen, for a reconnect to hand back (live_chat.restored):
+    the tool, the pane as the prompt names it (two "tests" windows stay apart; a refused
+    call by the pane it named), the outcome. A window the watcher does not hold goes by the
+    name the call gave or asked for, else its id. Whether Enter went is on the delivery's
+    own row."""
+    digest, pane = watcher.digest(), rec.get("pane_id") or _pane_arg(call)
+    d = next((d for d in digest if d["pane_id"] == pane), None)
+    asked = (call.args if isinstance(call.args, dict) else {}).get("name")
+    window = result.get("window")  # a name, or read_scratch's page window {name, pane_id}
+    window = window.get("name") if isinstance(window, dict) else window
+    page = " ".join(filter(None, (rec.get("detail"), window))) if window else ""  # page, its window
+    where = _pane_name(d, digest) if d else (result.get("pane") or page or pane
+                                             or str(asked or "") or rec.get("detail") or "")
+    text = " ".join(filter(None, (call.name, where))) + f": {result['status']}"
+    await websocket.send_json({"type": "tool",  # a model-made name may not encode as UTF-8
+                               "text": text.encode(errors="replace").decode()})
 
 
 async def _not_sent(websocket, watcher, call, result: dict) -> None:
@@ -629,8 +654,9 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         return None
     return {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
-        "it: tell the user it goes to one window per request and ask them to say the next one "
-        "as its own request")}
+        "it: tell the user it goes to one window per request; if they asked for this send, end "
+        "your reply with one yes-or-no question naming what it would send where, and send it "
+        "on their yes")}
 
 
 # The running action's _focusing hook, which _delivered calls as its delivery shows.
@@ -825,6 +851,7 @@ async def _resume(websocket: WebSocket, proposal: str, parked: tuple, ok: bool,
                                  _act(websocket, None, call, watcher, meter, rec, ok, pid))
         if ok:  # the model that could explain a refusal went with the old connection
             await _not_sent(websocket, watcher, call, result)
+        await _history(websocket, watcher, call, rec, result)
     finally:
         _audit_call(meter, call.name, result, started, rec)
 
@@ -1038,68 +1065,124 @@ async def _dispatch(
         tail = await asyncio.to_thread(_screen_tail, watcher, pane_id)
         if tail:
             await _send_ambient(
-                session, f"[tmux update] {label} ({pane_id}) after your input:\n{tail}"
-            )
+                session,
+                f"[tmux update] {label} ({pane_id}) after your input, {SCREEN_LABEL}\n{tail}")
 
     if session is not None:  # none for a resumed card (_resume)
         _background(asyncio.create_task(refresh()))
     return _sent(label, submitted=submitted)
 
 
-# How much of a relay labelled as the user's must be words they said: speech noise may drop out
+# How much of a relay labelled as the user's must be words they said, in their order: speech
+# noise may drop out
 # and a misheard word may be fixed, but a brief the model wrote is not theirs. Words not heard
 # yet get HEARD_WAIT_SECONDS to arrive: the seam's providers (Gemini, OpenAI Realtime) keep
 # no order between the user's transcript and the model's tool calls.
 HEARD_SHARE = 0.8
+HEARD_WORDS = 1500  # of the user's latest words a relay is matched against
 HEARD_WAIT_SECONDS = 1.5
+MATCH_SECONDS = 0.5  # the least any one match is given, however late it starts
 
 
 async def _honest(meter: _Meter, fc) -> dict | None:
-    """Refuse a voice relay labelled as the user's that does not carry their words, before
-    any card, with what they did say, so a retry has their words to send."""
+    """Refuse a voice relay that does not carry the user's words, before any card, with what
+    they did say, so a retry has their words to send. Words not transcribed yet get a moment
+    to arrive; a label or note of the model's own is refused at once."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
-    deadline = time.monotonic() + HEARD_WAIT_SECONDS
-    while _not_theirs(meter, text):
-        if time.monotonic() >= deadline:
-            said = " ".join("".join(meter.heard).split())[-300:]
-            return {"status": "rejected", "reason": (
-                "not the user's words as transcribed; what they said ends "
-                f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
-                "them yourself. Otherwise send their words after the label, and if that isn't "
-                "what they asked, ask them to say it again")}
-        await asyncio.sleep(0.1)
-    return None
+    if not _labelled(text):  # a shell command or a menu choice: nothing to hold to their words
+        return None
+    deadline, seen, last = time.monotonic() + HEARD_WAIT_SECONDS, None, False
+    foreign = _foreign(text)
+    while not foreign:
+        # Off the event loop (a long relay against a long transcript takes a while), on a
+        # snapshot (fragments keep arriving meanwhile), and only again once more of the
+        # user's words are in; past the deadline, newer words get one last look, no more.
+        late = time.monotonic() >= deadline
+        if seen != meter.heard_count and not (late and last):
+            last = last or (late and seen is not None)  # the first match is never the last look
+            seen = meter.heard_count
+            match = asyncio.to_thread(_not_theirs, meter, text, list(meter.heard))
+            try:  # every match, its queue for a worker too, ends by one more wait's grace
+                if not await asyncio.wait_for(match, max(
+                        deadline + HEARD_WAIT_SECONDS - time.monotonic(), MATCH_SECONDS)):
+                    return None
+            except TimeoutError:
+                break
+        elif late:
+            break
+        else:
+            await asyncio.sleep(0.1)
+    said = " ".join("".join(meter.heard).split())[-300:]
+    return {"status": "rejected", "reason": (
+        "not the user's words as transcribed; what they said ends "
+        f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
+        "them and send nothing; a send carries only what they said for that pane, "
+        'after "From the user (via voice):"')}
 
 
-def _not_theirs(meter: _Meter, text: str) -> bool:
-    """Whether a voice relay labelled "From the user" carries words the user didn't say. Agents
-    take that label as the user's authority, and a voice backend that sees only a handoff
-    once sent its own briefs under it. An "(assistant's note: ...)" that ends the relay is the
-    model's by its own label, and a relay with no words of the user's before it is not theirs.
-    Whether the words keep the user's meaning is the model's
-    judgement; this only checks whose words they are. Fragments are joined both ways, since
-    some providers stream words split."""
+def _labelled(text: str) -> tuple[str, str] | None:
+    """A relay's label and words, the label casefolded with typographic apostrophes folded,
+    or None for an unlabelled send (a literal command, a menu digit)."""
     label, colon, said = text.strip().partition(":")
-    if not colon or not label.startswith("From the user"):
-        return False
-    own, _, note = said.partition("(assistant's note")
-    if not _closes_last(note):  # a note ends the relay; anything after it is checked
-        own = said
-    words = _words(own)
-    heard = {*_words("".join(meter.heard)), *_words(" ".join(meter.heard))}
-    return not words or sum(w in heard for w in words) < HEARD_SHARE * len(words)
+    label = label.casefold().replace("\u2019", "'")
+    return (label, said) if colon and label.startswith("from the ") else None
 
 
-def _closes_last(text: str) -> bool:
-    """Whether the parenthesis already open before `text` closes at its very end."""
-    depth = 1
-    for i, ch in enumerate(text):
-        depth += (ch == "(") - (ch == ")")
-        if depth == 0:
-            return not text[i + 1:].strip()
+def _foreign(text: str) -> bool:
+    """Whether a labelled voice relay carries words of the model's own: a label other than the
+    user's ("From the assistant", which the voice once used for its own requests), or a note
+    (spelled any way). An unlabelled send, a literal command, is never read for either."""
+    return bool(labelled := _labelled(text)) and (
+        not _users(labelled[0]) or _noted(text))
+
+
+def _users(label: str) -> bool:
+    """The user's own label, exactly: nothing added to it can pass for theirs."""
+    return label.strip() in ("from the user", "from the user (via voice)")
+
+
+def _noted(text: str) -> bool:
+    """Whether a relay holds an "(assistant's note" marker, label or words, spelled any way,
+    as the marker alone ("(Assistant's Notebook)" is a title, not a note)."""
+    plain, mark = text.casefold().replace("\u2019", "'"), "(assistant's note"
+    at = plain.find(mark)
+    while at >= 0:
+        if not plain[at + len(mark):at + len(mark) + 1].isalpha():
+            return True
+        at = plain.find(mark, at + 1)
     return False
+
+
+def _not_theirs(meter: _Meter, text: str, heard: list[str] | None = None) -> bool:
+    """Whether a relay labelled "From the user" holds anything but words the user said, in the
+    order they said them. Agents take the label as the user's authority, and the voice once
+    padded the user's words with its own: their words must be most of an ordered match
+    (the longest common subsequence) against what they said, fragments joined both ways,
+    since some providers stream words split. Unlabelled text, a menu digit or a command, is
+    the model's to judge; so is whether the words keep the user's meaning."""
+    if not (labelled := _labelled(text)) or not labelled[0].startswith("from the user"):
+        return False
+    words = _words(labelled[1])
+    # Against the most recent words only: a relay is of what the user just said, and the
+    # match costs heard x words.
+    heard = list(meter.heard) if heard is None else heard  # `heard`: a snapshot of them
+    need = HEARD_SHARE * len(words)
+    return not words or need > HEARD_WORDS or all(  # too long to match, or no join does
+        _in_order(_words(joined)[-HEARD_WORDS:], words) < need
+        for joined in ("".join(heard), " ".join(heard)))
+
+
+def _in_order(heard: list[str], words: list[str]) -> int:
+    """How many of `words` appear in `heard` in the same order: their longest common
+    subsequence, a row at a time (heard is at most the meter's few hundred fragments)."""
+    row = [0] * (len(words) + 1)
+    for h in heard:
+        prev = 0
+        for j, w in enumerate(words, 1):
+            prev, row[j] = row[j], prev + 1 if h == w else max(row[j], row[j - 1])
+    return row[-1]
 
 
 def _held(held: push.Held) -> dict:
@@ -1701,7 +1784,10 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.note(f"{role}: {text}")
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
-        meter.heard.append(text)
+        # A new utterance (where the provider says so) starts with a space, so a word split
+        # across fragments rejoins while "...run tests" and a following "yes" stay apart.
+        meter.heard.append((" " if extra.get("new_segment") else "") + text)
+        meter.heard_count += 1
         meter.asking()
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
@@ -1785,9 +1871,12 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                     await _tell(websocket, meter, proposal)
                 await _transcript(websocket, meter, "user", text, new_segment=True,
                                   images=len(images))
-        elif action == "resume" and hasattr(session, "restore"):  # a chat's reconnect
-            logger.info("[live] chat context restored: %d rows",
-                        session.restore(data.get("transcript")))
+        elif action == "resume" and hasattr(session, "restore"):  # a reconnect
+            # Awaited before the next action is read: the turn after it has the history.
+            kept = await session.restore(data.get("transcript"))
+            logger.info("[live] context restored: %d rows", kept)
+            if kept:  # the phone says so only now: a session without restore() keeps quiet
+                await websocket.send_json({"type": "restored"})
         elif action == "approve":  # the user's Send / Cancel on a proposed action
             proposal, ok = str(data.get("id")), data.get("ok") is True
             answer = meter.approvals.get(proposal)
@@ -1857,7 +1946,8 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                 await websocket.send_json(
                     {"type": "audio", "data": base64.b64encode(ev.data).decode()})
             elif ev.kind == "transcript":
-                await _transcript(websocket, meter, ev.role, ev.text)
+                await _transcript(websocket, meter, ev.role, ev.text,
+                                  **({"new_segment": True} if ev.new_segment else {}))
             elif ev.kind == "turn_complete":  # sent once its calls are answered
                 meter.answered = True
                 await then(_turn_complete(websocket, meter))
