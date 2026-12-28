@@ -112,18 +112,20 @@ def test_a_card_version_bump_keeps_the_clocks_and_prs(monkeypatch, tmp_path, bum
     """A new parser reads the card again; the screen is the same, so the pane has not
     moved since: tmux's activity (a resize or footer redraw at 19000) is not its age, nor
     is the new parser's own wording of the same ask. The PRs a pane worked on are its own
-    record, not the parser's reading, so they stand. A later new ask restarts the clock."""
+    record, not the parser's reading, so they stand. A later new ask restarts the clock.
+    The ask was first read at 10000, off a screen unchanged since 9000: it began by 9000,
+    which also gives back the age of a card an older daemon stamped at its re-read."""
     db = tmp_path / "h.db"
     pr = {"repo": "acme/demo", "number": 212}  # a guessed repo
     first, _ = daemon(monkeypatch, db, parsed={"activity": state, "working_prs": [pr],
                                                 "question": {"prompt": "Run the suite?"}})
-    since = card(first)["state_since"]  # tmux's 9000 when idle, else when first seen
+    assert card(first)["state_since"] == (9000.0 if state == "idle" else 10_000.0)
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + bump)
     read = {"activity": state, "question": {"prompt": "Shall I run the whole suite?"}}
     w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000", parsed=read)
     assert calls == (["parse"] if bump else [])  # the session's name stands too (#739)
     assert w._prs["%1"] == [pr]
-    assert (card(w)["last_activity_at"], card(w)["state_since"]) == (9000.0, since)
+    assert (card(w)["last_activity_at"], card(w)["state_since"]) == (9000.0, 9000.0)
     read["question"] = {"prompt": "Push the fix?"}
     w.request_reparse("%1")
     w._tick()
@@ -145,8 +147,8 @@ def test_a_failed_first_read_leaves_the_restored_clock(monkeypatch, tmp_path, st
     """The new parser's first reads fail (a timeout): they are no reading, so the retry
     that agrees with the stored card still keeps its clock."""
     db = tmp_path / "h.db"
-    first, _ = daemon(monkeypatch, db, parsed={"activity": state})
-    since = card(first)["state_since"]
+    daemon(monkeypatch, db, parsed={"activity": state})
+    since = 9000.0  # the screen's last change, as above
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + 1)
     read = {"activity": "unknown", "parse_ok": False}
     w, _ = daemon(monkeypatch, db, now=20_000.0, activity="19000", parsed=read)

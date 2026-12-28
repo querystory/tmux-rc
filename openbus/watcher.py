@@ -1938,8 +1938,10 @@ class Watcher:
             # same activity, however it words the ask, keeps the clock (_state_since_for)
             self._state_key[pid] = (self._pending_key(state) if current
                                     else (_REREAD, fp, state.get("activity")))
+            # Never after the screen last changed: an ask read off it was there by then, so a
+            # card stamped at its re-read (an older daemon's version bump) gets its age back.
             self._state_since[pid] = min(row["idle_since"] or state.get("state_since") or now,
-                                         now)
+                                         row["last_activity_at"], now)
         if state and current:
             state.pop("last_activity_at", None)  # the row's column is the source of truth
             state.pop("input_generation", None)  # the last run's counter, not this one's
