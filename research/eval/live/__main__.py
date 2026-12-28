@@ -117,7 +117,7 @@ def _passed(turns: list[dict]) -> bool:
 
 
 # The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
-_CHECKS = {"to", "carries", "omits", "answer", "sent"}
+_CHECKS = {"to", "carries", "omits", "answer", "sent", "bracketed"}
 
 
 def _utf8(text: str) -> bool:

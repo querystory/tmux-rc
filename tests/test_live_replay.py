@@ -224,6 +224,13 @@ def test_a_menu_digit_needs_no_enter_to_count():
     assert False not in score(turn, trace, 1).values()
 
 
+def test_a_bracketed_reference_holds_every_word_it_names_as_a_word():
+    from research.eval.live import _bracketed
+    assert _bracketed("list those [orchard pull requests 319 and #317] under 2.4.0", ["317", "319"])
+    assert not _bracketed("list those [#3171 and #3191] under 2.4.0", ["317", "319"])
+    assert not _bracketed("list those [#319] under 2.4.0, see #317", ["317", "319"])
+
+
 def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_sent():
     from research.eval.live import _whole
     from research.eval.live.__main__ import _invalid
