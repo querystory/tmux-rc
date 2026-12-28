@@ -44,11 +44,9 @@ class PageParser(html.parser.HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         d = dict(attrs)
-        if tag == "a" and d.get("href"):
-            self.hrefs.append(d["href"])
-        elif tag == "link" and d.get("rel") == "canonical" and d.get("href"):
+        if tag == "link" and d.get("rel") == "canonical" and d.get("href"):
             self.canonical = d["href"]
-        elif tag == "link" and d.get("href"):
+        elif tag in ("a", "link") and d.get("href"):
             self.hrefs.append(d["href"])
         elif tag in ("img", "script") and d.get("src"):
             self.hrefs.append(d["src"])
@@ -74,10 +72,7 @@ def file_path_for(url_path: str, prefix: str) -> pathlib.Path | None:
     """Map a served URL path back to the serve/ file that answers it, stripping the
     baseURL prefix (e.g. /docs). Returns the index.html / direct file, or None if the
     URL isn't under the prefix at all."""
-    p = url_path
-    if prefix and p.startswith(prefix):
-        p = p[len(prefix):]
-    p = p.strip("/")
+    p = url_path.removeprefix(prefix).strip("/")
     if not p:
         return PUBLIC / "index.html"
     for cand in (PUBLIC / p / "index.html", PUBLIC / p):
@@ -118,14 +113,8 @@ def main() -> int:
         rel = index_html.relative_to(PUBLIC).parent.as_posix()
         file_url = "/" if rel == "." else f"/{rel}/"
         # The prefix is what canonical carries beyond the file's own path — canonical
-        # /docs/design/x/ minus file_url /design/x/ = /docs. For the root page file_url
-        # is "/", so the prefix is the whole canonical minus its trailing slash.
-        if file_url == "/":
-            prefix = base_path.rstrip("/")
-        elif base_path.endswith(file_url):
-            prefix = base_path[: -len(file_url)]
-        else:
-            prefix = ""
+        # /docs/design/x/ minus file_url /design/x/ = /docs.
+        prefix = base_path[:-len(file_url)] if base_path.endswith(file_url) else ""
         for href in parser.hrefs:
             target = urllib.parse.urlparse(href)
             if (target.scheme and target.scheme not in ("http", "https")) or (
@@ -145,10 +134,9 @@ def main() -> int:
             if file_path_for(path, prefix) is None:
                 broken.append((base, href, path))
 
-        served = urllib.parse.urlparse(base).path
-        last_seg = served.rstrip("/").rsplit("/", 1)[-1]
+        last_seg = base_path.rstrip("/").rsplit("/", 1)[-1]
         if last_seg not in TAXONOMY and len(parser.main_text()) < MIN_BODY:
-            blank.append(served)
+            blank.append(base_path)
 
     if blank:
         print(f"✗ {len(blank)} blank page(s) (empty <main> — shadowed _index.md?):")
