@@ -1988,16 +1988,14 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     Reject wrapped screens: the joined frame loses their physical row boundaries, so
     guessing could click another action.
 
-    Freshness is the tapped row's plain text as the live frame carries it, links as
-    Markdown, with the rows of text running up to it (`expected_text`), not the whole frame:
-    a working agent's spinner and timers repaint the screen several times a second, so
-    the frame a phone painted is always gone by the time its tap arrives. What must not
-    change is the row under the finger, trailing spaces included, and what it answers: a
-    "Yes" that kept its place under "Delete draft 1?" is not one under "Delete draft 2?".
-    A line wrapped in from history reads longer on the phone than its screen row, so a tap
-    on it or on the rows of text below it is refused, as is a tap on history above a blank
-    screen. The row as the phone shows it
-    (`expected_shown`, links as their label) must also read as tmux shows it, or its
+    Freshness is the tapped row alone, its plain text as the live frame carries it, links
+    as Markdown (`expected_text`), trailing spaces included: a working agent's spinner and
+    timers repaint the screen several times a second, often on the row right above a
+    control, so the frame a phone painted, or the text above the tap, has changed by the
+    time the tap arrives. A line wrapped in from history reads longer on the phone than
+    its screen row, so a tap on it is refused, as is a tap on history above a blank
+    screen. The row as the phone shows it (`expected_shown`, links as their label) must
+    also read as tmux shows it, or its
     columns are not tmux's: a Markdown link printed as text, say, shows shorter on the
     phone. A tab opened before this daemon names only its frame (`expected_frame`), which
     must then be unchanged, and the row free of links (a hyperlink, or Markdown it would
@@ -2034,14 +2032,8 @@ def click(pane_id: str, from_bottom: int, col: int, *,
             fresh = (frame_id(*old) == expected_frame and f"\n{old[0]}".endswith(f"\n{visible}")
                      and _materialize_links(tapped) == tapped and not _shown_as_link(tapped))
         else:
-            plain = [_ANSI.sub("", _materialize_links(r)) for r in rows]
-            top = row  # the rows with text running up to the tapped one, which may go on
-            while top > 1 and plain[top - 2].strip(" "):  # above the screen if they start it
-                top -= 1
-            seen = "\n".join(plain[top - 1:row])
-            fresh = expected_text is not None and _ANSI.sub("", tapped) == expected_shown and (
-                expected_text == seen
-                or (top == 1 and f"\n{expected_text}".endswith(f"\n{seen}")))
+            fresh = (expected_text == _ANSI.sub("", _materialize_links(tapped))
+                     and expected_shown == _ANSI.sub("", tapped))
         if not fresh:
             return False
         # tmux cannot atomically compare output and inject input.
