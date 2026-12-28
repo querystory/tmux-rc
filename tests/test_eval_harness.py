@@ -518,6 +518,10 @@ def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
     seen = []
     monkeypatch.setattr(classifier, "parser_prompt", classifier.parser_prompt)  # restored after
     monkeypatch.setattr(cli, "run_corpus", lambda run, samples, jobs: seen.extend(samples) or [])
+    monkeypatch.setattr(sys, "argv", ["eval"])
+    cli.main()
+    assert {s.bootstrap for s in seen} == {True, False}  # a plain run grades both kinds
+    seen.clear()
     prompt = Path(classifier.__file__).with_name("parser_prompt.txt")
     monkeypatch.setattr(sys, "argv", ["eval", "--prompt", str(prompt)])
     cli.main()

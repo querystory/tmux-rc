@@ -539,15 +539,17 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
     (only if it's worth the judge call — always, so the judge signal is present even
     when structured already failed) run the free-text judge. Pass = both."""
     candidate = run_classifier(sample, classify_llm)
-    # A summary sample has no badges: its only structured fact is that a summary came back.
-    struct_ok, diffs = ((bool(candidate), [] if candidate else ["summary: none came back"])
-                        if sample.bootstrap else score_structured(candidate, sample.expected))
-    # Opt-in: the rows a tap is held to (classify.question_rows) must hold the command the
-    # question approves.
-    held, q = (sample.expected.get("question") or {}).get("rows_hold"), candidate.get("question")
-    rows = classify_mod.question_rows(q if isinstance(q, dict) else {}, sample.capture)
-    if held and held not in rows:
-        struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
+    if sample.bootstrap:  # a summary sample has no badges: only whether a summary came back
+        struct_ok, diffs = bool(candidate), [] if candidate else ["summary: none came back"]
+    else:
+        struct_ok, diffs = score_structured(candidate, sample.expected)
+        # Opt-in: the rows a tap is held to (classify.question_rows) must hold the command
+        # the question approves.
+        q = candidate.get("question")
+        held = (sample.expected.get("question") or {}).get("rows_hold")
+        rows = classify_mod.question_rows(q if isinstance(q, dict) else {}, sample.capture)
+        if held and held not in rows:
+            struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
     judge_ok, reason = judge_freetext(sample, candidate, judge_llm)
     return Result(
         name=sample.name,

@@ -285,7 +285,7 @@ actually hit:
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 | `437_bootstrap_summary_not_mood` | synthetic: a session summary whose user mostly swears at a CLI's approval prompts → the summary tells the three settings fixed, not the user's mood |
 | `438_bootstrap_codex_summary_not_mood` | synthetic: the same in Codex, about a notifier's popups → the three places it was configured, not the user's mood |
-| `439_bootstrap_summary_no_problem` | synthetic: a routine feature request with nothing broken → the summary leads with the work done, inventing no problem |
+| `439_bootstrap_summary_no_problem` | synthetic: a routine feature request with nothing broken → the summary tells the work and invents no problem |
 | `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
@@ -320,8 +320,9 @@ corpus dir, and `tests/test_public_data.py` rejects the usual tells.
 ## Running it
 
 The production parser composes `openbus/parser_prompt.txt` with the Codex, Claude,
-Gemini, and omp fragments beside it. Eval uses that same loader. For `--prompt` A/B runs,
-provide the composed text, not a template containing fragment placeholders.
+Gemini, and omp fragments beside it. Eval uses that same loader: a `--prompt` file's
+fragment placeholders resolve against the files beside it, so
+`--prompt openbus/parser_prompt.txt` is the production baseline.
 LLM captures label `[visible screen]` after history; synthetic samples should place
 that boundary explicitly when testing scrollback behavior. The capture layer splits
 physical tmux ranges before joining wrapped rows, not by counting joined text lines.
