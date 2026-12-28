@@ -2263,6 +2263,7 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
             ("codex", codex.replace(composer, f"› chart the tides\n\n• Charted.\n\n{composer}"),
              (None, None)),
             ("codex", codex.replace(composer, f"› chart the tides\n\n{composer}"), (None, None)),
+            ("codex", codex.replace(composer, f"• Charted.\n\n{composer}"), (None, None)),
             ("gemini", gemini, (None, None))):
         for said in ({}, {"fresh": True}):
             r = classify(_pane(tool), f"{VISIBLE_SCREEN}\n{shown}",
@@ -2292,10 +2293,10 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
     r = classify(_pane("claude"), typed, _llm({**fresh}))
     assert not {"fresh", "resumable"} & r.keys()
     # Panels under the box, ruled off as wide as it, are not in it: Resume stays.
-    # So with a title shortening the rule atop the box.
+    # So with a title on the rule atop the box, however long.
     panels = f"{_NEW_SESSION}\n  {'─' * 40}\n  Active sessions:\n  live  Water the seedlings"
-    titled = panels.replace("─" * 40 + "\n❯", "─" * 26 + " seedlings ─\n❯")
-    for screen in (panels, titled):
+    titled = [panels.replace("─" * 40 + "\n❯", "─" * n + " seedlings ─\n❯") for n in (26, 40)]
+    for screen in (panels, *titled):
         assert classify(_pane("claude"), screen, _llm({**fresh})).get("resumable") is True
     # A box with no bottom rule on screen runs to the screen's end: a draft there, a short
     # typed rule included, is draft. So is Claude's turn stamp under the welcome.
