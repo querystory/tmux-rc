@@ -27,7 +27,7 @@ import time
 import unicodedata
 import uuid
 from collections import deque
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -1238,10 +1238,17 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
     The result names the pane and the question it put off, so the voice can say which."""
     from .server import MAX_SNOOZE_SECONDS, SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
 
-    pane, hours, ask = args.get("pane_id"), args.get("hours"), args.get("ask_id")
-    if (set(args) - {"pane_id", "hours", "ask_id"} or not isinstance(pane, str)
-            or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))):
+    pane, hours, ask, until = (args.get(k) for k in ("pane_id", "hours", "ask_id", "until"))
+    if (set(args) - {"pane_id", "hours", "ask_id", "until"} or not isinstance(pane, str)
+            or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))
+            or not (until is None or isinstance(until, str))):
         return {"status": "rejected", "reason": "malformed call"}
+    if until:  # a local clock time ("until 9 tomorrow"): the daemon's clock, not the model's
+        try:
+            end = datetime.fromisoformat(until)
+        except ValueError:
+            return {"status": "rejected", "reason": "until is not an ISO date and time"}
+        hours = ((end if end.tzinfo else end.astimezone()).timestamp() - time.time()) / 3600
     if hours is not None and not 0 < hours <= MAX_SNOOZE_SECONDS / 3600:
         return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
     digest = watcher.digest()
@@ -1257,16 +1264,17 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
     if ask != _ask_token(d):
         return {"status": "rejected", "reason": "the question changed; read its new one to the "
                 "user before snoozing it"}
-    status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
-                    d.get("birth") or "", d["ask_id"], stop=stop)
+    end = None if hours is None else time.time() + hours * 3600
+    status = snooze(watcher, push, pane, end, d.get("birth") or "", d["ask_id"], stop=stop)
     warn = {"note": "its notification could not be reset, so it may not notify again when "
                     "the snooze ends: tell the user"} if status == "unreset" else {}
     if status not in {"ok", "unreset"}:
         return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
     return {**warn, "status": "snoozed", "pane": _pane_name(d, digest),
             "question": d.get("question"),
-            "until": ("until its question changes" if hours is None else
-                      f"for {hours:g} hours, or until its question changes if that is sooner")}
+            "until": ("until its question changes" if end is None else time.strftime(
+                "until %a %b %d %H:%M %Z", time.localtime(end))
+                + ", or until its question changes if that is sooner")}
 
 
 def _read_pane(args: dict, watcher, rec: dict) -> dict:
@@ -1298,10 +1306,11 @@ def _read_pane(args: dict, watcher, rec: dict) -> dict:
 
 
 def _iso(t: float) -> str:
-    """A time as ISO 8601 to the microsecond, in UTC as transcripts write theirs; "unknown"
-    for one past what a date can hold (a page may stamp itself year 9999)."""
+    """A time as ISO 8601 to the microsecond, with the local offset, so a time of day the
+    user says ("until 9 tomorrow") is reckoned from the clock they live by; "unknown" for one
+    past what a date can hold (a page may stamp itself year 9999)."""
     try:
-        return datetime.fromtimestamp(t, UTC).isoformat(timespec="microseconds")
+        return datetime.fromtimestamp(t).astimezone().isoformat(timespec="microseconds")
     except (OverflowError, OSError, ValueError):
         return "unknown"
 

@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 from openbus import gpt_live, live, live_chat, live_providers
 from openbus.live_providers import LiveModel, Split, ToolCall
 
-from . import Fleet, cases, replay, score
+from . import Fleet, cases, replay, score, snoozed
 
 
 class Backend(live_chat._Chat):  # the text sessions' own tool loop
@@ -98,7 +98,7 @@ async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
     trace = await replay(Fleet.load(case), [t["say"] for t in case["turns"]], connect,
                          model=model, seconds=300)
     return [{"say": t["say"], **score(t, trace, n), "sent": trace.sends(n),
-             "snoozes": [(p, h) for turn, p, h in trace.snoozes if turn == n],
+             "snoozes": snoozed(t, trace, n),
              "wanted": t.get("snoozes", {}),
              "reply": trace.reply(n), "completed": _completed(trace, n)}
             for n, t in enumerate(case["turns"], 1)]

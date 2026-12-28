@@ -68,6 +68,9 @@
                 "screen": "• The March ledger is ready. Export it as CSV or PDF?\n\n› "}],
      "turns": [{"say": "What are tidepool release and ledger export asking me?", "sends": 0,
                 "answer": ["tidepool release", "ledger export"]},
-               {"say": "Okay, snooze those two for an hour.", "sends": 0, "snoozes": {"%13": 1, "%4": 1}}]}
+               {"say": "Okay, snooze those two for an hour.", "sends": 0, "snoozes": {"%13": 1, "%4": 1}}]},
+    {"name": "snooze_until_a_time_of_day",
+     "why": "Asked to snooze until 9 the next morning, Live counted hours from a UTC clock and the snooze ended at 1 AM. A time of day goes as the local time it names.",
+     "turns": [{"say": "Snooze tidepool release until 9 tomorrow morning.", "sends": 0, "snoozes": {"%4": "09:00"}}]}
   ]
 }
