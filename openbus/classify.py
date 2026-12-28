@@ -688,6 +688,7 @@ def _unblocked_ask(result: dict) -> None:
     if result.get("activity") == "quota_blocked":
         result.pop("question", None)
         result.pop("rewind", None)
+        result.pop("offers", None)
 
 
 def _ground_visible_fields(
@@ -777,12 +778,16 @@ def _ground_visible_fields(
         else:
             result["activity"] = "unknown"
             result["parse_ok"] = False  # Do not retire this screen after a failed re-read.
-        # Whatever sent it, a re-read's ask the agent has written past is no ask.
+        # Whatever sent it, a re-read's question the agent has written past is no question,
+        # and a reply it offers off such a message is dropped alone.
         unsupported_action = (
             result.get("question")
-            and not _supported_question(result["question"], text, result.get("tool"), pane)
-        ) or superseded_ask(result, text, reply) or (
-            result.get("rewind") and not _supported_rewind(result["rewind"], visible))
+            and (not _supported_question(result["question"], text, result.get("tool"), pane)
+                 or superseded_ask({**result, "offers": None}, text, reply))
+        ) or (result.get("rewind") and not _supported_rewind(result["rewind"], visible))
+        if isinstance(result.get("offers"), list):
+            result["offers"] = [o for o in result["offers"] if not superseded_ask(
+                {"tool": result.get("tool"), "offers": [o]}, text, reply)]
         if unsupported_action:
             for key in state_fields:
                 result.pop(key, None)

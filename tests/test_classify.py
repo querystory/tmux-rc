@@ -1247,6 +1247,16 @@ def test_an_offer_the_agent_wrote_past_is_reread(newest, kept):
     assert kept or "Paint it blue" not in calls[1]
 
 
+def test_a_reread_keeps_its_question_beside_an_offer_written_past():
+    ask, green = "Paint it blue? Say go green otherwise.", "Should I switch to blue?"
+    reads = [{"tool": "claude", "activity": "waiting", "offers": ["go green"]},
+             {"tool": "claude", "activity": "waiting", "offers": ["go green"],
+              "question": {"prompt": green}}]
+    result = classify(_pane("claude"), _kiln_screen(ask, green), lambda *_: dict(reads.pop(0)),
+                      reply=green)
+    assert result["question"]["prompt"] == green and "go green" not in result.get("offers", [])
+
+
 def test_a_command_an_older_message_handed_over_stays_offered():
     newest = "The checks passed. Run the command above to finish."
     offering = {"tool": "claude", "activity": "waiting", "waiting_on": "user",
