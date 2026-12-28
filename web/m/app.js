@@ -366,9 +366,6 @@ const plainClick = (e) => !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || 
 const inApp = (go) => (e) => { if (!plainClick(e)) return; e.preventDefault(); go(); };
 // A pane's row (either layout's) or rail icon, as its link.
 const paneLink = (a, id) => { a.href = `#${hashFor(id)}`; a.onclick = inApp(() => { leaveChatFull(); navigate(id); }); };
-// Live screens (screens.js): a card heading the dashboard at the desk, a strip atop a phone's list.
-const screensCtx = { post, reconcile, badge: (p) => badgeOf(p), link: paneLink, logos: LOGOS };
-const deskScreens = setupScreens(screensCtx), phoneScreens = setupScreens(screensCtx);
 // A full-screen chat (live.js) covers the work column: going somewhere, even the pane under it, leaves it.
 const leaveChatFull = () => $("voice-dialog").classList.contains("max") && $("voice-max").click();
 // Every user-driven move goes through here: the URL is written first, then the view is
@@ -386,6 +383,9 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
   route();
 }
 
+// Live screens (screens.js): a card heading the dashboard at the desk, a strip atop a phone's list.
+const screensCtx = { post, reconcile, badge: (p) => badgeOf(p), link: paneLink, logos: LOGOS };
+const deskScreens = setupScreens(screensCtx), phoneScreens = setupScreens(screensCtx);
 // Paints nobody asked for go through showMoves(): what they move is seen to move. The sidebar and the
 // phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's live screens and sessions.
 let listShown = false; // the first list to load is not news
