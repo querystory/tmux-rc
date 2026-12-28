@@ -269,15 +269,20 @@ def test_sender_vapid_contact_default_and_override(monkeypatch, override):
     sent = []
     monkeypatch.setattr(push, "webpush", lambda **kwargs: sent.append(kwargs))
     sender = object.__new__(push.PushSender)
-    sender._deliver(subscription(), {"title": "Question"}, "test-key")
+    sender._webpush(subscription(), {"title": "Question"}, "test-key")
     assert len(sent) == 1
     assert sent[0]["vapid_claims"]["sub"] == (override or "mailto:tmux-rc@openbus.io")
 
 
 def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, monkeypatch):
     sent = []
-    monkeypatch.setattr(push, "webpush", lambda **kwargs: sent.append(
-        (kwargs["subscription_info"]["endpoint"], json.loads(kwargs["data"]))))
+
+    def webpush(**kwargs):
+        if "Down?" in kwargs["data"]:
+            raise push.WebPushException("relay down")
+        sent.append((kwargs["subscription_info"]["endpoint"], json.loads(kwargs["data"])))
+
+    monkeypatch.setattr(push, "webpush", webpush)
     manager = push.PushManager.__new__(push.PushManager)
     manager.store = push.PushStore(tmp_path / "push.json")
     manager.subscribe(subscription(), "https://app.example.org")
@@ -287,14 +292,15 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
                "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
     # A quiet re-send refreshes buttons: Safari shows none and an iPhone banners every
     # push, so it reaches only the device that shows buttons, or an iPhone whose relay
-    # missed the first alert.
+    # missed the alert it refreshes (an earlier alert under the tag taken or not).
     quiet, sender = {**payload, "silent": True}, push.PushSender(Store())
     missed = subscription("https://web.push.apple.com/Q3/missed")
     try:
         for item in manager.store.subscriptions():
             for body in (payload, {**payload, "chat": "card"}, quiet):
                 sender._deliver(item, body, "test-key")
-        sender._deliver(missed, quiet, "test-key")
+        for body in (payload, {**payload, "body": "Down?"}, quiet, quiet):
+            sender._deliver(missed, body, "test-key")
         delivered = [len(sender.delivered(item["endpoint"]))
                      for item in manager.store.subscriptions()]
     finally:
@@ -307,7 +313,7 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
                     (subscription()["endpoint"], {**payload, "chat": "card"})] + [
         (fcm, body) for body in (payload, {**payload, "chat": "card"}, quiet)] + [
         (bare, body) for body in (payload, {**payload, "chat": "card"})] + [
-        (missed["endpoint"], quiet)]
+        (missed["endpoint"], body) for body in (payload, quiet)]
     assert delivered == [1, 2, 1]  # each push a tap may come back from is recorded
 
 

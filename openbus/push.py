@@ -273,6 +273,8 @@ class PushSender:
         # a tap brings forward without opening its address (/api/push/sent, app.js): as many
         # as a phone is likely to still be showing.
         self._delivered: deque[dict] = deque(maxlen=200)
+        # Whether each (endpoint, tag)'s relay took the latest push it was sent (_deliver).
+        self._shown: dict[tuple, bool] = {}
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -327,10 +329,14 @@ class PushSender:
     def _deliver(self, subscription: dict, payload: dict, private: str) -> bool:
         # A quiet re-send refreshes a held ask's buttons and wording. Safari shows no
         # buttons, and iOS shows every push as a new banner, so an Apple device whose relay
-        # took the first alert keeps its wording rather than get the same ask again.
-        if payload.get("silent") and _apple(subscription) and any(
-                d["tag"] == payload.get("tag") for d in self.delivered(subscription["endpoint"])):
+        # took the alert it refreshes keeps that alert's wording rather than get it again.
+        shown = (subscription["endpoint"], payload.get("tag"))
+        if payload.get("silent") and _apple(subscription) and self._shown.get(shown):
             return False
+        self._shown[shown] = sent = self._webpush(subscription, payload, private)
+        return sent
+
+    def _webpush(self, subscription: dict, payload: dict, private: str) -> bool:
         try:
             # pywebpush mutates this dict with endpoint-specific aud/exp claims,
             # so every endpoint receives the independent copy returned by the store.
