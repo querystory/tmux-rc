@@ -465,3 +465,20 @@ for (const [what, viewport, hash, url, start, below] of [
     assert.equal(await press(false), true, "at rest it takes one");
   } finally { await api.close(); }
 });
+
+test("the list paints only the agent's recommended answer, and the first once the mark is gone", { skip: !demo && "no Playwright" }, async () => {
+  let labels = ["Skip the tide table", "Redraw the map (Recommended)", "Ask the harbour"];
+  const { api, page, asking } = await open(demo.WIDE, "", "reduce", (panes, { asking }) =>
+    panes.map((p) => p.pane_id === asking.pane_id ? { ...p, question: { ...p.question, options: labels } } : p));
+  const painted = (label) => page.waitForFunction(([id, labels, label]) => { // that answer's fill is its own
+    const card = [...document.querySelectorAll("#side-list > *")].find((n) => n.querySelector(`a[href*="${id}"]`));
+    const fills = [...card?.querySelectorAll(".sb-replies button") || []].filter((b) => labels.includes(b.textContent)).map((b) => [b.textContent, getComputedStyle(b).backgroundColor]);
+    const lead = fills.find(([text]) => text === label)?.[1];
+    return fills.length === labels.length && fills.filter(([, fill]) => fill === lead).length === 1;
+  }, [encodeURIComponent(asking.pane_id), labels, label], { timeout: 8000 });
+  try {
+    await painted(labels[1]);
+    labels = labels.map((label) => label.replace(" (Recommended)", ""));
+    await painted(labels[0]);
+  } finally { await api.close(); }
+});
