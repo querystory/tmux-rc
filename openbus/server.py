@@ -3523,26 +3523,27 @@ if _scratch_dir:
         Mode, is answered once its agent is at its prompt (live.starting), so no device sends
         to an agent still starting. Held no longer than a tunnelled request may be (not at
         all without `wait`: a viewer opening shows the page meanwhile), then `waking`, with
-        the page's fields but no pane: ask again. The mark is looked for after the pane is,
-        so a launch begun during the lookup counts, and before, so one that settled during it
-        is looked up again: the panes it read may predate that one. A page the user moved (PUT)
-        never waits, once the pane found is the one they picked."""
+        the page's fields but no pane: ask again. A lookup during which the page's writer
+        changed or a launch of it began is made again: the panes it read may predate that one;
+        and one launched before it is held by its mark from then, though it settled meanwhile.
+        A page the user moved (PUT) never waits, once the pane found is the one they picked."""
         until = asyncio.get_running_loop().time() + (LIVE_HOLD_SECONDS if wait else 0)
+        writer = partial(scratch.writer, Path(_scratch_dir), name)
 
-        def look() -> tuple[dict, asyncio.Event | None, tuple | None]:
-            before = dict(live.starting)
+        def look() -> tuple[dict, asyncio.Event | None, tuple | None, bool]:
+            sid = None if archived else writer()
+            before, launched = live.starting.get(sid), live.launches[sid]
             to = scratch_maker(name, archived)
-            sid = None if archived else scratch.writer(Path(_scratch_dir), name)
-            up = live.starting.get(sid) or before.get(sid)
+            again = (None if archived else writer()) != sid or live.launches[sid] != launched
             states = list(app.state.watcher.states)
             pick = scratch.bound(states).get(name)
-            return to, up, pick and next(
-                (pick, s.get("birth")) for s in states if s.get("pane_id") == pick)
+            return to, live.starting.get(sid) or before, pick and next(
+                (pick, s.get("birth")) for s in states if s.get("pane_id") == pick), again
         while True:
-            to, up, picked = await asyncio.to_thread(look)
-            if up is None or picked == (to.get("pane"), to.get("birth")):
+            to, up, picked, again = await asyncio.to_thread(look)
+            if not again and (up is None or picked == (to.get("pane"), to.get("birth"))):
                 return to
-            if picked:  # during the lookup: look again
+            if again or picked:  # a launch, a revision or a move during the lookup: again
                 continue
             try:
                 async with asyncio.timeout_at(until):

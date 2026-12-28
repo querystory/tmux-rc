@@ -519,8 +519,10 @@ async def ready(watcher, pane: str, birth: str | None = None, alive=lambda: True
             while True:
                 state = next((s for s in watcher.states if s.get("pane_id") == pane
                               and birth in (None, s.get("birth"))), {})
-                at_prompt = state.get("activity") in ("idle", "waiting") and \
-                    state.get("tool") in AGENTS and state.get("waiting_on") != "external"
+                # Without a model (TMUXRC_NO_LLM) nothing reads a prompt: the agent's pane will do.
+                at_prompt = state.get("tool") in AGENTS and (
+                    os.environ.get("TMUXRC_NO_LLM") == "1" or (state.get("activity") in (
+                        "idle", "waiting") and state.get("waiting_on") != "external"))
                 if at_prompt or not await asyncio.to_thread(alive):
                     return
                 await asyncio.sleep(1)

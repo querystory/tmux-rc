@@ -25,7 +25,7 @@ import subprocess
 import time
 import unicodedata
 import uuid
-from collections import deque
+from collections import Counter, deque
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -1343,6 +1343,8 @@ _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 # session id -> set once its agent is at its prompt (restore.ready). Marked before its window
 # opens, so whoever finds that pane meanwhile can tell the agent in it is still starting.
 starting: dict[str, asyncio.Event] = {}
+# session id -> launches begun, so a lookup can tell one began and settled while it ran.
+launches: Counter[str] = Counter()
 
 
 def _settled(sid: str, up: asyncio.Event) -> None:
@@ -1508,6 +1510,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
             pid = await asyncio.to_thread(tmux.pane_pid, pane)
             if pid and sid not in starting:  # just opened, by hand say
                 starting[sid] = up = asyncio.Event()
+                launches[sid] += 1
                 _background(asyncio.create_task(_settle(sid, up, watcher, pane, pid)))
         return {"status": "already_running", "pane_id": pane, "pane": labels.get(pane, pane)}
 
@@ -1518,6 +1521,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     title = entry.get("title") or entry["session_id"][:8]
     name = title[:24]
     starting[sid], settling = (up := asyncio.Event()), None
+    launches[sid] += 1
     try:
         try:  # tmux can fail here too; report, don't kill the session
             pane_id, target = await asyncio.to_thread(open_window, name, argv, cwd, near, home)

@@ -692,6 +692,11 @@ def test_ready_waits_out_an_external_wait_and_ends_when_the_agent_leaves(monkeyp
     left = []
     asyncio.run(R.ready(watcher, "%5", "2", alive=lambda: left.append(1)))
     assert (len(slept), left) == (3, [1])
+    # Without a model nothing reads the prompt: the agent's pane is enough.
+    monkeypatch.setenv("TMUXRC_NO_LLM", "1")
+    watcher.states = [{"pane_id": "%5", "tool": "claude", "activity": "unknown"}]
+    asyncio.run(R.ready(watcher, "%5"))
+    assert len(slept) == 3
 
 
 def test_ready_is_a_minute_on_the_clock_however_slowly_tmux_answers(monkeypatch):

@@ -278,6 +278,16 @@ async def starting():
         return to
     server.scratch_maker = settled
     print((await asyncio.wait_for(server.scratch_pane("made"), 5))["pane"])
+    # A launch both begins and settles during the lookup: again, too.
+    watcher.states = []
+    def restarted(*args):
+        to = find(*args)
+        if not watcher.states:
+            server.live.launches["s1"] += 1
+            watcher.states = [here, other]
+        return to
+    server.scratch_maker = restarted
+    print((await asyncio.wait_for(server.scratch_pane("made"), 5))["pane"])
     # A reviser only the transcripts name is held back while it starts, too.
     (root / "revised").mkdir()
     (root / "revised" / "index.html").write_text("page")
@@ -319,7 +329,7 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
         "True", "%40", "77", "None", "True", "1",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
         "this-page-has-changed-since-it-was-opened:-open-it-again", "None", "None", "%40", "None",
-        "True", "%40", "True", "None", "True", "True", "%40", "%40", "True", "%41"]
+        "True", "%40", "True", "None", "True", "True", "%40", "%40", "%40", "True", "%41"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     single = RESUME.partition('print(tap("made")')[0] + 'print(tap("made").status_code)'
     assert _probe({**env, "TMUXRC_TARGET": "%1"}, tmp_path, single, str) == [
