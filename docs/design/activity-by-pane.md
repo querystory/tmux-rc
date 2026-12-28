@@ -32,7 +32,7 @@ phone the tool's logo stands in for its name.
 
 **Blank means the row has no run there.** A run ends where the daemon stopped covering it
 (the same COVERAGE the Activity chart uses for its gaps), so a restart or a sleeping laptop
-shows as a blank, never as a state carried forward. A blank also follows a pane that closed,
+that outlasts it shows as a blank, never as a state carried forward. A blank also follows a pane that closed,
 or precedes one not yet open; a tap tells them apart: Not open here where the daemon was watching (the
 pane was closed, or in another session or tool), No observation where it was not.
 

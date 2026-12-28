@@ -63,14 +63,14 @@ test("leaving the view focuses By pane, though the card had folded to its strip"
   } finally { await api.close(); }
 });
 
-demoTest("a resize past the phone breakpoint redraws the time axis for it", async (api) => {
-  const page = await api.open({ width: 1440, height: 900 }, "light", "#view=panes");
+demoTest("a resize past the phone breakpoint alone (not the workspace's) redraws the time axis for it", async (api) => {
+  const page = await api.open({ width: 768, height: 900 }, "light", "#view=panes");
   await page.waitForSelector("#dash-page .af-row");
   const first = () => page.locator("#dash-page .af-axis span").first().textContent();
   assert.equal(await first(), "00:00");
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 650, height: 900 });
   await page.waitForFunction(() => document.querySelector("#dash-page .af-axis span").textContent === "00");
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 768, height: 900 });
   await page.waitForFunction(() => document.querySelector("#dash-page .af-axis span").textContent === "00:00");
 });
 
