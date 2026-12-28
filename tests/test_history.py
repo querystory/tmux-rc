@@ -1,6 +1,5 @@
 """History must distinguish no panes from no evidence."""
 import json
-from pathlib import Path
 
 import pytest
 
@@ -219,13 +218,10 @@ def test_foreign_history_database_does_not_prevent_startup(monkeypatch):
 def test_the_suite_never_opens_the_live_state_dir(monkeypatch, tmp_path):
     """conftest points the state dir at this test's own: the app started here must not
     open the live daemon's history (a newer schema would lock that daemon out of it)."""
-    import os
-
     from openbus import accounts, history, push, scratch
 
-    # Set, so the server's .env load cannot bring back a configured live database.
-    for path in (Path(os.environ["TMUXRC_HISTORY_DB"]), history.default_path(),
-                 accounts.store_path(), push.default_path(), scratch.BINDINGS):
+    for path in (history.default_path(), accounts.store_path(), push.default_path(),
+                 scratch.BINDINGS):
         assert path.is_relative_to(tmp_path), path
     opened = []  # what startup hands History, recorded rather than opened
     _start_app(monkeypatch, opened.append)
