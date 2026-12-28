@@ -111,10 +111,25 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   slow.entries.paint(node, { ...pr, size: {} }, "list");
   assert.doesNotMatch(slow.seen.markup, /pr-add|pr-del/);
   const down = pane(Infinity);
-  for (let i = 0; i < 11; i++) await tick(5000);
+  await tick(0); await tick(5000);
   assert.equal(down.seen.waits.length, 2); // one fast retry, then once a minute
-  await tick(15000); down.entries.at(link); await tick(0); // past a minute after the second failure
+  await tick(60000 - 1); down.entries.at(link); await tick(0);
+  assert.equal(down.seen.waits.length, 2);
+  await tick(1); await tick(0); // the repaint due a minute on asks by itself
   assert.equal(down.seen.waits.length, 3);
+});
+
+test("an answer to an ask made before a forget doesn't overwrite the newer one", async () => {
+  globalThis.document ??= { hidden: false, addEventListener() {} };
+  const link = "https://github.com/example-org/shop-api/pull/7", pending = [];
+  const pr = (state) => ({ repo: "example-org/shop-api", number: 7, url: link, title: "Retry a payment", state, size: { code: [1, 0] } });
+  const entries = setupPrEntries({ repaint() {}, request: () => new Promise((done) => pending.push(done)) });
+  const settle = () => new Promise((done) => setTimeout(done, 10));
+  entries.at(link); await settle();
+  entries.forget(); entries.at(link); await settle(); // a merge sent: asked again
+  pending[1]({ prs: [pr("merging")], states: {}, complete: true }); await settle();
+  pending[0]({ prs: [pr("ready")], states: {}, complete: true }); await settle();
+  assert.equal(entries.at(link).state, "merging");
 });
 
 test("a Later reads the simple times people type, and anything else as the next 10pm", () => {

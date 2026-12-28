@@ -147,9 +147,9 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   function at(link) {
     const key = link.toLowerCase(), had = known.get(key);
     if (!(had?.until > Date.now()) && !document.hidden) {
-      known.set(key, { ...had, until: Date.now() + KEPT_MS });
       if (!asking || asking.length >= ASK_MAX) setTimeout(ask, 0, asking = []);
       asking.push(key);
+      known.set(key, { ...had, until: Date.now() + KEPT_MS, by: asking }); // an older ask's answer, as from before a merge, is dropped
     }
     return had?.p;
   }
@@ -158,13 +158,16 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`, {}, ASK_MS).catch(() => null);
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));
+    let next = KEPT_MS;
     for (const key of links) {
-      const p = found.get(key), full = p && Object.keys(p.size).length ? p : null;
-      const had = known.get(key), retry = !data?.complete && !(had.failed && !data); // one that failed is asked again soon, once
-      known.set(key, { p: full || (data?.complete ? null : had.p ?? (data ? undefined : null)), until: Date.now() + (retry ? FIRST_MS : KEPT_MS), failed: !data });
+      const p = found.get(key), full = p && Object.keys(p.size).length ? p : null, had = known.get(key);
+      if (had.by !== links) continue;
+      const wait = !data?.complete && !(had.failed && !data) ? FIRST_MS : KEPT_MS; // one that failed is asked again soon, once
+      next = Math.min(next, wait);
+      known.set(key, { p: full || (data?.complete ? null : had.p ?? (data ? undefined : null)), until: Date.now() + wait, failed: !data });
     }
     repaint();
-    if (!data?.complete) setTimeout(repaint, FIRST_MS);
+    if (!data?.complete) setTimeout(repaint, next); // to ask again when it is due
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
