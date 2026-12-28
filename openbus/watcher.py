@@ -1091,17 +1091,18 @@ class Watcher:
                     self.target,
                 )
             panes = [p] if p else []
+            rows = tmux.list_panes() if p else []
             if p:  # every session's row for it: an attached group sibling counts too
-                fit.release_attached([r for r in tmux.list_panes() if r.id == p.id])
+                fit.release_attached([r for r in rows if r.id == p.id])
         else:
             rows, obs_seq = self._list_panes_with_seq()
             fit.release_attached(rows)  # every session's rows: any attached one counts
             panes = tmux.dedupe_grouped(rows)
         if self._control:
             self._control.watch(panes)
-            # Terminals on two sessions compete for focus by who typed last, which no
-            # notification reports: then focus is polled even with control mode.
-            self._competing = len({p.session for p in panes if p.is_attached}) > 1
+            # Terminals on two sessions (group members too) compete for focus by who typed
+            # last, which no notification reports: then focus is polled even so.
+            self._competing = len({r.session for r in rows if r.is_attached}) > 1
         if history_server and self._checkpoints is None:
             self._load_checkpoints(history_server, None if self.target else panes)
         self._server = server

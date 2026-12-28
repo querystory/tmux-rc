@@ -54,17 +54,53 @@ class Control:
 
     def watch(self, panes: list[tmux.Pane]) -> None:
         """Keep one client on each session `panes` are filed under, and none on any other.
+
         tmux counts an attach as use of the session, and with no terminal attached its idea
         of the focused pane is the most recently used session's, so new clients attach least
-        recently used first and tmux's own pick last: the order tmux had stays the order it
-        has. Session activity has whole-second resolution; the pick breaks a tie."""
-        with self._lock:
-            if not self._closed:  # a tick still running as the watcher stops
-                self._watch(panes)
-
-    def _watch(self, panes: list[tmux.Pane]) -> None:
+        recently used first and tmux's own pick last (session activity has whole-second
+        resolution): the order tmux had stays the order it has. While that pick has no card
+        (another member of its group has, or one pane is watched) nothing attaches, since
+        that would put a session ahead of it. Nor to a session with destroy-unattached:
+        our client leaving would be its last client leaving, and tmux would kill it."""
         sessions = list(dict.fromkeys(p.session for p in panes))
-        alive = {p.id for p in panes}
+        with self._lock:  # brief: close() never waits on tmux
+            if self._closed:  # a tick still running as the watcher stops
+                return
+            wanted = self._prune(sessions, {p.id for p in panes})
+        if not wanted:
+            return
+        fmt = "#{session_activity}\t#{destroy-unattached}\t#{session_name}"
+        try:
+            *rows, picked = tmux.run("list-sessions", "-F", fmt, ";",
+                                     "display-message", "-p", "#{session_name}").split("\n")
+        except subprocess.CalledProcessError:
+            return
+        used = {name: int(at) for at, _, name in (r.split("\t", 2) for r in rows)}
+        kept = {name for _, kill, name in (r.split("\t", 2) for r in rows) if kill in ("0", "off")}
+        later = time.time() + RETRY_SECONDS
+        if picked not in sessions or picked not in kept:
+            self._retry.update(dict.fromkeys(wanted, later))
+            return
+        for name in sorted(wanted, key=lambda n: (n == picked, used.get(n, 0))):
+            if name not in kept:
+                self._retry[name] = later  # until it changes, or the session goes
+                continue
+            try:
+                c = _Client(name)
+            except OSError:
+                logger.warning("could not start a tmux control client", exc_info=True)
+                return
+            with self._lock:
+                if self._closed:
+                    self._detach(c)
+                    return
+                self._clients[name] = c
+            threading.Thread(target=self._read, args=(c,), daemon=True, name="control").start()
+            c.settled.wait(ATTACH_SECONDS)  # two attaching at once land in either order
+
+    def _prune(self, sessions: list[str], alive: set[str]) -> list[str]:
+        """Let go of clients on sessions gone or ended, forget panes gone; the sessions still
+        to attach."""
         for gone in [p for p in list(self._printed) if p not in alive]:
             self._printed.pop(gone, None)
         self._retry = {n: at for n, at in self._retry.items() if n in sessions}
@@ -76,23 +112,7 @@ class Control:
                 del self._clients[name]
                 if not c.reported:
                     self._retry[name] = now + RETRY_SECONDS
-        wanted = [n for n in sessions if n not in self._clients and self._retry.get(n, 0) <= now]
-        if not wanted:
-            return
-        try:
-            *rows, picked = tmux.run("list-sessions", "-F", "#{session_activity}\t#{session_name}",
-                                     ";", "display-message", "-p", "#{session_name}").split("\n")
-        except subprocess.CalledProcessError:
-            return
-        used = {name: int(at) for at, _, name in (r.partition("\t") for r in rows)}
-        for name in sorted(wanted, key=lambda n: (n == picked, used.get(n, 0))):
-            try:
-                c = self._clients[name] = _Client(name)
-            except OSError:
-                logger.warning("could not start a tmux control client", exc_info=True)
-                return
-            threading.Thread(target=self._read, args=(c,), daemon=True, name="control").start()
-            c.settled.wait(ATTACH_SECONDS)  # two attaching at once land in either order
+        return [n for n in sessions if n not in self._clients and self._retry.get(n, 0) <= now]
 
     def silent_since(self, session: str, pane_id: str, at: float) -> bool | None:
         """Whether `pane_id` has printed nothing since `at` (wall time), or None when no client

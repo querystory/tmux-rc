@@ -77,8 +77,11 @@ renamed, say) does move that session to the front; a command run outside tmux wi
 target would then land there.
 
 Each client also counts toward `#{session_attached}` in a user's own status line and fires
-`client-attached` hooks, and a session with `destroy-unattached` stays alive while it is
-watched. These are the price of push; none of them changes what a terminal shows.
+`client-attached` hooks. A session with `destroy-unattached` is never watched: our client
+leaving would be its last client leaving, and tmux would kill it. Nothing attaches while
+tmux's own pick has no card (one pane watched with `TMUXRC_TARGET`, or another member of its
+group on the deck), since attaching would put a session ahead of it; those fall back to
+polling. These are the price of push; none of them changes what a terminal shows.
 
 ## Alternatives rejected
 
@@ -92,8 +95,9 @@ matching and timeouts on a pipe shared with notifications, and moves every captu
 `tmux._run`, the one seam the demo server and tests swap. Ordering costs little here:
 output is stamped when we read it, which is always after tmux applied it to the grid, and
 compared with the time the capture started. A capture racing output only adds a capture;
-output still queued in the pipe when a tick decides waits one more tick, since it is
-stamped later than the last capture whenever it is read. Worth revisiting if capture forks
+output still queued in the pipe when a tick decides is picked up by the first tick after
+it is read, since it is stamped later than the last capture whenever that is (a long
+backlog can hold a pane's screen back for several ticks). Worth revisiting if capture forks
 become the cost.
 
 **Waking a tick on output.** A working agent repaints its spinner ten times a second, so

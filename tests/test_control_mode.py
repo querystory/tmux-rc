@@ -1,6 +1,8 @@
 """Control mode on a private tmux server: which panes printed, focus moves, and that the
 watchers are nobody at a terminal and change nothing about a session."""
 
+import os
+import subprocess
 import threading
 import time
 
@@ -65,3 +67,29 @@ def test_a_publish_marks_the_latest_focus_read(monkeypatch):
     w._publish_states([{"pane_id": p, "tmux_active": p == ticked} for p in ("%1", "%2")],
                       record_history=False)
     assert [s["tmux_active"] for s in w.states] == [False, True]
+
+
+def test_never_attaches_where_leaving_would_kill_or_reorder(private_tmux):
+    """While tmux's own pick has no card, attaching anything would put a session ahead of it;
+    and a destroy-unattached session would die when our client, its last, leaves."""
+    private_tmux("-s", "old", "cat")
+    private_tmux("-s", "new", "cat")  # tmux's pick
+    c = control.Control(lambda: None)
+    terminal = None
+    try:
+        c.watch([p for p in tmux.list_panes() if p.session == "old"])
+        assert tmux.run("list-clients") == ""
+        terminal = subprocess.Popen(  # someone at a terminal on "new", which they set to go
+            ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "-C", "attach", "-t", "new"],
+            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+        until(lambda: tmux.run("list-clients") != "")
+        tmux.run("set-option", "-t", "new", "destroy-unattached", "on")
+        c._retry.clear()
+        c.watch(tmux.list_panes())
+        assert len(tmux.run("list-clients").splitlines()) == 1
+    finally:
+        c.close()
+        if terminal:
+            terminal.terminate()
+            terminal.wait()
+    until(lambda: tmux.run("list-sessions", "-F", "#{session_name}") == "old")  # theirs went
