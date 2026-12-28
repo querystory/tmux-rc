@@ -982,7 +982,9 @@ const mic = (level, n) => { for (let i = 0; i < n; i++) worklets[0].port.onmessa
 sockets[0].onmessage({data: JSON.stringify(
   {type: 'status', status: 'listening', talk_over: 'phone'})});
 const loud = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base64');
-mic(0.001, 100); say('audio', loud); mic(0.4, 100);
+mic(0.001, 100); say('audio', loud);
+ctx.currentTime = ctx.sources.at(-1).startedAt + 0.01;  // while that audible chunk plays
+mic(0.4, 6); mic(0.001, 20); mic(0.4, 100);  // a cough, then sustained noise
 assert.ok(ctx.sources.every((s) => !s.stopped), 'mic sound alone stops nothing');
 const rows = document.getElementById('voice-log').children.length;
 sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: '', sample_rate: 16000})});
