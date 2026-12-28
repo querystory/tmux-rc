@@ -781,7 +781,8 @@ def test_the_ledger_hard_linked_under_another_name_stays_out(home, monkeypatch):
     old = home("old")
     monkeypatch.delenv("TMUXRC_METRICS_LOG")
     write(Path(config.metrics_log()), "ledger")
-    for alias in ("pages/costs.jsonl", ".config/tmux-rc/costs.jsonl", ".claude/costs.jsonl"):
+    for alias in ("pages/costs.jsonl", ".config/tmux-rc/costs.jsonl", ".claude/costs.jsonl",
+                  ".local/share/tmux-rc/costs.jsonl"):
         (old / alias).parent.mkdir(parents=True, exist_ok=True)
         (old / alias).hardlink_to(config.metrics_log())
     write(old / "pages/demo/index.html")
