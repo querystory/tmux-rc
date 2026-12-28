@@ -107,6 +107,26 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
     assert why == ended or (ended == "" and why.startswith("waiting for the user"))
 
 
+@pytest.mark.parametrize(("app", "report", "means"), [
+    ({"sure": True}, {}, (7, "app")), ({}, {"sure": True}, (7, "report")),
+    ({}, {"same": [9]}, (9, "report")), ({"like": [8]}, {"same": [9]}, (9, "report")),
+    ({"same": [8]}, {"same": [9]}, "2 controls"), ({"now": "Close"}, {}, 'now "Close"'),
+    ({}, {}, 'no control "Merge"')])
+def test_a_step_finds_its_control_by_number_or_else_by_name_in_the_app_and_a_report(
+        app, report, means):
+    dive = D.Dive(None)
+
+    async def on(frame, _):
+        return {"now": None, "same": [], "like": [], **(app if frame == "app" else report)}
+    dive._on = on
+    looking = dive._meant({"ref": 7, "name": "Merge"}, ["app", "report"])
+    if isinstance(means, str):
+        with pytest.raises(D.RefusedError, match=means):
+            asyncio.run(looking)
+    else:
+        assert asyncio.run(looking) == means
+
+
 ACTS = [  # merge, send, close, delete, and what no one has thought of
     ("POST", "/api/panes/%1/send", {"json": {"keys": "C-c", "literal": False}}),
     ("POST", "/api/panes/%1/compose", {"files": {"text": (None, "Merge PR #7")}}),

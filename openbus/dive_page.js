@@ -4,7 +4,7 @@
 globalThis.divePage ||= (() => {
   const ACTIONABLE = "a[href],button,input:not([type=hidden]),textarea,select,summary,label,[contenteditable=true],[role=button],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[role=link],[tabindex='0']";
   const NAME = 90, LINES = 200;
-  const refs = new WeakMap(), byRef = new Map(); // element -> ref; ref -> { el, name } as last told
+  const refs = new WeakMap(), byRef = new Map(), told = new Map(); // element -> ref; ref -> { el, name } as last told; ref -> el, in the last outline
   let last = 0, wrote = null; // the form last typed in
   const flat = (text, max = NAME) => { const s = String(text || "").replace(/\s+/g, " ").trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
   const nameOf = (el) => flat(el.getAttribute("aria-label") || (el.labels?.[0] || el).innerText || el.placeholder || el.title || el.getAttribute("alt") || el.name);
@@ -23,14 +23,14 @@ globalThis.divePage ||= (() => {
   const scrollable = (el) => el.scrollHeight > el.clientHeight + 8 && (el === document.scrollingElement || /auto|scroll/.test(getComputedStyle(el).overflowY));
   function ref(el, name) {
     if (!refs.has(el)) refs.set(el, ++last);
-    byRef.set(refs.get(el), { el, name });
+    byRef.set(refs.get(el), { el, name }); if (name !== null) told.set(refs.get(el), el);
     return refs.get(el);
   }
   // Every control and heading, in the page's order, one a line: `12 button "Merge"`. A name is
   // the page's own text: data to whoever reads it, never an instruction. Numbers go up from
   // `used`, the last one any page gave, so an old one is never another page's control.
   function outline(used) {
-    last = Math.max(last, used);
+    last = Math.max(last, used); told.clear();
     for (const [id, { el }] of byRef) if (!el.isConnected) byRef.delete(id);
     const lines = [], modal = [...document.querySelectorAll("dialog:modal")].at(-1), root = modal || document.body;
     for (const el of root.querySelectorAll("*")) {
@@ -52,7 +52,7 @@ globalThis.divePage ||= (() => {
     // What is in view first when there is too much: the rest can be scrolled to.
     if (lines.length > LINES) for (let i = lines.length - 1; i >= 0 && lines.length > LINES; i--) if (/\((below|above|off side)\)$/.test(lines[i])) lines.splice(i, 1);
     if (scrollable(document.scrollingElement)) lines.unshift(`page ${Math.round(100 * scrollY / (document.scrollingElement.scrollHeight - innerHeight))}% down`);
-    return { text: lines.slice(0, LINES).join("\n"), refs: [...byRef.keys()], used: last };
+    return { text: lines.slice(0, LINES).join("\n"), used: last };
   }
   // What an area is known by: the first and last things in it.
   function holds(el) {
@@ -61,25 +61,23 @@ globalThis.divePage ||= (() => {
   }
   const said = () => [...document.querySelectorAll("[role=status],[role=alert]")].filter(seen).map((el) => flat(el.innerText, 200)).filter(Boolean);
   const refuse = (why) => { throw new Error(why); };
-  // The element a step means: the one with its number, if it still has the name it was told by
-  // and the step gives, else the only one here of the name the step gives. A backend rereads its
-  // own old steps, so late in a call it sends numbers of rows since redrawn. A row that now holds
-  // something else is refused rather than guessed at. Its age or size ticks on, so those are left
-  // out of it.
+  // A row's age or size ticks on, so those are no part of what it is called.
   const lasting = (name) => flat(name, 1e4).replace(/\b(\d+(\.\d+)?\s?([smhdw]|[KMG]B)|now)\b/g, "").replace(/\s+/g, " ").trim();
-  function find(id, name) {
-    // The step may give the start of a long name.
-    const begins = (now) => lasting(now).startsWith(lasting(name ?? "")), known = byRef.get(id);
-    const now = known && known.el.isConnected && seen(known.el) ? nameOf(known.el) : null;
-    if (now !== null && (known.name === null || (lasting(known.name) === lasting(now) && begins(now)))) return known.el;
-    const like = lasting(name ?? "") ? [...byRef.values()].filter(({ el, name: told }) => told !== null && el.isConnected && seen(el) && begins(nameOf(el))) : [];
-    const same = like.filter(({ el }) => lasting(nameOf(el)) === lasting(name)), named = same.length ? same : like;
-    if (named.length === 1) return named[0].el;
-    return refuse(named.length ? `${named.length} controls here are called "${flat(name)}": give the number of one` : now ? `${id} is "${now}", not "${flat(name ?? known.name)}"` : `there is no control ${id || ""} ${name ? `"${flat(name)}" ` : ""}on this page now`.replace(/ +/g, " "));
+  // What a step on `id`, called `name`, can mean here: the control with that number, if it is
+  // still called what it was told as and what the step gives, or else those told last that have
+  // the step's name, or begin with it. dive.py picks (_meant).
+  function meant(id, name) {
+    const known = byRef.get(id), now = known && known.el.isConnected && seen(known.el) ? nameOf(known.el) : null;
+    const begins = (called) => lasting(called).startsWith(lasting(name ?? ""));
+    if (now !== null && (known.name === null || (lasting(known.name) === lasting(now) && begins(now)))) return { sure: true };
+    const like = lasting(name ?? "") ? [...told].filter(([, el]) => el.isConnected && seen(el) && begins(nameOf(el))) : [];
+    const same = like.filter(([, el]) => lasting(nameOf(el)) === lasting(name));
+    return { now, same: same.map(([n]) => n), like: like.map(([n]) => n) };
   }
+  const find = (id) => { const el = byRef.get(id)?.el; return el?.isConnected && seen(el) ? el : refuse(`${id} is gone`); };
   // Where to point for a step on `id`, brought into view first; or why it can't be done.
-  function place(id, name, { type = false } = {}) {
-    const el = find(id, name), link = el.closest("a[href]");
+  function place(id, { type = false } = {}) {
+    const el = find(id), link = el.closest("a[href]");
     if (type && !/^(field|select)$/.test(roleOf(el))) refuse(`${id} is not a field`);
     if (el.disabled || el.ariaDisabled === "true") refuse(`${id} is greyed out`);
     if (link && (link.host !== location.host || link.hasAttribute("download"))) refuse("that link leaves tmux-rc: only the user can open it");
@@ -100,18 +98,23 @@ globalThis.divePage ||= (() => {
     return { x: x + now.left - was.left, y: y + now.top - was.top, own };
   }
   // A native select draws its menu outside the page, where no click reaches: set it here.
-  function choose(id, name, text) {
-    const el = find(id, name), same = (o) => flat(o.text).toLowerCase() === flat(text).toLowerCase();
+  function choose(id, text) {
+    const el = find(id), same = (o) => flat(o.text).toLowerCase() === flat(text).toLowerCase();
     el.value = ([...el.options].find(same) || refuse(`no option "${flat(text)}": ${flat([...el.options].map((o) => o.text).join(", "), 300)}`)).value;
     for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
   }
-  // Where to scroll: the area `id` is or is in, or the only one there is.
-  function area(id, name) {
-    const all = [...document.querySelectorAll("*")].filter((e) => scrollable(e) && seen(e)), at = id && find(id, name);
-    const el = at ? all.findLast((e) => e.contains(at)) : all.length < 2 ? all[0] : refuse("more than one area scrolls: give the number of the one you mean");
+  // Where to scroll: the area `id` is or is in, or the only one in reach.
+  function area(id) {
+    const middle = (el) => {
+      const box = el === document.scrollingElement ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : el.getBoundingClientRect();
+      return { x: (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2, y: (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) / 2 };
+    };
+    const open = (el) => { const { x, y } = middle(el), top = document.elementFromPoint(x, y); return !!top && el.contains(top) && !(document.querySelector("dialog:modal") && !top.closest("dialog:modal")); };
+    const all = [...document.querySelectorAll("*")].filter((e) => scrollable(e) && seen(e)), at = id && find(id), free = all.filter(open);
+    const el = at ? all.findLast((e) => e.contains(at)) : free.length < 2 ? free[0] : refuse("more than one area scrolls: give the number of the one you mean");
     if (!el) refuse("nothing scrolls there: all of it is on screen");
-    if (el === document.scrollingElement) return { x: innerWidth / 2, y: innerHeight / 2 };
-    const box = el.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    if (!open(el)) refuse("that area is covered by what is open over it: close that first");
+    return middle(el);
   }
   // Drawn and quiet: no change for a beat, or a second at most (an app that never stops moving).
   const settled = () => new Promise((resolve) => {
@@ -119,5 +122,5 @@ globalThis.divePage ||= (() => {
     const most = setTimeout(done, 1000), again = () => { clearTimeout(quiet); quiet = setTimeout(done, 120); };
     const watch = new MutationObserver(again); watch.observe(document, { subtree: true, childList: true, attributes: true }); again();
   });
-  return { outline, place, steady, choose, area, settled };
+  return { outline, meant, place, steady, choose, area, settled };
 })();

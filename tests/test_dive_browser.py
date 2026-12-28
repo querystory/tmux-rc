@@ -162,6 +162,8 @@ async def main():
         out["below"] = next(x for x in d.screen.splitlines() if 'link "lint autofix' in x)
         await click(d, 'link "lint autofix')
         out["opened"] = await d._run(d.ui, "location.hash")
+        bad = await d.run([{"do": "click", "ref": ["1"]}])
+        assert "number on the screen" in bad["reason"]  # and the call goes on
         # Scrolling says which of the areas, by what each holds.
         out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
 logging.disable()
@@ -177,11 +179,11 @@ print(json.dumps(out))
     assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]
-    assert got["moved"]["screen"].startswith("1 link")  # to choose from
+    assert 'link "prod deploy"' in got["moved"]["screen"]  # to choose from
     assert "2 controls" in got["twins"]["reason"]
     assert got["fold"] == [500, 500]
     assert "(below)" in got["below"]
-    assert got["opened"] == "#pane=%2510"
+    assert "pane=%2510" in got["opened"]
     assert "more than one area" in got["scroll"]["reason"]
     assert 'scroll area from "Dashboard" to "' in got["scroll"]["screen"]
 

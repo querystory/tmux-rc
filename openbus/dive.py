@@ -350,7 +350,6 @@ class Dive:
         self.asked: list[asyncio.Future] = []
         self.held: list[asyncio.Future] = []
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
-        self.refs: dict[int, str] = {}  # a control's number on the screen last told -> its frame
         self.used = 0  # the last number given: none is given twice
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
@@ -360,6 +359,7 @@ class Dive:
         self.jpeg = ""
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()  # one ui call at a time
+        self.looking = asyncio.Lock()
         self.hands = asyncio.Lock()  # and one step, or one tap of the user's, within it
 
     # The requests it makes (Gate).
@@ -512,21 +512,20 @@ class Dive:
     async def _outline(self, frame: str) -> str:
         got = await self._on(frame, f"outline({self.used})")
         self.used = got["used"]
-        self.refs.update(dict.fromkeys(got["refs"], frame))
         return got["text"]
 
     async def look(self) -> str:
         """The outline of all that shows, sent on when it is news."""
-        main, inner = await self._frames()
-        self.refs = {}
-        screen = await self._outline(main)
-        if inner:
-            try:
-                page = await self._outline(inner["id"])
-            except StepError as e:
-                page = f"({e})"
-            screen += (f"\n\nInside the scratch page {inner['url'].removeprefix(self.base)}:"
-                       f"\n{page}")
+        async with self.looking:  # or two would give out the same numbers
+            main, inner = await self._frames()
+            screen = await self._outline(main)
+            if inner:
+                try:
+                    page = await self._outline(inner["id"])
+                except StepError as e:
+                    page = f"({e})"
+                screen += (f"\n\nInside the scratch page {inner['url'].removeprefix(self.base)}:"
+                           f"\n{page}")
         if screen != self.screen:
             self.screen = screen
             if self.looked:
@@ -597,19 +596,41 @@ class Dive:
                 if len(await self.look()) == len(before) > 0 and "\n" in before:
                     return
 
+    async def _meant(self, step: dict, frames: list[str]) -> tuple[int, str]:
+        """The control a step is for, and its frame: the one with its number, or else the only
+        one on screen with its name. The backend rereads its own old steps, so late in a call it
+        sends numbers of rows since redrawn. One that now holds something else, or a name two
+        controls have, is refused rather than guessed at."""
+        ref, name = step.get("ref") or 0, step.get("name")
+        if type(ref) is not int or not isinstance(name, str | None):
+            raise RefusedError("ref is a control's number on the screen, and name its name")
+        got = [(await self._on(frame, f"meant({ref}, {json.dumps(name)})"), frame)
+               for frame in frames]
+        for one, frame in got:
+            if one.get("sure"):
+                return ref, frame
+        same, like = ([(n, f) for one, f in got for n in one[k]] for k in ("same", "like"))
+        if len(found := same or like) == 1:
+            return found[0]
+        now = next((one["now"] for one, _ in got if one["now"]), None)
+        raise RefusedError(
+            f"{len(found)} controls here are called {json.dumps(name)}: give the number of one"
+            if found else f"{ref} is now {json.dumps(now)}, not what the step is for" if now
+            else f"there is no control {json.dumps(name or ref)} on this page now")
+
     async def _do(self, step: dict) -> None:
-        what, ref = step.get("do"), step.get("ref") or 0
+        what = step.get("do")
         main, inner = await self._frames()
-        in_page = inner and (self.refs.get(ref) == inner["id"] if ref else what == "scroll")
-        frame, x0, y0 = (inner["id"], inner["x"], inner["y"]) if in_page else (main, 0, 0)
-        name = json.dumps(step["name"]) if isinstance(step.get("name"), str) else "undefined"
-        ref = json.dumps(ref)
+        ref, frame = 0, inner["id"] if inner else main  # what a scroll of no named area scrolls
+        if what in ("click", "type") or step.get("ref"):
+            ref, frame = await self._meant(step, [main, *([inner["id"]] if inner else ())])
+        x0, y0 = (inner["x"], inner["y"]) if inner and frame == inner["id"] else (0, 0)
         if what in ("click", "type"):
             typing = json.dumps(what == "type")
-            at = await self._on(frame, f"place({ref}, {name}, {{ type: {typing} }})")
+            at = await self._on(frame, f"place({ref}, {{ type: {typing} }})")
             if at["select"] and what == "type":
                 text = json.dumps(str(step.get("text") or ""))
-                await self._on(frame, f"choose({ref}, {name}, {text})")
+                await self._on(frame, f"choose({ref}, {text})")
                 return
             await self.click(x0 + at["x"], y0 + at["y"])
             if what == "type":
@@ -619,7 +640,7 @@ class Dive:
                 if step.get("enter"):
                     await self._key("Enter", 13)
         elif what == "scroll":
-            at = await self._on(frame, f"area({ref}, {name})")
+            at = await self._on(frame, f"area({ref})")
             by = {"up": -0.8 * HEIGHT, "top": -1e6, "bottom": 1e6}.get(step.get("to"), 0.8 * HEIGHT)
             await self.scroll(x0 + at["x"], y0 + at["y"], by)
         elif what == "key":
