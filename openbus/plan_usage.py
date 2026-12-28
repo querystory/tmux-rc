@@ -22,11 +22,11 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import suppress
-from datetime import datetime
 from functools import partial
 from pathlib import Path
 
 from . import antigravity, expunge, google_quota, tmux
+from .google_quota import OPENER, _epoch, window_name
 
 logger = logging.getLogger(__name__)
 POLL = 60  # Codex logs are local and cheap; the Claude endpoint is still CLAUDE_TTL
@@ -48,14 +48,6 @@ CODEX_FILES = 20  # bounds the scan when recent logs hold no limits event at all
 SPARK_POINTS = 120  # samples sent per window: a sidebar sparkline's width, not a week of polls
 USED_DAYS = 30  # how far back a Google model family's use keeps it shown: the usage view's range
 PACE_BASIS = 0.2  # of a window: early on, a pace is the use so far over at least this long
-
-
-def window_name(minutes: int) -> str:
-    return f"{minutes // 1440}d" if minutes % 1440 == 0 else f"{minutes // 60}h"
-
-
-def _epoch(stamp: str) -> float:
-    return datetime.fromisoformat(stamp).timestamp()
 
 
 def canonical(config: str) -> str:
@@ -85,20 +77,16 @@ def _agent(pid: str, tool: str) -> str:
     return next(_iter_agents(pid, tool), pid)
 
 
-def _agents(pid: str, tool: str) -> list[str]:
-    return list(_iter_agents(pid, tool))
-
-
 def personal_agy(pid: str) -> bool:
     """Whether agy runs under this pane now on its personal login, not gcloud ADC: what a
     restart on the ADC launcher would replace (server.new_window)."""
-    agy = [p for p in _agents(pid, "agy") if _foreground(p)]
+    agy = [p for p in _iter_agents(pid, "agy") if _foreground(p)]
     return bool(agy) and not google_quota.adc("antigravity", _environ(agy[0], ("AGY_ADC_AUTH",)))
 
 
 def _foreground(pid: str) -> bool:
     """Whether the process's group holds its terminal: not a job suspended behind another."""
-    stat = tmux.proc_read(pid, "stat").rpartition(")")[2].split()  # state ppid pgrp ... tpgid
+    stat = tmux.proc_stat(pid)  # state ppid pgrp ... tpgid
     return len(stat) > 5 and stat[2] == stat[5]
 
 
@@ -214,8 +202,8 @@ def codex_samples(event: dict) -> list[dict]:
             continue
         resets = w.get("resets_at") or (t + w["resets_in_seconds"] if "resets_in_seconds" in w
                                         else None)
-        out.append({"window": window_name(w["window_minutes"]),
-                    "seconds": w["window_minutes"] * 60, "t": t,
+        seconds = w["window_minutes"] * 60
+        out.append({"window": window_name(seconds), "seconds": seconds, "t": t,
                     "pct": float(w["used_percent"]), "resets_at": resets})
     return out
 
@@ -285,14 +273,6 @@ def oauth_account(config: Path, env: dict) -> dict:
     except (OSError, ValueError, AttributeError):
         return {}
     return account if isinstance(account, dict) else {}
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_):  # urllib would carry the token to any redirect target
-        return None  # so a 3xx is an HTTPError: "unavailable"
-
-
-OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def token(config: Path, now: float) -> str:

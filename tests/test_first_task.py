@@ -6,6 +6,7 @@ import json
 import pytest
 
 from openbus import first_task
+from tests.helpers import jsonl
 
 
 def at(minute, second=0):
@@ -66,9 +67,7 @@ def antigravity():
 
 
 def read(tmp_path, icon, records):
-    path = tmp_path / "record.jsonl"
-    path.write_text("".join(json.dumps(r) + "\n" for r in records))
-    return first_task.read(icon, path)
+    return first_task.read(icon, jsonl(tmp_path / "record.jsonl", records))
 
 
 @pytest.mark.parametrize(("icon", "record"), [

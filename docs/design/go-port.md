@@ -121,8 +121,7 @@ dependency needed**; chi/echo would be gratuitous for ~9 routes). The pieces:
   static typing fights the design: the whole point of the current pipe is that a new
   prompt field lights up in the frontend with zero backend change, and Go's instinct
   would be to define a struct. **Resist it** — keep the passthrough as `json.RawMessage`
-  and the property survives. (`models.py`'s `PaneState` is already vestigial — the code
-  pipes dicts, not `PaneState` — so there is nothing to translate there anyway.)
+  and the property survives.
 - **Multipart image upload:** `r.ParseMultipartForm` / `r.FormFile` — the direct
   analogue of `python-multipart`'s `UploadFile`. The size cap, mime check, and disk
   staging are straightforward.
@@ -171,13 +170,6 @@ text beats image on accuracy/cost/latency, so "the image switch stays wired but 
 **Go shape:** `image`, `image/png`, and `golang.org/x/image/font` for monospace glyph
 drawing — a direct Pillow analogue. But given it's *off*, the right move is **don't port
 it in the first pass**; leave the image path unimplemented until it's actually turned on.
-
-### `models.py` (70 LOC) — Pydantic models
-
-`PaneState`, `Question`, `Rewind` etc. As noted, **these are vestigial** — the pipeline
-pipes raw LLM JSON, not typed models. In Go they'd become structs *if* you wanted typed
-validation, but the design deliberately doesn't. Skip them; they're documentation of the
-shape at most.
 
 ### Totals
 
@@ -446,8 +438,7 @@ over the tunnel-client's `localhost` target from the Python port to the Go port 
 Go one matches. No data migration, no flag day.
 
 **What to keep in Python: nothing, eventually — but `render.py` never gets ported** until
-the image path is actually turned on (it's off today), and `models.py` simply
-disappears (vestigial). The `research/probe.py` tooling and any offline analysis scripts
+the image path is actually turned on (it's off today). The `research/probe.py` tooling and any offline analysis scripts
 can stay Python indefinitely — they're not the daemon and share only the prompt files,
 which are language-neutral text.
 

@@ -14,6 +14,12 @@ NOW = datetime(2026, 3, 4, 10, tzinfo=UTC).timestamp()
 H = 3600
 
 
+@pytest.fixture(autouse=True)
+def _at_now_in_an_empty_home(monkeypatch, tmp_path):
+    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+
 def _iso(t: float) -> str:
     return datetime.fromtimestamp(t, UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -25,6 +31,8 @@ def _agy_item(expires=NOW + H, email="pat@example.com") -> bytes:
                        "auth_method": "consumer", "id_token_email": email}).encode()
 
 
+GEMINI_KEYRING = {"gemini-cli-oauth": json.dumps(
+    {"token": {"accessToken": "tok-g", "expiresAt": (NOW + H) * 1000}}).encode()}
 # Invented, in retrieveUserQuotaSummary's shape: Gemini used in both windows; the shared
 # Claude and GPT pool spent for now (its zero left out, as protobuf may), its week idle
 # (so with no reset time at all).
@@ -100,11 +108,9 @@ def test_agy_reads_each_pools_five_hour_and_weekly_limits():
         google_quota.agy_samples({}, NOW)
 
 
-def test_gemini_alone_falls_back_to_the_per_model_quota(monkeypatch, tmp_path):
+def test_gemini_alone_falls_back_to_the_per_model_quota():
     """The summary leaves Gemini out for a client it finds too old. The per-model call has it,
     and reports Claude untouched while its pool is spent, so that reading is not used."""
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
-    monkeypatch.setenv("HOME", str(tmp_path))
     q, calls = _quota({"gemini": _agy_item()}, {
         "retrieveUserQuotaSummary": {"groups": SUMMARY["groups"][1:]},
         "fetchAvailableModels": MODELS})
@@ -115,9 +121,7 @@ def test_gemini_alone_falls_back_to_the_per_model_quota(monkeypatch, tmp_path):
     assert [c[0] for c in calls] == ["retrieveUserQuotaSummary", "fetchAvailableModels"]
 
 
-def test_a_failed_gemini_fallback_keeps_the_summarys_pools(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
-    monkeypatch.setenv("HOME", str(tmp_path))
+def test_a_failed_gemini_fallback_keeps_the_summarys_pools():
     q, _ = _quota({"gemini": _agy_item()}, {  # no answer: fetchAvailableModels fails
         "retrieveUserQuotaSummary": {"groups": SUMMARY["groups"][1:]}})
     [account] = q.accounts([]).values()
@@ -144,9 +148,7 @@ def _quota(items: dict, answers: dict) -> tuple[GoogleQuota, list]:
     return GoogleQuota(read=lambda attrs: items.get(attrs["service"]), post=post), calls
 
 
-def test_accounts_skip_adc_panes_and_expired_idle_logins(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
-    monkeypatch.setenv("HOME", str(tmp_path))
+def test_accounts_skip_adc_panes_and_expired_idle_logins(tmp_path):
     q, _ = _quota({"gemini": _agy_item()}, {})
     envs = [("antigravity", {"HOME": str(tmp_path)}, "%1"),
             ("antigravity", {"HOME": str(tmp_path), "AGY_ADC_AUTH": "true"}, "%2")]
@@ -159,9 +161,7 @@ def test_accounts_skip_adc_panes_and_expired_idle_logins(monkeypatch, tmp_path):
     assert q.accounts(envs[1:]) == {}  # an ADC pane never refreshes the keyring login
 
 
-def test_plan_usage_polls_google_at_ttl_and_names_the_login(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
-    monkeypatch.setenv("HOME", str(tmp_path))
+def test_plan_usage_polls_google_at_ttl_and_names_the_login(tmp_path):
     q, calls = _quota({"gemini": _agy_item()}, {"retrieveUserQuotaSummary": SUMMARY})
     usage = PlanUsage(History(tmp_path / "h.sqlite3"), profiles=list, google=q)
     usage.poll([], lambda _: None, NOW)
@@ -209,11 +209,8 @@ def test_a_family_used_once_stays_shown_after_its_window_ends(tmp_path):
     assert [r["error"] for r in usage.report(NOW + plan_usage.STALE_OK + 1)] == ["unavailable"]
 
 
-def test_gemini_cli_finds_its_project_once(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    raw = json.dumps({"token": {"accessToken": "tok-g", "expiresAt": (NOW + H) * 1000}}).encode()
-    q, calls = _quota({"gemini-cli-oauth": raw}, {
+def test_gemini_cli_finds_its_project_once():
+    q, calls = _quota(GEMINI_KEYRING, {
         "loadCodeAssist": {"cloudaicompanionProject": "invented-project"},
         "retrieveUserQuota": {"buckets": [{"modelId": "gemini-2.5-pro", "remainingFraction": 0.5,
                                            "resetTime": _iso(NOW + 9 * H)}]}})
@@ -225,9 +222,7 @@ def test_gemini_cli_finds_its_project_once(monkeypatch, tmp_path):
     assert calls[-1][2] == {"project": "invented-project"}
 
 
-def test_an_answer_with_no_metered_model_is_unavailable(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
-    monkeypatch.setenv("HOME", str(tmp_path))
+def test_an_answer_with_no_metered_model_is_unavailable():
     q, _ = _quota({"gemini": _agy_item()}, {
         "retrieveUserQuotaSummary": {"groups": []},
         "fetchAvailableModels": {"models": {"tab_complete": MODELS["models"]["tab_complete"]}}})
@@ -247,7 +242,6 @@ def _file_homes(tmp_path, accounts=None):
 
 
 def test_a_gemini_pane_keeps_only_its_own_homes_expired_login(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
     _file_homes(tmp_path)
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
     q, _ = _quota({}, {})
@@ -257,7 +251,6 @@ def test_a_gemini_pane_keeps_only_its_own_homes_expired_login(monkeypatch, tmp_p
 
 
 def test_two_file_homes_on_one_email_use_the_live_token(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
     _file_homes(tmp_path, '{"active": "pat@example.com"}')
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
     q, _ = _quota({}, {})
@@ -276,15 +269,13 @@ def test_a_family_used_under_another_window_length_stays_shown(tmp_path):
 
 
 def test_a_keyring_gemini_login_is_one_account_across_homes(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
     for home, email, at in (("a", "old@example.com", NOW - H), ("b", "new@example.com", NOW)):
         (tmp_path / home / ".gemini").mkdir(parents=True)
         accounts_file = tmp_path / home / ".gemini/google_accounts.json"
         accounts_file.write_text(json.dumps({"active": email}))
         os.utime(accounts_file, (at, at))
     monkeypatch.setenv("HOME", str(tmp_path / "a"))
-    raw = json.dumps({"token": {"accessToken": "tok-g", "expiresAt": (NOW + H) * 1000}}).encode()
-    q, _ = _quota({"gemini-cli-oauth": raw}, {})
+    q, _ = _quota(GEMINI_KEYRING, {})
     envs = [("gemini", {"HOME": str(tmp_path / "a")}, "%1"),
             ("gemini", {"GEMINI_CLI_HOME": str(tmp_path / "b")}, "%2")]
     [(key, account)] = q.accounts(envs).items()  # one slot, so one account, not one per home
@@ -294,11 +285,8 @@ def test_a_keyring_gemini_login_is_one_account_across_homes(monkeypatch, tmp_pat
     assert key == ("gemini", "new@example.com")
 
 
-def test_a_panes_project_alias_is_kept_once_the_pane_closes(monkeypatch, tmp_path):
-    monkeypatch.setattr(google_quota.time, "time", lambda: NOW)
-    monkeypatch.setenv("HOME", str(tmp_path))
-    raw = json.dumps({"token": {"accessToken": "tok-g", "expiresAt": (NOW + H) * 1000}}).encode()
-    q, calls = _quota({"gemini-cli-oauth": raw}, {"retrieveUserQuota": {"buckets": [
+def test_a_panes_project_alias_is_kept_once_the_pane_closes(tmp_path):
+    q, calls = _quota(GEMINI_KEYRING, {"retrieveUserQuota": {"buckets": [
         {"modelId": "gemini-2.5-pro", "remainingFraction": 0.5, "resetTime": _iso(NOW + 9 * H)}]}})
     pane = ("gemini", {"HOME": str(tmp_path), "GOOGLE_CLOUD_PROJECT_ID": "invented-alias"}, "%1")
     [account] = q.accounts([pane]).values()

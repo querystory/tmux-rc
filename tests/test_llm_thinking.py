@@ -8,7 +8,6 @@ from openbus import llm
 
 
 def _capture_config(monkeypatch, *, thinking=None):
-    llm._backoff.update(delay=0.0, until=0.0, armed=0.0, reason="")
     seen = {}
 
     def fake_generate(**kwargs):

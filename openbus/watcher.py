@@ -8,6 +8,7 @@ server and the eventual multi-pane fan-out (Milestone 2) need no change.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -41,6 +42,7 @@ from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
 from .restore import Recorder
+from .session_pins import SessionPins
 from .telemetry import emit_pane_event
 
 logger = logging.getLogger(__name__)
@@ -101,9 +103,6 @@ CARD_VERSION = 217
 # unset, so the same screen is retried on the next tick rather than being retired
 # unread. That is tracked separately from _seen_fp, which follows the screen itself and
 # drives the idle clock and the snapshot ring — see the note in _tick_pane.
-# One-time deep read of a pane's scrollback that seeds the card (summary + history)
-# before live watching has accumulated anything. Fat input ⇒ at most ONE per tick,
-# behind the live parses; a few retries with spacing so an LLM hiccup isn't permanent.
 # How many times one pane may re-read the SAME screen after a failed parse before we
 # give up on it and retire the screen unread. The retry exists so a transient failure
 # can't freeze a card, but the failure that is NOT transient is per-pane: a screen whose
@@ -121,6 +120,9 @@ TICK_WORKERS = 4
 # Input-driven reads (request_reparse) run beside them, this many at a time, so the two
 # together stay inside llm._MAX_CALLS and a burst of taps cannot fail the fleet's calls.
 INPUT_WORKERS = 2
+# One-time deep read of a pane's scrollback that seeds the card (summary + history)
+# before live watching has accumulated anything. Fat input ⇒ at most ONE per tick,
+# behind the live parses; a few retries with spacing so an LLM hiccup isn't permanent.
 BOOTSTRAP_LINES = 800
 BOOTSTRAP_ATTEMPTS = 3
 BOOTSTRAP_RETRY_SECONDS = 60
@@ -398,6 +400,7 @@ class Watcher:
         self.target = target
         # A one-pane watch list sees one pane, and must never replace a server's snapshot.
         self._recorder = Recorder(history) if history and not target else None
+        self.pins = SessionPins()
         self.use_llm = use_llm
         self._warned_no_target = False  # warn once, not every poll
         self.states: list[dict] = []  # raw LLM JSON dicts, piped straight to the UI
@@ -468,7 +471,7 @@ class Watcher:
         ] = {}  # pane_id -> texts dropped by the dedup guard last parse (log throttle)
         self._burst: dict[
             str, dict
-        ] = {}  # pane_id -> {start, events:[{text,ts}]} for the current activity burst
+        ] = {}  # pane_id -> {events:[{text,ts}]} for the current activity burst
         self._summary: dict[
             str, dict
         ] = {}  # pane_id -> cached {from,to,text} idle summary
@@ -601,9 +604,11 @@ class Watcher:
         the burst ring (recent timestamped events) and the cached idle summary — so one
         GET answers "what has been going on in each pane," no client-side accumulation
         and no extra LLM calls."""
-        out = []
-        for s in self.states:
+        out, now = [], time.time()
+        for s in map(dict, self.states):  # copied: an answer on a request thread edits it
             pid = s.get("pane_id")
+            snoozed = self.snoozed_ask(s, now)
+            q = s["question"] if isinstance(s.get("question"), dict) else {}
             burst = self._burst.get(pid) or {}
             out.append(
                 {
@@ -617,6 +622,13 @@ class Watcher:
                     "tool": s.get("tool"),
                     "tmux_active": s.get("tmux_active"),  # the pane tmux has focused
                     "activity": s.get("activity"),
+                    "snooze": s.get("snooze"),  # {"until": epoch or None}: put off by the user
+                    "birth": s.get("birth") or self._birth.get(pid),  # this pane's process
+                    "ask_id": s.get("ask_id"),  # the question shown, as a snooze names it
+                    # The phone's Needs you (pane-model.js needsYou), a snoozed ask left out
+                    # but still flagged: it waits on the user, just not now.
+                    "needs_you": self._is_needs_you(s) and not snoozed,
+                    "snoozed": snoozed,
                     "idle_seconds": s.get("idle_seconds"),
                     "state_since": s.get("state_since"),  # ts state entered; client ticks it
                     "headline": s.get("headline"),
@@ -626,6 +638,8 @@ class Watcher:
                     == s.get("tmux_label") else None,
                     "prs": shown(self._prs.get(pid, []), s.get("working_prs")),
                     "question": self._question_prompt(s),
+                    "ask": q.get("ask"),  # the question restated to read away from the screen
+                    "context": q.get("context"),  # the widget it is about, as drawn
                     "menu": self._question_menu(s),
                     # LLM one-liner for the last activity burst (present once the pane
                     # has idled past the summary threshold; None while actively working).
@@ -775,7 +789,8 @@ class Watcher:
             merged = []
             for x in self.states:
                 if x.get("pane_id") == pane_id:
-                    card = dict(_latest({**s, "tmux_active": x.get("tmux_active")}, x))
+                    card = dict(_latest({**s, "tmux_active": x.get("tmux_active"),
+                                                  "pinned": x.get("pinned")}, x))
                     self._apply_snooze_locked(card, now)
                     merged.append(card)
                 else:
@@ -787,15 +802,37 @@ class Watcher:
     def wake(self) -> None:
         """Run a full tick now, re-parsing only what changed on screen: it restamps every
         pane's names (_stamp_identity), so a rename shows without an LLM call."""
-        loop = getattr(self, "_evloop", None)
-        if loop is not None:
-            try:
-                loop.call_soon_threadsafe(self._wake.set)
-            except RuntimeError:
-                # Loop already closed (shutdown). The tmux send has already succeeded, so
-                # don't fail the request over a wake we no longer need — a pane id stays
-                # in _force_parse (if forced) for a running loop's next tick.
-                pass
+        # Nothing is lost if the loop has closed: a pane id stays in _force_parse (if forced)
+        # for a running loop's next tick.
+        self._set_on_loop(self._wake)
+
+    def _set_on_loop(self, event: asyncio.Event) -> None:
+        """Set an event that lives on the loop, from any thread. No loop yet (the very first
+        tick, before start finished) or one already closed (shutdown) has nobody waiting, and
+        must not fail the caller, whose tmux send may already have succeeded."""
+        if self._evloop is not None:
+            with contextlib.suppress(RuntimeError):
+                self._evloop.call_soon_threadsafe(event.set)
+
+    def pin(self, pane_id: str, birth: str, session: str | None, unpin: float | None) -> bool:
+        """Pin this pane's session, or `unpin` the pin made then (session_pins), published at
+        once; False if the deck no longer shows this incarnation, or nothing proves which tmux
+        server it is on."""
+        with self._publish_lock:
+            card = next((s for s in self.states
+                         if s.get("pane_id") == pane_id and s.get("birth") == birth), None)
+            if not (card and self._server):
+                return False
+            if unpin:
+                self.pins.unpin(unpin)
+            else:
+                self.pins.pin(pane_key(self._server, pane_id, birth), card, session)
+            self.states = [{**s, "pinned": self.pins.at(s)} for s in self.states]
+            self._bump_state_if_changed(self.states)
+        if self._recorder:  # follow it from now, not from up to a minute on
+            self._recorder.due()
+        self.wake()
+        return True
 
     def drop_panes(self, pane_ids: set[str]) -> None:
         """Unpublish panes the daemon just killed, so the next /api/state omits them rather
@@ -848,14 +885,16 @@ class Watcher:
         digit lands on whatever prompt comes next."""
         self.invalidate_input_actions(pane_id, (screen, frame))
 
-    def note_input(self, pane_id: str) -> None:
-        """Record successful push input and schedule a fresh classification."""
-        self.invalidate_input_actions(pane_id)
-        self.request_reparse(pane_id)
-
     @staticmethod
     def _is_needs_you(state: dict) -> bool:
         return state.get("activity") == "waiting" and state.get("waiting_on") != "external"
+
+    @staticmethod
+    def snoozed_ask(state: dict, now: float) -> bool:
+        """An ask snoozed only until its deadline, as the phone reads it (pane-model.js
+        isSnoozed), not until the watcher next republishes the pane."""
+        until = (state.get("snooze") or {"until": 0}).get("until")
+        return Watcher._is_needs_you(state) and (until is None or until > now)
 
     # A tuple, not a set: a binding is model JSON, and a list in its place can't be hashed.
     _CURSOR_KEYS = ("Up", "Down", "Left", "Right", "Enter", "Tab", "BTab",
@@ -955,6 +994,8 @@ class Watcher:
         read = (s.get("parsed_at") and s.get("parse_ok") is not False
                 and self._parse_valid.get(pid, True))
         if read and (held := self._held_snooze_locked(pid)):
+            if pid not in self._snoozes:
+                self._nudge_at(pid, held)
             self._snoozes[pid] = held
             self._preloaded_snoozes.pop(held[2], None)
         if pid not in self._snoozes:
@@ -965,6 +1006,24 @@ class Watcher:
         else:
             s["snooze"] = {"until": until}
 
+    def _nudge_at(self, pane_id: str, held: tuple) -> None:
+        """Pass the version on when snooze `held` runs out: digest() drops it at its deadline,
+        and Live rereads it then rather than at the pane's next publish, a long tick delays."""
+        def arm() -> None:  # on the loop, so the wait counts from now, not from when queued
+            loop.call_later(max(0.0, held[0] - time.time()), expire)
+
+        def expire() -> None:
+            if self._snoozes.get(pane_id) is not held:  # woken, answered or snoozed anew since
+                return
+            if time.time() < held[0]:  # the clock stepped back meanwhile
+                arm()
+            else:
+                self.nudge()
+
+        if held[0] is not None and (loop := self._evloop) is not None:
+            with contextlib.suppress(RuntimeError):  # loop closed: nobody is listening
+                loop.call_soon_threadsafe(arm)
+
     def is_snoozed(self, pane_id: str, now: float | None = None) -> bool:
         """Whether `pane_id` currently has an active snooze (for push serialization)."""
         now = time.time() if now is None else now
@@ -973,14 +1032,24 @@ class Watcher:
             return entry is not None and (entry[0] is None or entry[0] > now)
 
     def snooze_pane(self, pane_id: str, until: float | None, *,
-                    birth: str = "", ask_id: str = "") -> tuple[str, dict | None]:
-        """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes."""
+                    birth: str = "", ask_id: str = "",
+                    stop: threading.Event | None = None) -> tuple[str, str | None]:
+        """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes.
+        With "ok", the birth it snoozed: tmux may give the id to a new pane while this saves.
+        A deadline passed, or a `stop` set, while the caller waited for a lock snoozes nothing."""
         with self._publish_lock:
+            if stop is not None and stop.is_set():
+                raise asyncio.CancelledError
+            if until is not None and until <= time.time():
+                return "invalid_until", None
             shown = next((s for s in self.states if s.get("pane_id") == pane_id), None)
             if shown is None:
                 return "not_found", None
             pane_birth = shown.get("birth") or self._birth.get(pane_id)
             if birth and pane_birth and pane_birth != birth:
+                return "birth_mismatch", None
+            # The card outlived its process: gone, or its id reused, and not yet republished.
+            if pane_birth != self._birth.get(pane_id):
                 return "birth_mismatch", None
             if not self._is_needs_you(shown):
                 return "not_needs_you", None
@@ -992,11 +1061,12 @@ class Watcher:
             uid = pane_key(server, pane_id, pane_birth) if self.history else None
             if uid:
                 self._unsaved_snoozes[uid] = (server, until, ask_digest)
-            self._snoozes[pane_id] = (until, ask_digest, uid)
+            self._snoozes[pane_id] = held = (until, ask_digest, uid)
+            self._nudge_at(pane_id, held)
             shown["snooze"] = {"until": until}
             self._bump_state_if_changed(self.states)
         self._write_snoozes()
-        return "ok", {"until": until}
+        return "ok", pane_birth
 
     def wake_pane(self, pane_id: str, *, birth: str = "", only: tuple | None = None) -> str:
         """Clear any snooze on `pane_id` now, or `only` that one (held_snooze). "unsaved" is
@@ -1022,12 +1092,12 @@ class Watcher:
             self._gc(set())  # confirmed server absence ends every pane lifetime
             self._publish_states([])
             return
-        history_server = None
-        if self.history is not None:
-            try:
-                history_server = tmux.server_uid(strict=True)
-            except (OSError, subprocess.CalledProcessError):
-                pass  # Publish UI state, but leave history unobserved without proof.
+        server = None
+        try:
+            server = tmux.server_uid(strict=True)
+        except (OSError, subprocess.CalledProcessError):
+            pass  # Publish UI state, but leave history unobserved without proof.
+        history_server = server if self.history is not None else None
         held = self._held()  # before the listing: a window a move opens after it is no closed one
         # Multi-pane: watch every pane (or just the configured target if set). Each
         # pane's per-tick work is keyed by pane.id, so panes are fully independent.
@@ -1055,7 +1125,7 @@ class Watcher:
             panes = tmux.dedupe_grouped(rows)
         if history_server and self._checkpoints is None:
             self._load_checkpoints(history_server, None if self.target else panes)
-        self._server = history_server
+        self._server = server
         if not panes:
             self._collection_failed = False
             if not self.target:
@@ -1080,6 +1150,10 @@ class Watcher:
                     self._forget(p.id)  # recycled id: emits pane_removed for the old occupant
                 self._birth[p.id] = p.pid
             self._pane_event("pane_created", pane_id=p.id, label=p.label, tool=None)
+        # The saved pins, before any card publishes; moves wait for the sample, taken this tick
+        # where a pin's pane has just closed.
+        if server and self.pins.resolve(server, panes, {}, 0) and self._recorder:
+            self._recorder.due()
         # Publish identity BEFORE the slow work whenever a pane the phone has never seen
         # is in this inventory — at startup (every pane is new) and equally when a window
         # is opened mid-session (#176 generalized). Discovery is cheap; making a brand-new
@@ -1126,7 +1200,7 @@ class Watcher:
         # `collected`: tmux answered for every pane. Only that is the watcher's health; a
         # screen the model could not read is that pane's problem, and flagging it as the
         # whole watcher "Stalled" lit the global status on every odd parse.
-        history_complete = collected = True
+        collected = True
         unread = set()
         if not prepublish:
             states = [None] * len(panes)
@@ -1142,17 +1216,14 @@ class Watcher:
             # unless a newer input-driven read already moved it, and freeze this tick's
             # cwd -> repo snapshot for pane reads and bootstrap.
             resolved = dict(zip(cwds, self._pool.map(self._resolve_cwd, cwds), strict=True))
+            self._tick_repos = resolved
+            for p in panes:
+                self._record_repository(p, obs_seq)
             with self._repo_lock:
-                for p in panes:
-                    if obs_seq >= self._repo_pane_seq.get(p.id, 0):
-                        cwd = getattr(p, "cwd", "")
-                        self._repo_pane_seq[p.id] = obs_seq
-                        self._repositories[p.id] = (cwd, resolved[cwd])
                 live_cwds = {c for c, _ in self._repositories.values()}
                 for old_cwd in list(self._repo_by_cwd):
                     if old_cwd not in live_cwds and old_cwd not in self._repo_inflight:
                         self._repo_by_cwd.pop(old_cwd, None)
-            self._tick_repos = resolved
         try:
             with transcript.session_scan():
                 ctx = contextvars.copy_context
@@ -1187,7 +1258,7 @@ class Watcher:
                     # while it is still making progress. Stale means the loop stopped moving.
                     self._last_tick = time.time()
                     if not isinstance(s, dict):
-                        history_complete = collected = False
+                        collected = False
                         s = {
                             "pane_id": p.id,
                             "tool": "unknown",
@@ -1225,10 +1296,12 @@ class Watcher:
         # it must match the window numbers the user sees in tmux's own status bar.
         # (Activity grouping is a client concern now; we used to sort waiting-first.)
         self._checkpoint(states, panes)
-        if self._recorder:
-            self._recorder.tick(states, screens=self.snapshots)
+        if r := self._recorder:
+            r.tick(states, screens=self.snapshots)
+        if server:  # after the sample, in this tick, so a restart finds the pins moved
+            self.pins.resolve(server, panes, r.sessions if r else {}, r.sampled if r else 0)
         self._collection_failed = not collected
-        self._publish_states(states, record_history=history_complete and history_server is not None,
+        self._publish_states(states, record_history=collected and history_server is not None,
                              history_server=history_server, unread=unread)
         self._gc(alive, held)
         self._write_snoozes()
@@ -1302,7 +1375,8 @@ class Watcher:
         now = time.time()
         with self._publish_lock:
             shown = {s.get("pane_id"): s for s in self.states}
-            self.states = [dict(_latest(s, shown.get(s.get("pane_id")))) for s in states]
+            self.states = [{**_latest(s, shown.get(s.get("pane_id"))), "pinned": self.pins.at(s)}
+                           for s in states]
             for s in self.states:
                 self._apply_snooze_locked(s, now)
             self._booted = True
@@ -1369,10 +1443,10 @@ class Watcher:
                 tuple(items) if isinstance(items, (list, tuple)) else (), q.get("subject"))
 
     @staticmethod
-    def _drop_question(state: dict | None, asked: set) -> bool:
+    def _drop_question(state: dict, asked: set) -> bool:
         """Take an answered question off a card (drop_question): one whose prompt, context
         and items are in `asked`, so a new ask under the same prompt is untouched."""
-        if state and Watcher._pending_key(state)[1:] in asked:
+        if Watcher._pending_key(state)[1:] in asked:
             state.update(question=None, activity="running", waiting_on=None)
             state.pop("offers", None)  # the user is acting on that screen already
             return True
@@ -1395,6 +1469,7 @@ class Watcher:
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
+                s.get("pinned"),
                 bool(s.get("stale")),  # crossing the line moves the pane to Stale; idle as ever
                 (s.get("stale") or {}).get("verdict"),  # judged off the tick: lands on a later one
                 tuple(tuple(map(p.get, ("repo", "number", "title", "draft", "state")))
@@ -1427,13 +1502,7 @@ class Watcher:
         # Runs in a worker thread; the Event lives on the loop. Only SET it —
         # waiters clear it themselves before re-checking the version, so a set that lands
         # between a waiter's check and its wait() is not lost (no clear races the waiter).
-        # No loop yet (very first tick before start finished) ⇒ nothing is waiting, skip.
-        loop = getattr(self, "_evloop", None)
-        if loop is not None:
-            try:
-                loop.call_soon_threadsafe(self._state_changed.set)
-            except RuntimeError:
-                pass  # loop closed (shutdown) — no waiters to notify
+        self._set_on_loop(self._state_changed)
 
     def _maybe_bootstrap(self, panes) -> None:
         """Deep-read ONE pane's scrollback per tick (staggers the fat LLM calls behind
@@ -1524,8 +1593,6 @@ class Watcher:
                     logger.info("%s: bootstrapped (%d events)", p.id, len(result["events"]))
             return  # at most one bootstrap attempt per tick
 
-    # Every per-pane store, keyed by pane id. One tuple so gc (vanished panes) and
-    # reuse-eviction (recycled ids) can't drift apart.
     # Live-viewer presence (docs/design/live-telemetry.md). The /live handler stamps
     # note_live_poll after each SUCCESSFUL capture (a viewer mid-hold is present, but a
     # 404/wedged pane must not mark presence), giving
@@ -1567,12 +1634,9 @@ class Watcher:
                 if entry is not None and now < entry[1]:
                     return entry[0]
                 flight = self._repo_inflight.get(cwd)
-                if flight is None:
-                    flight = (threading.Event(), [])
-                    self._repo_inflight[cwd] = flight
-                    owner = True
-                else:
-                    owner = False
+                owner = flight is None
+                if owner:
+                    flight = self._repo_inflight[cwd] = (threading.Event(), [])
             if not owner:
                 flight[0].wait()
                 if flight[1]:
@@ -1592,9 +1656,9 @@ class Watcher:
     def _tick_repository(self, pane) -> str | None:
         """Read this tick's frozen cwd -> repo map without mutating _repositories;
         outside a tick, fall back to _repository_for(pane)."""
-        tick_repos = self._tick_repos
+        tick_repos = self._tick_repos or {}  # read once: the tick's end clears it
         cwd = getattr(pane, "cwd", "")
-        if tick_repos is not None and cwd in tick_repos:
+        if cwd in tick_repos:
             return tick_repos[cwd]
         return self._repository_for(pane)
 
@@ -1609,11 +1673,8 @@ class Watcher:
 
     def _record_repository(self, pane, obs_seq: int) -> str | None:
         cwd = getattr(pane, "cwd", "")
-        tick_repos = self._tick_repos
-        if tick_repos is not None and cwd in tick_repos:
-            repo = tick_repos[cwd]
-        else:
-            repo = self._resolve_cwd(cwd)
+        tick_repos = self._tick_repos or {}
+        repo = tick_repos[cwd] if cwd in tick_repos else self._resolve_cwd(cwd)
         with self._repo_lock:
             if obs_seq >= self._repo_pane_seq.get(pane.id, 0):
                 self._repo_pane_seq[pane.id] = obs_seq
@@ -1708,6 +1769,8 @@ class Watcher:
         with self._input_generation_lock:
             return self._input_generation.get(pane_id, self._generation_base)
 
+    # Every per-pane store, keyed by pane id. One tuple so gc (vanished panes) and
+    # reuse-eviction (recycled ids) can't drift apart.
     def _stores(self):
         return (
             self._dropped,
@@ -1849,7 +1912,6 @@ class Watcher:
                     r["server"] == server or (newest[r["server"]] < expired
                                               and not _server_alive(r["server"], server)))]
                 self.history.delete_checkpoints(gone)
-            if panes is not None:
                 gone_snoozes = [u for u, r in snoozes.items() if u not in alive and (
                     r["server"] == server or not _server_alive(r["server"], server))]
                 self.history.save_snoozes(dict.fromkeys(gone_snoozes))
@@ -2317,8 +2379,7 @@ class Watcher:
             repository=(
                 (
                     self._record_repository(pane, repo_seq)
-                    if repo_seq is not None
-                    else (self._repository_for(pane) if since else self._tick_repository(pane))
+                    if repo_seq is not None else self._tick_repository(pane)
                 )
                 if self.use_llm
                 else None
@@ -2397,7 +2458,7 @@ class Watcher:
         recent.extend((e["text"], now) for e in new_events)
         self._recent_events[pane.id] = recent[-30:]
         if new_events:
-            burst = self._burst.setdefault(pane.id, {"start": now, "events": []})
+            burst = self._burst.setdefault(pane.id, {"events": []})
             for e in new_events:
                 burst["events"].append({"text": e["text"], "ts": now})
             burst["events"] = burst["events"][-BURST_HISTORY:]
@@ -2568,7 +2629,7 @@ class Watcher:
         is cached as held, so neither the cache nor a failed parse can publish it."""
         key = self._pending_key(state)
         shown = next((s for s in self.states if s.get("pane_id") == pane_id), {})
-        if (key[0] != "waiting" or state.get("waiting_on") == "external"
+        if (not self._is_needs_you(state)
                 or (key == self._pending_key(shown) and shown.get("waiting_on") == "user")):
             return state
         read = self._prev_fp.pop(pane_id, None)
