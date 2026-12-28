@@ -16,11 +16,7 @@ def test_opaque_session_identifiers_are_not_titles():
         result = classify(_pane(), "text", _llm({"session": name, "activity": "idle"}))
         assert "session" not in result
     for name in ("gpt-5 migration", "csv-export-retry", "Review 4955", "deadbeef"):
-        capture = f"› input\n{name} · gpt-6-sol · ~/src/app"
-        result = classify(_pane("node"), capture, _llm({
-            "tool": "codex", "session": name, "activity": "idle",
-        }))
-        assert result["session"] == name
+        assert _title(f"› input\n{name} · gpt-6-sol · ~/src/app", name) == name
 
 
 def test_reset_time_rides_only_on_a_quota_blocked_pane():
@@ -97,6 +93,27 @@ def _llm(payload):
     return lambda system, text: payload
 
 
+def _reads(*answers):
+    """A model giving each of `answers` once, in turn, and the texts it was given."""
+    calls, replies = [], iter(answers)
+
+    def read(_prompt, text):
+        calls.append(text)
+        return next(replies)
+    return read, calls
+
+
+def _title(capture, session, tool="codex", cmd="node"):
+    """The session title kept when the model reads `session` off `capture`."""
+    return classify(_pane(cmd), capture, _llm({
+        "tool": tool, "session": session, "activity": "idle"})).get("session")
+
+
+def _offers(screen, offers, **more):
+    """Those of the model's `offers` that a Claude pane's card keeps."""
+    return classify(_pane("claude"), screen, _llm({"offers": offers}), **more).get("offers")
+
+
 def test_bootstrap_shapes_result_and_flags_history():
     r = bootstrap(
         _pane(),
@@ -144,14 +161,9 @@ def test_bootstrap_prompt_explains_opencode_model_identity():
 
 
 def test_payload_leads_with_foreground_process():
-    seen = {}
-
-    def llm(system, text):
-        seen["text"] = text
-        return {"tool": "shell", "activity": "idle"}
-
-    classify(_pane(cmd="python3"), "some screen", llm)
-    first_line = seen["text"].splitlines()[0]
+    read, calls = _reads({"tool": "shell", "activity": "idle"})
+    classify(_pane(cmd="python3"), "some screen", read)
+    first_line = calls[0].splitlines()[0]
     assert "foreground process" in first_line and "python3" in first_line
 
 
@@ -700,73 +712,28 @@ def test_model_only_as_the_screen_shows_it(status, model):
     assert r.get("model") == model and r["status_entries"] == ["2h"]
 
 
-def test_question_forces_waiting():
-    r = classify(
-        _pane(),
-        "…",
-        _llm(
-            {
-                "activity": "running",
-                "question": {"prompt": "Proceed?", "options": ["yes", "no"]},
-            }
-        ),
-    )
-    assert r["activity"] == "waiting"
-    assert r["waiting_on"] == "user"  # a question is a user-facing affordance
-
-
-def test_rewind_forces_waiting():
-    r = classify(
-        _pane(),
-        "…",
-        _llm(
-            {
-                "activity": "running",
-                "rewind": {"entries": [{"text": "x", "selected": True}]},
-            }
-        ),
-    )
-    assert r["activity"] == "waiting"
-    assert r["waiting_on"] == "user"
-
-
-def test_waiting_defaults_to_user():
-    # Model says "waiting" with no waiting_on → default to the safe actionable "user".
-    r = classify(_pane(), "…", _llm({"activity": "waiting"}))
-    assert r["waiting_on"] == "user"
-
-
-def test_waiting_on_external_passes_through():
-    r = classify(_pane(), "…", _llm({"activity": "waiting", "waiting_on": "external"}))
-    assert r["activity"] == "waiting" and r["waiting_on"] == "external"
-
-
-def test_question_overrides_stray_external():
-    # A question is unambiguously a user-wait even if the model mislabels waiting_on.
-    r = classify(
-        _pane(),
-        "…",
-        _llm(
-            {
-                "activity": "running",
-                "waiting_on": "external",
-                "question": {"prompt": "Proceed?", "options": []},
-            }
-        ),
-    )
-    assert r["activity"] == "waiting" and r["waiting_on"] == "user"
-
-
-def test_non_waiting_gets_no_waiting_on():
-    r = classify(_pane(), "…", _llm({"activity": "running"}))
-    assert "waiting_on" not in r  # only meaningful for waiting panes
-
-
-def test_stray_waiting_on_dropped_when_not_waiting():
-    # The model may emit waiting_on on a non-waiting pane; classify must drop it so a
-    # stale value never leaks to the UI (contract: meaningful only when activity==waiting).
-    r = classify(_pane(), "…", _llm({"activity": "running", "waiting_on": "external"}))
-    assert "waiting_on" not in r
+@pytest.mark.parametrize(("read", "activity", "waiting_on"), [
+    # A question, or a rewind menu, is a user-facing affordance...
+    ({"activity": "running", "question": {"prompt": "Proceed?", "options": ["yes", "no"]}},
+     "waiting", "user"),
+    ({"activity": "running", "rewind": {"entries": [{"text": "x", "selected": True}]}},
+     "waiting", "user"),
+    # ... and unambiguously a user-wait even if the model mislabels waiting_on.
+    ({"activity": "running", "waiting_on": "external",
+      "question": {"prompt": "Proceed?", "options": []}}, "waiting", "user"),
+    # "waiting" with no waiting_on defaults to the safe actionable "user".
+    ({"activity": "waiting"}, "waiting", "user"),
+    ({"activity": "waiting", "waiting_on": "external"}, "waiting", "external"),
+    ({"activity": "running"}, "running", None),  # only meaningful for waiting panes
+    # The model may emit it on a non-waiting pane: dropped, so a stale value never leaks to
+    # the UI (contract: meaningful only when activity==waiting).
+    ({"activity": "running", "waiting_on": "external"}, "running", None),
+], ids=["question", "rewind", "question-over-external", "default", "external", "running",
+        "stray-dropped"])
+def test_waiting_and_what_on(read, activity, waiting_on):
+    r = classify(_pane(), "…", _llm(read))
+    assert r["activity"] == activity
+    assert r["waiting_on"] == waiting_on if waiting_on else "waiting_on" not in r
 
 
 def test_agents_count_only_observed_busy_workers():
@@ -988,10 +955,7 @@ def test_codex_title_requires_current_ui_evidence():
 
 def test_status_fields_are_not_session_title_evidence():
     for name in ("gpt-5.5", "xhigh fast", "fast", "~/src/app"):
-        result = classify(_pane("node"), "gpt-5.5 xhigh fast · ~/src/app", _llm({
-            "tool": "codex", "session": name, "activity": "idle",
-        }))
-        assert "session" not in result
+        assert _title("gpt-5.5 xhigh fast · ~/src/app", name) is None
 
 
 def test_session_grounding_preserves_footer_and_rename_titles():
@@ -999,43 +963,31 @@ def test_session_grounding_preserves_footer_and_rename_titles():
         "old output\n\n› input\n\nReview 4955 · gpt-6-sol · ~/src/app",
         "• Thread renamed to Review 4955\n" + "output\n" * 10,
     ):
-        result = classify(_pane("node"), capture, _llm({"tool": "codex", "session": "Review 4955"}))
-        assert result["session"] == "Review 4955"
+        assert _title(capture, "Review 4955") == "Review 4955"
 
 
 def test_only_latest_rename_is_session_evidence():
     capture = ("• Thread renamed to Old task\n• Thread renamed to New task\n"
                "\x1e[visible screen]\x1f\n› Ask Codex to do anything\n"
                "gpt-6-sol · ~/src/app · Ready")
-    old = classify(_pane("node"), capture, _llm({"tool": "codex", "session": "Old task"}))
-    new = classify(_pane("node"), capture, _llm({"tool": "codex", "session": "New task"}))
-    assert "session" not in old
-    assert new["session"] == "New task"
+    assert _title(capture, "Old task") is None
+    assert _title(capture, "New task") == "New task"
 
 
 def test_session_grounding_preserves_bracketed_footer_title():
     capture = "› input\n\n[PR 123] Fix login · gpt-6-sol · ~/src/app"
-    result = classify(_pane("node"), capture, _llm({
-        "tool": "codex", "session": "PR 123",
-    }))
-    assert result["session"] == "[PR 123] Fix login"
+    assert _title(capture, "PR 123") == "[PR 123] Fix login"
 
 
 def test_null_session_does_not_trigger_retry():
-    calls = []
-    def read(_prompt, text):
-        calls.append(text)
-        return {"tool": "codex", "session": None, "activity": "idle"}
+    read, calls = _reads({"tool": "codex", "session": None, "activity": "idle"})
     result = classify(_pane("node"), "gpt-6-sol · ~/src/app", read)
     assert result["session"] is None
     assert len(calls) == 1
 
 
 def test_session_without_status_chrome_skips_retry():
-    calls = []
-    def read(_prompt, text):
-        calls.append(text)
-        return {"tool": "claude", "session": "Unrelated title", "activity": "idle"}
+    read, calls = _reads({"tool": "claude", "session": "Unrelated title", "activity": "idle"})
     result = classify(_pane("claude"), "\x1e[visible screen]\x1f\n> Ready", read)
     assert "session" not in result and result["activity"] == "idle"
     assert len(calls) == 1
@@ -1043,10 +995,9 @@ def test_session_without_status_chrome_skips_retry():
 
 def test_failed_identity_retry_preserves_valid_current_state():
     for retry in (None, {}, {"session": "Still another title"}):
-        replies = iter([{"tool": "codex", "session": "Other title", "activity": "idle",
-                         "headline": "Review complete", "model": "gpt-6-sol"}, retry])
-        result = classify(_pane("codex"), "› input\nReview 4955 · gpt-6-sol · ~/src/app",
-                          lambda _prompt, _text, replies=replies: next(replies))
+        read, _ = _reads({"tool": "codex", "session": "Other title", "activity": "idle",
+                          "headline": "Review complete", "model": "gpt-6-sol"}, retry)
+        result = classify(_pane("codex"), "› input\nReview 4955 · gpt-6-sol · ~/src/app", read)
         assert "session" not in result
         assert result.get("parse_ok") is not False
         assert result["activity"] == "idle"
@@ -1070,10 +1021,7 @@ def test_uuid_footer_does_not_freeze_completed_model_selection():
 
 
 def test_shell_drops_scrolled_agent_title_without_retry():
-    calls = []
-    def read(_prompt, text):
-        calls.append(text)
-        return {"tool": "shell", "session": "Fix login redirects", "activity": "idle"}
+    read, calls = _reads({"tool": "shell", "session": "Fix login redirects", "activity": "idle"})
     result = classify(_pane(), "Thread renamed to Fix login redirects\nuser@host:~$ ", read)
     assert "session" not in result
     assert len(calls) == 1
@@ -1092,10 +1040,10 @@ def test_returned_shell_prompt_overrides_old_agent_identity_and_actions():
 
 def test_failed_question_retry_does_not_retire_the_screen():
     for retry in (None, {}, {"question": {"prompt": "Still an old question?"}}):
-        replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"},
-                         "rewind": {"rows": ["old turn"]}, "headline": "Old menu"}, retry])
+        read, _ = _reads({"tool": "codex", "question": {"prompt": "Old approval?"},
+                          "rewind": {"rows": ["old turn"]}, "headline": "Old menu"}, retry)
         result = classify(_pane("codex"), "Old approval?\n\x1e[visible screen]\x1f\n› Ready",
-                          lambda _prompt, _text, replies=replies: next(replies))
+                          read)
         assert "question" not in result
         assert not any(key in result for key in ("rewind", "waiting_on", "headline"))
         assert result["activity"] == "unknown"
@@ -1108,11 +1056,8 @@ def test_a_list_quoted_whole_is_reread_and_its_heading_kept():
     screen = ("\x1e[visible screen]\x1f\n● Decisions for you:\n  1. Plant the beans?\n"
               "  2. Water twice a day? Dry soil cracks.\n  3. Net the berries?\n")
     whole = "Decisions for you: 1. Plant the beans? 2. Water twice a day? 3. Net the berries?"
-    calls = []
-    def read(_prompt, text):
-        calls.append(text)
-        return {"tool": "claude",
-                "question": {"prompt": "Decisions for you:" if len(calls) > 1 else whole}}
+    read, calls = _reads(*({"tool": "claude", "question": {"prompt": prompt}}
+                           for prompt in (whole, "Decisions for you:")))
     result = classify(_pane("claude"), screen, read)
     assert len(calls) == 2 and result["question"]["prompt"] == "Decisions for you:"
 
@@ -1120,24 +1065,19 @@ def test_a_list_quoted_whole_is_reread_and_its_heading_kept():
 def test_failed_question_retry_keeps_only_the_viewport_links():
     now, old = {"href": "https://auth.example.com/now"}, {"href": "https://example.com/old"}
     for retry_links, want in (([now], [now]), (None, None), (3, None)):
-        replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"},
-                         "links": [old, now]},
-                        {"question": {"prompt": "Still old?"}, "links": retry_links}])
+        read, _ = _reads({"tool": "codex", "question": {"prompt": "Old approval?"},
+                          "links": [old, now]},
+                         {"question": {"prompt": "Still old?"}, "links": retry_links})
         result = classify(_pane("codex"), "Old approval?\n\x1e[visible screen]\x1f\n› Ready",
-                          lambda _prompt, _text, replies=replies: next(replies))
+                          read)
         assert result["parse_ok"] is False and result.get("links") == want
 
 
 def test_question_retry_cannot_resurrect_stale_rewind():
-    replies = iter([
-        {"tool": "codex", "question": {"prompt": "Old approval?"}},
-        {"tool": "codex", "activity": "idle",
-         "rewind": {"entries": [{"text": "old turn"}]}},
-    ])
-    result = classify(
-        _pane("node"), "Old approval?\n\x1e[visible screen]\x1f\n› Ready",
-        lambda _prompt, _text: next(replies),
-    )
+    read, _ = _reads({"tool": "codex", "question": {"prompt": "Old approval?"}},
+                     {"tool": "codex", "activity": "idle",
+                      "rewind": {"entries": [{"text": "old turn"}]}})
+    result = classify(_pane("node"), "Old approval?\n\x1e[visible screen]\x1f\n› Ready", read)
     assert not any(key in result for key in ("question", "rewind", "waiting_on"))
     assert result["activity"] == "unknown" and result["parse_ok"] is False
 
@@ -1146,23 +1086,16 @@ def test_non_codex_session_requires_visible_evidence():
     for tool in ("opencode", "gemini"):
         capture = ("\x1e[visible screen]\x1f\n› Ready\n"
                    "{'session': 'Unrelated title'}")
-        result = classify(_pane(tool), capture, _llm({
-            "tool": tool, "session": "Unrelated title", "activity": "idle",
-        }))
-        assert "session" not in result
+        assert _title(capture, "Unrelated title", tool=tool, cmd=tool) is None
 
 
 def test_session_grounding_rejects_paths_and_quoted_output():
     for name in ("~/src/app", "/src/app", "app", "other-pane"):
         capture = "{'session': 'other-pane'}\n\noutput\n\n› input\n\n~/src/app · gpt-6-sol"
-        result = classify(_pane("node"), capture, _llm({"tool": "codex", "session": name}))
-        assert "session" not in result
+        assert _title(capture, name) is None
     capture = ("› input\n\ncsv-export-retry · gpt-5.6-sol medium · "
                "docs/order-sync-design · ~/src/app · Ready")
-    result = classify(_pane("node"), capture, _llm({
-        "tool": "codex", "session": "docs/order-sync-design",
-    }))
-    assert "session" not in result
+    assert _title(capture, "docs/order-sync-design") is None
 
 
 def test_short_capture_does_not_promote_tool_output_to_status_evidence():
@@ -1181,22 +1114,14 @@ def test_short_capture_does_not_promote_tool_output_to_status_evidence():
         ("\x1e[visible screen]\x1f\n› Ask Codex to do anything\n"
          "other-pane · gpt-6-sol · Ready\ngpt-6-sol · ~/src/app · Ready"),
     ):
-        result = classify(_pane("node"), capture, _llm({"tool": "codex", "session": "other-pane"}))
-        assert "session" not in result
+        assert _title(capture, "other-pane") is None
 
 
 def test_prose_with_model_and_ready_is_not_status_evidence():
     capture = "› Ask Codex to do anything\noutput: other-pane · gpt-6-sol · ~/src/app · Ready"
-    result = classify(_pane("node"), capture, _llm({
-        "tool": "codex", "session": "other-pane", "activity": "idle",
-    }))
-    assert "session" not in result
-
+    assert _title(capture, "other-pane") is None
     title = "Fix: login redirects"
-    result = classify(_pane("node"), f"› input\n{title} · gpt-6-sol · ~/src/app", _llm({
-        "tool": "codex", "session": title, "activity": "idle",
-    }))
-    assert result["session"] == title
+    assert _title(f"› input\n{title} · gpt-6-sol · ~/src/app", title) == title
 
 
 def test_claude_title_above_status_bar_is_preserved():
@@ -1209,16 +1134,12 @@ def test_claude_title_above_status_bar_is_preserved():
 
 
 def test_stale_question_is_reread_from_visible_screen_only():
-    calls = []
-    def read(_prompt, text):
-        calls.append(text)
-        if len(calls) == 1:
-            return {"tool": "codex", "activity": "waiting", "question": {"prompt": "Update now?"}}
-        assert "Update now?" not in text
-        return {"tool": "codex", "activity": "idle", "headline": "Ready for a request"}
+    read, calls = _reads(
+        {"tool": "codex", "activity": "waiting", "question": {"prompt": "Update now?"}},
+        {"tool": "codex", "activity": "idle", "headline": "Ready for a request"})
     capture = "Update now?\n\x1e[visible screen]\x1f\n› Ask Codex to do anything"
     result = classify(_pane("node"), capture, read)
-    assert len(calls) == 2
+    assert len(calls) == 2 and "Update now?" not in calls[1]
     assert "question" not in result and "waiting_on" not in result
     assert result["activity"] == "idle"
 
@@ -1327,18 +1248,15 @@ def test_an_ask_the_last_message_holds_stands(shown, said):
     '│+246│····prompt = "Which color?"', " ├─   *65│Which color?", "  12│Which color?",
 ])
 def test_question_behind_line_number_gutter_is_file_content(row):
-    replies = iter([{"tool": "omp", "activity": "waiting", "question": {"prompt": "Which color?"}},
-                    {"tool": "omp", "activity": "running"}])
+    read, _ = _reads({"tool": "omp", "activity": "waiting", "question": {"prompt": "Which color?"}},
+                     {"tool": "omp", "activity": "running"})
     capture = f"\x1e[visible screen]\x1f\n{row}\n ⠙ 3m > ◒ GPT-5.5"
-    result = classify(_pane("bun"), capture, lambda *_: next(replies))
+    result = classify(_pane("bun"), capture, read)
     assert "question" not in result and result["activity"] == "running"
 
 
 def test_visible_question_is_preserved_without_retry():
-    calls = []
-    def read(_prompt, text):
-        calls.append(text)
-        return {"tool": "codex", "question": {"prompt": "Allow this command?"}}
+    read, calls = _reads({"tool": "codex", "question": {"prompt": "Allow this command?"}})
     capture = ("history\n\x1e[visible screen]\x1f\nAllow this command?\n"
                "› 1. Yes\n  2. No\n[visible screen]")
     result = classify(_pane("node"), capture, read)
@@ -1389,34 +1307,26 @@ def test_scrolled_rename_is_evidence_for_initial_read_and_retry():
     capture = ("• Thread renamed to Fix login redirects\n\x1e[visible screen]\x1f\n"
                "Done\n\n› Ask Codex to do anything\n\ngpt-6-sol · ~/src/app")
     for initial in ("Fix login redirects", "wrong quoted name"):
-        calls = []
-        def read(_prompt, text, calls=calls, initial=initial):
-            calls.append(text)
-            if len(calls) == 1:
-                assert "• Thread renamed to Fix login redirects" in text
-            else:
-                assert text.endswith("• Thread renamed to Fix login redirects")
-            return {"tool": "codex", "session": initial if len(calls) == 1
-                    else "Fix login redirects", "activity": "idle"}
+        read, calls = _reads(*({"tool": "codex", "session": name, "activity": "idle"}
+                               for name in (initial, "Fix login redirects")))
         result = classify(_pane("node"), capture, read)
         assert result["session"] == "Fix login redirects"
+        assert "• Thread renamed to Fix login redirects" in calls[0]
+        assert all(text.endswith("• Thread renamed to Fix login redirects") for text in calls[1:])
         assert len(calls) == (1 if initial == "Fix login redirects" else 2)
 
 
 def test_action_and_identity_retry_keeps_scrolled_rename_evidence():
-    calls = []
-    def read(_prompt, text):
-        calls.append(text)
-        if len(calls) == 1:
-            return {"tool": "codex", "session": "Wrong title", "activity": "waiting",
-                    "question": {"prompt": "Old approval?"}}
-        assert "› Ready" in text and "• Thread renamed to Fix login redirects" in text
-        return {"tool": "codex", "session": "Fix login redirects", "activity": "idle"}
+    read, calls = _reads(
+        {"tool": "codex", "session": "Wrong title", "activity": "waiting",
+         "question": {"prompt": "Old approval?"}},
+        {"tool": "codex", "session": "Fix login redirects", "activity": "idle"})
     capture = ("Old approval?\n• Thread renamed to Fix login redirects\n"
                "\x1e[visible screen]\x1f\n› Ready\ngpt-6-sol · ~/src/app")
     result = classify(_pane("node"), capture, read)
     assert result["session"] == "Fix login redirects" and result["activity"] == "idle"
     assert "question" not in result and len(calls) == 2
+    assert "› Ready" in calls[1] and "• Thread renamed to Fix login redirects" in calls[1]
 
 
 def test_menu_without_a_digit_row_is_answered_as_text():
@@ -1610,10 +1520,8 @@ def test_widget_ask_is_restated_once_per_widget():
 def test_users_own_turn_is_not_a_question():
     capture = _sample("54_claude_user_turn_is_not_question")
     user_turn = "should we do that yet or wait a bit longer?"
-    calls = []
-    def read(_prompt, _text):
-        calls.append(1)
-        return {"tool": "claude", "activity": "waiting", "question": {"prompt": user_turn}}
+    read, calls = _reads(*({"tool": "claude", "activity": "waiting",
+                            "question": {"prompt": user_turn}} for _ in range(2)))
     result = classify(_pane("claude"), capture, read)
     assert len(calls) == 2  # rejected, then re-read once
     assert "question" not in result and "waiting_on" not in result
@@ -1630,8 +1538,7 @@ def test_wrapped_handoff_is_offered_whole():
     lead = "Run it with the ! prefix, since the classifier blocks me from deleting it:"
     rows = textwrap.wrap(command, 46, break_long_words=False, break_on_hyphens=False)
     screen = _auto_screen(f"{lead}\n\n  " + "\n  ".join(rows) + "\n\n  Tell me when it's done.")
-    result = classify(_pane("claude"), screen, _llm({"offers": [command]}))
-    assert result["offers"] == [command]
+    assert _offers(screen, [command]) == [command]
 
 
 def test_a_greyed_suggestion_is_no_offer_and_the_models_question_stands():
@@ -1749,28 +1656,24 @@ def test_a_reply_offer_is_on_the_screen_word_by_word():
     screen = _auto_screen("I'd delete this hourly job now that it has confirmed the fix,\n"
                           "  unless you want to keep it.")
     offers = ["delete it", "keep it", "rename it", "", "  "]
-    result = classify(_pane("claude"), screen, _llm({"offers": offers}))
-    assert result["offers"] == ["delete it", "keep it"]  # "rename" is nowhere on the screen
+    assert _offers(screen, offers) == ["delete it", "keep it"]  # "rename" is nowhere on the screen
     # A reply naming something is a phrase, never assembled from the screen's words.
     merged = _auto_screen('PR 415 was merged.\n  Say "merge 416" to queue the next one.')
-    result = classify(_pane("claude"), merged, _llm({"offers": ["merge 415", "merge 416"]}))
-    assert result["offers"] == ["merge 416"]
+    assert _offers(merged, ["merge 415", "merge 416"]) == ["merge 416"]
     # A named reply skips only a list's filler: not another action on the way to its name.
     two = _auto_screen("Merge PR #41 and close PR #42 when you are back.")
     offers = ["merge PR #41", "close PR #42", "merge PR #42", "close PR #41"]
-    assert classify(_pane("claude"), two, _llm({"offers": offers}))["offers"] == offers[:2]
+    assert _offers(two, offers) == offers[:2]
     # The model listing a command with and without its "!" offers the command once.
     handoff = _auto_screen("Push it yourself:\n  ! git push -u origin demo")
     both = ["! git push -u origin demo", "git push -u origin demo"]
-    result = classify(_pane("claude"), handoff, _llm({"offers": list(both)}))
-    assert result["offers"] == ["! git push -u origin demo"]
+    assert _offers(handoff, list(both)) == ["! git push -u origin demo"]
     plain = _auto_screen("Push it yourself: git push -u origin demo")  # no "!" on screen
-    result = classify(_pane("claude"), plain, _llm({"offers": list(both)}))
-    assert result["offers"] == ["! git push -u origin demo"]  # the bang form runs it here
+    assert _offers(plain, list(both)) == ["! git push -u origin demo"]  # the bang form runs it here
     wrapped = _auto_screen('Run it with ! once happy:\n  gh issue close 42 -R acme/app -c '
                            '"Fixed in\n  prod. See #43."')
     offer = '! gh issue close 42 -R acme/app -c "Fixed in prod. See #43."'
-    assert classify(_pane("claude"), wrapped, _llm({"offers": [offer]}))["offers"] == [offer]
+    assert _offers(wrapped, [offer]) == [offer]
 
 
 def test_a_finished_turns_ask_may_start_above_the_viewport():
@@ -1891,31 +1794,29 @@ def test_offers_the_model_names_are_kept_only_as_the_screen_shows_them():
         {"text": "x"}, 7]}  # not text: dropped
     assert classify(_pane("claude"), screen, _llm(read))["offers"] == [
         "! gh pr merge 327 --squash", "merge 415"]
-    assert "offers" not in classify(_pane("claude"), screen, _llm({"offers": ["! rm -rf ~"]}))
+    assert _offers(screen, ["! rm -rf ~"]) is None
     blank = _auto_screen("Run:\n\n  ! printf '%s' 'a\n\n  b'")  # a blank row is no wrap
     for offer in ("! printf '%s' 'a b'", "! printf '%s' 'a  b'"):
         for screen in (blank, blank.replace("'a\n\n", "'a\n   \n")):  # whitespace-only too
-            assert "offers" not in classify(_pane("claude"), screen, _llm({"offers": [offer]}))
+            assert _offers(screen, [offer]) is None
     words = " ".join(f"w{i}" for i in range(40))  # a near-miss over many wraps stays fast
     near = _auto_screen("\n    ".join(words.split(" ")) + " x")
-    assert "offers" not in classify(_pane("claude"), near, _llm({"offers": [words + " y"]}))
+    assert _offers(near, [words + " y"]) is None
     quoted = _auto_screen("Run it:\n\n  ▎ ! make deploy")  # a block quote's bar is no text
-    assert classify(_pane("claude"), quoted, _llm({"offers": ["! make deploy"]}))["offers"] == [
-        "! make deploy"]
+    assert _offers(quoted, ["! make deploy"]) == ["! make deploy"]
 
 
 def test_an_offered_command_must_be_one_bash_reads_whole():
     screen = _auto_screen("Run this:\n\n  ! python <<'PY'\n\n  print(1)\n  PY\n\n"
                           "  ! make deploy && (\n\n  ! make deploy \\")  # cut, open, continued
     for offer in ("! python <<'PY'", "! make deploy && (", "! make deploy \\"):
-        assert "offers" not in classify(_pane("claude"), screen, _llm({"offers": [offer]}))
+        assert _offers(screen, [offer]) is None
 
 
 def test_offers_stop_at_three():
     shown = " ".join(f"! make t{i}" for i in range(5))
     offers = [f"! make t{i}" for i in range(5)]
-    assert classify(_pane("claude"), _auto_screen(shown), _llm({"offers": offers}))[
-        "offers"] == offers[:3]
+    assert _offers(_auto_screen(shown), offers) == offers[:3]
 
 
 def test_items_and_subject_the_model_cites_must_be_on_screen():
@@ -1981,8 +1882,7 @@ def test_claude_mode_is_read_off_the_status_line_and_given_to_the_model():
 
 def test_bare_command_after_a_colon_ending_its_paragraph_is_offered():
     one = 'Run this yourself: ! echo "send-it test $(date +%T)"'
-    result = classify(_pane("claude"), _auto_screen(one), _llm({"offers": [one[19:]]}))
-    assert result["offers"] == ['! echo "send-it test $(date +%T)"']
+    assert _offers(_auto_screen(one), [one[19:]]) == ['! echo "send-it test $(date +%T)"']
     command = ("! export PYTHONPATH=/tmp/demo/lib P=demo-app; source ~/.config/demo/api.env && "
                'printf %s "$DEMO_API_KEY" | gcloud secrets create demo-key --project "$P" '
                '--data-file=- && gcloud run deploy demo-app --project "$P" --region us-east1')
@@ -1991,20 +1891,16 @@ def test_bare_command_after_a_colon_ending_its_paragraph_is_offered():
     while words:
         rows.append(" ".join(words[:9]))
         words = words[9:]
-    result = classify(_pane("claude"), _auto_screen("\n  ".join(rows)), _llm({"offers": [command]}))
-    assert result["offers"] == [command]
+    assert _offers(_auto_screen("\n  ".join(rows)), [command]) == [command]
     glob = "Run this yourself: ! cp * /tmp/backup"  # a wrap before a glob is no list item
-    result = classify(_pane("claude"), _auto_screen(glob.replace(" * ", "\n  * ")),
-                      _llm({"offers": [glob[19:]]}))
-    assert result["offers"] == ["! cp * /tmp/backup"]
+    shown = _auto_screen(glob.replace(" * ", "\n  * "))
+    assert _offers(shown, [glob[19:]]) == ["! cp * /tmp/backup"]
     spaced = "Run this yourself: ! printf '%s' 'a  b'"  # its own spacing, as the screen shows
-    result = classify(_pane("claude"), _auto_screen(spaced), _llm({"offers": [spaced[19:]]}))
-    assert result["offers"] == ["! printf '%s' 'a  b'"]
+    assert _offers(_auto_screen(spaced), [spaced[19:]]) == ["! printf '%s' 'a  b'"]
     for reply, shown in (('Run this yourself: ! echo "Ready?"',) * 2,  # its own "?"
                          ("Run this yourself: ! echo hello world",  # wrapped onto a "! " row
                           "Run this yourself:\n  ! echo hello\n  world")):
-        result = classify(_pane("claude"), _auto_screen(shown), _llm({"offers": [reply[19:]]}))
-        assert result["offers"] == [reply[19:]]
+        assert _offers(_auto_screen(shown), [reply[19:]]) == [reply[19:]]
 
 @pytest.fixture
 def replies():
@@ -2215,16 +2111,12 @@ _WELCOME = ("\x1e[visible screen]\x1f\n────\n⟪/dim⟫❯\xa0⟪placeho
 
 
 def test_list_below_an_empty_input_box_is_chrome_not_a_question():
-    calls = []
-    def read(_prompt, text):
-        calls.append(text)
-        if len(calls) == 1:
-            return {"tool": "claude", "activity": "idle", "question": {
-                "prompt": "Welcome back! Recent sessions to resume:", "answer_style": "cursor"}}
-        assert "Welcome back" not in text and "Rename" not in text
-        return {"tool": "claude", "activity": "idle", "headline": "Ready for a new task"}
+    read, calls = _reads(
+        {"tool": "claude", "activity": "idle", "question": {
+            "prompt": "Welcome back! Recent sessions to resume:", "answer_style": "cursor"}},
+        {"tool": "claude", "activity": "idle", "headline": "Ready for a new task"})
     result = classify(_pane("claude"), _WELCOME, read)
-    assert len(calls) == 2
+    assert len(calls) == 2 and "Welcome back" not in calls[1] and "Rename" not in calls[1]
     assert "question" not in result and result["activity"] == "idle"
 
 
@@ -2374,10 +2266,9 @@ def test_an_offer_the_screen_cut_is_the_replys_whole_command():
     reply = "Run it:\n\n```\n! terraform apply /tmp/demo/p.tfplan\n```\n\nThen tell me."
     for offer, sent in (("! terraform apply", "! terraform apply /tmp/demo/p.tfplan"),
                         ("! terraform", "! terraform apply /tmp/demo/p.tfplan")):
-        assert classify(_pane("claude"), shown, _llm({"offers": [offer]}), reply=reply)[
-            "offers"] == [sent]
+        assert _offers(shown, [offer], reply=reply) == [sent]
     # Part of a word is not on the screen.
-    assert "offers" not in classify(_pane("claude"), shown, _llm({"offers": ["! terra"]}))
+    assert _offers(shown, ["! terra"]) is None
 
 
 def test_copyables_the_model_marks_to_send_here_are_offers_in_its_order():
@@ -2396,8 +2287,7 @@ def test_an_offer_the_reply_has_whole_is_kept_over_a_longer_block():
     spaced = reply + "\n\n```\n!  make migrate\n```"  # the same words twice: ambiguous too
     for offers, said in ((["! make migrate", "! make migrate --check"], reply),
                          (["! make"], reply), (["! make migrate"], spaced)):
-        assert classify(_pane("claude"), shown, _llm({"offers": offers}), reply=said)[
-            "offers"] == offers
+        assert _offers(shown, offers, reply=said) == offers
     assert classify(_pane("claude"), shown, _llm(  # not a list: no sends, the offers stand
         {"copyables": True, "offers": ["! make migrate"]}))["offers"] == ["! make migrate"]
 
@@ -2407,10 +2297,9 @@ def test_a_corrective_read_replaces_the_sends_with_the_offers():
     send = {"copyables": [{"label": "Deploy", "text": "make deploy", "send": "! make deploy"}]}
     for retry, want in (({"activity": "idle"}, None), ({"activity": "idle", **send},
                                                        ["! make deploy"])):
-        replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"}, **send},
-                        {"tool": "codex", **retry}])
-        result = classify(_pane("codex"), screen,
-                          lambda _prompt, _text, replies=replies: next(replies))
+        read, _ = _reads({"tool": "codex", "question": {"prompt": "Old approval?"}, **send},
+                         {"tool": "codex", **retry})
+        result = classify(_pane("codex"), screen, read)
         assert "question" not in result and result.get("offers") == want
 
 

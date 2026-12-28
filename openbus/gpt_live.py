@@ -17,7 +17,6 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 
 import websockets
 
@@ -36,6 +35,7 @@ ENTRY = live_providers.LiveModel(
 )
 BACKEND = "gpt-5.6-luna"
 URL = "wss://api.openai.com/v1/live/sessions"
+RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
 # A socket can outlive its phone: a relay held one open for minutes after the uplink died,
 # and GPT-Live narrated pane updates to nobody, billed by the second. The phone sends a mic
@@ -176,11 +176,7 @@ class Usage:
             self.final = event["type"] == "session.closed"
         elif event["type"] == "response.event":
             nested = event.get("event", {})
-            if nested.get("type") not in (
-                "response.completed",
-                "response.failed",
-                "response.incomplete",
-            ):
+            if nested.get("type") not in RESPONSE_ENDED:
                 return
             response = nested.get("response", {})
             rid, usage = response.get("id"), response.get("usage")
@@ -334,21 +330,11 @@ class Session:
 
     async def send_tool_result(self, call, payload: dict) -> None:
         """The seam's tool-result verb. live._handle_tool_call is shared with the seam's
-        own providers and calls this, so the adapter answers to that name and shape rather
-        than the genai-flavoured send_tool_response it started with. call.id must ride
-        back or the session wedges — the same inherited lesson the Gemini adapter records."""
+        own providers and calls this, so the adapter answers to that name and shape."""
         if self.closing:
             return
-        await self.send(
-            {
-                "type": "response.item.create",
-                "item": {
-                    "type": "function_call_output",
-                    "call_id": call.id,
-                    "output": json.dumps(payload),
-                },
-            }
-        )
+        await self.send({"type": "response.item.create",
+                         "item": live_providers.openai_tool_result(call, payload)})
 
     def account(self, event):
         self.meter.usage.update(event)
@@ -375,8 +361,7 @@ class Session:
                 continue
             if kind == "session.output_audio.delta":
                 # Live streams continuous audio; it has no Realtime speech-start /
-                # output-done events. Do not infer interruptions from transcripts:
-                # brief user backchannels can intentionally overlap model speech.
+                # output-done events (the user's words are the only sign of them below).
                 self.meter.rec.model(base64.b64decode(event["delta"]), 16000)
                 await self.browser.send_json(
                     {"type": "audio", "data": event["delta"], "sample_rate": 16000}
@@ -393,6 +378,13 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
+                # The user speaking: the phone drops the voice it has queued beyond what it
+                # is playing now. GPT-Live stops its own speech when talked over but sends no
+                # event for it, and its docs leave the queue to the client, which played out
+                # seconds of backlog after the user said stop. With no backlog nothing is
+                # dropped, so a caption that is not the user talking over it costs nothing.
+                if role == "user" and event["delta"].strip():
+                    await self.browser.send_json({"type": "user_speaking"})
             elif kind == "session.delegation.created":
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
@@ -410,11 +402,7 @@ class Session:
                     item = nested.get("item", {})
                     if item.get("type") == "function_call":
                         self.calls.setdefault(delegation, []).append(item)
-                elif nk in (
-                    "response.completed",
-                    "response.failed",
-                    "response.incomplete",
-                ):
+                elif nk in RESPONSE_ENDED:
                     rid = nested.get("response", {}).get("id")
                     if rid and rid in self.ended:
                         continue
@@ -462,12 +450,9 @@ class Session:
                         "GPT-Live repeated a tool call; stopped to avoid duplicate input"
                     )
                 self.seen_calls.add(cid)
-                try:
-                    args = json.loads(item.get("arguments", ""))
-                except (ValueError, TypeError):
-                    args = None
-                fc = SimpleNamespace(id=cid, name=item.get("name"), args=args)
-                self.meter.note(f"[typed] {args}")
+                fc = live_providers.ToolCall(
+                    cid, item.get("name"), live_providers._args(item.get("arguments")))  # noqa: SLF001 - shared Live adapter internals
+                self.meter.note(f"[typed] {fc.args}")
                 # One delegation is one user request, whatever the transcript does meanwhile.
                 await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self, fc, self.watcher, self.meter, delegation
@@ -550,7 +535,8 @@ async def run_session(browser, watcher, meter):
         tasks = []
         try:
             await browser.send_json(
-                {"type": "status", "status": "listening", "frame_ms": 40}
+                # talk_over: no interruption event comes, so the phone stops its own voice
+                {"type": "status", "status": "listening", "frame_ms": 40, "talk_over": "phone"}
             )
             tasks = [
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
