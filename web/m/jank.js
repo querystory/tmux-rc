@@ -41,7 +41,7 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
     const size = { mutations, rowsAfter: rows(), nodesAfter: nodes() }; // taken now, not once the report has waited
     const report = flush = () => { // with the long tasks the browser tells of after the frame they delayed
       flush = null; release();
-      const ms = (v) => Math.round(v), took = ([, start, until]) => ms(until - start), within = ([, start, until]) => ms(Math.min(until, stop) - Math.max(start, e.start));
+      const ms = (v) => Math.round(v), took = ([, start, until]) => ms(until - start), within = ([, start, until]) => Math.min(until, stop) - Math.max(start, e.start);
       const during = marks.filter(([, start, until]) => until > e.start && start < stop);
       const totals = {};
       for (const m of during) { const t = totals[m[0]] ||= [0, 0, 0]; t[0]++; t[1] += within(m); t[2] = Math.max(t[2], within(m)); } // the episode's, short pauses included
@@ -50,6 +50,7 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
         did: during.map((m) => [m, Math.min(m[2], at + gap) - Math.max(m[1], at)]).filter(([, overlap]) => overlap > 0)
           .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([m]) => `${m[0]} ${took(m)}ms${m[3] ? ` ${m[3]}` : ""}`), // what filled the frame most
       }));
+      for (const t of Object.values(totals)) t.splice(1, 2, ms(t[1]), ms(t[2])); // rounded once summed: many short ones add up
       send(JSON.stringify({ ms: ms(stop - e.start), frames, slow: slow.length, lost: ms(lost), worst, totals,
         ...size, up: ms(stop / 1000) }));
     };

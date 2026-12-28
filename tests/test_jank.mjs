@@ -116,10 +116,12 @@ test("a slow frame names the work that filled it most", () => {
   const start = now();
   scroll(160);
   for (let i = 0; i < 7; i++) p.mark("parse", start + i, "", start + i + 1);
+  for (let i = 0; i < 25; i++) p.mark("tick", start + 150, "", start + 150.4); // too short to count alone
   p.mark("render", start + 10, "", start + 145);
   idle();
   assert.deepEqual(sent[0].worst[0].did.slice(0, 2), ["render 135ms", "parse 1ms"]);
   assert.equal(sent[0].worst[0].did.length, 6);
+  assert.deepEqual(sent[0].totals.tick, [25, 10, 0]);
 });
 
 test("a report still waiting goes before the next", () => {
