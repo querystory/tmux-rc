@@ -49,6 +49,7 @@ from . import (
     tmux,
     transcript,
 )
+from . import dive as dives
 from .classify import _host_tool, _load_prompt, _visible
 from .config import env_flag
 from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
@@ -740,6 +741,8 @@ def _audit_call(meter: _Meter, name: str, result: dict, started: float, rec: dic
     # The recording keeps it whole (local only), so what was heard lines up with what was done.
     meter.rec.event("tool", tool=name, rec=rec, result=result)
     status, reason = result["status"], result.get("reason")
+    if name == "ui":  # why a Dive's step stopped can quote the user
+        reason = None
     _audit(
         meter, f"live_{name}",
         outcome="ok" if status in _DONE
@@ -1038,6 +1041,9 @@ async def _dispatch(
         return await _HISTORY_TOOLS[fc.name](websocket, args, watcher, rec)
     if fc.name == "send_image_to_pane":
         return await _send_image(websocket, args, watcher, rec, expected_pid, meter)
+    if fc.name == "ui":  # a Dive's hands (gpt_live)
+        return await session.ui(args, rec) if hasattr(session, "ui") else {
+            "status": "rejected", "reason": "unknown tool"}
     if fc.name == "snooze_pane":
         if meter is not None and meter.superseded:  # no card, but the user moved on all the same
             return {"status": "declined", "reason": _DECLINED["superseded"]}
@@ -1729,7 +1735,7 @@ def session_for(panes, cwd: str, home: str = "") -> str | None:
 
 _HISTORY_TOOLS = {"find_sessions": _find_sessions, "resume_session": _resume_session}
 _TOOLS = {"type_in_pane", "press_key", "send_image_to_pane", "open_pane", "snooze_pane",
-          "read_pane", "read_scratch", "read_usage",
+          "read_pane", "read_scratch", "read_usage", "ui",
           *_HISTORY_TOOLS}
 
 
@@ -1887,6 +1893,9 @@ async def _forward_client(websocket: WebSocket, session, meter: _Meter,
         raise WebSocketDisconnect(1001, "no mic frames") from None
 
 
+_DIVE_ACTIONS = {"dive_hand", "dive_answer", "dive_seen", "dive_shown"}
+
+
 async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -> None:
     """Base64 16kHz PCM frames and typed turns until the client says stop; heard() on each
     frame. A typed turn is echoed as the user's transcript, so both clients render it like
@@ -1959,6 +1968,8 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                     await _tell(websocket, meter, proposal)
         elif action == "viewing":
             _view(meter, data)
+        elif action in _DIVE_ACTIONS and getattr(session, "dive", None):
+            await session.dive.told(action, data)
         elif action == "stop":
             return
         else:
@@ -2218,6 +2229,17 @@ def pick(label: str | None, *, text: bool = False) -> live_providers.LiveModel |
     return next((m for m in menu if m.label == label), None)
 
 
+async def _dive(line, websocket, watcher, meter) -> None:
+    """A Dive from its browser's start (dive.Line.run)."""
+    from . import gpt_live  # noqa: PLC0415 - as in live_mode
+
+    await line.send_json({"type": "status", "status": "connecting"})
+    async with dives.surface(websocket.app, line.send_json,
+                             websocket.query_params.get("tz")) as line.dive:
+        line.dive.rec, line.dive.name = meter.rec, _pane_name
+        await gpt_live.run_session(line, watcher, meter, dive=line.dive)
+
+
 @router.websocket("/api/live-mode")
 async def live_mode(websocket: WebSocket) -> None:
     if not enabled():
@@ -2229,7 +2251,7 @@ async def live_mode(websocket: WebSocket) -> None:
         return
     from . import gpt_live  # noqa: PLC0415 - adapter imports this module's shared handlers
 
-    text = websocket.query_params.get("mode") == "text"
+    text, dive = (websocket.query_params.get("mode") == m for m in ("text", "dive"))
     model = pick(websocket.query_params.get("model"), text=text)
     if model is None:
         # Nothing offered at all (every entry key-gated, no key set) is the operator's
@@ -2241,14 +2263,27 @@ async def live_mode(websocket: WebSocket) -> None:
     # already settled who owns this pick, including a table entry that claimed the
     # adapter's label.
     use_gpt = model is gpt_live.ENTRY
+    if dive and not use_gpt:
+        await websocket.close(code=1008, reason="Dive needs GPT-Live")
+        return
     await websocket.accept()
     watcher = websocket.app.state.watcher
     # Per-session UUID — the summable key that ties this voice session's cost (emit_live_turn)
     # to its screen watch-time (emit_live). Accept the client's if it passes one, else mint one.
     session_id = websocket.query_params.get("session") or uuid.uuid4().hex
+    if dive:
+        if not websocket.query_params.get("fresh"):  # a page coming back never starts one
+            if not await dives.Line.rejoined(websocket, session_id):
+                await websocket.close(code=1008, reason="That Dive has ended")
+            return
+        before, line = dives.Line.current, dives.Line(websocket, session_id)
+        dives.Line.current = line
+        if before:
+            await before.end("Another Dive started")
     meter = _Meter(session_id, telemetry.actor(websocket), model, text=text)
     meter.push = getattr(websocket.app.state, "push", None)
-    _audit(meter, "live_session", detail="start", mode="text" if text else "voice")
+    _audit(meter, "live_session", detail="start",
+           mode="text" if text else "dive" if dive else "voice")
     if not text:
         meter.rec = live_record.start(session_id, model)
     outcome, reason = "ok", "stop"
@@ -2256,11 +2291,18 @@ async def live_mode(websocket: WebSocket) -> None:
         await _connect(meter, viewing=websocket.query_params.get("viewing") != "0",  # finally
                        fresh=bool(websocket.query_params.get("fresh")))
         if use_gpt:
-            await gpt_live.run_session(websocket, watcher, meter)
+            if dive:
+                await line.run(_dive(line, websocket, watcher, meter))
+            else:
+                await gpt_live.run_session(websocket, watcher, meter)
         else:
             await _run_session(websocket, watcher, meter)
     except WebSocketDisconnect:
         reason = "client gone"  # phone lock / tab close / tunnel drop — the normal ends
+    except asyncio.CancelledError:
+        if not (dive and line.over):  # the daemon is stopping
+            raise
+        reason = "stop" if dives.Line.current is line else "replaced"
     except Exception as e:  # noqa: BLE001 - the session's last stop: report it, never crash the WS
         reason, outcome = "error", f"error: {type(e).__name__}"  # the class, never provider text
         meter.rec.event("error", error=repr(e))  # local, so the provider's words are kept
@@ -2275,11 +2317,12 @@ async def live_mode(websocket: WebSocket) -> None:
         (logger.error if fatal else logger.exception)(
             "[live] session failed%s", f": {e}" if fatal else ""
         )
+        error = {"type": "error", "message": str(e) if fatal else "live session failed"}
         with contextlib.suppress(Exception):
-            await websocket.send_json(
-                {"type": "error", "message": str(e) if fatal else "live session failed"}
-            )
+            await (line.end(last=error) if dive else websocket.send_json(error))
     finally:
+        if dive:
+            await line.end()
         if reason == "stop":  # the user ended the chat, and its cards with it
             _unpark(meter)
         _disconnect(meter)

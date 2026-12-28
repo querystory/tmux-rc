@@ -82,7 +82,7 @@ shaped for the phone and carries only the events new since the last parse.
 | --- | --- |
 | `GET /scratch/`, `POST /api/scratch`, `GET`/`PUT /api/pins`, `GET /api/panes/{id}/scratch`, `GET /api/scratch/{name}/pane` | The [scratch gallery](scratch.md): listing, archive/delete, pins, and which pane made a page |
 | `GET /api/push/config`, `POST /api/push/subscribe`, `/unsubscribe`, `/revoke-all`, `/answer` | Web push ([design](design/push-notifications.md)) |
-| `WS /api/live-mode` | Live Mode's voice and chat socket ([design](design/live-mode.md)) |
+| `WS /api/live-mode` | Live Mode's voice and chat socket ([design](design/live-mode.md)); `?mode=dive` is [Dive mode](design/dive-mode.md) |
 | `POST /api/client-error` | Browser-side failure reports, forwarded to telemetry |
 
 The web app is served at `/m/`; its assets also live under `/v/{version}/`, an immutable
