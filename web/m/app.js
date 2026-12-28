@@ -581,7 +581,7 @@ function renderList() {
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
-  const needing = subset.length ? [] : panes.filter((p) => needsYou(p)), hidden = needing.length, accts = accounts.on();
+  const needing = subset.length ? [] : (query && !pinNeeds ? mine : panes).filter((p) => needsYou(p)), hidden = needing.length, accts = accounts.on();
   // A phone's list narrowed by the filter menu says so at its foot too, a tap from all of them.
   const scopedOn = !hidden && !query && !WIDE.matches && accts.length + filter.length + scope.tools.length > 0, scoped = subset.filter((p) => !outside.has(p.pane_id)).length; // not the pinned
   show("empty-needs", hidden > 0 || scopedOn);
@@ -2572,8 +2572,10 @@ addEventListener("touchmove", (e) => {
 }, { passive: true });
 for (const id of PLACES) $(id).onclick = inApp(() => openPage(id.split("-")[0]));
 $("empty-history").onclick = () => live.ask(`Find my previous sessions about "${$("search").value.trim()}".`);
-$("empty-needs").onclick = () => { if ($("search").value.trim()) return $("attention-tab").click(); // as the tab does: the filters stay
-  const needs = $("empty-needs").dataset.all === "needs"; filter = needs ? ["attention"] : []; scope.tools = []; stayPut({ acct: [] }); };
+$("empty-needs").onclick = () => { const needs = $("empty-needs").dataset.all === "needs", searched = $("search").value.trim();
+  if (needs) $("search").value = ""; filter = needs ? ["attention"] : [];
+  if (searched) return stayPut(); // a search's offer keeps the filters: renderList counts only the panes they show
+  scope.tools = []; stayPut({ acct: [] }); };
 // Close only leaves the pane, exactly like Back (which stands in for it on a narrow screen).
 $("back").onclick = $("close-pane").onclick = () => navigate();
 // A phone's Back is also a swipe in from the left edge: it presses the Back of the pane, the
