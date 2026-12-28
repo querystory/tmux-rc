@@ -302,7 +302,7 @@ async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
       throw error;
     }
     const body = await response.text(), parsing = performance.now();
-    try { return JSON.parse(body); } finally { jank.mark("parse", parsing, `${Math.round(body.length / 1024)}KB ${url.split("?")[0]}`); } // a whole fleet's state takes a phone a while
+    try { return JSON.parse(body); } finally { jank.mark("parse", parsing, `${Math.round(body.length / 1024)}KB`); } // a whole fleet's state takes a phone a while
   } finally {
     clearTimeout(timer);
     external?.removeEventListener("abort", abort);

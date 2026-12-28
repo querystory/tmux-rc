@@ -18,18 +18,19 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
 
   const tick = (e) => (t) => {
     if (episode !== e) return; // cancelled
-    const gap = t - e.prev;
-    e.prev = t; e.frames++;
-    if (gap > SLOW_MS) e.slow.push([t - gap, gap, finger]);
-    if (gap <= SLOW_MS && t - e.last > IDLE_MS) finish(t); else frame(tick(e)); // after a stall, the scroll events it held up land first
+    const gap = t - e.prev, down = e.down; // a finger down at any time in the gap
+    e.prev = t; e.frames++; e.down = finger;
+    if (gap > SLOW_MS) e.slow.push([t - gap, gap, down]);
+    if (t - e.last > IDLE_MS) finish(t); else frame(tick(e)); // a frame's scroll events come before its callbacks
   };
   const end = () => { const e = episode; episode = null; e?.stop(); return e; };
   const finish = (stop) => {
     const e = end();
-    const slow = e.slow.filter(([at]) => at <= e.last); // only while it scrolled: a stall after the last scroll is not a stutter
+    const slow = e.slow.filter(([at, gap]) => e.last >= at + gap); // the list still scrolling once it ended: a stall after the last scroll is none
     const lost = slow.reduce((sum, [, gap]) => sum + gap, 0);
     if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
     sent++; sentAt = stop; pending = true;
+    const size = { mutations: e.mutations, rows: rows(), nodes: nodes() }; // the list that scrolled, whatever comes next
     later(() => { // with the long tasks the browser tells of after the frame they delayed
       pending = false; release();
       const ms = (v) => Math.round(v), took = ([, start, until]) => ms(until - start);
@@ -41,7 +42,7 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
         did: during.filter(([, start, until]) => until >= at && start <= at + gap).slice(0, 6).map((m) => `${m[0]} ${took(m)}ms${m[3] ? ` ${m[3]}` : ""}`),
       }));
       send(JSON.stringify({ ms: ms(stop - e.start), frames: e.frames, slow: slow.length, lost: ms(lost), worst, totals,
-        mutations: e.mutations, rows: rows(), nodes: nodes(), up: ms(stop / 1000) }));
+        ...size, up: ms(stop / 1000) }));
     });
   };
 
@@ -52,11 +53,11 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
       const keep = Math.min(held, until - KEEP_MS);
       if (marks[0][2] < keep) marks = marks.filter((m) => m[2] >= keep);
     },
-    touch(down) { finger = down; },
+    touch(down) { finger = down; if (down && episode) episode.down = true; },
     scrolled() {
       const t = now();
       if (episode) { episode.last = t; return; }
-      const e = episode = { start: t, last: t, prev: t, frames: 0, slow: [], mutations: 0 };
+      const e = episode = { start: t, last: t, prev: t, frames: 0, slow: [], mutations: 0, down: finger };
       held = Math.min(held, t);
       e.stop = observe((n) => { e.mutations += n; });
       frame(tick(e));

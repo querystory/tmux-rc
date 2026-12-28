@@ -266,15 +266,17 @@ token/cost fields, so they'd be all-null noise inside a `tmux-rc.classify` query
 NO `hold_s`/`raw_bytes`, so they'd corrupt a `tmux-rc.live` query too — both parse AND
 live aggregates must exclude them). **One record = one browser-side failure the PWA/client
 reports** (mic-permission denial, WebSocket close, poll-loop error, uncaught JS
-exception). The phone/PWA has no devtools, so these are otherwise invisible; this scope
+exception), except `kind = 'jank'` (below), which is a timing report, not a failure. The phone/PWA has no devtools, so these are otherwise invisible; this scope
 makes them queryable. Use them to answer **"how often does the client fail, on what
 platform, for whom"** — e.g. Live Mode mic failures broken down by `ua_class`. Attributes:
 
 - **`kind`** — the reporting site: `'mic'` | `'ws'` | `'poll'` | `'onerror'` |
   `'unhandledrejection'` | `'boot'` | `'jank'`. **Always present** (capped 64 chars). The primary GROUP BY —
   `COUNT(*)` by `kind` is the failure-type breakdown; `kind = 'mic'` isolates Live Mode
-  microphone failures. `'jank'` is no failure but a session list scroll stutter (web/m/jank.js):
-  leave it out of failure counts with `kind <> 'jank'`. Its JSON summary is in `message`, so
+  microphone failures. `'jank'` is no failure: while the session list scrolled, the page's
+  main thread delivered frames late (web/m/jank.js). That is evidence of a busy page around a
+  scroll, not proof of a visible hitch, since the browser may keep scrolling on its own thread.
+  Leave it out of failure counts with `kind <> 'jank'`. Its JSON summary is in `message`, so
   only under `TMUXRC_QSDEBUG` here; the daemon's journal always gets it, as
   `client scroll jank: '<json>' [<user agent>]` (at most one per 10 s; `'boot'` likewise).
 - **`name`** — the error's class (`NotAllowedError`, `TypeError`, close code, …). NULLABLE
