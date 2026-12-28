@@ -69,10 +69,10 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.tap("#close-viewer"); await left(page, "");
       await page.context().close();
     });
-    for (const way of ["its Back", "the browser's Back", "the browser's Back, without the Navigation API", "the browser's Back, its first check failing"]) await t.test(`a Restore offer spent under it leaves the page open, over the dashboard: ${way}`, async () => {
+    for (const way of ["its Back", "the browser's Back", "the browser's Back, without the Navigation API, its first check failing"]) await t.test(`a Restore offer spent under it leaves the page open, over the dashboard: ${way}`, async () => {
       let spent = false, fail = false, flip = false;
       const page = await open("#view=dashboard", async (p) => {
-        if (way.endsWith("API")) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
+        if (way.includes("without")) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
         await edited((state) => spent ? { ...state, tmux_running: flip === state.tmux_running } : state)(p); // each flip has the app ask again
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
         await p.route("**/api/restore", (route) => fail ? (fail = false, route.abort()) : spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
