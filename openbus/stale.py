@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import json
 import os
 import shlex
 import signal
@@ -15,7 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import accounts, agent_history, llm, tmux, transcript
+from . import accounts, agent_history, llm, scratch, tmux, transcript
 from .classify import _load_prompt
 from .restore import SHELLS, identity
 
@@ -148,7 +147,7 @@ def remember(sid: str, key, out) -> None:
             del _asked[sid]
         while len(judged) > KEPT:
             del judged[next(iter(judged))]
-        _save("verdicts.json", judged)
+        scratch.save(_path("verdicts.json"), judged)
 
 
 def expunged(session_id: str) -> None:
@@ -159,7 +158,7 @@ def expunged(session_id: str) -> None:
         if kept := [k for k in judged if session_id in k]:
             for sid in kept:
                 del judged[sid]
-            _save("verdicts.json", judged)
+            scratch.save(_path("verdicts.json"), judged)
 
 
 def close() -> None:
@@ -170,11 +169,7 @@ def close() -> None:
 @functools.cache
 def _judged() -> dict[str, dict]:
     """The verdicts kept on disk, read once; _judge adds to this same dict."""
-    try:
-        data = json.loads(_path("verdicts.json").read_text())
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return scratch.load(_path("verdicts.json"), {})
 
 
 def rss(pid: int | str) -> int:
@@ -207,24 +202,9 @@ def _path(name: str = "stopped.json") -> Path:
     return accounts.store_path().with_name(name)
 
 
-def _save(name: str, data) -> None:
-    path = _path(name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    # Owner-only: the verdicts paraphrase the conversations. fchmod: an older tmp kept its mode.
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-        os.fchmod(f.fileno(), 0o600)
-        f.write(json.dumps(data))
-    tmp.replace(path)
-
-
 def stopped() -> list[dict]:
     """The sessions stopped here and not yet resumed or forgotten, oldest first."""
-    try:
-        data = json.loads(_path().read_text())
-    except (OSError, ValueError):
-        return []
-    return data if isinstance(data, list) else []
+    return scratch.load(_path(), [])
 
 
 def read(session_id: str, n: int, path: str | None = None) -> dict:
@@ -243,7 +223,7 @@ def _keep(session_id: str, record: dict | None = None) -> None:
     with _LOCK:
         items = [r for r in stopped() if r.get("session_id") != session_id]
         items += [record] if record else []
-        _save("stopped.json", items)
+        scratch.save(_path(), items)
 
 
 @_one_at_a_time  # a Stop still reading its prompt writes its record again: Forget waits

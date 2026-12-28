@@ -2,8 +2,11 @@
 to go back to. Looked up in an export and in local git, never asked of GitHub. All invented."""
 import csv
 import json
+import os
+import shutil
 import subprocess
 import time
+from functools import partial
 from threading import Event
 from types import SimpleNamespace
 
@@ -13,6 +16,7 @@ from PIL import Image
 
 from openbus import agent_history, pr_export, pr_git, pr_lines, pull_requests, server, tmux
 from openbus.pull_requests import Board, facts, place, status
+from tests import helpers
 
 REPO = "example-org/garden"
 DAY = 86400
@@ -31,9 +35,10 @@ def row(reviews=(ROUND,), **over):
             **over}
 
 
-def clone(wrote_at=100.0, **over):
-    return {"head": "c1", "wrote_at": wrote_at, "size": {"code": [9, 2]}, "files": [],
-            "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False, **over}
+def clone(wrote_at=100.0, **over):  # one commit of its own
+    return {"head": "c1", "wrote_at": wrote_at, "own": [wrote_at], "size": {"code": [9, 2]},
+            "files": [], "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False,
+            **over}
 
 
 REQUIRED = {"decision": "REVIEW_REQUIRED"}
@@ -49,17 +54,17 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(), "ready", "approved by ana"),
     (row(), clone(), "ready", "no approval needed"),
     # A round that found something, with no thread open on it: its count says so.
-    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review found something"),
+    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review isn't clean"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0}]), clone(),
      "ready", "no approval needed"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0, "fix": pr_export.to_fix(
         f"<sub>Codex review, round 2: P0 0</sub>\n{pr_export.QS_REVIEW}")}]), clone(),
-     "fix", "latest review found something"),  # nor does one whose count can't be read
+     "fix", "latest review isn't clean"),  # nor does one whose count can't be read
     # A review stands only for commits written before it, whatever GitHub still counts.
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(wrote_at=300.0),
-     "call", "ana reviewed an earlier"),  # GitHub kept it past a push: Merge would pin the new head
+     "call", "ana reviewed an earlier"),  # GitHub kept it past a push: the new head would merge
     (row(reviews=[review("APPROVED")], decision="APPROVED"), None, "call", "ana reviewed"),
     # However many rounds it had: the newest commits are what would merge.
     (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
@@ -71,12 +76,27 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("COMMENTED")], **REQUIRED), clone(), "call", "ana reviewed an earlier"),
     (row(**REQUIRED), clone(), "wait", "not sent for human review"),
     (row(reviews=[]), clone(), "wait", "no review yet"),
+    # Where qs-review runs, a Copilot review of commits its last round never saw isn't clean.
+    (row(reviews=[ROUND, review("COMMENTED", pr_export.COPILOT, 400.0)]), clone(wrote_at=300.0),
+     "wait", "new commits have not been reviewed"),
     # Anyone can write the marker: a stranger's round is none.
     (row(reviews=[{**ROUND, "who": "ana"}]), clone(), "call", "ana reviewed an earlier"),
 ])
 def test_what_a_pr_waits_for(pr, git, state, why):
     got = status(facts(pr, git))
     assert got[0] == state and why in got[1]
+
+
+def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
+    found = {"who": "qs-review", "at": 202.0, "level": "P2", "title": "Keep the bed watered",
+             "text": "It dries out.", "path": "beds.py", "url": "https://example.org/r1"}
+    pr = row(reviews=[{**ROUND, "fix": True}, review("COMMENTED", pr_export.COPILOT, 270.0)],
+             findings=[found, {**found, "at": 100.0}, {**found, "who": "ana"}])
+    shown = {k: found[k] for k in ("level", "title", "text", "path", "url")}
+    assert facts(pr, clone(wrote_at=300.0, own=[300.0, 260.0, 150.0]))["review"] == {
+        "qs": {"behind": 2, "fix": True, "findings": [shown]}, "copilot": {"behind": 1}}
+    assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
+    assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
@@ -115,8 +135,39 @@ def event(number, actor="qs-review", text=ROUND_TEXT, at="2036-01-01T00:00:00Z",
             "text": text, **over}
 
 
+def _branch(copy, name, files, base="main"):
+    """Push a branch: origin's copy of it is what the page reads."""
+    helpers.git(copy, "checkout", "-q", "-B", name, base)
+    for path, text in files.items():
+        (copy / path).parent.mkdir(parents=True, exist_ok=True)
+        (copy / path).write_text(text)
+    helpers.git(copy, "add", "-A")
+    helpers.git(copy, "commit", "-q", "--allow-empty", "-m", name)
+    helpers.git(copy, "update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
+        helpers.git(copy, "update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
+    return helpers.git(copy, "rev-parse", "HEAD")
+
+
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
+    """The clone every world starts from, built once: each test works on its own copy."""
+    copy = tmp_path_factory.mktemp("clone")
+    helpers.git(copy, "init", "-q", "-b", "main")
+    helpers.git(copy, "config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
+    helpers.git(copy, "remote", "add", "origin", f"https://github.com/{REPO}.git")
+    helpers.git(copy, "commit", "-q", "--allow-empty", "-m", "first")
+    _branch(copy, "main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
+    helpers.git(copy, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    for n in (1, 2, 3):
+        _branch(copy, f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n,
+                                   "tests/test_plan.py": "t\n"})
+    helpers.git(copy, "checkout", "-q", "main")
+    return copy
+
+
 @pytest.fixture
-def world(tmp_path, monkeypatch):
+def world(tmp_path, monkeypatch, template):
     """The real routes over an export, a clone and an index. Starting gh fails the test."""
     started = []
     real = subprocess.Popen.__init__
@@ -127,11 +178,8 @@ def world(tmp_path, monkeypatch):
         real(self, args, *a, **k)
     monkeypatch.setattr(subprocess.Popen, "__init__", popen)
     copy = tmp_path / "src" / "garden"
-    copy.mkdir(parents=True)
-
-    def git(*args):
-        return subprocess.run(["git", "-C", str(copy), "-c", "user.name=a", "-c", "user.email=a@b",
-                               *args], check=True, capture_output=True, text=True).stdout.strip()
+    shutil.copytree(template, copy, symlinks=True)
+    git = partial(helpers.git, copy)
 
     class World:
         states, prs, events = [], [exported(n) for n in (1, 2, 3)], [event(n) for n in (1, 2, 3)]
@@ -139,17 +187,7 @@ def world(tmp_path, monkeypatch):
         folder = tmp_path / "export"
 
         def branch(self, name, files, base="main"):
-            """Push a branch: origin's copy of it is what the page reads."""
-            git("checkout", "-q", "-B", name, base)
-            for path, text in files.items():
-                (copy / path).parent.mkdir(parents=True, exist_ok=True)
-                (copy / path).write_text(text)
-            git("add", "-A")
-            git("commit", "-q", "--allow-empty", "-m", name)
-            git("update-ref", f"refs/remotes/origin/{name}", "HEAD")
-            if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
-                git("update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
-            return git("rev-parse", "HEAD")
+            return _branch(copy, name, files, base)
 
         def write(self):
             self.folder.mkdir(exist_ok=True)
@@ -177,15 +215,6 @@ def world(tmp_path, monkeypatch):
 
     w = World()
     w.states, w.live, w.git, w.copy, w.started = [], {}, git, copy, started
-    git("init", "-q", "-b", "main")
-    git("config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
-    git("remote", "add", "origin", f"https://github.com/{REPO}.git")
-    git("commit", "-q", "--allow-empty", "-m", "first")
-    w.branch("main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
-    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
-    for n in (1, 2, 3):
-        w.branch(f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n, "tests/test_plan.py": "t\n"})
-    git("checkout", "-q", "main")
     w.write()
     monkeypatch.setenv("TMUXRC_PR_EXPORT", str(w.folder))
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "history"))
@@ -239,11 +268,27 @@ def test_a_round_cut_short_takes_it_out_of_ready(world):
     assert world.look()[1]["state"] == "fix"
 
 
-def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
+def test_the_latest_rounds_findings_reach_the_page_with_their_threads(world):
+    world.pane(1)
+    world.events = [event(1, at="2036-01-01T00:00:00Z", text=(
+        "<sub>Codex review, round 1: P0 0, P1 0, P2 1</sub>\n" + pr_export.QS_REVIEW)),
+        event(1, at="2036-01-01T00:00:01Z", event_type="review_commented", detail="beds/plan.py",
+              url=f"{link(1)}#discussion_r7", text="**[P2] Water the bed**\r\n\r\nIt dries.")]
+    world.write()
+    card = world.look()[1]
+    assert card["state"] == "fix"
+    assert card["review"]["qs"] == {"behind": 0, "fix": True, "findings": [
+        {"level": "P2", "title": "Water the bed", "text": "It dries.", "path": "beds/plan.py",
+         "url": f"{link(1)}#discussion_r7"}]}
+
+
+# Merge, then Merge anyway
+@pytest.mark.parametrize("rest", ["", " anyway: I have seen what is outstanding\n"])
+def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world, rest):
     """No GitHub call: the export still says open, git says it landed."""
     world.pane(1, 2)
     assert world.look()[1]["state"] == "ready"
-    world.board.merging(f"merge {link(1)} with --match-head-commit 1f, once checked\n")
+    world.board.merging(f"merge {link(1)}{rest}")
     world.board.merging(f"merge it, {link(2)}")  # no merge line: nothing is noted
     world.board.merging(f"merge {link(2)}{'9' * 5000}")  # a pasted mess sent: no error after
     got = world.look()
@@ -334,9 +379,8 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     shed, fetched = "example-org/shed", []
     clone = tmp_path / "src" / "shed"
     clone.mkdir()
-    subprocess.run(["git", "-C", str(clone), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(clone), "remote", "add", "origin",
-                    f"https://github.com/{shed}.git"], check=True)
+    helpers.git(clone, "init", "-q")
+    helpers.git(clone, "remote", "add", "origin", f"https://github.com/{shed}.git")
     monkeypatch.setattr(pr_git, "fetch", lambda at, *refs: (fetched.append(at), True)[1])
     world.pane(8)
     world.states[0]["prs"].append({"repo": shed, "number": 1})
@@ -384,6 +428,35 @@ def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, 
     assert world.client.get("/api/prs").json()["configured"] is False
 
 
+def test_a_list_is_never_dated_by_a_newer_export_than_it_came_from(world, monkeypatch):
+    def written(at):
+        world.write()
+        for file in world.folder.iterdir():
+            os.utime(file, (at, at))
+
+    world.pane(1)
+    written(1000)
+    world.look()
+    during, find = [], world.board.clones.find  # by then the export is read, the list yet to be
+    monkeypatch.setattr(world.board.clones, "find", lambda *a: during.append(
+        world.client.get("/api/prs").json()["read_at"]) or find(*a))
+    written(2000)
+    world.look()
+    assert during[0] == 1000 and world.client.get("/api/prs").json()["read_at"] == 2000
+
+
+def test_a_first_look_that_ends_during_a_read_leaves_it_incomplete_not_undated(world, monkeypatch):
+    board = world.board
+
+    def stale():  # read() asks between the date and the list: the look ends right then
+        board._read_at, board._complete = 1000, True
+        return {}
+    monkeypatch.setattr(board.clones, "stale", stale)
+    first, then = board.read([], None), board.read([], None)
+    assert (first["read_at"], first["complete"]) == (None, False)
+    assert (then["read_at"], then["complete"]) == (1000, True)
+
+
 def test_the_export_is_read_again_only_when_it_changed(world, monkeypatch):
     reads, read = [], pr_export._read
     monkeypatch.setattr(pr_export, "_read", lambda *a: reads.append(1) or read(*a))
@@ -394,6 +467,18 @@ def test_the_export_is_read_again_only_when_it_changed(world, monkeypatch):
     world.prs[0]["pr_title"] = "A longer bed"
     world.write()
     assert world.look()[1]["title"] == "A longer bed" and len(reads) == 2
+
+
+def test_a_card_says_its_descriptions_opening_line(world, monkeypatch):
+    world.pane(1, 2)
+    assert world.look()[1]["summary"] == ""  # an export without the descriptions
+    monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
+    world.prs[0]["pr_body"] = ("## Why\n\nBeds water themselves now.\n\nMore.\n\n"
+                               "### Decided without asking\n\n- Watered at dawn: it is cooler")
+    world.write()
+    cards = world.look()
+    assert (cards[1]["summary"], cards[2]["summary"]) == ("Beds water themselves now.", "")
+    assert (cards[1]["decided"], cards[2]["decided"]) == (["Watered at dawn: it is cooler"], [])
 
 
 def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):
@@ -548,6 +633,15 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
     assert world.client.get("/api/prs/shot", params=asked).headers["content-type"] == "image/webp"
     for other in ({"number": 2}, {"repo": "else/where"}, {"side": "../x"}):
         assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404
+
+
+def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(world):
+    world.prs = [exported(1, pr_requested_reviewers='["ana"]')]
+    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet.")]
+    world.write()
+    world.pane(1)
+    card = world.look()[1]
+    assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):
