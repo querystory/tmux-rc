@@ -106,7 +106,7 @@ for (const [name, change] of [
   test(`a send that fails after its pane ${name} comes back to the box on screen`, async () => {
     const h = harness([agent, other]);
     h.useMaker(to("orchard-map", agent)); h.box().type("and the quince");
-    h.server = { pane: "%4", birth: "100" };
+    h.server = { pane: "%4", birth: "100", inode: 1 };
     const sent = h.submit(); await settle();
     assert.deepEqual(h.posted, ["%4/compose"]);
     assert.equal(h.box().typed, ""); // on its way
@@ -116,3 +116,13 @@ for (const [name, change] of [
     assert.equal(h.$("viewer-status").textContent, "Not sent");
   });
 }
+
+test("a send after a new page took the folder's name sends nothing, and keeps the old text", async () => {
+  const h = harness([agent]);
+  h.useMaker(to("orchard-map", agent)); const old = h.box(); old.type("and the medlar");
+  h.server = { pane: "%4", birth: "100", inode: 2 }; // archived, and replaced, same pane
+  await h.submit();
+  assert.deepEqual(h.posted, []);
+  assert.equal(old.typed, "and the medlar");
+  assert.equal(h.box().typed, "");
+});
