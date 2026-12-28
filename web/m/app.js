@@ -1164,7 +1164,7 @@ function useMaker(to) {
 // Picking one moves the page there, for every device, until that pane closes. The chip names
 // the pick at once; Send waits for the move, and only the latest pick lands, and only on the
 // visit it was made from (a failed one puts the chip back).
-let moving = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are
+let moving = null, moveSave = Promise.resolve(), picks = 0; // saved in the order picked, as pins are; picks: how many so far
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
@@ -1172,7 +1172,7 @@ $("viewer-move").onchange = async () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder } = viewerTo || {};
   if (!p || !folder) return;
   const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
-  move.key = viewerKey(p); // the chip's while it saves
+  move.key = viewerKey(p); picks++; // the chip's while it saves
   text($("viewer-status"), ""); paintViewerForm(); // a last "Sent" was the old pane's
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
@@ -1229,7 +1229,7 @@ $("viewer-form").onsubmit = async (event) => {
   const p = viewerPane(), why = viewerWhy(p);
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked.
-  const to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
+  const to = viewerTo, picked = picks, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
   const now = await check;
   if (moving !== check || viewerTo !== to || !viewer.open) return; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
   moving = null;
@@ -1238,7 +1238,7 @@ $("viewer-form").onsubmit = async (event) => {
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // "Sent" only on the visit it was sent from, with no other pane picked since, and not over a
   // next draft typed meanwhile; a failure wherever the box shows the draft put back.
-  if (sent ? viewer.open && viewerTo === to && !moving?.key : $("viewer-form").contains(value.editor)) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length ? "" : "Sent");
+  if (sent ? viewer.open && viewerTo === to && picks === picked : $("viewer-form").contains(value.editor)) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
