@@ -78,7 +78,10 @@ Every reply tmux-rc sends to a pane already passes one place, the input wrapper 
 ends a snooze. Noting the reply there is exact; inferring it from the screen afterwards
 would need a guess about who changed it. The showing is read as the keys go out, and
 only while the card still asks it: once an answer has taken the question off the card,
-a later Enter answers nothing.
+a later Enter answers nothing. "Answered here" therefore means a reply went from tmux-rc
+while the dashboard showed that question; if it was answered at the desk a moment before
+and the dashboard has not yet read the screen again, tmux-rc cannot know, and the next
+reply sent while it still shows counts.
 
 What counts is what already ends a snooze: an answer button or push action, a submitted
 typed reply, and Enter pressed in the browser's terminal. A key is kept only for an

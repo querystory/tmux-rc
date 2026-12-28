@@ -507,7 +507,6 @@ class Watcher:
         self._ask_events: list[tuple[str, dict]] = []
         self._asks_retry = 0.0  # a failed write waits until then
         self._asks_writing = threading.Lock()  # one writer, from taking events to commit
-        self._unread_asks: set[str] = set()  # panes whose published card was not a read
         self._boot: dict[
             str, dict
         ] = {}  # pane_id -> bootstrap {summary, name, events, ts, seq}; ts/seq gate refreshes
@@ -988,9 +987,6 @@ class Watcher:
                 and self._parse_valid.get(pid, True))
         if read and s.get("activity") != "unknown" and not s.get("unconfirmed"):
             self._track_ask_locked(pid, s, now)
-            self._unread_asks.discard(pid)
-        else:  # its showing stays, but is offered to no reply (shown_ask)
-            self._unread_asks.add(pid)
         if read and (held := self._held_snooze_locked(pid)):
             self._snoozes[pid] = held
             self._preloaded_snoozes.pop(held[2], None)
@@ -1422,13 +1418,13 @@ class Watcher:
                     self._ask_events = [*events, *self._ask_events][-1000:]
 
     def shown_ask(self, pane_id: str) -> dict | None:
-        """The showing the pane's card is of, for note_reply once the keys are out: none
-        unless a good read still asks it (an unread card keeps the showing, unoffered)."""
+        """The showing the pane's card asks, for note_reply once the keys are out: what the
+        dashboard showed as the reply went, which is what "answered here" means."""
         with self._publish_lock:
             card = next((s for s in self.states if s.get("pane_id") == pane_id), {})
             was = self._showing.get(pane_id)
-            return was if was and self._is_needs_you(card) and pane_id not in self._unread_asks \
-                and was["ask_id"] == card.get("ask_id") else None
+            return was if was and self._is_needs_you(card) and was["ask_id"] == card.get(
+                "ask_id") else None
 
     def _load_asks(self, server: str, panes) -> None:
         """Take up the open rows the last run left (History.open_asks, read only): a pane
@@ -1889,7 +1885,6 @@ class Watcher:
         with self._publish_lock:
             self._clear_snooze_locked(pane_id)
             self._end_ask_locked(pane_id, time.time())
-            self._unread_asks.discard(pane_id)
 
     def _held(self) -> set[str]:
         """The panes any store holds something for."""
