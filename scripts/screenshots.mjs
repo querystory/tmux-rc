@@ -7,7 +7,7 @@
 // could vary on.
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { PHONE, STILL, WIDE, chat, pace, settle, start, startDemo } from "./demo_browser.mjs";
+import { PHONE, STILL, WIDE, chat, pace, servePins, settle, start, startDemo } from "./demo_browser.mjs";
 
 const [out = ".screenshots", tree = process.cwd()] = process.argv.slice(2);
 const IS_BASE = process.env.TMUXRC_SHOT_SIDE === "base";
@@ -68,13 +68,17 @@ const SHOTS = [
   ["wide-prs", WIDE, "light", "#view=prs", prsView],
   ["mobile-prs", PHONE, "light", "#view=prs", prsView],
   ["wide-prs-select", WIDE, "light", "#view=prs", prsSelect], // select mode: two Ready lines ticked, and Merge 2
+  ["mobile-prs-outstanding", PHONE, "light", "#view=prs", prsOutstanding, ".prs-view article:has(.pr-body)"], // what is left before a merge
   ["mobile-sessions", PHONE, "dark", "#view=dashboard", reach(".atlas-multiples")],
   ["wide-activity", WIDE, "light", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-activity", PHONE, "dark", "#view=dashboard", reach(".atlas-pulse", true)],
   ["mobile-list", PHONE, "light", ""],
   ["mobile-list-dark", PHONE, "dark", ""],
+  // Two sessions pinned (docs/design/sidebar.md): a shell first, whose place its idleness doesn't move.
+  ["mobile-pinned", PHONE, "light", "", twoPinned("#pane-list")],
+  ["wide-pinned", WIDE, "light", "#pane=%259", twoPinned("#side-list")],
   ["mobile-settings", PHONE, "light", "", phoneSettings],
-  ["mobile-usage", PHONE, "light", "", (page) => page.click("#usage")],
+  ["mobile-usage", PHONE, "light", "", (page) => press(page, "#usage")],
   ["mobile-usage-detail", PHONE, "dark", "#view=usage"],
   ["mobile-usage-30d", PHONE, "light", "#view=usage", pickRange("30d")],
   ["mobile-heatmap", PHONE, "light", "#view=dashboard", heatCard],
@@ -95,7 +99,7 @@ const SHOTS = [
   ["mobile-chat-minimized", PHONE, "light", "", async (page) => { await chat("Which panes need me?")(page); await page.click("#voice-close"); }],
   ["mobile-no-tmux", PHONE, "light", "", noTmux],
   // The sidebar (docs/design/sidebar.md): Chat open from the head, Settings beside it, and the rail.
-  ["wide-places", WIDE, "light", "#pane=%259", (page) => page.click("#chat")],
+  ["wide-places", WIDE, "light", "#pane=%259", (page) => press(page, "#chat")],
   ["wide-settings", WIDE, "dark", "#view=dashboard", (page) => page.click("#settings-open")],
   ["wide-rail", WIDE, "light", "#pane=%259", async (page) => { await page.click("#collapse"); await page.hover("#side-list .sb-rail >> nth=2"); await page.locator("#side-hover").waitFor(); }],
   ["wide-new-session", WIDE, "light", "", async (page) => { await noTmux(page); await page.click(".start-session:not([hidden])"); }],
@@ -103,7 +107,7 @@ const SHOTS = [
   // run. A base keeps the row in New session and, on a phone, records no opener: shot as is.
   ["mobile-new-session-chat", PHONE, "light", "", async (page) => {
     await page.locator("#chat").waitFor(); // the chat capability, which the row is gated on
-    await page.click("#new-window");
+    await press(page, "#new-window");
     if (!await page.evaluate(() => !!document.getElementById("launch-dialog")._opener)) return;
     await loud((async () => { // every click and wait: a control gone is a failure, not a skipped check
       await page.click("#launch-kind [data-start=chat]");
@@ -123,7 +127,7 @@ const SHOTS = [
   ["mobile-scratch-dark", PHONE, "dark", "", scratch],
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
-  ["mobile-new-session", PHONE, "light", "", (page) => page.click("#new-window")],
+  ["mobile-new-session", PHONE, "light", "", (page) => press(page, "#new-window")],
   // Side by side (docs/design/side-by-side.md): New session's compare mode, its row in the
   // list, the runs waiting on a pick, and one of them with two reports in.
   ["mobile-compare-new", PHONE, "light", "", composeRun],
@@ -142,6 +146,15 @@ const SHOTS = [
   ["wide-snoozed", WIDE, "light", "#pane=%2548", snoozePane],
 ];
 
+function twoPinned(list) {
+  return async (page) => {
+    if (!await page.locator("#pin-pane").count()) return; // a base without pins
+    await servePins(page, new Map([["%6", 1], ["%9", 2]]));
+    await page.reload();
+    await page.addStyleTag({ content: STILL });
+    await loud(page.locator(list).getByText("Pinned", { exact: true }).waitFor(), "no Pinned group");
+  };
+}
 async function openSnoozeSheet(page) {
   if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
   await loud(page.click("#question-snooze"), "could not click Snooze button");
@@ -150,8 +163,7 @@ async function openSnoozeSheet(page) {
 async function snoozePane(page) {
   if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
   if (!await page.locator("#snooze-bar").isVisible()) {
-    await loud(page.click("#question-snooze"), "could not click Snooze button");
-    await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
+    await openSnoozeSheet(page);
     await loud(page.locator("#snooze-choices button", { hasText: "2 hours" }).click(), "could not pick 2 hours");
   }
   await loud(page.waitForSelector("#snooze-bar:not([hidden])"), "snooze bar did not appear");
@@ -175,7 +187,7 @@ async function stillFrame(page, selector = ".scratch-frame") {
 async function composeRun(page) {
   if (IS_BASE && !await page.locator("#launch-several").count()) return SKIP; // a base from before compare
   await loud((async () => { // a step that fails leaves a half-set-up run: fail, don't shoot it
-    await page.click("#new-window");
+    await press(page, "#new-window");
     await page.locator("#launch-choices button").first().waitFor();
     await page.click("#launch-several");
     await page.locator("#launch-dialog .panel-body").evaluate((body) => { body.scrollTop = 0; });
@@ -256,10 +268,9 @@ function closeUp(session) {
     await page.locator(".fg-pop .fg-x").click(); // focus() opens the pane's popover
     for (let i = 0; i < 2; i++) await tool("Zoom in");
     await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); // the zoom lands on a frame
-    const plan = await page.evaluate(([session, id]) => {
-      const nodes = [...document.querySelectorAll(".fg-nodes button")].map((b) => b._n), fb = document.querySelector(".fg-box"), at = nodes.find((n) => n.p?.pane_id === id);
-      // A base from before view() had focus() centre the pane at zoom 1.4.
-      const k = 1.4 * 1.35 ** 2, v = fb.parentElement._g.view?.() || { k, x: fb.clientWidth / 2 - at.tx * k, y: fb.clientHeight / 2 - at.ty * k };
+    const plan = await page.evaluate((session) => {
+      const nodes = [...document.querySelectorAll(".fg-nodes button")].map((b) => b._n);
+      const v = document.querySelector(".fg-box").parentElement._g.view();
       const hub = nodes.find((n) => n.kind === "group" && n.label === session);
       const mine = nodes.filter((n) => n === hub || n.up === hub || n.up?.up === hub), xs = mine.map((n) => n.tx), ys = mine.map((n) => n.ty);
       const r = (e) => document.querySelector(e).getBoundingClientRect(), box = r(".fg-box");
@@ -274,7 +285,7 @@ function closeUp(session) {
         if (d > best) { best = d; empty = { x, y }; }
       }
       return { from, to, empty };
-    }, [session, await jump.getAttribute("data-id")]);
+    }, session);
     // The drag starts mid-room: the session's middle may lie under the HUD, which takes no pan.
     await page.mouse.move(plan.to.x, plan.to.y); await page.mouse.down();
     await page.mouse.move(2 * plan.to.x - plan.from.x, 2 * plan.to.y - plan.from.y, { steps: 8 }); await page.mouse.up();
@@ -291,7 +302,7 @@ const MISSING = [
 ];
 function moreAgents(agent) {
   return async (page) => {
-    await page.click("#new-window");
+    await press(page, "#new-window");
     if (!await page.locator("#launch-more").count()) return; // a base without it
     await loud(page.waitForSelector("#launch-more:not([hidden])"), "Try another agent did not appear");
     if (agent) {
@@ -312,7 +323,6 @@ const TWO_ACCOUNTS = [
   ["accounts-wide-new-window", WIDE, "dark", "", two(async (page) => { await accountStep(page); await page.click('.acct-pick [data-dir="~/.claude-personal"]'); })],
   ["accounts-wide-usage-tall", WIDE, "dark", "#pane=%2513", two(async (page) => { // the sidebar strip dragged to two rows
     const handle = page.locator("#usage-handle");
-    if (!await handle.count()) return; // a base without the seam (boundingBox would wait for it)
     await handle.waitFor(); // visible: shown with the meters, which may follow the badges
     const r = await handle.boundingBox();
     await page.mouse.move(r.x + 100, r.y + 4); await page.mouse.down(); await page.mouse.move(r.x + 100, r.y - 110, { steps: 4 }); await page.mouse.up();
@@ -320,10 +330,10 @@ const TWO_ACCOUNTS = [
   ["accounts-mobile-list", PHONE, "light", "", two()],
   ["accounts-mobile-list-dark", PHONE, "dark", "", two()],
   ["accounts-mobile-settings", PHONE, "light", "", two(phoneSettings)],
-  ["accounts-mobile-filtered", PHONE, "dark", "", two(async (page) => { const tab = page.locator('#list-nav [data-filter="working"]'), base = await tab.count(); if (base) await tab.click(); await page.click("#side-filter-picker summary"); if (!base) await page.click('#side-filter-picker [data-v="working"]'); await page.click('#acct-filter [data-acct="claude-personal"]'); await page.click("#side-filter-picker summary"); })],
-  ["accounts-wide-filter", WIDE, "light", "", two((page) => page.click("#side-filter-picker summary"))],
+  ["accounts-mobile-filtered", PHONE, "dark", "", two(filtered("claude-personal"))],
+  ["accounts-wide-filter", WIDE, "light", "", two((page) => press(page, "#side-filter-picker summary"))],
   ["accounts-wide-rail", WIDE, "dark", "#pane=%2513", two((page) => page.click("#collapse"))],
-  ["accounts-wide-filtered", WIDE, "dark", "", two(async (page) => { await page.click("#side-filter-picker summary"); await page.click('#side-filter-picker [data-v="working"]'); await page.click('#acct-filter [data-acct="claude"]'); await page.click("#side-filter-picker summary"); })],
+  ["accounts-wide-filtered", WIDE, "dark", "", two(filtered("claude"))],
   ["accounts-mobile-dashboard", PHONE, "light", "#view=dashboard", two((page) => page.locator("#usage-panel").scrollIntoViewIfNeeded())],
   ["accounts-mobile-pane", PHONE, "light", "#pane=%2513", two()],
   ["accounts-mobile-pane-menu", PHONE, "dark", "#pane=%2513", moveMenu()],
@@ -345,13 +355,25 @@ const TWO_ACCOUNTS = [
   ["accounts-add-6-done", PHONE, "light", "", two(addFlow("done")), "#acct-dialog"],
   ["accounts-add-7-list", PHONE, "light", "", two((page) => page.fill("#search", "sign in"))],
 ];
-// New session's account step: a step after picking Claude here; a base shows the grid at once,
-// and its Claude row would start a window instead.
+// A press where the list has just moved is dropped (web/m/live-lists.js), and a page still loading moves it
+// at random moments. A click with no aim, as a key's, always counts.
+async function press(page, selector) {
+  await page.locator(selector).waitFor();
+  await page.locator(selector).dispatchEvent("click");
+}
+// The filter menu with one account's working sessions picked, and closed again.
+function filtered(account) {
+  return async (page) => {
+    await press(page, "#side-filter-picker summary");
+    await page.click('#side-filter-picker [data-v="working"]');
+    await page.click(`#acct-filter [data-acct="${account}"]`);
+    await press(page, "#side-filter-picker summary");
+  };
+}
+// New session's account step, which follows picking Claude.
 async function accountStep(page) {
-  await page.click("#new-window");
-  const claude = page.locator('#launch-choices [data-provider="claude"]');
-  await claude.waitFor(); // the agents and the picker render together
-  if (!await page.locator(".acct-pick").count()) await claude.click();
+  await press(page, "#new-window");
+  await page.click('#launch-choices [data-provider="claude"]');
   await page.waitForSelector(".acct-pick");
 }
 // A phone opens Settings from the ☰ drawer, its own button being a wide screen's.
@@ -382,11 +404,9 @@ function addFlow(until) {
   };
 }
 // The pane's "…" menu once the pane's account has loaded (the list's badges are hidden
-// behind the pane on a phone, so two() can't wait on those), then `item` in it. A base
-// from before accounts, or before the item, is shot as it is.
+// behind the pane on a phone, so two() can't wait on those), then `item` in it.
 function moveMenu(item, done) {
   return async (page) => {
-    if (!await page.locator('link[href$="/m/accounts.js"]').count() || (item && !await page.locator(item).count())) return;
     await page.locator("#pane-location .acct-badge").waitFor();
     await page.click("#pane-menu-button");
     if (item) { await page.click(item); await page.waitForSelector("#move-dialog[open]"); }
@@ -405,11 +425,9 @@ async function accountRun(page) {
   await page.locator("#compare-prompt").blur();
 }
 
-// Once the accounts have arrived (after the panes), the step. A base from before accounts
-// (no accounts.js preload) is shot as it is; on any other, a missing badge fails the shot.
+// Once the accounts have arrived (after the panes), the step. A missing badge fails the shot.
 function two(step) {
   return async (page) => {
-    if (!await page.locator('link[href$="/m/accounts.js"]').count()) return;
     // Attached, not visible: a phone's dashboard has its badged rows hidden.
     await loud(page.locator(".acct-badge").first().waitFor({ state: "attached" }), "no account badge");
     return step?.(page);
@@ -432,8 +450,8 @@ async function noTmux(page, ready = ".start-session:not([hidden])") {
 }
 // Just after a reboot: no tmux, and the demo fleet's dead server on offer.
 async function tickStale(page) { for (const box of await page.locator(".restore-card [data-pane]").all()) if (!(await box.getAttribute("data-pane")).startsWith("%17 ")) await box.check(); await page.locator('[data-act="stop"]').scrollIntoViewIfNeeded(); } // a pick is "pane birth session"; the Stop button stays in the shot
-// A row's reader, once its turns are in. A base without the tabs shoots as is; with them, a reader
-// that never draws fails the shot rather than passing off the list as it.
+// A row's reader, once its turns are in: one that never draws fails the shot rather than passing
+// off the list as it.
 function readStale(tab) {
   return async (page) => {
     const pick = page.locator(`[data-tab=${tab}]`);
@@ -441,8 +459,7 @@ function readStale(tab) {
     await loud((async () => { await pick.click(); await page.click(".stale-row .stale-go"); await page.waitForSelector(".stale-turns"); })(), "Old sessions reader");
   };
 }
-async function openReport(page) { // a base without it shoots the overview as it is
-  if (!(await page.locator("#report-section").count())) return;
+async function openReport(page) {
   await loud((async () => { await page.click(".report-open"); await page.waitForSelector("#report-body .stale-over"); })(), "Session report");
   await page.locator("#report-section").evaluate((el) => el.scrollIntoView());
 }
@@ -553,6 +570,15 @@ const hasView = (page, file, text = "") => !IS_BASE || loud(page.request.get(new
 async function prsView(page) {
   if (!await hasView(page, "/m/prs.js")) return SKIP; // a new shot, not a changed one
   await loud(page.waitForSelector(".prs-view .pr-entry"), "no pull requests");
+}
+// The line of a PR with review findings open and commits no review has seen (#409), opened on them.
+async function prsOutstanding(page) {
+  if (await prsView(page) === SKIP) return SKIP;
+  await loud((async () => {
+    await page.click('.prs-view [data-group="more"] summary');
+    await page.locator(".prs-view article", { hasText: "#409" }).locator("[data-pr-open]").click();
+    await page.locator(".prs-view article .pr-body").waitFor();
+  })(), "#409 did not open");
 }
 // A long press on one Ready line, which every select mode has, then a tap on the next.
 async function prsSelect(page) {

@@ -122,6 +122,7 @@ if server._scratch_dir:
     scanned.clear()
     page = c.get("/scratch/rev/").text  # asked every few seconds: no accounts scanned
     print(int("<title>Updating · Rev</title>" in page and "Updating: the intro · reloads" in page
+              and c.get("/api/scratch/rev/version").json()["update"]["what"] == "the intro"
               and scanned == []))
     width = lambda q: Image.open(io.BytesIO(c.get(f"/scratch/rev?seen={q}").content)).width
     mine = server.re.search(r'const SEEN = "([^"]+)"', page)[1]
@@ -162,8 +163,8 @@ os.environ["TMUXRC_SCRATCH_PUBLISH"] = "gs://b/p"
     '{"title": "S", "publish": "https://pub.example/sub/", "publish_failed": "denied"}')
 print(int(bare and all("publishing" not in pub(f"rev/version{q}") for q in ("?archived=1", ""))
           and {**pub(), "version": 0}
-          == {"version": 0, "publishing": True, "publish": "https://pub.example/sub/",
-              "publish_failed": "denied"}))
+          == {"version": 0, "update": None, "publishing": True, "publish_failed": "denied",
+              "publish": "https://pub.example/sub/"}))
 # A pane's pages: a starting daemon (no panes yet) has no answer, a 503, never "none made";
 # once booted, a pane it doesn't show gets a plain answer, cached as any
 ask = lambda: c.get("/api/panes/%251/scratch").status_code
