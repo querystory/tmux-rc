@@ -7,7 +7,7 @@ import { demo, demoTest } from "./helpers/demo.mjs";
 demoTest("the terminal's last line stays in view when the chip bar grows", async (api) => {
   // Output can land between the shrink and the ResizeObserver's callback: hold the callback
   // (window.release() delivers it), and grow() answers the live poll with 30 rows more.
-  let grow, last;
+  let grow, last, sent = false;
   const grown = new Promise((r) => { grow = r; });
   const page = await api.open(demo.PHONE, "light", "#pane=%259&view=terminal", undefined, async (p) => {
     await p.addInitScript(() => {
@@ -21,7 +21,11 @@ demoTest("the terminal's last line stays in view when the chip bar grows", async
       const polled = route.fetch({ timeout: 0 }).then(async (response) => ({ response, data: await response.json() }));
       const got = await Promise.race([polled, grown.then(() => null)]).catch(() => undefined);
       if (got === undefined) return; // the page closed meanwhile
+      // Once sent, the grown frame is unchanged: a long poll answers with no text after a wait,
+      // so only the resize, never a repaint, can keep the view in place.
+      if (!got && sent) return setTimeout(() => route.fulfill({ json: { frame: "grown" } }).catch(() => {}), 1000);
       if (!got) { // output above the composer: its seven status rows stay under it, blank rows under them
+        sent = true;
         const rows = last.text.split("\n");
         return route.fulfill({ json: { ...last, text: [...rows.slice(0, -8), ...Array(30).fill("new row"), ...rows.slice(-8), "   ", ""].join("\n"), frame: "grown" } });
       }

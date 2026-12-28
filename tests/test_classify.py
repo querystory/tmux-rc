@@ -2367,7 +2367,8 @@ def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
              "> one", 2),
             ("claude", screen.replace("│ ❯ draft │", "❯ a long\n  session:").replace(
                 "~/src on main", "session: 9%"), "session:", 3),
-            ("codex", "• Done.\n› fix it\n  gpt-6 · ~/src · Ready\n", "› fix it", 1)):
+            ("codex", "• Done.\n› fix it\n  gpt-6 · ~/src · Ready\n", "› fix it", 1),
+            ("claude", screen.replace("│ ❯ draft │", "❯") + "❯ main\n", "❯", 4)):
         r = classify(_pane(tool), shown, _llm({"tool": tool, "activity": "idle",
                                                "input_row": said}))
         assert r.get("input_below") == want, (tool, said)

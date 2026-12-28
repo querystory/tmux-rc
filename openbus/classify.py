@@ -1372,10 +1372,11 @@ def place_input(card: dict, text: str, pane: str) -> bool:
         return True
     raw = _visible(text).split("\n")
     rows = [r.strip() for r in raw]
-    # The whole row, or an empty box's one-character glyph where the box draws a hint after
-    # it (Gemini's).
-    at = [i for i in [i for i, r in enumerate(rows) if r][-INPUT_ROWS:] if key in {
-          _row_key(rows[i], pane), _row_key(rows[i].strip("│ ")[:1], pane)}]
+    # The whole row; failing that, an empty box's one-character glyph where the box draws a
+    # hint after it (Gemini's).
+    near = [i for i, r in enumerate(rows) if r][-INPUT_ROWS:]
+    at = [i for i in near if _row_key(rows[i], pane) == key] \
+        or [i for i in near if _row_key(rows[i].strip("│ ")[:1], pane) == key]
     if not at:
         return False
     # A draft wraps onto the rows under its first, down to the rule closing its box, which
