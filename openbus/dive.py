@@ -299,7 +299,7 @@ def _words(fields: list[tuple[str, str]]) -> str:
 
 @asynccontextmanager
 async def _either(*work, within: float | None = None):
-    """What came of these once the first is done, or it is time; none outlives the block."""
+    """These, once the first is done or it is time; the block's end cancels the rest."""
     tasks = [asyncio.ensure_future(w) for w in work]
     try:
         await asyncio.wait(tasks, timeout=within, return_when=asyncio.FIRST_COMPLETED)

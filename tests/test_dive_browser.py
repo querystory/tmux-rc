@@ -201,6 +201,7 @@ async def main():
                 ("nothing was typed", {"do": "type", "ref": box, "said": "u1"}),
                 ("keys are", {"do": "key", "key": []}),
                 ("scroll to one", {"do": "scroll", "to": {}}),
+                ("number on the screen", {"do": "type", "ref": [], "text": "x"}),
                 *(("number on the screen", {"do": "click", "name": "Dashboard", "ref": ref})
                   for ref in (["1"], [])),
                 *(("four numbers", {"do": "zoom", "area": area}) for area in (

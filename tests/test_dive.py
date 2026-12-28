@@ -241,7 +241,7 @@ def test_whether_a_message_goes_asks_or_is_refused(means, state):
     got = send("POST", f"/api/panes/{to}/compose", **message(text, **body))
     assert (got.status_code, len(cards), len(through.shown)) == (means[0], *means[2:]), got.text
     assert means[1] in got.text
-    assert bool(ran) == (means[1] == "real")
+    assert [text.encode() in one[2] for one in ran] == [True] * (means[1] == "real")
     assert through.shown == [typed] * means[3]  # whole
 
 
@@ -262,15 +262,16 @@ def test_what_picked_an_agent_or_was_typed_is_used_up():
         assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
     assert not cards
     # Asked for, if not sent: "tell docs" picks no one for what comes next.
-    send, _ = through(answer=False, typed="typed")
-    dive = through.dive
-    dive.told_to = False
-    dive.heard("User", "tell docs", new=True)
-    dive.upto = 9  # as it was typed, and then they went on
-    dive.heard("User", ", and shorter", new=False)
-    dive.draft, dive.order = ("typed", dive.said_at), (None, dive.said_at)
-    assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
-    assert dive.passed == (0, 9)
+    for tool in ("claude", "shell", "unknown", None):
+        send, _ = through(answer=False, typed="typed")
+        dive = through.dive
+        dive.told_to, dive.panes["%1"]["tool"] = False, tool
+        dive.heard("User", "tell docs", new=True)
+        dive.upto = 9  # as it was typed, and then they went on
+        dive.heard("User", ", and shorter", new=False)
+        dive.draft, dive.order = ("typed", dive.said_at), (None, dive.said_at)
+        assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
+        assert dive.passed == (0, 9)
 
 
 @pytest.mark.parametrize(("then", "read", "goes"), [
@@ -311,7 +312,8 @@ def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
     send, cards = through(answer=True)
     pane = {"pane_id": "%1", "question": {"fp": "7"}}
     through.dive.panes = {"%1": pane}
-    waited = through.dive.unsaid
+    waited, kept = through.dive.unsaid, []
+    through.dive.rec.event = lambda kind, /, **fields: kept.append(fields)
 
     async def moved(*order):
         said = await waited(*order)
@@ -320,7 +322,8 @@ def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
     monkeypatch.setattr(through.dive, "unsaid", moved)
     sent = send("POST", "/api/panes/%1/send", json={"keys": "1", "question": "7"})
     assert (sent.status_code, sent.json()["detail"]) == (409, "%1 no longer asks that")
-    assert "no longer asks that" in through.dive.past[-1][1]
+    assert [(r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
+        ("dive", "%1", "1", "nothing was sent: %1 no longer asks that")]
     assert not cards
     assert not ran
 
