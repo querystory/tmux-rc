@@ -10,7 +10,7 @@ export const REPORT_MS = 100; // an episode reports once its slow frames add up 
 export const EVERY_MS = 30000, MOST = 10; // at most one report this often, and so many a page load
 const KEEP_MS = 5000, LATER_MS = 1000; // marks kept between episodes; a report waits for late ones (a long task's)
 
-// `send(line)` gets each report. `during()` describes the page at the episode's first slow frame (what
+// `send(line)` gets each report. `during()` describes the page once its first stall counts, that frame or the next (what
 // animates, say) and `after(mutations)` once it has ended (the list's size, say): both join the report. `observe(count)`
 // watches the list's DOM for the episode, returning a stop.
 export function jankProbe({ send, during, after, observe, now = () => performance.now(), frame = (f) => requestAnimationFrame(f), later = (f) => setTimeout(f, LATER_MS) }) {
