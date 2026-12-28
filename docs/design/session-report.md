@@ -6,7 +6,8 @@ A pane's overview says what its agent is doing now. It does not answer the quest
 on coming back to it days later: what did I ask for, where did it stop, did that work ever
 land, and how much of my attention did it take? The answers exist, spread over a transcript,
 GitHub and the session index. The report puts them in one folded card in the overview of
-every Claude and Codex pane.
+every agent's pane. It reads Claude, Codex and Antigravity sessions; for another agent the card
+still opens and says why it can't tell, since a card missing from one pane alone reads as a bug.
 
 ## Four parts, each with its own evidence
 

@@ -2613,10 +2613,12 @@ def expunge_preview(pane_id: str, birth: str):
 
 @app.get("/api/panes/{pane_id}/report")
 def session_report(pane_id: str, birth: str) -> dict:
-    """The report on the pane's Claude or Codex session (openbus/report.py), written when the
-    phone opens it; 409 says why the pane's session can't be told."""
+    """The report on the pane's Claude, Codex or agy session (openbus/report.py), written when
+    the phone opens it; 409 says why the pane's session can't be told."""
     pane, s, (own, _) = _pane_session(pane_id, birth)
-    files = sorted(p for p in own if p.suffix == ".jsonl")
+    log = accounts.LOGS.get(s.harness)  # agy's transcript is inside its conversation's folder
+    files = sorted(p for p in own if p.suffix == ".jsonl") + [
+        t for p in own if log and (t := p / log).is_file()]
     if not files:  # only agent-history's entry outlived the transcript's retention
         raise HTTPException(409, "its transcript is gone")
     if s.harness == "claude":  # one file; a second is a copy in another project dir

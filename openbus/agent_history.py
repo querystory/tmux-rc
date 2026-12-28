@@ -188,7 +188,10 @@ def _every_account() -> dict[str, str]:
 
 def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
     """Bring one Claude or Codex session's entry, and its subagents', up to date from the
-    account dir it is in, in the index under `root`."""
+    account dir it is in, in the index under `root`. Others' entries come from the background
+    reconcile only: the binary indexes no one session of theirs."""
+    if harness not in ("claude", "codex"):
+        return
     which = transcript if harness == "claude" else session_id
     if exe := binary():
         with suppress(subprocess.SubprocessError, OSError):  # the entry as it was

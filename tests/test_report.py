@@ -201,6 +201,16 @@ def test_codex_turns_are_read_as_claudes_are(tmp_path):
     path.write_text("".join(json.dumps({"type": "event_msg", "payload": p}) + "\n" for p in said))
     assert transcript.turns(path, 5, reader=True) == [
         ("user", "Plan the beds."), ("assistant", "Planned."), ("user", "Thanks.")]
+    said = [{"type": "USER_INPUT", "source": "USER_EXPLICIT",
+             "content": "<USER_REQUEST>\nPlan the beds.\n</USER_REQUEST>\n<ADDITIONAL_METADATA>"},
+            {"type": "SYSTEM_MESSAGE", "source": "SYSTEM", "content": "Context."},
+            {"type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "ls beds"}}]},
+            {"type": "GENERIC", "content": "north.md"},
+            {"type": "PLANNER_RESPONSE", "content": "Planned."}]
+    path.write_text("".join(json.dumps(e) + "\n" for e in said))  # agy's
+    assert transcript.turns(path, 5, reader=True) == [
+        ("user", "Plan the beds."), ("assistant", "> run_command ls beds\n\nPlanned.")]
 
 
 def test_many_prs_are_read_fifty_a_request_and_a_gap_is_left_out(monkeypatch):
@@ -283,6 +293,13 @@ def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):
         os.utime(path, (at, at))
     own[:] = [new, old]
     assert server.session_report("%5", "1")["files"] == [new]
+    agy = world.path.with_name("brain") / SID  # agy's: in its conversation's folder
+    log = agy / ".system_generated/logs/transcript.jsonl"
+    log.parent.mkdir(parents=True)
+    log.write_text("{}")
+    own[:] = [agy, agy.with_suffix(".db")]
+    world.session = replace(world.session, harness="antigravity")
+    assert server.session_report("%5", "1")["files"] == [log]
     own.clear()
     with pytest.raises(HTTPException, match="transcript is gone"):
         server.session_report("%5", "1")

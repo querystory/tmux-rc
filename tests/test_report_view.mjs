@@ -78,7 +78,7 @@ test("a new conversation in the same pane starts folded, without the last one's 
   assert.equal(v.body(), "");
 });
 
-test("another pane starts folded, and one with no report shows none", async () => {
+test("another pane starts folded; every agent's has the report, a shell's none", async () => {
   const v = view([report()]);
   v.update(pane()); v.open(); await settle();
   v.update(pane({ pane_id: "%5" }));
@@ -87,6 +87,8 @@ test("another pane starts folded, and one with no report shows none", async () =
     v.update(p, fresh);
     assert.equal(v.mount.hidden, true);
   }
+  v.update(pane({ tool: "antigravity" })); // the daemon says why, for an agent it can't read
+  assert.equal(v.mount.hidden, false);
 });
 
 test("a reopening keeps its own answer, though the first one's arrives later", async () => {

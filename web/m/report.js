@@ -2,11 +2,11 @@
 // was asked, where its last turns left the work, what became of that work on GitHub since, and
 // how often you stepped in. Folded until opened, since the daemon writes it then
 // (openbus/report.py), and written again once the pane goes quiet while it is open.
-import { esc, isRunning } from "/m/pane-model.js";
+import { AGENTS } from "/m/agents.js";
+import { AGENT_TOOLS, esc, isRunning } from "/m/pane-model.js";
 import { chip, plural, prRow, prWord, unknown, unread } from "/m/stale.js";
 
 const SHOWN = 4; // the PRs listed before "Show all": what still needs someone comes first
-const AGENTS = { claude: "Claude", codex: "Codex" };
 const cell = (label, body) => `<div><span class="stale-k">${label}</span>${body}</div>`;
 
 function became(prs, licon, all) {
@@ -41,7 +41,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   function render() {
     const working = !!pane && isRunning(pane);
     const html = !open ? "" : got ? reportHtml(got, { licon, working, all }) + (error ? `<p class="muted">${esc(error)}</p>` : "")
-      : `<p class="muted">${error ? esc(`Can't tell: ${error}`) : `Reading this ${AGENTS[pane.tool]} session...`}</p>`;
+      : `<p class="muted">${error ? esc(`Can't tell: ${error}`) : `Reading this ${AGENTS[pane.tool].label} session...`}</p>`;
     const now = `${open}${html}`;
     if (now === drawn) return;
     drawn = now;
@@ -65,7 +65,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   return (next, fresh) => {
     const was = key;
     pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
-    mount.hidden = !pane || fresh || !AGENTS[pane.tool];
+    mount.hidden = !pane || fresh || !AGENT_TOOLS.has(pane.tool); // the daemon says why one it can't read
     if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = ""; }
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
