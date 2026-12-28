@@ -112,14 +112,22 @@ def test_watches_nothing_while_leaving_would_change_anything(private_tmux, optio
             t.wait()
 
 
-def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tmux, monkeypatch):
+@pytest.mark.parametrize("refused", ["b", "c"])
+def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tmux, monkeypatch,
+                                                                     refused):
+    """Refused: one attached after another, or tmux's pick itself (once)."""
     for name in ("a", "b", "c"):
         private_tmux("-s", name, "cat")
         time.sleep(0.01)
     real = tmux.control_client
-    middle = tmux.run("display-message", "-p", "-t", "b", "#{session_id}")
-    monkeypatch.setattr(tmux, "control_client", lambda sid: real(
-        "$999" if sid == middle else sid))  # attached after "a", and refused
+    sid = tmux.run("display-message", "-p", "-t", refused, "#{session_id}")
+    tries = []
+
+    def refuse_once(s):
+        tries.append(s)
+        return real("$999" if s == sid and tries.count(s) == 1 else s)
+
+    monkeypatch.setattr(tmux, "control_client", refuse_once)
     c = control.Control(lambda: None)
     try:
         c.watch(tmux.list_panes())
@@ -129,6 +137,24 @@ def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tm
         monkeypatch.setattr(tmux, "control_client", real)
         c.watch(tmux.list_panes())  # tried again only after RETRY_SECONDS
         assert _clients() == 0
+    finally:
+        c.close()
+
+
+def test_a_failed_reattach_lets_go_of_the_picks_client_too(private_tmux, monkeypatch):
+    private_tmux("-s", "a", "cat")
+    private_tmux("-s", "c", "cat")
+    c = control.Control(lambda: None)
+    try:
+        c.watch(tmux.list_panes())
+        assert _clients() == 2
+        ours = tmux.run("list-clients", "-F", "#{client_name}", "-f", "#{==:#{client_session},a}")
+        tmux.run("detach-client", "-t", ours)
+        until(lambda: _clients() == 1)
+        real, a = tmux.control_client, tmux.run("display-message", "-p", "-t", "a", "#{session_id}")
+        monkeypatch.setattr(tmux, "control_client", lambda s: real("$999" if s == a else s))
+        c.watch(tmux.list_panes())  # "a" refused: "c" attaches again, and every client goes
+        until(lambda: _clients() == 0)
     finally:
         c.close()
 

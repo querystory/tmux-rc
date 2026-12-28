@@ -98,7 +98,7 @@ class Control:
         for sid in sorted(wanted, key=lambda s: (s == picked, used[s])):
             if not self._attach(sid):
                 self._until = time.time() + RETRY_SECONDS
-                if sid != picked and picked in used:  # put tmux's pick back in front
+                if picked in used:  # put tmux's pick back in front (once more, if it was it)
                     self._attach(picked)
                 self._release()
                 return
@@ -109,6 +109,8 @@ class Control:
         with self._lock:  # never one started after close()
             if self._closed:
                 return False
+            if old := self._clients.get(sid):
+                self._detach(old)
             try:
                 c = self._clients[sid] = _Client(sid)
             except OSError:
