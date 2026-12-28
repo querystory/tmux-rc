@@ -76,10 +76,11 @@ where a send leaves the daemon:
   transcript used to refuse anything else, and in practice it stripped exactly that
   context: a relay of a bare "those" reached the agent with nothing it pointed at, and
   the list arrived minutes late, once the user had dictated it as one self-contained
-  sentence. A relay that adds a [...] reference shows the text card first, Send or Cancel,
-  as text mode does for every send: the brackets are the model's own words beside the
-  user's, and the user decided those wait for their tap. The rule is the bracket pair
-  itself, not a reading of the words; a relay of their words alone sends at once;
+  sentence. A relay that adds a [...] reference is confirmed aloud, the way a long-idle
+  window is: refused once, the model reads the whole message to the user and asks, and the
+  same text goes once they have spoken. The brackets are the model's words beside the
+  user's, and the user decided those wait for their yes; the rule is the bracket pair
+  itself, not a reading of the words, and a relay of their words alone goes at once;
 - every refusal, hold or cancel puts a one-line note on the phone ("Not sent to docs:
   one window per request"), because the voice may not say so: GPT-Live's stays quiet
   while its backend retries.

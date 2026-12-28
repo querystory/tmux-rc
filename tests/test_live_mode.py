@@ -1635,7 +1635,7 @@ def test_a_bare_yes_answers_only_this_conversations_question_in_both_modes():
 def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at(monkeypatch):
     """Agents take "From the user" as the user's authority, so a voice relay under any other
     label, or with an "(assistant's note" of the model's in it, is refused at once; under
-    theirs it carries their words and what those point at.
+    theirs it carries their words (what those point at waits for a yes, tested below).
     Unlabelled text, and text mode, which shows every send on a card, are not read."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     for text, sent in [("make test", True), ("2", True), ("[ -f x ] && ls", True),
@@ -1657,27 +1657,18 @@ def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at
         is None
 
 
-@pytest.mark.parametrize("ok", [True, False])
-def test_a_voice_relay_with_a_reference_waits_for_the_users_tap(monkeypatch, ok):
-    """The user decided a relay that adds context of the model's waits for them: one with a
-    [...] reference shows the card first and goes only on Send."""
-    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
+def test_a_voice_relay_with_a_reference_waits_for_the_users_yes(monkeypatch):
+    """The user decided context of the model's waits for them: a relay with a [...] reference
+    is refused once, to be read to them, and the same text goes once they have spoken."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     text = "From the user (via voice): merge those [the snooze and talk-over fixes]"
-
-    class Tap(_WS):
-        async def send_json(self, obj):
-            await super().send_json(obj)
-            if obj["type"] == "propose":
-                meter.approvals[obj["id"]].set_result(ok)
-
-    typed, ws = [], Tap()
-    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
-    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
-    _run(L._handle_tool_call(ws, _Session(), _FC(args={"pane_id": "%1", "text": text}),
-                             _Watcher(), meter))
-    card = next(m for m in ws.sent if m["type"] == "propose")
-    assert card["payload"] == text and bool(typed) is ok
+    call = _FC(args={"pane_id": "%1", "text": text})
+    _, ws, session, typed = _dispatch(call, monkeypatch, meter=meter)
+    assert not typed and "waits for a yes" in session.responses[0][1]["reason"]
+    assert any("Not sent" in m.get("text", "") for m in ws.sent)  # the phone says so
+    _run(L._transcript(_WS(), meter, "user", "yes"))
+    _, _, _, typed = _dispatch(call, monkeypatch, meter=meter)
+    assert typed
 
 
 def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):

@@ -167,8 +167,8 @@ class _Meter:
         self.request = 0
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
-        self.used: set[str] = set()  # panes an action reached this session (_stale)
-        self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
+        self.used: set[str] = set()  # panes an action reached, relays confirmed (_stale, _foreign)
+        self.asked: dict[str, dict] = {}  # panes and relays refused until the user speaks
         self.started = time.monotonic()
         self._lines: list[str] = []
         # Extra OTel fields a provider adapter wants folded into each record (GPT-Live
@@ -544,8 +544,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
-                       if fc.name in _CONSENT and (meter.text or _referenced(call))
-                       else (True, None))
+                       if meter.text and fc.name in _CONSENT else (True, None))
             act = _act(websocket, session, call, watcher, meter, rec, ok, pid)
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
             if result["status"] == "sent":  # input went in: the window is in the conversation
@@ -1031,7 +1030,9 @@ def _foreign(meter: _Meter, fc) -> dict | None:
     take "From the user" as the user's authority. What else follows the label, the user's
     words and what they point at, is the model's judgement. An unlabelled send, a literal
     command or a menu digit, is never read. The user's label with nothing after it is
-    refused too: it would reach the agent as a sent request with none in it."""
+    refused too: it would reach the agent as a sent request with none in it. A relay that
+    adds a [...] reference of the model's is the user's to confirm aloud, as a long-idle
+    window is (_stale): refused once, and the same text goes once they have spoken."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
@@ -1044,19 +1045,13 @@ def _foreign(meter: _Meter, fc) -> dict | None:
                '(via voice):", the only label an agent takes, followed by their words')
     elif not said.strip():
         why = "no request after the label: send the user's words for this window after it"
+    elif "]" in said.partition("[")[2] and plain not in meter.used:  # texts, beside panes
+        return meter.asked.setdefault(plain, {"status": "rejected", "reason": (
+            "it adds words in brackets, so it waits for a yes; read the user the whole "
+            "message, ask whether to send it, and once they say yes send it again unchanged")})
     else:
         return None
     return {"status": "rejected", "reason": why}
-
-
-def _referenced(fc) -> bool:
-    """Whether a voice relay under the user's label adds a [...] reference: words of the
-    model's beside the user's, which a card puts before the user ahead of the send. Their
-    words alone go straight away."""
-    text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
-    return (fc.name == "type_in_pane" and isinstance(text, str)
-            and text.strip().casefold().startswith("from the user")
-            and "]" in text.partition("[")[2])
 
 
 def _noted(plain: str) -> bool:

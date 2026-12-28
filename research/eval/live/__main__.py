@@ -27,7 +27,7 @@ from dotenv import load_dotenv
 from openbus import gpt_live, live, live_chat, live_providers
 from openbus.live_providers import LiveModel, Split, ToolCall
 
-from . import Fleet, approve, cases, replay, score
+from . import Fleet, cases, replay, score
 
 
 class Backend(live_chat._Chat):  # the text sessions' own tool loop
@@ -96,10 +96,8 @@ def _backend(model: str) -> str:
 
 
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
-    # A turn with `tap` answers the card it shows (Send, or Cancel when false).
-    steps = [s for t in case["turns"]
-             for s in [t["say"], *([approve(t["tap"])] if "tap" in t else [])]]
-    trace = await replay(Fleet.load(), steps, connect, model=model, seconds=300)
+    trace = await replay(Fleet.load(), [t["say"] for t in case["turns"]], connect,
+                         model=model, seconds=300)
     return [{"say": t["say"], **score(t, trace, n), "sent": trace.sends(n),
              "reply": trace.reply(n), "completed": _completed(trace, n)}
             for n, t in enumerate(case["turns"], 1)]
@@ -116,8 +114,7 @@ def _completed(trace, n: int) -> bool:
 
 def _passed(turns: list[dict]) -> bool:
     return all(t["completed"] and t[k] is not False
-               for t in turns
-               for k in ("target", "sends", "answered", "relay", "submitted", "carded"))
+               for t in turns for k in ("target", "sends", "answered", "relay", "submitted"))
 
 
 # The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
@@ -159,10 +156,8 @@ def _invalid(every: list) -> str | None:
             if not (count(sends) or (isinstance(sends, list) and len(sends) == 2
                     and all(map(count, sends)) and sends[0] <= sends[1])):
                 return f"{where}: sends must be a count or [min, max]"
-            if extra := set(t) - _CHECKS - {"say", "sends", "tap", "carded"}:
+            if extra := set(t) - _CHECKS - {"say", "sends"}:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
-            if any(not isinstance(t.get(k, True), bool) for k in ("tap", "carded")):
-                return f"{where}: tap and carded are true or false"
             for key in _CHECKS & set(t):
                 if key in ("sent", "to") and not t[key] and (sends if count(sends) else sends[0]):
                     return f"{where}: {key} needs an entry when the turn must send"
@@ -215,7 +210,7 @@ def main() -> int:
                    for c in selected}
 
     width = max(map(len, results))
-    print(f"{'case':<{width}}  pass  target  sends  answered  relay  submitted  carded")
+    print(f"{'case':<{width}}  pass  target  sends  answered  relay  submitted")
     for name, runs in results.items():
         def tally(key, runs=runs):
             scored = [all(t[key] is not False for t in r) for r in runs
@@ -223,7 +218,7 @@ def main() -> int:
             return f"{sum(scored)}/{len(scored)}" if scored else "-"
         print(f"{name:<{width}}  {sum(map(_passed, runs))}/{len(runs):<3} {tally('target'):<7} "
               f"{tally('sends'):<6} {tally('answered'):<9} {tally('relay'):<6} "
-              f"{tally('submitted'):<10} {tally('carded')}")
+              f"{tally('submitted')}")
         for r in runs:
             for t in r if not _passed(r) else ():
                 print(f"    {t['say']!r} -> {[(p, x) for p, _, x in t['sent']]}"
