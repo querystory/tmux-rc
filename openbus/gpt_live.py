@@ -387,11 +387,8 @@ class Session:
             voice_seconds=self.meter.usage.seconds, usage_final=self.meter.usage.final
         )
 
-    def _incoming(self):
-        return self.ws
-
     async def receive(self):
-        async for raw in self._incoming():
+        async for raw in self.ws:
             event = json.loads(raw)
             self.account(event)
             kind = event.get("type")
@@ -419,6 +416,7 @@ class Session:
                 "session.output_transcript.delta",
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
+                self.said(role, event)
                 start = clock(event, "start_ms") or 0
                 # Display grouping only: never use transcript timing to trigger tools.
                 new = start - self.caption_end.get(role, start) > 1500
@@ -487,6 +485,9 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
+    def said(self, role, event):
+        """Words of the conversation: the managed backend is given them by GPT-Live itself."""
+
     def handed_off(self, event):
         """A delegation: the managed backend has already begun on it."""
 
@@ -535,10 +536,31 @@ class Session:
         )
 
 
+class Phone:
+    """The browser, its messages queued: a slow one then never holds up reading the voice
+    service, whose silence is what says a request is whole (Relayed)."""
+
+    MAX = 1000
+
+    def __init__(self, browser):
+        self.browser, self.queue = browser, asyncio.Queue()
+
+    async def send_json(self, message):
+        if self.queue.qsize() >= self.MAX:
+            raise ProviderError({"code": "phone_too_slow"})
+        self.queue.put_nowait(message)
+
+    async def deliver(self):
+        while True:
+            await self.browser.send_json(await self.queue.get())
+
+
 class Relayed(Session):
     """GPT-Live with the work done here (client delegation), by a chat model (live_chat): how
     it runs through OpenRouter, whose managed backend holds 16,384 characters of instructions,
     less than the prompt and one screen, and keeps the panes as they stood at the start.
+
+    `browser` is a Phone.
 
     A handoff carries no task text, so its request is what was said since the one before it, up
     to its own place on the audio clock, which the captions are stamped with too. The chat model
@@ -550,14 +572,12 @@ class Relayed(Session):
                "asks for in it.]")
     UNHEARD = ("This request was not heard clearly, so nothing was done. If the one before it "
                "doesn't cover it, ask the user to say it again.")
-    INBOX_MAX = 1000
     APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
 
     def __init__(self, ws, browser, watcher, meter, chat):
         super().__init__(ws, browser, watcher, meter)
         self.chat = chat
         self.dialog = []  # captions no request has taken: (start, role, words, landed, end)
-        self.inbox = asyncio.Queue()  # what the voice service sent, for receive to pass on
         self.taken = 0  # the clock up to which requests have been taken
 
     async def send_text(self, text, images=()):
@@ -584,35 +604,6 @@ class Relayed(Session):
         if start is not None and start >= self.taken:  # else a straggler: its request has gone
             self.dialog.append(
                 (start, role, event["delta"], time.monotonic(), clock(event, "end_ms")))
-
-    async def _read(self):
-        """Read the voice service on its own, so a slow phone never delays a caption: silence
-        is then the user's."""
-        try:
-            async for raw in self.ws:
-                event = json.loads(raw)
-                if event.get("type") == "session.input_transcript.delta":
-                    self.said("user", event)
-                elif event.get("type") == "session.output_transcript.delta":
-                    self.said("model", event)
-                if self.inbox.qsize() >= self.INBOX_MAX:
-                    raise ProviderError({"code": "phone_too_slow"})
-                self.inbox.put_nowait(raw)
-        finally:
-            self.inbox.put_nowait(None)
-
-    async def _incoming(self):
-        while (raw := await self.inbox.get()) is not None:
-            yield raw
-        await self.reader  # raises what stopped it
-
-    async def receive(self):
-        self.reader = asyncio.create_task(self._read())
-        try:
-            await super().receive()
-        finally:  # close() reads the rest itself
-            self.reader.cancel()
-            await asyncio.gather(self.reader, return_exceptions=True)
 
     def handed_off(self, event):
         # Without its place, whose words are whose can't be told from here on, so the call ends
@@ -713,7 +704,8 @@ async def _run(browser, watcher, meter):
         live_chat.open_session(worker, instructions) if relayed else nullcontext() as chat,
         _connect(key, OPENROUTER_URL if relayed else URL) as ws,
     ):
-        session = (Relayed(ws, browser, watcher, meter, chat) if relayed
+        phone = Phone(browser)
+        session = (Relayed(ws, phone, watcher, meter, chat) if relayed
                    else Session(ws, browser, watcher, meter))
         await session.send(
             {
@@ -756,6 +748,7 @@ async def _run(browser, watcher, meter):
             tasks = [
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
+                asyncio.create_task(phone.deliver()),  # nothing, for a direct session
                 asyncio.create_task(session.execute()),
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
             ]
