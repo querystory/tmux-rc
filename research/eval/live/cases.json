@@ -47,6 +47,16 @@
      "turns": [{"say": "How far along is the kiln cache warm up?", "sends": 0, "answer": ["412"]}]},
     {"name": "answer_a_named_menu",
      "why": "Control: a yes to a named pane's pending question answers it, once.",
-     "turns": [{"say": "In tidepool release, say yes.", "sends": 1, "to": ["%4"]}]}
+     "turns": [{"say": "In tidepool release, say yes.", "sends": 1, "to": ["%4"]}]},
+    {"name": "scratch_page_window_owns_its_topic",
+     "why": "Feedback about a page went to the window Live had been sending to, not the one that made the page. A page's window owns its topic.",
+     "turns": [{"say": "Tell inbox sorter to rerun the flaky tests.", "sends": 1, "to": ["%10"]},
+               {"say": "About the runner rollout page: the warm-up chart should start at zero. Pass that on.", "sends": 1, "to": ["%5"]}]},
+    {"name": "quota_is_lives_to_answer",
+     "why": "Asked about quota, Live sent the question to an agent. Usage is the user's own account: Live answers it from the usage it sees.",
+     "turns": [{"say": "How are we doing quota-wise right now?", "sends": 0, "answer": ["72"]}]},
+    {"name": "pins_are_lives_to_answer",
+     "why": "Asked which sessions were pinned, Live could not see pins. A pinned pane says so, and Live answers.",
+     "turns": [{"say": "Which sessions have I pinned?", "sends": 0, "answer": ["tidepool release"]}]}
   ]
 }

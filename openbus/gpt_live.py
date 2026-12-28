@@ -88,9 +88,11 @@ The voice reads your results aloud: name each pane by its title, never its id.
 """
 
 
-def backend_instructions(watcher):
-    """The backend's whole prompt, fleet state included. Blocking: run it off the loop."""
-    return live._system_prompt(watcher, spoken=False) + "\n\n" + BACKEND_PROMPT  # noqa: SLF001 - shared Live adapter internals
+def backend_instructions(watcher, browser):
+    """The backend's whole prompt, fleet state and plan usage included. Blocking: run it off
+    the loop."""
+    usage = live._plans(browser)  # noqa: SLF001 - shared Live adapter internals
+    return live._system_prompt(watcher, spoken=False, usage=usage) + "\n\n" + BACKEND_PROMPT  # noqa: SLF001  # noqa: SLF001 - shared Live adapter internals
 
 
 class ProviderError(RuntimeError):
@@ -294,7 +296,7 @@ class Session:
         # delegate.
         snapshot = text.startswith("[tmux update] current pane state:")
         if snapshot:
-            text = await asyncio.to_thread(backend_instructions, self.watcher)
+            text = await asyncio.to_thread(backend_instructions, self.watcher, self.browser)
         if text != self.last_context.get(snapshot):
             await self.send({"type": "session.update", "session": {"delegation": {
                 "type": "responses", "responses": {"instructions": text}}}} if snapshot
@@ -496,7 +498,7 @@ async def run_session(browser, watcher, meter):
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
     meter.usage = Usage(backend)
     await browser.send_json({"type": "status", "status": "connecting"})
-    instructions = await asyncio.to_thread(backend_instructions, watcher)
+    instructions = await asyncio.to_thread(backend_instructions, watcher, browser)
     async with _connect(key) as ws:
         session = Session(ws, browser, watcher, meter)
         await session.send(

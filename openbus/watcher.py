@@ -617,6 +617,7 @@ class Watcher:
                     "pane_index": s.get("pane_index"),  # with the two above: the audit's address
                     "tool": s.get("tool"),
                     "tmux_active": s.get("tmux_active"),  # the pane tmux has focused
+                    "pinned": s.get("pinned"),  # when the user pinned it to the list's top
                     "activity": s.get("activity"),
                     "idle_seconds": s.get("idle_seconds"),
                     "state_since": s.get("state_since"),  # ts state entered; client ticks it

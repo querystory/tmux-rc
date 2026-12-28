@@ -370,6 +370,8 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
         head += f" for {_fmt_age(idle)}"
     if d.get("tmux_active"):
         head += " — ACTIVE (the pane the user is looking at; 'here'/'this' means this one)"
+    if d.get("pinned"):
+        head += " — pinned by the user"
     parts = [f"## {head}"]
     # The window name the user gave, which the heading's title (or a parse-refined label)
     # hides: it is the user's own word for the window ("tax-return" under a title that
@@ -499,8 +501,27 @@ _SPOKEN_NOTE = (
 )
 
 
-def _system_prompt(watcher, *, text: bool = False, spoken: bool = True) -> str:
-    """Blocking (_scratch_index): run it off the event loop."""
+def _usage_lines(usage) -> str:
+    """Each plan account's windows on one line ("claude .claude: 5h 42% until Mon 18:00, 7d
+    63%"), from the usage meter /api/usage reports, so Live answers quota itself."""
+    def window(w: dict) -> str:
+        until = w.get("resets_at") and time.strftime(" until %a %H:%M", time.localtime(
+            w["resets_at"] / 1000))
+        return f"{w['window']} {w['pct']:.0f}%{until or ''}"
+    return "\n".join(
+        "- " + " ".join(filter(None, (a["provider"], a.get("family"), a.get("name") or ", ".join(
+            Path(d).name for d in a["dirs"])))) + ": "
+        + (a["error"] or ", ".join(map(window, a["windows"])) or "no windows")
+        for a in usage.report()) if usage else ""
+
+
+def _plans(websocket):
+    """The serving app's usage meter (server.PlanUsage), if it runs one."""
+    return getattr(getattr(getattr(websocket, "app", None), "state", None), "usage", None)
+
+
+def _system_prompt(watcher, *, text: bool = False, spoken: bool = True, usage=None) -> str:
+    """Blocking (_scratch_index, the usage meter's reads): run it off the event loop."""
     stamp = time.strftime("%Y-%m-%d %H:%M %Z")
     prompt = _load_prompt("live_prompt.txt")
     if text:
@@ -509,11 +530,12 @@ def _system_prompt(watcher, *, text: bool = False, spoken: bool = True) -> str:
         prompt += _SPOKEN_NOTE
     if added := agents.added():
         prompt += f"\nThese are AI coding agents too, read as agent panes: {', '.join(added)}.\n"
-    pages = _scratch_index(watcher)
+    pages, plans = _scratch_index(watcher), _usage_lines(usage)
     return (
         f"{prompt}\nNow: {stamp}"
         f"\n\n# Panes (live state)\n\n{_pane_context(watcher, screens='all')}"
         + (f"\n\n# Scratch pages (newest first)\n\n{pages}" if pages else "")
+        + (f"\n\n# Plan usage (share of each window used)\n\n{plans}" if plans else "")
     )
 
 
@@ -1866,7 +1888,8 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # pane snapshot — the connect snapshot is the only place full screens are sent
             # (ambient [tmux update]s omit them), so reusing a stale one would leave a
             # reconnected session answering/acting on minutes-old screen state.
-            prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
+            prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text,
+                                             usage=_plans(websocket))
             async with live_providers.connect(model, prompt) as session:
                 logger.info(
                     "[live] session up (model=%s via %s, actor=%s)",

@@ -45,13 +45,19 @@ class Fleet:
 
     use_llm = False  # no model reads these panes, so push.typed_held holds no send
 
-    def __init__(self, panes: list[dict]) -> None:
+    def __init__(self, panes: list[dict], usage: list[dict] = (), pages: list[str] = ()) -> None:
         self.panes = {p["pane_id"]: dict(p) for p in panes}
         self.reparsed: list[str] = []
+        self.usage, self.pages = list(usage), "\n".join(pages)  # plan usage, scratch index
 
     @classmethod
     def load(cls) -> Fleet:
-        return cls(json.loads((HERE / "fleet.json").read_text())["panes"])
+        got = json.loads((HERE / "fleet.json").read_text())
+        return cls(got["panes"], got.get("usage", ()), got.get("pages", ()))
+
+    def report(self) -> list[dict]:
+        """The usage meter's accounts (plan_usage.PlanUsage.report)."""
+        return self.usage
 
     @property
     def snapshots(self) -> dict:
@@ -178,7 +184,7 @@ class Phone:
 
     def __init__(self, steps: list, fleet: Fleet, trace: Trace, query: dict) -> None:
         self.steps, self.fleet, self.trace, self.query_params = steps, fleet, trace, query
-        self.app = SimpleNamespace(state=SimpleNamespace(watcher=fleet, push=None))
+        self.app = SimpleNamespace(state=SimpleNamespace(watcher=fleet, push=None, usage=fleet))
         self.client, self.headers = None, {}
         self.changed = asyncio.Event()
         self.up = self.dropped = False
@@ -292,6 +298,7 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (llm, "record_live_usage", lambda **_k: None),
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
+            (live, "_scratch_index", lambda *_a, **_k: fleet.pages),  # listed, never read
         ):
             stack.enter_context(mock.patch.object(target, name, value))
         # A replay is not a session of the user's: kept out of their recordings folder,

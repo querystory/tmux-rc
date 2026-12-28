@@ -18,7 +18,7 @@
      "summary": "Added per-key rate limits to the public API and opened two PRs",
      "prs": [{"repo": "example-org/orchard", "number": 317}, {"repo": "example-org/orchard", "number": 319}],
      "screen": "● Opened #317 (rate limit middleware) and #319 (limit headers).\n\n❯ "},
-    {"pane_id": "%4", "label": "tidepool release", "title": "tidepool release",
+    {"pane_id": "%4", "label": "tidepool release", "title": "tidepool release", "pinned": 1798000000,
      "tool": "claude", "session": "tidepool", "window_index": "1", "pane_index": "0",
      "cwd": "~/src/tidepool", "activity": "waiting",
      "headline": "Asking whether to bump to 2.4.0 and tag the release",
@@ -53,5 +53,13 @@
      "activity": "idle", "idle_seconds": 360,
      "summary": "Wrote tests for the notification inbox sort order; two are flaky",
      "screen": "● 14 passed, 2 flaky (sort_by_unread, sort_ties).\n\n❯ "}
+  ],
+  "usage": [
+    {"provider": "claude", "dirs": ["/home/dev/.claude"], "error": null,
+     "windows": [{"window": "5h", "pct": 72.0, "resets_at": 1798020000000},
+                 {"window": "7d", "pct": 35.0, "resets_at": 1798300000000}]}
+  ],
+  "pages": [
+    "- folder \"runner-rollout\": \"Runner rollout\" — \"what to check as the cache warms on the new runners\" — made in \"kiln cache · omp in kiln\" (id=%5) — created 2026-12-01T10:00:00.000000+00:00 (2h ago)"
   ]
 }
