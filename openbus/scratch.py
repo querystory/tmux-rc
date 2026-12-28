@@ -268,7 +268,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             m = _TITLE.search(f.read(65536))
         title = m and unescape(m.group(1)).strip()
     created = _when(meta.get("created")) or min(files)[0]
-    named = (folder / "meta.json").stat().st_mtime if meta else created
+    named = _named(folder, meta, created)
     return {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
@@ -600,6 +600,11 @@ def about(root: Path, name: str) -> str | None:
     return f"Re scratch {name}: "
 
 
+def _named(folder: Path, meta: dict, created: float) -> float:
+    """When meta.json last named its pane: its time, else the folder's `created`."""
+    return (folder / "meta.json").stat().st_mtime if meta else created
+
+
 def _key(i: dict) -> tuple:
     return i["name"], i["inode"]
 
@@ -669,10 +674,12 @@ def _search(todo: list[dict]) -> None:
                                      {i["name"] for i in due if i.get("codex")})
         for i in due:
             if hit := hits.get(i["name"]):
-                if _meta(i["folder"]) is None or annotate(  # mid-write, or an update begun
+                # mid-write, or rewritten since listed (an update, perhaps over: the hit may
+                if (meta := _meta(i["folder"])) is None or _named(  # be its reviser)
+                        i["folder"], meta, i["created"]) != i["named"] or annotate(
                         i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                         hit["session_id"], i["inode"], unless="updating") is None:
-                    continue  # since (the hit may be its reviser): asked again after
+                    continue  # asked again
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
                 _missed[_key(i)] = now
@@ -703,7 +710,7 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
     one already there, but for `was`: the value it was read with, out of date since. None,
     writing nothing, while meta.json has an `unless` field."""
     def add(current: dict) -> dict | None:
-        if unless and current.get(unless):
+        if unless and str(current.get(unless) or "").strip():
             refused.append(True)
             return None
         if str(current.get(field) or "").strip() and current.get(field) != was:
@@ -897,11 +904,10 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
-    others = {p for p, s in panes.items() if s.get("tool") not in ("codex", "shell")}
-    for i, named in zip(listed, claimed, strict=True):  # named by Codex's daemon: its own pane,
-        # unless that is another pane now or runs another agent, which may have written it
-        i["codex"] = named in daemons and (named not in panes or (
-            i["pane"] == named and named not in others))
+    for i, named in zip(listed, claimed, strict=True):  # named by Codex's daemon in its own
+        # pane, Codex still there: Codex's (a pane that changed hands may hold anyone's)
+        i["codex"] = named in daemons and i["pane"] == named and (
+            panes[named].get("tool") == "codex")
     # Every page is its writer session's, wherever that session runs now: a pane id is only
     # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
     # one it noted before the restart (a subagent resumed days later). The named pane stands
@@ -917,7 +923,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     for i, named in zip(listed, claimed, strict=True):
         s = running.get(i["session_id"]) or {}
         follow = False
-        if i["updating"] and i["name"] not in bound:
+        if i["revising"] and i["name"] not in bound:  # its mark, its index away a moment or not
             author = None if s.get("running_unknown") else open_in.get(s.get("session_id"))
             _revision(i, panes, named in daemons, named, author)
         else:
@@ -939,21 +945,25 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 
 
 def _revision(i: dict, panes: dict, daemon: bool, named: str | None, author: str | None) -> None:
-    """An update's pane and progress. The pane named with its mark, while that is still the
-    pane and no shell: the agent revising, a reply target if it is a known agent. Else its
-    author's pane, where it runs now: the likeliest reviser when Codex's daemon named a pane
-    (which says nothing) or the reviser left for a shell, and never searched for (whoever
-    last mentioned the folder would win). Else none: by time while the pane named is Codex's
-    (its daemon's, whatever runs there, or a Codex pane), stopped once it has closed or is a
-    shell."""
+    """An update's pane and progress, its reviser never searched for (whoever last mentioned
+    the folder would win). The pane named with its mark, while that is still the pane and an
+    agent runs there: the reviser, a reply target if a known agent that Codex's daemon did
+    not name (it names its first pane for every session). Else its author's pane, where it
+    runs now, a reply target only once the reviser left the pane named for a shell. Else
+    the agent in the daemon's pane, as a link. Else none: by time while the pane named is
+    Codex's, stopped once it has closed or is a shell."""
     pane = i["pane"]
     tool = (panes.get(pane) or {}).get("tool")
-    if pane and not daemon and tool not in ("codex", "shell"):
+    here = pane if pane and tool not in ("codex", "shell") else None
+    if here and not daemon:
         i["sure"] = tool in AGENTS
-        _read(i, panes, pane, pane)
-        return
-    i["pane"], i["sure"] = author, bool(author)
-    _read(i, panes, author, author or (None if daemon or tool == "codex" else named))
+    elif author:
+        here, i["sure"] = author, not daemon
+    else:
+        i["sure"] = False
+        named = None if daemon or tool == "codex" else named
+    i["pane"] = here
+    _read(i, panes, here, here or named)
 
 
 def _writer(i: dict, s: dict, panes: dict, sure: set, daemons: set, open_in: dict,
