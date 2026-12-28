@@ -1002,9 +1002,10 @@ inbox.onsubmit = async (e) => {
   button.disabled = true;
   try {
     const { file, committed } = await post("/api/notes/inbox", { text: sent }, NO_TIMEOUT); // git may take a while
+    if (!file) return; // saved nowhere (the demo): the draft stays
     if (line.value === sent) line.value = ""; // not a line typed meanwhile
     if (committed === false) notice("Added to the inbox, but git did not commit it.", 6000);
-    if (file) notesFrame.src = `/notes/${file.split("/").map(encodeURIComponent).join("/")}`; // the inbox, the line on it (the demo saves none)
+    notesFrame.src = `/notes/${file.split("/").map(encodeURIComponent).join("/")}`; // the inbox, the line on it
   } catch (err) { notice(`Could not add it: ${err.detail || err.message}`, 6000); } finally { button.disabled = false; }
 };
 function notesPage() { // at its index each time it is opened
