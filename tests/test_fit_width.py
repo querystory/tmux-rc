@@ -257,14 +257,18 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     assert len(app.parses) == 2
 
 
-@pytest.mark.parametrize("said", [None, "kept", "moved"])
+@pytest.mark.parametrize("said", [None, "kept", "moved", "asked"])
 def test_something_new_during_the_redraw_is_still_read(app, monkeypatch, said):
     """It is read, and it is activity unless the agent's transcript stands where the last
-    reading left it: then the redraw only shows what the agent already had (a window grown
-    to 500 rows), and neither clock moves to it."""
+    reading left it and the reading brings no new ask: then the redraw only shows what the
+    agent already had (a window grown to 500 rows), and neither clock moves to it."""
     turn = [said and "turn-1"]
     monkeypatch.setattr(watcher.transcript, "read_pane",
                         lambda *_: watcher.transcript.PaneTranscript(None, None, turn[0], None))
+    read = watcher.classify
+    monkeypatch.setattr(watcher, "classify", lambda pane, text, **k: {**read(pane, text, **k), **(
+        {"activity": "waiting", "question": {"prompt": "Ship it now?"}}
+        if said == "asked" and "Ship it now?" in text else {})})
     app.w.request_reparse(app.id)
     first = app.tick()
     before, since = first["last_activity_at"], first["state_since"]

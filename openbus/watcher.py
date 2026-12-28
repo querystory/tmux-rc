@@ -2563,6 +2563,10 @@ class Watcher:
         if ran:
             state["model"] = ran
         state["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # recorded on first sight
+        if redrawn and state.get("question") and not (previous or {}).get("question"):
+            # An ask the redraw brought is news, its transcript written yet or not.
+            last_activity = entered = self._unchanged_since[pane.id] = now
+            idle = 0
         state["idle_seconds"] = idle
         # When this pane entered its current activity/question state — the client ticks
         # `now - state_since` live so idle/waiting durations stay honest between parses.

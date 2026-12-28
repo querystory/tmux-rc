@@ -119,7 +119,8 @@ last reading saw: the conversation has not moved, so the redraw only shows what 
 already had (an agent that keeps no tmux history redraws far more of it in a 500-row
 window), and neither the activity clock nor the state's clock moves to it, even when the
 new reading names another state. Counting it once showed weeks-idle panes as minutes old
-after a glance from the phone. A pane with no transcript keeps the old rule.
+after a glance from the phone. A pane with no transcript keeps the old rule, and so does a
+reading that finds an ask the last one did not: an ask can show before the transcript has it.
 
 **Reports are POSTs, never part of the live GET.** Folding the report into the live long
 poll would have been free, but a GET that resizes a real terminal breaks the rule the
