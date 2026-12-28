@@ -57,7 +57,8 @@ def _mac(monkeypatch, sysctl_gives):
 
     monkeypatch.setattr(T.sys, "platform", "darwin")
     monkeypatch.setattr(T.subprocess, "run", run)
-    monkeypatch.setattr(T, "_run", lambda argv: "1000\n" if "start_time" in argv[-1] else "4242\n")
+    monkeypatch.setattr(T, "_run", lambda argv: "1000\n" if argv == [
+        "display-message", "-p", "#{start_time}"] else "4242\n")
 
 
 def test_macos_names_the_boot_without_proc(monkeypatch):
