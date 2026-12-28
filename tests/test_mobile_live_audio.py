@@ -224,11 +224,17 @@ class Context {
   // Playback: each source records when it was scheduled and whether it was stopped.
   createBuffer(_channels, length, rate) {
     if (length === 1601) throw Error('a chunk the platform rejects');  // a test's bad chunk
-    return {duration: length / rate, getChannelData: () => new Float32Array(length)};
+    const data = new Float32Array(length);
+    return {duration: length / rate, getChannelData: () => data, data};
   }
   createBufferSource() {
     const source = {connect(to) {this.to = to;}, stop() { this.stopped = true; },
-      start(at) { this.startedAt = at; }};  // not .at: the code under test must set that
+      start(at) {  // not .at: the code under test must set that
+        this.startedAt = at;
+        // Playback acquires the buffer's contents: views taken before are detached (Web Audio).
+        const bytes = this.buffer?.data.buffer;
+        if (bytes) structuredClone(bytes, {transfer: [bytes]});
+      }};
     (this.sources ||= []).push(source); return source;
   }
 }

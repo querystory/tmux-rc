@@ -584,10 +584,11 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // In frames as short as the mic's: a chunk's average would hide the pauses within it.
     const pieces = recent(current), size = Math.round(sampleRate * FRAME_S);
     for (let i = 0; i < pcm.length; i += size) {
-      const part = channel.subarray(i, i + size);
+      // From the PCM, not the buffer: starting playback detaches the buffer's channel views.
+      const part = pcm.subarray(i, i + size);
       pieces.push({ from: source.at, at: source.at + i / sampleRate, end: source.at + (i + part.length) / sampleRate,
-        voiced: part.some((v) => Math.abs(v) * 0x8000 >= SILENT_PEAK),
-        level: Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length) * current.duck.gain.value });
+        voiced: part.some((v) => Math.abs(v) >= SILENT_PEAK),
+        level: Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length) / 0x8000 * current.duck.gain.value });
     }
   }
   async function capture(current) {
