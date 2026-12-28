@@ -16,4 +16,6 @@ test("with no mark the first answer leads, and no answers lead nothing", () => {
   const options = answers("Yes, re-uploading now and checking again", "No");
   assert.equal(leadAnswer(options), options[0]);
   assert.equal(leadAnswer([]), undefined);
+  assert.equal(leadAnswer([{ option: "ship it", index: -1, offer: true }]), undefined); // a reply offered beside a question is not its answer
+  assert.equal(leadAnswer([{ option: "ship it", index: -1, offer: true }, ...options]), options[0]);
 });

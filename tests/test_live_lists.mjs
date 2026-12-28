@@ -470,11 +470,10 @@ test("the list paints only the agent's recommended answer, and the first once th
   let labels = ["Skip the tide table", "Redraw the map (Recommended)", "Ask the harbour"];
   const { api, page, asking } = await open(demo.WIDE, "", "reduce", (panes, { asking }) =>
     panes.map((p) => p.pane_id === asking.pane_id ? { ...p, question: { ...p.question, options: labels } } : p));
-  const painted = (label) => page.waitForFunction(([id, labels, label]) => { // that answer's fill is its own
+  const painted = (label) => page.waitForFunction(([id, labels, label]) => { // light mode: slate --answer-lead, the rest grey --answer
     const card = [...document.querySelectorAll("#side-list > *")].find((n) => n.querySelector(`a[href*="${id}"]`));
     const fills = [...card?.querySelectorAll(".sb-replies button") || []].filter((b) => labels.includes(b.textContent)).map((b) => [b.textContent, getComputedStyle(b).backgroundColor]);
-    const lead = fills.find(([text]) => text === label)?.[1];
-    return fills.length === labels.length && fills.filter(([, fill]) => fill === lead).length === 1;
+    return fills.length === labels.length && fills.every(([text, fill]) => fill === (text === label ? "rgb(51, 65, 85)" : "rgb(238, 240, 242)"));
   }, [encodeURIComponent(asking.pane_id), labels, label], { timeout: 8000 });
   try {
     await painted(labels[1]);
