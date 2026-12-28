@@ -79,10 +79,10 @@ lines, files and their changes ([pr-lines](pr-lines.md)), and no word for what i
 
 A pane waits for none of this: it shows the link, asks for its own few, and draws the entry when
 they come. A full answer about a PR is asked again at the first redraw a minute on, or at once
-after its Merge button sends one. An answer still being gathered is
-asked again after five seconds; an ask that failed (a busy machine answers past the usual wait)
-once after five seconds, then a minute after each failure until one comes. Such an ask has everything looked up again only every
-five minutes, where the page itself does so every half.
+after its Merge button sends one. An answer still being gathered is asked again after five
+seconds; an ask that failed (a busy machine answers past the usual wait) once after five seconds,
+then a minute after each failure until one comes. Such an ask has everything looked up again only
+every five minutes, where the page itself, or any ask while a merge is pending, does so every half.
 
 ## The session a line leads to
 
