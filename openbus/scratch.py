@@ -685,10 +685,10 @@ def _stamp(folder: Path) -> tuple | None:
 def _search(todo: list[dict]) -> None:
     """Search the transcripts for each item's author, saving the one found."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
-        now = time.time()  # before any page is read again: a revision after it is seen
         due = [i for i in _due(todo)  # (an update begun since it was queued)
                if not ((_meta(i["folder"]) or {}).get("updating") or "").strip()]
-        stamps = {_key(i): _stamp(i["folder"]) for i in due}  # as read before the search
+        stamps = {_key(i): _stamp(i["folder"]) for i in due}  # then the time: a meta.json
+        now = time.time()  # rewritten after it is refused, and asked again (its stamp moved)
         if not due:
             return
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
