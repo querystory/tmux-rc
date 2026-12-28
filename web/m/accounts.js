@@ -251,7 +251,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       const session = select.value, k = `${session}\n${provider}`, save = saving[k] = { checked: e.target.checked, dir: step.pick, name: byDir(step.pick).name }; paint();
       try { await post("/api/accounts/default", { session, dir: save.checked ? save.dir : "", provider }); } catch { notice("The session default could not be set.", 6000); }
       await refresh(); delete saving[k];
-      if (!done.signal.aborted) paint(); // unless the sheet moved on meanwhile
+      openPicker?.(); // the sheet open now, which may not be this one
     };
     // Another session keeps the step and the account tapped; its default line is redrawn.
     select.addEventListener("change", paint, { signal: done.signal });
