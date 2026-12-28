@@ -498,7 +498,9 @@ def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdi
         got = rejects if judged[-1][1]["candidate_summary"] == bad else verdict
         return got and {"verdict": got}
 
-    assert evaluate(sample, model, judge).passed is passes
+    result = evaluate(sample, model, judge)
+    assert result.passed is passes
+    assert rejects is not None or "no verdict" in result.judge_reason  # blocked, not lenient
     assert systems[0].startswith(classifier.bootstrap_prompt())
     got = None if reply["summary"].isspace() or "events" in reply else reply["summary"]
     assert [(sys_, j["candidate_summary"]) for sys_, j in judged] == [

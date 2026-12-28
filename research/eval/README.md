@@ -145,7 +145,7 @@ A sample with `"bootstrap": true` runs the session-summary read (`classify.boots
 `openbus/bootstrap_prompt.txt`) instead of the parser. The judge then grades only its
 `summary`, in a call of its own: the same story of the work as the expected one, failing
 on any mention of the user's mood or tone or a quote of what they said. An expected
-`judge_rejects` summary (a correct story that opens on the user's mood) must also fail,
+`judge_rejects` summary (the expected one with the user's mood put in front) must also fail,
 so a judge gone lenient fails the sample instead of passing it. `--prompt` swaps only
 the parser prompt, so a full run leaves these samples out and naming one with `--sample`
 is refused; run the baseline as `--prompt openbus/parser_prompt.txt` so both sides grade
