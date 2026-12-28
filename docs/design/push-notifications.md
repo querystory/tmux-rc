@@ -153,7 +153,10 @@ that ask; a push without buttons is the text the phone shows, the rows on offer,
 command they decide and the named rows in full (the body may clip them), and for a wait
 with no question the commands on offer, in any order, and a rewind picker's entries, the
 text compared with each run of whitespace as one space (a re-read may wrap or pad a
-row). Not
+row). That costs two rows that differ only in a run of spaces reading as one ask, and a
+padded prompt clipped a few characters further on than the phone shows; telling a
+terminal's wrap from a meaningful space would take the screen, which the notifier does
+not read. Not
 a list heading the body cannot fit: the model quotes one only now and then, so two lists
 with identical rows under different headings read as one ask. So a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled

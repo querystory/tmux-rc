@@ -1293,30 +1293,32 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     rig.settle({**waiting(), "offers": ["! dry up"]}, scans=1, turn="flash")
     rig.settle({**waiting(), "offers": ["! put away"]}, scans=1, turn="flash")
     assert len(rig.payloads) == 12
+    rig.settle({**waiting(), "offers": ["! put away"]}, turn="flash")  # then it settles
+    assert len(rig.payloads) == 13
     rig.clock[0] += push.RATE_WINDOW_SECONDS
     rig.settle({**waiting(text("Which shelf?")), "offers": ["! make tea"]}, turn="q0")
     rig.settle({**waiting(text("Which shelf?")), "offers": ["! wash up"]}, turn="q1")
-    assert len(rig.payloads) == 13  # a question's own words decide it, not offers beside it
+    assert len(rig.payloads) == 14  # a question's own words decide it, not offers beside it
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # a rewind picker with other entries or notes
-    for entry, pushes in (({"text": "Continue"}, 14), ({"text": "Continue", "note": " "}, 14),
-                          ({"text": "Continue", "note": "2 files"}, 15),
-                          ({"text": "Continue", "note": "2 files", "selected": True}, 15),
-                          ({"text": "Continue ", "note": " 2\n   files"}, 15)):
+    for entry, pushes in (({"text": "Continue"}, 15), ({"text": "Continue", "note": " "}, 15),
+                          ({"text": "Continue", "note": "2 files"}, 16),
+                          ({"text": "Continue", "note": "2 files", "selected": True}, 16),
+                          ({"text": "Continue ", "note": " 2\n   files"}, 16)):
         rig.settle({**waiting(), "rewind": {"entries": [entry]}}, turn=str(entry))
         assert len(rig.payloads) == pushes
     rig.settle({**waiting(), "rewind": {"entries": 3}}, turn="bad")  # a malformed read: no crash
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # rows that differ past what the body fits
-    for tail, pushes in (("atlas", 17), ("globe", 18)):
+    for tail, pushes in (("atlas", 18), ("globe", 19)):
         settle({"prompt": "Do 1 now?", "answer_style": "text",
                 "items": ["1. " + "x" * push.PUSH_BODY_MAX + tail]}, tail + "-row")
         assert len(rig.payloads) == pushes
     # but a heading it cannot show, quoted on one read and not the next, or a wrap, is no news
     settle({"prompt": "Do 1 now?", "answer_style": "text", "subject": "Atlas shelf",
             "items": ["1.\n   " + "x" * push.PUSH_BODY_MAX + "globe "]}, "globe-heading")
-    assert len(rig.payloads) == 18
+    assert len(rig.payloads) == 19
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # two short rows, the first given an edge space
-    for first, pushes in (("1. Dust the shelf", 19), ("1. Dust the shelf ", 19),
-                          ("1. Dust the\n   shelf", 19), ("1. Dust theshelf", 20)):
+    for first, pushes in (("1. Dust the shelf", 20), ("1. Dust the shelf ", 20),
+                          ("1. Dust the\n   shelf", 20), ("1. Dust theshelf", 21)):
         settle({"prompt": "Do 1 now?", "answer_style": "text", "items": [first, "2. Sweep"]},
                first + "-short")
         assert len(rig.payloads) == pushes
