@@ -220,7 +220,7 @@ try { pinNeeds = localStorage.getItem("tmuxrc-pin-needs") !== "off"; } catch {}
 const setPinNeeds = (v) => { pinNeeds = v === "on"; store("tmuxrc-pin-needs", v); renderList(); paintSettings(); };
 const setSort = (v) => { sort = v; store("tmuxrc-sort", v); renderList(); paintSettings(); };
 let machines = [], offline = ""; // the fleet's machines, this one first ([] alone), and those not answering
-let sending = false, sendingFrom = null, prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
+let sending = false, sendingFrom = null, sendingTo = null, prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
 let streamedLayout = null;
 let eventsKey = null, latestCapture = "", fontSize = 13;
 // Answers tapped and not yet reflected, per pane (pane id -> { key, option, index, note }): the
@@ -2169,7 +2169,7 @@ function updateComposer() {
   // The editor is never locked: a newly opened pane takes typing before its state lands.
   // Only delivery waits: Send, and Enter (the submit checks Send), do nothing until the pane
   // exists, keeping the text; a password prompt arriving with it empties the draft instead.
-  block($("send"), sendWhy(), [draft(), $("secret")].includes(sendingFrom)); // spins only for its own message, not keys or another box's
+  block($("send"), sendWhy(), sendingTo === active && [draft(), $("secret")].includes(sendingFrom)); // spins only for its own message, not keys, another box's or another pane's password
   block($("attach"), sendBlock({ sending }));
   const why = sendBlock({ sending, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
@@ -2376,7 +2376,7 @@ async function compose(id, value, birth, fields = {}) {
   if (secret) value.value = "";
   else value.replace([]);
   let asked = false; // until then no key can have gone
-  sending = true; sendingFrom = value;
+  sending = true; sendingFrom = value; sendingTo = id;
   try {
     notice(); render(); // inside the try, as sendKeys
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
