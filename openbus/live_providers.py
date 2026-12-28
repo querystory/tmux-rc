@@ -422,6 +422,13 @@ def tools() -> list[dict]:
             + ([_SCRATCH_TOOL] if scratch.configured() else []))
 
 
+def gemini_tools() -> list[dict]:
+    """tools() as Gemini declares them: it refuses an object with no properties, so a tool
+    that takes no arguments goes without parameters."""
+    return [t if t["parameters"]["properties"]
+            else {k: v for k, v in t.items() if k != "parameters"} for t in tools()]
+
+
 @dataclass(frozen=True)
 class ToolCall:
     id: str
@@ -507,7 +514,7 @@ class _GeminiSession:
             tools=[
                 types.Tool(
                     function_declarations=[
-                        types.FunctionDeclaration(**t) for t in tools()
+                        types.FunctionDeclaration(**t) for t in gemini_tools()
                     ]
                 )
             ],

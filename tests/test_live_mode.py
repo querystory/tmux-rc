@@ -244,6 +244,13 @@ def test_system_prompt_has_rules_and_panes():
     assert "# Panes (live state)" in p and '"work · claude in dev" (id=%1)' in p
 
 
+def test_gemini_gets_no_tool_with_an_empty_object():
+    from openbus.live_providers import gemini_tools
+    got = {t["name"]: t for t in gemini_tools()}
+    assert "parameters" not in got["read_usage"] and "parameters" in got["read_pane"]
+    assert all(t["parameters"]["properties"] for t in got.values() if "parameters" in t)
+
+
 def test_read_usage_reads_the_meter_now_named_by_label_never_email(monkeypatch):
     class Usage:
         def report(self):
@@ -290,11 +297,11 @@ def test_explicit_pr_target_precedes_conversational_continuity():
     prompt = L._system_prompt(_Watcher())
     window = prompt.index("1. A window the user names")
     pr = prompt.index("2. If the user names a repository and PR number")
-    owner = prompt.index("3. Otherwise a question about one project's work")
-    page = prompt.index("4. Otherwise a scratch page the user names")
-    continuity = prompt.index("Then the conversation you're already in")
+    page = prompt.index("3. Otherwise a scratch page the user names")
+    owner = prompt.index("Then a question about one project's work")
+    continuity = prompt.index("4. Otherwise the conversation you're already in")
     active = prompt.index("5. Otherwise ACTIVE")
-    assert window < pr < owner < page < continuity < active
+    assert window < pr < page < owner < continuity < active
     assert "belongs in matching window B, not A" in prompt
     assert "If no association matches, inspect current pane context or ask which window" in prompt
 

@@ -117,10 +117,10 @@ pane:
      window A, "address review on example-app PR 4955" belongs in matching window B, not A.
      If no association matches, inspect current pane context or ask which window;
      do not silently send the request to the previous conversational target.
-  3. Otherwise a question about one project's work goes to the window doing that work; one
+  3. Otherwise a scratch page the user names, or what one covers: the window that has it.
+     Then a question about one project's work goes to the window doing that work; one
      that needs thought with no such window, or several, stops here: ask which should take it.
-  4. Otherwise a scratch page the user names, or what one covers: the window that has it.
-     Then the conversation you're already in: when you've been delivering to and
+  4. Otherwise the conversation you're already in: when you've been delivering to and
      reporting on one window, its follow-ups keep going there — "now also run the
      tests" means the same place as the last few instructions, and re-deciding from
      scratch each time loses that thread.
