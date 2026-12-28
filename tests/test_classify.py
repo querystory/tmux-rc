@@ -1530,7 +1530,8 @@ def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
     # Earlier output naming another binding ("ctrl+r retry") takes nothing from it.
     for shot in (screen, screen.replace("[visible screen]\n", "[visible screen]\nctrl+r retry\n"),
                  screen.replace("r retry   f fork", "[r] Retry   [f] Fork"),  # bracketed
-                 screen.replace("r retry   f fork", "r  retry   f  fork")):  # padded
+                 screen.replace("r retry   f fork", "r  retry   f  fork"),  # padded
+                 screen.replace("r retry   f fork", "")):  # only "press R to continue"
         result = classify(_pane("codex"), shot, notice())
         assert result["waiting_on"] == "user"
         assert result["question"]["keys"] == ["r", "f"]
@@ -1551,7 +1552,9 @@ def test_key_notice_takes_a_chord_by_its_tmux_name(monkeypatch):
     # A command quoting another pairing, or a Unicode case fold before the hint, changes
     # nothing: only the notice's own hint row is read.
     quoting = screen.replace("exports/ferry_times.csv)", 'İstanbul; printf "ctrl+k manage")')
+    capital = screen.replace("ctrl+k approve · alt+j manage", "Ctrl+k approve · Alt+j manage")
     for keys, options, shot in ((["C-k", "M-j"], ("Approve", "Manage"), screen),
+                                (["C-k", "M-j"], ("Approve", "Manage"), capital),
                                 (["M-j", "C-k"], ("Manage", "Approve"), screen),  # any order
                                 (["C-k", "M-j"], ("Approve", "Manage"), quoting)):
         result = classify(_pane("agy"), shot, box(keys, options))

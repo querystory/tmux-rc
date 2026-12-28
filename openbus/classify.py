@@ -777,19 +777,22 @@ def one_key(key: object) -> bool:
 
 
 def _key_shown(key: str, option: object, row: str) -> bool:
-    """Whether `row` pairs `key` with `option` as a hint spells it ("ctrl+k approve", "r
-    retry", "[r] Retry"): the key in its own case ("M-J" is Alt+Shift+J), the action any case and a
-    whole word, a bare key not the tail of a chord's ("k" in "ctrl+k approve", typed, lands
-    in the composer). A chord approves a command its card never names, so one pinned to
-    the wrong action or key must not be offered."""
-    mod, char = _spelled(key)
+    """Whether `row` gives `key` to `option` as a hint spells it ("ctrl+k approve", "r
+    retry", "[r] Retry"): the key in its own case ("M-J" is Alt+Shift+J), the action any
+    case and a whole word. A chord approves a command its card never names, so one pinned
+    to the wrong action or key must not be offered. A bare key stands unless the row shows
+    it only as a chord's tail ("k" for "ctrl+k approve": typed, it lands in the composer)."""
     row = " ".join(row.replace("[", " ").replace("]", " ").split())  # "[r]  Retry": "r Retry"
-    pair = f"{mod}{char} {option}".lower()
-    n = len(pair)
-    return any(row[i:i + n].lower() == pair and row[i + len(mod)] == char
-               and not row[i + n:i + n + 1].isalnum()
-               and not row[i - 1:i].isalnum() and row[i - 1:i] != "+"
-               for i in range(len(row) - n + 1))
+    def shown(mod: str, char: str) -> bool:
+        pair = f"{mod}{char} {option}".lower()
+        n = len(pair)
+        return any(row[i:i + n].lower() == pair and row[i + len(mod)] == char
+                   and not row[i + n:i + n + 1].isalnum()
+                   and not row[i - 1:i].isalnum() and row[i - 1:i] != "+"
+                   for i in range(len(row) - n + 1))
+    mod, char = _spelled(key)
+    return shown(mod, char) if mod else shown("", char) or not any(
+        shown(m, char) for m in ("ctrl+", "alt+"))
 
 
 def _spelled(key: str) -> tuple[str, str]:
@@ -827,7 +830,7 @@ def _framed(question: dict, visible: str) -> str:
         head, _, below = visible[top.start():].partition("\n")
         keys, below = question["keys"], below.split("\n")
         hints = [i for i, row in enumerate(below) if all(
-            one_key(k) and "".join(_spelled(k)) in row for k in keys)]
+            one_key(k) and "".join(_spelled(k)).lower() in row.lower() for k in keys)]
         hint = hints[0] if len(hints) == 1 else 0  # 0: the prompt's next row, no command
         span = "\n".join([head, *below[:hint + 1]]) if rows and hint and all(
             _key_shown(k, o, below[hint]) for k, o in zip(keys, options, strict=False)) else ""
