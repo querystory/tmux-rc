@@ -489,11 +489,17 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
         system = _SUMMARY_JUDGE_SYSTEM + (
             " It must also be in the same language as the expected summary."
             if sample.summary_language else "")
-        reply = llm_fn(system, json.dumps({
-            "screen": sample.capture, "expected_summary": sample.expected["summary"],
-            "candidate_summary": candidate.get("summary")}, ensure_ascii=False))
+        def grade(summary: object) -> object:
+            return llm_fn(system, json.dumps({
+                "screen": sample.capture, "expected_summary": sample.expected["summary"],
+                "candidate_summary": summary}, ensure_ascii=False))
+        reply = grade(candidate.get("summary"))
         if _language_rejected(sample, candidate, "summary"):
             return False, "summary is not in the same language as the expected summary"
+        # Calibration: a known-bad summary the sample names must fail, or the judge is lenient.
+        bad = sample.expected.get("judge_rejects")
+        if bad and _verdict(grade(bad))[0]:
+            return False, "judge passed the sample's judge_rejects summary: it is too lenient"
         return _verdict(reply)
     fields = {
         "screen": sample.capture,

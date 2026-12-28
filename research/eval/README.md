@@ -144,11 +144,13 @@ writing system is rejected even if the judge would pass it on meaning.
 A sample with `"bootstrap": true` runs the session-summary read (`classify.bootstrap`,
 `openbus/bootstrap_prompt.txt`) instead of the parser. The judge then grades only its
 `summary`, in a call of its own: the same story of the work as the expected one, failing
-on any mention of the user's mood or tone or a quote of what they said. `--prompt`
-swaps only the parser prompt and so leaves these samples out (run the baseline as
-`--prompt openbus/parser_prompt.txt` so both sides grade the same samples); to A/B the summary
-prompt, run the eval in a second worktree of the same revision (same harness and samples)
-that differs only in `bootstrap_prompt.txt`.
+on any mention of the user's mood or tone or a quote of what they said. An expected
+`judge_rejects` summary (a correct story that opens on the user's mood) must also fail,
+so a judge gone lenient fails the sample instead of passing it. `--prompt` swaps only
+the parser prompt, so a full run leaves these samples out and naming one with `--sample`
+is refused; run the baseline as `--prompt openbus/parser_prompt.txt` so both sides grade
+the same samples. To A/B the summary prompt, run the eval in a second worktree of the
+same revision (same harness and samples) that differs only in `bootstrap_prompt.txt`.
 
 **A sample PASSES only if structured matches AND the judge agrees.** Both columns show
 in the table, so a failure tells you which half broke — a structured drift (a badge

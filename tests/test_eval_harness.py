@@ -202,7 +202,8 @@ def test_corpus_loads_and_is_well_formed():
     for s in corpus:
         assert s.capture.strip(), f"{s.name}: empty capture"
         if s.bootstrap:  # a session-summary read: no badge fields, only the summary
-            assert s.expected.get("summary"), f"{s.name}: bootstrap without a summary"
+            summary = s.expected.get("summary")
+            assert isinstance(summary, str) and summary.strip(), f"{s.name}: no summary"
             continue
         assert s.expected.get("tool") in _VALID_TOOL, f"{s.name}: bad tool"
         # "unknown" only where the sample pins an unread parse, the one honest use of it.
@@ -477,23 +478,30 @@ def test_a_sample_without_summary_language_keeps_the_judge_prompt():
     assert seen == [_JUDGE_SYSTEM]
 
 
-@pytest.mark.parametrize(("reply", "verdict", "passes"), [
-    ({"summary": "the build broke"}, "PASS", True),
-    ({"summary": "the build broke"}, "FAIL", False),  # the judge alone can fail it
-    ({"summary": " "}, "PASS", False),  # no usable summary fails even past a lenient judge
-    ({"summary": "the build broke", "events": 1}, "PASS", False),  # malformed: failed, not raised
+@pytest.mark.parametrize(("reply", "verdict", "rejects", "passes"), [
+    ({"summary": "the build broke"}, "PASS", "FAIL", True),
+    ({"summary": "the build broke"}, "FAIL", "FAIL", False),  # the judge alone can fail it
+    ({"summary": "the build broke"}, "PASS", "PASS", False),  # a lenient judge fails the sample
+    ({"summary": " "}, "PASS", "FAIL", False),  # no usable summary fails even past the judge
+    ({"summary": "the build broke", "events": 1}, "PASS", "FAIL", False),  # malformed: no raise
 ])
-def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdict, passes):
+def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdict, rejects,
+                                                                   passes):
     sample = load_corpus("437_bootstrap_summary_not_mood")[0]
+    bad = sample.expected["judge_rejects"]
     systems, judged = [], []
     model = lambda system, text: systems.append(system) or reply  # noqa: E731
-    judge = lambda system, text: judged.append((system, json.loads(text))) or {"verdict": verdict}  # noqa: E731
+
+    def judge(system, text):
+        judged.append((system, json.loads(text)))
+        return {"verdict": rejects if judged[-1][1]["candidate_summary"] == bad else verdict}
+
     assert evaluate(sample, model, judge).passed is passes
     assert systems[0].startswith(classifier.bootstrap_prompt())
-    got = "the build broke" if passes or verdict == "FAIL" else None
-    assert judged == [(_SUMMARY_JUDGE_SYSTEM, {
-        "screen": sample.capture, "expected_summary": sample.expected["summary"],
-        "candidate_summary": got})]
+    got = None if reply["summary"].isspace() or "events" in reply else reply["summary"]
+    assert [(sys_, j["candidate_summary"]) for sys_, j in judged] == [
+        (_SUMMARY_JUDGE_SYSTEM, got), (_SUMMARY_JUDGE_SYSTEM, bad)]
+    assert judged[0][1]["expected_summary"] == sample.expected["summary"]
 
 
 def test_a_summary_in_another_writing_system_fails():

@@ -4,12 +4,12 @@
     python -m research.eval.closing_replies report /tmp/a.json /tmp/b.json /tmp/c.json
 
 `run` pushes every screen of `closing_questions/` (plus, with --existing, the regular
-corpus) through the production `classify()` N times and records, per run, the post-override
-result, tokens and latency of every model call, a rubric verdict on the buttons, and
-whether the parse proposed buttons for a screen that has no closing question. What it
-measures depends on the tree it runs in: a tree whose `classify` still takes `replies_fn`
-is the separate-call design (pass --no-replies for the no-buttons baseline); one without
-is the inline design. See README "Inline replies experiment" for the results.
+corpus's parser samples) through the production `classify()` N times and records, per run,
+the post-override result, tokens and latency of every model call, a rubric verdict on the
+buttons, and whether the parse proposed buttons for a screen that has no closing question.
+What it measures depends on the tree it runs in: a tree whose `classify` still takes
+`replies_fn` is the separate-call design (pass --no-replies for the no-buttons baseline);
+one without is the inline design. See README "Inline replies experiment" for the results.
 """
 
 from __future__ import annotations
@@ -215,7 +215,8 @@ def main() -> None:
     r.add_argument("--workers", type=int, default=8)
     r.add_argument("--model", default=llm._MODEL)
     r.add_argument("--no-replies", action="store_true", help="separate-call tree: no buttons")
-    r.add_argument("--existing", action="store_true", help="also run the regular corpus")
+    r.add_argument("--existing", action="store_true",
+                   help="also run the regular corpus's parser samples")
     r.set_defaults(fn=run)
     p = sub.add_parser("report")
     p.add_argument("files", nargs="+")
