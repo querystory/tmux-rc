@@ -144,7 +144,8 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
         todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
                  if IMPORT not in read(f).split()]
     for m in [memory] if default else [memory, agents]:  # where Gemini may save memories
-        to_agents = m == memory and not agents.exists() and m.resolve() == agents.resolve()
+        free = not (agents.exists() or agents.is_symlink())  # so setup would link it
+        to_agents = m == memory and free and m.resolve() == agents.resolve()
         if m.is_symlink() and (to_agents or m.resolve() == SHARED.resolve()):
             todo.append((m, "Gemini may save memories into every agent's rules: unlink", None))
     if gemini and not (default and "AGENTS.md" in names):

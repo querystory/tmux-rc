@@ -238,9 +238,11 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     gemini_md.unlink()
     mine.unlink()  # opencode falls back to ~/.claude/CLAUDE.md, so its rules move first
     assert "opencode reads" in agent_hooks("link", tmp_path).stdout
-    for off, value in (("", "0"), ("_PROMPT", "true")):  # as opencode parses its switches
-        out = agent_hooks("check", tmp_path, **{f"OPENCODE_DISABLE_CLAUDE_CODE{off}": value})
-        assert ("opencode reads" in out.stdout) == (value == "0")
+    for off in ("", "_PROMPT"):  # as opencode parses its switches
+        for value in ("0", "true"):
+            out = agent_hooks("check", tmp_path, **{f"OPENCODE_DISABLE_CLAUDE_CODE{off}": value})
+            assert ("opencode reads" in out.stdout) == (value == "0")
+            assert ("opencode/AGENTS.md: link to" in out.stdout) == (value == "true")
     claude.write_text("@~/.config/agents/AGENTS.md\n")
     agent_hooks("link", tmp_path)
     for link in (".gemini/AGENTS.md", ".config/opencode/AGENTS.md"):
@@ -248,6 +250,10 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     (tmp_path / ".gemini/AGENTS.md").unlink()  # a regular memory file is never named
     gemini_md.write_text("saved\n")
     (tmp_path / ".gemini/AGENTS.md").symlink_to(gemini_md)
+    assert "GEMINI.md: Gemini may save" not in agent_hooks("check", tmp_path).stdout
+    for name in ("AGENTS.md", "GEMINI.md"):  # nor are both linked to one missing file
+        (tmp_path / ".gemini" / name).unlink()
+        (tmp_path / ".gemini" / name).symlink_to(tmp_path / "dotfiles/GEMINI.md")
     assert "GEMINI.md: Gemini may save" not in agent_hooks("check", tmp_path).stdout
     shared.unlink()
     assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
