@@ -44,6 +44,7 @@ class Control:
         self._focus = threading.Event()
         self._on_focus = on_focus
         self._closed = False
+        self._lock = threading.Lock()  # watch and close take turns: none attaches once closed
         threading.Thread(target=self._follow_focus, daemon=True, name="control-focus").start()
 
     @property
@@ -51,13 +52,22 @@ class Control:
         """Some client reports focus moves (each reports them for every session)."""
         return any(c.live for c in list(self._clients.values()))
 
-    def watch(self, sessions: list[str]) -> None:
-        """Keep one client on each of `sessions` and none on any other. tmux counts an attach
-        as use of the session, and with no terminal attached its idea of the focused pane is
-        the most recently used session's, so new clients attach least recently used first:
-        the order tmux had stays the order it has."""
-        if self._closed:  # a tick still running as the watcher stops
-            return
+    def watch(self, panes: list[tmux.Pane]) -> None:
+        """Keep one client on each session `panes` are filed under, and none on any other.
+        tmux counts an attach as use of the session, and with no terminal attached its idea
+        of the focused pane is the most recently used session's, so new clients attach least
+        recently used first and tmux's own pick last: the order tmux had stays the order it
+        has. Session activity has whole-second resolution; the pick breaks a tie."""
+        with self._lock:
+            if not self._closed:  # a tick still running as the watcher stops
+                self._watch(panes)
+
+    def _watch(self, panes: list[tmux.Pane]) -> None:
+        sessions = list(dict.fromkeys(p.session for p in panes))
+        alive = {p.id for p in panes}
+        for gone in [p for p in list(self._printed) if p not in alive]:
+            self._printed.pop(gone, None)
+        self._retry = {n: at for n, at in self._retry.items() if n in sessions}
         now = time.time()
         for name in [n for n in self._clients if n not in sessions]:
             self._detach(self._clients.pop(name))
@@ -70,11 +80,12 @@ class Control:
         if not wanted:
             return
         try:
-            out = tmux.run("list-sessions", "-F", "#{session_activity}\t#{session_name}")
+            *rows, picked = tmux.run("list-sessions", "-F", "#{session_activity}\t#{session_name}",
+                                     ";", "display-message", "-p", "#{session_name}").split("\n")
         except subprocess.CalledProcessError:
             return
-        used = {name: int(at) for at, _, name in (r.partition("\t") for r in out.splitlines())}
-        for name in sorted(wanted, key=lambda n: used.get(n, 0)):
+        used = {name: int(at) for at, _, name in (r.partition("\t") for r in rows)}
+        for name in sorted(wanted, key=lambda n: (n == picked, used.get(n, 0))):
             try:
                 c = self._clients[name] = _Client(name)
             except OSError:
@@ -92,11 +103,12 @@ class Control:
         return self._printed.get(pane_id, 0.0) < at
 
     def close(self) -> None:
-        self._closed = True
+        with self._lock:
+            self._closed = True
+            for c in self._clients.values():
+                self._detach(c)
+            self._clients.clear()
         self._focus.set()
-        for c in self._clients.values():
-            self._detach(c)
-        self._clients.clear()
 
     def _read(self, c: _Client) -> None:
         """One client's notifications, until it exits. Its output lines carry the pane's

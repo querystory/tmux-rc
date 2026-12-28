@@ -509,6 +509,10 @@ class Watcher:
         self._booted: bool = False  # set once tmux inventory has been published
         self._task: asyncio.Task | None = None
         self._control: control.Control | None = None  # the running loop's, from start()
+        self._focus: str | None = None  # the latest focused pane read, as _read_focus keeps it
+        self._focus_read = 0  # ...and which read (counted by _focus_reads) it came from
+        self._focus_reads = 0
+        self._competing = False  # terminals attached to more than one session (_tick)
         # Input-driven reparse: request_reparse() adds pane ids here and wakes the loop
         # so a submitted answer/keypress re-parses within a capture, not a poll interval.
         self._force_parse: set[str] = set()
@@ -700,7 +704,7 @@ class Watcher:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
                     break
-                polled = not (self._control and self._control.live)
+                polled = self._competing or not (self._control and self._control.live)
                 wait = min(FAST_POLL, remaining) if polled else remaining
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=wait)
@@ -723,19 +727,33 @@ class Watcher:
         reconciles anyway."""
         if not self.states:
             return
-        focused = tmux.active_pane_id()
+        focused = self._read_focus()
         # None means a transient tmux error (not "no pane focused") — don't treat it as a
         # real focus change, or we'd clear tmux_active on every card and bump the version,
         # briefly dropping the UI's active selection. The next full tick reconciles.
         if focused is None:
             return
         with self._publish_lock:  # against drop_panes publishing a smaller deck meanwhile
+            focused = self._focus  # a read begun later may have landed meanwhile
             cur = next((s.get("pane_id") for s in self.states if s.get("tmux_active")), None)
             if focused == cur:
                 return
             for s in self.states:
                 s["tmux_active"] = s.get("pane_id") == focused
             self._bump_state_if_changed(self.states)
+
+    def _read_focus(self) -> str | None:
+        """tmux's focused pane, kept as the one every publish marks unless a read begun later
+        has landed first: control mode's focus check runs beside the tick, and a tick that read
+        focus before a switch must not publish it after the check showed the switch."""
+        with self._publish_lock:
+            self._focus_reads += 1
+            n = self._focus_reads
+        focused = tmux.active_pane_id()
+        with self._publish_lock:
+            if focused is not None and n > self._focus_read:
+                self._focus, self._focus_read = focused, n
+        return focused
 
     def request_reparse(self, pane_id: str) -> None:
         """Re-parse `pane_id` because input (a submitted answer, a sent key) changed it:
@@ -1079,8 +1097,11 @@ class Watcher:
             rows, obs_seq = self._list_panes_with_seq()
             fit.release_attached(rows)  # every session's rows: any attached one counts
             panes = tmux.dedupe_grouped(rows)
-        if self._control:  # every session a card is filed under, so it covers each pane
-            self._control.watch(list(dict.fromkeys(p.session for p in panes)))
+        if self._control:
+            self._control.watch(panes)
+        # Terminals on two sessions compete for focus by who typed last, which no
+        # notification reports: then focus is polled even with control mode.
+        self._competing = len({p.session for p in panes if p.is_attached}) > 1
         if history_server and self._checkpoints is None:
             self._load_checkpoints(history_server, None if self.target else panes)
         self._server = server
@@ -1125,7 +1146,7 @@ class Watcher:
         states = []
         if prepublish:
             # Never seed the parse cache with these placeholders.
-            focused = tmux.active_pane_id()
+            focused = self._read_focus()
             shown = {s.get("pane_id"): s for s in self.states}
             for p in panes:
                 # A pane already classified keeps its last state here, so republishing
@@ -1233,7 +1254,7 @@ class Watcher:
                         self._publish_states(states, record_history=False)
                 # Mark the pane tmux currently has focused, so the phone can default its
                 # selection to the pane the user is actually on (not just the top-sorted one).
-                focused = tmux.active_pane_id()
+                focused = self._read_focus()
                 for s in states:
                     s["tmux_active"] = s.get("pane_id") == focused
                 # One-time scrollback bootstrap (staggered), then merge its products into the
@@ -1337,6 +1358,8 @@ class Watcher:
                            for s in states]
             for s in self.states:
                 self._apply_snooze_locked(s, now)
+                if self._focus is not None:  # the latest read (_read_focus), not this tick's
+                    s["tmux_active"] = s.get("pane_id") == self._focus
             self._booted = True
             self._bump_state_if_changed(self.states)
         # Progressive UI publication mixes old and newly parsed pane states. Only

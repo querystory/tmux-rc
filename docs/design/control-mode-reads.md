@@ -14,7 +14,9 @@ every focus move as they happen.
   `%client-detached` for the whole server, whatever session it is attached to. Any one of
   them runs the same cheap focus check the 0.1s poll ran, on a thread of its own, so it
   also works while a long tick is busy with model calls (the poll only ran between ticks).
-  The `FAST_POLL` loop stays only for when control mode is not running.
+  The `FAST_POLL` loop stays for when control mode is not running, and while terminals
+  are attached to more than one session: they take focus from each other by whoever typed
+  last, which no notification reports.
 - **A pane is recaptured because it printed, not because its window did.** A client sends
   `%output %<pane>` for every write in its session; we keep only the time of the latest per
   pane. A pane is skipped when it printed nothing since its last capture began. The old
@@ -50,7 +52,9 @@ the benchmark's own 5ms polling of `/api/state`.
 
 A control client is an attached client, which is what kept control mode out before
 ([go-port.md](go-port.md)): tmux, and tmux-rc, would take it for a person. Each is
-attached with `-f ignore-size`, and that flag is how everything tells it apart:
+attached with `-f ignore-size`, and that flag is how everything tells it apart (`-E`
+also keeps attaching from applying `update-environment` to the session, and `-N` keeps it
+from starting a server):
 
 - It never sizes a window.
 - `Pane.is_attached` counts only terminals (the `TERMINALS` format), so a grouped pane is
@@ -66,8 +70,9 @@ counts; we never filter "control clients" as such.
 
 Attaching also counts as use of the session, and with no terminal attached tmux's focused
 pane is the most recently used session's. So new clients attach least recently used
-first, one at a time (two attaching at once land in either order), and the order tmux had
-is the order it keeps. A client that reattaches alone later (after its session was
+first and tmux's own pick last (session activity has whole-second resolution), one at a
+time (two attaching at once land in either order), and the order tmux had is the order it
+keeps. A client that reattaches alone later (after its session was
 renamed, say) does move that session to the front; a command run outside tmux with no
 target would then land there.
 
@@ -84,10 +89,12 @@ tmux's rendered grid; the stream is used only as "this pane changed".
 order with the `%output` around them, so a capture and the output after it cannot overlap,
 and it would remove the capture forks too. It needs a command writer, `%begin`/`%end`
 matching and timeouts on a pipe shared with notifications, and moves every capture off
-`tmux._run`, the one seam the demo server and tests swap. Ordering is not a correctness
-problem here: output is stamped when we read it, which is always after tmux applied it to
-the grid, and compared with the time the capture started, so a race can only cause one
-extra capture, never a missed one. Worth revisiting if capture forks become the cost.
+`tmux._run`, the one seam the demo server and tests swap. Ordering costs little here:
+output is stamped when we read it, which is always after tmux applied it to the grid, and
+compared with the time the capture started. A capture racing output only adds a capture;
+output still queued in the pipe when a tick decides waits one more tick, since it is
+stamped later than the last capture whenever it is read. Worth revisiting if capture forks
+become the cost.
 
 **Waking a tick on output.** A working agent repaints its spinner ten times a second, so
 either ticks run constantly or a quiet-period gate decides, and any gain then disappears
@@ -99,5 +106,4 @@ session. Linking every window into a hidden session of ours would show up in the
 session list and change what `kill-window` does. Subscriptions (`refresh-client -B`) are
 per session too, and checked once a second.
 
-**`-f no-output` or `read-only`.** The first turns off the very notifications we want; a
-read-only client receives nothing.
+**`-f no-output`.** It turns off the very notifications we want.
