@@ -233,7 +233,8 @@ def test_two_owners_get_a_question_not_a_design(reply, asked):
 
 def test_a_fractional_snooze_scores_as_asked():
     turn = {"say": "Snooze tidepool release for 20 minutes.", "sends": 0, "snoozes": {"%4": 1 / 3}}
-    ask = L._ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
+    from openbus.live import _ask_token
+    ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
     snooze = call("snooze_pane", pane_id="%4", ask_id=ask, hours=1 / 3)
     trace, _, _ = _play([[snooze], ["Done."]], [turn["say"]])
     assert score(turn, trace, 1)["snoozed"] is True
