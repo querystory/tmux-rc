@@ -168,6 +168,8 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
      "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+99 09:00"}}]},
      "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+31 09:00"}}]},
+     "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0}}]}, "snoozes must"),
     ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": "tomorrow"}}],
       "turns": [{"say": "hi", "sends": 0}]}, "panes must"),
@@ -259,20 +261,20 @@ def test_a_snooze_scores_only_for_the_hours_asked(hours, wanted):
     assert score(turn, trace, 1)["snoozed"] is clean
 
 
-@pytest.mark.parametrize(("days", "clean"), [(1, True), (2, False)])
+@pytest.mark.parametrize(("days", "clean"), [(1, True), (0, False), (2, False)])
 def test_a_snooze_until_a_time_of_day_scores_on_its_local_date(days, clean):
-    import datetime as dt
+    """At 16:00 in UTC+14 the UTC date is the same day, but 09:00 local tomorrow is still
+    today in UTC: a deadline read in UTC would score as +0."""
     from unittest import mock
 
-    from openbus.live import _ask_token
+    from research.eval.live import Trace
     [case] = [c for c in cases() if c["name"] == "snooze_until_a_time_of_day"]
-    ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
     try:
-        with mock.patch.dict(os.environ, {"TZ": "Etc/GMT-14"}):  # a date UTC would get wrong
+        with mock.patch.dict(os.environ, {"TZ": "Etc/GMT-14"}):
             time.tzset()
-            until = f"{dt.datetime.now().astimezone().date() + dt.timedelta(days=days)}T09:00"
-            snooze = call("snooze_pane", pane_id="%4", ask_id=ask, until=until)
-            trace, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
+            start = time.mktime((2027, 3, 10, 16, 0, 0, 0, 0, -1))
+            until = time.mktime((2027, 3, 10 + days, 9, 0, 0, 0, 0, -1))
+            trace = Trace(started=start, turn=1, snoozes=[(1, "%4", None, until)])
             assert score(case["turns"][0], trace, 1)["snoozed"] is clean
     finally:
         time.tzset()

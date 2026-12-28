@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import time
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
 
@@ -149,14 +150,20 @@ def _pane(p) -> bool:
 
 
 def _clock(h: str) -> bool:
-    """A snooze's local end spelled as the scorer writes it: "+days HH:MM" ("+1 09:00" is 9
-    tomorrow)."""
+    """A snooze's local end spelled as the scorer writes it, "+days HH:MM" ("+1 09:00" is 9
+    tomorrow), at a time ahead that the daemon's snooze limit allows from now."""
     day, _, at = h.partition(" ")
+    days = day[1:]
     try:
-        canonical = time.strftime("%H:%M", time.strptime(at, "%H:%M")) == at
+        clock = datetime.strptime(at, "%H:%M").time()  # noqa: DTZ007 - a local wall time
     except ValueError:
         return False
-    return canonical and day in {f"+{d}" for d in range(server.MAX_SNOOZE_SECONDS // 86400)}
+    if not (day[:1] == "+" and days.isascii() and days.isdigit() and len(days) < 4
+            and days == str(int(days)) and clock.strftime("%H:%M") == at):
+        return False
+    today = datetime.now().astimezone().date()
+    end = datetime.combine(today + timedelta(days=int(days)), clock).astimezone().timestamp()
+    return 0 < end - time.time() <= server.MAX_SNOOZE_SECONDS
 
 
 def _invalid(every: list) -> str | None:
