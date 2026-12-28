@@ -114,6 +114,7 @@ class Gate:
         except ValueError as e:
             return await answer({"detail": str(e)}, 400)
         dive, asks = self.dive, f"{scope['method']} {path}"
+        ours = _typed(fields) and _said(fields) == dive.typed  # which the verdict uses up
         verdict = dive.verdict(scope["method"], path, fields)
         pane = _on_pane(path)[0]
         kept = {} if verdict == "read" else {
@@ -139,7 +140,7 @@ class Gate:
                 good = message.get("status", 200 if good else 0) == 200
                 parts.append(message.get("body", b""))
                 if good and message["type"].endswith("body") and not message.get("more_body"):
-                    dive.state = b"".join(parts)
+                    dive.saw(b"".join(parts))
                 await send(message)
             return await self.app(scope, replay, noted)
         if path.endswith(_POLLS):
@@ -151,7 +152,6 @@ class Gate:
         to = to or asks
         same, order = hash((asks, *fields)), dive.order  # an answer to a menu names its question
         by_hand, settled = dive.by_hand, ""
-        ours = _typed(fields) and _said(fields) == dive.draft[0]
         status, reply, began, over = 500, b"", time.monotonic(), None
 
         async def noted(message):
@@ -185,7 +185,8 @@ class Gate:
                 return await answer({"detail": settled.partition(", and ")[0]}, 403)
             if verdict != "read":
                 dive.settled[same] = None
-                if path.endswith("/compose") and dive.passed[1] < len(dive.spoken):
+                if not by_hand and path.endswith("/compose") and (
+                        dive.passed[1] < len(dive.spoken)):
                     dive.passed = dive.passed[1], len(dive.spoken)
             if verdict == "ask" and not (ok := await dive.allowed(
                     scope["method"], path, fields, receive, end)):
@@ -489,7 +490,7 @@ class Dive:
     def __init__(self, tell, zone: str | None = None):
         self.base, self.tell, self.zone, self.looked = "", tell, zone, None
         self.rec = Recorder()  # nothing, until its session has one
-        self.state, self.panes = b"", {}  # every pane as its page has it, from /api/state
+        self.panes: dict[str, dict] = {}  # every pane as its page has it, from /api/state
         self.name = lambda pane: pane["pane_id"]  # to the user
         self.running: dict[asyncio.Future, str] = {}  # allowed, and not over yet
         # The last of what was said and done, by whom ("" for a request's end), for the model; all
@@ -603,10 +604,14 @@ class Dive:
         return ok
 
     def _pane(self, pane: str) -> dict | None:
-        if self.state:  # read once each
-            self.panes = {p["pane_id"]: p for p in json.loads(self.state).get("panes", ())}
-            self.state = b""
         return self.panes.get(pane)
+
+    def saw(self, state: bytes) -> None:
+        """An answer of /api/state's: all panes, or `ids` for all and only those that changed."""
+        state = json.loads(state)
+        changed = {p["pane_id"]: p for p in state.get("panes", ())}
+        known = self.panes | changed
+        self.panes = {i: known[i] for i in state.get("ids", changed) if i in known}
 
     def loggable(self, pane: str, words: str) -> str:
         """A request's words for the recording: a pane at a password prompt may be sent one."""
@@ -643,9 +648,11 @@ class Dive:
 
     def heard(self, who: str, words: str, new: bool, at: int | None = None) -> None:
         """A caption, on the end of its speaker's line; both may be talking at once. What comes
-        after a request's end is a line below it, and asks for it anew."""
+        after a request's end is a line below it, and asks for it anew; so is what the user says
+        once a message is asked for."""
         if who == "User" and words.strip():
             self.said_at, self.spoke = at or self.said_at + 1, time.monotonic()
+        new = new or (who == "User" and len(self.spoken) == self.passed[1])
         since = itertools.takewhile(lambda line: line[0], reversed(self.past))
         line = None if new else next((line for line in since if line[0] == who), None)
         if line:
@@ -688,7 +695,6 @@ class Dive:
 
     def relay(self, said: object, sees: object = ()) -> str:
         """The user's lines from this one on, as a message to an agent (relay.py)."""
-        self._pane("")
         names = [name for pane in self.panes.values() for name in (
             pane.get("label"), pane.get("title"), *(
                 name for pr in pane.get("prs") or ()

@@ -267,7 +267,7 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
         send, cards = through(answer=True, typed=words)
         through.dive.relayed, through.dive.told_to = None, False
         through.dive.draft = words, 0
-        through.dive.state = json.dumps({"panes": [{"pane_id": "%1", "tool": tool}]}).encode()
+        through.dive.panes = {"%1": {"pane_id": "%1", "tool": tool}}
         assert send("POST", "/api/panes/%1/compose", **message).is_success == bool(cards_shown)
         assert len(cards) == cards_shown
         assert bool(ran) == bool(cards_shown)
@@ -285,6 +285,8 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
                 assert cards
                 # Asked for, if not sent: "tell docs" picks no one for what comes next.
                 assert through.dive.passed == (0, 1)
+                through.dive.heard("User", ", and also", new=False)
+                assert len(through.dive.spoken) == 2
     # Theirs, to an agent they have not picked: they are asked.
     message["files"]["text"] = (None, "typed")
     send, cards = through(answer=False, typed="typed")
@@ -507,7 +509,9 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     assert of["card_shown"]["id"] == of["card"]["id"]
     assert of["card_end"]["ok"] is True
     # At a password prompt, whatever is sent may be one.
-    dive.state = b'{"panes": [{"pane_id": "%1", "secret": true}]}'
+    dive.saw(b'{"panes": [{"pane_id": "%1", "secret": true}, {"pane_id": "%2"}]}')
+    dive.saw(b'{"ids": ["%1"], "panes": []}')  # nothing changed but that one is gone
+    assert dive.panes == {"%1": {"pane_id": "%1", "secret": True}}
     assert dive.loggable("%1", "hunter2") == "(not kept)"
     # And no card is up:
     assert 'User u1: merge it\nAllowed, not over yet, for docs: "Yes, merge"' in screens

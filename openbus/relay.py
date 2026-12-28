@@ -30,7 +30,7 @@ def message(lines: Sequence[str], said: object, sees: object = (),
     known = {name.casefold(): name for name in map(_flat, names)}
     seen = [known[name] for name in (_flat(name).casefold() for name in sees) if name in known]
     words = "\n".join(map(_flat, lines[marks.index(said):]))
-    return f'From the user, by voice: "{words}"' + (
+    return f'From the user (via voice): "{words}"' + (
         f" [the assistant sees: {', '.join(seen)}]" if seen else "")
 
 

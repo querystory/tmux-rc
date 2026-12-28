@@ -172,7 +172,7 @@ async def main():
         d.spoke, d.order = 0, (None, d.said_at)
         told = await d.run([{"do": "type", "ref": box, "text": "Hold; ask on Friday"}, send])
         assert "gets the user's own words" in told["reason"], told
-        for told, picks in (("then ask", True), ("by voice", False), ("#413", False)):
+        for told, picks in (("then ask", True), ("via voice", False), ("#413", False)):
             await d.run([{"do": "click", "ref": box}, {"do": "type", "told": told, "sees": ["#413"],
                                                        "said": f"u{len(d.spoken)}"}])
             assert d.told_to == picks, told  # in the message's own quote, not an older line
@@ -349,7 +349,7 @@ print(json.dumps(out))
     assert got["elsewhere"]["requests_done"] == 0
     assert "answers %5" in got["elsewhere"]["reason"], got["elsewhere"]
     assert got["typed"] == [
-        'From the user, by voice: "hold until Friday\nthen ask" [the assistant sees: #413]'], got
+        'From the user (via voice): "hold until Friday\nthen ask" [the assistant sees: #413]'], got
     assert got["at"] == "/m"
     assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}
     assert got["moved"]["status"] == "stopped"
