@@ -440,7 +440,8 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
                                                                   for n in due})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {"t": {
         "session_id": "t", "harness": "codex", "running": {"thread": "t"}}})
-    _folder(tmp_path, "wip", time.time() - 60, {"updating": "more", "pane": "%6"})
+    _folder(tmp_path, "wip", time.time() - 60, {"updating": "more", "pane": "%6",
+                                                 "created": "2026-01-02T03:04:05+00:00"})
     writer = [{"pane_id": "%44", "tool": "codex", "activity": "running", "birth": "1"}]
     _resolved(tmp_path)  # its search, answered
     page = scratch.page(tmp_path, writer, [], STYLE, pane_of=lambda _e: "%44")  # %6 closed
@@ -556,10 +557,12 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
         tmp_path, monkeypatch):
     # Codex session a made the page and revises it now from %44, but its daemon named %6,
     # and the latest transcript to mention the folder is Claude's c in %9, reading it: a's
-    # pane has it. A new page its daemon named is searched for among Codex sessions only.
+    # pane has it. A new page its daemon named is searched for among Codex sessions only,
+    # though %6 runs Claude now; one whose pane id was dealt to Codex after it is not. An
+    # update with no author or date of its own is not searched: its file dates the reviser.
     searched = []
-    monkeypatch.setattr(agent_history, "writers", lambda _p, _d, codex=(): searched.append(
-        codex) or {"page": {"session_id": "c"}})
+    monkeypatch.setattr(agent_history, "writers", lambda _p, d, codex=(): searched.append(
+        (sorted(d), codex)) or {"page": {"session_id": "c"}})
     monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%6"})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
         "a": {"session_id": "a", "harness": "codex", "running": {"harness": "codex"}},
@@ -567,22 +570,27 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
     _folder(tmp_path, "page", time.time(), {"pane": "%6", "agent_session": "a",
                                             "updating": "the intro"})
     _folder(tmp_path, "fresh", time.time(), {"pane": "%6"})
+    _folder(tmp_path, "old", 1000, {"pane": "%7"})  # this test's process began long after
+    _folder(tmp_path, "redone", time.time(), {"pane": "%9", "updating": "all of it"})
     states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"},
-              {"pane_id": "%9", "tool": "claude", "session": "s"}]
+              {"pane_id": "%9", "tool": "claude", "session": "s"},
+              {"pane_id": "%6", "tool": "claude", "session": "s"},
+              {"pane_id": "%7", "tool": "codex", "session": "s", "birth": str(os.getpid())}]
     pane_of = lambda e: {"a": "%44", "c": "%9"}[e["session_id"]]  # noqa: E731
     items, _ = _resolved(tmp_path, states, pane_of=pane_of)
     assert (items["page"]["pane"], items["page"]["state"]) == ("%44", "working")
-    assert searched == [{"fresh"}]
+    assert searched == [(["fresh", "old"], {"fresh"})]
     assert scratch.bar(tmp_path, "page", states, pane_of)[0] == "Updating"  # its bar too
     assert [p["href"] for p in scratch.made_by(tmp_path, "%44", states, [], pane_of)] == ["page/"]
 
 
 def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_path,
                                                                             monkeypatch):
-    # The agent in %29 revises its page and names its own pane; a Codex session in %9 that
-    # maps everyone's work mentioned the folder later: the page stays in %29.
+    # The agent in %29 revises a page whose author a has exited, naming its own pane; a Codex
+    # session in %9 that maps everyone's work mentioned the folder later: it stays in %29.
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
+        "a": {"session_id": "a", "harness": "claude"},
         "c": {"session_id": "c", "harness": "codex", "running": {"harness": "codex"}}})
     _folder(tmp_path, "page", time.time(), {"pane": "%29", "agent_session": "a",
                                             "updating": "the intro"})

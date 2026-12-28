@@ -54,7 +54,7 @@ _META = threading.Lock()  # one meta.json read-merge-replace at a time (authors,
 _INDEX_LOCK = threading.Lock()
 _INDEXES: dict[str, object] = {}  # scratch root path -> active ScratchIndex
 _FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probes per call
-_missed: dict[tuple, float] = {}  # when each (name, inode, update mark) was last not found
+_missed: dict[tuple, float] = {}  # when each (name, inode) was last not found
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
@@ -609,7 +609,8 @@ def _due(todo: list[dict]) -> list[dict]:
     for i in todo:
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
-    return [i for i in todo if not i["session_id"] and (
+    # not an update's guessed date: that is its reviser's file, and the reviser would be saved
+    return [i for i in todo if not i["session_id"] and (i["stamped"] or not i["updating"]) and (
         (key := _key(i)) not in _missed
         or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
@@ -886,7 +887,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
     for i, named in zip(listed, claimed, strict=True):  # Codex's daemon names its own pane
-        i["codex"] = panes[named].get("tool") == "codex" if named in panes else named in daemons
+        i["codex"] = named in daemons or panes.get(i["pane"], {}).get("tool") == "codex"
     # Every page is its writer session's, wherever that session runs now: a pane id is only
     # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
     # one it noted before the restart (a subagent resumed days later). The named pane stands
@@ -912,12 +913,15 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
         # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
         # standing, as a link only: no reply goes there, and progress reads as for no pane.
+        # An update is read from its reviser's own pane while that is sure, as a pane the page
+        # was moved to stands as chosen.
+        revising = i["pane"] if i["updating"] and i["pane"] in sure else None
         missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
-                  and i["name"] not in bound)  # a pane the page was moved to stands as chosen
+                  and i["name"] not in bound and not revising)
         located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
         at = open_in[s["session_id"]] if located else stand
         i["sure"] = bool(at) if located else i["pane"] in sure and not missed
-        if moved := bound.get(i["name"]):
+        if moved := bound.get(i["name"]) or revising:
             at, i["sure"] = moved, True
         if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
             named = at or (None if unknown or s.get("running") else i["pane"])
