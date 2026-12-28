@@ -749,4 +749,9 @@ def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monke
     assert "key has expired" in get(2).json()["detail"]  # the model's own reason
     answers[0] = {"how": []}
     assert get(2).status_code == 502 and get(99).status_code == 404
+    swap = "diff --git a/run b/run\ndeleted file mode 120000\n@@ -1 +0,0 @@\n-go\n"
+    monkeypatch.setattr(explain, "git", lambda *_a: swap + swap.replace("deleted", "new"))
+    text, trimmed = explain.evidence({"clone": "", "at": "", "files": [["run", 1, 1]],
+                                      "title": "Run", "body": "x" * (explain.ABOUT + 1)})
+    assert text.count("diff --git") == 2 and trimmed == ["the description"]  # a type change
     stale._judged.cache_clear()

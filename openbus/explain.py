@@ -19,7 +19,13 @@ def evidence(f: dict) -> tuple[str, list[str]] | None:
     """What the model reads of PR `f` (Board.found), and the files it reads in part or not
     at all; None when git can't read them. One git call: its files come in numstat's order."""
     whole = git(f["clone"], "-c", LARGE, *_DIFF, "--submodule=short", f["at"]) or ""
-    sections = [f"diff --git {s}" for s in f"\n{whole}".split("\ndiff --git ")[1:]]
+    sections = []
+    for part in f"\n{whole}".split("\ndiff --git ")[1:]:
+        section = f"diff --git {part}"
+        if sections and sections[-1].partition("\n")[0] == section.partition("\n")[0]:
+            sections[-1] += f"\n{section}"  # a type change: two under one file's header
+        else:
+            sections.append(section)
     if not f["files"] or len(sections) != len(f["files"]):
         return None
     parts, trimmed, used = [], [], 0
@@ -38,7 +44,10 @@ def evidence(f: dict) -> tuple[str, list[str]] | None:
         parts.append(f"{head}\n{diff}" if shown else f"{head}: not shown")
         if cut or not shown:
             trimmed.append(path)
-    about = (f.get("body") or "").strip()[:ABOUT] or "none"
+    about = (f.get("body") or "").strip() or "none"
+    if len(about) > ABOUT:
+        about = f"{about[:ABOUT]}\n... the rest of the description is cut"
+        trimmed.append("the description")
     return (f"TITLE: {f['title']}\n\nDESCRIPTION:\n{about}\n\n"
             f"CHANGES ({len(f['files'])} files):\n\n" + "\n\n".join(parts)), trimmed
 
