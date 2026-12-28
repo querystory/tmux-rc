@@ -100,9 +100,7 @@ which page you mean, and by default a screenshot of the page follows your words:
 it afresh at your screen's width and theme, the whole page from the top (cut at 6000
 pixels, and saying so), so "the chart on the right is wrong" needs no further description;
 **Screenshot attached** toggles it off. The box sends only while
-that very pane is still open, never to another pane that later took its id. While a page
-is being updated, its card may link a pane the box does not trust to be the reviser (see
-Who made it, below); the box then asks you to choose a pane.
+that very pane is still open, never to another pane that later took its id.
 
 To point at one sentence, select it on the page (press and hold, on a phone): a **Quote**
 chip appears above the box, and a tap puts those words, in quotation marks, into your
@@ -111,6 +109,7 @@ script can offer a quote the same way; like a draft, it only reaches the box at 
 
 Its **To** chip names that pane. The maker is the one the gallery's card names: the pane
 the session that wrote the page runs in now, whatever pane id its meta.json names. When no open pane can be confirmed
+as the one to answer (a card can link a pane during an update and still not be sure of it)
 the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
 every device, until that pane closes.
 
@@ -297,10 +296,10 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   update can still take a reviser active when the page appeared for its author, as the
   mentions it finds are not dated. An update follows
   the pane named with its `updating` mark while an agent runs there and that pane can
-  vouch for itself (below). Replies go there only to an agent tmux-rc knows, of the
-  author's kind when the author is known (Claude's page, Claude revising), and only if
-  Codex's daemon, which names its first pane for every session, did not name it; else the
-  viewer asks you to choose a pane. An agent not identified yet gives way to the author. Otherwise the update follows its author's
+  vouch for itself (below). Replies go there only while the page's author is found running
+  in that pane (another agent there may have taken the pane since), and never when Codex's
+  daemon, which names its first pane for every session, named it; else the viewer asks you
+  to choose a pane. An agent not identified yet gives way to the author. Otherwise the update follows its author's
   pane, as a link only unless that is the pane named: nothing else says the author is the
   one revising. With neither, it runs
   on by time while the pane named is Codex's (its daemon's, even closed or a shell, or a

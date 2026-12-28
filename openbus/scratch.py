@@ -56,7 +56,7 @@ _INDEX_LOCK = threading.Lock()
 _INDEXES: dict[str, object] = {}  # scratch root path -> active ScratchIndex
 _FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probes per call
 _missed: dict[tuple, float] = {}  # when each (name, inode) was last not found
-_refused: dict[tuple, float] = {}  # when one's author found could last not be saved
+_refused: dict[tuple, float] = {}  # meta.json's time when one's author could not be saved
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
@@ -624,14 +624,14 @@ def _due(todo: list[dict]) -> list[dict]:
     """Those of `todo` whose author is still to be searched for, the authors already found
     filled in. Searched once, then again only while young: an old miss's retry grepped weeks
     of transcripts for seconds, every _RETRY. One whose author could not be saved, again
-    after _RETRY, however old."""
+    once its meta.json changes, however old (a malformed one is never searched in vain)."""
     now = time.time()
     for i in todo:
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     # not while updated: the reviser's mentions would be taken, and saved, for the author's
     return [i for i in todo if not i["session_id"] and not i["revising"]
-            and now - _refused.get(key := _key(i), 0) > _RETRY and (
+            and _refused.get(key := _key(i)) != i["named"] and (
                 key not in _missed
                 or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
@@ -692,8 +692,8 @@ def _search(todo: list[dict]) -> None:
                             hit["session_id"], i["inode"], unless="updating",
                             since=now) is None:  # an update under way, or rewritten during
                     # the search (one begun and over: the hit may be its reviser), or
-                    _refused[_key(i)] = now  # unreadable: asked again after a while,
-                    _missed.pop(_key(i), None)  # however old (_due)
+                    _refused[_key(i)] = i["named"]  # unreadable: asked again once meta.json
+                    _missed.pop(_key(i), None)  # changes, however old the page (_due)
                     continue
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
@@ -955,8 +955,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         follow = False
         if i["revising"] and i["name"] not in bound:  # its mark, its index away a moment or not
             author = None if s.get("running_unknown") else open_in.get(s.get("session_id"))
-            _revision(i, panes, _daemons_pane(named, i["pane"], panes), named, author,
-                      s.get("harness"))
+            _revision(i, panes, _daemons_pane(named, i["pane"], panes), named, author)
         else:
             follow = _writer(i, s, panes, sure, daemons, open_in, bound, searching)
         if (pane := panes.get(i["pane"])) is not None:
@@ -975,24 +974,23 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     return panes
 
 
-def _revision(i: dict, panes: dict, daemon: bool, named: str | None, author: str | None,
-              harness: str | None = None) -> None:
+def _revision(i: dict, panes: dict, daemon: bool, named: str | None, author: str | None
+              ) -> None:
     """An update's pane and progress, its reviser never searched for (whoever last mentioned
     the folder would win). The pane named with its mark, while that is still the pane and an
-    agent runs there: the reviser, a reply target if a known agent that Codex's daemon did
-    not name (it names its first pane for every session) and of the author's `harness`, if
-    one is known (another may have taken a pane the daemon once named); one not identified
-    yet gives way to the author. Else its author's pane, where it runs now, as a link only
-    unless it is the pane named (a Codex pane no shared daemon stamps). Else the agent in
-    the daemon's pane, as a link. Else none: by time while the pane named is Codex's (its
-    daemon's, open or not, or a Codex pane), stopped once any other has closed or is a
-    shell."""
+    agent runs there: the reviser, a reply target only while its author is found running
+    there (any other agent there may have taken the pane since, and Codex's daemon names
+    its first pane for every session); one not identified yet gives way to the author.
+    Else its author's pane, where it runs now, as a link only unless it is the pane named
+    (a Codex pane no shared daemon stamps). Else the agent in the daemon's pane, as a link.
+    Else none: by time while the pane named is Codex's (its daemon's, open or not, or a
+    Codex pane), stopped once any other has closed or is a shell."""
     pane = i["pane"]
     tool = (panes.get(pane) or {}).get("tool")
     here = pane if pane and tool not in ("codex", "shell") else None
     if here and not daemon and (tool in AGENTS or not author):  # (an author found in
         # another pane may be the reviser, resumed: another agent took this one)
-        i["sure"] = tool in AGENTS and harness in (None, tool) and author in (None, pane)
+        i["sure"] = author == pane
     elif author:  # a reply target only in the pane named, its own daemon's or not
         here, i["sure"] = author, author == pane and not daemon
     else:

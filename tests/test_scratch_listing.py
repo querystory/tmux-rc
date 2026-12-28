@@ -623,6 +623,9 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     assert ("marked", (tmp_path / "marked").stat().st_ino) not in scratch._found
     assert "marked" not in asked  # its mark read again before the search
     assert quick not in scratch._missed  # save is retried however old the page is by then
+    due = lambda listing: {i["name"] for i in scratch._due(listing)}  # noqa: E731
+    assert "quick" not in due(listed) and "quick" in due(scratch.items(tmp_path))  # once
+    # its meta.json changed, never in vain over one unchanged
     for name in ("new", "quick", "marked"):
         assert "agent_session" not in json.loads((tmp_path / name / "meta.json").read_text())
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})
@@ -639,6 +642,8 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
                                               "updating": "the rest"})
     _folder(tmp_path, "taken", time.time(), {"pane": "%33", "agent_session": "b",
                                              "updating": "a note"})
+    _folder(tmp_path, "exited", time.time(), {"pane": "%33", "agent_session": "a",
+                                              "updating": "a line"})
     _folder(tmp_path, "theirs", time.time(), {"pane": "%29", "agent_session": "b",
                                               "updating": "the middle"})
     _folder(tmp_path, "rebuilt", time.time(), {"pane": "%29", "agent_session": "b",
@@ -659,6 +664,8 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     assert items["unsure"]["pane"] == "%31"  # an unidentified pane gives way to b's
     assert (items["taken"]["pane"], items["taken"]["sure"]) == ("%33", False)  # b is in
     # %31: the Claude in %33 may have taken the pane since
+    assert (items["exited"]["pane"], items["exited"]["sure"]) == ("%33", False)  # a exited:
+    # the Claude in %33 may be another, so it is a link, never a reply target
     assert (items["shell"]["pane"], items["shell"]["sure"], items["shell"]["state"]) == (
         None, False, "stopped")  # no author
     assert items["theirs"]["pane"] == items["rebuilt"]["pane"] == "%29"  # its reviser's,
