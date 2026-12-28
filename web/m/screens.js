@@ -21,21 +21,23 @@ export function wallOf(panes, badge) {
 export function setupScreens(ctx) {
   const screens = new Map();
   let wall = null, rows = 0, phone = false, seen = false, settle = null, reading = false, again = false;
+  const fits = (tile) => { // the rows a tile holds
+    const pre = tile.querySelector('pre'), css = getComputedStyle(pre);
+    return Math.max(1, Math.floor((pre.parentNode.clientHeight - 2 * parseFloat(css.paddingTop)) / parseFloat(css.lineHeight)));
+  };
   const paint = () => {
     for (const tile of wall.querySelectorAll('.sw-tile')) {
-      const s = screens.get(tile._key), pre = tile.querySelector('pre'), css = getComputedStyle(pre);
+      const s = screens.get(tile._key), pre = tile.querySelector('pre');
       pre.classList.toggle('sw-none', !s); // not read yet, or another machine's pane: its headline
-      // The rows this tile holds, from the bottom, blank ones on top dropped: the screen starts at the top.
-      const fits = Math.max(1, Math.floor((pre.parentNode.clientHeight - 2 * parseFloat(css.paddingTop)) / parseFloat(css.lineHeight)));
-      const text = s ? s.text.split('\n').slice(-fits).join('\n').replace(/^\s*\n/, '') : tile._p.headline || '';
+      // Its rows from the bottom, blank ones on top dropped: the screen starts at the top.
+      const text = s ? s.text.split('\n').slice(-fits(tile)).join('\n').replace(/^\s*\n/, '') : tile._p.headline || '';
       if (pre.textContent !== text) pre.textContent = text;
     }
   };
   const get = async () => {
     const tiles = [...wall.querySelectorAll('.sw-tile')];
     if (!tiles.length || document.hidden || !seen) return;
-    const line = parseFloat(getComputedStyle(tiles[0].querySelector('pre')).lineHeight);
-    const fit = Math.ceil(Math.max(...tiles.map(t => t.querySelector('.sw-screen').clientHeight)) / line);
+    const fit = Math.max(...tiles.map(fits));
     if (fit !== rows) { rows = fit; screens.clear(); } // taller tiles need every screen again
     // A phone's tile in view: the first whose measured middle is past the strip's edge (one before it only peeks).
     const edge = wall.lastChild.getBoundingClientRect().left, middle = (r) => r.left + r.width / 2;

@@ -419,13 +419,22 @@ test("phone: the live screens a long swipe lands on are read, one read at a time
   } finally { await api.close(); }
 });
 
-test("wide: the dashboard's live screens ask for every tile on the card", { skip: !demo && "no Playwright" }, async () => {
-  const asked = [];
+test("wide: the dashboard's live screens ask for every tile on the card, each showing its last rows from the top", { skip: !demo && "no Playwright" }, async () => {
+  const asked = [], rows = Array.from({ length: 60 }, (_, i) => `row ${i + 1}`).join("\n");
   const { api, page } = await open(demo.WIDE, "", "no-preference", (panes) => panes,
-    (page) => page.on("request", (r) => { if (r.url().endsWith("/api/screens")) asked.push(JSON.parse(r.postData()).panes); }));
+    (page) => page.route("**/api/screens", (route) => { // the first tile's screen is short, under blank rows; the rest are long
+      const { panes } = JSON.parse(route.request().postData());
+      asked.push(panes);
+      route.fulfill({ json: Object.fromEntries(panes.map((id, i) => [id, { id: "1", text: i ? rows : "\n\n  short" }])) });
+    }));
   try {
     await page.locator("#screens-card .sw-tile pre:not(.sw-none)").first().waitFor();
-    assert.deepEqual(asked[0], await page.locator("#screens-card .sw-tile").evaluateAll((tiles) => tiles.map((t) => t._key)));
+    const tiles = page.locator("#screens-card .sw-tile");
+    assert.deepEqual(asked[0], await tiles.evaluateAll((tiles) => tiles.map((t) => t._key)));
+    const [short, long] = await tiles.evaluateAll((tiles) => [tiles[0], tiles.at(-1)].map((t) => t.querySelector("pre").textContent));
+    assert.equal(short, "  short");
+    assert.match(long, /^row \d+\n[^]*\nrow 60$/);
+    assert.ok(!long.startsWith("row 1\n"), "a shorter tile shows the last rows, not the first");
   } finally { await api.close(); }
 });
 
