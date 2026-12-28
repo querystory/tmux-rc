@@ -5,7 +5,9 @@ instant a pane switch / add / activity change happens instead of on a fixed inte
 import asyncio
 
 import pytest
+from fastapi.testclient import TestClient
 
+from openbus import server, tmux
 from openbus import watcher as watcher_mod
 from openbus.watcher import Watcher
 
@@ -182,3 +184,28 @@ def test_booted_flips_after_inventory_publication():
     assert w.booted() is False
     w._publish_states([])
     assert w.booted() is True
+
+
+def test_a_client_naming_the_boot_gets_only_the_panes_that_changed(monkeypatch):
+    """Ticks move every pane's timers, so they stay off the wire and change no pane."""
+    monkeypatch.setattr(tmux, "prefix_key", lambda: "C-b")
+    w = Watcher(None, use_llm=False)
+    server.app.state.watcher = w
+    client = TestClient(server.app)
+
+    def publish(*panes):
+        w._publish_states(_states(*panes), record_history=False)
+        return w.state_version()
+
+    publish({**A, "updated_at": 1, "idle_seconds": 1}, B, {**B, "pane_id": "%3"})
+    full = client.get("/api/state").json()  # no boot: the whole deck, as before
+    assert "ids" not in full and len(full["panes"]) == 3
+    assert not {"updated_at", "idle_seconds"} & {k for p in full["panes"] for k in p}
+    v = publish({**A, "updated_at": 2}, B)
+    delta = client.get(f"/api/state?v={full['version']}&boot={full['boot']}").json()
+    assert delta["ids"] == ["%1", "%2"]  # %3 closed
+    publish({**A, "updated_at": 3}, {**B, "activity": "idle"})
+    delta = client.get(f"/api/state?v={v}&boot={full['boot']}").json()
+    assert [p["pane_id"] for p in delta["panes"]] == ["%2"]
+    stale = client.get(f"/api/state?v={v}&boot=gone").json()  # another daemon's
+    assert "ids" not in stale and len(stale["panes"]) == 2

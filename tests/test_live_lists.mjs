@@ -44,7 +44,14 @@ async function opened(api, viewport, hash, reducedMotion, fleet) {
   const page = await api.open(viewport, "light", hash, undefined, async (page) => {
     await page.emulateMedia({ reducedMotion });
     await page.addInitScript(watch);
-    await page.route("**/api/state*", async (route) => { await pause(60); version++; await route.fulfill({ json: { ...state, version, panes: fleet(state.panes, { asking: asking[0], idle, n: version }) } }).catch(() => {}); });
+    // Answered as the daemon does once the page has a version: every id, only the panes that changed.
+    let shown = new Map();
+    await page.route("**/api/state*", async (route) => {
+      await pause(60); version++;
+      const panes = fleet(state.panes, { asking: asking[0], idle, n: version }), last = new URL(route.request().url()).searchParams.has("v") ? shown : new Map();
+      shown = new Map(panes.map((p) => [p.pane_id, JSON.stringify(p)]));
+      await route.fulfill({ json: { ...state, version, ids: [...shown.keys()], panes: panes.filter((p) => last.get(p.pane_id) !== shown.get(p.pane_id)) } }).catch(() => {});
+    });
     page.on("request", (r) => { if (r.method() === "POST" && /\/api\/panes\/(?!.*\/select$)/.test(r.url())) sent.push(r.url()); });
   });
   const card = (id) => page.locator("#side-list > *, #pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(id)}"]`) });
