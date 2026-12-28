@@ -261,10 +261,12 @@ request:
   `~/.codex` was signed in to another login, that login's readings carried on the old
   one's line, so a full meter seemed to fall to 19%, while two homes on one login showed
   as two meters. Homes on one login now fold into one meter with the newest reading, and
-  a reading logged before a home's login signed in (the token's `auth_time`, else the file's
-  mtime) is dropped, since it may be the previous login's. On upgrade, a home's readings
-  since its login signed in move to the login's meter; older ones stay unread rather than
-  be pinned on a login that may not have made them. A keyring login has no readable id, so
+  a reading logged before a home's `auth.json` was written is dropped, since it may be the
+  previous login's. (The token's `auth_time` was rejected as that bound: a browser that
+  reuses its session signs a new workspace in under an old time.) On upgrade, a home's
+  readings since that write are copied to the login's meter, keeping the folder's rows for
+  a rollback; older ones stay unread rather than be pinned on a login that may not have
+  made them. A token refresh rewrites the file too, which only carries less over. A keyring login has no readable id, so
   its home still names it.
 
 **omp** can sign in to a Claude plan too, and its use counts against the same 5h and 7d as

@@ -582,11 +582,12 @@ class History:
                            (cutoff,))
                 self._thinned = cutoff // 3600
 
-    def move_usage(self, provider: str, old: str, new: str, since: float) -> None:
-        """Re-key an account's samples from `since` on (plan_usage._adopt)."""
+    def copy_usage(self, provider: str, old: str, new: str, since: float) -> None:
+        """Copy an account's samples from `since` on to another key (plan_usage._read_codex)."""
         with self.connect() as db:
-            db.execute("UPDATE OR IGNORE plan_usage SET account=? WHERE provider=? AND "
-                       "account=? AND t >= ?", (new, provider, old, since))
+            db.execute("INSERT OR IGNORE INTO plan_usage SELECT provider, ?, window, seconds, "
+                       "t, pct, resets_at FROM plan_usage WHERE provider=? AND account=? "
+                       "AND t >= ?", (new, provider, old, since))
 
     def latest_usage(self, provider: str, account: str) -> list[tuple]:
         """(window, seconds, t, pct, resets_at) of the latest observation. One read stamps

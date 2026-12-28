@@ -281,10 +281,14 @@ def test_a_codex_meter_follows_the_login_not_its_home(tmp_path):
     # readings since its login signed in carry over to that login's meter.
     codex_signed_in(main, "user-a", "ws-1", at=NOW - 100)
     codex_signed_in(demo, "user-a", "ws-1", at=NOW - 100)
+    logs[main] = []  # nothing new in main, and demo's log unreadable: the reading is dated
+    usage.poll([], lambda _: None, now=NOW)
+    assert usage.report(now=NOW)[0]["as_of"] == (NOW - 60) * 1000
     log(main, 85.0, NOW - 50)
     usage.poll([], lambda _: None, now=NOW)  # demo's log is unreadable: main's still counts
     assert shown(NOW) == [([str(main), str(demo)], [85.0])]
     assert trend() == [80.0, 85.0]
+    assert len(history.usage_between("codex", str(main), "7d", 0, NOW)) == 2  # for a rollback
     log(demo, 90.0, NOW - 10)
     usage.poll([], lambda _: None, now=NOW)
     assert shown(NOW) == [([str(main), str(demo)], [90.0])]

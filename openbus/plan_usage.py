@@ -276,15 +276,16 @@ def oauth_account(config: Path, env: dict) -> dict:
 
 
 def codex_login(config: Path) -> tuple[str | None, float]:
-    """The Codex login in this dir, as a digest of its user and workspace ids, and when it
-    signed in; (None, 0) for an API key, a keyring login or anything unreadable. auth.json
-    holds the tokens, so this decodes the id_token's claims (unverified: they only name the
-    login) for those ids and keeps only their digest. Both, like Claude's person plus
-    organisation: a workspace is shared by a team, and one person in two workspaces is two
-    plans. No email: the user id names the person and outlives an email change. The sign-in
-    is the token's auth_time, which a refresh keeps, else the file's mtime, which it moves."""
+    """The Codex login in this dir, as a digest of its user and workspace ids, and when its
+    auth.json was written; (None, 0) for an API key, a keyring login or anything unreadable.
+    auth.json holds the tokens, so this decodes the id_token's claims (unverified: they only
+    name the login) for those ids and keeps only their digest. Both, like Claude's person
+    plus organisation: a workspace is shared by a team, and one person in two workspaces is
+    two plans. No email: the user id names the person and outlives an email change. The
+    write time bounds the login from below: a sign-in rewrites the file (so does a token
+    refresh, which only makes the bound later than it need be)."""
     auth = config / "auth.json"
-    with suppress(OSError, ValueError, AttributeError, TypeError, LookupError):
+    with suppress(OSError, ValueError, AttributeError, TypeError, LookupError, RecursionError):
         st = auth.stat()  # Codex writes a small regular file: never wait on a pipe
         if not stat.S_ISREG(st.st_mode) or st.st_size > AUTH_MAX:
             return None, 0.0
@@ -294,10 +295,8 @@ def codex_login(config: Path) -> tuple[str | None, float]:
         login = claims.get("https://api.openai.com/auth") or {}
         user = login.get("chatgpt_user_id") or login.get("user_id") or claims.get("sub")
         account = tokens.get("account_id") or login.get("chatgpt_account_id")
-        since = claims.get("auth_time")
         if all(isinstance(x, str) and x for x in (user, account)):
-            return (hashlib.sha256(f"codex:{user}:{account}".encode()).hexdigest(),
-                    since if isinstance(since, int | float) else st.st_mtime)
+            return hashlib.sha256(f"codex:{user}:{account}".encode()).hexdigest(), st.st_mtime
     return None, 0.0
 
 
@@ -422,10 +421,7 @@ class PlanUsage:
             if tool == "codex":  # keyed by its login, like Claude: a dir can change hands
                 # (a keyring login has no readable id: its dir stands in). A home that has
                 # logged nothing yet reads "no data yet".
-                login, since = codex_login(config)
-                ident = config.is_dir() and {"key": login or str(config)}
-                if ident and login:
-                    self._adopt(config, login, since)
+                ident = config.is_dir() and {"key": codex_login(config)[0] or str(config)}
             else:
                 uuid = oauth_account(config, env).get("accountUuid")
                 ident = uuid and {"key": uuid}
@@ -439,29 +435,27 @@ class PlanUsage:
                                           [d for t, d in listed if t == "antigravity"])
         return found
 
-    def _adopt(self, config: Path, login: str, since: float) -> None:
-        """Once per home and login: the readings this home logged since its login signed in
-        move from the home's old key (meters were once keyed by home) to the login's. Older
-        ones may be an earlier login's, so they stay where no meter reads them."""
-        if self.history and (config, login) not in self._adopted:
-            self.history.move_usage("codex", str(config), login, since)
-            self._adopted.add((config, login))
-
     def _read_codex(self, key: str, homes: list[Path]) -> list[dict]:
-        """The newest reading among the homes on this login, from each home only since it
-        signed in (an older event may be an earlier login's), and only if the home is still
-        on it once read. A home that fails to read is skipped while another answers."""
+        """The newest reading among the homes on this login, from each home only since its
+        auth.json was written (an older event may be an earlier login's), and only if the
+        home is still on it once read. A home that fails to read is skipped while another
+        answers. Once per home and login, the readings it saved under its own key (meters
+        were once keyed by home) since that write are copied to the login's, so its chart
+        carries on; the rows stay, for a rollback."""
         reads, failed = [], None
         for config in homes:
             try:
                 since = codex_login(config)[1]
                 samples = [s for s in self.read(config) if s["t"] >= since]
+                if self.history and key != str(config) and (config, key) not in self._adopted:
+                    self.history.copy_usage("codex", str(config), key, since)
+                    self._adopted.add((config, key))
             except Exception as e:  # noqa: BLE001 - raised below if no home answers
                 failed = e
                 continue
             if (codex_login(config)[0] or str(config)) == key:
                 reads.append(samples)
-        if failed and not reads:
+        if failed and not any(reads):
             raise failed
         return max(reads, key=lambda r: max((x["t"] for x in r), default=0), default=[])
 

@@ -96,7 +96,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // The line under a name in a pick list: what the name leaves unsaid, then the dir.
   const sub = (p) => [p.who !== p.name && p.who, login(p), p.tilde].filter(Boolean).join(" · ");
   // Two dirs on one login (a /login in the wrong dir) look like two accounts: say so.
-  const same = (p) => p.same_as?.length ? `<p class="acct-msg warn">Signed in as the same account as ${esc(p.same_as.map((d) => byDir(d)?.name).join(", "))}: sign this folder in again with <code>${p.provider === "codex" ? "codex login" : "/login"}</code></p>` : "";
+  const same = (p) => p.same_as?.length ? `<p class="acct-msg warn">Signed in as the same account as ${esc(p.same_as.map((d) => byDir(d)?.name).join(", "))}: sign this folder in again with <code>${esc(p.provider === "codex" ? `${ENV.codex}=${shq(p.dir)} codex login` : "/login")}</code></p>` : "";
   // The account a new window in this session starts on: the dir its tmux environment sets,
   // else (nothing sets it) the provider's standard dir; null if that is no signed-in account.
   const defaultOf = (session, provider) => {
@@ -275,7 +275,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
         : `<div class="acct-row">${p.signed_in ? dot(p) : '<i class="acct-dot none"></i>'}<div class="who"><b>${esc(p.name)}</b> <span class="muted">${p.provider}</span><small>${who(p)}</small>${same(p)}</div>`
           + (p.signed_in ? `<button data-rename="${esc(p.dir)}">Rename</button>` : p.provider in ENV ? `<button class="primary" data-finish="${esc(p.dir)}">Finish sign-in</button>` : `<small>Sign in from a window: <code>SSH_TTY=1 agy --gemini_dir=${esc(shq(p.dir))} login --no-browser</code></small>`)
           + (p.default ? "" : `<button data-remove="${esc(p.dir)}">Remove</button>`) + "</div>").join("")
-      + `<button class="acct-add" data-add>+ Add account</button><p class="acct-note">One account per config dir, found in <code>~/.claude</code>, <code>~/.claude-*</code>, <code>~/.codex*</code>, <code>~/.gemini*</code> and any dir a live pane uses. Names come from each dir's non-secret account info; Antigravity's from its login, read as its plan meter reads it. tmux-rc never copies or stores a login.</p>`;
+      + `<button class="acct-add" data-add>+ Add account</button><p class="acct-note">One account per config dir, found in <code>~/.claude</code>, <code>~/.claude-*</code>, <code>~/.codex*</code>, <code>~/.gemini*</code> and any dir a live pane uses. Names come from each dir's non-secret account info; Codex's from two ids in its login file and Antigravity's from its login, both read in place. tmux-rc never copies or stores a login.</p>`;
     else if (s === "name") dlg.innerHTML = head("Add account", 1)
       + `<label for="acct-name">Name</label><input id="acct-name" value="${esc(F.name)}" autocomplete="off" placeholder="Personal">`
       + `<label>Provider</label><div class="acct-seg">${Object.keys(ENV).map((p) => `<button type="button" data-prov="${p}" aria-pressed="${F.provider === p}">${title(p)}</button>`).join("")}</div>`
@@ -309,7 +309,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       const p = byDir(F.dir) || { name: F.name, color: 0, who: "", plan: "", tilde: F.dir };
       dlg.innerHTML = head(`${F.name} is ready`, 4)
         + `<div class="acct-row">${dot(p)}<div class="who"><b>${esc(p.name)}</b> <span class="muted">${F.provider}</span><small>${esc([p.who && `signed in as ${p.who}`, p.plan].filter(Boolean).join(" · "))} · <code>${esc(p.tilde)}</code></small></div></div>`
-        + `<p class="acct-note">Read from the dir's non-secret account info.${F.pane ? ` The sign-in window stays open as a normal ${title(F.provider)} pane on ${esc(F.name)}.` : " It was signed in already."}</p>`
+        + `<p class="acct-note">Read from the dir's account info, in place.${F.pane ? ` The sign-in window stays open as a normal ${title(F.provider)} pane on ${esc(F.name)}.` : " It was signed in already."}</p>`
         + (F.session ? `<label class="acct-check"><input type="checkbox" id="acct-make-default" checked><span>Make ${esc(F.name)} the default for session <b>${esc(F.session)}</b><small>Agents started there run on ${esc(F.name)}; running panes keep their account.</small></span></label>` : "")
         + btns('<button class="primary" data-done>Done</button>');
     }

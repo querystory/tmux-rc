@@ -182,8 +182,9 @@ From Settings → Manage accounts… → Add account, or "+ Add account" in New 
    same rules as you type, to say why before the server refuses. Codex is signed in
    when `auth.json` exists or, failing that, when `codex login status` says so: its login
    can live in the OS keyring instead, where no file shows it. Apart from the replayed
-   callback, tmux-rc never shows a password field, never handles a token and never drives
-   the login; it only polls the dir's non-secret account info until it appears. That
+   callback, tmux-rc never shows a password field, never uses or sends a token and never
+   drives the login; it only polls the dir's account info until it appears (for Codex, two
+   ids decoded in place from its login file). That
    keeps the credential boundary where the provider put it.
 4. **Done:** the identity read from that info, and a pre-ticked "make it the default for
    session X".
