@@ -137,10 +137,10 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     """Whether the agent signs in by a name in ELSEWHERE: set in its environment or its
     settings. Claude's: managed, the user's (in its config dir) and the project's (under
     its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
-    openai, or any *_base_url, in its config.toml or a project's (in its cwd or above), any profile's included. A value is
-    only compared with OFF, never kept. Settings that cannot be known (passed at launch,
-    a Codex profile, remote server or cloud task, unreadable), and an unknown cwd, are not
-    known clear."""
+    openai, or any *_base_url, in its config.toml or a project's (in its cwd or above),
+    any profile's included. A value is only compared with OFF, never kept. Settings that
+    cannot be known (passed at launch, a Codex profile, remote server or cloud task,
+    unreadable), and an unknown cwd, are not known clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
     argv = tmux.proc_read(agent, "cmdline").split("\0")
     try:
