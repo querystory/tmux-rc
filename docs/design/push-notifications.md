@@ -134,7 +134,10 @@ minutes, its ticking screen a new turn each time), and
 a pane the app sent input to in the last thirty seconds stays quiet entirely: the
 user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
 of the last one leaving the screen does not buzz. "Up" means read on screen, so ten
-minutes with no successful read (the parser down) count as away. "The same ask" is the
+minutes with no successful read (the parser down) count as away. Nor is anything re-sent
+to renew a long-held ask's buttons once they expire after ten minutes: a re-send would bring
+back a notification the user dismissed, and a tap on an expired button opens the pane
+instead, as one on a screen that has moved since already does. "The same ask" is the
 same fingerprint for a push with buttons, since an answer is minted against exactly
 that ask; a push without buttons is the text the phone shows, the rows on offer and the
 command they decide, so a
