@@ -231,7 +231,7 @@ const pendingAnswers = new Map();
 // to it (_html). Set when a frame was held back for a selection, so selectionchange
 // knows there is something to catch up on.
 let captureLines = [], captureDirty = false;
-let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the painted frame's rows (frameLines)
+let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0, end: 0 }; // the painted frame's rows (frameLines)
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you
 // near the top and kept, since a history row never changes. Rows are counted from the
 // oldest one tmux keeps, so new output (which only adds rows below) never renumbers a row
@@ -1826,7 +1826,7 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // holds back moves nothing yet.
 let termHeight = 0, termTop = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
 function tailTop(rows, height) {
-  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.count - rows)];
+  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.end - rows)];
   return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
 }
 // "input", or reading the rows below it: "end" at the last one, "rows" on the way there,
@@ -1877,7 +1877,10 @@ function paintLines(lines) {
 // screen (capture_live), so no row of it ever lands in #earlier, which shows rows as they are.
 function frameLines() {
   const all = renderCaptureLines(latestCapture, { color: true }), kept = fitAlt ? keptRows(all) : [...all.keys()];
-  return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length });
+  // `end`: past the last row with text, where the pane read's count of rows under the input
+  // starts (it reads the screen with its trailing blank rows dropped).
+  const end = all.findLastIndex((line) => !/^(?:<[^>]*>|\s)*$/.test(line)) + 1;
+  return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length, end });
 }
 const selecting = () => getSelection()?.isCollapsed === false;
 const selectionHolds = (lines) => selecting() && selectionDirty(getSelection(), lines);
