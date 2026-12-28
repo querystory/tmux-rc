@@ -951,10 +951,12 @@ class PushManager:
             # The model rewords a held question's ask and labels between reads while its
             # prompt stays put: while the pane holds it unanswered, its buttons go out again
             # whenever they change or a reading in between voided them (the nonce cleanup
-            # above), to answer the ask as it now reads, in place, unbuzzed. Once another
-            # question was read, only the exact ask they answered can bring them back.
+            # above), or they expired while the ask stayed up, to answer the ask as it now
+            # reads, in place, unbuzzed. Once another question was read, only the exact ask
+            # they answered can bring them back.
             shown = self._held.get(key)
-            void = shown and shown[2] not in self._nonces and now < shown[3]
+            void = shown and shown[2] not in self._nonces and (
+                now < shown[3] or asked in self._asked)
             quiet = bool(offered and shown) and _same_ask(
                 shown[0], same, shown[5] == pane.get("screen")) and (
                 void if shown[1] == fp else shown[4])
