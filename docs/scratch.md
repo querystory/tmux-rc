@@ -78,8 +78,8 @@ published in one go was never promised and does not notify.
 Every open app hears the same news: a notice, `Ready: <title>` with **Open**, and its
 Recent pages turn from in progress to the page. Only the push itself notifies, so a device
 with notifications turned off is not alerted. An open viewer showing the page in progress
-shows the page as it lands, or, while a message is being written below it, within a few
-seconds of the box being left empty, so a fresh page never takes the box's focus mid-word.
+shows the page as it lands, or, while a message is being written below it, once the box is
+left empty, so a fresh page never takes the box's focus mid-word.
 
 The same holds for revisions. An agent reworking a published page marks its `meta.json`
 `"updating": "<what's changing>"`; the card and the viewer read **Updating**, and the

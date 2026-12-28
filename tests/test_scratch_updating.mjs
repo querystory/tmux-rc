@@ -136,8 +136,10 @@ for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for 
   const frame = () => page.evaluate(() => { const f = document.querySelector("#scratch-viewer iframe"); return (f.tag ??= Math.random()); });
   await box.waitFor(); await box.click();
   const shown = await frame(), landed = page.frameLocator("#scratch-viewer iframe").getByText("Landed");
-  if (kind === "placeholder") write(name, "index.html", "<p>Landed");
-  else await page.evaluate(() => document.querySelector("#scratch-viewer iframe").contentWindow.postMessage("offer", "*"));
+  if (kind === "placeholder") { // landed: the placeholder's next ask says so
+    const told = page.waitForResponse((r) => r.url().includes(`/${name}/?seen=`));
+    write(name, "index.html", "<p>Landed"); await tick(); await told;
+  } else await page.evaluate(() => document.querySelector("#scratch-viewer iframe").contentWindow.postMessage("offer", "*"));
   await tick(); await tick(); // focused, empty
   assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
   await page.keyboard.type("hello"); await page.evaluate(() => document.activeElement.blur());

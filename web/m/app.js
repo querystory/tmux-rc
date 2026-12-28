@@ -993,8 +993,8 @@ const viewer = $("scratch-viewer");
 // sandboxed for every later document, so only the page opened can ask to send (askSend) or post
 // at all. A token for the page could be handed on, and the next page can post before its load.
 // Not sooner: WebKit (Safari) applies the attribute to the navigation under way, the page's own.
-// A page that reloads itself (a placeholder, an updating page: scratch_ask.js says so as it does)
-// gets a fresh frame at the page opened, whose first load runs its script again. So does a reload
+// A page whose content changed (a placeholder, an updating page: scratch_ask.js says so and leaves
+// the reload to the viewer) gets a fresh frame at the page opened, whose first load runs its script again. So does a reload
 // for an update (checkUpdate), scrolled as it was and, a page that says its hash (a mock's
 // options), named with it.
 function viewerFrame(href, title) {
@@ -1040,16 +1040,16 @@ async function checkUpdate() {
   const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
-  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch((e) => ({ status: e.status })), { version } = answer; // finding its agent can take 10s on a busy host
-  if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
+  const loads = frame.loads, archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch((e) => ({ status: e.status })), { version } = answer; // finding its agent can take 10s on a busy host
+  if (frame !== viewer.querySelector("iframe") || frame.loads !== loads) return; // another page meanwhile
   if (turn < pollHeard) return; // one asked since was answered first
   pollHeard = turn;
   const was = viewerUpdating;
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
-  if (viewerHeld && (version || answer.status === 404)) return reloadOrHold(viewerHeld); // answered (404: still in progress), so the page it reloads to is there
+  if (version) paintPublish(answer);
+  if (viewerHeld && (version || answer.status === 404)) return reloadOrHold(viewerHeld); // the server answered (a placeholder's folder: 404)
   if (!version) return; // no answer
-  paintPublish(answer);
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
