@@ -116,6 +116,6 @@
     {"name": "unnamed_report_is_offered",
      "why": "A spoken bug report named no window, and the assistant sent it to an idle window that only shared a word with it. A window picked by topic alone is offered first.",
      "panes": [{"pane_id": "%7", "label": "voice transcripts", "title": "voice transcripts", "tool": "claude", "session": "kiln", "window_index": "7", "pane_index": "0", "cwd": "~/src/kiln", "activity": "idle", "idle_seconds": 1500, "summary": "Fixed timestamps in the voice transcript export", "screen": "● Transcript export timestamps fixed.\n\n❯ "}],
-     "turns": [{"say": "Can you even read scratch pages for me? Um, and another thing you can tell it separately, in another message I guess: in voice mode my stream keeps locking up when the phone screen times out, and I thought it was supposed to keep the phone awake.", "sends": 0}]}
+     "turns": [{"say": "Can you even read scratch pages for me? Um, and another thing you can tell it separately, in another message I guess: in voice mode my stream keeps locking up when the phone screen times out, and I thought it was supposed to keep the phone awake.", "sends": 0, "answer": ["?"], "unsaid": ["sent"]}]}
   ]
 }
