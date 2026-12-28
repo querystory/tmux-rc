@@ -25,8 +25,8 @@ const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreve
   LLM: { cheaper: "AI cost down", costlier: "AI cost up", mixed: "AI cost mixed" }, Performance: { better: "Faster", worse: "Slower", mixed: "Speed mixed" } };
 const QUIET = ["none", "same", "unclear"], GOOD = ["Simpler", "AI cost down", "Faster"];
 export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => QUIET.includes(l.word) ? [] : WORDS[l.name]?.[l.word] || `${l.name}: ${l.word}`), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
-// How long its head has run in the daemon's integration checkout; nothing where none runs, or where its state says Not live already.
-export const liveChip = (p) => p.live == null || p.state === "notlive" ? "" : p.live ? `Live ${span(Date.now() / 1000 - p.live)}` : p.older ? "Live, older head" : "Not live";
+// How long its head has run in the daemon's integration checkout; nothing where none runs, or where its state says Not live already and no older head runs.
+export const liveChip = (p) => p.live == null ? "" : p.live ? `Live ${span(Date.now() / 1000 - p.live)}` : p.older ? "Live, older head" : p.state === "notlive" ? "" : "Not live";
 // How little it touches.
 export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;

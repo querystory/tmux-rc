@@ -38,8 +38,8 @@ test("the line shows only what there is to weigh", () => {
 
 test("the line says how long its head has run in integration, where one runs", () => {
   const ago = Date.now() / 1000 - 7200;
-  assert.deepEqual([{ live: ago }, { live: 0, older: ago }, { live: 0, older: 0 }, { live: null }, {}, { live: 0, state: "notlive" }].map(liveChip),
-    ["Live 2 h", "Live, older head", "Not live", "", "", ""]);
+  assert.deepEqual([{ live: ago }, { live: 0, older: ago }, { live: 0, older: 0 }, { live: null }, {}, { live: 0, state: "notlive" }, { live: 0, older: ago, state: "notlive" }].map(liveChip),
+    ["Live 2 h", "Live, older head", "Not live", "", "", "", "Live, older head"]);
 });
 
 test("a diff is text, and says what it leaves out", () => {

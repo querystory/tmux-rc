@@ -31,9 +31,8 @@ SOON = 60  # and of one with a merge sent and not landed yet, to see it land
 REFLOG = 50  # checkouts looked back through, for when a commit came into the running one
 # Where GitHub looks for a repository's pull request template, whose headings are the fields
 # each description fills in.
-TEMPLATES = (".github/pull_request_template.md", ".github/PULL_REQUEST_TEMPLATE.md",
-             "pull_request_template.md", "PULL_REQUEST_TEMPLATE.md",
-             "docs/pull_request_template.md")
+TEMPLATES = tuple(f"{folder}{name}" for folder in (".github/", "", "docs/")
+                  for name in ("pull_request_template.md", "PULL_REQUEST_TEMPLATE.md"))
 
 
 def kind(path: str) -> str:
@@ -76,7 +75,8 @@ def running(root: Path) -> tuple[str, dict[str, float]] | None:
     if not listed:
         return None
     held, since = set(listed), dict.fromkeys(listed, time.time())
-    for line in (git(at, "reflog", "--date=unix", "--format=%H %gd") or "").splitlines()[:REFLOG]:
+    log = git(at, "reflog", "--no-show-signature", "--date=unix", "--format=%H %gd")
+    for line in (log or "").splitlines()[:REFLOG]:
         commit, _, stamp = line.partition(" ")  # HEAD@{1798280683}
         held &= set((git(at, "rev-list", commit, "^origin/main") or "").split())
         since |= dict.fromkeys(held, float(stamp.strip("HEAD@{}")))
@@ -87,8 +87,9 @@ def running(root: Path) -> tuple[str, dict[str, float]] | None:
 
 def live(here: tuple[str, dict[str, float]] | None, repo: str, f: dict) -> dict:
     """When PR facts `f`'s head came into the running checkout (`here`, running's), 0 if it hasn't,
-    and when an earlier head of it did (`older`); None where no checkout of its repository runs."""
-    if not here or here[0] != repo:
+    and when an earlier head of it did (`older`); None where no checkout of its repository runs,
+    or its head isn't known yet."""
+    if not here or here[0] != repo or not f.get("head"):
         return {"live": None}
     return {"live": here[1].get(f["head"], 0),
             "older": next((here[1][c] for c in f.get("commits", ()) if c in here[1]), 0)}

@@ -169,6 +169,7 @@ def test_live_is_when_its_head_or_an_earlier_one_came_in():
     here = (REPO, {"h2": 9.0, "h1": 5.0})
     assert pr_git.live(None, REPO, {"head": "h2"}) == {"live": None}
     assert pr_git.live(here, "example-org/shed", {"head": "h2"}) == {"live": None}
+    assert pr_git.live(here, REPO, {"head": ""}) == {"live": None}
     assert pr_git.live(here, REPO, {"head": "h2", "commits": ["h2", "h1"]}) == {
         "live": 9.0, "older": 9.0}
     assert pr_git.live(here, REPO, {"head": "h3", "commits": ["h3", "h1"]}) == {
@@ -179,7 +180,7 @@ def test_live_is_when_its_head_or_an_earlier_one_came_in():
 def test_the_fields_are_the_headings_of_the_repositorys_template(clone):
     clones, _ = _facts(clone)
     assert clones.fields(REPO) == ()
-    clone.commit("main", {".github/PULL_REQUEST_TEMPLATE.md":
+    clone.commit("main", {"docs/PULL_REQUEST_TEMPLATE.md":
                           "Say what changes.\n\n## How to test\n\n### Steps\n## Risks\n"})
     clones.look(REPO)
     assert clones.fields(REPO) == ("How to test", "Risks")
