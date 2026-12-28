@@ -370,7 +370,7 @@ def bind(root: Path, name: str, pane: str, birth: str, states: list[dict]) -> No
         save(BINDINGS, {**kept, name: {"pane": pane, "birth": birth}})
 
 
-def _bound(states: list[dict]) -> dict:
+def moves(states: list[dict]) -> dict:
     """{folder: pane} of the folders bind() moved to a pane that is still that one."""
     live = {(s.get("pane_id"), s.get("birth")) for s in states if s.get("birth")}
     return {n: b["pane"] for n, b in load(BINDINGS, {}).items()
@@ -896,7 +896,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
-    bound = _bound(states)
+    bound = moves(states)
     for i in listed:
         s = running.get(i["session_id"]) or {}
         # The writer's pane, if open; else the pane named, which stands when nobody can say

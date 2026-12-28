@@ -3258,6 +3258,9 @@ async def _compose(pane_id: str, request: Request):
         line = _scratch_dir and await asyncio.to_thread(scratch.about, Path(_scratch_dir), page)
         if secret or not line:
             raise HTTPException(400, "no such scratch page")
+        # moved to another pane, from another device since this one asked where it goes
+        if scratch.moves(list(app.state.watcher.states)).get(page, pane.id) != pane.id:
+            raise HTTPException(422, "This page was moved to another pane: reopen it to see which.")
         # The whole page the user saw, attached as a pasted image is, and said so when cut
         # short; a failed render sends the words alone. It goes last, so the line and the
         # words are one paste: the line typed alone could be all that arrived.

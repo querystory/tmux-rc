@@ -16,8 +16,10 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(tmux, "find_pane", lambda target: pane)
     monkeypatch.setattr(server, "_audit", lambda *a, **kw: None)
     monkeypatch.setattr(server, "IMG_DIR", tmp_path)
+    monkeypatch.setattr(server.scratch, "BINDINGS", tmp_path / "bindings.json")
     monkeypatch.setattr(
-        server.app.state, "watcher", SimpleNamespace(request_reparse=lambda p: None), raising=False,
+        server.app.state, "watcher", SimpleNamespace(request_reparse=lambda p: None, states=[]),
+        raising=False,
     )
     return TestClient(server.app)
 
@@ -124,6 +126,11 @@ def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, even
     for outside in ("..", "", "bugs/nested", str(tmp_path / "bugs"), "../" + tmp_path.name,
                     "x; touch y #"):
         assert send(outside).status_code == 400
+    assert len(events) == 2
+    # Moved to another open pane (from another device): refused, never sent to the old one.
+    server.scratch.save(server.scratch.BINDINGS, {"bugs": {"pane": "%2", "birth": "99"}})
+    server.app.state.watcher.states = [{"pane_id": "%2", "birth": "99"}]
+    assert send("bugs").status_code == 422
     assert len(events) == 2
 
 
