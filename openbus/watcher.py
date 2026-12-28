@@ -687,8 +687,8 @@ class Watcher:
         if not hist:
             return None
         snap = hist[-1]
-        screen = _snap_text(snap).rpartition(tmux.VISIBLE_SCREEN + "\n")[2]
-        return snap["id"], tmux.strip_dim(screen)
+        screen = _snap_text(snap).rpartition(tmux.VISIBLE_SCREEN)[2]
+        return snap["id"], tmux.strip_dim(screen.removeprefix("\n"))
 
     async def _loop(self) -> None:
         while True:

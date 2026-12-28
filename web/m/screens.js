@@ -4,7 +4,7 @@
 // Hidden under two panes, and when nothing is working or waiting. The screens come from
 // POST /api/screens every few seconds while the wall is in view: just the rows a tile shows, just
 // the screens that moved since the last read, and on a phone just the one in view and its neighbours.
-import { newestFirst, paneName } from './pane-model.js';
+import { markEnding, newestFirst, paneName } from './pane-model.js';
 
 const REFRESH_MS = 4000;
 const groupOf = cls => cls === 'waiting' ? 'need' : cls === 'running' || cls === 'compacting' ? 'busy' : 'idle'; // a quota block waits, as idle
@@ -63,6 +63,7 @@ export function setupScreens(ctx) {
   const fill = (a, p) => {
     const { cls, label } = ctx.badge(p);
     a._p = p;
+    markEnding(a, p); // a pane being closed takes no tap here either
     a.classList.toggle('need', cls === 'waiting');
     ctx.link(a, p.pane_id);
     const img = a.querySelector('img'), src = ctx.logos[p.tool] || '/tmux-logomark.svg';
