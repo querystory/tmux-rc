@@ -596,9 +596,13 @@ def _opening_rows(view: str, said: str) -> list[int]:
             if (start := _letters(view[words:].split("\n", 1)[0])) and said.startswith(start)]
 
 
-def _reply_rows(text: str, reply: str) -> tuple[str, str, str] | None:
-    """What the capture shows above, Claude's ask view from, and that message's own rows
-    from (to the next ● row), the ● row its last message
+def _own_rows(rows: str) -> str:
+    """`rows` up to their next ● row: the message they begin with, without what follows."""
+    return rows[:next(iter(_bullet_rows(rows)[1:]), (None,))[0]]
+
+
+def _reply_rows(text: str, reply: str) -> tuple[str, str] | None:
+    """What the capture shows above, and Claude's ask view from, the ● row its last message
     (`reply`, from the transcript) begins with, above the input box (a draft's or the
     agent list's bullets are not the screen's), or None when no ● row, or more than one in
     the capture, history included, reads as its start. Notices and housekeeping printed
@@ -611,26 +615,34 @@ def _reply_rows(text: str, reply: str) -> tuple[str, str, str] | None:
     starts = _opening_rows(view, said)
     history = _visible(text.rpartition(VISIBLE_SCREEN)[0])
     rows = view[starts[0]:] if len(starts) == 1 and not _opening_rows(history, said) else None
-    own = rows and rows[:next(iter(_bullet_rows(rows)[1:]), (None,))[0]]
-    return (f"{history}\n{view[:starts[0]]}", rows, own) if own and _letters(own).startswith(
+    own = rows and _own_rows(rows)
+    return (f"{history}\n{view[:starts[0]]}", rows) if own and _letters(own).startswith(
         said) else None
 
 
 def superseded_ask(card: dict, text: str, reply: str | None) -> str | None:
-    """The rows a Claude card's question's re-read reads from when the agent has written
-    past it, else None: its words are not in the agent's last message, and on screen they
-    are above the row that message begins on, and only there (an ask missing altogether,
-    a dialog mid-repaint say, is the retired-screen check's to clear). A background
-    task's notice or idle housekeeping printed under the ask is no message, so the ask is
-    still the last message's; a reply the agent wrote to such a notice is newer, so an ask
-    above it is history. A last message the screen does not show settles nothing."""
-    prompt = (card.get("tool") == "claude" and VISIBLE_SCREEN in text
-              and _question_prompt(card.get("question")))
-    split = (prompt and reply and f" {_plain(prompt)} " not in f" {_plain(reply)} "
-             and _reply_rows(text, reply))
-    above, rows, _ = split or ("", "", "")
-    return rows if rows and _last_occurrence(prompt, above) and not _last_occurrence(
-        prompt, rows) else None
+    """The rows a Claude card's re-read reads from when the agent has written past its
+    question or a reply it offers, else None: on screen its words are above the row the
+    agent's last message begins on, and only there (an ask missing altogether, a dialog
+    mid-repaint say, is the retired-screen check's to clear), and a question's are not in
+    that message either. A background task's notice or idle housekeeping printed under
+    the ask is no message, so the ask is still the last message's (though it offers no
+    reply of its own); a reply the agent wrote
+    to such a notice is newer, so an ask above it is history. A last message the screen
+    does not show settles nothing. A command it handed over may be handed over again
+    ("run the command above"), so a `! command` stays the model's call."""
+    prompt = _question_prompt(card.get("question"))
+    offers = [o for o in card.get("offers") or () if isinstance(o, str) and not o.startswith("!")]
+    split = (card.get("tool") == "claude" and VISIBLE_SCREEN in text and reply
+             and (prompt or offers) and _reply_rows(text, reply))
+    if not split:
+        return None
+    above, rows = split
+    own = _own_rows(rows)  # a notice printed below the message offers nothing
+    shown = lambda o, view: _quoted(o, view, whole=True) or _invited(o, view)  # noqa: E731
+    asked = prompt and f" {_plain(prompt)} " not in f" {_plain(reply)} " and _last_occurrence(
+        prompt, above) and not _last_occurrence(prompt, rows)
+    return rows if asked or any(shown(o, above) and not shown(o, own) for o in offers) else None
 
 
 def _supported_question(question, text: str, tool, pane: Pane) -> bool:
@@ -765,12 +777,12 @@ def _ground_visible_fields(
         else:
             result["activity"] = "unknown"
             result["parse_ok"] = False  # Do not retire this screen after a failed re-read.
-        # Whatever sent it, a re-read's ask the agent has written past is no question.
+        # Whatever sent it, a re-read's ask the agent has written past is no ask.
         unsupported_action = (
             result.get("question")
-            and (not _supported_question(result["question"], text, result.get("tool"), pane)
-                 or superseded_ask(result, text, reply))
-        ) or (result.get("rewind") and not _supported_rewind(result["rewind"], visible))
+            and not _supported_question(result["question"], text, result.get("tool"), pane)
+        ) or superseded_ask(result, text, reply) or (
+            result.get("rewind") and not _supported_rewind(result["rewind"], visible))
         if unsupported_action:
             for key in state_fields:
                 result.pop(key, None)
@@ -1011,7 +1023,7 @@ def _invited(reply: str, view: str) -> bool:
     return False
 
 
-def screen_offers(offers: object, text: str, reply: str | None = None) -> list[str]:
+def screen_offers(offers: object, text: str) -> list[str]:
     """The model's offers that hold up on `text`, three at most: each is on the screen
     (_quoted), and a `! command` is one bash reads whole and that does not end in a line
     continuation (which bash -n accepts). Classify's gate, and the watcher's on a screen it
@@ -1021,14 +1033,9 @@ def screen_offers(offers: object, text: str, reply: str | None = None) -> list[s
     that `! ` even where the model's copy dropped it: it is what makes Send it run the
     command rather than say it to the agent. Any other sighting (an older turn, a reply to
     type) leaves it as is. A reply ("delete it" for "I'd delete this job, unless you want to
-    keep it") is the user's words, so it is on the screen word by word rather than whole.
-    Given Claude's last message (`reply`), a reply is read from that message's own rows:
-    one to an ask the agent has written past is history, and a notice printed below it is
-    no offer. A command stays wherever the screen shows it, since a later message may hand
-    it over again ("run the command above")."""
+    keep it") is the user's words, so it is on the screen word by word rather than whole."""
     listed = offers if isinstance(offers, list) else ()
     visible = _ask_view(text)
-    own = ((reply and _reply_rows(text, reply)) or ("", "", visible))[2]
     # The final assistant message (from its bullet, or the top when the view begins inside
     # it), above any unsent draft; none once the user typed after it.
     above = _below_turn(visible, 0)
@@ -1041,9 +1048,9 @@ def screen_offers(offers: object, text: str, reply: str | None = None) -> list[s
     # A reply is the user's own words for the final message's ask ("merge PR #5144" for
     # "Approvals to merge PR #5385 and PR #5144"), read off one paragraph (_invited). A
     # `! command` the agent wrote without its "!" is on the screen as the command alone.
-    shown = lambda o: _quoted(o, visible if o.startswith("!") else own, whole=True) or (  # noqa: E731
+    shown = lambda o: _quoted(o, visible, whole=True) or (  # noqa: E731
         o.startswith("! ") and _quoted(o[2:], visible, whole=True)) or (
-        not o.startswith("!") and _invited(o, own))
+        not o.startswith("!") and _invited(o, visible))
     kept = [o for o in dict.fromkeys(whole)
             if shown(o) and not (o.startswith("! ") and (o.endswith("\\") or not _parses(o[2:])))]
     return [o for o in kept if f"! {o}" not in kept][:3]  # the command, not its plain copy too
@@ -1585,9 +1592,8 @@ def classify(  # noqa: PLR0913
             and result.get("activity") in ("idle", "unknown", None)):
         result["activity"] = "running"
     blocked = result.get("activity") == "quota_blocked"  # its ask already dropped
-    claude = result.get("tool") == "claude"
-    offers = screen_offers(result.pop("offers", None), text, reply if claude else None)
-    ran = _ran(offers, text) if claude else []
+    offers = screen_offers(result.pop("offers", None), text)
+    ran = _ran(offers, text) if result.get("tool") == "claude" else []
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)

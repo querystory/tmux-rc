@@ -1225,18 +1225,26 @@ def test_a_reread_sent_for_another_reason_still_drops_a_superseded_ask():
 
 
 @pytest.mark.parametrize("newest, kept", [
-    ("Nothing new: the kiln is still firing.", []),  # written past: history
-    ("Glazed. Say if you'd rather have green.", ["green"]),  # the last message offers it
+    ("Nothing new: the kiln is still firing.", False),  # written past: history
+    ("Glazed. Say if you'd rather have green.", True),  # the last message offers it
 ])
-def test_an_offer_is_read_from_the_last_message(newest, kept):
-    """An offer counts from the last message's own rows, not an older message or a notice
-    below it."""
+def test_an_offer_the_agent_wrote_past_is_reread(newest, kept):
+    """A reply offered off an older message, or a notice below the last one, sends the
+    re-read to the last message, which decides the pane."""
     ask = "Paint it blue? Say if you'd rather have green."
-    offering = {"tool": "claude", "activity": "idle", "offers": ["green"]}
+    calls = []
+    def read(_prompt, text):
+        calls.append(text)
+        if len(calls) == 1:
+            return {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+                    "offers": ["green"]}
+        return {"tool": "claude", "activity": "idle", "headline": "The kiln is still firing"}
     screen = _kiln_screen(ask, newest, 'Agent "green" completed')
-    result = classify(_pane("claude"), screen, lambda *_: dict(offering), reply=newest)
-    assert result.get("offers", []) == kept
+    result = classify(_pane("claude"), screen, read, reply=newest)
+    assert len(calls) == (1 if kept else 2)
+    assert result.get("offers") == (["green"] if kept else None)
     assert result["activity"] == ("waiting" if kept else "idle")
+    assert kept or "Paint it blue" not in calls[1]
 
 
 def test_a_command_an_older_message_handed_over_stays_offered():
