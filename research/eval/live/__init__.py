@@ -327,8 +327,7 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (server, "snooze", _snooze(fleet, trace)),
         ):
             stack.enter_context(mock.patch.object(target, name, value))
-        # A replay is not a session of the user's: kept out of their recordings folder,
-        # whose rotation (live_record.KEEP) a few eval runs would otherwise fill.
+        # A replay is not a session of the user's: kept out of their recordings folder.
         stack.enter_context(mock.patch.dict(os.environ, {"TMUXRC_LIVE_RECORD": "0"}))
         # The replay's worker threads get a pool of their own, so that all of them can be
         # waited for without shutting down the caller's.

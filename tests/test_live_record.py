@@ -116,31 +116,6 @@ def test_off_records_nothing(state, monkeypatch):
     assert not state.exists()
 
 
-def test_old_sessions_are_pruned_by_count_and_size(state, monkeypatch):
-    state.mkdir(parents=True)
-    for i in range(5):
-        (state / f"2026010{i}-000000-x-1").mkdir()
-        (state / f"2026010{i}-000000-x-1" / "mic.wav").write_bytes(b"\0" * 100)
-    monkeypatch.setattr(live_record, "KEEP", 4)
-    done(live_record.start("new", gpt_live.ENTRY))
-    assert sorted(d.name[:8] for d in state.iterdir())[:3] == ["20260102", "20260103", "20260104"]
-    [new] = [d for d in state.iterdir() if not d.name.startswith("2026010")]
-    monkeypatch.setattr(live_record, "MAX_BYTES", (new / "events.jsonl").stat().st_size + 100)
-    done(live_record.start("new", gpt_live.ENTRY))
-    assert len([d for d in state.iterdir() if not d.name.startswith("2026010")]) == 2
-    old = [d.name for d in state.iterdir() if d.name.startswith("2026010")]
-    assert old == ["20260104-000000-x-1"]
-
-
-def test_a_session_still_recording_is_never_pruned(state, monkeypatch):
-    monkeypatch.setattr(live_record, "KEEP", 1)
-    first = live_record.start("one", gpt_live.ENTRY)
-    settle(first)
-    done(live_record.start("two", gpt_live.ENTRY))
-    assert first.folder.exists()
-    done(first)
-
-
 def test_a_failing_disk_never_breaks_the_session(state, caplog, monkeypatch):
     state.parent.mkdir(parents=True)
     state.write_text("")  # a file where the recordings go: no folder can be made
@@ -150,7 +125,6 @@ def test_a_failing_disk_never_breaks_the_session(state, caplog, monkeypatch):
     done(rec)
     rec.mic(tone(40))  # after the end too
     assert caplog.text.count("recording to") == 1
-    assert rec.folder not in live_record._active
 
 
 def test_a_stuck_disk_drops_writes_instead_of_queueing_forever(state, monkeypatch, caplog):
@@ -165,8 +139,11 @@ def test_a_stuck_disk_drops_writes_instead_of_queueing_forever(state, monkeypatc
     assert "fell behind" in caplog.text
 
 
-def test_sessions_starting_together_each_get_a_folder_none_prunes(state, monkeypatch):
-    monkeypatch.setattr(live_record, "KEEP", 2)
+def test_sessions_starting_together_each_get_a_folder_and_none_is_deleted(state):
+    old = [state / f"20260101-0000{i:02}-x-1" for i in range(30)]
+    for d in old:
+        d.mkdir(parents=True)
+        (d / "mic.wav").write_bytes(b"\0" * 100)
     recs = [live_record.start("same", gpt_live.ENTRY) for _ in range(8)]  # 8 threads racing
     for r in recs:
         settle(r)
@@ -174,6 +151,7 @@ def test_sessions_starting_together_each_get_a_folder_none_prunes(state, monkeyp
     assert all(r.folder.exists() for r in recs)
     for r in recs:
         done(r)
+    assert all((d / "mic.wav").read_bytes() == b"\0" * 100 for d in old)
 
 
 def test_a_tool_call_is_recorded_with_its_target_text_and_result(state, monkeypatch):
