@@ -634,7 +634,8 @@ class Dive:
                 text = json.dumps(str(step.get("text") or ""))
                 await self._on(frame, f"choose({it}, {text})")
                 return
-            await self.click(x0 + at["x"], y0 + at["y"])
+            self.doing = called or self.doing
+            await self.click(x0 + at["x"], y0 + at["y"], f", {it}" if frame == main else "")
             if what == "type":
                 await self._key("a", 65, commands=["selectAll"])
                 self.typed = str(step.get("text") or "")
@@ -643,10 +644,11 @@ class Dive:
                     await self._key("Enter", 13)
         elif what == "scroll":
             at = await self._on(frame, f"area({it})")
-            by = {"up": -0.8 * HEIGHT, "top": -1e6, "bottom": 1e6}.get(step.get("to"), 0.8 * HEIGHT)
+            by = {"up": -0.8 * HEIGHT, "top": -1e6, "bottom": 1e6}.get(
+                str(step.get("to")), 0.8 * HEIGHT)
             await self.scroll(x0 + at["x"], y0 + at["y"], by)
         elif what == "key":
-            if step.get("key") not in KEYS:
+            if str(step.get("key")) not in KEYS:
                 raise StepError(f"keys are {', '.join(KEYS)}")
             if step["key"] != "Enter":  # which may move to a button
                 self.typed = ""
@@ -659,9 +661,9 @@ class Dive:
     async def _mouse(self, kind: str, x: float, y: float, **more) -> None:
         await self.cdp.call("Input.dispatchMouseEvent", self.ui, type=kind, x=x, y=y, **more)
 
-    async def click(self, x: float, y: float) -> None:
+    async def click(self, x: float, y: float, it: str = "") -> None:
         main, _ = await self._frames()
-        at = await self._on(main, f"steady({x}, {y})")
+        at = await self._on(main, f"steady({x}, {y}{it})")
         x, y = at["x"], at["y"]
         if not at["own"]:  # not the box it typed in, nor that box's Send
             self.typed = ""

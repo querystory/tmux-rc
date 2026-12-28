@@ -95,11 +95,13 @@ globalThis.divePage ||= (() => {
   }
   // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.
-  async function steady(x, y) {
+  // A step's control (`id`, `called`) is looked up afresh then.
+  async function steady(x, y, id, called) {
     const el = document.elementFromPoint(x, y), field = document.activeElement, own = !!wrote && el?.closest("form") === wrote;
     if (!el || !typed(field) || field.contains(el)) return { x, y, own };
     const was = el.getBoundingClientRect(); field.blur();
     await new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); });
+    if (id) { const { x, y } = place(id, called); return { x, y, own }; }
     const now = el.getBoundingClientRect();
     return { x: x + now.left - was.left, y: y + now.top - was.top, own };
   }
@@ -111,12 +113,11 @@ globalThis.divePage ||= (() => {
   }
   // Where to scroll: the area `id` is or is in, or the only one in reach.
   function area(id, called) {
-    const modal = [...document.querySelectorAll("dialog:modal")].at(-1);
     const middle = (el) => {
       const box = el === document.scrollingElement ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : el.getBoundingClientRect();
       return { x: (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2, y: (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) / 2 };
     };
-    const open = (el) => { const { x, y } = middle(el), top = document.elementFromPoint(x, y); return !!top && el.contains(top) && (!modal || modal.contains(el)); };
+    const open = (el) => { const { x, y } = middle(el), top = document.elementFromPoint(x, y); return !!top && el.contains(top) && (top.closest("dialog:modal") || el).contains(el); };
     const all = [...document.querySelectorAll("*")].filter((e) => scrollable(e) && seen(e)), at = id && find(id, called), free = all.filter(open);
     const el = at ? all.findLast((e) => e.contains(at)) : free.length < 2 ? free[0] : refuse("more than one area scrolls: give the number of the one you mean");
     if (!el) refuse("nothing scrolls there: all of it is on screen");

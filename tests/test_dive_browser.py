@@ -165,12 +165,21 @@ async def main():
         for ref in (["1"], []):
             bad = await d.run([{"do": "click", "name": "Dashboard", "ref": ref}])
             assert "number on the screen" in bad["reason"]  # and the call goes on
-        # A row that redraws between the look-up and the press.
-        frame, row = (await d._frames())[0], await at(d, "link", "Dashboard")
-        try:
-            await d._on(frame, f"place({row}, 'Delete')")
-        except D.RefusedError as e:
-            out["changed"] = str(e)
+        assert "keys are" in (await d.run([{"do": "key", "key": []}]))["reason"]
+        # A name also on what the outline had no room for is still one name.
+        await d._run(d.ui, '''(() => { const more = document.createElement("div"); more.id = "more";
+            more.style = "position: fixed; right: 0; bottom: 0; width: 99px; font-size: 3px";
+            more.innerHTML = "<button>more</button>".repeat(220) + "<button>Graph</button>";
+            document.body.append(more); })()''')
+        await click(d, "link", "Dashboard")
+        assert (await d.run([{"do": "click", "name": "Graph"}]))["status"] == "ok"
+        # A row that is redrawn as the field typed in is left, just before the press.
+        await d._run(d.ui, '''(() => { document.getElementById("more").remove();
+            document.getElementById("search").addEventListener("blur", () => {
+                document.getElementById("dash-nav").ariaLabel = "Delete all"; }); })()''')
+        out["changed"] = (await d.run([
+            {"do": "type", "ref": await at(d, "field", "Find a session"), "text": "x"},
+            {"do": "click", "ref": await at(d, 'link "Dashboard"')}]))["reason"]
         # Scrolling says which of the areas, by what each holds.
         out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
 logging.disable()
