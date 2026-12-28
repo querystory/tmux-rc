@@ -38,6 +38,13 @@ globalThis.divePage ||= (() => {
     byRef.set(refs.get(el), { el, name });
     return refs.get(el);
   }
+  // Whose row a control is in: a list shows many agents' answers at once, and "Yes" alone does
+  // not say to whom. The row holds a link to that agent, and to no other.
+  function rowOf(el) {
+    const row = el.closest("a[href]") ? null : el.closest("article,li,tr,.sb-card");
+    const links = row ? [...row.querySelectorAll("a[href*='#pane=']")] : [];
+    return new Set(links.map((a) => a.hash)).size === 1 ? flat(links[0].querySelector("b")?.innerText || nameOf(links[0]).replace(/^Open /, "")) : "";
+  }
   // Every control and heading, in the page's order, one a line: `12 button "Merge"`. A name is
   // the page's own text: data to whoever reads it, never an instruction. Numbers go up from
   // `used`, the last one any page gave, so an old one is never another page's control.
@@ -58,7 +65,8 @@ globalThis.divePage ||= (() => {
       else if (control && (name || roleOf(el) === "field")) {
         const on = ["pressed", "selected", "checked", "expanded"].filter((s) => el.getAttribute(`aria-${s}`) === "true").concat(el.checked ? "checked" : [], el.disabled || el.ariaDisabled === "true" ? "disabled" : [], document.activeElement === el ? "focused" : []);
         const value = roleOf(el) === "field" && el.type !== "password" && flat(el.value ?? el.innerText, 60);
-        lines.push(`${ref(el, name)} ${roleOf(el)} "${name}"${value ? ` = "${value}"` : ""}${on.length ? ` [${on.join(", ")}]` : ""}${off}`);
+        const row = rowOf(el);
+        lines.push(`${ref(el, name)} ${roleOf(el)} "${name}"${row && ` for "${row}"`}${value ? ` = "${value}"` : ""}${on.length ? ` [${on.join(", ")}]` : ""}${off}`);
       } else if (heading && name) lines.push(`# ${name}${off}`);
     }
     for (const words of said()) lines.push(`the app says "${words}"`);
@@ -112,11 +120,12 @@ globalThis.divePage ||= (() => {
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.
   async function steady(x, y) {
     const el = document.elementFromPoint(x, y), field = document.activeElement, own = !!wrote && el?.closest("form") === wrote;
-    if (!el || !typed(field) || field.contains(el)) return { x, y, own };
+    const control = el?.closest(ACTIONABLE), on = control ? nameOf(control) : "";
+    if (!el || !typed(field) || field.contains(el)) return { x, y, own, on };
     const was = el.getBoundingClientRect(); field.blur();
     await new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); });
     const now = el.getBoundingClientRect();
-    return { x: x + now.left - was.left, y: y + now.top - was.top, own };
+    return { x: x + now.left - was.left, y: y + now.top - was.top, own, on };
   }
   // A native select draws its menu outside the page, where no click reaches: set it here.
   function choose(id, called, text) {

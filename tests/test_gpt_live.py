@@ -624,8 +624,9 @@ def test_a_replaced_dive_stops_wherever_its_start_had_got_to(monkeypatch, app, a
             if at == "before":
                 await dive.Line.current.end("Another Dive started")
 
-    class Made:
-        screen = ""
+    class Made(dive.Dive):
+        def __init__(self):
+            super().__init__(None)
 
         async def offer(self):
             await replaced("offer")
@@ -667,7 +668,7 @@ def test_a_dive_cut_off_says_why_and_is_accounted_for_whatever_the_phone_does(
 
     @contextlib.asynccontextmanager
     async def surface(*_):
-        yield None
+        yield dive.Dive(None)
 
     class Stalled:
         async def close(self, *_):

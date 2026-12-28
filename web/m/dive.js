@@ -16,7 +16,7 @@ export function fitted({ scale, x, y }, box, size) {
 }
 const desktopPoint = (view, box, px, py) => ({ x: view.x + (px - box.w / 2) / view.scale, y: view.y + (py - box.h / 2) / view.scale });
 
-export function setupDive({ stage, licon, send, nameOf, stop }) {
+export function setupDive({ stage, licon, send, about, stop }) {
   const canvas = stage.querySelector("canvas"), pen = canvas.getContext("2d"), pointer = stage.querySelector(".dive-pointer"), follow = stage.querySelector(".dive-follow"), full = stage.querySelector(".dive-full"), card = stage.querySelector(".dive-ask");
   follow.innerHTML = `${licon("locate", 16)}<span>Follow</span>`;
   const asks = new Map();
@@ -53,9 +53,11 @@ export function setupDive({ stage, licon, send, nameOf, stop }) {
     const [id, ask] = asks.entries().next().value || [];
     card.hidden = !ask;
     if (!ask) return;
-    card.querySelector("strong").textContent = `Allow "${ask.did}"?`;
-    // What the daemon is holding, in the request's own words: the name above is Dive's.
-    card.querySelector("small").textContent = [ask.pane_id && `To ${nameOf(ask.pane_id)}`, ask.words, ask.request].filter(Boolean).join("\n");
+    // Which agent, and what it asked, come first: the same words can answer another's question.
+    // Then what the daemon is holding, in the request's own words, as "did" is only Dive's.
+    const { name, asks: question } = ask.pane_id ? about(ask.pane_id) : {};
+    card.querySelector("strong").textContent = name ? `Allow this for ${name}?` : `Allow "${ask.did}"?`;
+    card.querySelector("small").textContent = [question && `It asks: ${question}`, ask.words !== ask.did && `Button: ${ask.did}`, ask.words && `Sends: ${ask.words}`, ask.request].filter(Boolean).join("\n");
     card.querySelectorAll("button").forEach((b) => { b.onclick = () => { asks.delete(id); send({ action: "dive_answer", id, ok: b.className === "primary" }); paintAsk(); }; });
   }
   // One finger: a tap clicks there, up and down scrolls the app, sideways looks along it.

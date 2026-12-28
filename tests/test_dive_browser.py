@@ -83,6 +83,9 @@ async def main():
         await refused('button "ship it"')     # a canned reply
         await click(d, "link", "lint autofix")
         await refused('button "', "esume")
+        # With one agent open, a row of the list beside it still holds another's answer.
+        row = await at(d, 'button "ship it" for "preview deploy')
+        out["elsewhere"] = await d.run([{"do": "click", "ref": row}])
         # A button's message is not the box's, even one Dive has typed there word for word.
         await click(d, "link", "refunds")
         for _ in range(2):
@@ -237,6 +240,8 @@ print(json.dumps(out))
              *["%48/compose merge"] * 3, "erge")
     for card, words in zip(got["cards"], asked, strict=True):
         assert words in card, got
+    assert got["elsewhere"]["requests_done"] == 0
+    assert "answers preview deploy" in got["elsewhere"]["reason"], got["elsewhere"]
     assert got["typed"] == ["Hold until Friday\nthen ask"], got
     assert got["at"] == "/m"
     assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}

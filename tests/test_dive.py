@@ -193,8 +193,9 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     # To another agent than the one on screen, they are not what the user saw typed.
     for at in ("/m/#pane=%252", "/m/#pane=%2510", "/m/#scratch=report", ""):
         send, cards = through(answer=False, typed="typed", at=at)
-        assert send("POST", "/api/panes/%1/compose", **message("typed")).status_code == 403
-        assert cards
+        assert send("POST", "/api/panes/%1/compose", **message("typed")).is_error
+        assert bool(cards) == ("pane" not in at)
+        assert not ran
     # And a message its agent never got is not shown as sent.
     send, cards = through(typed="a\nb", at="/m/#pane=%259")
     assert send("POST", "/api/panes/%9/compose", **message("a\r\nb")).status_code == 409
@@ -202,8 +203,65 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     assert not through.shown
 
 
+def test_an_answer_for_another_agent_than_the_one_open_is_never_even_asked():
+    """Two agents ask alike, and a list shows both answers: the wrong one reads as right."""
+    for answer in ({"json": {"keys": "Yes, merge"}}, {"files": {"text": (None, "Yes, merge")}}):
+        send, cards = through(answer=True, at="/m/#pane=%252")
+        got = send("POST", "/api/panes/%1/send", **answer)
+        assert (got.status_code, got.json()) == (409, {"detail": "Open %1 first"})
+        assert not ran
+        assert not cards
+    for at in ("/m/#pane=%251", "/m", "/m/#prs"):  # its own page, or a list with none open
+        send, cards = through(answer=True, at=at)
+        assert send("POST", "/api/panes/%1/send", json={"keys": "Yes, merge"}).status_code == 200
+        assert cards
+
+
+def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
+    monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
+    said, screens = [], []
+
+    async def tell(_):
+        pass
+
+    async def nothing(*_):
+        return ""
+
+    async def looked(_):
+        screens.append(dive.standing())
+
+    async def say(news):
+        said.append(news)
+    dive = D.Dive(tell)
+    dive.looked, dive.say, dive.name = looked, say, {"%1": "docs", "": ""}.get
+    dive._settle, dive.look = nothing, nothing
+
+    async def go():
+        async with D._door(APP, dive) as base, httpx.AsyncClient(base_url=base) as client:
+            sending = []
+
+            async def step(_):
+                sending.append(asyncio.ensure_future(
+                    client.post("/api/panes/%1/send", json={"keys": "Yes, merge"})))
+                while not dive.cards:  # noqa: ASYNC110 - its gate's, with no event to wait on
+                    await asyncio.sleep(0.01)
+            dive._do = step
+            for ok in (True, False):
+                got = await dive.run([{"do": "click", "name": "Yes, merge"}])
+                assert "waiting for the user" in got["reason"]
+                assert dive.standing().endswith(
+                    'Waiting for the user to tap Allow, for docs: "Yes, merge"')
+                await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": ok})
+                await sending[-1]
+                await asyncio.sleep(0.05)
+    asyncio.run(go())
+    assert said == ['Done: send for docs: "Yes, merge"',
+                    "Not done: the user did not allow it, so nothing went to docs"]
+    assert screens[-1] == "\n".join(said)
+
+
 def test_a_card_says_what_the_request_carries():
-    send, cards = through(answer=False)
+    send, cards = through(answer=False, at="/m")
     send("POST", "/api/panes/%3/send", json={"keys": "Merge both", "enter": True, "question": "9f"})
     assert (cards[0]["pane_id"], cards[0]["words"]) == ("%3", "Merge both")
     for body, words in (({"json": {"keys": "C-c", "literal": False}}, "the key C-c"),
@@ -211,16 +269,16 @@ def test_a_card_says_what_the_request_carries():
                         ({"json": {"text": "x" * 510}}, "x" * 500 + "… (10 more characters)"),
                         ({"json": {"text": "None", "birth": None}}, "None"),
                         ({"json": {"url": "s3cret"}}, "a sign-in code")):
-        send, cards = through(answer=False)
+        send, cards = through(answer=False, at="/m")
         assert send("POST", "/api/panes/%3/send", **body).status_code == 403
         assert cards[0]["words"] == words
-    send, cards = through(answer=False)
+    send, cards = through(answer=False, at="/m")
     send("POST", "/api/sessions?machine=&machine=lab&code=s3cret", json={"cwd": "/x" * 300})
     send("POST", "/api/sessions?machine=lab&machine=&code=s3cret", json={"cwd": "/x"})
     assert cards[0]["words"].startswith("on machine: lab\ncwd: /x")
     assert cards[1]["words"] == "cwd: /x"
     assert "s3cret" not in str(cards)
-    send, cards = through(answer=True)
+    send, cards = through(answer=True, at="/m")
     part = b'--a\r\nContent-Disposition: form-data; name="text"\r\n'
     for kind, content in (("x", b"--"), ("form-data; boundary=a", part + b"\r\nhi"),  # cut short
                           ("form-data; boundary=a", part + b"hi\r\n--a--\r\n")):
