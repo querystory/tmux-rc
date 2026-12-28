@@ -255,7 +255,8 @@ def test_with_no_clone_github_says_what_git_would(gh):
     source = GitHub()
     source.look_up({KEY, (REPO, 2 ** 31)})  # one no query can carry
     assert source.ruled_out(REPO, 2 ** 31) and source.failed == ""
-    assert source.prs[KEY]["moved"] is None and source.pictures() and not source.pictures()
+    assert source.prs[KEY]["moved"] is None  # nothing waits for the pictures
+    source.pictures()
     f = facts(source.prs[KEY], None)
     assert (f["head"], f["moved"], *status(f)) == ("c9", ["beds"], "call", "CI passed, no review")
     assert f["since"] == pr_export.when("2030-01-01T00:00:00Z")
@@ -265,6 +266,10 @@ def test_with_no_clone_github_says_what_git_would(gh):
         source.look_up({KEY})
         assert status(facts(source.prs[KEY], None))[0] == state
         gh.prs[1] |= {"mergeable": "MERGEABLE"}
+    gh.prs[1]["headRefOid"] = "d1"
+    gh.now += LOOK
+    source.look_up({KEY})
+    assert source.prs[KEY]["moved"] is None  # what moved was the last head's
 
 
 @pytest.mark.parametrize("pictures", ["none", "out"])  # their read gets no answer, or the last

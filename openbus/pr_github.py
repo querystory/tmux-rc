@@ -68,7 +68,7 @@ class GitHub:
         self._due: dict[tuple[str, int], float] = {}  # when to read each again
         self._none: set[tuple[str, int]] = set()  # numbers GitHub says are no pull request
         self._said: dict[tuple[str, int], tuple] = {}  # (what it was read at, reviews and body)
-        self._moved: dict[tuple[str, int], tuple] = {}  # (as in _said, the screenshots moved)
+        self._moved: dict[tuple[str, int], tuple] = {}  # (as in _said, its head, what moved)
         self._unshot: set[tuple[str, int]] = set()  # those pictures() is to read
         self._left: set[tuple[str, int]] = set()  # GitHub didn't answer for these
         self._wait, self._tries, self._full = 0.0, 0, 0.0
@@ -142,22 +142,21 @@ class GitHub:
                         stamp is None or stamp != self._moved.get(key, (None,))[0]):
                     self._unshot.add(key)
 
-    def pictures(self) -> bool:
-        """Read which screenshots CI says the PRs just read moved, and say whether that changed a
-        row. Apart from look_up(), as they are extra: one that fails is tried at the next read."""
+    def pictures(self) -> None:
+        """Read which screenshots CI says the PRs just read moved, for the next look to show.
+        Apart from look_up(), as they are extra: one that fails is tried at the next read."""
         keys, self._unshot, left = sorted(self._unshot & self.prs.keys()), set(), set(self._left)
         try:
             got = self._whole(keys, "", _COMMENTS, 10)
         except _UnreadError:
             got, self._left = {}, left
         self._wait = self._full or self._wait
-        was = self.prs
         for key, pr in got.items():
             shots = [c["body"] for c in pr["comments"]["nodes"]
                      if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
-            self._moved[key] = (self._said[key][0], moved(shots[-1]) if shots else None)
-            self.prs = {**self.prs, key: {**self.prs[key], "moved": self._moved[key][1]}}
-        return self.prs != was
+            row = {**self.prs[key], "moved": moved(shots[-1]) if shots else None}
+            self._moved[key] = (self._said[key][0], row["tip"], row["moved"])
+            self.prs = {**self.prs, key: row}
 
     def _whole(self, keys: list[tuple[str, int]], fields: str, pages: str, batch: int) -> dict:
         """{PR: `fields` and every page of the list `pages`} of those that could be read whole."""
@@ -230,6 +229,7 @@ class GitHub:
         tip = ([c["commit"] for c in pr["commits"]["nodes"]] or [{}])[-1]
         main = ((pr["baseRepository"] or {}).get("defaultBranchRef") or {}).get("name")
         asked = [r["requestedReviewer"] or {} for r in pr["reviewRequests"]["nodes"]]
+        _, tip_shot, shown = self._moved.get(key, (None, None, None))
         said = self._said.get(key, (None, {"body": "", "reviews": [], "findings": []}))[1]
         return {
             "repo": "/".join(pr["url"].split("/")[3:5]), "number": key[1], "title": pr["title"],
@@ -240,7 +240,7 @@ class GitHub:
             # A team's name takes a permission of its own to read, that it was asked doesn't.
             "asked": [_login(r) if r.get("login") else "a team" for r in asked],
             "decision": pr["reviewDecision"], "tip": pr["headRefOid"],
-            "moved": self._moved.get(key, (None, None))[1],
+            "moved": shown if tip_shot == pr["headRefOid"] else None,
             "wrote_at": when(tip.get("committedDate")),
             "conflicts": pr["mergeable"] == "CONFLICTING",
             "stacked": bool(main) and pr["baseRefName"] != main,

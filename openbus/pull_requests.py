@@ -258,11 +258,10 @@ class Board:
                     tracked = {**opened, **tracked}
                     self._fill(tracked, rows, states)
             self._complete = True
-            if self.export.pictures():
-                self._fill(tracked, rows, states)
             # The network after all of that, so nothing known here waits for it.
             for _ in self._fetched(states):
                 self._fill(tracked, rows, states)
+            self.export.pictures()  # extra, so after all else: the next look shows them
         except Exception:
             logger.warning("pull requests: can't be read", exc_info=True)
             self._failed = "the pull requests can't be read"
