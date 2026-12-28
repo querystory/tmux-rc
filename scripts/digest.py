@@ -10,7 +10,6 @@ import json
 import os
 import re
 import statistics
-import subprocess
 import sys
 import time
 import urllib.request
@@ -22,11 +21,13 @@ from urllib.parse import quote
 from dotenv import load_dotenv
 
 from openbus.config import dotenv_path
+from openbus.pr_export import when as ts
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
 from openbus.scratch import locked
 from openbus.scratch_markdown import tokens
 from openbus.scratch_publish import finished, stamp
+from openbus.worktrees import _git
 
 DAY = 86400
 HERE = Path(__file__).parent
@@ -48,10 +49,6 @@ commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } 
 reviews(first: 40) { nodes { author { login } } }"""
 CAP = 7  # the themes a page draws; past it the smallest share one card (docs/design/digest.md)
 FALLBACK = "The model could not be reached, so this page has no summary. The pictures are current."
-
-
-def ts(stamp: str | None) -> float:
-    return datetime.fromisoformat(stamp).timestamp() if stamp else 0.0
 
 
 def search(query: str) -> list[dict]:
@@ -192,10 +189,9 @@ def join(rows: list[dict], trees: list[dict], changes: list[dict], names: dict) 
 
 
 def git(*args: str) -> str | None:
-    """No optional locks: a status here must never take an index.lock an agent then hits."""
-    done = subprocess.run(["git", "--no-optional-locks", *args], capture_output=True, text=True,
-                          timeout=30, check=False)
-    return None if done.returncode else done.stdout.strip()
+    """git's output, or None if it failed or never answered."""
+    out = _git(*args, timeout=30)
+    return out and out.strip()
 
 
 def worktrees(cwds: list[str]) -> list[dict]:

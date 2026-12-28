@@ -6,11 +6,15 @@ put the burst and the Return in the same window, so an answer sent from the phon
 composed in the input box and unsent, while the composer reported "Sent".
 """
 
+import threading
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 
-from openbus import tmux
+from openbus import server, tmux
+from openbus.tmux import Pane
 
 
 @pytest.fixture(autouse=True)
@@ -23,22 +27,50 @@ def _stable_pane_identity(monkeypatch):
 
 
 def _record(monkeypatch, settle):
-    """Capture the ORDER of sends and sleeps — the ordering is the whole behaviour."""
+    """Capture the ORDER of sends and sleeps — the ordering is the whole behaviour. A sleep is
+    what REMAINS of the window, so it is rounded: a Return sent straight after its text waits
+    all of it but the microseconds the sends themselves took."""
     events = []
     monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", settle)
     monkeypatch.setattr(tmux, "_last_paste", {})  # no paste times carried in from another test
     monkeypatch.setattr(tmux, "_run", lambda args: events.append(("send", args[-1])) or "")
-    monkeypatch.setattr(tmux.time, "sleep", lambda s: events.append(("sleep", s)))
+    monkeypatch.setattr(tmux.time, "sleep", lambda s: events.append(("sleep", round(s, 1))))
     return events
+
+
+def _hold_settle(monkeypatch):
+    """A real settle, held open: what is sent, in order, and an Event set once a send is in
+    the gap before its Return."""
+    monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0.2)
+    monkeypatch.setattr(tmux, "_last_paste", {})  # this test's own clock, not the suite's
+    order, in_settle = [], threading.Event()
+    real_sleep = tmux.time.sleep
+
+    def sleep(seconds):
+        in_settle.set()
+        real_sleep(seconds)
+
+    monkeypatch.setattr(tmux, "_run", lambda args: order.append(args[-1]) or "")
+    monkeypatch.setattr(tmux.time, "sleep", sleep)
+    return order, in_settle
+
+
+def _started(target, *args):
+    thread = threading.Thread(target=target, args=args)
+    thread.start()
+    return thread
+
+
+def _replaced(monkeypatch, *pids):
+    """The pane's pid, read by read."""
+    reads = iter(pids)
+    monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: next(reads))
 
 
 def test_a_pause_separates_the_text_from_the_return(monkeypatch):
     events = _record(monkeypatch, 0.3)
     tmux.send_keys("%1", "Yes, approve deployment")
-    kinds = [(kind, round(v, 1) if kind == "sleep" else v) for kind, v in events]
-    # The wait is what REMAINS of the window, so a Return sent straight after its text
-    # waits essentially the whole of it (minus the microseconds the sends themselves took).
-    assert kinds == [
+    assert events == [
         ("send", "Yes, approve deployment"),
         ("sleep", 0.3),
         ("send", "Enter"),
@@ -77,30 +109,11 @@ def test_the_settle_is_inside_the_send_lock(monkeypatch):
     one fails: it holds a real settle open on one thread and proves a second caller cannot
     interleave during it.
     """
-    import threading
-
-    monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0.2)
-    monkeypatch.setattr(tmux, "_last_paste", {})  # this test's own clock, not the suite's
-    order, in_settle = [], threading.Event()
-
-    def fake_run(args):
-        order.append(args[-1])
-        return ""
-
-    real_sleep = tmux.time.sleep
-
-    def fake_sleep(seconds):
-        in_settle.set()  # we are in the gap; let the other caller try to barge in
-        real_sleep(seconds)
-
-    monkeypatch.setattr(tmux, "_run", fake_run)
-    monkeypatch.setattr(tmux.time, "sleep", fake_sleep)
-
-    first = threading.Thread(target=tmux.send_keys, args=("%1", "mine"))
-    first.start()
+    order, in_settle = _hold_settle(monkeypatch)
+    first = _started(tmux.send_keys, "%1", "mine")
     assert in_settle.wait(2), "never reached the settle"
-    second = threading.Thread(target=tmux.send_keys, args=("%1", "theirs"))
-    second.start()
+    # In the gap: let the other caller try to barge in.
+    second = _started(tmux.send_keys, "%1", "theirs")
     first.join(5)
     second.join(5)
 
@@ -122,27 +135,12 @@ def test_a_settle_on_one_pane_does_not_stall_another(monkeypatch):
     several agent panes, one person's submit became everyone's latency, for an exclusion
     that only ever protected the draft in the pane being typed into.
     """
-    import threading
-
-    monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0.2)
-    monkeypatch.setattr(tmux, "_last_paste", {})
     # Locks are striped, so pick a second pane that provably lands on a different stripe
     # rather than assuming: two ids CAN share one, and that case is slow, not wrong.
     other = next(p for p in (f"%{n}" for n in range(2, 500))
                  if tmux._pane_lock(p) is not tmux._pane_lock("%1"))
-    order, in_settle = [], threading.Event()
-
-    monkeypatch.setattr(tmux, "_run", lambda args: order.append(args[-1]) or "")
-    real_sleep = tmux.time.sleep
-
-    def fake_sleep(seconds):
-        in_settle.set()
-        real_sleep(seconds)
-
-    monkeypatch.setattr(tmux.time, "sleep", fake_sleep)
-
-    slow = threading.Thread(target=tmux.send_keys, args=("%1", "mine"))
-    slow.start()
+    order, in_settle = _hold_settle(monkeypatch)
+    slow = _started(tmux.send_keys, "%1", "mine")
     assert in_settle.wait(2), "never reached the settle"
     # A different pane: it must get through WHILE %1 is still mid-settle.
     tmux.send_keys(other, "C-c", enter=False, literal=False)
@@ -161,8 +159,7 @@ def test_a_named_enter_after_a_paste_still_waits(monkeypatch):
     events = _record(monkeypatch, 0.3)
     tmux.send_keys("%1", "the answer", enter=False)      # text, no Return
     tmux.send_keys("%1", "Enter", enter=False, literal=False)  # ...then the Return, by name
-    kinds = [(kind, round(v, 1) if kind == "sleep" else v) for kind, v in events]
-    assert kinds == [("send", "the answer"), ("sleep", 0.3), ("send", "Enter")]
+    assert events == [("send", "the answer"), ("sleep", 0.3), ("send", "Enter")]
 
 
 def test_an_enter_with_no_paste_behind_it_waits_for_nothing(monkeypatch):
@@ -191,13 +188,6 @@ def test_every_spelling_of_a_pane_sends_to_the_same_id(monkeypatch):
     would take two different locks and interleave chunks into the same draft. The
     endpoint already resolves the pane to validate it, so it sends to that.
     """
-    from types import SimpleNamespace
-
-    from fastapi.testclient import TestClient
-
-    from openbus import server
-    from openbus.tmux import Pane
-
     pane = Pane("work", "0", "Resolve PR 38", "0", "%0", "node", "t", "/home/x/proj")
     monkeypatch.setattr(server.tmux, "list_panes", lambda: [pane])
     targets, reparsed = [], []
@@ -261,8 +251,7 @@ def test_a_paste_that_dies_half_delivered_still_counts(monkeypatch):
 
     events.clear()
     tmux.send_keys("%1", "Enter", enter=False, literal=False)  # the Return that follows
-    kinds = [(k, round(v, 1) if k == "sleep" else v) for k, v in events]
-    assert kinds == [("sleep", 0.3), ("send", "Enter")], kinds
+    assert events == [("sleep", 0.3), ("send", "Enter")]
 
 
 def test_the_paste_clock_forgets_only_what_can_no_longer_matter(monkeypatch):
@@ -297,22 +286,19 @@ def test_a_recycled_pane_id_does_not_get_the_return(monkeypatch):
     """A pane replaced during the settle must not receive the old draft's Return."""
     events = _record(monkeypatch, 0.3)
     # Different process behind the same id after the wait.
-    pids = iter(["1234", "1234", "1234", "9999"])
-    monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: next(pids))
+    _replaced(monkeypatch, "1234", "1234", "1234", "9999")
 
     with pytest.raises(tmux.PaneChangedError):
         tmux.send_keys("%1", "rm -rf something")
 
     assert ("send", "Enter") not in events, events
-    kinds = [(kind, round(v, 1) if kind == "sleep" else v) for kind, v in events]
-    assert kinds == [("send", "rm -rf something"), ("sleep", 0.3)]
+    assert events == [("send", "rm -rf something"), ("sleep", 0.3)]
 
 
 def test_a_pane_that_vanished_mid_settle_does_not_get_the_return(monkeypatch):
     """Same guard, the simpler case: the pane is simply gone."""
     events = _record(monkeypatch, 0.3)
-    pids = iter(["1234", "1234", "1234", None])
-    monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: next(pids))
+    _replaced(monkeypatch, "1234", "1234", "1234", None)
 
     with pytest.raises(tmux.PaneChangedError):
         tmux.send_keys("%1", "anything")
@@ -340,25 +326,16 @@ def test_recycled_pane_between_text_and_submit_is_a_failure(monkeypatch):
     assert events == [("send", "original draft")]
 
 
-def test_expected_pid_is_checked_inside_the_send_transaction(monkeypatch):
+@pytest.mark.parametrize("text", ["approve", ""], ids=["text", "bare submit"])
+def test_expected_pid_is_checked_inside_the_send_transaction(monkeypatch, text):
     events = _record(monkeypatch, 0.3)
     monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "replacement")
     with pytest.raises(tmux.PaneChangedError):
-        tmux.send_keys("%1", "approve", expected_pid="original")
-    assert events == []
-
-
-def test_expected_pid_protects_a_bare_submit(monkeypatch):
-    events = _record(monkeypatch, 0.3)
-    monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: "replacement")
-    with pytest.raises(tmux.PaneChangedError):
-        tmux.send_keys("%1", "", expected_pid="original")
+        tmux.send_keys("%1", text, expected_pid="original")
     assert events == []
 
 
 def test_send_guard_is_rechecked_after_waiting_for_the_pane_lock(monkeypatch):
-    import threading
-
     events = _record(monkeypatch, 0)
     locked = threading.Event()
     release = threading.Event()
@@ -379,11 +356,9 @@ def test_send_guard_is_rechecked_after_waiting_for_the_pane_lock(monkeypatch):
         except ValueError as error:
             errors.append(str(error))
 
-    holder = threading.Thread(target=blocker)
-    holder.start()
+    holder = _started(blocker)
     assert locked.wait(2)
-    contender = threading.Thread(target=guarded_send)
-    contender.start()
+    contender = _started(guarded_send)
     generation[0] = 1
     release.set()
     holder.join(2)
@@ -393,28 +368,10 @@ def test_send_guard_is_rechecked_after_waiting_for_the_pane_lock(monkeypatch):
 
 
 def test_input_invalidation_waits_for_an_inflight_push_submit(monkeypatch):
-    import threading
-
-    monkeypatch.setattr(tmux, "_ENTER_SETTLE_S", 0.2)
-    monkeypatch.setattr(tmux, "_last_paste", {})
-    order = []
-    settling = threading.Event()
-    real_sleep = tmux.time.sleep
-
-    monkeypatch.setattr(tmux, "_run", lambda args: order.append(args[-1]) or "")
-
-    def pause(seconds):
-        settling.set()
-        real_sleep(seconds)
-
-    monkeypatch.setattr(tmux.time, "sleep", pause)
-    push = threading.Thread(target=tmux.send_keys, args=("%1", "approve"))
-    push.start()
+    order, settling = _hold_settle(monkeypatch)
+    push = _started(tmux.send_keys, "%1", "approve")
     assert settling.wait(2)
-    invalidator = threading.Thread(
-        target=tmux.before_send, args=("%1", lambda: order.append("invalidated"))
-    )
-    invalidator.start()
+    invalidator = _started(tmux.before_send, "%1", lambda: order.append("invalidated"))
     push.join(2)
     invalidator.join(2)
     assert order == ["approve", "Enter", "invalidated"]
@@ -444,8 +401,7 @@ def test_invalid_settle_setting_cannot_break_startup(monkeypatch, setting, expec
 @pytest.mark.parametrize("enter", [False, True])
 def test_pane_replaced_before_first_chunk_receives_no_text(monkeypatch, replacement, enter):
     events = _record(monkeypatch, 0.3)
-    pids = iter(["1234", replacement])
-    monkeypatch.setattr(tmux, "pane_pid", lambda pane_id: next(pids))
+    _replaced(monkeypatch, "1234", replacement)
     with pytest.raises(tmux.PaneChangedError):
         tmux.send_keys("%1", "private draft", enter=enter)
     assert events == []
