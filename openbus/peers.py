@@ -141,7 +141,9 @@ def _well_formed(doc) -> bool:
                     and isinstance(r.get("family"), str | None)
                     and isinstance(r.get("name"), str | None)
                     and isinstance(r.get("windows", []), list)
-                    and all(isinstance(w, dict) for w in r.get("windows", []))
+                    and all(isinstance(w, dict) and isinstance(w.get("past", []), list)
+                            and isinstance(w.get("samples", []), list)
+                            for w in r.get("windows", []))
                     and _strings(r.get("dirs", []), r.get("panes", [])) for r in rows)
             and all(isinstance(v, dict) for v in sessions.values()))
 

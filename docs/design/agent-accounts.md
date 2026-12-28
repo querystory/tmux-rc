@@ -184,7 +184,8 @@ From Settings → Manage accounts… → Add account, or "+ Add account" in New 
    when `auth.json` exists or, failing that, when `codex login status` says so: its login
    can live in the OS keyring instead, where no file shows it. Apart from the replayed
    callback, tmux-rc never shows a password field, never handles a token and never drives
-   the login; it only polls the dir's non-secret account info until it appears. That
+   the login; it only polls the dir's account info until it appears (for Codex, the
+   digest of the ids in its `auth.json`, as below). That
    keeps the credential boundary where the provider put it.
 4. **Done:** the identity read from that info, and a pre-ticked "make it the default for
    session X".
@@ -364,7 +365,9 @@ refused, nothing is opened, and the sheet offers AI Handoff instead.
 ## Safety
 
 - No credentials file is ever shared, copied or linked, and discovering, naming or adding
-  a Claude or Codex account never reads one. The Plan usage meter is the exception it
+  a Claude account never reads one. Codex keeps no other identity, so its `auth.json` is
+  read locally for its user and workspace ids, kept only as their digest; no token or id
+  is kept or returned. The Plan usage meter is the exception it
   always was: it reads each metered account's OAuth token in-process to fetch its limits
   ([plan usage](plan-usage.md)), now for every listed account rather than only those a
   pane uses. Antigravity is the other: it keeps no non-secret identity, so discovering one

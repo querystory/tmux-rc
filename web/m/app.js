@@ -3187,7 +3187,8 @@ async function teleport() {
   try {
     // No timeout: the daemon asks claude.ai first, and a request given up on here could
     // still open its window, which a retry would then open twice.
-    const data = await post("/api/teleport", { cloud, session: $("launch-session").value, account: launchPick?.account("claude") }, NO_TIMEOUT);
+    // Another machine's session asks its default account (no step there): never a pick left from a window.
+    const data = await post("/api/teleport", { cloud, session: $("launch-session").value, account: launchOn ? undefined : launchPick?.account("claude") }, NO_TIMEOUT);
     $("teleport-id").value = ""; syncTeleportButton();
     $("launch-dialog").close(); openLaunched(data.pane_id);
     if (data.also?.length) notice(`Only ${data.repo} is checked out for this session. It also worked in ${data.also.join(", ")}.`, 10000);
