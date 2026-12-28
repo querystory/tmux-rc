@@ -212,8 +212,8 @@ An earlier proposal had every pull request owned by a session. What still holds 
   to a live pane, or **Adopt** it in a new session on its branch.
 - **No roll-call.** Asking every pane "who owns which PRs?" interrupts working agents and returns
   text nobody can check, when the watcher already knows.
-- **The session that merges** is sent just `merge <link>`: the page already judged the pull request
-  ready, so the agent merges with no conditions to check. With a merge queue it passes no strategy
+- **The session that merges** is sent just `merge <link>` (Merge anyway adds what the user saw
+  outstanding), so the agent merges with no conditions to check. With a merge queue it passes no strategy
   flag, as the queue picks the method. It never deletes a branch before the pull request is merged: a
   queue merges later, and deleting sooner closes it.
 - **The PR steward** takes which session a pull request belongs to from this page's data instead

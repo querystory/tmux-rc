@@ -46,7 +46,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
   const demo = await shared();
   try {
     const sent = [];
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData()])));
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData(), r.headers()["content-type"]])));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
@@ -69,8 +69,9 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     assert.ok(await bar.isHidden());
     for (let i = 0; sent.length < 3 && i < 100; i++) await page.waitForTimeout(100); // sent one after another
     const prs = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.filter((p) => [412, 413, 414].includes(p.number));
-    const got = sent.map(([url, body]) => `${decodeURIComponent(url).match(/%\d+/)[0]} ${prs.filter((p) => body.includes(`\r\n\r\nmerge ${p.url}\r\n`)).map((p) => p.number)}`);
-    assert.deepEqual(got.sort(), ["%48 413", "%48 414", "%9 412"]); // each to its own session, with its own PR
+    const got = await Promise.all(sent.map(async ([url, body, type]) => `${decodeURIComponent(url).match(/%\d+/)[0]} ${(await new Response(body, { headers: { "content-type": type } }).formData()).getAll("text")}`));
+    const link = (n) => prs.find((p) => p.number === n).url;
+    assert.deepEqual(got.sort(), [`%48 merge ${link(413)}`, `%48 merge ${link(414)}`, `%9 merge ${link(412)}`]); // each to its own session, its own PR and nothing else
   } finally { await demo.close(); }
 });
 
