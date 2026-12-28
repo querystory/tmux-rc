@@ -94,6 +94,19 @@ demoTest("a launcher may be named as any word, and an archived page only leaves 
   assert.deepEqual(left[0], [1, 1, 0]);
 });
 
+demoTest("a double tap on an agent in compare mode adds no other agent the first pick moved under it", async (api) => {
+  const page = await api.open(demo.WIDE, "light"); // the sheet fits: nothing scrolls to hold the rows in place
+  await compareSheet(page);
+  await page.addStyleTag({ content: "#launch-dialog * { overflow-anchor: none }" }); // as where the sheet does not scroll: a pick pushes the rows down
+  const aimed = page.locator("#launch-choices button:not([data-solo])").nth(2), name = await aimed.getAttribute("data-label"), box = await aimed.boundingBox();
+  const picked = await page.evaluate(([x, y]) => {
+    const tap = () => { const el = document.elementFromPoint(x, y); for (const [type, C] of [["pointerdown", PointerEvent], ["click", MouseEvent]]) el.dispatchEvent(new C(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 })); };
+    tap(); tap();
+    return [...document.querySelectorAll(".sbs-pick b")].map((b) => b.textContent);
+  }, [box.x + box.width / 2, box.y + box.height / 2]);
+  assert.ok(picked.length && picked.every((label) => label === name), `${name}: ${picked}`);
+});
+
 demoTest("each agent in a comparison can be put on an account of its own", { env: { TMUXRC_DEMO_ACCOUNTS: "2" } }, async (api) => {
   const sent = [], page = await api.open(demo.PHONE, "light"), pick = (n, what) => page.locator(`[data-${what}="${n}"]`);
   await page.route("**/api/launchers/models", (r) => { const { launcher, account } = r.request().postDataJSON(); return r.fulfill({ json: { models: ["example/large-2", ...(account ? [] : [`example/${launcher.toLowerCase()}-only`])] } }); });

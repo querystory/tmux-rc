@@ -293,14 +293,14 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       const ends = ([x, y], selector, gap) => page.evaluate(([x, y, selector, gap]) => {
         const last = document.querySelector("#launch-choices button:last-child"), fire = (el, type, C) => el.dispatchEvent(new C(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 }));
         fire(document.querySelector(selector), "pointerdown", PointerEvent);
-        if (gap) { fire(document.querySelector(selector), "click", MouseEvent); fire(last, "pointerdown", PointerEvent); }
+        if (gap) { fire(document.querySelector(selector), gap, gap === "click" ? MouseEvent : PointerEvent); fire(last, "pointerdown", PointerEvent); }
         fire(last, "click", MouseEvent);
       }, [x, y, selector, gap]);
       await ends(shell, "#launch-session");
-      await ends(shell, "#launch-sub", true);
+      await ends(shell, "#launch-sub", "click");
       await page.waitForTimeout(300);
       assert.deepEqual(sent, []);
-      await agent(page, "Shell").click(); // aimed, it opens
+      await ends(shell, "#launch-sub", "pointercancel"); // a scroll, then a tap there: it opens
       await page.waitForFunction(() => !document.getElementById("launch-dialog").open);
       assert.equal(sent.length, 1);
     });
