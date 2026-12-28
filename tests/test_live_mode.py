@@ -1213,7 +1213,7 @@ def test_text_session_sends_typed_turns_as_user_turns(monkeypatch):
     meter = L._Meter("s", "a", P._DEFAULT[0], text=True)
     _run_session(monkeypatch, ws, _Connect(session), meter=meter)
 
-    assert session.texts == ["find my codex session"]
+    assert session.texts == ["u1: find my codex session"]  # with its mark (relay)
     assert {"type": "transcript", "role": "user", "text": "find my codex session",
             "new_segment": True, "images": 0} in ws.sent
     assert {"type": "error", "message": "Too long; not sent", "refused": True} in ws.sent
@@ -1431,8 +1431,8 @@ def test_a_pasted_image_reaches_the_session_with_its_turn():
     _run(L._forward_client(ws, session, L._Meter("s", "a", P._DEFAULT[0], text=True)))
     # Each image is numbered in the turn text, so the model can name it in a tool call.
     assert session.turns == [
-        ("look\n(image 1 attached)", [("image/png", b"PNG")]),
-        ("(image 2 attached)", [("image/jpeg", b"JPG")]), ("plain", [])]
+        ("u1: look\n(image 1 attached)", [("image/png", b"PNG")]),
+        ("(image 2 attached)", [("image/jpeg", b"JPG")]), ("u2: plain", [])]
     assert [(f["text"], f["images"]) for f in ws.sent] == [("look", 1), ("", 1), ("plain", 0)]
 
 

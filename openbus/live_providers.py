@@ -234,9 +234,9 @@ TOOLS = [
                 "pane_id": _PANE_ID,
                 "text": {"type": "string", "description": "The exact text to type"},
                 "said": {"type": "string", "description": (
-                    "In a voice call, in place of text, to pass the user's words to an agent: "
-                    "the mark, as u3, of their line to start from. tmux-rc types all they said "
-                    "from there to now, exactly, after their label")},
+                    "In place of text, to pass the user's words to an agent: the mark, as u3, "
+                    "of their line to start from. tmux-rc types all they said from there to "
+                    "now, exactly, after their label")},
                 "sees": {"type": "array", "items": {"type": "string"}, "description": (
                     "With said: names, as the pane list gives them, of the windows or pull "
                     "requests their words point at")},

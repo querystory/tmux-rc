@@ -624,7 +624,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
-        if fc.name == "type_in_pane" and isinstance(fc.args, dict) and not meter.text:
+        if fc.name == "type_in_pane" and isinstance(fc.args, dict):
             call, quoted = await _quoted(meter, fc, watcher)
         if known and (refused := quoted or _other_pane(meter, request, call)
                                 or _stale(meter, call, watcher)):
@@ -1115,9 +1115,9 @@ async def _dispatch(
 
 
 async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
-    """A voice type_in_pane with the user's words typed in by code from its `said` mark
+    """A type_in_pane with the user's words typed in by code from its `said` mark
     (relay.message), or why it can't go. Asked to quote, a model tidies, shortens and adds its
-    own sentences under the user's label, so that label is code's alone. Their words go once
+    own sentences under the user's label, so that label is code's alone. Spoken words go once
     they pause, as a closing "but not today" can still be on its way; then a mark the model was
     not shown, or any line it was not shown by then, is refused with the lines. Our own
     "[tmux update]" among their spoken words is a provider captioning a hint: not theirs."""
@@ -1128,7 +1128,7 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
         return fc, None
     seen = frozenset(meter.seen if meter.saw is None else meter.saw)  # what the call went by
     by = time.monotonic() + TALK_SECONDS
-    while not text and time.monotonic() < meter.spoke + QUIET_SECONDS:  # no event says it
+    while not (text or meter.text) and time.monotonic() < meter.spoke + QUIET_SECONDS:  # no event
         if time.monotonic() > by:
             return fc, {"status": "rejected", "reason": "the user is still talking; send later"}
         await asyncio.sleep(0.1)
@@ -1155,6 +1155,8 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
         return fc, {"status": "rejected", "reason": str(e)}
     # On one line: send-keys types a line break as Enter, which would send a part early.
     text = " ".join(filter(None, text.split("\n")))
+    if meter.text:  # typed in the chat; relay.message's label is for speech
+        text = text.replace("(via voice)", "(via text)", 1)
     return ToolCall(fc.id, fc.name, {**args, "text": text}), None
 
 
@@ -1831,7 +1833,7 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                 # The model reads each image's number off its turn, and names it in a tool call.
                 numbers = range(meter.image_total + 1, meter.image_total + len(images) + 1)
                 said = text
-                if text and not meter.text:  # with its mark, after any lines not shown (relay)
+                if text:  # with its mark, after any lines not shown (relay)
                     earlier = meter.show(max(meter.seen, default=0))
                     meter.hear(text, typed=True)
                     meter.seen.add(n := len(meter.said))
@@ -1841,7 +1843,9 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                 try:  # handed over first: a chat session with a full queue refuses the turn
                     await (session.send_text(labelled, images) if images
                            else session.send_text(labelled))
-                except asyncio.QueueFull:
+                except asyncio.QueueFull:  # only a chat's, where no caption comes between
+                    if text:
+                        meter.said.pop()
                     busy = "Still answering earlier turns; not sent"
                     await websocket.send_json({"type": "error", "refused": True, "message": busy})
                     continue
