@@ -658,7 +658,8 @@ def _unquoted(value: object) -> object:
     short at times, which stays as written."""
     try:
         said = json.loads(value) if isinstance(value, str) and value.startswith('"') else value
-    except ValueError:
+        said.encode()  # a lone surrogate it escaped would fail every later encoding
+    except (AttributeError, UnicodeEncodeError, ValueError):
         return value
     return said if isinstance(said, str) else value
 

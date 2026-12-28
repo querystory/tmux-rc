@@ -2619,6 +2619,8 @@ def session_report(pane_id: str, birth: str) -> dict:
     if front in AGENTS and front not in report.READS:  # nor a readable one it runs
         raise HTTPException(409, f"tmux-rc can't read {AGENTS[front]['label']} sessions yet")
     pane, s, (own, _) = _pane_session(pane_id, birth)
+    if front in report.READS and front != s.harness:  # the walk stops at the first agent found
+        raise HTTPException(409, f"{AGENTS[front]['label']} runs inside another agent here")
     log = accounts.LOGS.get(s.harness)  # agy's transcript is inside its conversation's folder
     files = sorted(p for p in own if p.suffix == ".jsonl") + [
         t for p in own if log and (t := p / log).is_file()

@@ -205,7 +205,8 @@ def test_codex_turns_are_read_as_claudes_are(tmp_path):
     agy(path)
     assert transcript.turns(path, 5, reader=True) == [
         ("user", "Plan the beds."),
-        ("assistant", '> run_command cat <<EOF\n\n> run_command "ls\n\nPlanned.'),
+        ("assistant", ('> run_command cat <<EOF\n\n> run_command "ls\n\n'
+                       '> run_command "\\ud800"\n\nPlanned.')),
         ("user", "Use larch.")]
 
 
@@ -217,7 +218,7 @@ def agy(path):
     run = lambda line: {"name": "run_command", "args": {"CommandLine": line}}  # noqa: E731
     said = [typed("Plan the beds."), {"type": "SYSTEM_MESSAGE", "content": "Context."},
             {"type": "PLANNER_RESPONSE",
-             "tool_calls": [run(json.dumps("cat <<EOF\nbeds\nEOF")), run('"ls')]},
+             "tool_calls": [run(json.dumps("cat <<EOF\nbeds\nEOF")), run('"ls'), run('"\\ud800"')]},
             {"type": "GENERIC", "content": "north.md"},
             {"type": "PLANNER_RESPONSE", "tool_calls": 5, "content": "Planned."},
             typed("Use larch.")]
@@ -339,6 +340,9 @@ def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):
     with pytest.raises(HTTPException, match="transcript is gone"):
         server.session_report("%5", "1")
     monkeypatch.setattr(server.tmux, "find_pane", lambda _: pane)
+    monkeypatch.setattr(server, "_host_tool", lambda _: "codex")  # run by the agy found
+    with pytest.raises(HTTPException, match="Codex runs inside another agent here"):
+        server.session_report("%5", "1")
     monkeypatch.setattr(server, "_pane_session", lambda *_: pytest.fail("looked for a session"))
     monkeypatch.setattr(server, "_host_tool", lambda _: "opencode")  # whatever it runs
     with pytest.raises(HTTPException, match="can't read OpenCode sessions yet"):
