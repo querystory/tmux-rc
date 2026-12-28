@@ -60,9 +60,9 @@ export GEMINI_API_KEY=your-key OPENAI_API_KEY=your-key TMUXRC_LIVE_MODE=1
 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 ```
 
-**No key at all?** `TMUXRC_NO_LLM=1` in their place runs heuristics-only: every pane, its live
-terminal and manual control, with limited status hints, and no model reading the panes. Chat and voice stay off too, unless
-you turned them on with your own keys: `TMUXRC_LIVE_MODE=0` turns those off.
+**No model at all?** `TMUXRC_NO_LLM=1 TMUXRC_LIVE_MODE=0` in their place sends pane text to no
+model: every pane, its live terminal and manual control still work, with limited status hints.
+The first turns off the background reading, the second Chat and Voice.
 
 ### Install it from a clone
 

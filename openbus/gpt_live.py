@@ -416,6 +416,7 @@ class Session:
                 "session.output_transcript.delta",
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
+                self.said(role, event)  # before the phone's copy, which can be slow to send
                 start = clock(event, "start_ms") or 0
                 # Display grouping only: never use transcript timing to trigger tools.
                 new = start - self.caption_end.get(role, start) > 1500
@@ -423,7 +424,6 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
-                self.said(role, event, new=new)
                 # The user speaking: the phone drops the voice it has queued beyond what it
                 # is playing now. GPT-Live stops its own speech when talked over but sends no
                 # event for it, and its docs leave the queue to the client, which played out
@@ -485,7 +485,7 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
-    def said(self, role, event, *, new):
+    def said(self, role, event):
         """Words of the conversation: the managed backend is given them by GPT-Live itself."""
 
     def handed_off(self, event):
@@ -556,7 +556,7 @@ class Relayed(Session):
     def __init__(self, ws, browser, watcher, meter, chat):
         super().__init__(ws, browser, watcher, meter)
         self.chat = chat
-        self.dialog = []  # captions no request has taken: (start, role, words, when it landed)
+        self.dialog = []  # captions no request has taken: (start, role, words, landed, end)
         self.taken = 0  # the clock up to which requests have been taken
 
     async def send_text(self, text, images=()):
@@ -576,13 +576,15 @@ class Relayed(Session):
         """None here: a hint can come back transcribed as the user's words (Session._hint), and
         those words are what the chat model acts on. It has the panes itself."""
 
-    def said(self, role, event, *, new):
+    def said(self, role, event):
         start = clock(event, "start_ms")
         if start is None and role == "user":
             raise ProviderError({"code": "voice_time_missing"})
         if start is not None and start >= self.taken:  # else a straggler: its request has gone
-            self.dialog.append(
-                (start, role, "\n" * new + event["delta"], time.monotonic()))
+            ended = self.dialog[-1][-1] if self.dialog else None
+            pause = ended is not None and start - ended > 1500  # else one word may span the two
+            self.dialog.append((start, role, "\n" * pause + event["delta"], time.monotonic(),
+                                clock(event, "end_ms")))
 
     def handed_off(self, event):
         # Without its place, whose words are whose can't be told from here on, so the call ends
@@ -598,7 +600,7 @@ class Relayed(Session):
         """What was said before `at`, or None if the user is not in it, or their words were
         still coming in at the deadline: half a request may be the opposite of the whole."""
         def settled():
-            landed = [when for start, role, words, when in self.dialog
+            landed = [when for start, role, words, when, _ in self.dialog
                       if role == "user" and start < at and words.strip()]
             return landed and min(time.monotonic(), deadline) - landed[-1] >= self.SETTLED_SECONDS
 
