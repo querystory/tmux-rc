@@ -1119,8 +1119,8 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
     (relay.message), or why it can't go. Asked to quote, a model tidies, shortens and adds its
     own sentences under the user's label, so that label is code's alone. A mark the model was
     not shown, or one shown before the user said more, is refused with the lines. Their words
-    go once they pause: a closing "but not today" can still be on its way. A spoken line that
-    opens on our own "[tmux update]" is a provider captioning a hint, not them, and is left out."""
+    go once they pause: a closing "but not today" can still be on its way. Our own "[tmux update]"
+    among their spoken words is a provider captioning a hint: those are not sent as theirs."""
     args = dict(fc.args)
     said, sees = args.pop("said", None), args.pop("sees", ())
     text = args.get("text")
@@ -1141,10 +1141,12 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
     names = [name for d in digest for name in (
         _pane_name(d, digest), d.get("label"), d.get("title"), d.get("window_name"),
         *(f"{pr['repo']}#{pr['number']}" for pr in d.get("prs") or ()))]
-    lines = ["" if n not in meter.typed and line.lstrip().startswith("[tmux update]") else line
-             for n, line in enumerate(meter.said, 1)]
+    if any("[tmux update]" in meter.said[n - 1] for n in range(int(said[1:]), len(meter.said) + 1)
+           if n not in meter.typed):
+        return fc, {"status": "rejected", "reason": "an update of ours was captioned among the "
+                    "user's words; ask them to say it again"}
     try:
-        text = relay.message(lines, said, sees, [name for name in names if name])
+        text = relay.message(meter.said, said, sees, [name for name in names if name])
     except relay.RelayError as e:
         return fc, {"status": "rejected", "reason": str(e)}
     # On one line: send-keys types a line break as Enter, which would send a part early.

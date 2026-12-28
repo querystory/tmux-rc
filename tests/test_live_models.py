@@ -265,7 +265,7 @@ def test_nothing_offered_greys_every_row_and_names_the_cause(monkeypatch):
 def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypatch):
     """Gemini captions a few words at a time: they join until a caption is marked finished, or
     at a word after a pause when none is, so a word split across two captions stays whole."""
-    clock = iter([0, 2.0, 2.2, 5.0, 5.1])
+    clock = iter([0, 2.0, 2.2, 5.0, 5.1, 9.0])
     monkeypatch.setattr(P, "time", SimpleNamespace(monotonic=lambda: next(clock)))
 
     def heard(text, finished=None):
@@ -274,7 +274,8 @@ def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypat
         return SimpleNamespace(usage_metadata=None, tool_call=None, data=None, server_content=said)
 
     replies = [heard("please reba"), heard("se onto main", finished=True),  # a late rest
-               heard("then merge"), heard(" check docs"), heard(" first")]  # a word past a pause
+               heard("then merge."), heard(" check docs"), heard(" first."),  # words past a pause
+               heard("Tell build")]  # after a sentence and a pause
 
     class Live:
         async def receive(self):
@@ -291,4 +292,5 @@ def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypat
                 out.append((ev.text, ev.new))
         return out
     assert asyncio.run(read()) == [("please reba", True), ("se onto main", False),
-                                   ("then merge", True), (" check docs", True), (" first", False)]
+                                   ("then merge.", True), (" check docs", True), (" first.", False),
+                                   ("Tell build", True)]

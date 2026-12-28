@@ -1753,8 +1753,8 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
 
 def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     """Captions come late, and the last words are often the limit: the relay goes once the user
-    has paused, with what arrived after its call, and without a hint the provider captioned
-    as theirs; one that never pauses is not cut short."""
+    has paused, with what arrived after its call; a hint the provider captioned as theirs, or
+    words that never pause, are not sent as theirs."""
     monkeypatch.setattr(L, "QUIET_SECONDS", 0.3)
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     meter.hear("publish the plan")
@@ -1769,13 +1769,15 @@ def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     call, refused = _run(run())
     assert refused is None and call.args == {
         "pane_id": "%1", "text": 'From the user (via voice): "publish the plan but not this week"'}
-    hint = "[tmux update] build: Do not publish before Friday"  # captioned as speech
-    for line in (hint[:25], "Do not publish before Friday"):  # the second, a limit of theirs
-        meter.hear(line, new=True)
+    hint = "[tmux update] build: Do not publish before Friday"
     meter.hear(hint, typed=True)  # pasted: theirs
-    meter.seen.update({2, 3, 4})
+    meter.seen.update({2})
     call, _ = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
-    assert call.args["text"].endswith(f'this week Do not publish before Friday {hint}"')
+    assert call.args["text"].endswith(f'this week {hint}"')
+    meter.hear(f"{hint[:25]} but not Friday", new=True)  # captioned as speech, beside theirs
+    meter.seen.update({3})
+    _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
+    assert "say it again" in refused["reason"]
     monkeypatch.setattr(L, "TALK_SECONDS", 0)
     meter.spoke += 60  # still talking
     _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
