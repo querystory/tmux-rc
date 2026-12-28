@@ -323,7 +323,7 @@ const paintLive = (paint) => showMoves(paint)(); // for what an answer from the 
 const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, logos: LOGOS, licon, notice: (...a) => notice(...a), running: () => tmuxRunning, live: paintLive,
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
-  closed: () => { if (page === "restore") history.state?.under && (globalThis.navigation?.canGoForward ?? true) ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); } }); // under a page still ahead (viewScratch): in place, so Forward reaches it
+  closed: () => { if (page === "restore") pageAhead() ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); } }); // under a page still ahead (viewScratch): in place, so Forward reaches it
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -413,6 +413,12 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
 const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
+// The entry ahead is a scratch page (opened over this one). Without the Navigation API, only the mark
+// viewScratch left, which a later visit that drops that page cannot clear.
+function pageAhead() {
+  const nav = globalThis.navigation, next = nav?.entries()[nav.currentEntry.index + 1];
+  return nav ? !!next && !!parseHash(new URL(next.url).hash).open : !!history.state?.under;
+}
 const closePage = () => history.state?.fromCard && !viewer.open ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
@@ -1088,7 +1094,7 @@ function viewScratch(href, title) {
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
-  viewer.showModal(); viewer.focus(); restartDetail(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
+  viewer.showModal(); viewer.focus(); restartDetail(); // pauses the pane under it paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
   const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
   // The URL bar names the page; Back is the view it was opened from, still there under it. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
@@ -1289,9 +1295,9 @@ $("send-cancel").onclick = () => $("send-dialog").close();
 // Not a close queued before a reopen.
 const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
 viewer.addEventListener("close", () => {
-  if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); restartDetail(); // the view's again, whether or not a route follows
+  if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;
-  if (!back) return unview();
+  if (!back) { unview(); return restartDetail(); } // in place: the pane under it resumes, as route() does when history moves
   if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
   setTimeout(unview, 300);
 });
@@ -1689,8 +1695,8 @@ function renderItems(el, values, agents = false) {
 
 async function loadEvents(pane) {
   const key = `${pane.pane_id}:${pane.events_seq ?? pane.updated_at}:${panePending(pane)}`;
-  // Same hidden-tab rule as restartDetail, which used to be the only path that ran first.
-  if (eventsKey === key || document.hidden || !detailController || detailController.signal.aborted) return;
+  // Same unseen rule as restartDetail, which used to be the only path that ran first.
+  if (eventsKey === key || unseen() || !detailController || detailController.signal.aborted) return;
   eventsKey = key;
   const signal = detailController.signal;
   try {
@@ -1712,6 +1718,8 @@ async function loadEvents(pane) {
   }
 }
 
+// A hidden tab, or a scratch page over the pane: nothing streams or fetches behind it.
+const unseen = () => document.hidden || viewer.open;
 function restartDetail() {
   detailController?.abort();
   detailController = new AbortController();
@@ -1721,13 +1729,13 @@ function restartDetail() {
   eventsKey = null;
   // Leaving the terminal, by pane, view or hidden page, sends a scrolled app home first, so the
   // watcher never keeps parsing old history nobody is looking at.
-  if (detailId !== active || !terminalVisible() || document.hidden) wheelHome(detailId);
+  if (detailId !== active || !terminalVisible() || unseen()) wheelHome(detailId);
   fitCols = 0; fitAlt = undefined; // a terminal stream reports afresh: attachment, or the pane's app, may have changed
   if (detailId !== active) {
     $("events").replaceChildren(); text($("events-empty"), "Loading activity..."); show("events-empty", true);
     latestCapture = ""; clearCapture(); detailId = active;
   }
-  if (!active || document.hidden || viewer.open) return; // a page over the pane: nothing streams behind it
+  if (!active || unseen()) return;
   const pane = panes.find((p) => p.pane_id === active);
   if (terminalVisible()) streamTerminal(active, detailController.signal);
   if (pane && overviewVisible()) loadEvents(pane);

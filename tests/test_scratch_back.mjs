@@ -92,6 +92,35 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       if (way !== "its Back") { await page.evaluate(() => history.forward()); await reading(page); } // past the spent offer's entry
       await page.context().close();
     });
+    await t.test("a Restore offer spent after its page was left for another view closes back to where Restore was opened", async () => {
+      let spent = false;
+      const page = await open(PANE, async (p) => {
+        await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
+        await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
+        await p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
+      });
+      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor();
+      await page.evaluate(() => history.back()); await left(page, "#view=restore");
+      await page.evaluate(() => document.getElementById("prs-tab").click()); await page.waitForFunction(() => location.hash === "#view=prs"); // drops the page ahead
+      await page.evaluate(() => history.back()); await page.waitForFunction(() => location.hash === "#view=restore");
+      spent = true; await refresh(page);
+      await page.waitForFunction((h) => location.hash === h, PANE);
+      await page.context().close();
+    });
+    await t.test("a page over a pane pauses its activity until it closes", async () => {
+      let seq = 0, asked = 0;
+      const page = await open(PANE, edited((state) => ({ ...state, panes: state.panes.map((p) => p.pane_id === "%5" ? { ...p, events_seq: seq } : p) })));
+      await tap(page);
+      page.on("request", (r) => { if (r.url().includes("/events")) asked++; });
+      seq = 1; const polled = page.waitForResponse((r) => r.url().includes("/api/state")); await refresh(page); await polled;
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      assert.equal(asked, 0);
+      const resumed = page.waitForRequest((r) => r.url().includes("/events"));
+      await page.tap("#close-viewer"); await resumed;
+      await page.context().close();
+    });
     await t.test("the gallery's page, and a link's, return to the gallery", async () => {
       const page = await open(GALLERY);
       await page.frameLocator(".scratch-frame").locator('article[data-name="checkout-variants"] h2 a').click();
