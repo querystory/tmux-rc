@@ -2350,7 +2350,7 @@ def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
             ("claude", screen.replace("│ ❯ draft │", "❯ a long\n\n  draft"), "draft", 3),
             ("gemini", "✦ Done.\n╭────╮\n│ > Press 'Esc' for NORMAL mode. │\n╰────╯\n [INSERT]\n",
              ">", 2),
-            ("gemini", "✦ Done.\n╭────╮\n│ > one │\n│     │\n│ two │\n╰────╯\n [INSERT]\n",
+            ("gemini", "✦ Done.\n╭────╮\n│ > one │\n│     │\n│ ─── │\n│ two │\n╰────╯\n [INSERT]\n",
              "> one", 2),
             ("claude", screen.replace("│ ❯ draft │", "❯ a long\n  session:").replace(
                 "~/src on main", "session: 9%"), "session:", 3),

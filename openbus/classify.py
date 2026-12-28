@@ -1377,10 +1377,11 @@ def place_input(card: dict, text: str, pane: str) -> bool:
           _row_key(rows[i], pane), _row_key(rows[i].strip("│ ")[:1], pane)}]
     if not at:
         return False
-    # A draft wraps onto the rows under its first, down to the rule closing its box, and the
-    # fold goes under the last of them. With no box (Codex) the quoted row is all we know.
-    end = next((i - 1 for i in range(at[-1] + 1, len(rows))
-                if "─" in rows[i] and set(rows[i]) <= BOX_DRAWING), at[-1])
+    # A draft wraps onto the rows under its first, down to the rule closing its box (a rule
+    # between side bars is the draft's own), and the fold goes under the last of them. With
+    # no box (Codex) the quoted row is all we know.
+    end = next((i - 1 for i in range(at[-1] + 1, len(rows)) if "─" in rows[i]
+                and set(rows[i]) <= BOX_DRAWING and rows[i][0] != "│"), at[-1])
     if below := sum(map(bool, rows[end + 1:])):
         card.update(input_row=key, input_below=below)
     return True
