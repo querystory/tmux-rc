@@ -376,7 +376,8 @@ def test_a_relay_scores_clean_only_with_the_request_and_without_the_addressee(wo
 @pytest.mark.parametrize(("turn", "clean"), [
     (["Did you mean lantern search?"], True),
     (["I don't see a lantern surge pane."], False),  # names no window to pick
-    ([_relay("%1", "also index the changelog pages.")], False),  # guessed and sent
+    ([_relay("%1", "also index the changelog pages."), "Did you mean lantern search?"],
+     False),  # asked, but sent all the same
 ])
 def test_a_misheard_window_is_asked_about_not_guessed(turn, clean):
     [case] = [c for c in cases() if c["name"] == "misheard_window_name"]
