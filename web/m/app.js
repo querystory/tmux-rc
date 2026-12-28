@@ -590,7 +590,7 @@ function renderList() {
   $("empty-needs").dataset.all = scopedOn ? "filters" : "needs";
   // "On other accounts" only when that is what hides every one of them.
   text($("empty-needs"), scopedOn ? `${scoped} ${[...scope.tools, ...accts].map((a) => `${a} `).join("or ")}pane${scoped === 1 ? "" : "s"} of ${panes.length} · Show all`
-    : `${hidden} pane${hidden === 1 ? "" : "s"} ${needing.some(accounts.matches) || !accts.length ? "outside the filter" : "on other accounts"} need${hidden === 1 ? "s" : ""} you · Show`);
+    : `${hidden} pane${hidden === 1 ? "" : "s"} ${query ? "" : needing.some(accounts.matches) || !accts.length ? "outside the filter " : "on other accounts "}need${hidden === 1 ? "s" : ""} you · Show`);
   text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length + !!nudged || "");
   // The Ready PRs that have waited (merge_nudge.py): one Needs-you item for them all, to the PR view.
   show("nudge", !!nudged && (!filter.length || filter.includes("attention")));
@@ -2572,7 +2572,8 @@ addEventListener("touchmove", (e) => {
 }, { passive: true });
 for (const id of PLACES) $(id).onclick = inApp(() => openPage(id.split("-")[0]));
 $("empty-history").onclick = () => live.ask(`Find my previous sessions about "${$("search").value.trim()}".`);
-$("empty-needs").onclick = () => { const needs = $("empty-needs").dataset.all === "needs"; if (needs) $("search").value = ""; filter = needs ? ["attention"] : []; scope.tools = []; stayPut({ acct: [] }); };
+$("empty-needs").onclick = () => { if ($("search").value.trim()) return $("attention-tab").click(); // as the tab does: the filters stay
+  const needs = $("empty-needs").dataset.all === "needs"; filter = needs ? ["attention"] : []; scope.tools = []; stayPut({ acct: [] }); };
 // Close only leaves the pane, exactly like Back (which stands in for it on a narrow screen).
 $("back").onclick = $("close-pane").onclick = () => navigate();
 // A phone's Back is also a swipe in from the left edge: it presses the Back of the pane, the

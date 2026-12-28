@@ -73,6 +73,14 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       await page.fill("#search", "");
       await page.waitForFunction(([sel, n]) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent && e.textContent.includes("docs")).length === n, [rows, filtered]);
       await gemini();
+      await page.fill("#search", "zzz"); // nothing matches: Show opens Needs you as its tab does, the filter kept
+      const show = page.locator("#empty-needs");
+      await show.waitFor();
+      assert.match(await show.textContent(), /^\d+ panes need you · Show$/);
+      await show.click();
+      await page.waitForFunction(() => /filter=attention/.test(location.hash));
+      assert.match(await page.evaluate(() => location.hash), /agent=gemini/);
+      assert.equal(await page.inputValue("#search"), "");
       await page.context().close();
     }
   } finally { await api.close(); }
