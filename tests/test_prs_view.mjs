@@ -151,7 +151,7 @@ test("the one search finds sessions, pull requests and scratch pages together, f
     for (const [size, from, list, first] of [[browser.WIDE, "prs", "#side-list", "#side-list"], [browser.PHONE, "prs", "#pane-list", ".prs-view article"], [browser.PHONE, "dashboard", "#pane-list", "#graph-card"]]) {
       const page = await demo.open(size, "light", `#view=${from}`), box = page.locator("input[type=search]:visible"), found = page.locator("#found");
       await box.fill("checkout"); // the only box
-      await found.getByText("Checkout flow, two variants").waitFor();
+      for (const what of ["Checkout flow, two variants", "Checkout on one page"]) await found.getByText(what).waitFor();
       await page.locator(list).getByText("e2e triage").waitFor();
       assert.deepEqual(await found.locator("h2").allTextContents(), ["Pull requests · 1", "Scratch · 1"]);
       await box.pressSequentially(" zzz"); // typing goes on, though a phone's page gave way to the list

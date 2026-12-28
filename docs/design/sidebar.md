@@ -112,7 +112,7 @@ sign of being filtered. Then the active filters' chips sat under search, but wit
 and the plan meters that was a third band of chrome over the list. Now nothing sits under
 search: the button's count and tint say a filter is on, and a narrowed list ends with
 "8 Codex panes of 47 · Show all", which clears the state and account filters. The phone's
-dashboard, which has no search row, still names the account filter under its header.
+dashboard, whose list the filter narrows too, names the filters under its header.
 
 ## Pinned sessions
 

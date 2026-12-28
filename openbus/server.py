@@ -3507,8 +3507,9 @@ if _scratch_dir:
 
     @app.get("/api/scratch")
     def scratch_pages() -> list[dict]:
-        """Every page, the archived ones last, for the app's search."""
-        _redraw()  # as now, which finds who made each
+        """Every page, the archived ones last, for the app's search. Those by their own words
+        only: finding who made each takes seconds, which a search would wait for."""
+        _redraw()  # as now, which finds who made each open one
         return _gallery.get("found", []) + scratch.searched(
             _scratch_listing(archived=True), f"{scratch_markdown.ARCHIVE}/")
 

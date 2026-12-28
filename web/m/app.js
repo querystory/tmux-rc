@@ -395,7 +395,7 @@ const kids = (box, which = "*") => [...$(box).children].filter((node) => node.ma
 const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list"), ...kids("found")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
 const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
-const prs = setupPrs({ searching: () => !!$("search").value.trim(), repaint: () => renderList(), showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+const prs = setupPrs({ searching: () => !!$("search").value.trim() && !$("sessions").hidden, repaint: () => renderList(), showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
     here ? null : (p) => { if (!repo) return; mergeTos[repo] = viewerKey(p); store(MERGE_KEY, JSON.stringify(mergeTos)); }) });
@@ -579,9 +579,9 @@ function renderList() {
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(subset);
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset); } // a folded sidebar's class would hide the chips
-  renderFound(query);
+  const looking = renderFound(query);
   show("empty", !subset.length && !$("found").firstChild);
-  text($("empty"), emptyMessage(query));
+  text($("empty"), looking ? "Looking through pull requests and scratch pages…" : emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
   const needing = subset.length ? [] : panes.filter((p) => needsYou(p)), hidden = needing.length, accts = accounts.on();
   // A phone's list narrowed by the filter menu says so at its foot too, a tap from all of them.
@@ -633,15 +633,18 @@ function renderList() {
 }
 // What the one search finds beside the open panes, under them in either layout, whatever the filters
 // say: they are about panes (docs/design/sidebar.md, "One search").
-let everyPage = [], scratchRev;
-const readPages = liveRecent(() => request("/api/scratch"), (pages) => { everyPage = pages; showMoves(renderList)(); });
+let everyPage = null, lookingIn = false; // every scratch page, read as each search starts
+const readPages = () => request("/api/scratch").catch(() => everyPage || []).then((pages) => { everyPage = pages; showMoves(renderList)(); });
 function renderFound(query) {
-  if (query && !$("scratch-nav").hidden) readPages.seen(scratchRev);
-  const pages = everyPage.filter((p) => query && hasWords(p.words, query)).map((p) => ({ key: p.href, row: scratchRow(p, licon("images")) }));
-  const rows = Object.entries({ "Stopped sessions": stale.hits(query), "Pull requests": prs.hits(query), Scratch: pages })
+  const scratch = !!query && !$("scratch-nav").hidden, found = prs.hits(query);
+  if (scratch && !lookingIn) readPages();
+  lookingIn = scratch;
+  const pages = (scratch && everyPage || []).filter((p) => hasWords(p.words, query)).map((p) => ({ key: p.href, row: scratchRow(p, licon("images")) }));
+  const rows = Object.entries({ "Stopped sessions": stale.hits(query), "Pull requests": found || [], Scratch: pages })
     .flatMap(([heading, hits]) => hits.length ? [{ heading, n: hits.length }, ...hits] : []);
   reconcile($("found"), rows, (r) => r.heading || r.key || r.url, (r) => document.createElement(r.heading ? "h2" : r.row ? "div" : "article"), (node, r) =>
     r.heading ? text(node, `${r.heading} · ${r.n}`) : r.row ? html(node, r.row) : prEntries.paint(node, r, "found", { from: prs.merge(r), acts: prs.below(r) }));
+  return !found || scratch && !everyPage;
 }
 $("found").onclick = (e) => { const key = e.target.closest("[data-read]")?.dataset.read; if (key) { openPage("stale"); stale.read(key); } };
 // Needs-you rows are cards answerable in place (the sidebar's answers and Reply), left in their
@@ -2117,7 +2120,7 @@ async function pollState(signal) {
       const ids = (data.panes || []).map((p) => `${p.pane_id}:${p.birth}:${p.tool}`).join(); // birth: a recycled id is a new pane
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
-      scratchNews(data.scratch); nudged = data.nudge; recentScratch.seen(scratchRev = data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
+      scratchNews(data.scratch); nudged = data.nudge; recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
       const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
       // The notice says which machines are down now: it changes as they do, and goes once all answer.
       const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either

@@ -114,14 +114,13 @@ const ago = (s) => { const d = Date.now() / 1000 - s;
 for (const t of document.querySelectorAll("time")) t.textContent = ago(+t.dataset.t);
 const root = document.documentElement, archived = root.classList.contains("archived");
 const params = new URLSearchParams(location.search), from = params.get("pane"), by = params.get("by"), who = (b) => b.textContent.trim();
-const mine = [...document.querySelectorAll("article")].filter((a) => !(a.hidden = from ? a.dataset.pane !== from : !!by && ![...a.querySelectorAll(".who")].some((b) => who(b) === by)));
+const mine = [...document.querySelectorAll("article")].filter((a) => !(a.hidden = !!from && a.dataset.pane !== from || !!by && ![...a.querySelectorAll(".who")].some((b) => who(b) === by)));
 if (from) mine.slice(0, 3).forEach((a) => a.classList.add("hot"));
-if (by) document.querySelector("#from b").textContent = by;
-const all = archived ? "?archived" : "./", only = (b) => `?by=${encodeURIComponent(who(b))}${archived ? "&archived" : ""}`; // a reload keeps the filter
+if (by) document.querySelector("#from b").textContent = from ? `${by}, from this pane` : by;
 document.querySelector("#from span").textContent = `${mine.length} page${mine.length === 1 ? "" : "s"}`;
 document.getElementById("from").hidden = !(from || by);
-document.querySelector("#from button").onclick = () => location.replace(all);
-for (const b of document.querySelectorAll(".who")) b.onclick = () => location.replace(only(b));
+document.querySelector("#from button").onclick = () => location.replace(archived ? "?archived" : "./"); // so a reload keeps every page
+for (const b of document.querySelectorAll(".who")) b.onclick = () => { params.set("by", who(b)); location.replace(`?${params}`); };
 // Live: while it is seen, the gallery asks whether its listing changed (a folder came, went or
 // changed, a thumbnail landed) and reloads to show it, unless cards are being selected. An image, which loads only on a change: the sandbox allows no fetch.
 // One ask at a time, given up on after a minute: stacked on a slow daemon, they kept it slow.

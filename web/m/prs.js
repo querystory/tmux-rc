@@ -294,11 +294,11 @@ export function setupPrs({ searching, repaint, showMoves, licon, picker, entries
   // anyway, as asking for a review goes to its own session), `below` where Merge anyway moves once the
   // line is open, under what is outstanding, and `ask` what a tap on either does.
   // `want`: the Needs-you item's tap, which lands on that PR's Not yet, its reason box open.
-  // `hits`: what the app's search finds, the list read for as long as there is a query.
+  // `hits`: what the app's search finds, the list read for as long as there is a query; null until it first is.
   const hits = (query) => {
     if (!query) return [];
     if (!timer && !asking) refresh();
-    return find(data?.prs || [], query, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; });
+    return data && find(data.prs, query, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; });
   };
   return { card, render, refresh, ask, hits, want: (url) => { wanted = url; wantedAt = asks; refresh(); },
     merge: (p) => p.state === "ready" ? button(p) : anywayButton(p),
