@@ -1653,8 +1653,8 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
         p for _, p in session.responses)
     assert other == late == old == unasked == refused and early != refused
     assert held == opened and held["reason"].startswith("a text this request")
-    assert entered == refused  # date's hold, after ls went
-    assert refused["reason"].startswith("idle 2h; confirm with the user first")
+    assert entered == L._KEY_WAITS  # date's hold, after ls went: held for it, not idle
+    assert refused["reason"].startswith("idle 2h when first asked; confirm with the user first")
     assert "confirmed true" in refused["reason"]
     assert early["reason"].startswith("their yes is not heard yet")
     assert sent["status"] == "sent" and typed == [("%2", "ls", True, True)]

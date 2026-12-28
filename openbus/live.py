@@ -632,7 +632,12 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
     if held in (None, _pane_arg(fc)):
         holds = [_said(fc)] if fc.name != "press_key" else [
             k for k in meter.held if k[1] == _pane_arg(fc) and isinstance(k[0], str)]
-        return next((r for k in holds if (r := _awaiting(meter, meter.held, request, k, fc))), None)
+        refused = next(
+            (r for k in holds if (r := _awaiting(meter, meter.held, request, k, fc))), None)
+        # A key told only the text's own reason ("idle 1h") once had the voice say a busy
+        # window was idle: the key is held for the text, not for the window as it is now.
+        key = fc.name == "press_key" and refused not in (None, _NOT_HEARD)
+        return _KEY_WAITS if key else refused
     return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
         "it: tell the user it goes to one window per request and ask them to say the next one "
@@ -704,7 +709,8 @@ def _stale(meter: _Meter, request, fc, watcher) -> dict | None:
                 or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
             return None
         _ask(meter, meter.asked, request, pane, {"status": "rejected", "reason": (
-            f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
+            f"idle {_fmt_age(idle)} when first asked; confirm with the user first that they want "
+            f"it in "
             f"{_pane_name(d)}, and once they say yes to it, send it again with confirmed true")})
     refusal = _awaiting(meter, meter.asked, request, pane, fc)
     if refusal and refusal is not _NOT_HEARD:  # and each refused text, past another's yes
@@ -738,6 +744,9 @@ def _awaiting(meter: _Meter, holds: dict, request, key, fc) -> dict | None:
 _KEY_HELD = {"status": "rejected", "reason": (
     "a text this request sent here was refused, so its keys wait: send the text the user "
     "wants there with its Enter in one call, as that refusal said")}
+_KEY_WAITS = {"status": "rejected", "reason": (
+    "a text refused at this window still waits on the user's yes, so its keys wait with it: "
+    "ask the user, and once they say yes, send the key again with confirmed true")}
 _OVER = {"status": "rejected", "reason": (
     "a later request already sent what the user confirmed here; send nothing more for this one")}
 _NOT_HEARD = {"status": "rejected", "reason": (  # a retry, never a hold (_stale)

@@ -171,10 +171,28 @@ def test_a_voice_send_to_a_long_idle_pane_is_refused_once_and_the_spoken_yes_goe
     trace, _, _ = _play([[_relay("%2", words), ask], [again]], [words, "yes, send it there"])
     assert not trace.of("propose")
     [(_, status, reason), (_, sent, _)] = _statuses(trace)
-    assert status == "rejected" and reason.startswith("idle 9d; confirm with the user first")
+    assert status == "rejected" and reason.startswith("idle 9d when first asked; confirm")
     assert trace.reply(1) == ask and trace.of("turn_complete", 1) and not trace.sends(1)
     assert [pane for pane, _, _ in trace.sends(2)] == ["%2"] * confirmed
     assert sent == ("sent" if confirmed else "rejected")
+
+
+def test_a_key_held_behind_a_refused_text_says_so_not_that_the_window_is_idle():
+    """Refused twice in different words, one sent on the user's yes: a later key there still
+    waits for the other text, and says that. On a call, a Ctrl-C refused with the text's
+    "idle 1h" had the voice tell the user a window busy for minutes was idle."""
+    words = "make the retry delay configurable"
+    first, second = (call("type_in_pane", pane_id="%2", text=f"From the user (via voice): {w}")
+                     for w in (words, f"{words} please"))
+    again = call("type_in_pane", pane_id="%2",
+                 text=f"From the user (via voice): {words} please", confirmed=True)
+    trace, _, _ = _play([[first], [second], [again], [call("press_key", pane_id="%2",
+                                                           key="Escape")]],
+                        [words, f"{words} please", "yes, send it there", "stop it"])
+    statuses = _statuses(trace)
+    assert [s for _, s, _ in statuses] == ["rejected", "rejected", "sent", "rejected"]
+    assert statuses[0][2].startswith("idle 9d when first asked; confirm")
+    assert statuses[3][2].startswith("a text refused at this window still waits")
 
 
 @pytest.mark.xfail(strict=True, reason="gate: a bare yes with nothing pending")
