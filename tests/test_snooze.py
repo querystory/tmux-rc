@@ -232,7 +232,8 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     assert not store.told("%4:100", "t1")
 
     # A reset the disk cannot save: the ask sent before the snooze is sent again when the
-    # snooze ends, while the disk is still full, and saved once it recovers.
+    # snooze ends, while the disk is still full, as is a second pane's first ask in the
+    # same pass, and both are saved once it recovers.
     watcher.is_snoozed.side_effect = lambda _pid, _w: False
     mgr.evaluate()
     assert sender.send.call_count == 2 and store.told("%4:100", "t1")
@@ -240,12 +241,16 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
         full.setattr(push, "tempfile", SimpleNamespace(mkstemp=MagicMock(side_effect=OSError)))
         with pytest.raises(OSError):
             mgr.forget_turn("%4", "100")
+        watcher.states = [pane, _waiting_state("%5")]
         mgr.evaluate()  # the disk still full: the pass retries the save and still delivers
         mono += push.SETTLE_SECONDS + 1
         mgr.evaluate()
-        assert sender.send.call_count == 3 and store.told("%4:100", "t1")
+        assert sender.send.call_count == 4
+        assert store.told("%4:100", "t1") and store.told("%5:100", "t1")
+        assert "%5:100" not in json.loads((tmp_path / "push.json").read_text())["turns"]
     mgr.evaluate()
-    assert json.loads((tmp_path / "push.json").read_text())["turns"] == {"%4:100": "t1"}
+    saved = push.PushStore(tmp_path / "push.json")
+    assert saved.told("%4:100", "t1") and saved.told("%5:100", "t1")
 
 
 def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
