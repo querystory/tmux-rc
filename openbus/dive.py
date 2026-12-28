@@ -420,7 +420,7 @@ class Dive:
         # Held for the user: how it was put to them, their answer, and how it ends (Gate).
         self.cards: dict[str, tuple[dict, asyncio.Future, asyncio.Future]] = {}
         self.picture, self.seen = asyncio.Event(), asyncio.Event()
-        self.jpeg = ""
+        self.jpeg = self.sent = self.viewed = ""  # the newest, the user's next and theirs now
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()  # one ui call at a time
         self.looking = asyncio.Lock()
@@ -456,7 +456,10 @@ class Dive:
         ask, answer = secrets.token_hex(8), asyncio.get_running_loop().create_future()
         to, asks, _ = self.who(_on_pane(path)[0], fields)
         card = {"type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
-                "to": to, "asks": asks, "words": _words(fields)}
+                "pane_id": _on_pane(path)[0],
+                "to": to, "asks": asks, "words": _words(fields),
+                # Its words are all there is to it; anything else shows its request too.
+                "plain": bool(to) and _on_pane(path)[1] in ("send", "compose")}
         self.cards[ask] = card, answer, end
         gone, ok, began = asyncio.ensure_future(receive()), None, time.monotonic()
         self.rec.event("card", **{k: v for k, v in card.items() if k not in ("type", "words")},
@@ -510,10 +513,11 @@ class Dive:
             self.late.discard(end)
             await self.say(news)
 
-    async def flag(self, words: str) -> None:
-        """The user says something is wrong: mark the moment in the recording."""
+    async def flag(self, words: str) -> bool:
+        """The user says something is wrong: mark the moment in the recording, if there is one."""
         self.rec.event("flag", words=words[:500], page=self.at, screen=self.screen,
                        picture=self.rec.picture(self.jpeg))
+        return self.rec.on()
 
     def standing(self) -> str:
         """What waits for the user's Allow, and what became of the last requests."""
@@ -529,11 +533,13 @@ class Dive:
     async def told(self, action: str, data: dict) -> None:
         """What the user did on their device: answered a held request, or touched the picture."""
         if action == "dive_seen":
+            self.viewed = self.sent
             self.seen.set()
         elif action == "dive_hand":
             await self.hand(data)
-        elif action == "dive_shown":
-            self.rec.event("card_shown", id=data.get("id"), text=str(data.get("text"))[:2000])
+        elif action == "dive_shown" and (held := self.cards.get(str(data.get("id")))):
+            card, text = held[0], str(data.get("text"))[:2000]
+            self.rec.event("card_shown", id=card["id"], text=self.loggable(card["pane_id"], text))
         elif (held := self.cards.get(str(data.get("id")))) and not held[1].done():
             held[1].set_result(data.get("ok") is True)
 
@@ -667,9 +673,9 @@ class Dive:
                 self.secret = True  # until it is known not to be
                 did, sent, why = await self._step(step, mine)
                 done, saved = done + did, saved + sent
-                self.rec.event("step", **({**step, "text": "(not kept)"} if self.secret
-                                          and "text" in step else step),
-                               page=page, then=self.at, result=str(why or "ok"), requests=sent,
+                self.rec.event("step", step={**step, "text": "(not kept)"} if self.secret
+                               and "text" in step else step, page=page, then=self.at,
+                               result=str(why or "ok"), requests=sent,
                                ms=round((time.monotonic() - began) * 1000), picture=shot)
                 if why:
                     break
@@ -846,7 +852,7 @@ class Dive:
         x, y, by = (float(data.get(k) or 0) for k in ("x", "y", "by"))
         if not (0 <= x <= WIDTH and 0 <= y <= HEIGHT):
             return
-        page, shot, on = self.at, None if by else self.rec.picture(self.jpeg), None
+        page, shot, on = self.at, None if by else self.rec.picture(self.viewed), None
         # Between two steps, never inside one: a tap while a message is typed would move it.
         with suppress(StepError):  # a page still loading misses a tap; the call goes on
             async with self.hands:
@@ -874,14 +880,13 @@ class Dive:
         """The newest picture to the call at once, and to the user as soon as their device has
         drawn the last: on a slow link pictures would otherwise queue ahead of the sound."""
         async def user():
-            shown = ""
             while True:
-                if shown == self.jpeg:
+                if self.sent == self.jpeg:
                     await asyncio.sleep(0.05)
                     continue
-                shown = self.jpeg
+                self.sent = self.jpeg
                 self.seen.clear()
-                await self.tell({"type": "dive_frame", "jpeg": shown})
+                await self.tell({"type": "dive_frame", "jpeg": self.sent})
                 with suppress(TimeoutError):
                     await asyncio.wait_for(self.seen.wait(), UNSEEN_SECONDS)
         self._soon(user())

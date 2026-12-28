@@ -58,6 +58,7 @@ class Recorder:
         self._queue: queue.Queue = queue.Queue()
         self._overflowed = False
         self._picture, self._room = ("", ""), PICTURES_BYTES  # the last kept, and its name
+        self._pictures = 0
         self.thread = threading.Thread(target=self._drain, name="live-record", daemon=True)
         if session is not None:
             self.thread.start()
@@ -141,7 +142,8 @@ class Recorder:
             if not self.on() or len(data) > self._room:
                 return None
             self._room -= len(data)
-            name = f"{round((time.monotonic() - self.t0) * 1000):07d}.jpg"
+            self._pictures += 1
+            name = f"{self._pictures:04d}.jpg"
             self._picture = jpeg, name
             self._put(lambda: (self.folder / name).write_bytes(data))
         return self._picture[1] or None
@@ -214,7 +216,7 @@ def timeline(folder: Path) -> str:
                 if v not in (None, "", [], {}) and k not in ("screen", "said", "delegation_id"))
         rows.append([kind, f"[{at // 60}:{at % 60:02d}] {line}"])
     # A pane's words may hold terminal escapes; a line is one line.
-    plain = [(k, "".join(c if c.isprintable() else " " for c in line)[:600]) for k, line in rows]
+    plain = [(k, "".join(c if c.isprintable() else " " for c in line)) for k, line in rows]
     flags = [i for i, (kind, _) in enumerate(plain) if kind == "flag"]
     out = [str(folder), f"{len(flags)} flagged by the user"]
     for i in flags:
@@ -224,4 +226,6 @@ def timeline(folder: Path) -> str:
 
 
 if __name__ == "__main__":
-    print(timeline(Path(sys.argv[1]) if sys.argv[1:] else max(root().iterdir())))  # noqa: T201 - the command's output
+    calls = [Path(sys.argv[1])] if sys.argv[1:] else sorted(
+        p.parent for p in root().glob("*/events.jsonl"))
+    print(timeline(calls[-1]) if calls else f"No call is recorded in {root()}")  # noqa: T201 - the command's output

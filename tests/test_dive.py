@@ -265,12 +265,13 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                     await asyncio.sleep(0.01)
             dive._do = step
             for keys, ok in (("Yes, merge", True), ("Yes, merge", False), ("1", True)):
-                got = await dive.run([{"do": "click", "name": keys}])
+                got = await dive.run([{"do": "click", "name": keys, "page": 1}])
                 assert next(iter(dive.cards.values()))[0]["asks"] == "Merge?"
                 assert "waiting for the user" in got["reason"]
                 assert dive.standing().endswith(
                     f'Waiting for the user to tap Allow, for docs: "{keys}"')
-                await dive.told("dive_shown", {"id": "a", "text": "Allow this for docs?"})
+                await dive.told("dive_shown", {"id": next(iter(dive.cards)),
+                                               "text": "Allow this for docs?"})
                 await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": ok})
                 assert (await sending[-1]).status_code == (200 if ok else 403)
                 await asyncio.sleep(0.05)
@@ -286,7 +287,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
         ("dive", "docs", "Yes, merge", "the user tapped Cancel, so nothing went to docs"),
         ("dive", "docs", "1", "docs did not react to it: its question is still open")]
     of = dict(reversed(events))
-    assert of["step"] | {"do": "click", "name": "Yes, merge", "requests": 0} == of["step"]
+    assert of["step"]["step"] == {"do": "click", "name": "Yes, merge", "page": 1}
     assert (of["card"]["to"], of["card"]["asks"]) == ("docs", "Merge?")
     assert of["card_shown"]["text"] == "Allow this for docs?"
     assert of["card_end"]["ok"] is True
@@ -299,7 +300,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
 def test_a_card_says_what_the_request_carries():
     send, cards = through(answer=False, at="/m")
     send("POST", "/api/panes/%3/send", json={"keys": "Merge both", "enter": True, "question": "9f"})
-    assert (cards[0]["to"], cards[0]["words"]) == ("%3", "Merge both")
+    assert (cards[0]["to"], cards[0]["words"], cards[0]["plain"]) == ("%3", "Merge both", True)
     for body, words in (({"json": {"keys": "C-c", "literal": False}}, "the key C-c"),
                         ({"files": {"secret": (None, "hunter2")}}, "a password"),
                         ({"json": {"text": "x" * 510}}, "x" * 500 + "… (10 more characters)"),
@@ -314,6 +315,8 @@ def test_a_card_says_what_the_request_carries():
     assert cards[0]["words"].startswith("on machine: lab\ncwd: /x")
     assert cards[1]["words"] == "cwd: /x"
     assert "s3cret" not in str(cards)
+    send("POST", "/api/panes/%3/close", json={"keys": "Close"})
+    assert not cards[2]["plain"]  # so the card says what it does
     send, cards = through(answer=True, at="/m")
     part = b'--a\r\nContent-Disposition: form-data; name="text"\r\n'
     for kind, content in (("x", b"--"), ("form-data; boundary=a", part + b"\r\nhi"),  # cut short

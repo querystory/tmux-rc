@@ -179,8 +179,8 @@ async def main():
             await d.run([{"do": "type", "ref": await at(d, f'field "{field}"'), "text": "hunter2"}])
         await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"), "text": "zz"}])
         assert "hunter2" not in json.dumps(kept) + d.screen
-        assert [e["text"] for kind, e in kept if kind == "step"] == ["(not kept)"] * 2 + ["zz"]
-        assert [e["result"] for kind, e in kept if kind == "step"] == ["ok"] * 3
+        assert [(e["step"]["text"], e["result"]) for kind, e in kept if kind == "step"] == [
+            ("(not kept)", "ok"), ("(not kept)", "ok"), ("zz", "ok")]
         assert await d._run(d.ui, '''getComputedStyle(document.querySelector("[data-private]"))
             .webkitTextSecurity''') == "disc"
         await d._run(d.ui, 'document.getElementById("signs").remove()')

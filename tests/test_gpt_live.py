@@ -603,6 +603,7 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps():
 
     async def flag(words):
         flags.append(words)
+        return len(flags) < 2  # as when recording is off
 
     async def run(steps):
         ran.append(steps)
@@ -610,9 +611,10 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps():
     made.flag, made.run = flag, run
 
     async def go():
-        for steps in ([], [{"do": "back"}]):
+        for steps, noted in ([], "noted"), (
+                [{"do": "back"}], "not noted: calls are not being recorded"):
             assert await s.ui({"steps": steps, "problem": "the export is broken"}, {}) == {
-                "status": "ok", "problem": "noted"}
+                "status": "ok", "problem": noted}
         assert (await s.ui({"steps": [], "problem": " "}, {}))["status"] == "rejected"
     asyncio.run(go())
     assert flags == ["the export is broken"] * 2

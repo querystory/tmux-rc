@@ -467,8 +467,8 @@ class Session:
         steps, problem = args.get("steps") or [], args.get("problem")
         noted = {}
         if self.dive and isinstance(problem, str) and problem.strip():
-            await self.dive.flag(problem)
-            noted = {"problem": "noted"}
+            noted = {"problem": "noted" if await self.dive.flag(problem)
+                     else "not noted: calls are not being recorded"}
         if not self.dive or not isinstance(steps, list) or not (steps or noted) or not all(
                 isinstance(s, dict) for s in steps):
             return {"status": "rejected", "reason": "malformed call"}

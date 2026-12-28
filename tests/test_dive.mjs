@@ -49,8 +49,8 @@ demoTest("a phone sees where Dive acts, answers its card, takes over with a fing
   await page.waitForFunction(() => !document.querySelector(".dive-pointer").hidden);
   assert.ok(await seen());
 
-  say({ type: "dive_ask", id: "a", did: "Merge both", pane_id: "%48", words: "Merge both", request: "POST /x" });
-  say({ type: "dive_ask", id: "a", did: "Send", to: "refunds · shop-api", asks: "Merge both?", words: "line\n".repeat(90), request: "POST /x" });
+  say({ type: "dive_ask", id: "a", did: "Merge both", to: "refunds · shop-api", asks: "Merge both?", words: "Merge both", request: "POST /x" });
+  say({ type: "dive_ask", id: "a", did: "Send", to: "refunds · shop-api", asks: "Merge both?", plain: true, words: "line\n".repeat(90), request: "POST /x" });
   await page.waitForFunction(() => /line/.test(document.querySelector(".dive-ask").textContent));
   // Who gets it and what it asked lead.
   const card = await page.locator(".dive-ask").innerText();

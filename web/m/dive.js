@@ -57,7 +57,7 @@ export function setupDive({ stage, licon, send, stop }) {
     // Then what the daemon is holding, as "did" is only Dive's: its bare request if no words say it.
     const head = card.querySelector("strong"), rest = card.querySelector("small");
     head.textContent = ask.to ? `Allow this for ${ask.to}?` : `Allow "${ask.did}"?`;
-    rest.textContent = [ask.asks && `It asks: ${ask.asks}`, ask.words !== ask.did && `Button: ${ask.did}`, ask.words && `Sends: ${ask.words}`, !(ask.to && ask.words) && ask.request].filter(Boolean).join("\n");
+    rest.textContent = [ask.asks && `It asks: ${ask.asks}`, ask.words !== ask.did && `Button: ${ask.did}`, ask.words && `Sends: ${ask.words}`, !ask.plain && ask.request].filter(Boolean).join("\n");
     if (told !== id) { told = id; send({ action: "dive_shown", id, text: `${head.textContent}\n${rest.textContent}` }); }
     card.querySelectorAll("button").forEach((b) => { b.onclick = () => { asks.delete(id); send({ action: "dive_answer", id, ok: b.className === "primary" }); paintAsk(); }; });
   }
