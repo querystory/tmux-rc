@@ -12,6 +12,7 @@ from openbus import handoff, live_chat, llm, llm_compatible, quick_read
 from openbus import live as L
 from openbus import live_providers as P
 from tests.test_gpt_live import Browser, Connection, Watcher, Wire, typed  # noqa: F401 - a fixture
+from tests.test_live_chat import _Browser as ChatBrowser
 
 DIRECT = {name: {name: "example"} for name in llm_compatible._DIRECT} | {
     "TMUXRC_NO_LLM": {"TMUXRC_NO_LLM": "1"},
@@ -150,17 +151,21 @@ def test_chat_wire_shapes():
     assert body["messages"][2] == CALL  # whole: the model's signed reasoning goes back with it
     assert body["messages"][3] == {"role": "tool", "tool_call_id": "c1",
                                    "content": '{"status": "sent"}'}
-    client.answers.append(answer("Hello.", cost=0.25))
 
-    async def turn():
+
+def test_a_chats_cost_is_what_was_billed_not_the_rate_card():
+    client = Client(answer("Hello.", prompt_tokens=100, completion_tokens=9, cost=0.25))
+    chat = live_chat._OpenRouter(P.OPENROUTER_CHAT, "sys", client)
+    meter = L._Meter("s", "a", P.OPENROUTER_CHAT, text=True)
+    browser = ChatBrowser(meter)
+
+    async def go():
+        receiver = asyncio.create_task(L._receiver(browser, chat, Watcher(), meter))
         await chat.send_text("hi")
-        async for event in chat.events():
-            if event.kind == "usage":
-                return event
-    usage = L._LiveUsage(P.OPENROUTER_CHAT.rates)
-    event = asyncio.run(turn())
-    usage.set(event.usage, event.cost)
-    assert usage.cost() == 1.0  # what was billed, not the rate card
+        await asyncio.wait_for(browser.done.wait(), 5)
+        receiver.cancel()
+    asyncio.run(go())
+    assert meter.usage.cost() == 0.25
 
 
 def test_chat_out_of_credits_ends_it_in_plain_words():
@@ -178,7 +183,9 @@ def heard(words, role="input", at=0):
             "end_ms": at}
 
 
-HANDOFF = {"type": "session.delegation.created", "delegation": {"id": "d1", "target": "client"}}
+def handed(id_, at):
+    return {"type": "session.delegation.created", "offset_ms": at,
+            "delegation": {"id": id_, "target": "client"}}
 
 
 def relayed(client, events=()):
@@ -192,21 +199,21 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
     """The request is what was said, last words after the handoff included; the tool runs
     through the shared handler, under voice's rules; the result names its delegation."""
     client = Client(answer(CALL, cost=0.5), answer("It is running. " * 40, cost=0.25))
-    s = relayed(client, [heard("Tell the shell to "), HANDOFF, heard("run make.")])
+    s = relayed(client, [heard("Tell the shell to "), handed("d1", 900),
+                         heard("run make.", at=500)])
     s.spoke, end_turn = asyncio.Queue(), s.meter.end_turn
     s.meter.end_turn = lambda: end_turn() or s.spoke.put_nowait(1)
 
     async def go():
-        workers = [asyncio.create_task(w) for w in s.workers()]
+        worker = asyncio.create_task(s.execute())
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
         await asyncio.wait_for(s.spoke.get(), 5)
         await s.send_text("and now?")  # typed: the next request, on the same conversation
         client.answers.append(answer("Passed."))
         await asyncio.wait_for(s.spoke.get(), 5)
-        for worker in workers:
-            worker.cancel()
-        await asyncio.gather(*workers, *L._tasks, return_exceptions=True)
+        worker.cancel()
+        await asyncio.gather(worker, *L._tasks, return_exceptions=True)
     asyncio.run(go())
     assert "User: Tell the shell to run make." in client.messages(0)[1]["content"][0]["text"]
     assert [args[:2] for args in typed] == [("%1", "make")]
@@ -217,24 +224,42 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
     assert s.meter.usage.cost() == 0.75
 
 
-def test_a_request_made_while_another_is_worked_keeps_its_own_words(monkeypatch):
-    s = relayed(Client())
-    s.SETTLED_SECONDS = 0.05
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.3)
+def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
+    """Two handoffs before either's captions, a typed turn, then one nobody was heard in: each
+    is worked in its turn on what was said up to it."""
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.6)
+    client = Client(*[answer("Done.") for _ in range(3)])
+    s = relayed(client, [
+        handed("d1", 900), handed("d2", 1900), heard("check the "), heard("read ", at=1000),
+        heard("shell", at=500), heard("the report", at=1500)])
 
     async def go():
-        collector = asyncio.create_task(s.collect())  # with nothing working them yet
-        for id_, words in (("d1", "check the shell"), ("d2", "read the report"), ("d3", "")):
-            s.said("user", words, new=True)
-            s.handed_off({"delegation": {"id": id_}})
-            await asyncio.sleep(0.2)
-        await asyncio.sleep(0.3)
-        collector.cancel()
+        with pytest.raises(G.ProviderError, match="connection_closed"):
+            await s.receive()
+        await s.send_text("which one was it?")
+        s.handed_off(handed("d3", 2900))
+        worker = asyncio.create_task(s.execute())
+        async with asyncio.timeout(5):
+            while len(s.ws.sent) < 4:
+                s.ws.wrote.clear()
+                await s.ws.wrote.wait()
+        worker.cancel()
+        with pytest.raises(G.ProviderError, match="terminal_queue_full"):
+            for _ in range(17):
+                s.handed_off(handed("d4", 3900))
+    write = s.ws.send
+    s.ws.wrote = asyncio.Event()
+
+    async def sent(data):
+        await write(data)
+        s.ws.wrote.set()
+    s.ws.send = sent
     asyncio.run(go())
-    queued = [s.work.get_nowait() for _ in range(s.work.qsize())]
-    assert [(d, t.partition("]\n")[2]) for d, t, _ in queued] == [
-        ("d1", "User: check the shell"), ("d2", "User: read the report")]
-    assert [(e["delegation_id"], e["content"]) for e in s.ws.sent] == [("d3", s.UNHEARD)]
+    asked = [m["content"][0]["text"] for m in client.messages() if m["role"] == "user"]
+    assert [a.rpartition("User: ")[2] for a in asked] == [
+        "check the shell", "read the report", "which one was it?"]
+    assert [(e["delegation_id"], e["content"]) for e in s.ws.sent] == [
+        ("d1", "Done."), ("d2", "Done."), (None, "Done."), ("d3", s.UNHEARD)]
 
 
 def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):

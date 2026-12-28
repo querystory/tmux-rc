@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import itertools
 import json
 import logging
 import math
@@ -414,7 +415,7 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
-                self.said(role, event["delta"], new=new)
+                self.said(role, event["delta"], start, new=new)
                 # The user speaking: the phone drops the voice it has queued beyond what it
                 # is playing now. GPT-Live stops its own speech when talked over but sends no
                 # event for it, and its docs leave the queue to the client, which played out
@@ -476,15 +477,11 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
-    def said(self, role, words, *, new):
+    def said(self, role, words, start, *, new):
         """Words of the conversation: the managed backend is given them by GPT-Live itself."""
 
     def handed_off(self, event):
         """A delegation: the managed backend has already begun on it."""
-
-    def workers(self):
-        """What runs beside the voice for the whole session."""
-        return [self.execute()]
 
     async def execute(self):
         while True:
@@ -536,12 +533,11 @@ class Relayed(Session):
     it runs through OpenRouter, whose managed backend holds 16,384 characters of instructions,
     less than the prompt and one screen, and keeps the panes as they stood at the start.
 
-    A handoff carries no task text, so its request is what was said since the last one, taken
-    as it is made: words said while an earlier request is worked are the next one's. The chat
-    model keeps the rest as its own history."""
+    A handoff carries no task text, so its request is what was said since the one before it, up
+    to its own place on the audio clock, which the captions are stamped with too. The chat model
+    keeps the rest as its own history."""
 
-    # Captions trail the voice, so a handoff can come before the request's last words. They
-    # are in once none has landed for this long.
+    # Captions trail the voice: a request's are in once none has landed for this long.
     SETTLED_SECONDS = 0.4
     REQUEST = ("[Voice conversation since the last request, as transcribed. Do what the user "
                "asks for in it.]")
@@ -552,11 +548,7 @@ class Relayed(Session):
     def __init__(self, ws, browser, watcher, meter, chat):
         super().__init__(ws, browser, watcher, meter)
         self.chat = chat
-        self.dialog, self.said_at = [], 0.0
-        self.handoffs = asyncio.Queue()
-
-    def workers(self):
-        return [self.collect(), self.execute()]
+        self.dialog, self.said_at = [], 0.0  # captions no request has taken: (start, role, words)
 
     async def send_text(self, text, images=()):
         if not self.closing:
@@ -575,36 +567,36 @@ class Relayed(Session):
         """None here: a hint can come back transcribed as the user's words (Session._hint), and
         those words are what the chat model acts on. It has the panes itself."""
 
-    def said(self, role, words, *, new):
-        if new or not self.dialog or self.dialog[-1][0] != role:
-            self.dialog.append((role, ""))
-        self.dialog[-1] = (role, self.dialog[-1][1] + words)
-        if role == "user":
-            self.said_at = time.monotonic()
-
-    def _heard(self):
-        return any(role == "user" and words.strip() for role, words in self.dialog)
+    def said(self, role, words, start, *, new):
+        self.dialog.append((start, role, f"\n{words}" if new else words))
+        self.said_at = time.monotonic()
 
     def handed_off(self, event):
-        self.handoffs.put_nowait(event["delegation"]["id"])
+        # With no place given, all that was said by now is its own.
+        at = event.get("offset_ms", max((start for start, *_ in self.dialog), default=0) + 1)
+        try:
+            self.work.put_nowait((event["delegation"]["id"], at, ()))
+        except asyncio.QueueFull:
+            raise ProviderError({"code": "terminal_queue_full"}) from None
 
-    async def collect(self):
-        """Each handoff's request, taken in turn while the ones before it are worked."""
-        while True:
-            delegation = await self.handoffs.get()
-            deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
-            while (not self._heard()
-                   or time.monotonic() - self.said_at < self.SETTLED_SECONDS):
-                if time.monotonic() >= deadline:
-                    break
-                await asyncio.sleep(0.05)
-            if not self._heard():
-                await self._say(delegation, self.UNHEARD)
-                continue
-            dialog, self.dialog = self.dialog, []
-            names = {"user": "User", "model": "Voice assistant"}
-            await self.work.put((delegation, self.REQUEST + "".join(
-                f"\n{names[role]}: {words.strip()}" for role, words in dialog), ()))
+    async def _request(self, at):
+        """What was said before `at`, or None if the user is not in it."""
+        def heard():
+            return any(role == "user" and start < at and words.strip()
+                       for start, role, words in self.dialog)
+        deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
+        while not heard() or time.monotonic() - self.said_at < self.SETTLED_SECONDS:
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.05)
+        if not heard():
+            return None
+        mine = [line for line in self.dialog if line[0] < at]
+        self.dialog = [line for line in self.dialog if line[0] >= at]
+        return self.REQUEST + "".join(
+            f"\n{'User' if role == 'user' else 'Voice assistant'}: "
+            + "".join(words for *_, words in lines).strip()
+            for role, lines in itertools.groupby(mine, key=lambda line: line[1]))
 
     async def _say(self, delegation, text):
         for part in textwrap.wrap(text, self.APPEND_CHARS):
@@ -617,6 +609,9 @@ class Relayed(Session):
             delegation, text, images = await self.work.get()
             if delegation is None:  # typed: a request of its own (live._Meter.asking)
                 self.meter.answered = True
+            elif not (text := await self._request(text)):  # until now, its place on the clock
+                await self._say(delegation, self.UNHEARD)
+                continue
             await self.chat.send_text(text, images)
             reply = []
             async for event in events:
@@ -709,7 +704,7 @@ async def _run(browser, watcher, meter):
             tasks = [
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
-                *map(asyncio.create_task, session.workers()),
+                asyncio.create_task(session.execute()),
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
             ]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

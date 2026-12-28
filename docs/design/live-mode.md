@@ -99,7 +99,9 @@ instructions, about our prompt before any pane, cannot be given newer panes once
 starts, and is refused to accounts that attach their own OpenAI key. So the voice hands work
 to tmux-rc (client delegation), and the chat model does it: same prompt, same tools, same
 guarded dispatcher and audit. A handoff carries no task text, so the request is the transcript
-since the last one, taken once no caption has landed for 0.4 s, since captions trail the voice.
+since the last one, up to the handoff's own time on the audio clock, which every caption
+carries too: two quick requests keep their own words. It is taken once no caption has landed
+for 0.4 s, since captions trail the voice.
 The answer goes back for the voice to say. Requests are worked one at a time, in order. The
 voice gets no pane hints here: GPT-Live has captioned one as the user's words, and here those
 words are what the backend acts on.

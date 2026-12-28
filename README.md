@@ -20,7 +20,8 @@ install](#run-it-as-a-service)).
 
 Two lines, on the machine where your tmux runs, with a key from
 [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys). Use a terminal outside tmux:
-tmux-rc has a model read every tmux pane, and a key typed in one would be read too.
+tmux-rc has a model read every tmux pane, and a key typed in one would be read too. (An
+`export` also stays in your shell's history: the clone install keeps the key in a file.)
 
 ```bash
 export OPENROUTER_API_KEY=your-key
@@ -60,7 +61,7 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 **No key at all?** `TMUXRC_NO_LLM=1` in their place runs heuristics-only: every pane, its live
 terminal and manual control, with limited status hints, and no model reading the panes. Chat and voice stay off too, unless
-you turned them on with your own keys.
+you turned them on with your own keys: `TMUXRC_LIVE_MODE=0` turns those off.
 
 ### Install it from a clone
 
