@@ -353,12 +353,13 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) 
   chips: () => [...WIDE.matches ? filter.map((f) => ["State", f, SHOW[f]]) : [], ...scope.tools.map((t) => ["Agent", `agent:${t}`, t])],
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
-// A push marks the entry it leaves `under` when what it adds is a scratch page over it (viewScratch's
-// `viewer`), and clears it otherwise, as that drops the page that was ahead (pageAhead).
-const writeHash = (next, how = "replace", state = history.state) => {
+// Every move the app makes. A push marks the entry it leaves `under` when what it adds is a scratch page
+// over it (viewScratch's `viewer`), and clears it otherwise, as that drops the page that was ahead (pageAhead).
+const moveTo = (url, how, state) => {
   if (how === "push") history.replaceState({ ...history.state, under: !!state?.viewer }, "");
-  history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
+  history[`${how}State`](state, "", url);
 };
+const writeHash = (next, how = "replace", state = history.state) => moveTo(next ? `#${next}` : location.pathname + location.search, how, state);
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
@@ -1295,12 +1296,12 @@ $("send-cancel").onclick = () => $("send-dialog").close();
 // The page leaves the URL: Back to the view it was opened from when the viewer added the entry, else
 // replaced. Straight to that view's entry, over the page's own moves in its frame (each adds an entry, unseen from here);
 // without the Navigation API a Back may land on one, still naming the page, so it is replaced then.
-// Not a close queued before a reopen.
-const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
+// Not a close queued before a reopen. Cleared in place, the pane under it resumes here (route() resumes it when history moves).
+const unview = () => viewer.open || !parseHash(location.hash).open || (writeHash(formatHash({ ...parseHash(location.hash), open: null })), restartDetail());
 viewer.addEventListener("close", () => {
   if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;
-  if (!back) { if (parseHash(location.hash).open) restartDetail(); return unview(); } // closed in place: the pane under it resumes (route() does when history moves)
+  if (!back) return unview();
   if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
   setTimeout(unview, 300);
 });
@@ -1792,8 +1793,8 @@ function fitTo(id, cols) {
 // once rendered, a retry, or the one a stale reply held up).
 const fitDue = () => { if (!fitCols && !fitBusy && terminalVisible()) fitTo(active, termCols()); };
 // Mid-gesture sizes coalesce: while a report is in flight its reply measures again.
-const refit = () => { const cols = !fitBusy && terminalVisible() && termCols(); if (cols && cols !== fitCols) fitTo(active, cols); };
-const refitNow = () => { if (terminalVisible()) fitTo(active, termCols()); }; // this terminal, measured now
+const refit = () => { const cols = !fitBusy && terminalVisible() && !unseen() && termCols(); if (cols && cols !== fitCols) fitTo(active, cols); };
+const refitNow = () => { if (terminalVisible() && !unseen()) fitTo(active, termCols()); }; // this terminal, measured now
 function pickFit(v) {
   if (v) fitPicks[paneKey(active)] = v; else delete fitPicks[paneKey(active)];
   store("tmuxrc-fit-picks", JSON.stringify(fitPicks)); paintFit(); refitNow();
@@ -3527,7 +3528,7 @@ window.addEventListener("hashchange", route);
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
 const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
-  history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
+  moveTo(url, how, how === "replace" ? history.state : null); route();
 };
 // iOS opens a declarative push's address (push.py) only to start the app: tapped while the
 // home-screen app runs, in view or behind another app, it leaves the app on its screen, and

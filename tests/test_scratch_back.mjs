@@ -110,10 +110,14 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.waitForFunction((h) => location.hash === h, PANE);
       await page.context().close();
     });
-    await t.test("a page over a pane pauses its activity until it closes", async () => {
+    for (const way of ["its Back", "its Back, once its page moved, without the Navigation API"]) await t.test(`a page over a pane pauses its activity until it closes: ${way}`, async () => {
       let seq = 0, asked = 0;
-      const page = await open(PANE, edited((state) => ({ ...state, panes: state.panes.map((p) => p.pane_id === "%5" ? { ...p, events_seq: seq, headline: `Step ${seq}` } : p) })));
+      const page = await open(PANE, async (p) => {
+        if (way.endsWith("API")) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
+        await edited((state) => ({ ...state, panes: state.panes.map((q) => q.pane_id === "%5" ? { ...q, events_seq: seq, headline: `Step ${seq}` } : q) }))(p);
+      });
       await tap(page);
+      if (way.endsWith("API")) { await frame(page).click(); await page.waitForFunction(() => document.querySelector("#scratch-viewer iframe").loads === 2); }
       page.on("request", (r) => { if (r.url().includes("/events")) asked++; });
       seq = 1; await refresh(page); await page.waitForFunction(() => document.body.textContent.includes("Step 1")); // the new sequence, drawn under the page
       assert.equal(asked, 0);
