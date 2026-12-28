@@ -94,6 +94,8 @@ globalThis.divePage ||= (() => {
     const el = byRef.get(id)?.el;
     return el?.isConnected && seen(el) && (called == null || lasting(nameOf(el)) === lasting(called)) ? el : refuse(`${id} has just changed`);
   }
+  // A point as the browser counts it: a page in a frame has the app's zoom as its own scale.
+  const shown = ({ x, y }) => ({ x: x * devicePixelRatio, y: y * devicePixelRatio });
   // Where to point for a step on `id`, brought into view first; or why it can't be done.
   function place(id, called, { type = false } = {}) {
     const el = find(id, called), link = el.closest("a[href]");
@@ -103,7 +105,8 @@ globalThis.divePage ||= (() => {
     if (reachable(el) !== true) el.scrollIntoView({ block: "center", behavior: "instant" });
     if (reachable(el) !== true) refuse(`${id} is covered by what is open over it: close that first`);
     if (type) wrote = el.closest("form");
-    return { ...middle(el), select: el.tagName === "SELECT" };
+    const box = widest(el); // whose middle is what was found reachable
+    return { ...shown({ x: box.left + box.width / 2, y: box.top + box.height / 2 }), select: el.tagName === "SELECT" };
   }
   // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.
@@ -128,7 +131,7 @@ globalThis.divePage ||= (() => {
     const el = at ? all.findLast((e) => e.contains(at)) : free.length < 2 ? free[0] : refuse("more than one area scrolls: give the number of the one you mean");
     if (!el) refuse("nothing scrolls there: all of it is on screen");
     if (!open(el)) refuse("that area is covered by what is open over it: close that first");
-    return middle(el);
+    return shown(middle(el));
   }
   // Drawn and quiet: no change for a beat, or a second at most (an app that never stops moving).
   const settled = () => new Promise((resolve) => {

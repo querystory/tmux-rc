@@ -118,6 +118,21 @@ async def main():
         await click(d, "link", "Scratch")
         await click(d, "Prompt A/B sweep")
         await at(d, "Download")
+        # A box in the page, half off its edge, is pressed where it shows; and not at all
+        # once a menu of the app's covers it, though not the middle of the page.
+        _, page = await d._frames()
+        await d._on(page["id"], '''meant(0, document.body.insertAdjacentHTML("beforeend",
+            "<input type=checkbox aria-label=Agreed style='position: fixed; left: -40px; "
+            + "bottom: 9px; width: 120px; height: 40px'>"))''')
+        await click(d, 'checkbox "Agreed"')
+        row = await at(d, 'checkbox "Agreed" [checked')
+        await d._run(d.ui, '''(() => { const menu = document.createElement("div");
+            menu.style = "position: fixed; inset: auto auto 0 0; z-index: 99; padding: 150px 60px";
+            document.elementFromPoint(700, 600).parentElement.append(menu);
+            setTimeout(() => menu.remove(), 3000); })()''')
+        assert "covered or gone" in (await d.run([{"do": "click", "ref": row}]))["reason"]
+        assert 'checkbox "Agreed" [checked' in await d.look()
+        await asyncio.sleep(3)
         await tap(d, "document.getElementById('viewer-get')")
         assert "own tmux-rc" in await d._run(
             d.ui, "document.getElementById('viewer-notice').innerText")
