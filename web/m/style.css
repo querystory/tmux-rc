@@ -1132,8 +1132,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 
 .atlas-filter img { object-fit: contain; }
 /* Below the wide layout the dashboard opens on its cards: its filter row folds behind the
-   list's filter button, which moves into its header (app.js placePill) and opens the same
-   menu, where Agent, Session and Account apply and the list's State and Sort by do not.
+   filter button beside search, whose menu has Agent, Session and Account here, not State or Sort by.
    Wide, the dashboard keeps its own session select, so the menu leaves Session out. */
 #side-filter-picker [aria-label="Session"] { display: none; }
 @media (max-width: 1099px) {
@@ -1699,7 +1698,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
   .fg-hud::before { grid-row: stats / key; margin: -14px -52px -8px -10px; } /* the fade backs the counts too */
   .fg-legend { margin-right: -42px; } .fg-key { font-size: 8.5px; gap: 3px 10px; }
   /* Under the page's bar, as every view, edge to edge: so no full screen. */
-  .fg-view { margin: -12px -16px -20px; } .fg-box { border: 0; border-radius: 0; } .fg-tools > button:first-of-type { display: none; }
+  .fg-view { margin: -4px -16px -20px; } .fg-box { border: 0; border-radius: 0; } .fg-tools > button:first-of-type { display: none; }
 }
 /* Full screen (graph.js): the view over everything, edge to edge inside the safe area. */
 .fg-view.full { position: fixed; inset: 0; z-index: 40; min-height: 0; background: var(--surface); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }

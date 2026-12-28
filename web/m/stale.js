@@ -169,7 +169,7 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     stopped = data.stopped || []; memory = data.memory || {};
     render();
   };
-  // What the app's search finds among those stopped (the idle are panes, in its list), each a row that opens its reader.
+  // What the app's search finds among those stopped (the idle are panes, in its list).
   const hits = (query) => stopped.filter((x) => query && hasWords([title(x), x.cwd, x.headline, x.session_summary, x.verdict?.about].join(" "), query))
     .map((x) => ({ key: keyOf(x), row: `<button type="button" data-read="${esc(keyOf(x))}">${licon("history")}<span>${esc(title(x))}</span><time>${since({ state_since: x.stopped_at })}</time></button>` }));
   return { card, update, hits, read };

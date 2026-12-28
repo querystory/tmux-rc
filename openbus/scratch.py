@@ -989,8 +989,7 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
 
 
 def searched(listed: list[dict], under: str = "") -> list[dict]:
-    """The gallery's pages, or the archive's (`under` it), for the app's search: each as the
-    app links it, with the words its card shows, its maker's once resolved."""
+    """Each page as the app links it, `under` its shelf, with the words its search looks in."""
     return [{**_link(i, i["updated"]), "href": under + i["href"],
              "words": " ".join(i.get(k) or "" for k in ("title", "description", "who", "where"))}
             for i in listed]

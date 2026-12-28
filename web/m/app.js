@@ -683,8 +683,8 @@ function renderPhoneList(subset) {
 
 // WebKit lays the dashboard out short for a moment when a repaint swaps nodes under its
 // container query (#landing-main), and that clamps the scroll: a phone at the bottom of the
-// page lands near the top on every poll. A repaint keeps the position it found, and puts the
-// filter back in a view's head it may have rebuilt (placePill).
+// page lands near the top on every poll. A repaint keeps the position it found, and places the
+// filter of a view it may have built (placePill).
 const steady = (paint) => (...args) => {
   const landing = $("landing"), top = landing.scrollTop;
   try { return paint(...args); } finally { placePill(); if (landing.scrollTop !== top) landing.scrollTop = top; }
