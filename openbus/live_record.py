@@ -81,18 +81,17 @@ class Recorder:
 
     def _drain(self) -> None:
         while (fn := self._queue.get()) is not None:
-            if self._files is not None:
-                try:
-                    fn()
-                except Exception:  # best-effort: whatever failed, the session goes on
-                    logger.warning("[live] recording to %s failed; stopped", self.folder,
-                                   exc_info=True)
-                    self._finish()
+            try:
+                fn()
+            except Exception:  # best-effort: whatever failed, the session goes on
+                logger.warning("[live] recording to %s failed; stopped", self.folder,
+                               exc_info=True)
+                break
         self._finish()
 
     def _finish(self) -> None:
         """Flush and finish every file (wave patches its header here)."""
-        files, self._files = self._files or {}, None
+        files, self._files = self._files, {}
         for f in files.values():
             try:
                 f.close()
@@ -137,6 +136,8 @@ class Recorder:
     def picture(self, jpeg: str) -> str | None:
         """Keep a picture the user was shown (base64); its file's name, or None if not kept. A
         screen that has not changed since is one file."""
+        if not jpeg:
+            return None
         if jpeg != self._picture[0]:
             data = base64.b64decode(jpeg)
             if not self.on() or len(data) > self._room:
@@ -146,7 +147,7 @@ class Recorder:
             name = f"{self._pictures:04d}.jpg"
             self._picture = jpeg, name
             self._put(lambda: (self.folder / name).write_bytes(data))
-        return self._picture[1] or None
+        return self._picture[1]
 
     def mic(self, pcm: bytes, dropped: str | None = None, client_lost_ms=0) -> None:
         """One browser frame as received, and whether it was handed to the provider. Even
@@ -226,6 +227,6 @@ def timeline(folder: Path) -> str:
 
 
 if __name__ == "__main__":
-    calls = [Path(sys.argv[1])] if sys.argv[1:] else sorted(
-        p.parent for p in root().glob("*/events.jsonl"))
-    print(timeline(calls[-1]) if calls else f"No call is recorded in {root()}")  # noqa: T201 - the command's output
+    calls = [Path(sys.argv[1], "events.jsonl")] if sys.argv[1:] else root().glob("*/events.jsonl")
+    last = max(calls, key=lambda p: p.stat().st_mtime, default=None)
+    print(timeline(last.parent) if last else f"No call is recorded in {root()}")  # noqa: T201 - the command's output

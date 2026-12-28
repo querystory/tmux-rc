@@ -270,8 +270,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                 assert "waiting for the user" in got["reason"]
                 assert dive.standing().endswith(
                     f'Waiting for the user to tap Allow, for docs: "{keys}"')
-                await dive.told("dive_shown", {"id": next(iter(dive.cards)),
-                                               "text": "Allow this for docs?"})
+                await dive.told("dive_shown", {"id": next(iter(dive.cards))})
                 await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": ok})
                 assert (await sending[-1]).status_code == (200 if ok else 403)
                 await asyncio.sleep(0.05)
@@ -289,7 +288,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     of = dict(reversed(events))
     assert of["step"]["step"] == {"do": "click", "name": "Yes, merge", "page": 1}
     assert (of["card"]["to"], of["card"]["asks"]) == ("docs", "Merge?")
-    assert of["card_shown"]["text"] == "Allow this for docs?"
+    assert of["card_shown"]["id"] == of["card"]["id"]
     assert of["card_end"]["ok"] is True
     # At a password prompt, whatever is sent may be one.
     dive.state = b'{"panes": [{"pane_id": "%1", "secret": true}]}'

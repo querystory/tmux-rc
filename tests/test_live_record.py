@@ -8,6 +8,7 @@ import json
 import math
 import struct
 import threading
+import time
 import wave
 
 import pytest
@@ -174,6 +175,10 @@ def test_a_failing_disk_never_breaks_the_session(state, caplog, monkeypatch):
     state.write_text("")  # a file where the recordings go: no folder can be made
     rec = live_record.start("s1", gpt_live.ENTRY)
     rec.mic(tone(40))  # logged once, then every write is a no-op
+    until = time.monotonic() + 5
+    while rec.on() and time.monotonic() < until:
+        time.sleep(0.01)
+    assert not rec.on()  # so nobody is told that it was noted
     rec.event("end")
     done(rec)
     rec.mic(tone(40))  # after the end too

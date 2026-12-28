@@ -30,7 +30,7 @@ async function dived(api) {
   await page.getByText("Dive", { exact: true }).click();
   await page.waitForFunction(() => /Listening/.test(document.querySelector("#voice-status").textContent));
   const say = (message) => daemon.send(JSON.stringify(message));
-  say({ type: "dive_frame", jpeg: await page.evaluate(() => { const c = new OffscreenCanvas(1120, 700); c.getContext("2d").fillRect(0, 0, 9, 9); return c.convertToBlob({ type: "image/jpeg" }).then((b) => b.arrayBuffer()).then((b) => btoa(String.fromCharCode(...new Uint8Array(b)))); }) });
+  say({ type: "dive_frame", n: 7, jpeg: await page.evaluate(() => { const c = new OffscreenCanvas(1120, 700); c.getContext("2d").fillRect(0, 0, 9, 9); return c.convertToBlob({ type: "image/jpeg" }).then((b) => b.arrayBuffer()).then((b) => btoa(String.fromCharCode(...new Uint8Array(b)))); }) });
   await page.waitForFunction(() => document.querySelector("#dive canvas").width === 1120);
   const told = async (action, n = 1) => { // once it has all come over the socket
     for (let i = 0; i < 50 && sent.filter((m) => m.action === action).length < n; i++) await page.waitForTimeout(50);
@@ -50,13 +50,14 @@ demoTest("a phone sees where Dive acts, answers its card, takes over with a fing
   assert.ok(await seen());
 
   say({ type: "dive_ask", id: "a", did: "Merge both", to: "refunds · shop-api", asks: "Merge both?", words: "Merge both", request: "POST /x" });
+  await page.waitForFunction(() => /POST \/x/.test(document.querySelector(".dive-ask").textContent)); // its words may not say what it does
   say({ type: "dive_ask", id: "a", did: "Send", to: "refunds · shop-api", asks: "Merge both?", plain: true, words: "line\n".repeat(90), request: "POST /x" });
   await page.waitForFunction(() => /line/.test(document.querySelector(".dive-ask").textContent));
   // Who gets it and what it asked lead.
   const card = await page.locator(".dive-ask").innerText();
   assert.match(card, /^Allow this for refunds · shop-api\?\nIt asks: Merge both\?\nButton: Send\nSends: line/);
   assert.doesNotMatch(card, /POST/); // said in words above
-  assert.match((await told("dive_shown", 1)).at(-1).text, /^Allow this for refunds · shop-api\?\nIt asks: /);
+  assert.equal((await told("dive_shown")).at(-1).id, "a");
   await page.locator(".dive-ask").hover();
   await page.mouse.wheel(0, 200); // reads on in a long card, and is no scroll of the desktop
   await page.waitForFunction(() => document.querySelector(".dive-ask").scrollTop > 0);
@@ -69,6 +70,7 @@ demoTest("a phone sees where Dive acts, answers its card, takes over with a fing
   const [tap] = await told("dive_hand");
   assert.ok(Math.abs(tap.x - (1120 - 220)) < 30, JSON.stringify(tap)); // the zoomed view's middle, not the picture's
   assert.equal(tap.by, undefined);
+  assert.equal(tap.n, 7); // the picture it was made on
 
   await page.locator("#voice-dialog").press("Escape");
   assert.equal((await told("stop", 0)).length, 0);

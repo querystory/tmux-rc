@@ -420,7 +420,8 @@ class Dive:
         # Held for the user: how it was put to them, their answer, and how it ends (Gate).
         self.cards: dict[str, tuple[dict, asyncio.Future, asyncio.Future]] = {}
         self.picture, self.seen = asyncio.Event(), asyncio.Event()
-        self.jpeg = self.sent = self.viewed = ""  # the newest, the user's next and theirs now
+        self.jpeg = ""
+        self.frames = deque(maxlen=8)  # the last sent to the user, by number: a tap names its own
         self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()  # one ui call at a time
         self.looking = asyncio.Lock()
@@ -456,7 +457,6 @@ class Dive:
         ask, answer = secrets.token_hex(8), asyncio.get_running_loop().create_future()
         to, asks, _ = self.who(_on_pane(path)[0], fields)
         card = {"type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
-                "pane_id": _on_pane(path)[0],
                 "to": to, "asks": asks, "words": _words(fields),
                 # Its words are all there is to it; anything else shows its request too.
                 "plain": bool(to) and _on_pane(path)[1] in ("send", "compose")}
@@ -525,21 +525,24 @@ class Dive:
                  for card, *_ in self.cards.values()]
         return "\n".join([*self.news, *self.running.values(), *waits])
 
+    def _frame(self) -> dict:
+        n = self.frames[-1][0] + 1 if self.frames else 1
+        self.frames.append((n, self.jpeg))
+        return {"type": "dive_frame", "n": n, "jpeg": self.jpeg}
+
     def showing(self) -> list[dict]:
         """What a device that comes back has missed: the picture, and all that waits on it now."""
-        return [{"type": "dive_back"}, {"type": "dive_frame", "jpeg": self.jpeg},
+        return [{"type": "dive_back"}, self._frame(),
                 *(card for card, *_ in self.cards.values())]
 
     async def told(self, action: str, data: dict) -> None:
         """What the user did on their device: answered a held request, or touched the picture."""
         if action == "dive_seen":
-            self.viewed = self.sent
             self.seen.set()
         elif action == "dive_hand":
             await self.hand(data)
-        elif action == "dive_shown" and (held := self.cards.get(str(data.get("id")))):
-            card, text = held[0], str(data.get("text"))[:2000]
-            self.rec.event("card_shown", id=card["id"], text=self.loggable(card["pane_id"], text))
+        elif action == "dive_shown":  # as its "card" event has it
+            self.rec.event("card_shown", id=str(data.get("id"))[:16])
         elif (held := self.cards.get(str(data.get("id")))) and not held[1].done():
             held[1].set_result(data.get("ok") is True)
 
@@ -852,7 +855,8 @@ class Dive:
         x, y, by = (float(data.get(k) or 0) for k in ("x", "y", "by"))
         if not (0 <= x <= WIDTH and 0 <= y <= HEIGHT):
             return
-        page, shot, on = self.at, None if by else self.rec.picture(self.viewed), None
+        page, shot, on = self.at, None if by else self.rec.picture(
+            dict(self.frames).get(data.get("n"), "")), None
         # Between two steps, never inside one: a tap while a message is typed would move it.
         with suppress(StepError):  # a page still loading misses a tap; the call goes on
             async with self.hands:
@@ -880,13 +884,14 @@ class Dive:
         """The newest picture to the call at once, and to the user as soon as their device has
         drawn the last: on a slow link pictures would otherwise queue ahead of the sound."""
         async def user():
+            shown = ""
             while True:
-                if self.sent == self.jpeg:
+                if shown == self.jpeg:
                     await asyncio.sleep(0.05)
                     continue
-                self.sent = self.jpeg
+                shown = self.jpeg
                 self.seen.clear()
-                await self.tell({"type": "dive_frame", "jpeg": self.sent})
+                await self.tell(self._frame())
                 with suppress(TimeoutError):
                     await asyncio.wait_for(self.seen.wait(), UNSEEN_SECONDS)
         self._soon(user())

@@ -20,7 +20,7 @@ export function setupDive({ stage, licon, send, stop }) {
   const canvas = stage.querySelector("canvas"), pen = canvas.getContext("2d"), pointer = stage.querySelector(".dive-pointer"), follow = stage.querySelector(".dive-follow"), full = stage.querySelector(".dive-full"), card = stage.querySelector(".dive-ask");
   follow.innerHTML = `${licon("locate", 16)}<span>Follow</span>`;
   const asks = new Map();
-  let view, at, following, size, fresh, told;
+  let view, at, following, size, fresh, told, drawn;
   const box = () => ({ w: stage.clientWidth, h: stage.clientHeight });
   function draw() {
     if (!size) return;
@@ -36,7 +36,7 @@ export function setupDive({ stage, licon, send, stop }) {
   }
   const look = (next) => { following = false; view = next; draw(); };
   function reset() { asks.clear(); size = null; following = true; fresh = 0; at = { x: 0, y: 0 }; view = { scale: 1, x: 0, y: 0 }; canvas.width = 0; pointer.hidden = true; paintAsk(); }
-  async function show(jpeg) {
+  async function show({ n, jpeg }) {
     const mine = ++fresh, image = new Image();
     image.src = `data:image/jpeg;base64,${jpeg}`;
     try { await image.decode(); } catch { return; } finally { send({ action: "dive_seen" }); } // the next one only now: a slow link keeps its room for sound
@@ -46,7 +46,7 @@ export function setupDive({ stage, licon, send, stop }) {
       if (!size) at = { x: 0, y: 0 };
       size = { w: image.width, h: image.height }; draw();
     }
-    pen.drawImage(image, 0, 0);
+    pen.drawImage(image, 0, 0); drawn = n;
   }
   // What waits on the user: over the picture, so it is never scrolled away.
   function paintAsk() {
@@ -58,7 +58,7 @@ export function setupDive({ stage, licon, send, stop }) {
     const head = card.querySelector("strong"), rest = card.querySelector("small");
     head.textContent = ask.to ? `Allow this for ${ask.to}?` : `Allow "${ask.did}"?`;
     rest.textContent = [ask.asks && `It asks: ${ask.asks}`, ask.words !== ask.did && `Button: ${ask.did}`, ask.words && `Sends: ${ask.words}`, !ask.plain && ask.request].filter(Boolean).join("\n");
-    if (told !== id) { told = id; send({ action: "dive_shown", id, text: `${head.textContent}\n${rest.textContent}` }); }
+    if (told !== id) { told = id; send({ action: "dive_shown", id }); }
     card.querySelectorAll("button").forEach((b) => { b.onclick = () => { asks.delete(id); send({ action: "dive_answer", id, ok: b.className === "primary" }); paintAsk(); }; });
   }
   // One finger: a tap clicks there, up and down scrolls the app, sideways looks along it.
@@ -91,7 +91,7 @@ export function setupDive({ stage, licon, send, stop }) {
   });
   const lift = (e) => {
     if (!fingers.delete(e.pointerId)) return;
-    if (start && !start.way && e.type === "pointerup") send({ action: "dive_hand", ...start.on });
+    if (start && !start.way && e.type === "pointerup") send({ action: "dive_hand", n: drawn, ...start.on });
     start = null; gap = false;
   };
   stage.addEventListener("pointerup", lift); stage.addEventListener("pointercancel", lift);
@@ -112,7 +112,7 @@ export function setupDive({ stage, licon, send, stop }) {
     open: (on) => { stage.hidden = !on; reset(); fill(on && side.matches); },
     // Whether a message from the daemon was Dive's.
     heard(message) {
-      if (message.type === "dive_frame") show(message.jpeg);
+      if (message.type === "dive_frame") show(message);
       else if (message.type === "dive_at") { at = { x: message.x, y: message.y }; pointer.hidden = false; pointer.classList.toggle("press", !!message.press); draw(); }
       else if (message.type === "dive_back") { asks.clear(); paintAsk(); } // what still waits comes next
       else if (message.type === "dive_ask") { asks.set(message.id, message); paintAsk(); }
