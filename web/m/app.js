@@ -324,9 +324,9 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: leaveRestore });
-// A spent offer leaves Restore as its Back button does, but in place when anything is ahead of it, so Forward
-// still leads on. Without the Navigation API, the `ahead` mark (setUrl, popstate).
-function leaveRestore() { if (page === "restore") globalThis.navigation?.canGoForward ?? history.state?.ahead ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
+// A spent offer leaves Restore as its Back button does, but in place when anything may be ahead of it (setUrl's
+// and popstate's mark, or the Navigation API), so Forward still leads on.
+function leaveRestore() { if (page === "restore") history.state?.ahead || globalThis.navigation?.canGoForward ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon, unseen: () => unseen() });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -2213,10 +2213,10 @@ async function sendKeys(body, id = active, still = () => true) { // still: asked
   sending = true;
   try {
     notice(); render(); // inside the try: a render that throws must not keep `sending` held
-    const sent = await paneInput.run(id, async () => still() ? post(paneUrl(id, "send"), body) : null);
+    const sent = await paneInput.run(id, async () => still() ? post(paneUrl(id, "send"), body) : false);
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
     if (sent?.took === false) notice(UNTAKEN);
-    else delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made
+    else if (sent !== false) delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made; false: `still` held it back
     if (delivered && active === id) text($("draft-status"), "Sent");
     startState();
   } catch (error) {
@@ -3522,8 +3522,8 @@ $("move-pane").onclick = async () => {
 const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
 $("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
-// An entry reached by Back or Forward may have one ahead the browser added (a link typed in), which setUrl never saw.
-addEventListener("popstate", () => globalThis.navigation || history.replaceState({ ...history.state, ahead: true }, ""));
+// An entry reached by Back or Forward may have one ahead that setUrl never saw (a link typed in, another site).
+addEventListener("popstate", () => history.replaceState({ ...history.state, ahead: true }, ""));
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
