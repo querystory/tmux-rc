@@ -370,8 +370,12 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         ))[:3] if isinstance(links, list) else []
         if missing := [href for href in expected.get("links", []) if href.rstrip("/") not in hrefs]:
             diffs.append(f"links: missing {missing!r}")
+        # A withdrawn URL counts anywhere in the list, its scheme in any case.
+        every = {link["href"].strip().rstrip("/").casefold() for link in links
+                 if isinstance(link, dict) and isinstance(link.get("href"), str)
+                 } if isinstance(links, list) else set()
         if offered := [href for href in expected.get("links_exclude", [])
-                       if href.rstrip("/") in hrefs]:
+                       if href.rstrip("/").casefold() in every]:
             diffs.append(f"links: offered {offered!r}")
     for k, got in presence.items():
         c, e = bool(got), bool(expected.get(k))
