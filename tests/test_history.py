@@ -577,6 +577,7 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
     h = History(path)
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 13
+    assert h.asks(0, 700) == []  # the ask log does not wait for the deferred rebuild
     h.record([pane(activity="idle")], "s", 700)
     assert h.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
