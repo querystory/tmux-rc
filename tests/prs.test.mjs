@@ -94,10 +94,10 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   const tick = async (ms) => { t.mock.timers.tick(ms); await new Promise(setImmediate); }; // and let its asks settle
   // A pane whose asks fail `failing` times; its repaint reads the row again, as the app's does.
   const pane = (failing) => {
-    const seen = { waits: [], markup: "", shown: undefined, also: [] };
+    const seen = { waits: [], asked: [], markup: "", shown: undefined, also: [] };
     const entries = setupPrEntries({ html: (_, said) => { seen.markup = said; }, text() {},
       repaint: () => { seen.shown = entries.at(link); seen.also.forEach(entries.at); if (seen.shown) entries.paint(node, seen.shown, "list"); },
-      request: async (_, __, wait) => { seen.waits.push(wait); if (failing-- > 0) throw new Error("timed out"); return { prs: [pr], states: { wait: "In progress" }, complete: true }; } });
+      request: async (url, __, wait) => { seen.waits.push(wait); seen.asked.push(new URL(url, "http://x").searchParams.getAll("of").map((l) => l.split("/").pop()).join()); if (failing-- > 0) throw new Error("timed out"); return { prs: [pr], states: { wait: "In progress" }, complete: true }; } });
     entries.at(link);
     return { entries, seen };
   };
@@ -121,9 +121,8 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   await tick(1); await tick(0); // the repaint due a minute on asks by itself
   assert.equal(down.seen.waits.length, 3);
   await tick(5000); await tick(0); // #8's quick retry
-  assert.equal(down.seen.waits.length, 4);
   await tick(55000); await tick(0); // and #7's a minute on, though #8's came between
-  assert.equal(down.seen.waits.length, 5);
+  assert.deepEqual(down.seen.asked, ["7", "7", "7,8", "8", "7"]);
 });
 
 test("an answer to an ask made before a forget doesn't overwrite the newer one", async () => {
@@ -132,11 +131,16 @@ test("an answer to an ask made before a forget doesn't overwrite the newer one",
   const pr = (state) => ({ repo: "example-org/shop-api", number: 7, url: link, title: "Retry a payment", state, size: { code: [1, 0] } });
   const entries = setupPrEntries({ repaint() {}, request: () => new Promise((done) => pending.push(done)) });
   const settle = () => new Promise((done) => setTimeout(done, 10));
+  const answer = (i, state) => { pending[i]({ prs: [pr(state)], states: {}, complete: true }); return settle(); };
   entries.at(link); await settle();
   entries.forget(); // a merge sent, and the old answer comes before anything asks again
-  pending[0]({ prs: [pr("ready")], states: {}, complete: true }); await settle();
+  await answer(0, "ready");
   assert.equal(entries.at(link), undefined); await settle();
-  pending[1]({ prs: [pr("merging")], states: {}, complete: true }); await settle();
+  await answer(1, "merging");
+  assert.equal(entries.at(link).state, "merging");
+  entries.forget(); entries.at(link); await settle(); // and one that comes after the newer answer
+  entries.forget(); entries.at(link); await settle();
+  await answer(3, "merging"); await answer(2, "ready");
   assert.equal(entries.at(link).state, "merging");
 });
 
