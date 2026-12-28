@@ -1336,6 +1336,12 @@ def test_two_panes_showing_one_agent_notify_once(rig):
     assert len(rig.payloads) == 1
 
 
+def test_a_viewer_that_reads_the_buttons_the_other_missed_still_offers_them(rig):
+    plain, menu = showing_one_agent(rig)
+    rig.settle({**plain, "question": None}, menu, scans=3)
+    assert [bool(p.get("nonce")) for p in rig.payloads] == [False, True]
+
+
 @pytest.mark.parametrize("fails", [False, True], ids=["saved", "save failed"])
 @pytest.mark.parametrize("snoozed", ["%1", "%2"])
 def test_a_snooze_on_either_pane_showing_one_agent_alerts_once_as_it_ends(rig, snoozed, fails,

@@ -606,9 +606,9 @@ class PushManager:
         # pane key -> the prompt, command and input generation its shown buttons answer,
         # their fp, nonce and its expiry, whether no other question was read since, and screen
         self._held: dict[str, tuple] = {}
-        # The turns last notified, changed only under snooze_lock. Two panes can show one
-        # agent (transcript._shown): one question, one notification.
-        self._sent: deque[str] = deque(maxlen=64)
+        # The turns last notified and whether with buttons, changed only under snooze_lock.
+        # Two panes can show one agent (transcript._shown): one question, one notification.
+        self._sent: deque[tuple[str, bool]] = deque(maxlen=64)
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -820,13 +820,13 @@ class PushManager:
             self._ready[(item["pane"], pane.get("birth"))] = now
         return message if sent or not self.store.subscriptions() else None
 
-    def _told(self, key: str, turn: str | None) -> None:
+    def _told(self, key: str, turn: str | None, offered: bool) -> None:
         """The pane's user has this turn's news. A transcript's turn (transcript.turn, the one
         kind with a ":") is news to no other pane showing that agent either; a screen's is,
         since two agents can stop on the same one. Called under snooze_lock."""
         self.store.tell(key, turn)
-        if turn and ":" in turn and turn not in self._sent:
-            self._sent.append(turn)
+        if turn and ":" in turn and (turn, offered) not in self._sent:
+            self._sent.append((turn, offered))
 
     def forget_turn(self, pane_id: str, birth: str | None) -> None:
         """Forget any sent push for this pane's current turn (used on snooze)."""
@@ -834,8 +834,8 @@ class PushManager:
             self._held.pop(key := f"{pane_id}:{birth}", None)
             for asked in [k for k in self._asked if k[0] == key]:  # its cooldowns too
                 self._asked.pop(asked, None)
-            for turn in [t for t in self._sent if self.store.told(key, t)]:
-                self._sent.remove(turn)  # another pane showing it was told in its own name
+            for sent in [s for s in self._sent if self.store.told(key, s[0])]:
+                self._sent.remove(sent)  # another pane showing it was told in its own name
             self.store.forget(key)  # last: a save it cannot make raises
 
     def evaluate(self) -> None:
@@ -978,7 +978,8 @@ class PushManager:
                 if self.store.told(key, turn):
                     continue
                 with self.snooze_lock:
-                    if turn in self._sent:  # from another pane showing the same agent
+                    # from another pane showing the same agent, unless only this one has buttons
+                    if (turn, True) in self._sent or (turn, bool(offered)) in self._sent:
                         self.store.tell(key, turn)
                         self._asked[asked] = now
                         continue
@@ -1031,7 +1032,7 @@ class PushManager:
                         with self._lock:
                             self._nonces.pop(nonce, None)
                     continue
-                self._told(key, turn)
+                self._told(key, turn, bool(offered))
                 self._asked[asked] = now
                 if offered:
                     # a quiet refresh keeps the heading the held ask was last read with
