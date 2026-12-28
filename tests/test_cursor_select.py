@@ -256,12 +256,20 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     assert pointed(ROAST.replace("  1. Light", "› 1. Light"), rows) is None  # two markers
     allow = ROAST.replace("Light (default)", "Allow, and keep")
     assert pointed(allow, ["Allow", *rows[1:]]) is None  # a mark is no end of a label
-    # A row the model left out: its list cannot be mapped onto the rows, and a reading
-    # binds only with its whole label on the marked row.
+    # A row the model left out: its list cannot be mapped onto the rows; a reading whose
+    # label is another row's never binds, one on the marked row does, an unclear one is
+    # held to the ❯ check as before (a description under the marked row, a lone column).
     assert "picker" not in _cursor(ROAST, asked, rows[:2], 1, CODEX_PANE)
+    fast = "  Pick one\n\n› 1. Fast\n     Runs in the background\n  2. Slow\n\n  enter"
+    assert "picker" in _cursor(fast, "Pick one", ["Fast", "Slow"], 0, CODEX_PANE)
+    assert "picker" not in _cursor(fast, "Pick one", ["Fast", "Slow"], 1, CODEX_PANE)
+    lone = "  Pick one\n\n› 1. Fast    Runs in the background\n  2. Slow\n\n  enter"
+    assert "picker" in _cursor(lone, "Pick one", ["Fast", "Slow"], 0, CODEX_PANE)
+    hundred = "  Pick one\n\n  99. Birch\n› 100. Cedar\n\n  enter"
+    assert "picker" in _cursor(hundred, "Pick one", ["Birch", "Cedar"], 1, CODEX_PANE)
     assert "picker" in _cursor(ROAST, asked, rows[1:], 1, CODEX_PANE)
     assert "picker" not in _cursor(ROAST.replace("Extra dark", "Dark roast"), asked,
-                                   ["Dark", "Light (default)"], 0, CODEX_PANE)
+                                   ["Dark (current)", "Light (default)"], 0, CODEX_PANE)
     # The marker on an unnumbered row under numbered ones holds the whole label, wrapped.
     cancel_marked = ROAST.replace("› 3.", "  3.") + "\n› Cancel this\n  operation"
     assert "picker" not in _cursor(cancel_marked, asked, rows, 1, CODEX_PANE)

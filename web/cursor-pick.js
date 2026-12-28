@@ -121,7 +121,8 @@ async function waitForFrame(io, after, changed) {
 // MOVE, VERIFY, THEN SELECT — returns true only once the row is committed, null when the
 // select was delivered and the screen did not change.
 //
-// The anchor (question.selected) comes from a frame that is already stale by the time a
+// The anchor (`anchor(q)`: the marker row classify read, else the model's `selected`)
+// comes from a frame that is already stale by the time a
 // tap arrives, so each pass re-reads the screen instead of firing move+move+Enter in one
 // burst. That burst would be faster and would silently pick the wrong session whenever
 // the anchor had moved, which is the same class of bug in a new costume.

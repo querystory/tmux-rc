@@ -927,7 +927,7 @@ def _options(shown: list[tuple[bool, str, int, int]]) -> list[tuple[bool, str, s
     found, start, described = [], None, False
     for marked, row, ink, col in shown:
         num, dot, rest = row.partition(". ")
-        if not (dot and len(num) <= 2 and num.isascii() and num.isdigit()):  # rows 1 to 99
+        if not (dot and len(num) <= 3 and num.isascii() and num.isdigit()):  # rows 1 to 999
             num, rest = "", row
         inside = row and start is not None and col > start
         if marked or (num and not inside):
@@ -1627,8 +1627,9 @@ def classify(  # noqa: PLR0913
         # anchors the walk in place of `selected`, which a Codex row tagged "(current)" pulls
         # off the real highlight. One marker on screen, or none is read.
         # Where the model's list cannot be checked against those rows (one left out, an
-        # unnumbered Cancel, a description under each), the marker still shows the
-        # highlight: only a reading whose whole label is on the marked row binds.
+        # unnumbered Cancel, a description under each), a reading whose whole label is on
+        # the marked row binds, one whose whole label is on another numbered row never
+        # does, and anything less clear is held to the ❯ check alone.
         shown = [_drawn_row(r) for r in tail.split("\n")]
         options = _options(shown)
         drawn = [o for o in options if o[1]]
@@ -1646,8 +1647,10 @@ def classify(  # noqa: PLR0913
         if (asked and ("pointed" in question or (
                 isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(label := rows[selected], visible)
-                and (_opens(one, label, shared) if drawn and markers == 1
-                     else not (drawn and markers) and (pointer is None or label in pointer))))
+                and not (drawn and markers > 1)
+                and ((one is not None and _opens(one, label, shared))
+                     or ((pointer is None or label in pointer) and not (one is not None and any(
+                         _opens(o, label, shared) for o in drawn if o is not one))))))
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):

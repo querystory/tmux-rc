@@ -415,8 +415,9 @@ missing as "not shown on screen / not applicable," not zero):
   `{prompt, options[], answer_style, ...}`. `prompt` is the (context-rich) question;
   `options` are candidate answers; `answer_style` is `text` (the chosen option is TYPED +
   Enter), `menu` (a numbered picker; options map to keystrokes) or `cursor` (an
-  arrow-driven picker, with `selected` and a `keymap`). When `question` is present the
-  pane is `waiting`.
+  arrow-driven picker, with `selected` and a `keymap`; on a numbered list classify adds
+  `pointed`, the ❯/› row read off the screen, which the walk counts from instead of
+  `selected`). When `question` is present the pane is `waiting`.
 - **`tables`** — array of `{title?, headers[], rows[][]}` — tabular data extracted from the
   screen (ASCII/box-drawn tables), so it renders as a real table rather than prose.
 - **`links`** — array of `{href, text}`: URLs the screen was OFFERING the user to open
