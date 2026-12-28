@@ -322,7 +322,7 @@ async function pick(io, targetText, targetIndex) {
   // Typing into the search box changes the LIST, and usually the highlight with it —
   // either is proof the filter took. Neither changing means the box did not filter, which
   // is the one thing this fallback assumed and must not commit on.
-  const was = q.options, wasAt = q.selected;
+  const was = q.options, wasAt = anchor(q);
   const typed = await io.sendText(targetText, q);
   // Refused unsent: walk from the frame the refusal's reparse brings instead.
   if (typed === STALE && await waitForFrame(io, before, () => true)) {
@@ -330,7 +330,7 @@ async function pick(io, targetText, targetIndex) {
     if (again !== false) return again;
   }
   const filtered = typed && typed !== STALE
-    && await waitForFrame(io, before, (f) => !sameRows(was, f.options) || f.selected !== wasAt);
+    && await waitForFrame(io, before, (f) => !sameRows(was, f.options) || anchor(f) !== wasAt);
   // Re-walk the filtered list rather than trusting the filter to have landed on the row.
   // -1, not 0: the filter renumbered everything, so the tapped index is spent and no index
   // we pass here means anything. An index that can never match says that plainly and sends

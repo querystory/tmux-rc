@@ -404,6 +404,14 @@ CASES = [
         {"sent": ["Up", "Up", "Enter"], "selected": 1, "notes": []},
     ),
     (
+        # No read-back: each move waits for the parse, whose marker moved though the
+        # model's reading did not.
+        "a numbered picker's moves are confirmed by the marker, not the reading",
+        {"options": SIX, "selected": 3, "misread": 2, "numbered": True, "keymap": NO_SEARCH_KM},
+        "two", 1,
+        {"sent": ["Up", "Up", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
         "the row the marker is on already is committed with Enter alone",
         {"options": SIX, "selected": 3, "misread": 1, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True},

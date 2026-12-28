@@ -932,10 +932,20 @@ def _numbered_options(shown: list[tuple[bool, str]]) -> list[tuple[bool, str, st
 
 
 def _opens(text: str, label, num: str) -> bool:
-    """Whether an option's `text` opens on the model's whole `label` (wrapped as the
-    terminal wraps, its own number dropped if the model quoted it)."""
+    """Whether an option's `text` opens on the model's whole `label` (its own number, if
+    quoted, dropped): a row break may fall inside a word or stand for a space, and the label
+    ends at a space, a mark or the text's end, never where a break leaves it unclear."""
     label = isinstance(label, str) and label.removeprefix(f"{num}. ").strip()
-    return bool(label) and _quoted(f"\x02{label}", f"\x02{text}", whole=True) > 0
+    rest = "\n".join(row.strip() for row in text.split("\n"))
+    for char in label or "\n":
+        if rest[:1] == "\n":
+            rest = rest[1:]
+            if char == " ":
+                continue
+        if rest[:1] != char:
+            return False
+        rest = rest[1:]
+    return not rest or rest[0] == " " or not (rest[0].isalnum() or rest[0] == "\n")
 
 
 def _words(text: str) -> list[str]:
@@ -1584,16 +1594,16 @@ def classify(  # noqa: PLR0913
         # A numbered list (rows 1 to N drawn once each, each opening on the model's label for
         # it) shows where its highlight is: the ❯/› row (`pointed`), read off the screen,
         # anchors the walk in place of `selected`, which a Codex row tagged "(current)" pulls
-        # off the real highlight. Its labels drop a number the model quoted, as rereads vary.
-        drawn = _numbered_options([_drawn_row(r) for r in tail.split("\n")])
-        pointed = next((i for i, o in enumerate(drawn) if o[0]), None) if (
-            isinstance(rows, list) and rows
-            and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]
-            and all(_opens(o[2], r, o[1]) for o, r in zip(drawn, rows, strict=True))) else None
-        if pointed is not None:
-            question["pointed"] = pointed
-            question["options"] = rows = [r.removeprefix(f"{i}. ").strip()
-                                          for i, r in enumerate(rows, 1)]
+        # off the real highlight. One marker on screen, or none is read.
+        shown = [_drawn_row(r) for r in tail.split("\n")]
+        drawn = _numbered_options(shown)
+        marks = [i for i, o in enumerate(drawn) if o[0]]
+        if (isinstance(rows, list) and rows and len(marks) == sum(m for m, _ in shown) == 1
+                and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]
+                and all(_opens(o[2], r, o[1]) for o, r in zip(drawn, rows, strict=True))):
+            question["pointed"] = pointed = marks[0]
+        else:
+            pointed = None
         if (asked and (pointed is not None or (
                 isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(rows[selected], visible)

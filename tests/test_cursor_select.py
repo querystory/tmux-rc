@@ -237,15 +237,17 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
                    ["Light", *rows[1:]]) is None
     assert pointed(ROAST.replace("› 3. Extra dark", "  3. Extra dark\n❯ Type a value"),
                    rows) is None  # the marker is on an input, not a numbered row
-    assert pointed(ROAST.replace("Extra dark", "Extra da\n     rk"), rows) == 2  # a wrap
+    wrap = ROAST.replace("Extra dark", "Extra da\n     rk")
+    assert pointed(wrap, rows) == 2
+    assert pointed(wrap, [*rows[:2], "Extra da"]) is None  # cut short where it wraps
+    assert pointed(ROAST.replace("  1. Light", "› 1. Light"), rows) is None  # two markers
     assert pointed(ROAST.replace("3. ", "3.  "), rows) == 2  # padded after the number
-    assert pointed(ROAST.replace("Extra dark", "Extra dark\n  42"), rows) == 2  # no "42."
+    roasts = ROAST.replace("Extra dark", "Extra dark  for espresso, roasted\n  42 minutes")
+    assert pointed(roasts, rows) == 2  # "42 minutes" goes on row 3: no "42." row
     # The marker row's number names it, though "Dark" is inside "Extra Dark" too.
     dark = "  Pick one\n\n  1. Dark\n› 2. Extra Dark\n\n  ↑↓ move · enter choose"
     assert _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)["pointed"] == 1
-    # The model kept a number: the label drops it (and its padding), as a reread may.
-    kept = _cursor(ROAST, asked, [*rows[:2], "3.  Extra dark"], 0, CODEX_PANE)
-    assert kept["options"] == rows
+    assert pointed(ROAST, [*rows[:2], "3. Extra dark"]) == 2  # the model kept the number
 
 
 @pytest.mark.usefixtures("sent")
