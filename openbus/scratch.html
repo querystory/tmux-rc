@@ -110,12 +110,10 @@ document.documentElement.classList.toggle("light", !matchMedia("(prefers-color-s
 <p><a href="DOCS_URL">How the scratch gallery works</a></p>
 </section></main>
 <script src="/long-press.js"></script>
+<script src="/ago.js"></script>
 <script>
 const framed = window.top !== window;
 document.documentElement.classList.toggle("framed", framed);
-const ago = (s) => { const d = Date.now() / 1000 - s;
-  return d < 3600 ? `${Math.max(1, Math.round(d / 60))}m ago` : d < 86400 ? `${Math.round(d / 3600)}h ago`
-    : d < 7 * 86400 ? `${Math.round(d / 86400)}d ago` : new Date(s * 1000).toLocaleDateString(); };
 for (const t of document.querySelectorAll("time")) t.textContent = ago(+t.dataset.t);
 const box = document.querySelector("input");
 const from = new URLSearchParams(location.search).get("pane");

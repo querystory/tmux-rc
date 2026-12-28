@@ -28,6 +28,7 @@ test("an open page says it is being updated until it is done, its agent stops or
     const spins = () => line.evaluate((node) => getComputedStyle(node, "::before").animationName);
     await reads(/^Updating: Adding the spring beds$/);
     assert.equal(await line.getAttribute("role"), "status");
+    assert.match(await page.textContent("#viewer-when"), /^Updated \d+m ago$/); // as its gallery card says it, beside the title
     assert.ok(await line.evaluate((node) => node.getBoundingClientRect().bottom <= document.querySelector("#scratch-viewer iframe").getBoundingClientRect().top && node.scrollWidth <= node.clientWidth), "above the page, all of it in view");
     await page.evaluate(() => [...document.querySelectorAll("style")].find((s) => s.textContent.includes("demo-still")).remove());
     assert.equal(await spins(), "none"); // reduced motion: the ring stands still beside the words

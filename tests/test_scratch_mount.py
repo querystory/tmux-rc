@@ -150,6 +150,7 @@ if server._scratch_dir:
     (rev.parent / "next").mkdir()
     (rev.parent / "next" / "meta.json").write_text('{"title": "Next"}')
     print(int(same and v("?archived=1") not in (was, None) and v() == v("?archived=1")
+              and c.get("/api/scratch/rev/version").json()["updated"] == 2.1e9
               and c.get("/api/scratch/next/version").status_code
               == c.get("/api/scratch/..%2F/version").status_code == 404))
 # Where the host publishes, beside it the folder's published copy and why its last copy
@@ -161,8 +162,9 @@ os.environ["TMUXRC_SCRATCH_PUBLISH"] = "gs://b/p"
 (rev.parent / "sub" / "meta.json").write_text(
     '{"title": "S", "publish": "https://pub.example/sub/", "publish_failed": "denied"}')
 print(int(bare and all("publishing" not in pub(f"rev/version{q}") for q in ("?archived=1", ""))
-          and {**pub(), "version": 0}
-          == {"version": 0, "update": None, "publishing": True, "publish_failed": "denied",
+          and {**pub(), "version": 0, "updated": 0}  # its newest file
+          == {"version": 0, "updated": 0, "update": None, "publishing": True,
+              "publish_failed": "denied",
               "publish": "https://pub.example/sub/"}))
 # A pane's pages: a starting daemon (no panes yet) has no answer, a 503, never "none made";
 # once booted, a pane it doesn't show gets a plain answer, cached as any
