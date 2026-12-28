@@ -73,18 +73,19 @@ class GitHub:
         self._wait, self._tries, self._full = 0.0, 0, 0.0
 
     def ruled_out(self, repo: str, number: int) -> bool:
-        return (repo.lower(), number) in self._none
+        """Whether it is no PR, or one that merged: neither is ever listed again."""
+        key = (repo.lower(), number)
+        return key in self._none or self._due.get(key) == math.inf
 
     def look_up(self, refs: set[tuple[str, int]]) -> None:
         """Read those of `refs` that are due. It raises nothing: `failed` says what went wrong."""
         now, self.asked = time.time(), refs
         self.prs = {k: row for k, row in self.prs.items() if k in refs}
         self._said = {k: said for k, said in self._said.items() if k in refs}
-        self._due = {k: at for k, at in self._due.items() if k in refs}  # one that returns is read
-        for key in refs:
-            if key[1] >= 2 ** 31:  # no number GitHub takes: one would fail the whole request
-                self._none.add(key)
-                self._due[key] = math.inf
+        # One that returns is read anew, but for one that is over. A number too large for GitHub's
+        # integers is none, and would fail the whole request.
+        self._due = {k: at for k, at in self._due.items() if k in refs or at == math.inf} | {
+            k: math.inf for k in refs if k[1] >= 2 ** 31}
         self._left &= refs
         if not refs:
             self.failed = ""
@@ -118,6 +119,7 @@ class GitHub:
         heard = self._heard(self._whole(sorted(changed), _SAID, _REVIEWS, 10), got)
         for key, said in heard.items():
             fresh = when(got[key]["updatedAt"]) > now - 60
+            fresh |= said.pop("partly")
             self._said[key] = (None if fresh else stamps[key], said)
         for key in due:
             self._left.discard(key)
@@ -183,10 +185,11 @@ class GitHub:
             if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
         long = [k for k, pr in prs.items()
                 if pr["comments"]["pageInfo"]["hasNextPage"] and not shots(pr)]
-        rest = self._whole(long, "", _COMMENTS, 10)
+        try:
+            rest = self._whole(long, "", _COMMENTS, 10)
+        except _UnreadError:  # only pictures: what they'd add waits, the rest doesn't
+            rest = {}
         for key, pr in prs.items():
-            if key in long and key not in rest:
-                continue
             ci = shots(rest.get(key, pr))
             author = _login(got[key]["author"])
             reviews = sorted(({"id": r["id"], **reviewed(
@@ -194,7 +197,8 @@ class GitHub:
                 for r in pr["reviews"]["nodes"] if r["state"] != "PENDING"),  # the user's draft
                 key=lambda r: r["at"])
             out[key] = {"body": pr["body"], "reviews": reviews, "findings": [],
-                        "moved": moved(ci[-1]) if ci else None}
+                        "moved": moved(ci[-1]) if ci else None,
+                        "partly": key in long and key not in rest}
             last += [(key, r) for r in reviews
                      if r["round"] and (bot(r["who"]) or r["who"] == author)][-1:]
         for at in range(0, len(last), 10):
@@ -224,7 +228,7 @@ class GitHub:
             # A team's name takes a permission of its own to read, that it was asked doesn't.
             "asked": [_login(r) if r.get("login") else "a team" for r in asked],
             "decision": pr["reviewDecision"], "tip": pr["headRefOid"],
-            # Local git says these three where there is a clone.
+            # Local git says the first and third where there is a clone.
             "wrote_at": when(tip.get("committedDate")),
             "conflicts": pr["mergeable"] == "CONFLICTING",
             "stacked": bool(main) and pr["baseRefName"] != main,

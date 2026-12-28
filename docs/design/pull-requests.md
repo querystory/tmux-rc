@@ -174,10 +174,10 @@ looks at the bucket (fifteen minutes then). Three sources now close that gap, fa
   merge commit puts the branch's head in the base. Either, in the clone the page already fetches,
   marks the pull request merged whoever merged it, without asking GitHub. While one is Merging its
   clone is fetched every minute instead of every five, by the same fetch.
-- **The export**, looked at every two minutes, for what git can't see: a pull request closed
-  unmerged, or one whose repository has no clone here.
+- **GitHub or the export**, whichever is read, every two minutes, for what git
+  can't see: a pull request closed unmerged, or one whose repository has no clone here.
 
-Rejected: asking GitHub after each merge (git says it as soon, at no cost),
+Rejected: an extra request to GitHub after each merge (git says it as soon, at no cost),
 and dropping the line from the page the moment Merge is sent (a merge that fails, or waits in a
 queue, would vanish with nothing to say so).
 

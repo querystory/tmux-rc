@@ -87,8 +87,9 @@ def facts(row: dict, git: dict | None) -> dict:
         # With no clone to count by kind, GitHub's totals, and the rest where it says.
         **(git or {"at": "", "head": row.get("tip", ""), "size": {"all": row["lines"]},
                    "files": [], "areas": [], "flags": [],
-                   "conflicts": row.get("conflicts", False),
-                   "stacked": row.get("stacked", False)}), "local": bool(git)}
+                   "stacked": row.get("stacked", False)}), "local": bool(git),
+        # Either may know of a newer base than the other.
+        "conflicts": bool(git and git["conflicts"]) or row.get("conflicts", False)}
 
 
 def unlisted(repo: str, number: int, title: str | None = None, *, hidden: bool = False) -> dict:

@@ -218,8 +218,9 @@ def test_reviews_are_read_again_only_when_it_changed_and_a_merged_one_never(page
     assert len(page.gh.queries) == 7
     states, page.states = page.states, []
     page.board.export.look_up(set())
-    page.states = states
-    assert page.look() == {} and len(page.gh.queries) == 8  # listed again: known merged again
+    page.states, page.gh.reply = states, "<html>"
+    assert page.look() == {}  # listed again while GitHub is out of reach: still over
+    assert len(page.gh.queries) == 7
 
 
 def test_the_last_of_the_allowance_is_left_to_the_user(page):
@@ -263,6 +264,18 @@ def test_with_no_clone_github_says_what_git_would(gh):
         source.look_up({KEY})
         assert status(facts(source.prs[KEY], None))[0] == state
         gh.prs[1] |= {"mergeable": "MERGEABLE"}
+
+
+def test_pictures_that_cannot_be_read_hold_up_nothing_else(page, monkeypatch):
+    page.gh.prs[1]["comments"] = [{"author": SAM, "body": "Nice."}] * 101
+    assert page.look()[1]["state"] == "ready"
+    page.gh.prs[1] |= {"ci": "FAILURE", "updatedAt": "2020-01-03T00:00:00Z"}
+    ask = pr_github.ask
+    monkeypatch.setattr(pr_github, "ask", lambda parts, *a: {} if "comments(first: 100, after"
+                        in parts[0] else ask(parts, *a))
+    page.gh.now += LOOK
+    assert page.look()[1]["why"] == "a CI check failed"
+    assert page.client.get("/api/prs").json()["failed"] == ""
 
 
 def test_a_nudge_weighs_what_its_own_look_found(page, monkeypatch):
