@@ -1324,6 +1324,7 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # a picker's labels rewrapped: no news
     for turn, rows in enumerate((["north wing", "south"], ["north\n   wing", "south "])):
         settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, f"w{turn}")
+    assert len(rig.payloads) == pushes + 1
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # but a command's inner spaces count
     for command in ("printf 'a b'", "printf 'a  b'"):
         settle(held(command, ask=None), command)
@@ -1475,7 +1476,7 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
         rig.settle(waiting(held()), turn=f"gone-{turn}", activity="working")  # scans a
         clock[0] += gone  # second apart (one capture), renews nothing
         watcher.states = [{**waiting(held()), "turn": turn}]
-        for _ in range(2 if turn == "flash" else 3):
+        for _ in range(5 if turn == "flash" else 3):  # a flash: read up to a breath short
             service.evaluate()
             clock[0] += 1 if turn == "flash" else push.SETTLE_SECONDS
     assert len(rig.payloads) == 7
