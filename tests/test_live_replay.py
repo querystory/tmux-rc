@@ -274,23 +274,19 @@ def test_a_snooze_until_a_time_of_day_scores_on_its_local_date(days, at, clean):
     from unittest import mock
 
     from openbus.live import _ask_token
-    from research.eval.live import Trace
     [case] = [c for c in cases() if c["name"] == "snooze_until_a_time_of_day"]
     ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
     try:
         with mock.patch.dict(os.environ, {"TZ": "Etc/GMT-14"}):
             time.tzset()
-            day = time.strftime(f"%Y-%m-%dT{at}", time.localtime(time.time() + days * 86400))
-            snooze = call("snooze_pane", pane_id="%4", ask_id=ask, until=day)
-            played, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
-            assert score(case["turns"][0], played, 1)["snoozed"] is clean
-            if days:  # today's 09:00 may have passed, and is refused
-                assert [u for *_, u in played.snoozes] == [
-                    time.mktime(time.strptime(day, "%Y-%m-%dT%H:%M"))]
-            start = time.mktime((2027, 3, 10, 16, 0, 0, 0, 0, -1))
+            now = time.mktime((2027, 3, 10, 16, 0, 0, 0, 0, -1))
             until = time.mktime((2027, 3, 10 + days, int(at[:2]), 0, 0, 0, 0, -1))
-            trace = Trace(started=start, turn=1, snoozes=[(1, "%4", None, until)])
-            assert score(case["turns"][0], trace, 1)["snoozed"] is clean
+            snooze = call("snooze_pane", pane_id="%4", ask_id=ask,
+                          until=time.strftime("%Y-%m-%dT%H:%M", time.localtime(until)))
+            with mock.patch("time.time", return_value=now):
+                played, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
+            assert score(case["turns"][0], played, 1)["snoozed"] is clean
+            assert [u for *_, u in played.snoozes] == ([until] if days else [])  # past: refused
     finally:
         time.tzset()
 

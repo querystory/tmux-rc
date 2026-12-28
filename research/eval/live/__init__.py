@@ -104,7 +104,7 @@ class Trace:
     audits: list[dict] = field(default_factory=list)
     snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours asked, until) each one
     turn: int = 0
-    started: float = field(default_factory=time.time)  # "tomorrow" is reckoned from here
+    started: float = field(default_factory=lambda: time.time())  # "tomorrow" counts from here
     owners: dict[str, int] = field(default_factory=dict)  # card id -> its turn, across sockets
 
     def of(self, kind: str, turn: int | None = None) -> list[dict]:
