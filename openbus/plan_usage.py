@@ -47,7 +47,7 @@ ELSEWHERE = {"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROP
                         "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
                         "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "apiKeyHelper"},
              "codex": {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "model_provider",
-                       "openai_base_url"}}
+                       "base_url"}}  # any *_base_url setting: openai_, chatgpt_
 OFF = {"", "0", "false", "no", "off"}
 SETTINGS_MAX = 1 << 20  # a settings file is a few KB; a bigger one is not one
 MANAGED = Path("/etc/claude-code")  # Claude's system-wide policy and its drop-ins
@@ -137,7 +137,7 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     """Whether the agent signs in by a name in ELSEWHERE: set in its environment or its
     settings. Claude's: managed, the user's (in its config dir) and the project's (under
     its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
-    openai, or an openai_base_url, in its config.toml, any profile's included. A value is
+    openai, or any *_base_url, in its config.toml, any profile's included. A value is
     only compared with OFF, never kept. Settings that cannot be known (passed at launch,
     a Codex profile, remote server or cloud task, unreadable), and an unknown cwd, are not
     known clear."""
@@ -154,7 +154,7 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
         for t in (t for t in (conf, *profiles.values()) if isinstance(t, dict)):
             other = t.get("model_provider", "openai") != "openai"
             pairs += [("model_provider", "on" if other else ""),
-                      ("openai_base_url", t.get("openai_base_url") or "")]
+                      *(("base_url", v) for k, v in t.items() if k.endswith("_base_url"))]
     else:
         try:
             cwd = Path(os.readlink(f"/proc/{agent}/cwd"))

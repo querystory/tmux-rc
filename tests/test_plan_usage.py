@@ -251,7 +251,8 @@ def test_a_codex_custom_provider_signs_in_elsewhere(tmp_path, monkeypatch):
     for text, out in (('model_provider = "openai"', False), ('[profiles.x]\nmodel = "m"', False),
                       ('model_provider = "custom"', True),
                       ('[profiles.x]\nmodel_provider = "custom"', True), ("[", True),
-                      ('profiles = "x"', True), ('openai_base_url = "https://example.com"', True)):
+                      ('profiles = "x"', True), ('openai_base_url = "https://example.com"', True),
+                      ('[profiles.x]\nchatgpt_base_url = "https://example.com"', True)):
         (tmp_path / "config.toml").write_text(text)
         assert elsewhere() is out
     (tmp_path / "config.toml").write_text("")
