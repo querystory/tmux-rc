@@ -46,11 +46,14 @@ overnight reboot look like hours of neglect.
 
 ## Why each showing of an ask has its own start
 
-An ask starts when the dashboard first showed it. The dashboard's waiting clock does not
-restart when a menu's choices change under the same prompt, but the ask's identity does,
-and reusing that clock would count the same minutes twice. That first-shown time also
-tells one showing from another: the same question can come back, minutes or seconds
-later, and a reply must credit the showing it was sent to, never an earlier one.
+An ask starts when the dashboard first showed it, and an ask replaced by another ends
+when the new one was first shown, so the two waits meet and no minute counts twice. The
+dashboard's waiting clock does not restart when a menu's choices change under the same
+prompt, so it cannot be the start. That first-shown time also tells one showing from
+another: the same question can come back, minutes or seconds later, and a reply must
+credit the showing it was sent to, never an earlier one. A showing still up across a
+restart keeps the start the last run logged, so a restart neither splits it nor lets a
+reply sent just before it go astray.
 
 ## Why the table sits outside the migrations
 
@@ -72,7 +75,7 @@ The send only notes it in memory; the tick that logs asks writes it with them in
 transaction, so there is one writer. A reply whose showing the tick never logged (shown
 and answered between two full ticks) is logged as an ask of its own that has ended,
 rather than lost, and a second reply to it finds that row. Replies no tick has written
-yet are written at shutdown.
+yet are written at shutdown, a showing still up logged open for the next run to carry on.
 
 What counts as a reply from here is what already ends a snooze: an answer button or push
 action, a submitted typed reply, and Enter pressed in the browser's terminal. A key is

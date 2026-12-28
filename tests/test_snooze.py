@@ -564,10 +564,8 @@ def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
             **({"question": token} if answer else {})})
         assert r.status_code == 200, r.text
 
-    def rows() -> list[tuple]:  # in the order they ended
-        return sorted(((r["asked"], r["ended"], r["here"], r["option"])
-                       for r in h.asks(0, 2e9)),
-                      key=lambda r: r[1] or 0)
+    def rows() -> list[tuple]:  # in the order they were shown
+        return [(r["asked"], r["ended"], r["here"], r["option"]) for r in h.asks(0, 2e9)]
 
     w._publish_states([_waiting_state()])  # a real tick logs it
     assert len(client.get("/api/history/asks").json()["asks"]) == 1
@@ -593,6 +591,7 @@ def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
     w._record_asks("srv-1", set(), 200.0)
     show(prompt="Deploy staging too?")  # answered before any tick logged it
     send("ship it, then tell me", enter=True)
+    send("and the docs", enter=True)  # a second reply to it: still one ask
     show(prompt="Approve deploy?")  # the first question again: a new showing of it
     send("yes, ship it", enter=True, answer=True)  # guarded, yet words: no key kept
     w._record_asks("srv-1", set(), 300.0)
@@ -602,13 +601,19 @@ def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
     w._publish_states([], record_history=False)
     listed.clear()  # the pane closed
     w._record_asks("srv-1", set(), 400.0)
-    assert [r[1:] for r in rows()] == [(200.0, 1, "1"), (300.0, 1, None), (350.0, 1, None),
-                                       (400.0, 0, None)]
-    assert rows()[1][0] < rows()[2][0] < rows()[3][0]  # each showing starts when first shown
+    first, quick, again, more = rows()
+    assert (first[1:], quick[1:], more[1:]) == ((200.0, 1, "1"), (300.0, 1, None),
+                                                 (400.0, 0, None))
+    assert again[1:] == (more[0], 1, None)  # replaced: it ends as the new choices appear
+    assert quick[0] < again[0] < more[0]  # each showing starts when first shown
+    w.target = None
     show()  # replied to, and the daemon stops before a tick writes it
     send("1", answer=True)
-    w.flush_replies()
-    assert rows()[-1][2:] == (1, "1")  # logged as a showing of its own
+    asyncio.run(w.stop())
+    w = _restarted(h)
+    show()  # still up after the restart: the same ask, answered from here
+    w._record_asks("srv-1", set(), 500.0)
+    assert rows()[4:] == [(rows()[4][0], None, 1, "1")]
     text = json.dumps(h.asks(0, 2e9))
     assert "Approve deploy?" not in text and "tell me" not in text
     assert push.chosen({"answer_style": "menu", "options": ["Yes", "No"]}, "Yes") is None
@@ -618,5 +623,5 @@ def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
     h.record([{"pane_id": "%2", "activity": "idle"}], "old:1", 1.8e9, births={"%2": "5"})
     h.record([], "srv-1", 1.9e9)  # another server, seen later
     h.record_asks([], [old], [], 500.0)
-    assert h.open_asks("srv-1", lambda _s: False) == {}  # rebooted: the old server is gone
+    assert set(h.open_asks("srv-1", lambda _s: False)) == {"srv-1:%4:100"}  # old: gone
     assert h.asks(500, 500)[0]["ended"] == 1.8e9  # its pane's last sight, not the newest

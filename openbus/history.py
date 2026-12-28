@@ -310,8 +310,8 @@ def _hash_inventory_payloads(db) -> None:
 def _add_asks(db) -> None:
     # One row per Needs-you ask: when it came and ended, and whether the answer went from
     # tmux-rc. Its words stay in the agent's transcript; see docs/design/ask-log.md. Not a
-    # migration step: run on every start, so a disk too full for it, or a deferred payload
-    # rebuild, leaves out only the ask log, and an older tmux-rc still opens the database.
+    # migration step: run whenever the log is opened, so a disk too full to create it
+    # leaves out only the ask log, and an older tmux-rc still opens the database.
     db.execute("CREATE TABLE IF NOT EXISTS asks (uid TEXT NOT NULL, server TEXT NOT NULL, "
                "ask_id TEXT NOT NULL, session TEXT, cwd TEXT, prs TEXT, asked REAL NOT NULL, "
                "ended REAL, here INTEGER NOT NULL DEFAULT 0, option TEXT)")
@@ -576,8 +576,8 @@ class History:
             db.executemany("INSERT INTO pane_snoozes VALUES (?, ?, ?, ?)",
                            [(u, *row) for u, row in rows.items() if row])
 
-    def open_asks(self, server: str, alive) -> dict[str, str]:
-        """{uid: ask_id} of this server's asks not yet ended, read once at start. Those of
+    def open_asks(self, server: str, alive) -> dict[str, tuple[str, float]]:
+        """{uid: (ask_id, asked)} of this server's open asks, read once at start. Those of
         a server not `alive(server)` end when pane history last saw their pane, else when
         they were asked: as near to when the pane went as is known, and never later."""
         with self.connect() as db:
@@ -589,25 +589,26 @@ class History:
                 "snapshot_intervals i JOIN inventory_payloads p ON p.id=i.payload_id WHERE "
                 "i.last_seen >= asks.asked AND instr(p.panes, '\"' || asks.uid || '\"')), asked)) "
                 "WHERE ended IS NULL AND server=?", gone)
-            return dict(db.execute("SELECT uid, ask_id FROM asks WHERE ended IS NULL "
-                                   "AND server=?", (server,)))
+            return {u: (a, t) for u, a, t in db.execute(
+                "SELECT uid, ask_id, asked FROM asks WHERE ended IS NULL AND server=?", (server,))}
 
-    def record_asks(self, ended: list[str], asked: list[dict], replies: list[dict],
-                    now: float) -> None:
-        """In one transaction: end the open ask of each uid in `ended`, open each of `asked`,
-        and mark each of `replies` (an ask's row as its card showed it, with the `option`
-        picked) answered here. A reply finds its ask open or opened since its card was
-        shown, else is logged as an ask of its own that has ended."""
+    def record_asks(self, ended: list[tuple[str, float]], asked: list[dict],
+                    replies: list[dict], now: float) -> None:
+        """In one transaction: end the open ask of each (uid, when) in `ended`, open each of
+        `asked`, and mark each of `replies` (an ask's row as its card showed it, with the
+        `option` picked) answered here: that showing's row, or the open one it continues
+        across a restart; else it is logged as an ask of its own that has ended."""
         insert = ("INSERT INTO asks(uid, server, ask_id, session, cwd, prs, asked, ended, here, "
                   "option) VALUES (:uid, :server, :ask_id, :session, :cwd, :prs, :asked, "
                   ":ended, :here, :option)")
         credit = ("UPDATE asks SET here=1, option=coalesce(option, :option) WHERE rowid=(SELECT "
                   "max(rowid) FROM asks WHERE uid=:uid AND ask_id=:ask_id AND "
-                  "(ended IS NULL OR asked = :asked))")  # open, or this very showing of it
+                  "(asked = :asked OR ended IS NULL AND asked <= :asked))")
         with self.connect() as db:
+            _add_asks(db)  # a start too short of disk for it: space may have come back
             late = [r for r in replies if not db.execute(credit, r).rowcount]
             db.executemany("UPDATE asks SET ended=? WHERE uid=? AND ended IS NULL",
-                           [(now, u) for u in ended])
+                           [(when, u) for u, when in ended])
             db.executemany(insert, [{"ended": None, "here": 0, "option": None, **a}
                                     for a in asked])
             for r in late:  # one at a time: a second reply to it finds the first's row
