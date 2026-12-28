@@ -67,11 +67,12 @@ def test_an_open_pane_the_gallery_is_unsure_made_a_page_is_named_nowhere(root, m
     """Codex's shared daemon's pane is in every meta.json it writes: the viewer asks where
     to send, so Live gets no window to send to either."""
     _folder(root, "flaky-report", "index.md", "# Flaky", {"title": "Flaky", "pane": "%1"})
-    assert _read({"folder": "flaky-report"})["window"] == {  # read now: where feedback goes
+    assert "window" not in _read({"folder": "flaky-report"})  # a summary looks up no one
+    assert _read({"folder": "flaky-report", "to_send": True})["window"] == {  # where it goes
         "name": "work · claude in dev", "pane_id": "%1"}
     monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%1"})
     assert " made " not in _pages()[0] and "%1" not in _pages()[0]
-    assert _read({"folder": "flaky-report"})["window"] is None
+    assert _read({"folder": "flaky-report", "to_send": True})["window"] is None
 
 
 def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root):
@@ -140,16 +141,14 @@ def test_read_scratch_returns_the_page_as_data(root, monkeypatch):
     markup = f"<i title='{'x' * 1000}'> </i>" * 1100
     page.write_text(f"<p>Early</p><!--{'x' * 3_000_000}-->{markup}<p>Late</p>")
     assert _read({"folder": "site"}) | {"note": ""} == {  # stops on a comment left open
-        "status": "ok", "title": "site", "text": "Early", "truncated": True, "note": "",
-        "window": None}
+        "status": "ok", "title": "site", "text": "Early", "truncated": True, "note": ""}
     page.write_text(f"{markup}<p>Late</p>")
     assert _read({"folder": "site"})["text"] == "Late"
     page.write_text(f"<p>{'a' * 65531} 1234 passed</p>")
     assert L.scratch_sidecars.text(page, root, 10**6)[0].endswith(" 1234 passed")
     monkeypatch.setattr(L, "SCRATCH_TEXT_CHARS", 5)
     assert _read({"folder": "notes"}) | {"note": ""} == {
-        "status": "ok", "title": "Plan", "text": "# Pla", "truncated": True, "note": "",
-        "window": None}
+        "status": "ok", "title": "Plan", "text": "# Pla", "truncated": True, "note": ""}
 
 
 def test_read_scratch_refuses_what_is_not_one_folder(root, monkeypatch):
@@ -158,6 +157,7 @@ def test_read_scratch_refuses_what_is_not_one_folder(root, monkeypatch):
         "status": "no_match", "reason": "no scratch folder by that name", "folders": ["notes"]}
     assert _read({"folder": 3})["status"] == "rejected"
     assert _read({"folder": "notes", "extra": 1})["status"] == "rejected"
+    assert _read({"folder": "notes", "to_send": "yes"})["status"] == "rejected"
     _folder(root, "pic", "shot.png", "not text")
     assert _read({"folder": "pic"})["status"] == "empty"
     def unreadable(*_a, **_k):

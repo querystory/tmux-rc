@@ -386,9 +386,12 @@ _SCRATCH_TOOL = {
     ),
     "parameters": {
         "type": "object",
-        "properties": {"folder": {
-            "type": "string", "description": "The page's folder, as the list gives it",
-        }},
+        "properties": {
+            "folder": {"type": "string", "description": "The page's folder, as the list gives it"},
+            "to_send": {"type": "boolean", "description": (
+                "True when you will pass on a request or feedback about the page: the result "
+                "then names the window that has the page now (window), or null if none is sure")},
+        },
     },
 }
 

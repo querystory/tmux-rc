@@ -1307,7 +1307,8 @@ def _read_scratch(args: dict, watcher, rec: dict) -> dict:
     rec["detail"] = str(folder)
     if not root:
         return {"status": "rejected", "reason": "scratch not available"}
-    if set(args) - {"folder"} or ("folder" in args and not isinstance(folder, str)):
+    if set(args) - {"folder", "to_send"} or ("folder" in args and not isinstance(folder, str)) \
+            or not isinstance(args.get("to_send", False), bool):
         return {"status": "rejected", "reason": "malformed call"}
     if "folder" not in args:  # the list as it stands, newest made first, pages made since
         try:
@@ -1323,15 +1324,15 @@ def _read_scratch(args: dict, watcher, rec: dict) -> dict:
             item["page"], Path(root), SCRATCH_TEXT_CHARS)) or ("", False)
     except OSError:  # archived or deleted since it was found, say
         return {"status": "error", "reason": "the page could not be read"}
-    # Where the scratch viewer would send about it, now: the window it was moved to, else its
-    # maker, only where the gallery is sure (scratch.maker). A page with no text has one too.
-    # No wait for an author search: a summary needs no destination, and none known is asked.
-    pane = scratch.maker(Path(root), folder, list(watcher.states),
-                         lambda e: running_pane(e, watcher), wait=False)
-    digest = watcher.digest()
-    window = pane and next((d for d in digest if d["pane_id"] == pane.get("pane_id")), None)
-    page = {"title": item["title"], "window": window and {
-        "name": _pane_name(window, digest), "pane_id": window["pane_id"]}}
+    page = {"title": item["title"]}
+    if args.get("to_send"):  # where the scratch viewer sends about it now (scratch.maker),
+        # waiting as it does; a page with no text has one too, and a summary skips the lookup
+        pane = scratch.maker(Path(root), folder, list(watcher.states),
+                             lambda e: running_pane(e, watcher))
+        digest = watcher.digest()
+        window = pane and next((d for d in digest if d["pane_id"] == pane.get("pane_id")), None)
+        page["window"] = window and {"name": _pane_name(window, digest),
+                                     "pane_id": window["pane_id"]}
     if not body:
         return {"status": "empty", **page, "reason": (
             "still being made, or left unfinished: no text written yet"
