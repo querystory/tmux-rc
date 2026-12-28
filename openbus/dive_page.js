@@ -109,8 +109,9 @@ globalThis.divePage ||= (() => {
   // A point as the browser counts it: a page in a frame has the app's zoom as its own scale.
   const shown = ({ x, y }) => ({ x: x * devicePixelRatio, y: y * devicePixelRatio });
   // Where to point for a step on `id`, brought into view first; or why it can't be done.
-  function place(id, called, { type = false } = {}) {
+  function place(id, called, { type = false, said = false } = {}) {
     const el = find(id, called), link = el.closest("a[href]");
+    type ||= said && roleOf(el) === "field";
     if (type && !/^(field|select)$/.test(roleOf(el))) refuse(`${id} is not a field: words for an agent go in the message box on its page`);
     if (el.disabled || el.ariaDisabled === "true") refuse(`${id} is greyed out`);
     if (link && (link.host !== location.host || link.hasAttribute("download"))) refuse("that link leaves tmux-rc: only the user can open it");
@@ -118,7 +119,7 @@ globalThis.divePage ||= (() => {
     if (reachable(el) !== true) refuse(`${id} is covered by what is open over it: close that first`);
     if (type) wrote = el.closest("form");
     const box = widest(el); // whose middle is what was found reachable
-    return { ...shown({ x: box.left + box.width / 2, y: box.top + box.height / 2 }), select: el.tagName === "SELECT", secret: priv(el) };
+    return { ...shown({ x: box.left + box.width / 2, y: box.top + box.height / 2 }), select: el.tagName === "SELECT", type, secret: priv(el) };
   }
   // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.

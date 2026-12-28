@@ -735,22 +735,23 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
     prompts = [e["session"]["delegation"]["responses"]["instructions"] for e in wire.sent
                if e["type"] == "session.update"]
     assert len(prompts) == 1
-    assert prompts[0].endswith("as it is now")
+    assert "as it is now\n\nNow: " in prompts[0]
     assert at_close == [True]
 
 
 def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
     s = session()
     s.dive = dive.Dive(None)
-    s.dive.shots = [b"jpeg"]
+    s.dive.shots = [b"jpeg", b"then"]
 
     async def go():
         for _ in range(2):
             await s.send_tool_result(G.live_providers.ToolCall("c1", "ui", {}), {"status": "ok"})
     asyncio.run(go())
-    result, shot, again = (e["item"] for e in s.ws.sent)
+    result, shot, last, again = (e["item"] for e in s.ws.sent)
     assert result["type"] == again["type"] == "function_call_output"
     assert shot["content"][0]["image_url"] == "data:image/jpeg;base64,anBlZw=="
+    assert len(last["content"]) == 2  # each in an event of its own, which has a limit
 
 
 def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():

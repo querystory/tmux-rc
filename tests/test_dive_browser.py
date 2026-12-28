@@ -176,8 +176,9 @@ async def main():
         told = await d.run([{"do": "type", "ref": box, "text": "Hold; ask on Friday"}, send])
         assert "gets the user's own words" in told["reason"], told
         for told, picks in (("via voice", False), ("#413", False), ("then ask", True)):
-            await d.run([{"do": "click", "ref": box}, {"do": "type", "told": told, "sees": ["#413"],
-                                                       "said": f"u{len(d.spoken)}"}])
+            got = await d.run([{"do": "click", "ref": box}, {
+                "do": "type", "told": told, "sees": ["#413"], "said": f"u{len(d.spoken)}"}])
+            assert picks or "quote those words as `told`" in got["reason"], got["reason"]
             assert d.told_to == picks, told  # in the message's own quote, not an older line
         for bad in ({"ref": [], "text": "x"}, {"ref": box, "said": "u1", "text": "x"},
                     {"ref": box, "said": "u1"}):
@@ -185,7 +186,8 @@ async def main():
         told = await d.run([{"do": "click", "ref": box}, {  # typed where it just clicked
             "do": "type", "told": "Hold until friday.",
             "said": f"u{len(d.spoken) - 1}", "sees": ["#413", "do it now"]},
-            {**send, "ref": await at(d, 'button "Send message"')}])
+            # On a button, their words are no matter.
+            {**send, "said": "u1", "ref": await at(d, 'button "Send message"')}])
         assert told == {"status": "ok", "steps_done": 3, "requests_done": 1}, told
         # What picked an agent for one message picks it for no other, be it in the same breath
         # and there for context, and the user the one who sent the first.
@@ -200,10 +202,10 @@ async def main():
         assert len(out["typed"]) == 2, out
         d.spoke, d.order = 0, (None, d.said_at)
         held = await d.run([again, {"do": "click", "name": "Send message"}])
-        assert "does not show that the user said to tell refunds" in held["reason"], held
+        assert "has not said to tell refunds" in held["reason"], held["reason"]
         d.offered = d.offered[0], 0  # they were asked, and spoke
         held = await d.run([again, {"do": "click", "name": "Send message"}])
-        assert "tapped Cancel" in held["reason"], held
+        assert "tapped Cancel" in held["reason"], held["reason"]
         assert "openbus/dive.py, and could it be shorter" in out["cards"].pop()
         d.told_to = True  # what picked an agent for a draft picks none for the next
         await d.run([{"do": "type", "ref": box, "text": "/help"}])
@@ -307,6 +309,14 @@ async def main():
             await click(d, "link", "Dashboard")
             out["named"] = await d.run([{"do": "click", "name": name, **step}])
             assert out["named"]["status"] == "ok", out["named"]
+        for _ in range(40):  # back never leaves the app
+            if (gone := await d.run([{"do": "back"}]))["status"] == "stopped":
+                break
+        assert "nothing to go back to" in gone["reason"]
+        assert "Dashboard" in d.screen
+        d.shots.clear()  # each page a call opens is seen, though the next step leaves it
+        await d.run([{"do": "click", "name": "Dashboard"}, {"do": "click", "name": name}])
+        assert len(d.shots) == 2
         await d._run(d.ui, '''document.querySelectorAll("#sb-scroll a[href*=pane]").forEach(
             (a, i) => { if (i < 2) a.ariaLabel = "twin"; }); 1''')
         await d.look()

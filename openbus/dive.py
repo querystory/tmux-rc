@@ -19,14 +19,16 @@ import time
 from collections import deque
 from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
+from datetime import datetime
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
+from zoneinfo import ZoneInfo
 
 import uvicorn
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
-from . import live_providers, relay
+from . import live_providers, relay, scratch
 from .agents import AGENTS
 from .live_record import Recorder
 from .scratch_sidecars import _isolated, _shell, browser
@@ -770,10 +772,15 @@ class Dive:
             self.offered = "", 0
         elif known.get("tool") in AGENTS and not (asked or offered):  # a shell's gets a card
             self.offered = pane, len(spoken)
+            if _names(name, since):
+                raise RefusedError(
+                    f"nothing was typed yet: the user's words hold the name of {name}, but `told` "
+                    "does not quote it. If they said to tell, ask or answer it, quote those words "
+                    "as `told` and do this again now, without asking them. If they only spoke of "
+                    "it, ask them whether to tell it")
             raise RefusedError(
-                f"nothing was typed: `told` does not show that the user said to tell "
-                f"{name}. If they did, quote that as `told`. If not, stop here and ask "
-                "them whether to, by its name: their yes, quoted so, sends it")
+                f"nothing was typed: the user has not said to tell {name}. Stop here and ask them "
+                "whether to, by its name: their yes, quoted as `told`, sends it")
 
     def already(self, same: int, again: str) -> str:
         """Why not to make this very request again: it was made, or cancelled, and only the user's
@@ -924,6 +931,21 @@ class Dive:
         self.used = got["used"]
         return got["text"]
 
+    def day(self, at: float) -> str:
+        """That moment on the user's clock."""
+        zone = None
+        with suppress(ValueError, KeyError, OSError):  # no such zone
+            zone = ZoneInfo(self.zone or "")
+        return f"{datetime.fromtimestamp(at, zone).astimezone(zone):%A, %B %-d, %Y, %-I:%M %p}"
+
+    def _changed(self, path: str) -> str:
+        """When a scratch page last changed: it reads as if of today, however old."""
+        root, name = scratch.configured(), unquote(urlsplit(path).path).split("/")[2]
+        with suppress(OSError):  # going as we look
+            if root and (page := scratch.named(Path(root), name)):
+                return f", last changed {self.day(page['updated'])}"
+        return ""
+
     async def look(self) -> str:
         """The outline of all that shows, sent on when it is news."""
         async with self.looking:  # or two would give out the same numbers
@@ -934,8 +956,9 @@ class Dive:
                     page = await self._outline(inner["id"])
                 except StepError as e:
                     page = f"({e})"
-                screen += (f"\n\nInside the scratch page {inner['url'].removeprefix(self.base)}:"
-                           f"\n{page}")
+                at = inner["url"].removeprefix(self.base)
+                changed = await asyncio.to_thread(self._changed, at)
+                screen += f"\n\nInside the scratch page {at}{changed}:\n{page}"
         if screen != self.screen:
             self.screen = screen
             self.rec.event("screen", page=self.at, text=screen)
@@ -949,7 +972,7 @@ class Dive:
         """The steps in order, until one can't be done or the user takes over."""
         async with self.lock:
             mine, done, saved, why = self.turn, 0, 0, None
-            for step in steps[:STEPS]:
+            for n, step in enumerate(steps[:STEPS], 1):
                 page, began, shot = self.at, time.monotonic(), self.rec.picture(self.jpeg)
                 self.secret = True  # until it is known not to be
                 did, sent, why = await self._step(step, mine)
@@ -960,6 +983,9 @@ class Dive:
                                ms=round((time.monotonic() - began) * 1000), picture=shot)
                 if why:
                     break
+                if self.at != page and step.get("do") != "back" and n < len(steps[:STEPS]):
+                    with suppress(StepError):  # the next step may leave it
+                        await self._shoot()
             with suppress(StepError):
                 await self.look()
             if any(step.get("do") != "zoom" for step in steps):
@@ -1070,14 +1096,10 @@ class Dive:
             else f"there is no control {json.dumps(name or ref)} on this page now")
 
     async def _do(self, step: dict) -> None:
-        said = step.get("said")
-        what = "type" if said else step.get("do")  # given with a click, they would go nowhere
+        what, said = step.get("do"), step.get("said")
         if said is not None and step.get("text"):  # it would take the lines for a spoiled draft
             raise StepError("give `said` alone, without `text`: tmux-rc writes the user's lines "
                             "from there to now, their orders to you included, which is fine")
-        if said and step.get("told") is None:
-            raise StepError("nothing was typed: give `told` too, their words that name this agent "
-                            "or say yes to it, empty if there are none")
         main, inner = await self._frames()
         self.secret = what == "type"
         it, frame = "0", inner["id"] if inner else main  # what a scroll of no named area scrolls
@@ -1098,9 +1120,11 @@ class Dive:
                 raise RefusedError("that part of the scratch page is covered or gone")
             return at
         if what in ("click", "type"):
-            typing = json.dumps(what == "type")
-            place = f"place({it}, {{ type: {typing} }})"
+            typing = json.dumps({"type": what == "type", "said": bool(said)})
+            place = f"place({it}, {typing})"
             at = await find(place)
+            if at["type"]:  # their words, given with the click on a field, go in it
+                what = "type"
             self.secret = at["secret"]
             if at["select"] and what == "type":
                 text = json.dumps(str(step.get("text") or ""))
@@ -1109,7 +1133,7 @@ class Dive:
             self.doing = called or self.doing
             if what == "type":
                 self.told_to = False
-            if said is not None:
+            if what == "type" and said is not None:
                 self._pick(said, str(step.get("told") or ""))
             self.clicked = {"ref": ref, "name": called}
             await self.click(at["x"], at["y"], lambda: find(place))
@@ -1137,6 +1161,10 @@ class Dive:
                 self.typed = ""
             await self._key(step["key"], KEYS[step["key"]])
         elif what == "back":
+            past = await self.cdp.call("Page.getNavigationHistory", self.ui)
+            before = past["entries"][:past["currentIndex"]]
+            if not before or not before[-1]["url"].startswith(self.base):  # out of the app
+                raise RefusedError("there is nothing to go back to: this is the first page")
             await self._run(self.ui, "history.back()")
         elif what == "zoom":
             await self._zoom(step.get("area"))

@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 from functools import partial
 
 import httpx
@@ -780,3 +781,16 @@ def test_a_call_cut_off_is_told_though_the_screen_is_still(monkeypatch):
 def test_no_browser_greys_it_out_with_the_reason(monkeypatch):
     monkeypatch.setattr(D, "browser", lambda: None)
     assert "playwright install" in D.unavailable()
+
+
+def test_a_scratch_page_says_how_old_it_is(tmp_path, monkeypatch):
+    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path))
+    (page := tmp_path / "beans" / "index.html").parent.mkdir()
+    page.write_text("<title>Beans</title>")
+    os.utime(page, (1_700_000_000,) * 2)
+    dive = D.Dive(None, "America/New_York")
+    assert dive._changed("/scratch/beans/index.html?bare") == (
+        ", last changed Tuesday, November 14, 2023, 5:13 PM")
+    assert dive._changed("/scratch/") == dive._changed("/scratch/gone/") == ""
+    dive.zone = "Nowhere/None"
+    assert dive.day(1_700_000_000).startswith("Tuesday, November 14, 2023")

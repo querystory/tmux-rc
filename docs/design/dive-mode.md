@@ -61,6 +61,12 @@ asked by that name counts as their yes. A question of the voice's that tmux-rc d
 proves nothing, so then a card asks. A title that states the very subject can still be matched by a
 wish about it, which leaves that one case to the model.
 
+"What's going on?" is not answered by the lists, which hold names and counts. The model has to open
+the agents and read them. It did open several in one call, but only the last screen came back, and
+it made up a summary from the lists. So a call now returns a picture of each page it opened. A
+scratch page reads as if written today, so its outline says when it last changed, and the prompt
+gives today's date.
+
 The model reads the screen, so the text must be large enough to read, and the window large enough
 that a list shows more than its first rows. The window is 1440 by 1300, drawn at 1.25 times its
 size. That is the largest that still read right: at 1600 by 1200 and 1.1 times, and at 1920 by
