@@ -3,6 +3,7 @@
 and everything it says is invented."""
 import json
 import re
+from threading import Event, Thread
 
 import pytest
 
@@ -278,6 +279,18 @@ def test_a_nudge_weighs_what_its_own_look_found(page, monkeypatch):
     server._nudge()
     assert [p["state"] for p in checked[0]["prs"]] == ["fix"]
     assert checked[0]["failed"] == ""  # whole, if the last before the allowance renews
+
+
+def test_a_nudge_waiting_on_a_look_shutdown_cancels_lets_the_daemon_stop(page):
+    busy = Event()
+    page.board._pool.submit(busy.wait)  # the one worker, so the look stays queued
+    page.board._looking = page.board._pool.submit(lambda: None)
+    waiting = Thread(target=page.board.settle, daemon=True)
+    waiting.start()
+    page.board.close()
+    waiting.join(5)
+    busy.set()
+    assert not waiting.is_alive()
 
 
 def test_what_is_too_much_for_one_reply_is_asked_in_smaller_ones(gh):
