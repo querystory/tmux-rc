@@ -285,6 +285,17 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.deepEqual(await where(), before); // the shorter account step leaves the sheet as it was
       assert.deepEqual(sent, []);
     });
+    await step("a double tap in Compare agents adds no other agent the first pick moved under it", undefined, async (page) => {
+      await page.click("#new-window"); await agent(page, "Claude").waitFor(); await page.click("#launch-several");
+      await page.addStyleTag({ content: "#launch-dialog * { overflow-anchor: none }" }); // as where the sheet does not scroll: a pick pushes the rows down
+      const aimed = page.locator("#launch-choices button:not([data-solo])").nth(2), name = await aimed.getAttribute("data-label");
+      const picked = await page.evaluate(([x, y]) => {
+        const tap = () => { const el = document.elementFromPoint(x, y); for (const [type, C] of [["pointerdown", PointerEvent], ["click", MouseEvent]]) el.dispatchEvent(new C(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 })); };
+        tap(); tap();
+        return [...document.querySelectorAll(".sbs-pick b")].map((b) => b.textContent);
+      }, await middle(page, "#launch-choices button:not([data-solo]) >> nth=2"));
+      assert.ok(picked.length && picked.every((label) => label === name), `${name}: ${picked}`);
+    }, { viewport: demo.WIDE });
     await step("a press that slides onto an agent, or a double tap that reaches one, opens nothing", undefined, async (page) => {
       const sent = posts(page);
       await page.click("#new-window");
