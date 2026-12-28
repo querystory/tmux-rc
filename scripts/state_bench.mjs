@@ -1,5 +1,6 @@
-// What /api/state costs a phone: a throttled one (4x CPU, slow 4G) opens /m, and for `seconds`
-// after its first list records each state answer's bytes and the page's main-thread time. Read-only,
+// What /api/state costs a phone: a throttled one (4x CPU, slow 4G) opens /m and reports its time
+// to first list; then, from once the page has loaded, for `seconds` it records each state answer's
+// bytes and the page's main-thread time. Read-only,
 // so it runs against the live daemon too: its polls go as a hidden tab's (bg=1, not a viewer) and
 // nothing but GET and HEAD leaves the page.
 //   node scripts/state_bench.mjs [<url> | <tree>] [seconds]
@@ -32,8 +33,8 @@ async function prepare(page) {
 // The demo must answer a held poll every TICK, or a tree without the tick is measured idle.
 const held = async (v) => (await (await fetch(`${demo.base}/api/state${v ? `?v=${v}` : ""}`)).json()).version;
 if (demo) {
-  const v = await held(await held()), t = Date.now(), next = await held(v);
-  if (!(next > v && Math.abs((Date.now() - t) / 1000 - TICK) < 1)) throw new Error(`${target}'s demo fleet does not change every ${TICK}s (TMUXRC_DEMO_TICK)`);
+  const v0 = await held(), v1 = await held(v0), t = Date.now(), v2 = await held(v1);
+  if (!(v1 > v0 && v2 > v1 && Math.abs((Date.now() - t) / 1000 - TICK) < 1)) throw new Error(`${target}'s demo fleet does not change every ${TICK}s (TMUXRC_DEMO_TICK)`);
 }
 try {
   const page = demo ? await demo.open(PHONE, "light", "", undefined, prepare) : await newPage(browser, PHONE, "light");

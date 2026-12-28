@@ -140,9 +140,11 @@ class DemoWatcher:
     def tool_for(self, _pane_id): return None
 
     async def wait_for_state_change(self, since, timeout):  # noqa: ASYNC109 - mirrors Watcher
-        if self.state_version() <= since:  # a tick may have landed since the route looked
-            await asyncio.sleep(min(timeout, TICK - (time.monotonic() - self._started) % TICK
-                                    if TICK else timeout))
+        elapsed = time.monotonic() - self._started  # one reading: a tick may land meanwhile
+        if not TICK:
+            await asyncio.sleep(timeout)
+        elif self._version + int(elapsed / TICK) <= since:
+            await asyncio.sleep(min(timeout, TICK - elapsed % TICK))
         return self.state_version()
 
 
