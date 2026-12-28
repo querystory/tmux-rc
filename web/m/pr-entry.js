@@ -164,7 +164,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
       if (had.by !== links) continue;
       const wait = !done && !(had.failed && failed) ? FIRST_MS : KEPT_MS; // one that failed is asked again soon, once
       due.add(wait);
-      known.set(key, { p: full || (data?.complete ? null : had.p !== undefined ? had.p : data ? undefined : null), until: Date.now() + wait, failed });
+      known.set(key, { p: full || (data?.complete ? null : had.p !== undefined ? had.p : failed ? null : undefined), until: Date.now() + wait, failed });
     }
     repaint();
     if (!done) for (const ms of due) setTimeout(repaint, ms); // to ask again when each is due
