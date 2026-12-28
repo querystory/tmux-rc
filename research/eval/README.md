@@ -324,15 +324,35 @@ their rendered completion state.
 Stopped provider errors use their visible error text as the headline, not obsolete
 progress from before the failure.
 
-Needs the three Vertex vars in the environment:
+Evals spend money, so the environment must say who pays and where each call is logged:
 
 ```
-export GOOGLE_CLOUD_PROJECT=… VERTEX_AI_REGION_GEMINI=… GOOGLE_APPLICATION_CREDENTIALS=…
-python -m research.eval
+GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file> python -m research.eval
 ```
 
-(`set -a; . ./.env; set +a` loads them from the repo `.env`; the unquoted OTEL-token
-line errors under `source` — export the three vars directly if so.)
+- `GOOGLE_CLOUD_PROJECT` (with Google ADC; `VERTEX_AI_REGION_GEMINI` optional) or
+  `GEMINI_API_KEY`: who the calls bill to. A Live Mode replay of a non-Gemini model needs
+  its provider's key instead (from `~/.config/tmux-rc/openai.env`, as the daemon reads it),
+  and `make digest-eval` takes a compatible endpoint (`TMUXRC_LLM_*`, exported) in place
+  of Google, as the scheduled digest does.
+- `TMUXRC_METRICS_LOG`: the file each call is appended to, as `eval` (a Live Mode replay:
+  `eval-live`) with its model, tokens and cost. A relative path is from where you run.
+  `make llm-costs ARGS="--log <file>"` prices it.
+- Prices: a model is logged at its list price in `openbus/llm.py`. `TMUXRC_IN_PER_M` /
+  `TMUXRC_OUT_PER_M` reprice only the parser's own model (`TMUXRC_GEMINI_MODEL`), as in the
+  daemon, never another model an A/B `--model` names. A Live Mode replay takes GPT-Live's
+  built-in rates, else its Live Mode table entry, else a known list price, else logs as
+  unpriced.
+
+A run missing either of the first two stops before any call and names what to set.
+
+No eval reads a `.env`, the daemon's or any other. Why: a fallback to the daemon's `.env`
+quietly billed evals to whatever project it names and wrote them into the daemon's own
+metrics log, where they read as the daemon's spend. An agent also must not load that file,
+since it holds the daemon's secrets. Naming all of it in the command keeps the cost
+visible where it is spent. `python -m research.eval.report`'s calls count as `eval`, not
+the daemon's `report`. A script of your own gets the same check by calling
+`research.eval.require_eval_env()` before its first call, then `llm.classify_text`.
 
 ## Live Mode replay (`research/eval/live/`)
 
@@ -375,9 +395,9 @@ directly over the Responses API with the instructions, tools and effort the live
 gives it: in a voice session a typed turn goes straight to it, and it makes every routing
 call. What that leaves out is the voice front end's handoff, which needs audio. `--model
 gemini-*` runs a Vertex chat model the daemon's text mode uses; `--effort` and `--prompt`
-(a candidate `live_prompt.txt`) are for A/B. Keys come from
-`~/.config/tmux-rc/openai.env`, as for the daemon; Vertex takes the same three variables
-as above.
+(a candidate `live_prompt.txt`) are for A/B. OpenAI and Anthropic keys come from
+`~/.config/tmux-rc/openai.env`, as for the daemon; a Gemini replay takes its project or key
+from the shell, as above, and every replay needs `TMUXRC_METRICS_LOG`.
 
 Baseline on main (b49ca13c), three runs each:
 

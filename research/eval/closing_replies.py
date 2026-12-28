@@ -29,6 +29,7 @@ import openbus.classify as C
 from openbus import llm
 from openbus.tmux import Pane
 
+from . import require_eval_env
 from .harness import SAMPLES_DIR, Sample, score_structured
 
 CLOSING_DIR = Path(__file__).parent / "closing_questions"
@@ -59,9 +60,11 @@ def _call(model: str, system: str, text: str, kind: str) -> dict | None:
         config=types.GenerateContentConfig(
             system_instruction=system, response_mime_type="application/json", temperature=0.0),
     )
+    priced = None if model == llm._MODEL else model  # the daemon's model at its pinned price
+    llm._record(llm._tokens_cost(resp, priced), llm.provider(), model, "eval")
     u = resp.usage_metadata
     try:
-        out = llm._parse_json(resp.text)
+        out = llm._parse_json(resp.text or "")
     except (json.JSONDecodeError, ValueError):
         out = None
     if kind != "judge":
@@ -220,6 +223,8 @@ def main() -> None:
     p.add_argument("files", nargs="+")
     p.set_defaults(fn=report)
     a = ap.parse_args()
+    if a.cmd == "run":  # a report only reads saved results
+        require_eval_env(files=(a.out,))
     a.fn(a)
 
 

@@ -7,8 +7,9 @@ Vertex calls, not mocks — whether it still returns well-formed, sensible class
 for the pane shapes the watcher actually sends. It reuses the SAME prompt and classify()
 seam the daemon uses, so a pass here means the daemon would behave.
 
+    export GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file>  # it reads no .env
     TMUXRC_GEMINI_MODEL=gemini-3.5-flash uv run python -m scripts.verify_model
-    uv run python -m scripts.verify_model --model gemini-3.5-flash --live   # sample live panes
+    TMUXRC_GEMINI_MODEL=gemini-3.5-flash uv run python -m scripts.verify_model --live
 
 Cases are the canonical states the classifier must get right: an agent asking a question
 (⇒ waiting/user), a busy agent (⇒ running/working), an idle shell, and a placeholder in an
@@ -22,14 +23,10 @@ any case fails — usable in CI to gate a model bump.
 from __future__ import annotations
 
 import argparse
-import os
 
-from dotenv import find_dotenv, load_dotenv
-
-load_dotenv(find_dotenv(usecwd=True))  # GOOGLE_CLOUD_PROJECT + ADC, as the daemon does
-
-from openbus import llm, tmux  # noqa: E402  (after .env, so llm reads a populated env)
-from openbus.classify import classify  # noqa: E402
+from openbus import llm, tmux
+from openbus.classify import classify
+from research.eval import require_eval_env
 
 # (label, foreground process, pane capture, predicate on the result dict). Captures are
 # dim-MARKED exactly as the watcher sends them, so the placeholder case exercises the real
@@ -71,15 +68,11 @@ def _pane(cmd: str) -> tmux.Pane:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--model", help="override TMUXRC_GEMINI_MODEL for this run")
     ap.add_argument("--live", action="store_true",
                     help="also classify the current tmux panes as a real-world sanity pass")
     args = ap.parse_args()
-    if args.model:
-        os.environ["TMUXRC_GEMINI_MODEL"] = args.model
-    # Read AFTER the override — llm._MODEL is import-time, so report what will actually run.
-    model = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
-    print(f"model: {model}\n")
+    require_eval_env()
+    print(f"model: {llm._MODEL}\n")  # noqa: SLF001 - read at import: TMUXRC_GEMINI_MODEL picks it
 
     real_llm = lambda system, text: llm.classify_text(system, text)  # noqa: E731
     failures = 0

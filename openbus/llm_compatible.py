@@ -23,7 +23,7 @@ class ClassifierHTTPError(Exception):
 
 
 class InvalidCompletionError(ValueError):
-    usage: tuple | None = None  # what it was billed for, where the reply said
+    usage: tuple | None = None  # an unusable reply's billed tokens; llm prices them
 
 
 @dataclass(frozen=True)

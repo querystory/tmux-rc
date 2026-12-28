@@ -11,6 +11,8 @@ from unittest.mock import patch
 
 from openbus import llm, report, stale
 
+from .. import require_eval_env
+
 CASES = json.loads(Path(__file__).with_name("cases.json").read_text())
 REPO = {"nameWithOwner": "example-org/garden"}
 
@@ -46,9 +48,12 @@ def replaced(case: dict) -> str:
 
 
 def main() -> int:
+    require_eval_env()
     failed = 0
+    ask = llm.classify_text  # its calls are this eval's, not the daemon's reports
     with patch.object(stale, "recall", lambda *_: None), \
-            patch.object(stale, "remember", lambda *_: None):
+            patch.object(stale, "remember", lambda *_: None), \
+            patch.object(llm, "classify_text", lambda *a, **k: ask(*a, **{**k, "kind": "eval"})):
         for kind, judge in (("left", left), ("replaced", replaced)):
             for case in CASES[kind]:
                 wrong = judge(case)

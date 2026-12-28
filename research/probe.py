@@ -5,7 +5,8 @@ and text+image — sends each to Flash Lite with the same parser prompt, and pri
 JSON each returns plus token counts. Lets us compare input modes empirically before
 committing the architecture.
 
-Usage (from repo root, venv active, GOOGLE_CLOUD_PROJECT set):
+Usage (from repo root, venv active; it reads no .env, see research/eval/README.md):
+    export GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file>
     python -m research.probe [pane_target]     # e.g. %0  or  session:win
     python -m research.probe --save NAME        # also save the capture+png to research/samples/
 
@@ -30,8 +31,10 @@ from openbus import tmux
 # Prices AND the tokens→cost arithmetic come from the daemon (not a copy here): this file
 # used to hardcode 2.5-flash-lite's $0.10/$0.40 long after the move to 3.1, quoting costs
 # ~2.5x low. `_tokens_cost` is the daemon's single source of truth for both.
-from openbus.llm import _MODEL, _client, _parse_json, _tokens_cost
+from openbus.llm import _MODEL, _client, _parse_json, _record, _tokens_cost, provider
 from openbus.render import render_png
+
+from .eval import require_eval_env
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -49,12 +52,14 @@ def _capture_ansi(pane_id: str) -> str:
     ).stdout
 
 
-def _parse(parts, model: str = _MODEL) -> dict:
+def _parse(parts, model: str | None = None) -> dict:
     """Run one parse and return quality + tokens + latency + cost estimate.
 
-    `model` defaults to the daemon's configured model; the head-to-head mode passes each
-    id under test. Everything else (prompt, temp 0, JSON mime, out-token cost) matches
-    the daemon's classify_text call so results are apples-to-apples with production."""
+    `model` defaults to this environment's TMUXRC_GEMINI_MODEL (else the built-in one) at
+    its TMUXRC_IN_PER_M/OUT_PER_M (else list): export the daemon's to match it. The
+    head-to-head mode passes each id under test. Everything else (prompt, temp 0, JSON
+    mime, out-token cost) matches the daemon's classify_text call so results are
+    apples-to-apples with production."""
     import time
 
     from google.genai import types
@@ -62,7 +67,7 @@ def _parse(parts, model: str = _MODEL) -> dict:
     client = _client()
     t0 = time.time()
     resp = client.models.generate_content(
-        model=model, contents=parts,
+        model=model or _MODEL, contents=parts,
         config=types.GenerateContentConfig(
             system_instruction=PROMPT, response_mime_type="application/json", temperature=0.0
         ),
@@ -75,7 +80,8 @@ def _parse(parts, model: str = _MODEL) -> dict:
     # input (and cost) roughly 2x on every call.
     # `cached` is broken out because prompt_token_count INCLUDES it and it bills at 10% of
     # list — _tokens_cost already discounts it, so cost here is cache-aware like production's.
-    in_tokens, cached, out_tokens, cost = _tokens_cost(resp)
+    usage = in_tokens, cached, out_tokens, cost, unpriced = _tokens_cost(resp, model)
+    _record(usage, provider(), model or _MODEL, "eval")
     # The daemon's own salvage, not a private one: llm._parse_json tolerates the trailing
     # garbage flash-lite sometimes emits. Re-implementing "did it parse?" here would score
     # a model as failing on output production accepts.
@@ -84,7 +90,12 @@ def _parse(parts, model: str = _MODEL) -> dict:
     except Exception:  # noqa: BLE001 - a probe records unparseable output, it does not raise
         result = {"_raw": resp.text}
     return {"json": result, "in": in_tokens, "cached": cached, "out": out_tokens,
-            "latency": latency, "cost": cost}
+            "latency": latency, "cost": cost, "unpriced": unpriced}
+
+
+def _price(cost: float, unpriced: bool) -> str:
+    """Per 1k calls; a model with no known price shows as such, never as a cheap $0."""
+    return "unpriced" if unpriced else f"${cost * 1000:.3f}"
 
 
 def _load_sample_text(path: Path) -> str:
@@ -106,7 +117,7 @@ def _load_sample_text(path: Path) -> str:
         sys.exit(f'sample {path} has no top-level "pane_text"')
 
 
-def _bench_models(sample: Path, models: list[str], repeat: int) -> None:
+def _bench_models(sample: Path, models: list[str | None], repeat: int) -> None:
     """Text-only head-to-head: run one sample through each model `repeat` times, print the
     JSON once per model plus median latency / tokens / cost. Matches the daemon hot path
     (text-only, production prompt) so it's directly comparable to what ships."""
@@ -115,6 +126,7 @@ def _bench_models(sample: Path, models: list[str], repeat: int) -> None:
     summary = []
     for model in models:
         runs = [_parse([text], model=model) for _ in range(repeat)]
+        name = model or _MODEL  # None: the daemon's, at the daemon's price
         # Median every metric over the repeats — the point of --repeat is to smooth
         # run-to-run variance, so tokens/cost are aggregated like latency (not the last
         # run, which would skew the summary if responses vary even at temp=0).
@@ -123,20 +135,22 @@ def _bench_models(sample: Path, models: list[str], repeat: int) -> None:
 
         med_lat, cost = med("latency"), med("cost")
         itok, otok = round(med("in")), round(med("out"))
-        summary.append((model, itok, otok, med_lat, cost))
-        print(f"===== {model}  ({itok} in / {otok} out tok · "
-              f"median {med_lat:.2f}s over {repeat} · ${cost * 1000:.3f}/1k) =====")
+        price = _price(cost, any(r["unpriced"] for r in runs))
+        summary.append((name, itok, otok, med_lat, price))
+        print(f"===== {name}  ({itok} in / {otok} out tok · "
+              f"median {med_lat:.2f}s over {repeat} · {price}/1k) =====")
         print(json.dumps(runs[-1]["json"], indent=2, ensure_ascii=False))
         print()
     print("===== SUMMARY =====")
     print(f"{'model':28} {'in':>6} {'out':>5} {'med lat':>8} {'$/1k':>8}")
-    for model, itok, otok, lat, cost in summary:
-        print(f"{model:28} {itok:>6} {otok:>5} {lat:>7.2f}s {cost * 1000:>7.3f}")
+    for model, itok, otok, lat, price in summary:
+        print(f"{model:28} {itok:>6} {otok:>5} {lat:>7.2f}s {price:>8}")
 
 
 def main() -> None:
     from google.genai import types
 
+    require_eval_env()
     argv = sys.argv[1:]
 
     def _take(flag):  # pull "--flag VALUE" out of argv, returning VALUE or None
@@ -162,9 +176,10 @@ def main() -> None:
             sys.exit("--repeat must be >= 1")
         # Tolerate "a, b" / trailing commas; reject an all-empty list rather than send a
         # blank model id downstream to a confusing Vertex error.
-        model_ids = [m.strip() for m in (models or _MODEL).split(",") if m.strip()]
+        model_ids = [m.strip() for m in models.split(",") if m.strip()] if models else [None]
         if not model_ids:
             sys.exit("--models is empty")
+        require_eval_env(files=(sample,))  # its sample must not be the log
         _bench_models(Path(sample), model_ids, repeat)
         return
 
@@ -176,6 +191,8 @@ def main() -> None:
 
     save_name = _take("--save")
     target = argv[0] if argv else None
+    if save_name:  # the capture it saves must not land on the log
+        require_eval_env(files=[SAMPLES / f"{save_name}.{ext}" for ext in ("txt", "png")])
 
     pane = tmux.find_pane(target)
     if pane is None:
@@ -203,7 +220,7 @@ def main() -> None:
         m = _parse(parts)
         rows.append((name, m))
         print(f"===== {name}  ({m['in']} in / {m['out']} out tok · "
-              f"{m['latency']:.1f}s · ${m['cost'] * 1000:.3f}/1k calls) =====")
+              f"{m['latency']:.1f}s · {_price(m['cost'], m['unpriced'])}/1k calls) =====")
         print(json.dumps(m["json"], indent=2, ensure_ascii=False))
         print()
     print("===== SUMMARY =====")
@@ -211,7 +228,7 @@ def main() -> None:
     for name, m in rows:
         print(
             f"{name:12} {m['in']:>6} {m['out']:>5} "
-            f"{m['latency']:>7.1f}s {m['cost'] * 1000:>10.3f}"
+            f"{m['latency']:>7.1f}s {_price(m['cost'], m['unpriced']):>10}"
         )
 
 

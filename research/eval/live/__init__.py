@@ -26,15 +26,18 @@ import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from fastapi import WebSocketDisconnect
 
-from openbus import agent_history, live, live_providers, llm, scratch, server, telemetry, tmux
-from openbus.live_providers import Event, LiveModel, ToolCall
-from openbus.watcher import Watcher
+# openbus.server loads the daemon's .env files at import; a replay reads none (README).
+with mock.patch("dotenv.load_dotenv"):
+    from openbus import agent_history, live, live_providers, llm, scratch, server, telemetry, tmux
+    from openbus.live_providers import Event, LiveModel, ToolCall
+    from openbus.watcher import Watcher
 
 HERE = Path(__file__).parent
 RECONNECT = "<the phone's socket drops; the chat reconnects>"  # a Phone step
@@ -322,7 +325,7 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (telemetry, "audit", lambda action, pane, *_a, **kw: trace.audits.append(
                 {"action": action, "pane": pane, **kw})),
             (telemetry, "emit_live_turn", lambda **_k: None),
-            (llm, "record_live_usage", lambda **_k: None),
+            (llm, "record_live_usage", partial(llm.record_live_usage, kind="eval-live")),
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
             (server, "snooze", _snooze(fleet, trace)),

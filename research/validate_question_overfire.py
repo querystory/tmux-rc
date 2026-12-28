@@ -14,7 +14,8 @@ A minimal DRY extension of research/probe.py — reuses the real openbus.llm cli
 runs against FROZEN pane captures under research/samples/ (so both the baseline and the
 patched call see the identical text — live panes drift between calls). Regenerate the
 captures with `openbus.tmux.capture_pane(pid, mark_dim=True)` if you want a fresh set.
-Run from the worktree root with the three Vertex env vars set:
+Run from the worktree root (it reads no .env, see research/eval/README.md):
+    export GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file>
     python -m research.validate_question_overfire
 """
 
@@ -26,7 +27,9 @@ import sys
 from pathlib import Path
 
 from openbus.classify import compose_prompt, parser_prompt
-from openbus.llm import _MODEL, _client
+from openbus.llm import _MODEL, _client, _record, _tokens_cost, provider
+
+from .eval import require_eval_env
 
 _HERE = Path(__file__).parent
 _SAMPLES = _HERE / "samples"
@@ -71,6 +74,7 @@ def _classify(text: str, prompt: str) -> dict:
             temperature=0.0,
         ),
     )
+    _record(_tokens_cost(resp), provider(), _MODEL, "eval")
     try:
         return json.loads(resp.text)
     except json.JSONDecodeError as e:
@@ -104,6 +108,7 @@ def _run_one(label: str, text: str, trials: int) -> tuple:
 
 
 def main() -> None:
+    require_eval_env()
     trials = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_TRIALS
     rows = []
     print(f"question-fire rate over {trials} trials each (temperature 0):\n")

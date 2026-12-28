@@ -600,9 +600,12 @@ def publish(d: dict, root: Path) -> None:
         finished(root / f"digest-{name}/meta.json")
 
 
-def model():
-    load_dotenv(dotenv_path())  # the daemon's own configuration and model credentials
-    load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
+def model(kind: str = "digest"):
+    """The digest's model call and its usage meter. The scheduled digest runs on the daemon's
+    configuration; an eval (`kind="eval"`) reads no .env and is logged as its own."""
+    if kind == "digest":
+        load_dotenv(dotenv_path())  # the daemon's own configuration and model credentials
+        load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
     os.environ.setdefault("TMUXRC_LLM_TIMEOUT_MS", "600000")
     from openbus.llm_compatible import classifier_configured
     legacy = not classifier_configured() and os.environ.get("TMUXRC_NO_LLM") != "1"
@@ -612,10 +615,17 @@ def model():
     from openbus import llm
     if legacy:
         from openbus import live_providers
-        for card in (m.rates for m in live_providers.models() if m.model == name):
-            llm._IN_PER_M, llm._OUT_PER_M = card.text_in, card.text_out  # noqa: SLF001 - its rates
+        # Its own Vertex entry's stated rates, else its list price: never the parser's pin,
+        # and never a guessed one, which would pass as its price.
+        llm._IN_PER_M = llm._OUT_PER_M = None  # noqa: SLF001
+        for m in live_providers.models():
+            if (m.model, m.backend) == (name, "vertex-chat"):
+                if "text_in" not in m.guessed:
+                    llm._IN_PER_M = m.rates.text_in  # noqa: SLF001 - its rates
+                if "text_out" not in m.guessed:
+                    llm._OUT_PER_M = m.rates.text_out  # noqa: SLF001
     effort = os.environ.get("TMUXRC_DIGEST_THINKING", "low") or None  # "" for its default
-    return (lambda system, text: llm.classify_text(system, text, kind="digest", thinking=effort),
+    return (lambda system, text: llm.classify_text(system, text, kind=kind, thinking=effort),
             llm.usage_totals)
 
 

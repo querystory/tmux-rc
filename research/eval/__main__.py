@@ -9,8 +9,8 @@ sample fails (so it's CI-usable and A/B-usable).
     python -m research.eval --repeat 3              # each sample 3 times, scored by majority
     python -m research.eval --jobs 1                # one sample at a time
 
-Needs the three Vertex vars in the environment (GOOGLE_CLOUD_PROJECT,
-VERTEX_AI_REGION_GEMINI, GOOGLE_APPLICATION_CREDENTIALS) — see research/eval/README.md.
+Needs GOOGLE_CLOUD_PROJECT (or GEMINI_API_KEY) and TMUXRC_METRICS_LOG in the environment,
+where its calls are logged as `eval`; it reads no .env — see research/eval/README.md.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from openbus import llm
 from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
 from openbus.config import summary_language_prompt
 
+from . import require_eval_env
 from .harness import Result, Sample, evaluate, format_table, load_corpus, majority
 
 
@@ -60,12 +61,15 @@ def _vertex_caller(model: str):
                 thinking_config=llm._thinking_config(None, types),
             ),
         )
+        # The daemon's own model at its pinned price, if it has one; an A/B model at its list.
+        priced = None if model == llm._MODEL else model
+        llm._record(llm._tokens_cost(resp, priced), llm.provider(), model, "eval")
         try:
             # Reuse production's tolerant parser (salvages the first object when the
             # model emits trailing garbage after valid JSON — happens even with
             # response_mime_type=application/json), so the harness sees exactly what
             # openbus.llm.classify_text would parse, not a stricter subset.
-            return llm._parse_json(resp.text)
+            return llm._parse_json(resp.text or "")
         except (json.JSONDecodeError, ValueError):
             return None
 
@@ -126,6 +130,7 @@ def main() -> int:
         ap.error("--repeat must be at least 1")
     if args.jobs < 1:
         ap.error("--jobs must be at least 1")
+    require_eval_env(files=(args.prompt,))
 
     samples = load_corpus(args.sample)
 

@@ -7,6 +7,13 @@ import uuid
 from pathlib import Path
 from shlex import quote
 
+# Before openbus.llm reads these at import: the suite's calls never land in the developer's
+# real metrics log, which `make llm-costs` prices, nor in their trace (empty turns it off),
+# nor at their telemetry receiver.
+os.environ["TMUXRC_METRICS_LOG"] = os.devnull
+os.environ["TMUXRC_LLM_LOG"] = ""
+os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"] = ""  # set, so a later .env load can't fill it
+
 import pytest
 
 from openbus import google_quota, llm, push, server, session_pins, tmux, transcript, watcher
@@ -119,6 +126,7 @@ def _vertex_project(monkeypatch, tmp_path):
     not depend on the checkout's .env (a worktree has none) for what it offers."""
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "test-project")
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)  # likewise: never the dev's key
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
     monkeypatch.delenv("TMUXRC_SCRATCH_DIR", raising=False)  # nor the scratch agent shells export
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests

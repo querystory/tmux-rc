@@ -121,6 +121,10 @@ class _Chat:
         self._answers.append((call, payload))
         self._answered.set()
 
+    def _spent(self, usage: Split) -> Event:
+        self._usage = [a + b for a, b in zip(self._usage, usage, strict=True)]
+        return Event("usage", usage=Split(*self._usage))
+
     async def events(self):
         """A turn the model did not finish (failed, empty) is closed in history with
         the note the user saw, so a later request cannot resume its request or tool chain."""
@@ -156,11 +160,12 @@ class _Chat:
                     # Anything else (rate limit, 5xx, timeout) costs this turn, not the
                     # conversation: a reconnect would start over with no history.
                     logger.warning("[live] %s call failed: %r", self.model.model, e)
+                    if billed := getattr(e, "usage", None):  # an unusable reply still costs
+                        yield self._spent(billed)
                     yield Event("transcript", role="model", text=sep + _FAILED)
                     self._model(_FAILED)
                     break
-                self._usage = [a + b for a, b in zip(self._usage, usage, strict=True)]
-                yield Event("usage", usage=Split(*self._usage))
+                yield self._spent(usage)
                 if not (reply or calls):
                     if acted and not asked:
                         asked = True

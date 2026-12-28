@@ -32,7 +32,7 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
     calls = []
 
     def parse(pane, text, llm_fn=None, **_kwargs):
-        calls.append("parse")
+        calls.append(llm_fn.keywords["kind"])  # how the metrics log names a pane read
         return {"pane_id": pane.id, "activity": "idle", "tool": "codex",
                 "headline": "Fixed the flaky test", "working_prs": [],
                 "events": [{"text": "ran the suite"}],
