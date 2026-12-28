@@ -23,7 +23,8 @@ from openbus.config import dotenv_path, metrics_log
 
 DAYS_PER_MONTH = 30
 # Kinds that began to log after others were tagged: Live sessions wrote no line, and page
-# descriptions counted as summaries. Each is observed from its own first line.
+# descriptions counted as summaries. They are observed from the first line of any of them,
+# when that logging began, so a kind first used lately still counts its quiet days.
 LATER = ("live", "describe")
 
 
@@ -33,10 +34,10 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
     a $0 call other than an empty Live session, as an unpriced endpoint or one reporting no
     usage logs) over the last `days`.
     Unlabelled lines are observed from the log's first line, tagged kinds from its first
-    tagged one, LATER ones from their own first (all read from every line, old ones too), so
-    neither a young log nor one tagged only lately dilutes a rate."""
+    tagged one, LATER ones from the first of any of them (all read from every line, old ones
+    too), so neither a young log nor one tagged only lately dilutes a rate."""
     since, start, tagged, per = now - days * 86400, now, now, defaultdict(lambda: [0, 0.0])
-    later = dict.fromkeys(LATER, now)
+    later = now
     unpriced = set()
     for line in lines:
         try:
@@ -49,7 +50,7 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
         if r.get("kind"):
             tagged = min(tagged, r["ts"])
         if r.get("kind") in LATER:
-            later[r["kind"]] = min(later[r["kind"]], r["ts"])
+            later = min(later, r["ts"])
         if r["ts"] < since or "cost" not in r:
             continue
         kind = r.get("kind") or "unlabelled"  # lines from before calls carried a kind
@@ -61,7 +62,7 @@ def costs(lines, days: float, now: float) -> tuple[float, dict[str, tuple[int, f
             unpriced.add(kind)
 
     def observed(kind):
-        first = start if kind == "unlabelled" else later.get(kind, tagged)
+        first = {"unlabelled": start, **dict.fromkeys(LATER, later)}.get(kind, tagged)
         return max(now - max(first, since), 3600) / 86400
     return (observed("unlabelled"), {k: (n, c, observed(k)) for k, (n, c) in per.items()},
             unpriced)
