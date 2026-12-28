@@ -625,10 +625,23 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps(monkeypa
         steps = [{"do": "type", "ref": 1, "text": "hunter2"}, {"do": "hunter2"}]
         s.work.put_nowait(("delegation-1", [{**call("c1", {"steps": steps}), "name": "ui"}]))
         await asyncio.wait_for(s.ws.continued.wait(), 1)
+        audits = audited[:]
+        # What the first is told of a correction, only a later response has read.
+
+        async def told(_):
+            made.more = 900
+            ran.append(made.order)
+            return {"status": "stopped"}
+        s.orders["d"], made.run = 600, told
+        for ids in (("c2", "c3"), ("c4",)):
+            s.ws.continued.clear()
+            s.work.put_nowait(("d", [{**call(i, {"steps": steps}), "name": "ui"} for i in ids]))
+            await asyncio.wait_for(s.ws.continued.wait(), 1)
+        assert ran[-3:] == [("d", 600), ("d", 600), ("d", 900)]
         await stop(worker)
         assert "[ui]" in s.meter._transcript()
         assert "hunter2" not in s.meter._transcript()
-        assert audited == [("live_ui", "stopped", "type, ?")]
+        assert audits == [("live_ui", "stopped", "type, ?")]
     asyncio.run(go())
     assert flags == ["the export is broken"] * 2
     assert ran[:2] == [[], [{"do": "back"}]]

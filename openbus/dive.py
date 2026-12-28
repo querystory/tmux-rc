@@ -273,7 +273,6 @@ class Line:
         self.heard: asyncio.Queue = asyncio.Queue()  # from the device, for the session
         self.begun = False  # the session reads it, so an End is its to act on
         self.telling = asyncio.Lock()  # one message at a time to this page, in order
-        self.sending: asyncio.Future | None = None  # the one now on its way
 
     @classmethod
     async def rejoined(cls, ws, session: str) -> bool:
@@ -286,15 +285,13 @@ class Line:
             line.heard.get_nowait()
         async with line.telling:  # what is new meanwhile comes after what it missed
             for missed in (line.status, *(line.dive.showing() if line.dive else ())):
-                await ws.send_json(missed)
+                await line._give(ws, missed)  # noqa: SLF001
         while line.ws is ws:
             await line.changed.wait()
         return True
 
     def _to(self, ws) -> None:
         self.ws, self.telling = ws, asyncio.Lock()
-        if self.sending:
-            self.sending.cancel()
         self.changed.set()
         self.changed = asyncio.Event()
 
@@ -323,18 +320,25 @@ class Line:
             async with telling:
                 if telling is not self.telling:
                     continue  # to the page that took over since
-                self.sending = asyncio.ensure_future(ws.send_json(message))
                 try:
-                    await asyncio.wait({self.sending})
-                    if self.sending.cancelled():
-                        continue  # the page it was stuck on was left for another
-                    self.sending.result()
+                    if not await self._give(ws, message) and message["type"] != "audio":
+                        continue  # for the page that has its place, but for stale speech
                 except (WebSocketDisconnect, RuntimeError):  # closed, or closing
                     if self.ws is ws:
                         self.ws = None
-                finally:
-                    self.sending.cancel()
             return
+
+    async def _give(self, ws, message: dict) -> bool:
+        """Whether this page took it. A dead link can hold one for long, until the page is back."""
+        if self.ws is not ws:
+            return False
+        sending, left = map(asyncio.ensure_future, (ws.send_json(message), self.changed.wait()))
+        try:
+            await asyncio.wait({sending, left}, return_when=asyncio.FIRST_COMPLETED)
+            return sending.done() and not sending.result()
+        finally:
+            sending.cancel()
+            left.cancel()
 
     async def run(self, session) -> None:
         """`session`, a Dive from its browser's start, until it ends or `over` cancels it: the
