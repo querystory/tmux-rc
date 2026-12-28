@@ -213,7 +213,8 @@ def test_pane_name_adds_the_window_only_to_tell_twins_apart():
 
 def test_pane_block_idle_age_suffix():
     # Idle panes carry their AGE ("idle for 2d") — the prompt counts a long-idle pane as
-    # a guess, so the model needs the number. Non-idle panes and idle panes without a reading stay unsuffixed.
+    # a guess, so the model needs the number. Non-idle panes and idle panes without a
+    # reading stay unsuffixed.
     aged = L._pane_block(
         {"pane_id": "%3", "window_index": "3", "title": "old", "tool": "claude",
          "activity": "idle", "idle_seconds": 2 * 86400}, None)
