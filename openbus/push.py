@@ -429,7 +429,7 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         # like any unchanged ask's, they now open the app once output moves under them).
         # A menu approval's ask is what verifies it (evaluate): it always counts.
         "ask": question.get("ask") if question and (
-            str(question.get("ask")).strip() != str(question.get("prompt")).strip()
+            _words(question.get("ask")) != _words(question.get("prompt"))
             or (question.get("answer_style") == "menu" and is_approval(question))) else None,
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
@@ -608,6 +608,11 @@ def _mtime(path: Path) -> int | None:
         return path.stat(follow_symlinks=False).st_mtime_ns
     except OSError:
         return None
+
+
+def _words(value) -> str:
+    """Text as one line: a prompt quoted off the terminal keeps its padding and wrapping."""
+    return " ".join(str(value).split())
 
 
 def _push_text(value, limit: int) -> str:
@@ -921,7 +926,9 @@ class PushManager:
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}
             self._alerts = {k: v for k, v in self._alerts.items() if k in self._held}
-            self.sender.retain(set(self._alerts.values()))
+            # an alert another question has interrupted is never refreshed again
+            self.sender.retain({alert for key, alert in self._alerts.items()
+                                if self._held[key][4]})
             for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
@@ -954,8 +961,8 @@ class PushManager:
             items = (question or {}).get("items") or []
             # str(): raw model fields are unvalidated, and one bad headline must not stall
             # every pane's notifications.
-            lines = [str((question or {}).get("ask") or (question or {}).get(
-                "prompt") or pane.get("headline") or "Needs your attention").strip(), *items]
+            lines = [_words((question or {}).get("ask") or (question or {}).get(
+                "prompt") or pane.get("headline") or "Needs your attention"), *items]
             if (subject := (question or {}).get("subject")) and (
                     len("\n".join(map(str, lines))) + len(str(subject)) < PUSH_BODY_MAX):
                 lines.insert(1, subject)

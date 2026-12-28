@@ -88,7 +88,7 @@ class Sender:
         pass
 
     def retain(self, alerts):
-        pass
+        self.live = alerts
 
 
 def held(command="ls", **fields):
@@ -1369,9 +1369,9 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
     prompt = "Shall I water the ferns?"
     subject = "s" * (push.PUSH_BODY_MAX - len(prompt) - 2)  # fits only beside the bare prompt
     for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
-        question = {"prompt": f"{prompt}   ", "answer_style": "text", "options": ["Yes", "No"],
-                    "subject": subject,
-                    **({"ask": prompt} if read % 2 else {})}  # the prompt keeps its padding
+        question = {"prompt": prompt.replace(" the ", "\n  the ") + "   ", "subject": subject,
+                    "answer_style": "text", "options": ["Yes", "No"],
+                    **({"ask": prompt} if read % 2 else {})}  # the prompt keeps its wrapping
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
     assert [p["body"] for p in rig.payloads] == [f"{prompt}\n{subject}"]
@@ -1393,6 +1393,15 @@ def test_an_approval_restated_as_its_prompt_loses_its_buttons_with_the_restateme
     with pytest.raises(ValueError, match="expired"):
         rig.service.answer(rig.payloads[0]["nonce"], 0)
     assert sent == []
+
+
+def test_a_hold_another_question_interrupted_is_refreshed_no_more(rig):
+    """The sender drops a re-send still queued for it (PushSender.retain)."""
+    rig.settle(waiting(held("ls")))
+    rig.settle(scans=1)
+    assert rig.sender.live == {rig.payloads[0]["nonce"]}
+    rig.settle(waiting(held("du")), scans=1)
+    assert rig.sender.live == set()
 
 
 def test_another_command_between_two_alike_ends_the_button_hold(rig):
