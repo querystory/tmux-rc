@@ -1,13 +1,12 @@
 // Live screens (docs/design/screens-wall.md): the screens of the panes doing something, small.
-// At the desk a card heads the dashboard, Needs-you tiles large, then the working ones, the idle
-// only counted; on a phone a strip atop the Sessions list, the next screen peeking. A tile opens
-// its pane. Hidden under two panes, and when nothing is working or waiting.
-// The screens come from POST /api/screens every few seconds while the wall is on screen: just
-// the rows a tile shows, just the panes whose screen moved since the last read, and on a phone
-// just the screen in view and its neighbours.
+// At the desk a card heads the dashboard, Needs-you tiles first and taller, the idle only counted;
+// on a phone a strip atop the Sessions list, the next screen peeking. A tile opens its pane.
+// Hidden under two panes, and when nothing is working or waiting. The screens come from
+// POST /api/screens every few seconds while the wall is in view: just the rows a tile shows, just
+// the screens that moved since the last read, and on a phone just the one in view and its neighbours.
 import { newestFirst, paneName } from './pane-model.js';
 
-export const REFRESH_MS = 4000;
+const REFRESH_MS = 4000;
 const groupOf = cls => cls === 'waiting' ? 'need' : cls === 'running' || cls === 'compacting' ? 'busy' : 'idle'; // a quota block waits, as idle
 
 // The tiles, Needs you then working, each newest first; the idle are only counted. `badge` is app.js's badgeOf.
@@ -16,12 +15,6 @@ export function wallOf(panes, badge) {
   const need = of('need'), busy = of('busy');
   return { need, busy, tiles: [...need, ...busy], idle: panes.length - need.length - busy.length };
 }
-
-// The panes a read asks for: every tile at the desk; on a phone the one in view and its neighbours.
-export const wanted = (ids, at, phone) => phone ? ids.slice(Math.max(0, at - 1), at + 2) : ids;
-// Which tile a phone's strip shows: the first whose middle is past the strip's left edge (the one
-// before it only peeks, if at all), from each tile's measured middle, gaps and all.
-export const inView = (middles, left) => Math.max(0, middles.findIndex(x => x > left));
 
 // ctx: { post, reconcile, badge, link, logos }. Returns render(root, panes, phone), called on every
 // repaint; while the wall is off screen (scrolled away, another page, a hidden tab) it reads nothing.
@@ -42,8 +35,10 @@ export function setupScreens(ctx) {
     const line = parseFloat(getComputedStyle(tiles[0].querySelector('pre')).lineHeight);
     const fit = Math.ceil(Math.max(...tiles.map(t => t.querySelector('.sw-screen').clientHeight)) / line);
     if (fit !== rows) { rows = fit; screens.clear(); } // taller tiles need every screen again
-    const middle = (r) => r.left + r.width / 2, at = inView(tiles.map(t => middle(t.getBoundingClientRect())), wall.lastChild.getBoundingClientRect().left);
-    const ids = wanted(tiles.map(t => t._key), at, phone);
+    // A phone's tile in view: the first whose measured middle is past the strip's edge (one before it only peeks).
+    const edge = wall.lastChild.getBoundingClientRect().left, middle = (r) => r.left + r.width / 2;
+    const at = Math.max(0, tiles.findIndex(t => middle(t.getBoundingClientRect()) > edge));
+    const ids = tiles.map(t => t._key).slice(phone ? Math.max(0, at - 1) : 0, phone ? at + 2 : undefined);
     const have = Object.fromEntries(ids.filter(id => screens.has(id)).map(id => [id, screens.get(id).id]));
     const got = await ctx.post('/api/screens', { rows, panes: ids, have });
     for (const [id, s] of Object.entries(got)) screens.set(id, s);
