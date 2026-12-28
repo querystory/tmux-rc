@@ -31,7 +31,7 @@ test("auto shows meters filling before the reset or at the threshold, folding th
   const { shown, quiet } = shownUsage(byUrgency(ACCOUNTS), "auto");
   assert.deepEqual(shown.map(name), ["claude 7d Fable", "claude 7d"]);
   assert.deepEqual(quiet.map(name), ["codex 7d", "claude 5h", "b "]);
-  assert.match(moreUsage(quiet), /title="Quiet: Codex 7d 40%, Claude 5h 16%, Claude b">\+3</);
+  assert.match(moreUsage(quiet), /title="Quiet: Codex Weekly 40%, Claude 5-hour 16%, Claude b">\+3</);
   assert.equal(moreUsage([]), "");
 });
 
@@ -109,7 +109,7 @@ test("a kept reading's age is said once for the strip, by the oldest", () => {
 test("a Google login's model pool is a series named by its family, on the plain window", () => {
   const quiet = [{ provider: "antigravity", family: "Gemini", windows: [w("5h", 30)] },
     { provider: "antigravity", family: "Claude", windows: [w("5h", 5)] }];
-  assert.match(moreUsage(quiet), /title="Quiet: Antigravity · Gemini 5h 30%, Antigravity · Claude 5h 5%">\+2</);
+  assert.match(moreUsage(quiet), /title="Quiet: Antigravity · Gemini 5-hour 30%, Antigravity · Claude 5-hour 5%">\+2</);
 });
 
 test("two logins of one Google CLI are labelled by email, a lone one and profiles are not", async () => {

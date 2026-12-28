@@ -152,6 +152,6 @@ export function shownUsage(list, mode) {
 }
 // The strip's last card: the quiet meters as "+N", named in its tooltip; a tap opens Plan usage.
 export function moreUsage(quiet) {
-  const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${w.window} ${percent(w.pct)}%`));
+  const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${windowName(w.window)} ${percent(w.pct)}%`));
   return names.length ? `<button type="button" id="usage-more" title="${esc(`Quiet: ${names.join(', ')}`)}">+${names.length}</button>` : '';
 }
