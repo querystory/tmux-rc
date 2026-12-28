@@ -115,12 +115,10 @@ from . import (  # noqa: E402
     telemetry,
     teleport,
     tmux,
-    transcript,
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
 from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
-from .claude_spend import Spend  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -129,6 +127,7 @@ from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .scratch_watch import ScratchIndex  # noqa: E402
+from .spend import SOURCES, Spend, session_of  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
 from .worktrees import Worktrees  # noqa: E402
 
@@ -1014,20 +1013,20 @@ _spend = Spend()
 
 @app.get("/api/usage/sessions")
 def get_usage_sessions(provider: str, dir: str, since: int, until: int):  # noqa: A002 - the query's name
-    """Which sessions the plan usage of the account signed in at `dir` came from, between two
-    epoch-ms times (openbus/claude_spend.py)."""
-    if provider != "claude":
-        raise HTTPException(400, "only Claude accounts have usage by session so far")
+    """Which sessions the plan usage of the Claude or Codex account signed in at `dir` came
+    from, between two epoch-ms times (openbus/spend.py)."""
+    if provider not in SOURCES:
+        raise HTTPException(400, "only Claude and Codex accounts have usage by session")
     if until <= since:
         raise HTTPException(400, "until must be after since")
-    homes = next((homes for (tool, _), a in app.state.usage.accounts.items() if tool == "claude"
+    homes = next((homes for (tool, _), a in app.state.usage.accounts.items() if tool == provider
                   and canonical(dir) in (homes := [str(h) for h in a["homes"]])), None)
     if homes is None:
-        raise HTTPException(400, "not a configured Claude account's dir")
-    found = _spend.report(homes, since, until)
-    with transcript.session_scan():  # the pane each is open in; a moved one is open in two homes
-        panes = {reg["sessionId"]: p.id for p in _panes()
-                 if (reg := transcript.claude_session(p)) and reg["home"] in homes}
+        raise HTTPException(400, f"not a configured {provider} account's dir")
+    found = _spend.report(provider, homes, since, until)
+    # The pane each is open in: the one whose card was last read from its transcript.
+    panes = {session_of(name): s["pane_id"] for s in app.state.watcher.states
+             if (name := (s.get("turn") or "").partition(":")[0]).endswith(".jsonl")}
     return {**found, "sessions": [{**s, "pane": panes.get(s["id"])} for s in found["sessions"]]}
 
 

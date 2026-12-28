@@ -444,21 +444,34 @@ not part of the `/api/state` long-poll, because that one returns on every pane c
 
 ## Which sessions
 
-A meter says how much of the plan is gone, not what took it. Claude's endpoint gives no
-breakdown, but Claude Code's transcripts record every model call, so the daemon adds those up
-per session (`openbus/claude_spend.py`). Picking a Claude account's row shows the sums stacked
-on the chart's own axis, and each session's share of the span on screen. A model's own quota
-(Fable) shows none, as the sums are of every model. There is no sentence naming the session
-"driving" the usage: it read as an opinion a model had written, and said less than the chart.
+A meter says how much of the plan is gone, not what took it. Neither Claude's endpoint nor
+Codex's gives a breakdown, but both CLIs record every model call in their transcripts, so the
+daemon adds those up per session (`openbus/spend.py`). Under the charts, "By session" stacks
+the sums on the charts' own axis and lists each session's share of the span on screen.
 
-- **The unit is list-price dollars, as a weight.** The plan's formula is not published, and raw
-  tokens overrate cache reads. It is for shares, never a bill.
+- **It is always there, under the charts, for the fullest account.** An earlier version opened
+  only when a Claude row was picked, and nothing on screen said so: it went unfound. A link in
+  the span line jumps down to it, its own buttons switch account, and picking an account's row
+  (or, with a mouse, its line) switches to it too. A phone's tap on a line stays the reading it
+  always was.
+- **Claude and Codex.** Codex reports a running total after each call (`token_count`); a count
+  is keyed by its thread and total, so a repeat, or a copy in a resumed thread's rollout,
+  counts once.
+- **Work nobody sat at is one row per folder.** `codex exec` (review bots) and `claude -p`
+  start a session per run, hundreds a night: as separate rows they would sink into "Other"
+  and the meter would look unexplained. Grouped by the folder they ran in, with a run count,
+  they name the worktree that drove it, and the label says what share ran with no pane.
+- **The unit is list-price dollars, as a weight.** The plans' formulas are not published, and
+  raw tokens overrate cache reads. It is for shares, never a bill. All models count, so a
+  model's own quota (Fable) is a part of the account's.
 - **Only this machine's sessions count**, as the label says. Scaling them up to the meter would
   charge them for use from elsewhere.
-- **Subagents count for the session that started them**, the one a person can open.
-- **A call is counted once per account, for the first file that holds it.** So a session moved to
-  another account also counts there for the calls it copied, and a fork may be credited with its
-  parent's. Telling the original apart needs file creation times, which was not worth the code.
+- **Helpers count for the session that started them**, the one a person can open; a session
+  links to the pane whose card was last read from its transcript.
+- **A Claude call is counted once per account, for the first file that holds it.** So a session
+  moved to another account also counts there for the calls it copied, and a fork may be
+  credited with its parent's. Telling the original apart needs file creation times, which was
+  not worth the code.
 - **Transcripts are read on request, then only what was appended.** They run to gigabytes: the
   first look at a week takes seconds, the next ones a fraction of one.
 

@@ -1427,9 +1427,12 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-tip { position: absolute; left: 0; right: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; padding: 1px 4px; font-size: 11.5px; line-height: 18px; color: var(--fg); background: var(--surface); border-bottom: 1px solid var(--line); white-space: nowrap; pointer-events: none; }
 .uv-tip > span { white-space: normal; overflow-wrap: anywhere; } /* a long quota wraps in its reading, not off the screen */
 .uv-tip em { display: inline-block; max-width: 6.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; font-style: normal; color: var(--muted); }
-.uv-by { margin: 6px 0 8px; padding-top: 8px; border-top: 1px solid var(--line); scroll-margin-bottom: 90px; font-size: 13px; } /* clear of the phone's bar */
-.uv-by p { margin: 0 4px; color: var(--muted); }
-.uv-by .uv-chart { height: 130px; min-height: 0; }
+.uv-by { scroll-margin-bottom: 90px; font-size: 13px; } /* clear of the phone's bar */
+.uv-by .uv-head { display: flex; align-items: center; justify-content: space-between; }
+.usage-view:has(.uv-by:not([hidden])) { min-height: 760px; } /* its room, not the charts' */
+.uv-jump, .uv-jump:not(:disabled):hover { min-height: 0; padding: 0; background: none; border: 0; color: var(--accent); font: inherit; text-decoration: underline; }
+.uv-by-accts { display: flex; flex-wrap: wrap; gap: 4px 10px; }
+.uv-by .uv-chart { flex: none; height: 130px; min-height: 0; }
 .uv-by ul { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 0 24px; margin: 0; padding: 0 4px; list-style: none; }
 .uv-by a { display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--fg); text-decoration: none; }
 .uv-by [href] span { text-decoration: underline; }

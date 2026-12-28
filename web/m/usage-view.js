@@ -4,7 +4,8 @@
 // a row picks one out. Past
 // windows are the earlier teeth, muted; the current one is bold, dashed on to its reset at
 // the fitted pace. One range control over all of them, and they zoom and pan together.
-// A picked Claude account's row also opens its usage by session under the chart.
+// Under them, which sessions spent a Claude or Codex account's usage: the fullest account's at
+// first, another's on a tap on its line, its row or its button there.
 // See docs/design/plan-usage.md.
 import { load } from './atlas-charts.js';
 import { segmented } from './atlas.js';
@@ -155,7 +156,7 @@ function option(card, extent, now, slider, css) {
   const pick = isolated(card), focused = pick || card.meters.find(m => m.id === focusBy[card.type]);
   const fill = { grey: [color('--raised'), 0.6], now: [color('--chart-s5'), 0.16] };
   const series = card.meters.flatMap(m => {
-    const base = { name: m.name, type: 'line', showSymbol: false, emphasis: { disabled: true }, itemStyle: { color: m.color } }, on = m === focused;
+    const base = { name: m.name, type: 'line', showSymbol: false, triggerLineEvent: true, emphasis: { disabled: true }, itemStyle: { color: m.color } }, on = m === focused;
     const fade = pick && !on ? 0.3 : 1; // the rest, dimmed behind a picked one
     return [
       { ...base, z: 2, data: m.past, lineStyle: { color: m.color, width: on ? 2 : 1.5, opacity: (on ? 0.5 : 0.2) * fade, type: m.dash } },
@@ -249,6 +250,9 @@ export function renderUsageView(root, all, options) {
       chip: shown ? a.chip : badge({ color: colorOf(a), name, tilde: nameOf(a) }, '', logo(a.provider, true)), color: css.getPropertyValue(`--acct-${colorOf(a)}`).trim(), ...teeth(w, now) };
   }));
   const accts = [...new Set(meters.map(m => m.acct))];
+  // The accounts whose sessions can be told apart (openbus/spend.py), the fullest first.
+  const spend = meters.filter(m => SPENDS.includes(m.provider)), top = m => Math.max(...spend.filter(x => x.acct === m.acct).map(x => x.w.pct));
+  view.spenders = [...new Map(spend.filter(m => !m.quota).map(m => [m.acct, m])).values()].sort((a, b) => top(b) - top(a)); // by their plain quota's chip
   for (const m of meters) {
     const mine = [...new Set(meters.filter(x => x.acct === m.acct).map(x => x.quota))].sort(byQuota); // one line per quota, the same in every chart
     const line = mine.indexOf(m.quota), [dash, fcDash] = DASHES[line % DASHES.length];
@@ -292,12 +296,17 @@ export function renderUsageView(root, all, options) {
 
 function setup(root, refetch, icon) {
   root.innerHTML = '<div class="uv-bar"><div class="uv-errs"></div><span class="uv-span"></span></div><div class="uv-stack"></div>'
+    + '<section class="uv-card uv-by" hidden><div class="uv-head"><h3>By session <small>on this machine<span role="status"></span></small></h3><span class="uv-by-accts" role="group" aria-label="Account"></span></div>'
+    + '<div class="uv-chart" role="img" aria-label="Usage over time by session, its shares listed below"></div><div class="uv-tip" hidden></div><ul></ul></section>'
     // No plan, no meters: say how to get them rather than show empty charts.
     + '<p class="uv-empty" hidden>No plan limits yet. Usage charts the limits of a Claude, Codex or Google (Antigravity, Gemini CLI) plan: '
     + 'start one of those CLIs signed in with a plan (not an API key) and its meters appear here within a few minutes.</p>'
     // What the shading and the dashes mean, once under the charts.
     + '<div class="uv-key" aria-hidden="true"><span><i class="now"></i>current window</span><span><i class="was"></i><i></i>earlier windows</span><span><i class="fc"></i>forecast</span></div>';
   const v = { root, types: [], cards: [], bar: root.firstChild, span: root.querySelector('.uv-span'), stack: root.querySelector('.uv-stack'), errs: root.querySelector('.uv-errs'), empty: root.querySelector('.uv-empty') };
+  const by = v.root.querySelector('.uv-by');
+  v.by = { el: by, meters: [], chartEl: by.querySelector('.uv-chart'), tipEl: by.querySelector('.uv-tip'), listEl: by.querySelector('ul'), acctsEl: by.querySelector('.uv-by-accts'), sayEl: by.querySelector('[role=status]') };
+  v.by.chartEl.addEventListener('pointerdown', () => { view.touched = view.by; }, true);
   v.range = segmented('Time range', Object.keys(RANGES), rangeOf(), r => {
     const more = usageDays();
     picked = r; zoom = null;
@@ -323,16 +332,25 @@ function setup(root, refetch, icon) {
   dismissable(v.picker);
   v.bar.append(v.range, v.picker);
   root.addEventListener('click', e => {
+    const acct = e.target.closest('[data-acct]')?.dataset.acct;
+    if (acct) { view.byAcct = acct; paint(); return; }
+    if (e.target.closest('.uv-jump')) { view.by.el.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
     const pick = e.target.closest('.uv-pick') || (view.narrow ? e.target.closest('.uv-read')?.querySelector('.uv-pick') : null);
-    if (!pick) return;
-    const type = pick.dataset.type, head = pick.closest('.uv-head');
-    pickBy[type] = pickBy[type] === pick.dataset.id ? null : pick.dataset.id; // a second tap lets go
-    mark(head, type);
-    paint().then(() => view.cards.find(c => c.type === type)?.by?.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
+    if (pick) choose(pick.dataset.type, pick.dataset.id);
   });
   new MutationObserver(paint).observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
   new ResizeObserver(() => { if (root.isConnected && root.clientWidth) fit() ? view.again() : paint(); }).observe(root); // not while away: a detached view measures 0
   return v;
+}
+
+// A meter picked out, by its row or its line: the rest dim, and its account's sessions show, in view.
+function choose(type, id) {
+  const card = view.cards.find(c => c.type === type), m = card.meters.find(x => x.id === id);
+  pickBy[type] = pickBy[type] === id ? null : id; // a second tap lets go
+  mark(card.headEl, type);
+  const spends = pickBy[type] && view.spenders.some(s => s.acct === m?.acct);
+  if (spends) view.byAcct = m.acct;
+  paint().then(() => spends && view.by.el.scrollIntoView({ block: 'nearest', behavior: 'smooth' }));
 }
 
 // A phone's layout below NARROW; crossing it starts the zoom over, as the layout changes.
@@ -347,7 +365,7 @@ function fit() {
 const shut = c => { clearTimeout(c?.wait); c?.sized?.disconnect(); c?.chart?.dispose(); };
 function build(types) {
   view.chart = null;
-  for (const c of view.cards) { shut(c); shut(c.by); }
+  view.cards.forEach(shut);
   view.types = types;
   view.cards = types.map(type => {
     const el = document.createElement('section');
@@ -390,54 +408,56 @@ function init(c) {
   c.chart.on('datazoom', () => {
     const z = c.chart.getOption().dataZoom[0];
     zoomTo(z.startValue, z.endValue - z.startValue);
-    if (zoom.startValue !== z.startValue || zoom.endValue !== z.endValue) paint(); else { spanText(); view.cards.forEach(ask); } // corrected: held back from all-forecast, or to an hour
+    if (zoom.startValue !== z.startValue || zoom.endValue !== z.endValue) paint(); else { spanText(); ask(view.by); } // corrected: held back from all-forecast, or to an hour
   });
   // ECharts redraws on every resize: only a real new size, not the 0 of a page left and the same size back.
   (c.sized = new ResizeObserver(([{ contentRect: r }]) => { const size = r.width && `${r.width}x${r.height}`; if (size && size !== c.size) { c.size = size; c.chart.resize(); } })).observe(c.chartEl);
   c.chart.on('updateAxisPointer', e => strip(c, e));
+  // A click on a line picks its meter, as its row does (a meter's 4 series, option()). Not a phone's tap: that reads the chart.
+  c.chart.on('click', ({ seriesIndex: i }) => { const m = c.meters[Math.floor(i / 4)]; if (m && !view.narrow) choose(c.type, m.id); });
 }
 
-// Under a picked Claude account's chart, its usage by session: stacked bars on the chart's own
-// axis and zoom, then the biggest ones' shares of the span on screen. A model's own quota
-// (Fable) has none: the sums are of every model.
-function sessions(card, css) {
-  const m = isolated(card), dir = m?.provider === 'claude' && !m.quota && m.dir;
-  if (card.by && card.by.dir !== dir) { shut(card.by); card.by.el.remove(); card.by = null; }
-  if (!dir) return;
-  if (!card.by) {
-    const el = document.createElement('div');
-    el.className = 'uv-by';
-    el.innerHTML = '<p>Sessions on this machine<span role="status"></span></p><div class="uv-chart" role="img" aria-label="Usage over time by session, its shares listed below"></div><div class="uv-tip" hidden></div><ul></ul>';
-    card.el.append(el);
-    card.by = { el, dir, chartEl: el.children[1], tipEl: el.children[2], listEl: el.lastChild, sayEl: el.querySelector('span') };
-    card.by.chartEl.addEventListener('pointerdown', () => { view.touched = card.by; }, true);
-  }
-  ask(card);
-  const { by } = card, { got } = by;
-  if (!got) return;
-  const rest = got.sessions.slice(5), rows = got.sessions.slice(0, 5).map((s, i) => ({ ...s, name: s.title || 'Untitled', slot: i }));
-  if (rest.length) rows.push({ name: 'Other', slot: 5, total: rest.reduce((n, s) => n + s.total, 0), buckets: rest[0].buckets.map((_, i) => rest.reduce((n, s) => n + s.buckets[i], 0)) });
-  const line = (r, n, of) => `<i class="uv-dot" style="background:var(--sess-${r.slot})"></i> <span>${esc(r.name)}</span> <b>${Math.round(n / of * 100)}%</b>`;
-  const list = rows.map(r => `<li><a${r.pane ? ` href="#pane=${encodeURIComponent(r.pane)}"` : ''}>${line(r, r.total, got.total)}</a></li>`).join('');
+// Which sessions spent the account's usage: stacked bars on the charts' own axis and zoom, then
+// the biggest ones' shares of the span on screen. Of every model: a model's own quota (Fable)
+// is a part of the account's.
+const SPENDS = ['claude', 'codex'], TOP = 5, LISTED = 10;
+const folder = path => path?.split('/').filter(Boolean).pop() || '';
+const label = s => s.headless ? `${folder(s.cwd) || 'Unknown folder'}, ${s.runs} run${s.runs > 1 ? 's' : ''} with no pane` : s.title || folder(s.cwd) || 'Untitled';
+function sessions(css) {
+  const { by } = view, m = view.spenders.find(s => s.acct === view.byAcct) || view.spenders[0];
+  by.el.hidden = !m;
+  if (!m) return;
+  const accts = view.spenders.length < 2 ? '' : view.spenders.map(s => `<button type="button" class="uv-pick" data-acct="${esc(s.acct)}" aria-pressed="${s === m}" aria-label="Sessions of ${esc(s.name)}">${s.chip}</button>`).join('');
+  if (by.accts !== accts) by.acctsEl.innerHTML = by.accts = accts;
+  if (by.acct !== m.acct) Object.assign(by, { acct: m.acct, provider: m.provider, dir: m.dir, got: null, url: null, list: null });
+  ask(by);
+  const { got } = by;
+  if (!got || !by.chartEl.clientWidth) { by.listEl.textContent = ''; by.chart?.clear(); return; }
+  const rest = got.sessions.slice(TOP), rows = got.sessions.slice(0, TOP).map((s, i) => ({ ...s, slot: i }));
+  if (rest.length) rows.push({ slot: TOP, buckets: rest[0].buckets.map((_, i) => rest.reduce((n, s) => n + s.buckets[i], 0)) });
+  const line = (name, slot, n, of) => `<i class="uv-dot" style="background:var(--sess-${slot})"></i> <span>${esc(name)}</span> <b>${Math.round(n / of * 100)}%</b>`;
+  const more = got.sessions.slice(LISTED), listed = got.sessions.slice(0, LISTED).map((s, i) => [s, label(s), Math.min(i, TOP)]);
+  if (more.length) listed.push([{}, `${more.length} more`, TOP, more.reduce((n, s) => n + s.total, 0)]);
+  const list = listed.map(([s, name, slot, n = s.total]) => `<li><a${s.pane ? ` href="#pane=${encodeURIComponent(s.pane)}"` : ''}>${line(name, slot, n, got.total)}</a></li>`).join('');
   if (by.list !== list) by.listEl.innerHTML = by.list = list; // a rewrite drops focus
   by.read = t => {
     const i = Math.floor((t - got.start) / got.bucket_ms), its = rows.filter(r => r.buckets[i]), all = its.reduce((n, r) => n + r.buckets[i], 0);
-    return its.map(r => line(r, r.buckets[i], all));
+    return its.map(r => line(r.slot < TOP ? label(r) : 'Other', r.slot, r.buckets[i], all));
   };
   init(by);
-  by.tipEl.style.top = `${by.el.firstChild.offsetTop}px`; // over the label, clear of the list
-  const base = option(card, view.extent, view.now, false, css);
-  by.chart.setOption({ ...base, grid: { ...base.grid, top: 8 }, yAxis: { type: 'value', show: false },
-    tooltip: { ...base.tooltip, formatter: ([{ axisValue: t }]) => [`<b>${stamp(t)}</b>`, ...by.read(t)].join('<br>') },
+  by.tipEl.style.top = `${by.chartEl.offsetTop}px`;
+  const opt = option(by, view.extent, view.now, false, css);
+  by.chart.setOption({ ...opt, grid: { ...opt.grid, top: 8 }, yAxis: { type: 'value', show: false },
+    tooltip: { ...opt.tooltip, formatter: ([{ axisValue: t }]) => [`<b>${stamp(t)}</b>`, ...by.read(t)].join('<br>') },
     series: rows.map(r => ({ type: 'bar', stack: 'sessions', barCategoryGap: '20%', itemStyle: { color: css.getPropertyValue(`--sess-${r.slot}`).trim() },
       data: r.buckets.map((v, i) => [got.start + (i + 0.5) * got.bucket_ms, v]) })) }, true);
 }
-// Fetch an open breakdown for the span on screen, to the minute, once a zoom or pan settles. The
+// Fetch the breakdown for the span on screen, to the minute, once a zoom or pan settles. The
 // daemon's first read of a week of transcripts takes seconds; what is shown stays till then.
-function ask({ by }) {
-  if (!by) return;
+function ask(by) {
+  if (!by.dir) return;
   const { startValue, endValue } = zoom || windowOf(view.extent, view.now), minute = t => Math.floor(t / 6e4) * 6e4;
-  const url = `/api/usage/sessions?provider=claude&dir=${encodeURIComponent(by.dir)}&since=${minute(startValue)}&until=${minute(Math.min(endValue, view.now))}`;
+  const url = `/api/usage/sessions?provider=${by.provider}&dir=${encodeURIComponent(by.dir)}&since=${minute(startValue)}&until=${minute(Math.min(endValue, view.now))}`;
   if (by.url === url) return;
   by.url = url;
   clearTimeout(by.wait);
@@ -445,8 +465,9 @@ function ask({ by }) {
     const slow = setTimeout(() => { if (by.wait === mine) by.sayEl.textContent = ' · adding up…'; }, 400);
     const got = await view.request(url, {}, 6e4).catch(() => null);
     clearTimeout(slow);
-    if (by.wait !== mine) return; // the span moved on
-    by.sayEl.textContent = !got ? ' · could not be read' : got.sessions.length ? '' : ' · none in this range';
+    if (by.wait !== mine) return; // the span or the account moved on
+    const headless = got && got.sessions.filter(s => s.headless).reduce((n, s) => n + s.total, 0) / got.total;
+    by.sayEl.textContent = !got ? ' · could not be read' : !got.sessions.length ? ' · none in this range' : headless >= 0.005 ? ` · ${Math.round(headless * 100)}% with no pane` : '';
     if (!got) { by.url = null; return; } // the next redraw asks again
     by.got = got;
     paint();
@@ -471,7 +492,7 @@ async function paint() {
     c.chartEl.title = `${narrow ? 'Pick a range above, or drag the slider under the last chart' : 'Scroll to zoom, drag to pan'}; touch or hover for the exact %. Keyboard: + or − to zoom, arrows to pan.`;
     c.chart.setOption(option(c, view.extent, view.now, c === on[on.length - 1], css), true); // the observer above resizes it
   }
-  view.cards.forEach(c => sessions(c, css));
+  sessions(css);
   echarts.connect('usage');
   spanText();
 }
@@ -481,5 +502,5 @@ function spanText() {
   const { startValue: s, endValue: e } = zoom || windowOf(view.extent, view.now), short = e - s < 2 * D;
   const when = t => short ? `${day(t)}, ${new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}` : day(t);
   const back = Math.max(0, Math.min(e, view.now) - s), n = back >= 1.5 * D ? `${Math.round(back / D)} days` : `${Math.round(back / H)} hours`;
-  view.span.innerHTML = `<b>${when(s)} – ${when(e)}</b> · ${zoom ? `${n} shown` : SPAN[rangeOf()]}`;
+  view.span.innerHTML = `<b>${when(s)} – ${when(e)}</b> · ${zoom ? `${n} shown` : SPAN[rangeOf()]}${view.by.el.hidden ? '' : ' · <button type="button" class="uv-jump">By session</button>'}`; // down to it: below the charts, a phone's screen or two away
 }

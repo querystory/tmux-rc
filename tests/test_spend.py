@@ -8,9 +8,9 @@ from types import SimpleNamespace
 import pytest
 from fastapi.testclient import TestClient
 
-from openbus import claude_spend
 from openbus import server as S
-from openbus.claude_spend import Spend
+from openbus import spend as spend_module
+from openbus.spend import Spend
 from scripts import digest
 
 MINUTE = 60_000
@@ -34,7 +34,7 @@ def write(path, *rows):
 
 def totals(home, spend=None):
     return {s["id"]: s["total"] for s in
-            (spend or Spend()).report([str(home)], START, END)["sessions"]}
+            (spend or Spend()).report("claude", [str(home)], START, END)["sessions"]}
 
 
 def test_a_session_is_its_calls_and_its_helpers_each_once(tmp_path):
@@ -47,10 +47,11 @@ def test_a_session_is_its_calls_and_its_helpers_each_once(tmp_path):
     write(p / "beds/subagents/agent-1.jsonl", call("b", 2, 3.0), call("a", 1))
     write(p / "beds/subagents/workflows/wf_1/agent-2.jsonl", call("c", 61, 4.0))
     write(p / "seeds.jsonl", call("e", 5, 0.5))
-    found = Spend().report([str(tmp_path)], START, END)
+    found = Spend().report("claude", [str(tmp_path)], START, END)
     beds, seeds = found["sessions"]
     buckets = beds.pop("buckets")
-    assert beds == {"id": "beds", "title": "Plan the beds", "total": 9.0}
+    assert beds == {"id": "beds", "title": "Plan the beds", "total": 9.0, "cwd": None,
+                    "headless": False, "runs": 1}
     assert (found["bucket_ms"], found["start"], len(buckets)) == (5 * MINUTE, START, 60)
     assert {i: v for i, v in enumerate(buckets) if v} == {0: 5.0, 12: 4.0}
     assert (seeds["title"], found["total"]) == (None, 9.5)
@@ -64,7 +65,7 @@ def test_the_digest_counts_a_workflows_helpers(tmp_path):
 def test_only_appended_bytes_are_read_again(tmp_path, monkeypatch):
     path, spend, parsed = write(tmp_path / "projects/p/s.jsonl", call("a", 1)), Spend(), []
     loads = json.loads
-    monkeypatch.setattr(claude_spend.json, "loads", lambda b: parsed.append(b) or loads(b))
+    monkeypatch.setattr(spend_module.json, "loads", lambda b: parsed.append(b) or loads(b))
     assert totals(tmp_path, spend) == {"s": 1.0}
     half = json.dumps(call("b", 2, 2.0)) + "\n"
     for text, total in ((half[:60], 1.0), (half[60:], 3.0)):  # a line still being written
@@ -78,25 +79,74 @@ def test_only_appended_bytes_are_read_again(tmp_path, monkeypatch):
     assert totals(tmp_path, spend) == {"s": 5.0}
 
 
-def test_the_route_answers_for_a_configured_claude_account(tmp_path, monkeypatch):
+def test_the_route_answers_for_a_configured_account(tmp_path, monkeypatch):
     monkeypatch.setattr(S.app.state, "usage", SimpleNamespace(accounts={
         ("claude", "u"): {"homes": [Path(tmp_path, "home")]},
         ("codex", "c"): {"homes": [Path(tmp_path, "codex")]}}), raising=False)
-    monkeypatch.setattr(S, "_panes", lambda: [SimpleNamespace(id="%1"), SimpleNamespace(id="%2")])
-    monkeypatch.setattr(S.transcript, "claude_session", lambda p: {
-        "sessionId": "s1", "home": str(tmp_path / ("home" if p.id == "%1" else "work"))})
+    monkeypatch.setattr(S.app.state, "watcher", SimpleNamespace(states=[
+        {"pane_id": "%1", "turn": "s1.jsonl:ab"}, {"pane_id": "%2", "turn": "9f3e"},
+        {"pane_id": "%3", "turn": f"rollout-2027-01-15T08-00-00-{THREAD}0.jsonl:cd"}]),
+        raising=False)
     for sid in ("s1", "s3"):
         write(tmp_path / f"home/projects/p/{sid}.jsonl", call(sid, 1))
+    write(tmp_path / f"codex/sessions/2027/01/15/rollout-2027-01-15T08-00-00-{THREAD}0.jsonl",
+          meta(THREAD + "0"), count(1, 9, out=1))
 
     def get(**over):
         return TestClient(S.app).get("/api/usage/sessions", params={
             "provider": "claude", "dir": f"{tmp_path}/home/", "since": START, "until": END, **over})
     assert {s["id"]: s["pane"] for s in get().json()["sessions"]} == {"s1": "%1", "s3": None}
-    for bad in ({"dir": "/etc"}, {"dir": f"{tmp_path}/codex"}, {"provider": "codex"},
+    codex = get(provider="codex", dir=f"{tmp_path}/codex").json()["sessions"]
+    assert [(s["id"], s["pane"]) for s in codex] == [(THREAD + "0", "%3")]
+    for bad in ({"dir": "/etc"}, {"dir": f"{tmp_path}/codex"}, {"provider": "gemini"},
                 {"until": START}):
         assert get(**bad).status_code == 400
 
 
+THREAD = "01a2be98-0000-7000-8000-00000000000"
+
+
+def meta(thread, parent=None, cwd="/w/garden", originator="codex_cli_rs"):
+    return {"type": "session_meta", "payload": {"id": thread, "parent_thread_id": parent,
+                                                "cwd": cwd, "originator": originator}}
+
+
+def count(minute, total, out=0, cached=0, fresh=0):
+    """A Codex token_count: `total` the thread's running total, and this call's tokens."""
+    stamp = datetime.fromtimestamp((START + minute * MINUTE) / 1000, UTC).isoformat()
+    return {"timestamp": stamp, "type": "event_msg", "payload": {"type": "token_count", "info": {
+        "total_token_usage": {"total_tokens": total}, "last_token_usage": {
+            "input_tokens": fresh + cached, "cached_input_tokens": cached, "output_tokens": out}}}}
+
+
+def test_codex_threads_helpers_and_headless_runs(tmp_path):
+    day = tmp_path / "sessions/2027/01/15"
+    rollout = lambda t: day / f"rollout-2027-01-15T08-00-00-{t}.jsonl"  # noqa: E731
+    index = {"id": THREAD + "1", "thread_name": "Prune"}
+    (tmp_path / "session_index.jsonl").write_text(json.dumps(index) + "\n")
+    # $10 per 1M output, $1.25 fresh input, $0.125 cached; a repeated count is one call.
+    write(rollout(THREAD + "1"), meta(THREAD + "1"), count(1, 10, out=100_000),
+          count(1, 10, out=100_000), count(2, 20, fresh=800_000, cached=8_000_000))
+    write(rollout(THREAD + "2"), meta(THREAD + "2", parent=THREAD + "1"), count(3, 5, out=100_000))
+    for n in (3, 4):  # two `codex exec` runs in one folder, and a helper of one
+        write(rollout(THREAD + str(n)), meta(THREAD + str(n), None, "/w/shed", "codex_exec"),
+              count(4, 5, out=200_000))
+    write(rollout(THREAD + "5"), meta(THREAD + "5", THREAD + "3", "/w/shed", "codex_exec"),
+          count(5, 1, out=100_000))
+    rows = Spend().report("codex", [str(tmp_path)], START, END)["sessions"]
+    assert [(r["id"], r["title"], r["headless"], r["runs"], round(r["total"], 2))
+            for r in rows] == [
+        ("cwd:/w/shed", None, True, 3, 5.0), (THREAD + "1", "Prune", False, 2, 4.0)]
+
+
+def test_a_headless_claude_run_counts_for_its_folder(tmp_path):
+    p = tmp_path / "projects/-w"
+    for sid in ("a", "b"):
+        write(p / f"{sid}.jsonl", {**call(sid, 1), "entrypoint": "sdk-cli", "cwd": "/w/shed"})
+    write(p / "c.jsonl", {**call("c", 1), "entrypoint": "cli", "cwd": "/w/shed"})
+    assert totals(tmp_path) == {"cwd:/w/shed": 2.0, "c": 1.0}
+
+
 @pytest.mark.parametrize(("hours", "step"), [(1, 1), (5, 5), (168, 180), (720, 720), (9600, 1440)])
 def test_buckets_are_round(hours, step):
-    assert claude_spend.bucket(hours * 60 * MINUTE) == step * MINUTE
+    assert spend_module.bucket(hours * 60 * MINUTE) == step * MINUTE

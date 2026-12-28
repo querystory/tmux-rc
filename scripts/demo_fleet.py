@@ -945,26 +945,31 @@ def seed_usage(usage, two: bool = False):
     return usage
 
 
-# What each session spent of its account's plan: title | pane, if still open | hours before NOW
-# it started, and stopped | weight per hour.
-SPENDERS = [
-    ("api contract diff", "%4", 76, 0, 100), ("release notes agent", "%1", 150, 0, 16),
-    ("search index rebuild", None, 160, 92, 30), ("e2e triage", "%9", 52, 0, 13),
-    ("terraform plan review", "%30", 28, 0, 11), ("webhook timeouts", "%47", 6, 0, 9),
-    ("sidebar toggle", "%41", 30, 0, 4)]
+# What each session spent of its account's plan, by provider: title | pane, if still open | hours
+# before NOW it started, and stopped | weight per hour | runs, for work nobody sat at (headless),
+# which is one row for the folder it ran in, untitled.
+SPENDERS = {"claude": [
+    ("api contract diff", "%4", 76, 0, 100, 0), ("release notes agent", "%1", 150, 0, 16, 0),
+    ("search index rebuild", None, 160, 92, 30, 0), ("e2e triage", "%9", 52, 0, 13, 0),
+    ("terraform plan review", "%30", 28, 0, 11, 0), ("webhook timeouts", "%47", 6, 0, 9, 0),
+    ("sidebar toggle", "%41", 30, 0, 4, 0)], "codex": [
+    ("shop-api", None, 120, 0, 60, 212), ("docs-site", None, 90, 0, 22, 64),
+    ("dependency audit", "%30", 40, 0, 12, 0), ("status-page", None, 70, 20, 9, 31),
+    ("tokenizer bench", None, 150, 100, 7, 0)]}
 
 
-def usage_sessions(since: int, until: int) -> dict:
-    """GET /api/usage/sessions between two times (ms), the same for every account."""
-    from openbus.claude_spend import bucket  # here: the base a PR's shots compare to may lack it
+def usage_sessions(provider: str, since: int, until: int) -> dict:
+    """GET /api/usage/sessions between two times (ms), alike for a provider's accounts."""
+    from openbus.spend import bucket  # here: the base a PR's shots compare to may lack it
     step = bucket(until - since)
     start, sessions = since - since % step, []
-    for i, (title, pane, began, ended, rate) in enumerate(SPENDERS):
+    for i, (title, pane, began, ended, rate, runs) in enumerate(SPENDERS[provider]):
         hours = [(NOW - t / 1000) / 3600 for t in range(start, until, step)]
         row = [rate * (1.2 + math.sin(h / 2 + i)) * (ended <= h <= began and h % 24 < 16)
                for h in hours]
-        sessions.append({"id": title, "title": title, "pane": pane, "total": sum(row),
-                         "buckets": row})
+        sessions.append({"id": title, "title": None if runs else title, "pane": pane,
+                         "runs": runs or 1, "headless": bool(runs), "cwd": f"/work/{title}",
+                         "total": sum(row), "buckets": row})
     sessions = sorted((s for s in sessions if s["total"]), key=lambda s: -s["total"])
     return {"bucket_ms": step, "start": start, "sessions": sessions,
             "total": sum(s["total"] for s in sessions)}

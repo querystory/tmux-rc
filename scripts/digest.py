@@ -20,7 +20,6 @@ from urllib.parse import quote
 
 from dotenv import load_dotenv
 
-from openbus.claude_spend import call, records, transcripts
 from openbus.config import dotenv_path
 from openbus.pr_export import when as ts
 from openbus.pr_titles import run_gh
@@ -28,6 +27,7 @@ from openbus.repository import github_repository
 from openbus.scratch import locked
 from openbus.scratch_markdown import tokens
 from openbus.scratch_publish import finished, stamp
+from openbus.spend import call, records, transcripts
 from openbus.worktrees import _git
 
 DAY = 86400
