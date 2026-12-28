@@ -218,18 +218,18 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     (tmp_path / ".gemini").mkdir()
     (tmp_path / ".gemini/GEMINI.md").symlink_to(shared)  # the old setup: memories hit everyone
     before = agent_hooks("check", tmp_path).stdout
-    assert before.count("(make link-instructions)") == 5 and "opencode/AGENTS.md: move" in before
+    assert before.count("(make link-instructions)") == 4 and "opencode/AGENTS.md: move" in before
     agent_hooks("link", tmp_path)
     out = agent_hooks("link", tmp_path).stdout
     assert "skipped  " in out and "opencode/AGENTS.md: move" in out and "done" not in out
-    for link in (".codex/AGENTS.md", ".gemini/AGENTS.md"):
-        assert (tmp_path / link).resolve() == shared.resolve()
+    assert (tmp_path / ".codex/AGENTS.md").resolve() == shared.resolve()
+    assert not (tmp_path / ".gemini/AGENTS.md").exists()  # not while GEMINI.md is the shared file
     assert mine.read_text() == "my own rules\n"
     assert claude.read_text().endswith(".bak\n\n@~/.config/agents/AGENTS.md\n")
     gemini = json.loads((tmp_path / ".gemini/settings.json").read_text())
     assert gemini["context"]["fileName"] == ["GEMINI.md", "AGENTS.md"]
     check = agent_hooks("check", tmp_path).stdout
-    assert "make link-instructions)" not in check and "Gemini saves memories here" in check
+    assert "make link-instructions)" not in check and "Gemini may save memories here" in check
     shared.unlink()
     assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
 
@@ -249,5 +249,8 @@ def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
     setup = agent_hooks("link", tmp_path)
     assert setup.returncode == 0 and (f"skipped  {settings}" in setup.stdout) == (not linked)
     assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == linked
+    if not linked:  # a link made by hand is reported
+        (tmp_path / ".gemini/AGENTS.md").symlink_to(tmp_path / ".config/agents/AGENTS.md")
     check = agent_hooks("check", tmp_path).stdout
     assert ("settings.json: context.fileName" in check) == (not linked) and "MISSING" in check
+    assert ("Gemini may save memories here" in check) == (not linked)
