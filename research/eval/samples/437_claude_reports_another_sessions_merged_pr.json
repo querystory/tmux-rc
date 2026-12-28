@@ -1,0 +1,15 @@
+{
+  "description": "Synthetic: an analysis session reports what another session did, naming the PR that other agent merged as an outcome. The PR is discussed, not this session's work, so no working_prs: a session report must not list it as what became of this session's work.",
+  "current_command": "claude",
+  "repository": "example-org/trail-maps",
+  "known_repositories": [
+    "example-org/dock-signs"
+  ],
+  "capture": "╭───────────────────────────────╮\n│ ✻ Welcome to Claude Code!     │\n│   cwd: /home/dev/trail-maps   │\n╰───────────────────────────────╯\n\n> go through last month's voice-assistant calls and tell me where it went wrong\n\n● Agent \"December calls ledger\" finished · 6m 12s\n\n● Two of the five analyses are in. The rest are still running, so the report isn't ready.\n\n  **One thing to check now, because it changes public pages.** On Nov 14 you told the\n  voice assistant to pause \"those two sessions\". It typed that into the signage session\n  instead, which had a question open about which piers are open in winter.\n  - **What that agent did:** it took your words to mean only two piers stay open. It cut\n    the other three from the winter schedule pages.\n  - **Where it ended up:** the change was merged that evening as dock-signs #212, after\n    you typed \"Yes\" to its merge question.\n  - **What I can't tell:** whether only two piers really stay open. I haven't changed\n    anything.\n\n  I'll message you when the full report is up.\n\n✻ Worked for 3m 40s\n\n>\n  ? for shortcuts",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "working_prs": [],
+    "headline": "Two of five call analyses are in; the rest are still running"
+  }
+}
