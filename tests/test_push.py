@@ -1472,11 +1472,11 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
             settle(held(), f"back{gone}-{minute}")
             clock[0] += 60
         assert len(rig.payloads) == pushes
-    for turn, gone in (("flash", 480), ("back", 120)):  # a flash while away, read by two
-        rig.settle(waiting(held()), turn=f"gone-{turn}", activity="working")  # scans a
-        clock[0] += gone  # second apart (one capture), renews nothing
+    for turn, gone in (("flash", 480), ("back", 120)):  # a flash while away, read once a
+        rig.settle(waiting(held()), turn=f"gone-{turn}", activity="working")  # second for
+        clock[0] += gone  # four seconds, a breath short of the settle, renews nothing
         watcher.states = [{**waiting(held()), "turn": turn}]
-        for _ in range(5 if turn == "flash" else 3):  # a flash: read up to a breath short
+        for _ in range(5 if turn == "flash" else 3):
             service.evaluate()
             clock[0] += 1 if turn == "flash" else push.SETTLE_SECONDS
     assert len(rig.payloads) == 7
