@@ -713,8 +713,21 @@ def _ground_visible_fields(
     evidence = (visible[:box.end()] if box else visible) if bad_action else identity_chrome
     if superseded:
         # The re-read reads from the agent's last message, above the input box and any
-        # unsent draft: the superseded ask is not there to quote again.
-        evidence = superseded
+        # unsent draft: the superseded ask is not there to quote again. That message may
+        # still point to a link above it, so the first read's links that the screen shows
+        # there go with it, for the re-read to keep if the message still offers them. One
+        # is on screen only exactly (a login code differs by case or a dash), as a hidden
+        # target or as text the terminal wrapped, and in the conversation: a URL in the
+        # unsent draft or the footer below the input box is no offer.
+        links = result.get("links")
+        above = [f"[{link.get('text') or link['href']}]({link['href']})"
+                 for link in (links if isinstance(links, list) else [])
+                 if isinstance(link, dict) and isinstance(link.get("href"), str)
+                 and _quoted(link["href"], _below_turn(visible, 0), url=True)
+                 and not _quoted(link["href"], superseded, url=True)]
+        evidence = (f"[Links on screen above the agent's last message; put one in \"links\" "
+                    f"only if that message still points the user to it: {' '.join(above)}]\n"
+                    if above else "") + superseded
     receipt = None
     if bad_question and host_tool == "omp" and (
         (omp := _omp_title(pane)) and omp["state"] not in (None, "!")
@@ -746,25 +759,11 @@ def _ground_visible_fields(
         # The cursor rests below everything printed since the answer: nothing there asks.
         retry.pop("question", None)
     if bad_action:
-        # The first read also saw history, so the re-read's links replace its own, except
-        # those a superseded ask's re-read, cropped to the last message, could not see above
-        # it though that message still points to them (one it saw there and left out stays
-        # out). They stand only on the visible screen, exactly (a login code differs by case
-        # or a dash), as a hidden target or as text the terminal wrapped, and only in the
-        # conversation: a URL in the unsent draft or the footer below the input box is no
-        # offer. The re-read's follow, in screen order.
-        def urls(read):
-            links = read.get("links") if isinstance(read, dict) else None
-            return [link for link in (links if isinstance(links, list) else [])
-                    if isinstance(link, dict) and isinstance(link.get("href"), str)]
-        said = _below_turn(visible, 0)
-        kept = [link for link in urls(result)
-                if superseded and _quoted(link["href"], said, url=True)
-                and not _quoted(link["href"], superseded, url=True)]
-        hrefs = {link["href"] for link in kept}
-        result["links"] = kept + [link for link in urls(retry) if link["href"] not in hrefs]
-        if not result["links"]:
-            result.pop("links")
+        # Only the viewport re-read vouches for a link: the first read also saw history.
+        # Links survive a failed re-read, which the watcher publishes on the kept card.
+        result.pop("links", None)
+        if retry and isinstance(retry.get("links"), list) and retry["links"]:
+            result["links"] = retry["links"]
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
                         "offers", "copyables", "fresh", "recent_sessions")
         if bad_question and result.get("tool") == "omp":

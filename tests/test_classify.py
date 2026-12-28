@@ -2428,6 +2428,27 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
 
 
 KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
+_ASK = "Open the sign-in link and paste the code here?"
+_NEWEST = "Still waiting on the code from the link above."
+SIGN_IN = {"text": "Sign in", "href": KILN_URL}
+
+
+def _handed_on(capture, newest=_NEWEST, links=None):
+    """The first read's links the re-read of its superseded ask is given, and the card's
+    links, which are the re-read's own: here it returns whatever it was given."""
+    calls = []
+    def read(_prompt, text):
+        calls.append(text)
+        if len(calls) == 1:
+            return {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+                    "question": {"prompt": _ASK}, "links": [SIGN_IN] if links is None else links}
+        note = next((row for row in text.split("\n") if row.startswith("[Links on screen")), "")
+        given = [SIGN_IN] if f"[Sign in]({KILN_URL})]" in note else []
+        return {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+                "question": {"prompt": newest}, "links": given}
+    result = classify(_pane("claude"), capture, read, reply=newest)
+    assert len(calls) == 2 and result["question"]["prompt"] == newest
+    return result.get("links", [])
 
 
 @pytest.mark.parametrize("history, shown, kept", [
@@ -2457,77 +2478,30 @@ KILN_URL = "https://kiln.example.com/login?code=Ab-Cd42"
     ("", f"[Sign in](https://x.example/?next=(\n  {KILN_URL}))", False),  # wrapped, nested
     ("", f"https://x.example/?to=  \n  {KILN_URL}", False),  # the row above is padded
 ])
-def test_superseded_ask_keeps_its_link_only_on_screen(history, shown, kept):
+def test_superseded_ask_hands_its_link_on_only_on_screen(history, shown, kept):
     """The re-read of an ask the agent wrote past starts at its last message, below the
-    link that message still points to: the first read's link stands when it is on screen."""
-    ask = "Open the sign-in link and paste the code here?"
-    newest = "Still waiting on the code from the link above."
-    replies = iter([
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": ask}, "links": [{"text": "Sign in", "href": KILN_URL}]},
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": newest}},
-    ])
-    capture = history + _kiln_screen(f"{ask} {shown[:20]}\n  {shown[20:]}", newest)
-    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
-    assert result["question"]["prompt"] == newest
-    assert result.get("links") == ([{"text": "Sign in", "href": KILN_URL}] if kept else None)
+    link that message still points to: the first read's link goes with it when on screen."""
+    capture = history + _kiln_screen(f"{_ASK} {shown[:20]}\n  {shown[20:]}", _NEWEST)
+    assert _handed_on(capture) == ([SIGN_IN] if kept else [])
 
 
 @pytest.mark.parametrize("shown", [KILN_URL, f"[settings]({KILN_URL})"])
 @pytest.mark.parametrize("place", ["draft", "footer"])
-def test_superseded_ask_drops_a_link_from_below_the_conversation(shown, place):
-    """A URL in the unsent draft or the status footer is not one the agent offers, so the
-    first read's mistaken link to it does not outlive the re-read, which never sees it."""
-    ask = "Open the sign-in link and paste the code here?"
-    newest = "Still waiting on the code from the link above."
-    replies = iter([
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": ask}, "links": [{"text": "settings", "href": KILN_URL}]},
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": newest}},
-    ])
-    capture = (_kiln_screen(ask, newest, draft=shown) if place == "draft"
-               else _kiln_screen(ask, newest) + f"  {shown}\n")
-    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
-    assert result["question"]["prompt"] == newest
-    assert "links" not in result
+def test_superseded_ask_hands_on_no_link_from_below_the_conversation(shown, place):
+    """A URL in the unsent draft or the status footer is not one the agent offers."""
+    capture = (_kiln_screen(_ASK, _NEWEST, draft=shown) if place == "draft"
+               else _kiln_screen(_ASK, _NEWEST) + f"  {shown}\n")
+    assert _handed_on(capture) == []
 
 
-@pytest.mark.parametrize("junk", [{"href": ["x"]}, {"href": {"x": 1}}])
-def test_superseded_ask_keeps_its_link_beside_the_rereads(junk):
-    """The re-read's links join the on-screen one above them, in screen order, and a
-    malformed link on either read is dropped and costs nothing else."""
-    ask = "Open the sign-in link and paste the code here?"
-    newest = "Still waiting on the code from the link above; help: https://help.example.com"
-    sign_in = {"text": "Sign in", "href": KILN_URL}
-    help_link = {"text": "help", "href": "https://help.example.com"}
-    replies = iter([
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": ask}, "links": [junk, sign_in]},
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": newest}, "links": [help_link, junk]},
-    ])
-    capture = _kiln_screen(f"{ask} {KILN_URL}", newest)
-    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
-    assert result["links"] == [sign_in, help_link]
-
-
-def test_superseded_ask_drops_a_link_its_reread_saw_and_left_out():
-    """A link in the last message is the re-read's to judge: one it saw and left out (an
-    old link the agent says not to use) does not come back from the first read."""
-    ask = "Open the sign-in link and paste the code here?"
+def test_superseded_ask_hands_on_no_link_its_reread_sees():
+    """A link in the last message is the re-read's to judge from the screen itself (an old
+    link the agent says not to use), and malformed links are dropped."""
     newest = f"That link expired, skip {KILN_URL}; waiting on a new one."
-    replies = iter([
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": ask}, "links": [{"text": "Sign in", "href": KILN_URL}]},
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": newest}},
-    ])
-    capture = _kiln_screen(f"{ask} {KILN_URL}", newest)
-    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
-    assert result["question"]["prompt"] == newest
-    assert "links" not in result
+    capture = _kiln_screen(f"{_ASK} {KILN_URL}", newest)
+    assert _handed_on(capture, newest) == []
+    capture = _kiln_screen(f"{_ASK} {KILN_URL}", _NEWEST)
+    assert _handed_on(capture, links=[{"href": ["x"]}, {"href": 3}, SIGN_IN]) == [SIGN_IN]
 
 
 def test_a_whole_viewport_reread_is_the_word_on_links():
@@ -2546,20 +2520,8 @@ def test_a_whole_viewport_reread_is_the_word_on_links():
 
 @pytest.mark.parametrize("links", [3, True, "Sign in"])
 def test_superseded_ask_survives_malformed_first_read_links(links):
-    """Only the outer reply is validated: a first read's links that are no list are dropped,
-    and the re-read still applies."""
-    ask = "Open the sign-in link and paste the code here?"
-    newest = "Still waiting on the code from the link above."
-    replies = iter([
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": ask}, "links": links},
-        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-         "question": {"prompt": newest}},
-    ])
-    capture = _kiln_screen(ask, newest)
-    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
-    assert result["question"]["prompt"] == newest
-    assert "links" not in result
+    """A first read's links that are no list are dropped, and the re-read still applies."""
+    assert _handed_on(_kiln_screen(_ASK, _NEWEST), links=links) == []
 
 
 def test_link_gate_skips_an_unfinished_target_over_blank_rows_quickly():
