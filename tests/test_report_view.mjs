@@ -137,18 +137,24 @@ test("the button renames the pane on screen, and stays when nothing went out or 
 
 test("under a question the pane is named at once, and the /rename waits for the question to end", async () => {
   const went = [], named = [], asking = pane({ activity: "waiting", waiting_on: "user" });
-  const v = view([titled({ session_id: "s1" })], { rename: async (...a) => went.push(a), name: async (p, title) => named.push([p.pane_id, title]) });
+  let ok = false; // the first deferred /rename finds a draft in the box
+  const v = view([titled({ session_id: "s1" }), titled({ session_id: "s1" })], { rename: async (...a) => { went.push(a); return ok; }, name: async (p, title, sid) => named.push([p.pane_id, title, sid]) });
   v.update(asking); v.open(); await settle();
   assert.match(v.body(), /data-retitle aria-disabled="false"/);
   await v.tap("[data-retitle]");
-  assert.deepEqual(named, [["%4", "Garden bed plan"]]);
+  assert.deepEqual(named, [["%4", "Garden bed plan", "s1"]]);
   assert.match(v.body(), /Sent/);
-  v.update({ ...asking, name: "Garden bed plan", title: "Garden bed plan" });
+  const named_ = { name: "Garden bed plan", title: "Garden bed plan" };
+  v.update({ ...asking, ...named_ });
   assert.match(v.body(), /Already its name/);
   assert.deepEqual(went, []); // typed now, it would land in the question's menu
-  v.update(pane({ name: "Garden bed plan", title: "Garden bed plan" }));
-  v.update(pane({ state_since: 2 }));
+  v.update(pane(named_)); await settle();
+  v.update(pane({ ...named_, state_since: 2 })); await settle(); // quiet again: the report is read again
   assert.deepEqual(went.map((a) => a.slice(1)), [["Garden bed plan", "s1"]]); // once
+  assert.match(v.body(), /data-retitle/); // it did not go out: the button sends it again
+  ok = true; await v.tap("[data-retitle]");
+  assert.equal(went.length, 2);
+  assert.match(v.body(), /Already its name/);
 });
 
 const spins = (v) => /acct-spin/.test(v.head());

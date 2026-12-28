@@ -44,9 +44,10 @@ export function reportHtml(r, { licon, working = false, all = false, ...naming }
 // `blocked(pane)` is why nothing can be sent to it now, or ""; `rename(pane, title, session)`
 // resolves to whether the command went out to that session, `name(pane, title)` to whether
 // tmux names the pane so. A /rename typed under a question would land in its menu: the pane
-// is named at once instead, and the /rename is `held` until the question is gone.
+// is named at once instead, and the /rename is `held` until the question is gone; one that
+// then fails is `owed`, and the button comes back to send it again.
 export function setupReport({ mount, live = (paint) => paint(), request, slow, licon, blocked, rename, name }) {
-  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "", held = null;
+  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "", held = null, owed = "";
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
   body.id = "report-body";
@@ -56,7 +57,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   const failed = () => error && `<p class="muted">${esc(`Can't tell: ${error}`)}</p><button type="button" class="stale-more" data-retry>Try again</button>`;
   function render() {
     const working = !!pane && isRunning(pane);
-    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, names: [paneName(pane), pane.agent_title], byHand: pane.name, why: blocked(pane) }) + failed()
+    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, names: owed ? [pane.agent_title] : [paneName(pane), pane.agent_title], byHand: pane.name, why: blocked(pane) }) + failed()
       : failed() || `<p class="muted">Reading this ${AGENTS[pane.tool]} session...</p>`;
     // Drawn apart: the spinner would start over with every change to the report under it.
     const top = `${licon("fileText", 16)}<span>Session report</span>${open && loading ? '<i class="acct-spin"></i><small>Loading</small>' : licon(open ? "chevronUp" : "chevronDown", 16)}`;
@@ -79,8 +80,8 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     if (e.target.closest("[data-all]")) { all = !all; render(); }
     if (e.target.closest("[data-retry]")) { load(); render(); }
     if (!e.target.closest("[data-retitle]") || blocked(pane)) return;
-    const { title } = got.left, at = key, asking = rawNeedsYou(pane);
-    if (await (asking ? name : rename)(pane, title, got.session_id) && key === at) { sent = title; held = asking ? [title, got.session_id] : held; render(); }
+    const { title } = got.left, sid = got.session_id, at = key, asking = rawNeedsYou(pane);
+    if (await (asking ? name : rename)(pane, title, sid) && key === at && got?.session_id === sid) { sent = title; owed = ""; held = asking ? [title, sid] : held; render(); }
   });
 
   // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.
@@ -88,8 +89,12 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     const was = key;
     pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
-    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = sent = ""; held = null; }
-    if (held && !rawNeedsYou(pane) && !blocked(pane)) { rename(pane, ...held); held = null; }
+    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = sent = owed = ""; held = null; }
+    if (held && !rawNeedsYou(pane) && !blocked(pane)) {
+      const [title] = held, at = key;
+      rename(pane, ...held).then((ok) => { if (!ok && key === at) { owed = title; sent = ""; render(); } });
+      held = null;
+    }
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
     render();
