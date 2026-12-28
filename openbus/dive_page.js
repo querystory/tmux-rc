@@ -5,7 +5,7 @@ globalThis.divePage ||= (() => {
   const ACTIONABLE = "a[href],button,input:not([type=hidden]),textarea,select,summary,label,[contenteditable=true],[role=button],[role=tab],[role=menuitem],[role=option],[role=checkbox],[role=switch],[role=link],[tabindex='0']";
   const NAME = 90, LINES = 200;
   const refs = new WeakMap(), byRef = new Map(); // element -> ref; ref -> { el, name } as last told
-  let last = 0;
+  let last = 0, wrote = null; // the form last typed in
   const flat = (text, max = NAME) => { const s = String(text || "").replace(/\s+/g, " ").trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
   const nameOf = (el) => flat(el.getAttribute("aria-label") || (el.labels?.[0] || el).innerText || el.placeholder || el.title || el.getAttribute("alt") || el.name);
   const typed = (el) => el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|range|file|button|submit)$/.test(el.type));
@@ -33,7 +33,7 @@ globalThis.divePage ||= (() => {
     const lines = [], modal = [...document.querySelectorAll("dialog:modal")].at(-1), root = modal || document.body;
     for (const el of root.querySelectorAll("*")) {
       if (/^(SCRIPT|STYLE|TEMPLATE)$/.test(el.tagName) || el.ownerSVGElement) continue;
-      const heading = /^H[1-6]$/.test(el.tagName), scrolls = el !== document.body && scrollable(el);
+      const heading = /^H[1-6]$/.test(el.tagName), scrolls = el !== document.body && !typed(el) && scrollable(el);
       const control = el.matches(ACTIONABLE) || (pointer(el) && !pointer(el.parentElement));
       if (!(heading || control || scrolls) || !seen(el)) continue;
       const box = el.getBoundingClientRect(), at = reachable(el, box);
@@ -72,7 +72,9 @@ globalThis.divePage ||= (() => {
     if (reachable(el, el.getBoundingClientRect()) === null) el.scrollIntoView({ block: "center", behavior: "instant" });
     const box = el.getBoundingClientRect(), select = el.tagName === "SELECT";
     if (reachable(el, box) !== true) refuse(`${id} is covered by something else`);
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2, select };
+    const form = el.closest("form");
+    if (type) wrote = form;
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, select, own: !!form && form === wrote };
   }
   // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.

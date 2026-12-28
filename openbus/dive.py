@@ -34,7 +34,7 @@ ANSWER_SECONDS = 20  # the browser, to one command
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
 UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
 CARD = 500  # characters of a request shown on its card
-READ_SECONDS = 1  # for what a step looks up, before the next
+READ_SECONDS = 5  # for what a step looks up, before the steps after it are dropped
 STEPS = 8  # one call's, at most: then the model looks again
 VIEW_SECONDS = 1.0  # between looks for a change the user or the app made
 _PAGE, _PEER = (Path(__file__).with_name(n).read_text() for n in ("dive_page.js", "dive_peer.js"))
@@ -138,7 +138,7 @@ def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
     """What a request of this content type carries, by field; a file by its name."""
     if kind.startswith(b"multipart/"):
         form = email.message_from_bytes(b"Content-Type: " + kind + b"\r\n\r\n" + body)
-        if not form.is_multipart():
+        if not form.is_multipart() or form.defects:
             raise ValueError("not a form")
         return [(str(part.get_param("name", header="content-disposition")), part.get_filename()
                  or (part.get_payload(decode=True) or b"").decode(errors="replace"))
@@ -159,8 +159,8 @@ def _words(fields: list[tuple[str, str]]) -> str:
     key = ("literal", "False") in fields
     words = "\n".join(
         "a password" if k == "secret" else f"the key {v}" if k == "keys" and key
-        else v if k in ("keys", "text")  # and an address without its query, where codes are
-        else f"{k}: {v.partition('?')[0] if k == 'url' else v}" for k, v in fields
+        else "a sign-in code" if k == "url"
+        else v if k in ("keys", "text") else f"{k}: {v}" for k, v in fields
         if v and k not in _INNER and (k, v) not in _USUAL)
     return words if len(words) <= CARD else f"{words[:CARD]}… ({len(words) - CARD} more characters)"
 
@@ -181,7 +181,7 @@ class Line:
         self.changed = asyncio.Event()
         self.over = False
         self.status = {"type": "status", "status": "connecting"}  # as last told
-        self.late: list[dict] | None = None  # what is new while a page is told what it missed
+        self.telling = asyncio.Lock()  # one message at a time to this page, in order
 
     @classmethod
     async def rejoined(cls, ws, session: str) -> bool:
@@ -189,29 +189,27 @@ class Line:
         line = cls.current
         if not line or line.over or line.session != session:
             return False
-        line.late = late = []
         line._to(ws)  # noqa: SLF001
-        try:
+        async with line.telling:  # what is new meanwhile comes after what it missed
             for missed in (line.status, *(line.dive.showing() if line.dive else ())):
                 await ws.send_json(missed)
-            while late:
-                await ws.send_json(late.pop(0))
-        finally:
-            if line.late is late:
-                line.late = None
-        while line.ws is ws and not line.over:
+        while line.ws is ws:
             await line.changed.wait()
         return True
 
     def _to(self, ws) -> None:
-        self.ws = ws
+        self.ws, self.telling = ws, asyncio.Lock()
         self.changed.set()
         self.changed = asyncio.Event()
 
     async def end(self, why: str = "") -> None:
         """No more of this Dive, and its page is told so, or it would try to rejoin; with `why`,
         for a reason it shows."""
-        self.over, ws = True, self.ws
+        self.over = True
+        with suppress(TimeoutError):  # what was said before this, an error above all, gets there
+            async with asyncio.timeout(2), self.telling:
+                pass
+        ws = self.ws
         self._to(None)
         if ws:
             with suppress(Exception):
@@ -220,15 +218,16 @@ class Line:
     async def send_json(self, message: dict) -> None:
         if message["type"] == "status":
             self.status = message
-        if self.late is not None:
-            return self.late.append(message)
-        ws = self.ws
-        try:
-            if ws:
-                await ws.send_json(message)
-        except (WebSocketDisconnect, RuntimeError):  # closed, or closing
-            if self.ws is ws:
-                self.ws = None
+        while (ws := self.ws) and (telling := self.telling):
+            async with telling:
+                if telling is not self.telling:
+                    continue  # to the page that took over since
+                try:
+                    await ws.send_json(message)
+                except (WebSocketDisconnect, RuntimeError):  # closed, or closing
+                    if self.ws is ws:
+                        self.ws = None
+            return
 
     async def receive_json(self) -> dict:
         while not self.over:
@@ -304,8 +303,7 @@ class Dive:
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
-        self.asking: dict[str, asyncio.Future] = {}  # requests held for the user
-        self.cards: dict[str, dict] = {}  # and how each was put to them
+        self.cards: dict[str, tuple[dict, asyncio.Future]] = {}  # held for the user's answer
         self.picture, self.seen = asyncio.Event(), asyncio.Event()
         self.jpeg = ""
         self.tasks: set[asyncio.Task] = set()
@@ -315,9 +313,9 @@ class Dive:
     # The requests it makes (Gate).
 
     def verdict(self, method: str, path: str, fields: list[tuple[str, str]]) -> str:
-        """What happens to a request of this browser's: it may "run", it is held until the user
-        answers ("ask"), or it is answered as done without running ("pretend"). The one place
-        that decides; anything it does not know is asked about."""
+        """What happens to a request of this browser's: it runs ("read", or "typed": a message of
+        its own), it is held until the user answers ("ask"), or it is answered as done without
+        running ("pretend"). The one place that decides; anything it does not know is asked."""
         pane, what = _on_pane(path)
         if what in _VIEWS or path.startswith(_DEVICE):
             return "pretend"
@@ -326,8 +324,8 @@ class Dive:
         # A message in the very words this Dive just typed into the box (_do), which the user
         # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
         # and is asked about, as are a password, a file, and any key press.
-        # Only to the agent open on screen, so the user sees who gets it; leaving that forgets
-        # the words.
+        # Only to the agent open on screen, so the user sees who gets it. Leaving that forgets
+        # the words, as does any step but the box's own Send or Enter (_do).
         said, showing = _said(fields), parse_qs(urlsplit(self.at).fragment).get("pane")
         if what == "compose" and said and said == self.typed and showing == [pane] and (
                 {k for k, _ in fields} <= {"text", "birth"}):
@@ -343,31 +341,26 @@ class Dive:
 
     async def allowed(self, method: str, path: str, fields: list, receive) -> bool:
         """The user's answer to one held request; False if the page gave up on it."""
-        ask = secrets.token_hex(8)
-        answer = self.asking[ask] = asyncio.get_running_loop().create_future()
-        gone = asyncio.ensure_future(receive())
-        try:
-            card = self.cards[ask] = {
-                "type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
-                "pane_id": _on_pane(path)[0],
-                "words": _words(fields)}
-            await self.tell(card)
-            await asyncio.wait({answer, gone}, return_when=asyncio.FIRST_COMPLETED)
-            return answer.done() and answer.result() is True
-        except Exception:  # noqa: BLE001 - a device that can't be asked has not allowed it
-            return False
-        finally:
-            gone.cancel()
-            del self.asking[ask]
-            self.cards.pop(ask, None)
-            with suppress(Exception):
-                await self.tell({"type": "dive_asked", "id": ask,
-                                 "ok": answer.done() and answer.result() is True})
+        ask, answer = secrets.token_hex(8), asyncio.get_running_loop().create_future()
+        card = {"type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
+                "pane_id": _on_pane(path)[0], "words": _words(fields)}
+        self.cards[ask] = card, answer
+        gone, ok = asyncio.ensure_future(receive()), False
+        with suppress(Exception):  # a device that can't be asked has not allowed it
+            try:
+                await self.tell(card)
+                await asyncio.wait({answer, gone}, return_when=asyncio.FIRST_COMPLETED)
+                ok = answer.done() and answer.result()
+            finally:
+                gone.cancel()
+                del self.cards[ask]
+                await self.tell({"type": "dive_asked", "id": ask, "ok": ok})
+        return ok
 
     def showing(self) -> list[dict]:
         """What a device that comes back has missed: the picture, and all that waits on it now."""
         return [{"type": "dive_back"}, {"type": "dive_frame", "jpeg": self.jpeg},
-                *self.cards.values()]
+                *(card for card, _ in self.cards.values())]
 
     async def told(self, action: str, data: dict) -> None:
         """What the user did on their device: answered a held request, or touched the picture."""
@@ -375,8 +368,8 @@ class Dive:
             self.seen.set()
         elif action == "dive_hand":
             await self.hand(data)
-        elif (held := self.asking.get(str(data.get("id")))) and not held.done():
-            held.set_result(data.get("ok") is True)
+        elif (held := self.cards.get(str(data.get("id")))) and not held[1].done():
+            held[1].set_result(data.get("ok") is True)
 
     # Its pages.
 
@@ -507,8 +500,10 @@ class Dive:
                     done += 1
                     await self._settle()
                     if asked:  # a send may look something up first
-                        await asyncio.wait(asked, timeout=READ_SECONDS)
+                        _, slow = await asyncio.wait(asked, timeout=READ_SECONDS)
                         await self._settle()
+                        if slow and not held:
+                            raise StepError("the app is still working on that: look again")  # noqa: TRY301
                 except StepError as e:
                     why = str(e)[:300]
                     break
@@ -555,6 +550,8 @@ class Dive:
             name = json.dumps(step["name"]) if isinstance(step.get("name"), str) else "undefined"
             typing = json.dumps(what == "type")
             at = await self._on(frame, f"place({ref}, {name}, {{ type: {typing} }})")
+            if not at["own"]:
+                self.typed = ""
             if at["select"] and what == "type":
                 await self._on(frame, f"choose({ref}, {json.dumps(str(step.get('text') or ''))})")
                 return
@@ -572,6 +569,8 @@ class Dive:
         elif what == "key":
             if step.get("key") not in KEYS:
                 raise StepError(f"keys are {', '.join(KEYS)}")
+            if step["key"] != "Enter":  # which may move to a button
+                self.typed = ""
             await self._key(step["key"], KEYS[step["key"]])
         elif what == "back":
             await self._run(self.ui, "history.back()")
@@ -720,7 +719,7 @@ async def _browser(exe: str, dive: Dive):
                 await dive.drawn()
                 yield
             finally:
-                for answer in dive.asking.values():
+                for _, answer in dive.cards.values():
                     if not answer.done():
                         answer.set_result(False)
                 for task in (*work, *dive.tasks):

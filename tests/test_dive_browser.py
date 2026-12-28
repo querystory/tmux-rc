@@ -46,32 +46,54 @@ def run(script, tmp_path, **env):
     return json.loads(done.stdout.splitlines()[-1])
 
 
-def test_real_buttons_ask_and_a_moved_row_is_not_clicked(tmp_path):
+def test_the_apps_own_buttons_ask_and_only_typed_words_go(tmp_path):
+    """A button's words are the app's, so each asks, whatever route it posts to; so does the
+    download of everything."""
     got = run("""
 from scripts import demo_server
+demo_server.FLEET["%10"].update(fresh=True, resumable=True)
 demo_server.install()
 out = {"cards": [], "typed": []}
 async def main():
     async def tell(m):
         if m["type"] == "dive_ask":
-            out["cards"].append([m["request"], m["words"]])
+            out["cards"].append(m["request"] + " " + m["words"])
             asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(
                 d.told("dive_answer", {"id": m["id"], "ok": False})))
         elif m["type"] == "typed":
             out["typed"].append(m["text"])
     async with server.app.router.lifespan_context(server.app), D.surface(server.app, tell) as d:
+        async def refused(*words):  # and nothing after a Cancel
+            ended = await d.run([{"do": "click", "ref": await at(d, *words)},
+                                 {"do": "key", "key": "Escape"}])
+            assert "did not allow" in ended.get("reason", ""), [words, ended]
+            assert ended["steps_done"] == 1
+        await refused('button "Merge both"')  # an answer to the agent's question
+        await click(d, "link", "preview deploy")
+        await refused('button "Send it"')     # an offer
+        await refused('button "ship it"')     # a canned reply
+        await click(d, "link", "lint autofix")
+        await refused('button "', "esume")
+        # A button's message is not the box's, even one Dive has typed there word for word.
+        await click(d, "link", "refunds")
+        for _ in range(2):
+            await click(d, 'button "Merge"')
+            await refused('button "Send"')
+            await d.run([{"do": "key", "key": "Escape"},
+                         {"do": "type", "ref": await at(d, "field", "Message"),
+                          "text": out["cards"][-1].partition("compose ")[2]}])
+        assert out["cards"][-1] == out["cards"][-2]
         await click(d, "link", "Pull requests")
         await click(d, 'button "Drop the old search box')
         await click(d, 'button "Merge"')
-        # The app's own sheet, whose words Dive did not type; and nothing after a Cancel.
-        out["refused"] = await d.run([{"do": "click", "ref": await at(d, 'button "Send"')},
-                                      {"do": "key", "key": "Escape"}])
+        await refused('button "Send"')        # the app's own sheet
+        out["export"] = await d._run(d.ui, "fetch('/api/export').then((r) => r.status)")
+        asked = len(out["cards"])
         await click(d, "link", "refunds")
         await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
                       "text": "Hold until Friday\\nthen ask"}])
-        out["send"] = await click(d, 'button "Send message"')
-        out["after"] = d.screen[-1500:]
-        await asyncio.sleep(0.5)
+        await click(d, 'button "Send message"')
+        assert len(out["cards"]) == asked, out
         await d._run(d.ui, "location.href = 'http://example.org/'; 1")
         await asyncio.sleep(0.5)
         out["at"] = await d._run(d.ui, "location.pathname")
@@ -84,53 +106,15 @@ logging.disable()
 asyncio.run(main())
 print(json.dumps(out))
 """, tmp_path)
-    assert got["cards"], got
-    assert all("/compose" in request or "/send" in request for request, _ in got["cards"])
-    assert "erge" in got["cards"][0][1], got
-    assert "pricing" in got["cards"][0][0] or "compose" in got["cards"][0][0], got
+    for card, words in zip(got["cards"], ("%48/send Merge both", "%5/send ! make test", "ship it",
+                                          "resume", "%48/compose merge", "%48/compose merge",
+                                          "erge", "/api/export"), strict=True):
+        assert words in card, got
+    assert got["export"] == 403
+    assert got["typed"] == ["Hold until Friday\nthen ask"], got
+    assert got["at"] == "/m/"
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]
-    assert got["typed"] == ["Hold until Friday\nthen ask"], got
-    assert got["refused"]["steps_done"] == 1
-    assert "did not allow" in got["refused"]["reason"]
-    assert got["at"] == "/m/"
-
-
-def test_every_kind_of_button_that_acts_waits_for_allow(tmp_path):
-    """A button's words are the app's, so each asks, whatever route it posts to; so does the
-    download of everything."""
-    got = run("""
-from scripts import demo_server
-demo_server.FLEET["%10"].update(fresh=True, resumable=True)
-demo_server.install()
-cards = []
-async def main():
-    async def tell(m):
-        if m["type"] == "dive_ask":
-            cards.append(m["request"] + " " + m["words"])
-            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(
-                d.told("dive_answer", {"id": m["id"], "ok": False})))
-        assert m["type"] != "typed", m
-    async with server.app.router.lifespan_context(server.app), D.surface(server.app, tell) as d:
-        async def press(*words):
-            ended = await d.run([{"do": "click", "ref": await at(d, *words)}])
-            assert "did not allow" in ended.get("reason", ""), [words, ended]
-        await press('button "Merge both"')    # an answer to the agent's question
-        await click(d, "link", "preview deploy")
-        await press('button "Send it"')       # an offer
-        await press('button "ship it"')       # a canned reply
-        await click(d, "link", "lint autofix")
-        await press('button "', "esume")
-        await d._run(d.ui, "fetch('/api/export?part=scratch').then((r) => r.status)")
-        cards.append(str(await d._run(d.ui, "fetch('/api/export').then((r) => r.status)")))
-logging.disable()
-asyncio.run(main())
-print(json.dumps(cards))
-""", tmp_path)
-    assert len(got) == 7, got
-    for card, words in zip(got, ("Merge both", "", "ship it", "resume", "/api/export",
-                                 "/api/export", "403"), strict=True):
-        assert words in card, got
 
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")

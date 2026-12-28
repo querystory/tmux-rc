@@ -2,17 +2,19 @@
 
 import asyncio
 import base64
+import contextlib
 import json
 from pathlib import Path
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
+from openbus import dive, live_record, server
 from openbus import gpt_live as G
 from openbus import live as L
-from openbus import live_record, server
 
 
 class Watcher:
@@ -602,6 +604,46 @@ def test_a_page_coming_back_to_an_ended_dive_does_not_start_another(monkeypatch,
     with pytest.raises(WebSocketDisconnect) as ended, app.websocket_connect(url) as ws:
         ws.receive_json()
     assert (ended.value.code, ended.value.reason) == (1008, "That Dive has ended")
+
+
+@pytest.mark.parametrize("replaced", [False, True])
+def test_a_dive_that_never_connects_or_was_replaced_never_listens(monkeypatch, app, replaced):
+    """The provider's yes is not sound and picture, and one replaced as it starts asks nothing."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+    calls = []
+
+    class Blocked:
+        screen, work = "", []
+
+        async def offer(self):
+            calls.append("offer")
+            return "sdp"
+
+        async def accept(self, _):
+            raise dive.StepError("the call's sound and picture did not connect")
+
+        def showing(self):
+            return []
+
+    @contextlib.asynccontextmanager
+    async def surface(*_):
+        if replaced:
+            dive.Line.current.over = True
+        yield Blocked()
+
+    async def post(*_, **__):
+        return httpx.Response(201, json={"transport": {"sdp": ""}, "session": {"id": "x"}})
+    monkeypatch.setattr(dive, "surface", surface)
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    told = []
+    url = "/api/live-mode?mode=dive&fresh=1&session=new&model=GPT-Live%201.2"
+    with pytest.raises(WebSocketDisconnect), app.websocket_connect(url) as ws:
+        while True:
+            told.append(ws.receive_json())
+    assert {m.get("status") for m in told if m["type"] == "status"} == {"connecting"}
+    assert dive.Line.current.status["status"] == "connecting"  # all a rejoining page is told
+    assert [m["type"] for m in told if m["type"] == "error"] == ([] if replaced else ["error"])
+    assert calls == ([] if replaced else ["offer"])
 
 
 def test_provider_diagnostic_reaches_browser(monkeypatch, app):

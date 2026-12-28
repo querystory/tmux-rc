@@ -54,7 +54,7 @@ the user's own.
 One function decides each request:
 
 - **Runs:** reading, except the export, which hands over everything.
-- **Runs:** a message in exactly the words Dive has just typed, once, to the agent open on
+- **Runs:** a message in exactly the words Dive has just typed, sent once from that box to the agent open on
   screen. The user asked for it aloud, sees who gets it, and has it in the conversation once it
   is sent. A message from a button, as Merge, an offer or a canned reply sends it, is held, and
   so is one from a scratch page, which does not show the agent.

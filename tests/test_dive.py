@@ -1,7 +1,6 @@
 """What a Dive's browser may do (openbus/dive.py): the Gate, and the device it answers to."""
 
 import asyncio
-import json
 
 import httpx
 import pytest
@@ -70,17 +69,21 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
     (None, {"status": "ok", "steps_done": 2}),  # and the second step goes ahead
     ("the user did not allow it, so it was not done", {"status": "stopped", "steps_done": 1}),
     ("tmux-rc refused it (409)", {"status": "stopped", "steps_done": 1}),
-    ("", {"status": "stopped", "steps_done": 1})])  # no one has answered yet
+    ("", {"status": "stopped", "steps_done": 1}),  # no one has answered yet
+    ("the app is still working on that: look again", {"status": "stopped", "steps_done": 1})])
 def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does):
     monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
+    monkeypatch.setattr(D, "READ_SECONDS", 0.05)
 
     async def go():
         dive = D.Dive(None)
 
         async def step(_):
             if not dive.held:
-                dive.held.append(end := asyncio.get_running_loop().create_future())
-                if ended != "":  # the answer may be in before the step has settled, or after
+                looking = "still" in (ended or "")  # a look-up, which the send comes after
+                (dive.asked if looking else dive.held).append(
+                    end := asyncio.get_running_loop().create_future())
+                if ended != "" and not looking:  # before the step has settled
                     end.set_result(ended)
 
         async def nothing(*_):
@@ -170,14 +173,15 @@ def test_a_card_says_what_the_request_carries():
                         ({"files": {"secret": (None, "hunter2")}}, "a password"),
                         ({"json": {"text": "x" * 510}}, "x" * 500 + "… (10 more characters)"),
                         ({"json": {"text": "None", "birth": None}}, "None"),
-                        ({"json": {"url": "http://localhost/cb?code=s3cret"}},
-                         "url: http://localhost/cb")):
+                        ({"json": {"url": "s3cret"}}, "a sign-in code")):
         send, cards = through(answer=False)
         assert send("POST", "/api/panes/%3/send", **body).status_code == 403
         assert cards[0]["words"] == words
     send, cards = through(answer=True)
-    assert send("POST", "/api/panes/%3/compose", content=b"--",
-                headers={"content-type": "multipart/x"}).status_code == 400
+    for kind, content in (("x", b"--"), ("form-data; boundary=a", (  # cut short
+            b'--a\r\nContent-Disposition: form-data; name="text"\r\n\r\nhi'))):
+        assert send("POST", "/api/panes/%3/compose", content=content,
+                    headers={"content-type": f"multipart/{kind}"}).status_code == 400
     assert not cards
 
 
@@ -215,7 +219,7 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
         first, second, other = Phone(), Phone(), Phone()
         line = D.Line.current = D.Line(first, "mine")
         line.dive = D.Dive(line.send_json)
-        line.dive.cards["a"] = {"type": "dive_ask", "id": "a"}
+        line.dive.cards["a"] = {"type": "dive_ask", "id": "a"}, None
         reading = asyncio.ensure_future(line.receive_json())
         first.inbox.put_nowait(None)
         await asyncio.sleep(0.01)
@@ -231,7 +235,14 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
         assert [m["type"] for m in second.got] == ["status", "dive_back", "dive_frame",
                                                    "dive_ask", "dive_asked"]
         assert second.got[0]["status"] == "connecting"  # as it still is
+        # What it has not been told yet, an error above all, goes before the close.
+        await line.telling.acquire()
+        error = asyncio.ensure_future(line.send_json({"type": "error"}))
+        await asyncio.sleep(0)
+        asyncio.get_running_loop().call_later(0.01, line.telling.release)
         await line.end("Another Dive started")
+        assert error.done()
+        assert second.got[-1] == {"type": "error"}
         assert second.closed == (1008, "Another Dive started")  # or it would try to rejoin
         assert await asyncio.wait_for(back, 1)
         with pytest.raises(WebSocketDisconnect):
@@ -243,4 +254,3 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
 def test_no_browser_greys_it_out_with_the_reason(monkeypatch):
     monkeypatch.setattr(D, "browser", lambda: None)
     assert "playwright install" in D.unavailable()
-    json.dumps(D.unavailable())
