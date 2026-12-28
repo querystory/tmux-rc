@@ -21,6 +21,7 @@ import itertools
 import json
 import os
 import subprocess
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -30,7 +31,7 @@ from unittest import mock
 
 from fastapi import WebSocketDisconnect
 
-from openbus import agent_history, live, live_providers, llm, scratch, telemetry, tmux
+from openbus import accounts, agent_history, live, live_providers, llm, scratch, telemetry, tmux
 from openbus.live_providers import Event, LiveModel, ToolCall
 
 HERE = Path(__file__).parent
@@ -56,8 +57,11 @@ class Fleet:
         return cls(got["panes"], got.get("usage", ()), got.get("pages", ()))
 
     def report(self) -> list[dict]:
-        """The usage meter's accounts (plan_usage.PlanUsage.report)."""
-        return self.usage
+        """The usage meter's accounts (plan_usage.PlanUsage.report), each window resetting
+        `resets_in` seconds from now, so a reading never outlives its window."""
+        return [{**a, "windows": [{"window": w["window"], "pct": w["pct"],
+                                   "resets_at": (time.time() + w["resets_in"]) * 1000}
+                                  for w in a["windows"]]} for a in self.usage]
 
     @property
     def snapshots(self) -> dict:
@@ -299,6 +303,7 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
             (live, "_scratch_index", lambda *_a, **_k: fleet.pages),  # listed, never read
+            (accounts, "load", dict),  # the fleet's accounts carry no label of the user's
         ):
             stack.enter_context(mock.patch.object(target, name, value))
         # A replay is not a session of the user's: kept out of their recordings folder,

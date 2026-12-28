@@ -63,6 +63,14 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root):
     assert len(pages) == 2 and "made in" not in pages[1]
 
 
+def test_an_open_pane_the_gallery_is_unsure_made_a_page_is_named_nowhere(root, monkeypatch):
+    """Codex's shared daemon's pane is in every meta.json it writes: the viewer asks where
+    to send, so Live gets no window to send to either."""
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%1"})
+    _folder(root, "flaky-report", "index.md", "# Flaky", {"title": "Flaky", "pane": "%1"})
+    assert " made " not in _pages()[0] and "%1" not in _pages()[0]
+
+
 def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root):
     """An overview led with pages a timer refreshes, which the list showed only by their last
     update, the same as pages just made. Each now says when it was created too."""

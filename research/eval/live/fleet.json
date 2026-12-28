@@ -56,8 +56,8 @@
   ],
   "usage": [
     {"provider": "claude", "dirs": ["/home/dev/.claude"], "error": null,
-     "windows": [{"window": "5h", "pct": 72.0, "resets_at": 1798020000000},
-                 {"window": "7d", "pct": 35.0, "resets_at": 1798300000000}]}
+     "windows": [{"window": "5h", "pct": 63.4, "resets_in": 7200},
+                 {"window": "7d", "pct": 35.0, "resets_in": 302400}]}
   ],
   "pages": [
     "- folder \"runner-rollout\": \"Runner rollout\" — \"what to check as the cache warms on the new runners\" — made in \"kiln cache · omp in kiln\" (id=%5) — created 2026-12-01T10:00:00.000000+00:00 (2h ago)"

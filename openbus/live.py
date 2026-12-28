@@ -476,8 +476,10 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         return json.dumps(_flat(text)[:200], ensure_ascii=False)
 
     def line(i: dict) -> str:
-        pane = i.get("sure") and panes.get(i["pane"])  # an unconfirmed one is no address (maker)
-        by = (f" — made in {q(_pane_name(pane, digest))} (id={i['pane']})" if pane
+        # An open pane the gallery is unsure of is named nowhere: it is no address (maker).
+        pane = panes.get(i["pane"])
+        by = ("" if pane and not i.get("sure")
+              else f" — made in {q(_pane_name(pane, digest))} (id={i['pane']})" if pane
               else f" — made by {q(i['where'])}" if i.get("where") else "")
         about = f" — {q(i['description'])}" if i["description"] else ""
         # Created is the page's own stamp; without one a rewrite moves its file times, so
@@ -509,21 +511,21 @@ def _read_usage(usage) -> dict:
     one decimal so a window short of full never reads 100."""
     if not usage:
         return {"status": "error", "reason": "usage is not metered here"}
-    try:
-        report, labels = usage.report(), accounts.load()
-    except (OSError, sqlite3.Error):
-        return {"status": "error", "reason": "usage could not be read"}
 
     def at(ms):
         return ms and _iso(ms / 1000)
-    return {"status": "ok", "now": _iso(time.time()), "accounts": [{
-        "account": ", ".join(labels.get(d, {}).get("label") or accounts.tilde(d)
-                             for d in a["dirs"]) or a["provider"],
-        "provider": a["provider"], "family": a.get("family"), "error": a["error"],
-        "reading_from": at(a.get("as_of")),  # set only when the last poll failed
-        "windows": [{"window": w["window"], "used_percent": math.floor(w["pct"] * 10) / 10,
-                     "resets_at": at(w.get("resets_at"))} for w in a["windows"]],
-    } for a in report]}
+    try:  # a damaged reading (an infinite percent) is unreadable too, never a dropped turn
+        labels = accounts.load()
+        return {"status": "ok", "now": _iso(time.time()), "accounts": [{
+            "account": ", ".join(labels.get(d, {}).get("label") or accounts.tilde(d)
+                                 for d in a["dirs"]) or a["provider"],
+            "provider": a["provider"], "family": a.get("family"), "error": a["error"],
+            "reading_from": at(a.get("as_of")),  # set only when the last poll failed
+            "windows": [{"window": w["window"], "used_percent": math.floor(w["pct"] * 10) / 10,
+                         "resets_at": at(w.get("resets_at"))} for w in a["windows"]],
+        } for a in usage.report()]}
+    except (OSError, sqlite3.Error, OverflowError, ValueError):
+        return {"status": "error", "reason": "usage could not be read"}
 
 
 def _plans(websocket):
@@ -1001,8 +1003,9 @@ async def _dispatch(
         return await _open_pane(websocket, args, watcher, rec)
     if fc.name == "read_pane":
         return await asyncio.to_thread(_read_pane, args, watcher, rec)
-    if fc.name == "read_usage":
-        return await asyncio.to_thread(_read_usage, _plans(websocket))
+    if fc.name == "read_usage":  # takes nothing: anything else is a malformed call
+        return (await asyncio.to_thread(_read_usage, _plans(websocket)) if fc.args in ({}, None)
+                else {"status": "rejected", "reason": "malformed call"})
     if fc.name == "read_scratch":
         if not isinstance(fc.args, dict):  # not even an object: never read as "no folder"
             return {"status": "rejected", "reason": "malformed call"}
