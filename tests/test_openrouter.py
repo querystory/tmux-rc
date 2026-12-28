@@ -228,13 +228,16 @@ def relayed(client, events=()):
     return G.Relayed(Wire(events), Browser(), Watcher(), meter, chat)
 
 
-def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typed):  # noqa: F811
+def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(
+        monkeypatch, typed):  # noqa: F811
     """The request is what was said, last words after the handoff included; the tool runs
     through the shared handler, under voice's rules; the result names its delegation."""
     client = Client(answer(CALL, cost=0.5, prompt_tokens=100, prompt_tokens_details={
         "cached_tokens": 60}), answer("It is running. " * 40, cost=0.25))
     s = relayed(client, [handed("d1", 900)])
     s.dialog = [(0, "user", "Tell the shell to ", time.monotonic() - 60, 400)]  # long quiet
+    s.SETTLED_SECONDS = 30
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 60)
     s.spoke, end_turn = asyncio.Queue(), s.meter.end_turn
     s.meter.end_turn = lambda: end_turn() or s.spoke.put_nowait(1)
 
@@ -246,6 +249,7 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
         await asyncio.sleep(0.1)
         assert not client.bodies  # its last words may be on their way
         s.said("user", heard("run make.", at=500))
+        s.SETTLED_SECONDS = 0
         await asyncio.wait_for(s.spoke.get(), 5)
         await s.send_text("and now?")  # typed: the next request, on the same conversation
         client.answers.append(answer("Passed."))
