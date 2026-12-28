@@ -393,8 +393,8 @@ under `~/.local/state/tmux-rc/live-audio/` (beside `history.sqlite3`, honouring
 
 These files hold the user's voice and everything said, so they stay on this machine:
 never in the repo, scratch, telemetry or an export. The folders are private to the user
-(mode 0700). Retention is the newest 30 sessions within 2 GB, pruned when a session
-starts, because the point is the last few bad sessions, not an archive. Set
+(mode 0700). Every recording is kept and nothing deletes one: a call worth replaying
+is often one that went well, and a cap once deleted exactly that. Set
 `TMUXRC_LIVE_RECORD=0` to turn recording off. Writes run in order on the recorder's own
 thread, timestamped on arrival, and a disk that falls far behind or fails only logs once
 and stops that recording: a debugging aid must never stall the audio it is meant to
