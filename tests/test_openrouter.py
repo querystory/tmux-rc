@@ -277,7 +277,8 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
 
 def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
     """Cut off by late captions, it isn't run. A line breaks only at a pause the clock shows
-    (half a path is not a line of its own), even when the voice talks over it."""
+    (half a path is not a line of its own), even when the voice talks over it;
+    an answer stays after its question."""
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
     s.said("user", heard("run the check"))
@@ -290,19 +291,18 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
         assert await s._request(900) is None  # not settled by the deadline
         s.ws.events = [
             heard(" in staging", at=500),  # late, and not the next one's
-            *({**heard(words, at=at), "end_ms": end} for words, at, end in (
-                ("Read /tmp/pro", 1000, 2700), ("ject/", 2700, None), ("report", 4700, 5000))),
-            {**heard("Sure.", at=6000), "type": "session.output_transcript.delta"},
-            heard("s", at=5000),
-            {**heard("Stop it?", at=8000), "type": "session.output_transcript.delta"},
-            heard("Yes", at=9000)]
+            *({**heard(words, role, at), "end_ms": end} for role, words, at, end in (
+                ("input", "Read /tmp/pro", 1000, None), ("output", "Sure.", 1500, 2800),
+                ("input", "ject/", 2700, None), ("input", "report", 4700, 5000),
+                ("output", "Draft?", 5050, 5160), ("input", "No, the final", 5180, 5900),
+                ("input", " one", 5900, 6000), ("input", "Then stop", 9000, 9500)))]
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
         s.SETTLED_SECONDS = 0
         return await s._request(9800)
     assert asyncio.run(go()) == s.REQUEST + (
-        "\nUser: Read /tmp/project/reports\nVoice assistant: Sure."
-        "\nVoice assistant: Stop it?\nUser: Yes")
+        "\nUser: Read /tmp/project/report\nVoice assistant: Sure.\nVoice assistant: Draft?"
+        "\nUser: No, the final one\nUser: Then stop")
 
 
 @pytest.mark.parametrize("event", [

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import itertools
 import json
 import logging
 import math
@@ -177,8 +176,8 @@ class Usage:
     """Voice duration snapshots + backend usage per response; never price seconds as tokens."""
 
     # _Meter emits from one usage surface whatever the provider is. GPT-Live prices voice
-    # by DURATION rather than audio tokens, and its backend reports no cached input, so
-    # these are zeros rather than absent: a missing attribute would crash the shared emit
+    # by DURATION rather than audio tokens, and its managed backend reports no cached input,
+    # so these are zeros rather than absent: a missing attribute would crash the shared emit
     # path, while a zero is the honest number. The seconds it does bill travel in
     # meter.details.
     audio_in = audio_out = cached = 0
@@ -640,19 +639,19 @@ class Relayed(Session):
         mine = [line for line in self.dialog if line[0] < at]
         self.dialog = [line for line in self.dialog if line[0] >= at]
         self.taken = max(self.taken, at)
-        passages, last = [], {}  # last: each speaker's own, and when it ended
+        passages = []  # [role, words, its last fragment's start and end]
         for start, role, words, _, end in mine:
-            passage, ended = last.get(role, (None, None))
-            # A fragment goes on from its speaker's last, unless after a pause; when the other
-            # spoke in between, only if it follows at once (talked over, not answering).
-            follows = passage is not None and passages[-1] is passage
-            if not (follows if ended is None else start - ended <= (1500 if follows else 200)):
-                passage = ["\nUser: " if role == "user" else "\nVoice assistant: "]
-                passages.append(passage)
-                words = words.lstrip()  # noqa: PLW2901 - the passage's first
-            passage.append(words)
-            last[role] = passage, end
-        return self.REQUEST + "".join(itertools.chain(*passages)) if whole else None
+            # A speaker's fragments are one passage, even talked over, until a pause, or until
+            # the other has begun and finished since the last one: then it is a reply.
+            own = next((p for p in reversed(passages) if p[0] == role), None)
+            if own is None or start - (own[3] or start) > 1500 or (
+                    own[2] < passages[-1][2] and (passages[-1][3] or 0) <= start):
+                own = [role, "", 0, None]
+                passages.append(own)
+            own[1:] = own[1] + words, start, end
+        return self.REQUEST + "".join(
+            f"\n{'User' if role == 'user' else 'Voice assistant'}: {words.strip()}"
+            for role, words, *_ in passages) if whole else None
 
     async def _say(self, delegation, text):
         for part in textwrap.wrap(text, self.APPEND_CHARS):
