@@ -136,6 +136,22 @@ def test_a_blank_cursor_row_beside_the_panel_still_ends_the_capture(monkeypatch)
     assert tmux.capture_pane("%1", mark_dim=True).endswith("\n  Run this: ! make migrate\n")
 
 
+def test_an_unchanged_screen_is_read_once_and_a_huge_one_is_not_kept(monkeypatch):
+    read = []
+    monkeypatch.setattr(tmux, "_bars", lambda row: read.append(row) or {})
+    raw = f"{tmux.VISIBLE_SCREEN}\na │ b\nkept once"  # a bar, or no row is looked at
+    for _ in range(3):
+        assert split_side_panel(raw, 61) == raw
+    assert read.count("kept once") == 1
+    # The bar makes each character take two bytes, so this is kept; an emoji makes it four.
+    pad = "x" * (tmux.SCREEN_MAX // 3)
+    for tail, reads in (("", 1), ("🍐", 2), ("x" * tmux.SCREEN_MAX, 2)):
+        read.clear()
+        for _ in range(2):
+            split_side_panel(raw + pad + tail, 61)
+        assert len([r for r in read if r.startswith("kept oncex")]) == reads
+
+
 @pytest.mark.parametrize(
     "raw",
     [

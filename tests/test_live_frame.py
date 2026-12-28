@@ -25,8 +25,6 @@ def _inline_to_thread(monkeypatch):
         return fn(*a, **k)
 
     monkeypatch.setattr(server.asyncio, "to_thread", inline)
-    # A changed frame also says whether the app is full screen: never asked of a real tmux.
-    monkeypatch.setattr(server.fit, "alternate", lambda pane_id: False)
 
 
 def test_changed_frame_returns_immediately(monkeypatch):
@@ -76,10 +74,12 @@ def test_tmux_timeout_maps_to_504(monkeypatch):
 
 
 def test_a_full_screen_switch_alone_still_reaches_the_view(monkeypatch):
-    """Entering a blank alternate screen from a blank one changes no text: the answer at the
-    end of the hold still says so, for the view's Auto fit."""
-    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: ("", 0, "80"))
-    monkeypatch.setattr(server.fit, "alternate", lambda pane_id: True)
-    monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0)
-    h = _run(server.live_frame("%1"))["frame"]
-    assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": True}
+    """Entering a blank alternate screen from a blank one changes no text: the answer says so
+    all the same, for the view's Auto fit, and without asking tmux again for what the capture
+    already told."""
+    screens = iter([("", 0, "80.x"), ("", 0, "80a.x")])
+    monkeypatch.setattr(server.tmux, "capture_live", lambda pid: next(screens))
+    monkeypatch.setattr(server.tmux, "_run", lambda *a, **k: pytest.fail("a second tmux call"))
+    first = _run(server.live_frame("%1"))
+    second = _run(server.live_frame("%1", frame=first["frame"]))
+    assert (first["alt"], second["alt"]) == (False, True)

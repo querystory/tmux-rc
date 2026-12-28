@@ -12,13 +12,13 @@ const block = cut(source, "const WIDE = ", "\n}\n", { through: true });
 const picker = cut(source, '$("review-layout").onchange', "\n};\n", { through: true });
 
 function boot(storage, wide = true) {
-  const elements = { detail: { getBoundingClientRect: () => ({ width: 1600, height: 900 }) }, "review-layout": {} };
+  const elements = { detail: { measured: 0, getBoundingClientRect() { this.measured++; return this.size ?? { width: 1600, height: 900 }; } }, "review-layout": {} };
   const sandbox = {
     view: "summary", active: "%1", navigations: [],
     matchMedia: () => ({ matches: wide }),
     localStorage: { getItem: (key) => storage[key] ?? null, setItem: (key, value) => { storage[key] = value; } },
     document: { getElementById: (id) => elements[id] },
-    $: (id) => elements[id],
+    $: (id) => elements[id], queueMicrotask, elements,
   };
   sandbox.navigate = (id, next) => sandbox.navigations.push([id, next]);
   vm.runInNewContext(`${block}; ${picker}; this.layout = effectiveLayout; this.opens = () => defaultView();`, sandbox);
@@ -56,4 +56,13 @@ test("splits keep their layout, and phones keep their own tabs", () => {
   assert.deepEqual(phone, {});
   assert.equal(boot(saved("terminal"), false).opens(), "summary");
   assert.equal(boot(saved("terminal"), false).layout(), "focus");
+});
+
+test("one pass measures the pane once, and the next one afresh", async () => {
+  const app = boot(saved("auto"));
+  assert.deepEqual([app.layout(), app.layout(), app.layout()], ["side", "side", "side"]);
+  assert.equal(app.elements.detail.measured, 1);
+  app.elements.detail.size = { width: 600, height: 900 };
+  await null;
+  assert.equal(app.layout(), "stack");
 });

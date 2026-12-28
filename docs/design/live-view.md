@@ -235,6 +235,35 @@ Rejected: a bigger frame (resent on every change, and still a cutoff), tmux copy
 (freezes the real pane), and counting rows from the bottom with client-side bookkeeping
 of how much output arrived (it needs the same history size, read less atomically).
 
+## What a first frame waits behind
+
+Picking a pane sends its `/live` at once, beside the focus and fit requests and waiting for
+neither. The capture takes about 10 ms, so a slow "Connecting" is time spent waiting for the
+event loop or the interpreter, which the frame shares with everything else the daemon does.
+
+Most of it was `/api/state`. Every open tab holds that poll, hidden ones included, so one
+change on a busy fleet wakes all of them in the same instant. Each used to match the panes
+to their worktrees and encode a few hundred KB on the event loop, one tab after another, and
+a frame asked for meanwhile came after the last. Now a change makes one answer, encoded and
+compressed once on a worker thread, and every tab it woke is sent those bytes
+(`openbus/shared.py`).
+
+A request only joins an answer whose snapshot has not been taken yet. A cache with a short
+lifetime would be simpler still, but could hand a tab a card from before the change that
+woke it, and the tab would then ask again at once. Answers are made one at a time for the
+same reason: tabs that ask while one is being made share the next. The accounts are shared
+the same way, since every tab in view asks for them when a pane opens or closes.
+
+A chart's history held everything up twice over: FastAPI turned it into JSON on the event loop,
+and reading it decoded hundreds of inventories, whose garbage set off a collection that stops
+every thread. A worker thread cures only the first, so it is worked out in a process of its
+own. Caching its past buckets instead would be faster, but one long window outgrows any modest
+cache. What the daemon holds once it has listed the panes is left out of later collections.
+
+What is left is the watcher. What it reads from a screen it captures (a side panel, the
+viewport, the fingerprint) is kept for the last few hundred screens, so one that has not
+changed costs little past the capture; a reading's input over 64 KB is read afresh.
+
 ## Rejected alternatives
 
 - **Flat client polling at 500ms.** Simplest, but 2 req/s per viewer through the tunnel

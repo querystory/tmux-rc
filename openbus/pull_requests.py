@@ -20,7 +20,7 @@ from .pr_export import COPILOT, Export, bot, decided, summary
 from .pr_git import Clones, running
 from .pr_lines import patch
 from .scratch import load, save
-from .worktrees import holding
+from .worktrees import by_path, holding
 
 logger = logging.getLogger(__name__)
 EVERY = 25  # seconds between two looks at the export and the branches, while the page is open
@@ -297,9 +297,10 @@ class Board:
                 self._failed = "the export can't be read" if self.export.failed else ""
         on_panes, found, here = _refs(states), {}, self._running.result()
         self.clones.find(rows, {repo for repo, _ in tracked})
+        places = by_path(rows)
         on_branch = {(at["key"], at["branch"]): s["pane_id"] for s in sorted(
                          states, key=lambda s: float(s.get("last_activity_at") or 0))
-                     if s.get("tool") in AGENTS and (at := holding(rows, s.get("cwd")))}
+                     if s.get("tool") in AGENTS and (at := holding(places, s.get("cwd")))}
         for repo in sorted({repo for repo, _ in tracked}):
             if self._stopping.is_set():
                 return
