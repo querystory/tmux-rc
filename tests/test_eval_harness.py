@@ -9,6 +9,7 @@ import os
 import sys
 import time
 from concurrent.futures.process import BrokenProcessPool
+from pathlib import Path
 
 import pytest
 
@@ -20,7 +21,6 @@ from research.eval.harness import (
     _SUMMARY_JUDGE_SYSTEM,
     Sample,
     evaluate,
-    judge_freetext,
     load_corpus,
     score_structured,
 )
@@ -476,16 +476,30 @@ def test_a_sample_without_summary_language_keeps_the_judge_prompt():
     assert seen == [_JUDGE_SYSTEM]
 
 
-def test_a_bootstrap_sample_grades_its_summary_alone():
+@pytest.mark.parametrize(("reply", "passes"), [
+    ({"summary": "the build broke"}, True),
+    ({"summary": " "}, False),  # no usable summary fails even past a lenient judge
+    ({"summary": "the build broke", "events": 1}, False),  # malformed: failed, not raised
+])
+def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, passes):
+    sample = load_corpus("437_bootstrap_summary_not_mood")[0]
+    systems, judged = [], []
+    model = lambda system, text: systems.append(system) or reply  # noqa: E731
+    judge = lambda system, text: judged.append((system, json.loads(text))) or {"verdict": "PASS"}  # noqa: E731
+    assert evaluate(sample, model, judge).passed is passes
+    assert systems[0].startswith(classifier.bootstrap_prompt())
+    assert judged[0][0] == _SUMMARY_JUDGE_SYSTEM
+    assert judged[0][1]["expected_summary"] == sample.expected["summary"]
+
+
+def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
     seen = []
-    sample = Sample(name="t", description="", current_command="codex", capture="x",
-                    expected={"summary": "the build broke"}, bootstrap=True)
-    ok, _ = judge_freetext(sample, {"summary": "the user was angry"},
-                           lambda system, text: seen.append((system, json.loads(text)))
-                           or {"verdict": "FAIL"})
-    assert not ok and seen == [(_SUMMARY_JUDGE_SYSTEM, {
-        "screen": "x", "expected_summary": "the build broke",
-        "candidate_summary": "the user was angry"})]
+    monkeypatch.setattr(classifier, "parser_prompt", classifier.parser_prompt)  # restored after
+    monkeypatch.setattr(cli, "run_corpus", lambda run, samples, jobs: seen.extend(samples) or [])
+    prompt = Path(classifier.__file__).with_name("parser_prompt.txt")
+    monkeypatch.setattr(sys, "argv", ["eval", "--prompt", str(prompt)])
+    cli.main()
+    assert seen and not any(s.bootstrap for s in seen)
 
 
 def test_a_translated_question_fails_the_pinned_prompt():

@@ -40,6 +40,7 @@ bench) — one place that assembles the production payload and calls the model.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -137,9 +138,11 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
     }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]), \
          patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons
-        if sample.bootstrap:
-            return classify_mod.bootstrap(pane, sample.capture, llm_fn, sample.repository,
-                                          sample.known_repositories) or {}
+        if sample.bootstrap:  # a malformed reply is a failed sample, not a crashed run
+            with contextlib.suppress(Exception):
+                return classify_mod.bootstrap(pane, sample.capture, llm_fn, sample.repository,
+                                              sample.known_repositories) or {}
+            return {}
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
             repository=sample.repository, known=sample.known_repositories,
@@ -532,6 +535,8 @@ def evaluate(sample: Sample, classify_llm, judge_llm) -> Result:
     rows = classify_mod.question_rows(q if isinstance(q, dict) else {}, sample.capture)
     if held and held not in rows:
         struct_ok, diffs = False, [*diffs, f"question: its rows lack {held!r}: {q!r}"]
+    if sample.bootstrap and not candidate:
+        struct_ok, diffs = False, [*diffs, "summary: no usable summary came back"]
     judge_ok, reason = judge_freetext(sample, candidate, judge_llm)
     return Result(
         name=sample.name,

@@ -134,6 +134,8 @@ def main() -> int:
     # pipeline (payload assembly, overrides) runs against the candidate prompt with no
     # duplicated call logic — this is HOW a prompt edit gets regression-tested.
     if args.prompt:
+        # --prompt swaps the parser prompt only; a summary sample would grade production's.
+        samples = [s for s in samples if not s.bootstrap]
         # Read the candidate verbatim, matching the production loader. Boundary
         # whitespace changes tokenization and must not differ between A/B and live.
         prompt_text = compose_prompt(lambda name: (
