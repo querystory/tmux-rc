@@ -10,7 +10,27 @@ test("a run of blank rows shows as its first one, wherever it is", () => {
   assert.deepEqual(kept("a\nb\n\nc"), [0, 1, 2, 3]);
 });
 
-test("an empty row is blank whatever markup it carries; a row of spaces is drawn", () => {
+test("a row of spaces that shows nothing is blank: Codex's gap in a tall window", () => {
+  assert.deepEqual(kept(["reply", ...Array(424).fill(" "), "prompt"].join("\n")), [0, 1, 425]);
+  assert.deepEqual(kept("a\n \n\n  \nb"), [0, 1, 4]);
+  assert.deepEqual(kept("\x1b[2m \n \n\x1b[0mb"), [0, 2]); // dim spaces show nothing
+  assert.deepEqual(kept("\x1b[41m  \n\x1b[0m \n \nb"), [0, 1, 3]); // the bar's style ends on the next row
+});
+
+test("a styled row of other blanks, or a blank link, is drawn", () => {
+  for (const cell of ["\u00a0", "\u3000", "\t", "\u00a0 "]) for (const sgr of ["41", "4", "48;5;236", "48;2;9;9;9", "100"])
+    assert.deepEqual(kept(`a\n\x1b[${sgr}m${cell}\n${cell}\x1b[0m\nb`), [0, 1, 2, 3]);
+  assert.deepEqual(kept("a\n\x1b[41m[  ](https://ex.com/a)\n[  ](https://ex.com/a)\x1b[0m\nb"), [0, 1, 2, 3]);
+  assert.deepEqual(kept("a\n[  ](https://ex.com/a)\n[  ](https://ex.com/a)\nb"), [0, 1, 2, 3]);
+});
+
+test("a blank link stays visible even with many style names in its URL", () => {
+  // A style search inside the href would rescan its tail from every "underline".
+  const link = `[\u00a0](https://example.org/${"underline".repeat(10000)})`;
+  assert.deepEqual(kept(`a\n\n${link}\nb`), [0, 1, 2, 3]);
+});
+
+test("an empty row is blank whatever markup it carries; a colored or underlined row of spaces is drawn", () => {
   assert.deepEqual(kept("\x1b[31mred\n\n\n\x1b[0mend"), [0, 1, 3]);
   assert.deepEqual(kept("\x1b[2m\n\n\x1b[0mend"), [0, 2]);
   assert.deepEqual(kept("\x1b[41m  \n  \x1b[0m\n\x1b[4m \n \x1b[0m"), [0, 1, 2, 3]);

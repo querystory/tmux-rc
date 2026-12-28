@@ -1,11 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-
-// stale.js imports by its served path; point that at the file and load it as a module.
-const model = new URL("../web/m/pane-model.js", import.meta.url).href;
-const markdown = new URL("../web/chat-markdown.js", import.meta.url).href;
-const source = readFileSync(new URL("../web/m/stale.js", import.meta.url), "utf8").replace("/m/pane-model.js", model).replace('"/chat-markdown.js"', `"${markdown}"`);
+import "./helpers/web.mjs";
 
 // Just enough DOM for render(): each node keeps its markup, the card its parts, and the card
 // remembers its focused control and finds it again.
@@ -19,7 +14,7 @@ const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventLi
 globalThis.document = { createElement: node, activeElement: null, getElementById: () => ({ getBoundingClientRect: () => ({ top: 60, bottom: innerHeight }) }) }; // the scroller, under a 60px header
 globalThis.CSS = { escape: (s) => s };
 globalThis.innerHeight = 800;
-const { setupStale, ranked } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+const { setupStale, ranked } = await import("../web/m/stale.js");
 
 const pane = (birth, id = "%4", verdict) => ({ pane_id: id, birth, tool: "claude", activity: "idle", title: "Tidy docs", headline: `ended ${id}`,
   stale: { session_id: id === "%4" ? "s-1" : id, since: 0, rss: 3e8, cwd: "/work/docs", ...(verdict && { verdict: { verdict, reason: `why ${id}` } }) } });
