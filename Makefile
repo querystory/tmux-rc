@@ -79,12 +79,17 @@ install-digest:
 	$(STAMP) deploy/systemd/tmux-rc-digest.service > $(UNITS)/tmux-rc-digest.service
 	systemctl --user daemon-reload
 	systemctl --user enable --now tmux-rc-digest.timer
+	@echo "The digest needs gh signed in where this service runs (docs/getting-started.md, GitHub CLI)"
 
 # The suite starts demo servers (tests/*.mjs, scripts/demo_browser.mjs), each with a run dir
 # in the temp root: fail if it left one behind (scripts/demo_runs.py lists the orphans).
+# Their demos draw blank scratch thumbnails, not nine Chromium shots each.
+# Most of pytest's time is waiting on tmux and git, so workers pay off; capped, because the
+# machine is usually also running a fleet of agents.
+PYTEST_PARALLEL ?= -n auto --maxprocesses 6
 test:
 	@before="$$(uv run python -m scripts.demo_runs)" || exit 1; \
-	uv run pytest -q tests/ && node --test tests/*.mjs; status=$$?; \
+	uv run pytest -q $(PYTEST_PARALLEL) tests/ && TMUXRC_DEMO_THUMBS=blank node --test tests/*.mjs; status=$$?; \
 	after="$$(uv run python -m scripts.demo_runs)" || exit 1; \
 	left="$$(echo "$$after" | grep -vxF "$$before")"; \
 	if [ -n "$$left" ]; then echo "make test left demo run dirs behind:"; echo "$$left"; exit 1; fi; \
@@ -148,6 +153,9 @@ $(PLAYWRIGHT):
 	npm install --no-save --no-audit --no-fund --prefix $(PLAYWRIGHT_DIR) playwright@$(PLAYWRIGHT_VERSION)
 	node $(PLAYWRIGHT_DIR)/node_modules/playwright/cli.js install chromium-headless-shell
 	touch $@
+
+.PHONY: playwright
+playwright: $(PLAYWRIGHT)
 
 demo:
 	uv run python -m scripts.demo_server 18039

@@ -1,0 +1,17 @@
+{
+  "description": "Claude auto-mode turn ending with a plain-text yes/no question that names three steps, with no menu on screen: a text Needs-you whose buttons are the question's own accept and decline, no added choices, and no offer repeating an answer.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n● The greenhouse sensors are back online after the firmware update.\n\n✻ Cooked for 9s · done 6:40 PM\n\n❯ where are we on the watering stuff\n\n● Three things are still open on the watering scheduler:\n\n  - #48 (frost guard): Priya has approved it. It skips watering when the forecast drops below 2°C.\n  - #49 (soil moisture units) and #50 (valve retry): still waiting on her review.\n  - The staging certificate expires tomorrow, so the scheduler's dashboard will stop loading until it is rotated.\n\n  Should I go ahead now: rotate the staging certificate, merge #48, and check whether Priya has reviewed the other two?\n\n✻ Brewed for 6s · done 6:52 PM\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── greenhouse ─\n❯\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/greenhouse-water on main | Opus 5.5 | dev@example.com | telemetry: •stats •prompts •tools\n  session: +212/-3 lines · 21% ctx · 5h02m · $7.30   |  history: 58 prompts · 61 tools · 1.9MB · 0 imgs\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "reply_buttons": true
+    },
+    "offers": null,
+    "buttons_at_most": 2,
+    "headline": "Asked whether to rotate the staging certificate, merge #48 and check Priya's reviews"
+  }
+}

@@ -2,15 +2,14 @@
 // Runs app.js's layout-state block and the picker's change handler alone, against stub
 // storage, media queries and navigation.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { cut, read } from "./helpers/web.mjs";
 
-const source = readFileSync(new URL("../web/m/app.js", import.meta.url), "utf8");
-const slice = (from, to) => { const start = source.indexOf(from); return source.slice(start, source.indexOf(to, start) + to.length); };
+const source = read("m/app.js");
 // Each slice runs to its closing brace: the layout state through effectiveLayout(), then the handler.
-const block = slice("const WIDE = ", "\n}\n");
-const picker = slice('$("review-layout").onchange', "\n};\n");
+const block = cut(source, "const WIDE = ", "\n}\n", { through: true });
+const picker = cut(source, '$("review-layout").onchange', "\n};\n", { through: true });
 
 function boot(storage, wide = true) {
   const elements = { detail: { getBoundingClientRect: () => ({ width: 1600, height: 900 }) }, "review-layout": {} };
@@ -22,8 +21,7 @@ function boot(storage, wide = true) {
     $: (id) => elements[id],
   };
   sandbox.navigate = (id, next) => sandbox.navigations.push([id, next]);
-  vm.createContext(sandbox);
-  vm.runInContext(`${block}; ${picker}; this.layout = effectiveLayout; this.opens = () => defaultView();`, sandbox);
+  vm.runInNewContext(`${block}; ${picker}; this.layout = effectiveLayout; this.opens = () => defaultView();`, sandbox);
   sandbox.pick = (value) => elements["review-layout"].onchange({ target: { value } });
   return sandbox;
 }

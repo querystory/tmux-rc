@@ -6,7 +6,6 @@ Cleanup kills that socket's panes and nothing else."""
 
 import shutil
 import subprocess
-import uuid
 from dataclasses import replace
 from types import SimpleNamespace
 
@@ -22,16 +21,11 @@ TMUX_3_4 = bool(shutil.which("tmux")) and subprocess.run(
 
 
 @pytest.fixture
-def pane(monkeypatch):
-    name = f"rename-test-{uuid.uuid4().hex[:8]}"
-    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", name)
-    monkeypatch.delenv("TMUX", raising=False)
-    pane = T._run(["new-session", "-d", "-P", "-F", "#{pane_id}", "-s", "old", "sleep 60"]).strip()
-    T._run(["new-session", "-d", "-s", "taken", "sleep 60"])
+def pane(private_tmux):
+    pane = private_tmux("-s", "old", "sleep 60")
+    private_tmux("-s", "taken", "sleep 60")
     T._run(["select-pane", "-t", pane, "-T", "Agent's own title"])
-    yield pane
-    for p in T._run(["list-panes", "-a", "-F", "#{pane_id}"]).split():  # no kill-server
-        subprocess.run(["tmux", "-L", name, "kill-pane", "-t", p], check=False)
+    return pane
 
 
 @pytest.fixture
@@ -42,6 +36,7 @@ def client(monkeypatch):
     monkeypatch.setattr(S, "_audit", lambda *a, **k: None)
     c = TestClient(S.app)
     c.woken = woken
+    c.rename = lambda pane, **body: c.post(f"/api/panes/{pane}/rename", json=body)
     return c
 
 
@@ -51,20 +46,19 @@ def listed(pane):
 
 def test_a_name_beats_the_agents_title_until_cleared(pane, client):
     birth = listed(pane).pid
-    r = client.post(f"/api/panes/{pane}/rename", json={"name": "  Ship the fix ", "birth": birth})
+    r = client.rename(pane, name="  Ship the fix ", birth=birth)
     assert r.json() == {"ok": True} and client.woken == ["tick"]
     assert listed(pane).display_title == "Ship the fix"
-    client.post(f"/api/panes/{pane}/rename", json={"name": "", "birth": birth})
+    client.rename(pane, name="", birth=birth)
     assert listed(pane).display_title == "Agent's own title"
 
 
 def test_refuses_a_taken_session_and_a_stale_menu(pane, client):
-    assert client.post(f"/api/panes/{pane}/rename", json={"session": "taken"}).status_code == 409
-    stale = {"name": "x", "birth": "1"}
-    assert client.post(f"/api/panes/{pane}/rename", json=stale).status_code == 409
-    moved = {"session": "new", "was": "gtm-0"}  # a group's other member is attached now
-    assert client.post(f"/api/panes/{pane}/rename", json=moved).status_code == 409
-    assert client.post("/api/panes/%25999/rename", json={"name": "x"}).status_code == 404
+    assert client.rename(pane, session="taken").status_code == 409
+    assert client.rename(pane, name="x", birth="1").status_code == 409
+    # A group's other member is attached now.
+    assert client.rename(pane, session="new", was="gtm-0").status_code == 409
+    assert client.rename("%25999", name="x").status_code == 404
     assert not T.rename(replace(listed(pane), pid="1"), "new", "x")  # checked as it renames
     assert not T.rename(replace(listed(pane), session="taken"), "new", "x")  # another pane
     assert listed(pane).session == "old" and listed(pane).name == ""
@@ -90,7 +84,7 @@ NAMES = [
 
 @pytest.mark.parametrize(("field", "sent", "kept"), NAMES)
 def test_accepted_and_refused_names(pane, client, field, sent, kept):
-    r = client.post(f"/api/panes/{pane}/rename", json={field: sent})
+    r = client.rename(pane, **{field: sent})
     assert r.status_code == (200 if kept else 422)
     assert getattr(listed(pane), field) == (kept or {"session": "old", "name": ""}[field])
 
@@ -98,26 +92,26 @@ def test_accepted_and_refused_names(pane, client, field, sent, kept):
 def test_a_session_with_its_own_spaces_still_renames(pane, client):
     T._run(["rename-session", "-t", "=old", " old "])  # made outside tmux-rc
     for other in ("old", " "):  # another session's name, not this one's
-        r = client.post(f"/api/panes/{pane}/rename", json={"session": "new", "was": other})
+        r = client.rename(pane, session="new", was=other)
         assert r.status_code == 409
-    r = client.post(f"/api/panes/{pane}/rename", json={"session": "new", "was": " old "})
+    r = client.rename(pane, session="new", was=" old ")
     assert r.status_code == 200 and listed(pane).session == "new"
 
 
 def test_a_grouped_pane_renames_the_member_it_is_listed_under(pane, client):
     T._run(["new-session", "-d", "-s", "grp", "-t", "old"])
     shown = listed(pane)
-    r = client.post(f"/api/panes/{pane}/rename", json={"name": "Mine", "birth": shown.pid})
+    r = client.rename(pane, name="Mine", birth=shown.pid)
     assert r.status_code == 200 and listed(pane).name == "Mine"
-    body = {"session": "new", "birth": shown.pid, "was": shown.session}
-    assert client.post(f"/api/panes/{pane}/rename", json=body).status_code == 200
+    r = client.rename(pane, session="new", birth=shown.pid, was=shown.session)
+    assert r.status_code == 200
     left = {"old", "grp"} - {shown.session}
     sessions = T._run(["list-sessions", "-F", "#{session_name}"]).split()
     assert set(sessions) == {"new", "taken", *left}
 
 
 def test_a_taken_session_saves_neither_name(pane, client):
-    r = client.post(f"/api/panes/{pane}/rename", json={"name": "Mine", "session": "taken"})
+    r = client.rename(pane, name="Mine", session="taken")
     assert r.status_code == 409 and client.woken == []
     assert listed(pane).name == "" and listed(pane).session == "old"
 
@@ -125,10 +119,10 @@ def test_a_taken_session_saves_neither_name(pane, client):
 def test_a_single_pane_watch_by_session_name_keeps_its_session(pane, client, monkeypatch):
     for target in ("old:0", "atlas:0"):  # a session name, or a label derived from the cwd
         monkeypatch.setattr(S.app.state.watcher, "target", target, raising=False)
-        assert client.post(f"/api/panes/{pane}/rename", json={"session": "new"}).status_code == 409
+        assert client.rename(pane, session="new").status_code == 409
         assert listed(pane).session == "old"
     monkeypatch.setattr(S.app.state.watcher, "target", pane)  # by id: it survives the rename
-    assert client.post(f"/api/panes/{pane}/rename", json={"session": "new"}).status_code == 200
+    assert client.rename(pane, session="new").status_code == 200
 
 
 def test_a_name_alone_changes_the_deck():

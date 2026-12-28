@@ -17,7 +17,7 @@ def _harness(monkeypatch, captures, parses):
     """Captures and parses are consumed in order; the last one repeats."""
     def take(items):
         return items.pop(0) if len(items) > 1 else items[0]
-    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False: take(captures))
+    monkeypatch.setattr(W.tmux, "capture_pane", lambda pid, mark_dim=False, **_kw: take(captures))
     monkeypatch.setattr(W.tmux, "pane_uid", lambda pane: "srv:1:%1")
     monkeypatch.setattr(W, "classify",  # as classify() does, the card names its pane
                         lambda pane, text, **_kw: {**take(parses), "pane_id": pane.id})
@@ -36,6 +36,7 @@ def test_a_flash_gone_on_the_second_capture_never_needs_you(monkeypatch):
     assert _tick(w)["activity"] == "running"
     card = _tick(w)  # read the flash; the recapture has moved on
     assert (card["activity"], card["question"], card["waiting_on"]) == ("running", None, None)
+    assert card["unconfirmed"] == ASK["question"]  # what push.typed_held still holds on
     assert _tick(w)["activity"] == "running"  # and the next parse never shows it at all
 
 
@@ -66,7 +67,8 @@ def test_a_held_question_shows_on_the_next_capture_of_it(monkeypatch):
 def test_output_streaming_above_a_menu_does_not_hold_it(monkeypatch):
     # The recapture is compared on the menu's own rows, not the whole screen.
     menu = "{}\n────────\nDo you want to proceed?\n\n  make\n\n  1. Yes\n  2. No"
-    ask = {**ASK, "question": {**ASK["question"], "answer_style": "menu", "options": ["Yes", "No"]}}
+    ask = {**ASK, "question": {"prompt": "Do you want to proceed?", "answer_style": "menu",
+                               "options": ["Yes", "No"]}}
     w = _harness(monkeypatch, ["working", menu.format("out 1"), menu.format("out 2")], [WORK, ask])
     _tick(w)
     assert _tick(w)["question"] == ask["question"]
@@ -138,7 +140,7 @@ def test_a_failed_recapture_leaves_the_screen_unread(monkeypatch):
     _tick(w)
     screens = iter(["menu", None, "menu", "menu"])
 
-    def capture(pid, mark_dim=False):
+    def capture(pid, mark_dim=False, **_kw):
         if (text := next(screens)) is None:
             raise W.subprocess.CalledProcessError(1, "capture-pane")  # the pane went away
         return text

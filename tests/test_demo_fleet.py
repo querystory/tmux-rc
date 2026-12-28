@@ -8,8 +8,9 @@ import os
 import re
 import subprocess
 import sys
+from unittest.mock import patch
 
-from openbus import peers
+from openbus import peers, pr_export, pull_requests, quick_read, scratch_sidecars
 from openbus.history import History
 from openbus.plan_usage import PlanUsage
 from scripts import demo_fleet as demo
@@ -19,11 +20,20 @@ from tests.test_public_data import IDENTITY
 PRIVATE = re.compile(rf"/home/|querystory|tmux-rc|{IDENTITY}", re.IGNORECASE)
 
 
+def _website() -> dict:
+    """The website demo's quick read of its showcase run."""
+    with patch.object(demo, "WEBSITE", new=True):
+        return demo.quick_read()
+
+
 def _everything() -> str:
     fleet = demo.fleet()
     return json.dumps([fleet, demo.events_log(), [demo.capture(p) for p in fleet],
                        demo.restore_snapshot(), demo.SCRATCH, demo.SCRATCH_WRITERS,
-                       demo.SCRATCH_PUBLISHED, demo.PAGES, demo.DIGEST])
+                       demo.SCRATCH_PUBLISHED, demo.SHOWCASE_SCRATCH, demo.PAGES, demo.DIGEST,
+                       demo.side_by_side_runs(), demo.showcase_run(), demo.quick_read(),
+                       demo.pull_requests(pull_requests.STATES, pr_export.IMPACT),
+                       demo.PULL_DIFF, demo.PULL_TEST_DIFF, _website()])
 
 
 def test_fleet_contains_nothing_private():
@@ -53,18 +63,33 @@ def test_history_fills_the_chart(tmp_path):
     day = history.query("24h", now=demo.NOW)["samples"]
     assert all(s["source"] == "daemon" for s in day)
     assert day[-1]["n"][1] == sum(p["activity"] == "running" for p in demo.fleet())
+    slept = demo.NOW - sum(demo.GAPS[0]) // 2 * demo.STEP  # a night the laptop slept
+    assert history.query("1h", now=slept)["samples"][-1]["source"] == "gap"
+
+
+def test_only_the_suites_demos_get_blank_thumbnails(tmp_path, monkeypatch):
+    """A render that fails leaves no thumbnail, so a published shot's check still sees it."""
+    monkeypatch.delenv("TMUXRC_DEMO_THUMBS", raising=False)  # as for a published shot
+    for thumbs in ("unset", "blank"):
+        (root := tmp_path / thumbs).mkdir()
+        demo.seed_scratch(root)
+        assert {(f / "thumb.webp").exists() for f in root.iterdir()} == {thumbs == "blank"}
+        monkeypatch.setenv("TMUXRC_DEMO_THUMBS", "blank")
 
 
 def test_plan_usage_reads_like_a_typical_day(tmp_path):
     tmp_path.chmod(0o700)
     report = demo.seed_usage(PlanUsage(History(tmp_path / "h.sqlite3"))).report(demo.NOW)
     assert not PRIVATE.findall(json.dumps(report))
-    by = {(a["provider"], w["window"]): w for a in report for w in a["windows"]}
-    assert set(by) == {("claude", "5h"), ("claude", "7d"), ("claude", "7d Fable"),
-                       ("codex", "7d")}  # weekly-only Codex
-    assert 90 <= by["claude", "7d"]["projected"] < 100  # amber, not out before the reset
-    assert by["codex", "7d"]["limit_at"]  # red: out before the reset, which still shows
-    assert [a["dirs"] for a in report] == [["~/.claude"], ["~/.codex"]]  # one account each
+    by = {(a["provider"], a.get("family"), w["window"]): w for a in report for w in a["windows"]}
+    agy = {("antigravity", f, w) for f in ("Gemini", "Claude & GPT") for w in ("5h", "7d")}
+    assert set(by) == {("claude", None, "5h"), ("claude", None, "7d"), ("claude", None, "7d Fable"),
+                       ("codex", None, "7d"), *agy}  # weekly-only Codex; agy's two families
+    assert 90 <= by["claude", None, "7d"]["projected"] < 100  # amber, not out before the reset
+    assert by["codex", None, "7d"]["limit_at"]  # red: out before the reset, which still shows
+    assert [a["dirs"] for a in report] == [["~/.gemini/antigravity-cli"]] * 2 + [["~/.claude"],
+                                           ["~/.codex"]]  # one account each, agy's two families
+    assert by["antigravity", "Gemini", "5h"]["pct"] == 100  # the blocked agy pane's spent pool
 
 
 def test_the_two_account_state_is_fictional_and_splits_the_sessions(tmp_path):
@@ -73,7 +98,7 @@ def test_the_two_account_state_is_fictional_and_splits_the_sessions(tmp_path):
     profiles = demo.accounts(two=True)
     assert not PRIVATE.findall(json.dumps([report, profiles]))
     dirs = sorted(p["dir"] for p in profiles["profiles"])
-    assert sorted(d for a in report for d in a["dirs"]) == dirs
+    assert sorted({d for a in report for d in a["dirs"]}) == dirs
     personal, work = (next(p for p in profiles["profiles"] if p["dir"] == d)
                       for d in ("~/.claude-personal", "~/.claude"))
     assert personal["panes"] and work["panes"] and not set(personal["panes"]) & set(work["panes"])
@@ -110,25 +135,43 @@ def test_the_peer_machine_is_fictional_and_merges_onto_work():
     assert names["Codex · lab"]["panes"] == ["lab:%2"]
 
 
-def test_a_demo_run_leaves_no_temp_dir_and_clears_those_a_kill_left(tmp_path):
+def test_a_demo_run_starts_without_tmux_on_its_port_and_leaves_no_temp_dir(tmp_path):
+    # One child, as each costs a whole import of the server and a seeded fleet: it clears
+    # the runs a kill left, trusts browsers on the port it was given, answers the compare
+    # sheet from the demo's own accounts, and removes its own run.
     gone = subprocess.Popen(["true"])
     gone.wait()
     killed, *kept = (tmp_path / f"tmux-rc-demo-{pid}-x"  # a live one's, or none at all
                      for pid in (gone.pid, os.getpid(), "9" * 20, "scratch"))
     for run in (killed, *kept):
         (run / "scratch-x").mkdir(parents=True)
-    subprocess.run([sys.executable, "-c", "import scripts.demo_server"], check=True, timeout=60,
-                   env={**os.environ, "TMPDIR": str(tmp_path)})
-    assert set(tmp_path.iterdir()) == set(kept)
-
-
-def test_the_demos_compare_sheet_loads_without_tmux(tmp_path):
     asked = subprocess.run([sys.executable, "-c", """
-import json
-from scripts import demo_server
-demo_server.install()
+import json, runpy, sys, uvicorn
+from openbus.browser_security import BrowserOriginMiddleware
+uvicorn.run = lambda app, **kw: print(('http', '127.0.0.1', kw['port'])
+                                      in BrowserOriginMiddleware(app).origins)
+sys.argv = ['demo_server', '19234']
+runpy.run_module('scripts.demo_server', run_name='__main__')  # as `make demo` starts it
 from openbus import server
 print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-api"))))
 """], check=True, timeout=60, capture_output=True, text=True,
                            env={**os.environ, "TMPDIR": str(tmp_path)})
-    assert set(json.loads(asked.stdout.splitlines()[-1])["accounts"]) == {"claude", "codex"}
+    trusted, sheet = asked.stdout.splitlines()[-2:]
+    assert trusted == "True"
+    assert set(json.loads(sheet)["accounts"]) == {"claude", "codex"}
+    assert set(tmp_path.iterdir()) == set(kept)
+
+
+def test_the_showcase_read_quotes_its_pages(tmp_path):
+    """Every quote in it is on its agent's page, as the real quick read would require."""
+    texts = []
+    for name, _, _, title, _ in (line.split("|") for line in demo.SHOWCASE_SCRATCH.split("\n")[1:]):
+        (tmp_path / name).mkdir()
+        index, body = demo.PAGES[name]
+        (tmp_path / name / index).write_text(body)
+        words, _ = scratch_sidecars.text(tmp_path / name / index, tmp_path, 20_000, markup=False)
+        texts.append(f"PAGE: {title}\n{words}")
+    quotes = [(n, a["quote"]) for f in _website()["findings"]
+              for n, a in enumerate(f["answers"]) if a]
+    assert quotes
+    assert all(quick_read._bears(texts[n], q) for n, q in quotes)

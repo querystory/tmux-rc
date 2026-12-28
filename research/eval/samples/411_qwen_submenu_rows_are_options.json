@@ -1,0 +1,35 @@
+{
+  "description": "Synthetic: a provider submenu in the shape of Qwen Code's 'Third-party Providers' list, its top edge scrolled off: a heading row ('… · Service'), a › pointer on the first visible row, one or two description lines under each row, and the footer 'Enter to select, ↑↓ to navigate, Esc to go back'. Guards that the model lists the rows as the cursor question's options (not as items), with the highlight on row 0 and Up/Down/Enter, so the phone shows tappable rows. Fictional screen (tmux-rc, 2026-12-20).",
+  "current_command": "node",
+  "processes": [
+    "node /usr/local/bin/qwen"
+  ],
+  "title": "Qwen - harbor-notes",
+  "capture": "\u001e[visible screen]\u001f\n  │                                            │\n  │ Other Forecast Services · Service          │\n  │                                            │\n  │ › Saltmarsh Gauge Key                      │\n  │   Quick setup for Saltmarsh                │\n  │   (gauge-lite, gauge-pro)                  │\n  │                                            │\n  │   Pier Watch (PW) Key                      │\n  │   Quick setup for Pier Watch swell         │\n  │   charts                                   │\n  │                                            │\n  │   Beacon Key                               │\n  │   Quick setup for Beacon tables            │\n  │                                            │\n  │   Drift.io Key                             │\n  │   Quick setup for Drift.io tides           │\n  │                                            │\n  │   Gull Point Key                           │\n  │   Quick setup for Gull Point               │\n  │   (hourly, daily)                          │\n  │                                            │\n  │   Harbor Relay                             │\n  │   Connect with a Harbor Relay key (get     │\n  │   one from relay.example.org/keys)         │\n  │                                            │\n  │ Enter to select, ↑↓ to navigate, Esc to go │\n  │  back                                      │\n  │                                            │\n  └────────────────────────────────────────────┘\n\n",
+  "expected": {
+    "tool": "qwen",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "present": true,
+      "answer_style": "cursor",
+      "selected": 0,
+      "options": [
+        "Saltmarsh Gauge Key",
+        "Pier Watch (PW) Key",
+        "Beacon Key",
+        "Drift.io Key",
+        "Gull Point Key",
+        "Harbor Relay"
+      ],
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      },
+      "picker": true
+    },
+    "headline": "Asking which forecast service to connect"
+  }
+}

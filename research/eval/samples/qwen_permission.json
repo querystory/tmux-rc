@@ -1,0 +1,26 @@
+{
+  "description": "Invented Qwen Code permission box: four numbered rows, each of whose digits works at once. Its No cancels the command and opens no field, so it stays a button.",
+  "current_command": "node",
+  "processes": [
+    "node /usr/local/bin/qwen"
+  ],
+  "title": "✳︎ Qwen - kite-club",
+  "capture": "\u001e[visible screen]\u001f\n  > Clear out last year's flight lists\n\n  ? Shell rm -rf flights/2019 && ls flights ←\n\n     rm -rf flights/2019 && ls flights\n\n   Allow execution of: 'rm'?\n\n   › 1. Yes, allow once\n     2. Always allow run 'rm *' commands in this project\n     3. Always allow run 'rm *' commands for this user\n     4. No, suggest changes (esc)\n\n  ⠏ Waiting for user confirmation...\n",
+  "expected": {
+    "tool": "qwen",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "menu",
+      "free_text": null,
+      "options": [
+        "Yes, allow once",
+        "Always allow run 'rm *' commands in this project",
+        "Always allow run 'rm *' commands for this user",
+        "No, suggest changes (esc)"
+      ],
+      "rows_hold": "rm -rf flights/2019 && ls flights"
+    },
+    "headline": "Asking for approval to delete flights/2019"
+  }
+}

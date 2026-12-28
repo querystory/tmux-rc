@@ -153,7 +153,7 @@ refused, or has no route.
 - **Push notifications** come from each daemon's own watcher, and the phone subscribes
   only at the hub, so a peer's pane that needs you shows up in the list but sends no
   push. Next step: the hub raises pushes from the peer states it already follows.
-- **Scratch pages, pins, Recent and history** (the heatmap and usage) stay per machine.
+- **Scratch pages and their pins, Recent and history** (the heatmap and usage) stay per machine.
   The hub does not serve a peer's pages, so a peer pane's card lists none rather than
   links that would resolve against the hub's own Scratch.
 - **Live Mode** (voice) routes only to the hub's panes.
