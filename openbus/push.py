@@ -273,9 +273,8 @@ class PushSender:
         # a tap brings forward without opening its address (/api/push/sent, app.js): as many
         # as a phone is likely to still be showing.
         self._delivered: deque[dict] = deque(maxlen=200)
-        # The alerts with buttons an Apple relay took, as (endpoint, alert) (_deliver): far
-        # more than a phone holds open questions at once.
-        self._shown: deque[tuple] = deque(maxlen=200)
+        # (endpoint, tag) -> the alert with buttons that Apple relay last took (_deliver)
+        self._shown: dict[tuple, str] = {}
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -331,14 +330,14 @@ class PushSender:
         # A quiet re-send refreshes a held ask's buttons and wording. Safari shows no
         # buttons, and iOS shows every push as a new banner, so an Apple device whose relay
         # took the alert it refreshes keeps that alert's wording rather than get it again.
-        shown = (subscription["endpoint"], payload.get("alert"))
-        apple = _apple(subscription) and payload.get("alert")
-        if apple and payload.get("silent") and shown in self._shown:
+        shown, alert = (subscription["endpoint"], payload.get("tag")), payload.get("alert")
+        apple = _apple(subscription) and alert
+        if apple and payload.get("silent") and self._shown.get(shown) == alert:
             return False
-        sent = self._webpush(subscription, payload, private)
+        sent = self._webpush(subscription, {k: v for k, v in payload.items() if k != "alert"},
+                             private)
         if apple and sent:
-            with self._state_lock:
-                self._shown.append(shown)
+            self._shown[shown] = alert
         return sent
 
     def _webpush(self, subscription: dict, payload: dict, private: str) -> bool:

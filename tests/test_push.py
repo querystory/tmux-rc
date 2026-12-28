@@ -275,49 +275,50 @@ def test_sender_vapid_contact_default_and_override(monkeypatch, override):
 
 
 def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, monkeypatch):
-    sent = []
+    sent, missed = [], subscription("https://web.push.apple.com/Q3/missed")
+    bare = "https://web.push.apple.com/Q2/no-origin"
 
     def webpush(**kwargs):
-        if "Down?" in kwargs["data"]:
+        endpoint, data = kwargs["subscription_info"]["endpoint"], json.loads(kwargs["data"])
+        if (endpoint, data.get("nonce")) in {(missed["endpoint"], "n"), (bare, "d")}:
             raise push.WebPushException("relay down")
-        sent.append((kwargs["subscription_info"]["endpoint"], json.loads(kwargs["data"])))
+        sent.append((endpoint, data))
 
     monkeypatch.setattr(push, "webpush", webpush)
     manager = push.PushManager.__new__(push.PushManager)
     manager.store = push.PushStore(tmp_path / "push.json")
     manager.subscribe(subscription(), "https://app.example.org")
     manager.subscribe(subscription("https://fcm.googleapis.com/fcm/send/x"), "https://app.example.org")
-    manager.subscribe(subscription("https://web.push.apple.com/Q2/no-origin"))
+    manager.subscribe(subscription(bare))
     payload = {"title": "Question", "body": "Ship it?", "tag": "block:%7", "url": "/m#pane=%257",
-               "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n", "alert": "n"}
+               "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
     chat = {"title": "Question", "body": "Ship it?", "tag": "chat", "url": "/m", "chat": "card",
             "actions": []}
     # A quiet re-send refreshes an alert's buttons: Safari shows none and an iPhone banners
-    # every push, so it reaches only the device that shows buttons, or an iPhone whose
+    # every push, so it reaches only the devices that show buttons, or an iPhone whose
     # relay missed the alert it refreshes (whatever it took before under the tag).
-    quiet, sender = {**payload, "silent": True, "nonce": "q"}, push.PushSender(Store())
-    down = {**payload, "body": "Down?", "nonce": "d", "alert": "d"}
-    missed = subscription("https://web.push.apple.com/Q3/missed")
+    quiet = [{**payload, "silent": True, "nonce": nonce} for nonce in "qr"]
+    down = {**payload, "nonce": "d"}
+    devices, sender = [*manager.store.subscriptions(), missed], push.PushSender(Store())
     try:
-        for item in manager.store.subscriptions():
-            for body in (payload, quiet, chat):
-                sender._deliver(item, body, "test-key")
-        for body in (payload, down, {**quiet, "alert": "d"}, {**quiet, "alert": "d"}):
-            sender._deliver(missed, body, "test-key")
-        delivered = [len(sender.delivered(item["endpoint"]))
-                     for item in manager.store.subscriptions()]
+        for body in (payload, *quiet):
+            for item in devices:
+                sender._deliver(item, {**body, "alert": "n"}, "test-key")
+        for body in (down, {**quiet[0], "nonce": "s"}):
+            sender._deliver(devices[2], {**body, "alert": "d"}, "test-key")
+        for item in devices[:3]:
+            sender._deliver(item, chat, "test-key")
+        delivered = [len(sender.delivered(item["endpoint"])) for item in devices[:3]]
     finally:
         sender.close()
     declarative = {"web_push": 8030, "notification": {
         "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
-    fcm, bare = "https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/Q2/no-origin"
-    apple = subscription()["endpoint"]
-    assert sent == [(apple, declarative), (apple, chat)] + [
-        (fcm, body) for body in (payload, quiet, chat)] + [
-        (bare, body) for body in (payload, chat)] + [
-        (missed["endpoint"], body) for body in (payload, {**quiet, "alert": "d"})]
-    assert delivered == [1, 2, 1]  # each push a tap may come back from is recorded
+    apple, fcm = subscription()["endpoint"], "https://fcm.googleapis.com/fcm/send/x"
+    assert sent == [(apple, declarative), (fcm, payload), (bare, payload), (fcm, quiet[0]),
+                    (missed["endpoint"], quiet[0]), (fcm, quiet[1]),
+                    (bare, {**quiet[0], "nonce": "s"}), (apple, chat), (fcm, chat), (bare, chat)]
+    assert delivered == [1, 3, 2]  # each push a tap may come back from is recorded
 
 
 def test_option_mapping_matches_card_semantics():
