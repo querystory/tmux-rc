@@ -1245,7 +1245,8 @@ def _named_answer(pick: object, replies: list, offers: dict[str, str]) -> str | 
     """The card's own text for the answer `pick` names: a reply it is exactly, else an offer
     (`offers`: as the screen shows each -> as the card does), else the one reply it is but
     for case (lower(), as the phone compares them). An offer a reply says is drawn as that
-    reply, so the pick is the reply. A `! command` is its own offer's to send, never a pick."""
+    reply, so the pick is the reply; one several replies say is drawn as none, so no pick. A
+    `! command` is its own offer's to send, never a pick."""
     if not isinstance(pick, str) or not (pick := pick.strip()) or pick.startswith("! "):
         return None
     said = [r for r in replies if isinstance(r, str)]
@@ -1253,11 +1254,12 @@ def _named_answer(pick: object, replies: list, offers: dict[str, str]) -> str | 
     def reply_of(text: str) -> str | None:
         exact = [r for r in said if r.strip() == text.strip()]
         blind = [r for r in said if r.strip().lower() == text.strip().lower()]
-        return exact[0] if exact else blind[0] if len(blind) == 1 else None
+        return exact[0] if exact else blind[0] if len(blind) == 1 else "" if blind else None
     offer = next((o for seen, o in offers.items() if pick in (seen, o)), None)
     if offer and not any(r.strip() == pick for r in said):
-        return reply_of(offer) or offer
-    return reply_of(pick)
+        folded = reply_of(offer)
+        return None if folded == "" or offer.startswith("! ") else folded or offer
+    return reply_of(pick) or None
 
 
 def _fold_sends(result: dict) -> None:
