@@ -119,7 +119,6 @@ def test_gemini_alone_falls_back_to_the_per_model_quota():
     assert [(s["window"], s["pct"]) for s in got] == [
         ("7d Claude & GPT", 0.0), ("5h Claude & GPT", 100.0), ("5h Gemini", 60.0)]
     assert [c[0] for c in calls] == ["retrieveUserQuotaSummary", "fetchAvailableModels"]
-    assert account["partial"]  # each model's tighter limit only: its weekly may be spent
 
 
 def test_a_failed_gemini_fallback_keeps_the_summarys_pools():
@@ -128,7 +127,6 @@ def test_a_failed_gemini_fallback_keeps_the_summarys_pools():
     [account] = q.accounts([]).values()
     got = q.fetch("antigravity", account, NOW, {})
     assert [s["window"] for s in got] == ["7d Claude & GPT", "5h Claude & GPT"]
-    assert account["partial"]
 
 
 def test_gemini_cli_buckets_by_family():

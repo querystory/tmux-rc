@@ -564,53 +564,23 @@ def test_a_client_started_since_discovery_is_not_lifted_by_the_last_ones_reset(t
     with monkeypatch.context() as m:
         m.setattr(plan_usage, "_foreground", lambda pid: False)
         assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    with usage._lock:  # a meter write under way: retried next tick, never waited on
+        assert usage.lifted("%1", "b1", since=1000, now=3000) is None
     # Same shell, another claude: maybe on another account, until discovery reads it.
     monkeypatch.setattr(plan_usage, "_agent", lambda pid, tool: "newer")
     assert usage.lifted("%1", "b1", since=1000, now=3000) is None
 
 
 @pytest.mark.usefixtures("foreground")
-def test_a_reading_missing_a_pool_lifts_nothing_until_a_whole_one(tmp_path):
-    class Google:
-        partial = True
-
-        def fetch(self, tool, account, now, prior):
-            account["partial"] = self.partial
-            return [{"window": "5h Claude & GPT", "seconds": 18000, "t": now, "pct": 4,
-                     "resets_at": 20000}]
-    history = History(tmp_path / "h.sqlite3")
-    history.record_usage([("antigravity", "g", "5h Claude & GPT", 18000, 900, 100, 2000)])
-    usage = PlanUsage(history, fetch=None, google=Google())
-    usage.discover = lambda panes, birth: {("antigravity", "g"): {
-        "key": "g", "homes": [], "panes": ["%1"], "sole": {"%1": ("b1", "agy", "b1")}}}
-    def lifted(now):
-        usage.poll([], None, now=now)
-        return usage.lifted("%1", "b1", since=1000, now=now)
-    first = 3000 + plan_usage.CLAUDE_TTL
-    assert lifted(first) is None  # Gemini's pool unread: it may be the spent one
-    assert lifted(first + 1) is None  # throttled: still the partial answer
-    Google.partial = False
-    assert lifted(first + plan_usage.CLAUDE_TTL) == 2000
-
-
-@pytest.mark.usefixtures("foreground")
-def test_a_google_pane_lifts_from_discovery(tmp_path):
+def test_a_google_pane_stays_blocked(tmp_path):
+    """Its meter groups models and projects: a reset it shows need not be the pane's limit."""
     class Google:
         def accounts(self, envs, agy_dirs):
-            return {("gemini", "g"): {"key": "g", "homes": [], "panes": [p for _, _, p in envs]}}
+            return {("gemini", "g"): {"key": "g", "homes": [], "panes": ["%1"]}}
     history = History(tmp_path / "h.sqlite3")
     history.record_usage([("gemini", "g", w, 18000, t, pct, r)
                           for w, t, pct, r in (("5h", 900, 100, 2000), ("1d", 2900, 0, 90000))])
     usage = PlanUsage(history, fetch=None, profiles=list, google=Google())
     found = usage.discover([{"pane_id": "%1", "tool": "gemini"}], lambda p: "b" + p[1:])
-    assert found[("gemini", "g")]["sole"] == {"%1": ("b1", "gemini", "b1")}
     usage.accounts = {k: {**a, "error": None} for k, a in found.items()}
-    assert usage.lifted("%1", "b1", since=1000, now=3000) is None  # not read whole since start
-    usage._whole = set(found)
-    assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000
-    with usage._lock:  # a meter write under way: retried next tick, never waited on
-        assert usage.lifted("%1", "b1", since=1000, now=3000) is None
-    # Two Gemini panes may name two projects, and the meter reads one: neither is sure.
-    found = usage.discover([{"pane_id": "%1", "tool": "gemini"},
-                            {"pane_id": "%2", "tool": "gemini"}], lambda p: "b" + p[1:])
-    assert found[("gemini", "g")]["sole"] == {}
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None

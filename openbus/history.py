@@ -593,7 +593,7 @@ class History:
 
     def limit_reset(self, provider: str, account: str, since: float, until: float) -> float | None:
         """The latest reset in (since, until] of a window read at its limit, under any
-        name: a Google pool can be read as 5h before its reset and 1d after it. Readings
+        name: one limit can be read under two window lengths (google_quota.span). Readings
         are searched from a week (the longest window) before the notice, or before a week
         ago for a notice parked longer, so months of parking scan a bounded stretch. A
         reset read only before that (a meter down over a week) is missed: still blocked."""

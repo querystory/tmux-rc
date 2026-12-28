@@ -380,7 +380,6 @@ class PlanUsage:
         self._fetched: dict[str, float] = {}
         self._errors: dict[tuple[str, str], str | None] = {}
         self._unsaved: set[tuple[str, str]] = set()  # fetched, but the write failed
-        self._whole: set[tuple[str, str]] = set()  # Google logins read whole since start
         # poll() publishes accounts and writes their samples under it, and lifted() reads
         # both under it: a cleared error must not meet the samples it replaced.
         self._lock = threading.Lock()
@@ -398,8 +397,7 @@ class PlanUsage:
         def born(pane_id: str) -> str | None:
             if pane_id not in seen:
                 pid, tool = birth(pane_id), tools.get(pane_id)
-                program = GOOGLE_ENV[tool][0] if tool in GOOGLE_ENV else tool
-                seen[pane_id] = pid, program, pid and program and _agent(pid, program)
+                seen[pane_id] = pid, tool, pid and tool and _agent(pid, tool)
             return seen[pane_id][0]
         sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
             panes, born, [d for t, d in listed if t == "claude"], fresh=True)
@@ -419,13 +417,8 @@ class PlanUsage:
                 if pane_id and tools.get(pane_id) != "omp":
                     account["sole"][pane_id] = seen[pane_id]
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
-            google = self.google.accounts(google_envs(panes, born),
+            found |= self.google.accounts(google_envs(panes, birth),
                                           [d for t, d in listed if t == "antigravity"])
-            for (tool, _), account in google.items():  # one login dir is one login, but
-                # Gemini panes may each name a project, and fetch reads only one of them.
-                sure = tool == "antigravity" or len(account["panes"]) == 1
-                account["sole"] = {p: seen[p] for p in account["panes"] if sure}
-            found |= google
         return found
 
     def _fetch_any(self, homes: list[Path], now: float) -> list[dict]:
@@ -439,7 +432,7 @@ class PlanUsage:
     def poll(self, panes: list[dict], birth, now: float | None = None) -> None:
         now = time.time() if now is None else now
         accounts = self.discover(panes, birth)
-        rows, whole = [], {}
+        rows = []
         for (tool, key), account in accounts.items():
             # The last fetch's verdict outlives the account's absence from one poll.
             account["error"] = self._errors.get((tool, key))
@@ -452,7 +445,6 @@ class PlanUsage:
                         self._fetched[f"{tool} {key}"] = now
                         samples = self.google.fetch(tool, account, now, self._prior(tool, key, now))
                         account["error"] = None
-                        whole[(tool, key)] = not account.get("partial")
                 elif now - self._fetched.get(key, 0) >= CLAUDE_TTL:
                     self._fetched[key] = now
                     samples, account["error"] = self._fetch_any(account["homes"], now), None
@@ -467,7 +459,6 @@ class PlanUsage:
                      for s in samples]
         with self._lock:
             self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
-            self._whole = (self._whole - whole.keys()) | {k for k, ok in whole.items() if ok}
             if rows and self.history:
                 # Until its samples land, an account's published verdict is newer than
                 # its stored readings, so lifted() must not read them.
@@ -485,9 +476,9 @@ class PlanUsage:
         now, as the meter reads it. A pane that may be on several accounts (omp's)
         cannot tell which, and stays blocked, as does one whose id was
         reborn since discovery (`birth`), or whose agent is not still the process discovered,
-        in the foreground (another client in its shell may be on another account), and a
-        Google one whose meter has not answered with every pool since start: a missing one
-        may be the spent one. The notice's own
+        in the foreground (another client in its shell may be on another account). Google
+        panes stay blocked: their meter groups models and projects, so a reset it shows
+        need not be the limit the pane hit. The notice's own
         "resets 3pm" is not matched: it is free text, which code must not read (AGENTS.md, Parser).
         So a limit the meter has no window for stays blocked unless one of its windows hit
         and reset after the notice too."""
@@ -496,8 +487,7 @@ class PlanUsage:
         try:
             on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
             if (len(on) != 1 or not self.history or not birth
-                    or on[0][0] in self._unsaved
-                    or (on[0][0][0] not in ENV and on[0][0] not in self._whole)):
+                    or on[0][0] in self._unsaved):
                 return None
             born, program, agent = on[0][1].get("sole", {}).get(pane_id) or (None, None, None)
             if born != birth or not program:

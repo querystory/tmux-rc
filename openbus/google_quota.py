@@ -316,9 +316,7 @@ class GoogleQuota:
             def ask(method: str) -> dict:
                 return self.post(AGY_URL, method, login["token"], {}, AGY_AGENT)
             found = agy_samples(ask("retrieveUserQuotaSummary"), now)
-            # No Gemini pool: what is read proves nothing of its weekly limit (a lift).
-            account["partial"] = not any(s["window"].endswith(" Gemini") for s in found)
-            if account["partial"]:
+            if not any(s["window"].endswith(" Gemini") for s in found):
                 # Left out for a client it finds too old. Each model still has the tighter
                 # of its limits, so Gemini keeps a meter, but maybe not its weekly one.
                 logger.info("agy's quota summary has no Gemini pool: is AGY_AGENT too old?")
