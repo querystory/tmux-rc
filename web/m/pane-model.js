@@ -161,7 +161,7 @@ export function matchesFilter(pane, filters, nowMs = Date.now()) {
 // pane the caller captured, is the authority on where they want to be.
 export const stillOnPane = (hash, id) => !!id && parseHash(hash).pane === id;
 
-// A changes-only /api/state answer (`ids`, server.py BOOT): its panes over those shown, in its order.
+// A changes-only /api/state answer (`ids`, server.py `since`): its panes over those shown, in its order.
 export const mergePanes = (shown, { ids, panes = [] }) => {
   const by = new Map([...shown, ...panes].map((p) => [p.pane_id, p]));
   return ids.map((id) => by.get(id)).filter(Boolean);

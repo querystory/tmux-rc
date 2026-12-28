@@ -867,12 +867,12 @@ def export_all(request: Request, part: Annotated[list[str] | None, Query()] = No
 # How long a /api/state long-poll holds before returning unchanged (client re-holds).
 # Well under any proxy/tunnel idle timeout, matching the live stream's hold budget.
 STATE_HOLD_SECONDS = 25.0
-# A client that names this process's `boot` gets only the panes that changed since its `v`.
-# Each pane's JSON as last sent and the version it changed at, without the timers that move on
-# every tick (the app ticks idle time from state_since): an answer is then a pane or two.
+# A client that sends back an answer's `since` gets only the panes that changed after it. Each
+# pane's JSON as last seen, leaving out the timers every tick moves (the app counts idle time
+# from state_since), and when it changed; `since` names this process, so a restart sends all.
 BOOT = str(time.time_ns())
 TIMERS = ("updated_at", "idle_seconds")
-_sent: dict[str, tuple[str, int]] = {}
+_seen: dict[str, tuple[str, int]] = {}
 
 
 def _history() -> History:
@@ -1098,15 +1098,15 @@ async def resume_pr_session(body: StaleBody, request: Request):
 
 
 @app.get("/api/state")
-async def get_state(v: int | None = None, bg: int | None = None, boot: str | None = None):
+async def get_state(v: int | None = None, bg: int | None = None, since: str = ""):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
     `version`. The client immediately re-holds with that version, so a pane switch shows
     up within the fast-poll cadence instead of a fixed 2s interval. Omitting `v` returns
     immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
-    icon: nobody is looking, so it does not count as a viewer. With `boot` (BOOT) as well,
-    `panes` holds only what changed since `v` and `ids` every pane id in order."""
+    icon: nobody is looking, so it does not count as a viewer. With an answer's `since`,
+    `panes` holds only what changed after that answer and `ids` every pane id in order."""
     w = app.state.watcher
     if not bg:
         w.note_deck_poll()
@@ -1125,7 +1125,7 @@ async def get_state(v: int | None = None, bg: int | None = None, boot: str | Non
     # matches what we're about to serialize, and shallow-copy each pane dict so the worker
     # thread's in-place updates (the fast tmux_active flip) can't mutate objects mid-encode.
     version = w.state_version()
-    panes = [{k: x for k, x in s.items() if k not in TIMERS} for s in w.states]
+    panes = [dict(s) for s in w.states]
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
         for s in panes:
             s["worktree"] = held.where(s.get("cwd"))
@@ -1145,19 +1145,17 @@ async def get_state(v: int | None = None, bg: int | None = None, boot: str | Non
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
-    version += fleet.seq if fleet else 0
-    # Panes keep the version they changed at; >= v resends a change seen at v itself, which
-    # the client may have been answered at v without.
-    seen = {}
+    now, seen = time.monotonic_ns(), {}
     for s in panes:
-        j, last = json.dumps(s, default=str), _sent.get(s.get("pane_id"))
-        seen[s.get("pane_id")] = last if last and last[0] == j else (j, version)
-    _sent.clear()
-    _sent.update(seen)
-    delta = boot == BOOT and v is not None
+        j = json.dumps({k: x for k, x in s.items() if k not in TIMERS}, default=str)
+        last = _seen.get(s.get("pane_id"))
+        seen[s.get("pane_id")] = last if last and last[0] == j else (j, now)
+    _seen.clear()
+    _seen.update(seen)
+    boot, _, after = since.partition(":")
     return {
-        "version": version,  # echo: the client re-holds on it
-        "boot": BOOT,
+        "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
+        "since": f"{BOOT}:{now}",
         # This machine first, then each peer and whether it answers; one machine: none.
         "machines": fleet.machines(host) if fleet else [],
         "stale": w.is_stale(),
@@ -1177,8 +1175,8 @@ async def get_state(v: int | None = None, bg: int | None = None, boot: str | Non
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
-        **({"ids": list(seen), "panes": [s for s in panes if seen[s.get("pane_id")][1] >= v]}
-           if delta else {"panes": panes}),
+        **({"ids": list(seen), "panes": [s for s in panes if seen[s["pane_id"]][1] > int(after)]}
+           if boot == BOOT and after.isdigit() else {"panes": panes}),
     }
 
 

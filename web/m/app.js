@@ -2082,17 +2082,17 @@ async function endPane(id, action, label, body, timeout) {
   }
 }
 async function pollState(signal) {
-  let version = null, boot = "";
+  let version = null, since = "";
   while (!signal.aborted) {
     try {
       const params = [];
-      if (version) params.push(`v=${version}`, `boot=${boot}`);
+      if (version) params.push(`v=${version}`, `since=${since}`);
       if (document.hidden) params.push("bg=1");
       const url = params.length ? `/api/state?${params.join("&")}` : "/api/state";
       const data = await request(url, { signal }, LONG_POLL_TIMEOUT_MS);
       if (signal.aborted) return;
       version = Number.isFinite(data.version) && data.version > 0 ? data.version : null;
-      boot = data.boot; statePanes = data.ids ? mergePanes(statePanes, data) : data.panes || [];
+      since = data.since; statePanes = data.ids ? mergePanes(statePanes, data) : data.panes || [];
       // A pane opened, closed or started an agent: which account each runs on may have changed
       // (accounts.js). An agent restarted on another account changes nothing here, so at least
       // every 20s as well.
