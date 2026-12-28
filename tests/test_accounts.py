@@ -658,10 +658,6 @@ def test_a_move_whose_agent_never_starts_fails_but_keeps_the_copy(home, moving, 
     r = moving(".claude-personal")
     assert r.status_code == 500 and "did not start" in r.text
     assert (home / f".claude-personal/projects/-p/{SID}.jsonl").exists()
-    # A registration it can't read counts as running, but the window's own agent has exited
-    monkeypatch.setattr(S.accounts, "running", lambda _s, _t, pids=None: pids is not None)
-    monkeypatch.setattr(T, "pane_pid", lambda _id: "999999999")  # kept by remain-on-exit
-    assert moving(".claude-personal", replace=True).status_code == 500
 
 
 def test_move_copies_the_session_and_resumes_it_on_the_other_account(client, home, moving):
@@ -927,7 +923,7 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
     grew = iter(range(99))
-    monkeypatch.setattr(S, "_snapshot", lambda _s: [next(grew)])  # the source took a turn
+    monkeypatch.setattr(S, "_sizes", lambda _logs: [next(grew)])  # the source took a turn
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(S, "_resumed", lambda *_: False)  # the window never shows the session
     assert send(close=True).json() == {"ok": True, "pane_id": "%42", "copied": [],

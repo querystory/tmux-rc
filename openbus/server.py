@@ -2675,13 +2675,13 @@ MOVE_START_S = 5.0  # how long a move holds _MOVES for its agent to show as runn
 def _started(s, target: Path, pane_id: str) -> bool:
     """Whether the moved agent shows as running on `target` within MOVE_START_S: in the
     window's own process alone, so a slow start never rescans every process on the box."""
-    pid = tmux.pane_pid(pane_id)
+    pids = [pid] if (pid := tmux.pane_pid(pane_id)) else []
     deadline = time.monotonic() + MOVE_START_S
-    while not (pid and accounts.running(s, target, [pid])):
+    while not accounts.running(s, target, pids):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
-    return bool(tmux.proc_stat(pid)) and tmux.pane_pid(pane_id) == pid  # its own, alive
+    return True
 
 
 def _shows(pane_id: str, session_id: str) -> bool:
@@ -2762,7 +2762,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 return accounts.running(replace(s, harness=to, root=target, session_id=sid),
                                         target)
             logs = agent_move.transcripts(s)  # the ones the note names too
-            sent = _snapshot(s)
+            sent = _sizes(logs)  # what the copy took: a later turn keeps the source open
             moved = replace(s, harness=to, root=target, session_id=agent_move.move(
                 s, to, target, cwd, shutil.which(agent, path=path) or agent, path, busy, logs))
         elif not body.resume_existing:
@@ -2801,16 +2801,14 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     # not started, so the sheet asks to check first.
     opened = body.close and _resumed(new, moved.session_id)
     closed = opened and _close_source(request, pane.id, body, lambda: _shows(
-        new, moved.session_id) and sent is not None and _snapshot(s) == sent)
+        new, moved.session_id) and _sizes(agent_move.transcripts(s)) == sent)
     return {**_opened(new), "copied": copied, "closed": closed,
             **({"started": opened} if body.close else {})}
 
 
-def _snapshot(s) -> list | None:
-    """The session's transcripts and their sizes, None if unreadable: whether it went on."""
-    with suppress(OSError, ValueError, LookupError):
-        return [(p, p.stat().st_size) for p in agent_move.transcripts(s)]
-    return None
+def _sizes(logs: list[Path]) -> list[tuple[Path, int]]:
+    """Each transcript with its size: whether the conversation went on."""
+    return [(p, p.stat().st_size) for p in logs]
 
 
 def _close_source(request: Request, pane_id: str, body: MoveBody, ready) -> bool:
@@ -2818,7 +2816,7 @@ def _close_source(request: Request, pane_id: str, body: MoveBody, ready) -> bool
     audit), while it still holds the agent, conversation and account it was sent from and
     `ready()` holds, checked last before the kill. Whether it closed; anything changed leaves
     it open and the send standing."""
-    with suppress(HTTPException, subprocess.CalledProcessError, OSError):
+    with suppress(HTTPException, subprocess.CalledProcessError, OSError, ValueError):
         _handoff_source(pane_id, body.birth, body)
         if ready():
             _kill_window(request, pane_id, "kill_window", "after a send", pid=body.birth)

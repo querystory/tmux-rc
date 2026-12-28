@@ -78,7 +78,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
 
   function targets() {
     title("Send to another agent");
-    choices("Pick the agent to continue this work in a new window. You can close this one once it starts.",
+    choices("Pick the agent to continue this work in a new window.",
       targetChoices(S.options, accounts.signedInTo).map((t) => [esc(t.label), t.reason || (t.accounts.length === 1 ? `${t.vendor} · ${t.accounts[0].name}` : t.vendor), !t.reason && (() => pick(t))]));
   }
 
