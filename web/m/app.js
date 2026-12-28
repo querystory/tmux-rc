@@ -3393,6 +3393,9 @@ const exportSum = () => {
 };
 $("export-parts").onchange = exportSum;
 $("close-export").onclick = $("export-go").onclick = () => $("export-dialog").close();
+if (DIVING) { // whose browser has nowhere to put the file
+  text($("export-open"), "Export all: only from your own tmux-rc"); block($("export-open"), $("export-open").textContent);
+}
 $("export-open").onclick = async () => {
   $("export-dialog").showModal();
   for (const sizes of [false, true]) { // the labels at once, the sizes when the walk is done

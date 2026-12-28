@@ -103,7 +103,7 @@ class Gate:
             return await answer({"detail": str(e)}, 400)
         verdict = self.dive.verdict(scope["method"], path, fields)
         if verdict == "refuse":
-            return await answer({"detail": "Download it in your own tmux-rc, not in a Dive"}, 403)
+            return await answer({"detail": "Export from your own tmux-rc, not in a Dive"}, 403)
         if verdict == "pretend":
             return await answer({"ok": True, "sent": False, "attached": False})
         whole = iter([{"type": "http.request", "body": body, "more_body": False}])

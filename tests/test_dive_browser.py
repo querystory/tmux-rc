@@ -23,8 +23,8 @@ async def at(d, *words):
     # The ref of the control named so, once it shows.
     for _ in range(50):
         for line in (await d.look()).splitlines():
-            if re.match(r"\\d+\\.e\\d+ ", line) and "disabled" not in line and all(
-                    w in line for w in words):
+            if re.match(r"\\d+\\.e\\d+ ", line) and all(
+                    w in line for w in words) and ("disabled" in line) == ("disabled" in words):
                 return line.split()[0]
         await asyncio.sleep(0.2)
     raise AssertionError(f"no {words} in {d.screen}")
@@ -32,6 +32,11 @@ async def click(d, *words):
     done = await d.run([{"do": "click", "ref": await at(d, *words)}])
     assert done["status"] == "ok", [words, done]
     return done
+async def tap(d, element):  # the user's finger on the picture
+    spot = await d._run(d.ui, f"{element}.getBoundingClientRect().toJSON()")
+    await d.told("dive_hand", {"x": spot["x"] + spot["width"] / 2,
+                               "y": spot["y"] + spot["height"] / 2})
+    await asyncio.sleep(0.5)
 """
 
 
@@ -47,8 +52,8 @@ def run(script, tmp_path, **env):
 
 
 def test_the_apps_own_buttons_ask_and_only_typed_words_go(tmp_path):
-    """A button's words are the app's, so each asks, whatever route it posts to; so does the
-    download of everything."""
+    """A button's words are the app's, so each asks, whatever route it posts to; and the
+    download of everything is only for the user's own app."""
     got = run("""
 from scripts import demo_server
 demo_server.FLEET["%10"].update(fresh=True, resumable=True)
@@ -83,10 +88,11 @@ async def main():
                          {"do": "type", "ref": await at(d, "field", "Message"),
                           "text": out["cards"][-1].partition("compose ")[2]}])
         # Nor by the user's own finger on the picture.
-        for button in ("Merge", "Send"):
-            ref = (await at(d, f'button "{button}"')).partition(".")[2]
-            await d.told("dive_hand", await d._on((await d._frames())[0], f"place('{ref}')"))
-            await asyncio.sleep(0.5)
+        await at(d, 'button "Merge"')
+        await tap(d, '''[...document.querySelectorAll("button")].find((b) =>
+            b.innerText.trim() === "Merge" && b.checkVisibility() && !b.closest("dialog"))''')
+        await at(d, 'button "Send"')
+        await tap(d, "document.getElementById('send-go')")
         await asyncio.sleep(1)
         await d.run([{"do": "key", "key": "Escape"}])
         assert out["cards"][-1] == out["cards"][-2]
@@ -94,7 +100,13 @@ async def main():
         await click(d, 'button "Drop the old search box')
         await click(d, 'button "Merge"')
         await refused('button "Send"')        # the app's own sheet
-        out["export"] = await d._run(d.ui, "fetch('/api/export').then((r) => r.status)")
+        await d.run([{"do": "key", "key": "Escape"}])
+        await click(d, 'button "Settings')
+        export = await d.run([{"do": "click", "ref": await at(d, "Export all: only from",
+                                                                 "disabled")}])
+        assert "greyed out" in export["reason"], export
+        assert await d._run(d.ui, "fetch('/api/export').then((r) => r.status)") == 403
+        await d.run([{"do": "key", "key": "Escape"}])
         asked = len(out["cards"])
         await click(d, "link", "refunds")
         told = await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
@@ -123,7 +135,6 @@ print(json.dumps(out))
              *["%48/compose merge"] * 3, "erge")
     for card, words in zip(got["cards"], asked, strict=True):
         assert words in card, got
-    assert got["export"] == 403
     assert got["typed"] == ["Hold until Friday\nthen ask"], got
     assert got["at"] == "/m/"
     assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}
