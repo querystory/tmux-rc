@@ -9,6 +9,7 @@
     "tool": "gemini",
     "activity": "idle",
     "fresh": true,
+    "input_below": 4,
     "headline": "New Gemini CLI session, ready for input"
   }
 }

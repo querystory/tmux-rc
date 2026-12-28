@@ -132,9 +132,10 @@ row really is among the screen's last 40, as the count of rows with text under i
 its own way. It is one field of the existing call, not a call of its own: a scroll position is not
 worth a second read of the screen, and a separate call per open terminal was tried and
 dropped for that reason. Copying a row is a task a small model does well, where counting
-rows is not. A draft that wraps runs on from that row to the blank row or box rule closing
-the input, and the count starts under its last row, so the whole draft stays in view: the
-box's own geometry, not its wording. Under a menu, picker or key prompt there is no such row (a question answered by
+rows is not. A draft that wraps runs on from that row to the rule closing its box, and the
+count starts under its last row, so the whole draft stays in view: the box's own geometry,
+not its wording. Codex draws no box, so there the quoted row is the end. An empty box is
+its glyph alone, whatever hint the agent draws after it. Under a menu, picker or key prompt there is no such row (a question answered by
 typing keeps its input), so the card has no count and
 the menu shows whole; a row the screen doesn't show counts as none too, the plain bottom.
 
