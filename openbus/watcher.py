@@ -1904,8 +1904,8 @@ class Watcher:
         process, not the screen, so it comes back whatever the screen shows now, however
         its last parse went and whichever parser wrote it. So do its PRs: they were checked
         when added and GitHub retires them, so a re-read (a new screen, a CARD_VERSION bump)
-        must not cost the pane the ones scrolled away. One never found in its session's
-        transcript, as all were before that was checked, is looked for now (_accumulate_prs)."""
+        must not cost the pane the ones scrolled away. Nothing is rechecked here: a wrong one
+        goes when a read reports it again and its transcript lacks it (_accumulate_prs)."""
         uid = pane_key(self._server, pane.id, self._birth.get(pane.id))
         row = (self._checkpoints or {}).pop(uid, None)
         same = row is not None and row["fp"] == fp
@@ -1927,15 +1927,7 @@ class Watcher:
                                     and isinstance(link.get("seen"), (int, float))}
         prs = card.get("prs", (card.get("state") or {}).get("prs"))
         if prs:
-            self._prs[pid] = kept = []
-            for pr in prs:
-                if not pr.get("session") or pr.get("named"):
-                    kept.append(pr)
-                elif (told := transcript.mentions(
-                        pane, pr["session"], pr["number"], pr["repo"])) is not False:
-                    kept.append({**pr, "named": bool(told)})
-            if kept != prs:
-                self._checkpointed.pop(pid, None)  # the row holds what was just corrected
+            self._prs[pid] = list(prs)
         if card:  # its log and counter, whatever the screen or parser
             self.events_log[pid] = card["events"]
             # The counter the phone last saw, never a smaller one it could match again.

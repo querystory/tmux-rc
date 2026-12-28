@@ -837,30 +837,21 @@ def test_a_link_no_transcript_could_tell_goes_once_one_can(claude, monkeypatch):
     assert _numbers(w._prs["%1"]) == [(7, "the last one")]
 
 
-def test_links_stored_before_the_check_get_it_once_at_the_restart(claude, monkeypatch):
-    claude("review PR 7, then example-org/seed-swap#418")
-    # 418 was linked by its number alone, before the check knew another repository's 418.
-    stored = [{**PR, "session": SID, "said": True}, {**PR, "number": 7, "session": SID},
-              {**PR, "number": 8},
-              {**PR, "number": 9, "session": "0a1b2c3d-0000-4a6b-8c7d-9e0f1a2b3c4d"}]
+def test_a_restart_reads_no_transcript_and_a_stored_wrong_link_goes_when_reported(
+        claude, monkeypatch):
+    claude("review PR 7")
+    stored = [{**PR, "session": SID}, {**PR, "number": 7, "session": SID}, {**PR, "number": 8}]
     w = Watcher(None, use_llm=False)
-
-    def restart(prs):
-        w._server, w._birth["%1"] = "s", "100"
-        w._checkpoints = {W.pane_key("s", "%1", "100"): {
-            "fp": "old", "idle_since": None, "card": {"prs": prs, "events": []}}}
-        w._restore(_Pane(), "new", 1000.0)
-        return w._prs["%1"]
-
-    w._checkpointed["%1"] = None  # as a restored card leaves it
-    kept = restart(stored)
-    assert "%1" not in w._checkpointed  # so the corrected set is stored
-    assert [p["number"] for p in kept] == [7, 8, 9]  # 8 names no session, 9's is unreadable
-    asked = []
+    w._server, w._birth["%1"] = "s", "100"
+    w._checkpoints = {W.pane_key("s", "%1", "100"): {
+        "fp": "old", "idle_since": None, "card": {"prs": stored, "events": []}}}
     mentions = W.transcript.mentions
-    monkeypatch.setattr(W.transcript, "mentions", lambda *a: asked.append(a[2]) or mentions(*a))
-    assert restart(kept) == kept
-    assert asked == [9]  # found is found
+    monkeypatch.setattr(W.transcript, "mentions", lambda *a: pytest.fail("read at restart"))
+    w._restore(_Pane(), "new", 1000.0)
+    assert w._prs["%1"] == stored
+    monkeypatch.setattr(W.transcript, "mentions", mentions)
+    w._accumulate_prs("%1", [PR, {**PR, "number": 7}], _Pane())  # 418: the status line's
+    assert _numbers(w._prs["%1"]) == [(8, None), (7, SID)]
 
 
 @pytest.mark.parametrize("told", ["moved first", False, None])

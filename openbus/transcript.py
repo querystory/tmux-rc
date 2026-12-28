@@ -403,11 +403,15 @@ _named: dict[tuple[Path, int], tuple[int, int, frozenset[str]]] = {}
 _named_lock = threading.Lock()  # panes are read in parallel; never held while reading a file
 _WORD = frozenset((string.ascii_letters + string.digits + "_-").encode())
 _HEX = frozenset(string.hexdigits.encode())
+# How much of a transcript's end a first look reads. The screen the model named a number from
+# holds only the conversation's latest turns, so its own words are there; one long session's
+# whole transcript ran to 819 MB, and reading it per link froze the daemon.
+_TAIL = 1 << 22
 
 
 def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
-    """Whether the conversation of `session`, a Claude or Codex one, names `repo`'s PR `number`
-    anywhere in it, a Claude subagent's included (a background agent writes only there): with
+    """Whether the recent conversation of `session`, a Claude or Codex one, names `repo`'s PR
+    `number`, a Claude subagent's included (a background agent writes only there): with
     that repository, or as a bare number no other repository is written with (a "#4" beside
     another repo's PR 4 link is that one's). None when no transcript of it can be read. An
     agent's status line is never written there, so a number only that shows is nowhere in it."""
@@ -425,14 +429,16 @@ def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
 
 def _names(path: Path, number: int) -> frozenset[str] | None:
     """How the file names `number`: "" for standing alone, and each repository it is written
-    with (a PR link, "owner/name#N"). Each byte is read once: the next look starts where this
-    one ended."""
+    with (a PR link, "owner/name#N"). A first look reads the last _TAIL bytes; the next starts
+    where it ended, so each byte is read once."""
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
-            seen, pos, names = _named.get((path, number), (ino, 0, frozenset()))
-            if seen != ino or size < pos:  # replaced (a session copied over it): start over
-                pos, names = 0, frozenset()
+            seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
+            if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
+                pos, names = max(0, size - _TAIL), frozenset()
+                f.seek(pos)
+                pos += len(f.readline()) if pos else 0  # from the first whole line
             f.seek(pos)
             while chunk := f.read(1 << 24) + f.readline():
                 whole = chunk[:chunk.rfind(b"\n") + 1]  # the last line may still be being written

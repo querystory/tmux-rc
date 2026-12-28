@@ -72,13 +72,16 @@ code to know where it begins.
 - The number must stand alone, not inside an id, a hash, a date, a time or a longer number, nor be
   the value of one of the transcript's own fields. A small number can still turn up by
   chance, which leaves things as they were before the check.
-- A refused PR comes back when the transcript names it and a read reports it again. Only
-  what was added since the last look is read.
+- Only the transcript's last 4 MB is read at first, then only what was added since. The
+  screen the model read holds just the latest turns, so the agent's own mention of a number
+  on it is there, while reading whole transcripts (one ran to 819 MB) per link froze the
+  daemon at a restart.
+- A refused PR comes back when the transcript names it and a read reports it again.
 - A Claude session just started is registered before it has a transcript. Nothing was said in
   it, so nothing is linked. A Codex thread without a file yet counts as one that can't be read.
 - Where no transcript can be read, or the session can't be told, the PR is linked as before.
 - A link made while no transcript could tell goes once one can and lacks the number.
-- A found number is marked on the link (`said`) and never looked for again. A moved session's
+- A found number is marked on the link (`named`) and never looked for again. A moved session's
   links keep their mark, since a transcript carried to another agent leaves things out.
 - A conversation that prints another pane's screen has that pane's PR in its transcript, so
   the check can't tell the two apart.
@@ -152,9 +155,9 @@ of one screen. The set is not such a reading: it accumulates over the session, e
 entry was checked against the screen when it was added, and GitHub retires it. Dropping
 it with the card kept only the PRs still on screen at the restart, though the rest were
 still open. The cost is that a wrong association is no longer purged by a parser bump
-and lasts until GitHub retires it or the pane closes. One thing is looked at again: a link
-never found in its session's transcript, as every link stored before that check, is checked
-at the restart and dropped if its number is not there. This is restart recovery for a
+and lasts until GitHub retires it or the pane closes, or, for a link the transcript check
+never confirmed, until a read reports it again and the transcript lacks it. A restart
+checks nothing, so its cost does not grow with the stored links. This is restart recovery for a
 live pane, not a durable historical database. Durable cross-session PR history, if ever
 needed, is a separate design rather than an accidental dependency on agent history.
 

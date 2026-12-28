@@ -309,6 +309,15 @@ def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeyp
     assert transcript.mentions(pane, SID, 418, GARDEN) is True
 
 
+def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
+    path = homes / f"claude/projects/-x/{SID}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(_line("fix PR 418") + _line("x" * 100) + _line("and PR 7"))
+    monkeypatch.setattr(transcript, "_TAIL", len(_line("and PR 7")) + 5)
+    assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is False  # long ago
+    assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
+
+
 def test_a_full_memory_of_missing_numbers_drops_only_the_oldest(homes, monkeypatch):
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     path.parent.mkdir(parents=True)
