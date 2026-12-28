@@ -506,8 +506,6 @@ async def test_a_page_the_index_sees_land_has_its_writer_recorded(tmp_path, monk
     # one there before the first scan still is not.
     root = tmp_path / "scratch"
     _folder(root, "old", meta={"pane": "%1"})
-    monkeypatch.setattr(scratch, "_first", {})
-    monkeypatch.setattr(scratch, "_making", set())
     monkeypatch.setattr(scratch.expunge, "identify", lambda *_: SimpleNamespace(
         session_id="s-map", start="0", harness="claude"))
     monkeypatch.setattr(scratch, "written", lambda _s: {"map", "old"})

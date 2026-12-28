@@ -929,8 +929,6 @@ def test_a_writer_not_in_the_panes_yet_is_recorded_on_a_later_scan(tmp_path, mon
     # them yet; the folder never changes again, yet a later scan records its writer, apart
     # from the scan itself. One there before the first scan is never recorded.
     clock, watcher, root = [100.0], Watcher(), tmp_path / "scratch"
-    monkeypatch.setattr(push.scratch, "_first", {})
-    monkeypatch.setattr(push.scratch, "_making", set())
     monkeypatch.setattr(push.scratch.expunge, "identify", lambda *_: SimpleNamespace(
         session_id="s-map", start="0", harness="claude"))
     monkeypatch.setattr(push.scratch, "written", lambda _s: {"map", "old"})

@@ -9,7 +9,17 @@ from shlex import quote
 
 import pytest
 
-from openbus import google_quota, llm, push, server, session_pins, tmux, transcript, watcher
+from openbus import (
+    google_quota,
+    llm,
+    push,
+    scratch,
+    server,
+    session_pins,
+    tmux,
+    transcript,
+    watcher,
+)
 from tests.helpers import close_panes, executable, listens, until
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
@@ -105,6 +115,15 @@ def _no_llm_brake(monkeypatch):
     """llm's failure brake is process-wide and lasts 15s or more: one test that arms it must not
     make the next test on the same worker, whichever it is, find the model refusing calls."""
     monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
+
+
+@pytest.fixture(autouse=True)
+def _no_witnessed_folders(monkeypatch):
+    """What scratch.witness saw is keyed by inode, which a later test's folder may reuse."""
+    for name in ("_first", "_handoff", "_named"):
+        monkeypatch.setattr(scratch, name, {})
+    for name in ("_making", "_ineligible", "_finished", "_paged", "_bare", "_shown"):
+        monkeypatch.setattr(scratch, name, set())
 
 
 @pytest.fixture(autouse=True)

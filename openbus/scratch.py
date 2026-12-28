@@ -756,6 +756,7 @@ def witness(item: dict, arrived: bool) -> None:
     the pane its page first came under is its first writer's (a handoff,
     scratch_publish.stamp), and one naming any other pane is a reviser's."""
     key = (item["name"], item["inode"])
+    unpaged = key not in _shown  # its pane's naming time is frozen once a page is seen
     if item["page"]:  # whatever meta.json says: a folder with a page is no placeholder
         _shown.add(key)
     if not item["read"]:  # meta.json half-written: no word on its mark or pane
@@ -778,7 +779,7 @@ def witness(item: dict, arrived: bool) -> None:
         _making.discard(key)
         _first.pop(key, None)
         return
-    if pane and _named.get(key, (None,))[0] != pane:  # a rewrite naming it again is no later
+    if pane and (unpaged or _named.get(key, (None,))[0] != pane):  # a later edit: no later
         _named[key] = (pane, item["named"])
     if item["pending"]:
         if key not in _finished and (item["page"] or key in _bare):  # never a page removed
@@ -802,8 +803,8 @@ def record(items: list[dict], states: list[dict] | None) -> set[str]:
     later from who mentioned its path. A page that landed before it was seen is the
     search's, as is one whose meta.json names another pane since (a reviser's).
     Only a session whose process was running when meta.json named its pane (one started in
-    that pane since may have only read the page), that started by the time the page was
-    created (a worker given an orchestrator's pending folder starts within minutes of it)
+    that pane since may have only read the page), that started within _RETRY of the folder's
+    creation (a worker given an orchestrator's pending folder starts within minutes of it)
     and whose transcript, or a subagent's of it, names the folder. Never over an author already
     saved (a transcript search's, which saves one only after this window: _save), and a
     recorded writer is final: a reviser in another pane never takes the page over, during
