@@ -35,8 +35,18 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       await page.fill("#search", "refunds");
       await page.waitForFunction((sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent).join().includes("refunds"), rows);
       assert.equal(await page.locator(rows).count(), 1);
-      if (needs) assert.equal(await needCount(), needs);
-      else { // the phone's Needs you tab (its bar shows once the keyboard is down)
+      if (needs) {
+        assert.equal(await needCount(), needs);
+        // A Reply the search hid comes back, draft and all, when it clears.
+        await page.fill("#search", "");
+        await page.locator("#side-list .sb-card", { hasText: "refunds" }).getByRole("button", { name: "Reply", exact: true }).click();
+        await page.locator("#side-reply").fill("ship it");
+        await page.fill("#search", "docs");
+        await page.locator("#side-reply").waitFor({ state: "hidden" });
+        await page.fill("#search", "");
+        await page.locator("#side-reply").waitFor();
+        assert.match(await page.locator("#side-reply").textContent(), /ship it/);
+      } else { // the phone's Needs you tab (its bar shows once the keyboard is down)
         const tab = async (f) => { await page.locator("#search").blur(); await page.click(`#list-nav [data-filter="${f}"]`); };
         await page.fill("#search", "");
         await tab("attention");
@@ -54,11 +64,14 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       const docs = async () => (await visible(rows)).filter((t) => t.includes("docs")).length;
       await page.evaluate(() => { location.hash = "agent=gemini"; });
       await page.locator('[data-n="1"]').first().waitFor({ state: "attached" }); // the filter button counts it
+      const gemini = () => page.waitForFunction((sel) => [...document.querySelectorAll(sel)].some((e) => e.offsetParent && e.textContent.includes("competitor scan")), rows);
+      await gemini();
       const filtered = await docs();
       await page.fill("#search", "docs");
       await page.waitForFunction(([sel, n]) => [...document.querySelectorAll(sel)].filter((e) => e.textContent.includes("docs")).length > n, [rows, filtered]);
       await page.fill("#search", "");
       await page.waitForFunction(([sel, n]) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent && e.textContent.includes("docs")).length === n, [rows, filtered]);
+      await gemini();
       await page.context().close();
     }
   } finally { await api.close(); }
