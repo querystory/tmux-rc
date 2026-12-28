@@ -75,8 +75,8 @@ demoTest("compare mode adds the tapped agents to one run", async (api) => {
 });
 
 demoTest("a launcher may be named as any word, and an archived page only leaves its card", { fresh: true }, async (api) => {
-  const page = await api.open(demo.PHONE, "light");
-  await edit(page, "**/api/launchers", (d) => { d.launchers.find((x) => x.label === "OpenCode").label = "constructor"; });
+  const page = await api.open(demo.PHONE, "light", "", undefined, (page) => // asked for as the page boots
+    edit(page, "**/api/launchers", (d) => { d.launchers.find((x) => x.label === "OpenCode").label = "constructor"; }));
   await page.route("**/api/launchers/models", (r) => r.fulfill({ json: { models: ["example/large-2"] } }));
   await page.click("#new-window"); await page.waitForSelector('#launch-choices button:has-text("constructor")');
   await page.click("#launch-several");
