@@ -134,7 +134,8 @@ whatever the turn (a fixed ten minutes from the push re-buzzed an agent with no
 transcript every ten minutes, its ticking screen a new turn each time), and a pane the
 app sent input to in the last thirty seconds stays quiet entirely: the user is on it.
 "Up" means read for a settle (five seconds), so a flash renews nothing and a parser
-outage counts as time away. The costs: an identical ask repeated within ten minutes of
+outage counts as time away; it trusts the published card, which the watcher holds for
+the user too while a capture is slow. The costs: an identical ask repeated within ten minutes of
 leaving does not buzz; a push every relay refused still counts as sent; and nothing is
 re-sent to renew buttons that expire on a long-held ask, or to replace another ask's
 notification when the pane goes back to a told one, since either would bring back what
