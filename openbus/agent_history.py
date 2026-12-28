@@ -260,9 +260,8 @@ def _paths(index: Path, only: set[str]) -> list[Path]:
     if not (now == stamp and only <= known.keys()
             and all(os.path.isfile(p) for s in only for p in known[s])):
         known = {}  # whole before it is shared: another load may be reading the last one
-        for path in index.glob(_ENTRIES):  # strings in tuples, which the collector untracks
-            known[path.stem] = (*known.get(path.stem, ()), str(path))  # once seen: not ~50k Paths
-            # for every later full collection to walk
+        for path in index.glob(_ENTRIES):  # tuples of str, which the collector stops tracking
+            known[path.stem] = (*known.get(path.stem, ()), str(path))  # (Paths: ~50k objects)
         _WALKED.clear()
         _WALKED[index] = (now, known)
     return [Path(p) for s in only for p in known.get(s, ())]
