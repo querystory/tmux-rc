@@ -40,13 +40,13 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 # Names that sign each agent in elsewhere than its config dir's login (a token, an API key,
-# a cloud backend, Claude's apiKeyHelper or Codex's model_provider setting): that login's
-# meter says nothing of the limit such a pane hits. Set to a false-like value (OFF), a name
-# is off.
+# another endpoint, a cloud backend, Claude's apiKeyHelper or Codex's model_provider
+# setting): that login's meter says nothing of the limit such a pane hits. Set to a
+# false-like value (OFF), a name is off.
 ELSEWHERE = {"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-                        "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-                        "CLAUDE_CODE_USE_FOUNDRY", "apiKeyHelper"},
-             "codex": {"OPENAI_API_KEY", "CODEX_API_KEY", "model_provider"}}
+                        "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
+                        "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "apiKeyHelper"},
+             "codex": {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "model_provider"}}
 OFF = {"", "0", "false", "no", "off"}
 MANAGED = Path("/etc/claude-code")  # Claude's system-wide policy and its drop-ins
 # The Google CLIs' processes, and the variables that pick their login (google_quota).

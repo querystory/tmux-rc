@@ -243,9 +243,10 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
 def test_a_codex_custom_provider_signs_in_elsewhere(tmp_path, monkeypatch):
     argv = ["codex\0"]
     monkeypatch.setattr(plan_usage.tmux, "proc_read", lambda pid, name: argv[0])
-    def elsewhere() -> bool:
-        return plan_usage._elsewhere("codex", "a1", "HOME=/h", tmp_path)
+    def elsewhere(environ="HOME=/h") -> bool:
+        return plan_usage._elsewhere("codex", "a1", environ, tmp_path)
     assert not elsewhere()  # no config.toml
+    assert elsewhere("HOME=/h\0OPENAI_BASE_URL=https://gateway.example.com")
     for text, out in (('model_provider = "openai"', False), ('[profiles.x]\nmodel = "m"', False),
                       ('model_provider = "custom"', True),
                       ('[profiles.x]\nmodel_provider = "custom"', True), ("[", True),
