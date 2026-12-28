@@ -1003,6 +1003,7 @@ function scratchPage() {
 // like every /scratch/ page), under a bar: Back, its title, and a real link out to a tab.
 // A fresh frame each time, so its loads add nothing to the app's history; gone once closed.
 const viewer = $("scratch-viewer");
+let viewerOpens = 0; // each opening ends a picker walk under it (cursorIO)
 // A page that navigates its frame shows something else: the box is for the page opened, so it goes.
 // Nor does what it navigates to (or a reload) run script: from its first load on, the frame is
 // sandboxed for every later document, so only the page opened can ask to send (askSend) or post
@@ -1098,7 +1099,7 @@ function viewScratch(href, title) {
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
-  viewer.showModal(); viewer.focus(); restartDetail(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
+  viewer.showModal(); viewer.focus(); viewerOpens++; restartDetail(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
   const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
   // The URL bar names the page; Back is the view it was opened from, still there under it. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
@@ -2353,7 +2354,7 @@ function cursorIO(id, committed) {
   // must not rely on. And question() reports nothing once `active` has moved off that
   // pane, which STOPS the walk: a picker the user has navigated away from should not go on
   // being driven, let alone committed, out of sight.
-  const pane = () => (active === id ? panes.find((p) => p.pane_id === id) : null);
+  const covers = viewerOpens, pane = () => (active === id && covers === viewerOpens ? panes.find((p) => p.pane_id === id) : null); // a page opened over it ends it, as leaving it did
   // What /send holds a step to: the picker screen q was read off. No pane birth is needed:
   // another pane under a recycled id refuses unless it shows that very screen, and then
   // the key does exactly what the walk computed. With no digest (classify grounded no
