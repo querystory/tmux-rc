@@ -117,16 +117,13 @@ class DemoWatcher:
 
     @property
     def states(self):
-        panes = list(FLEET.values()) + ([SIGN_IN] if _signing_in else [])
-        if not TICK:
-            return panes
         # Each tick moves every pane's timers, as the live daemon's do, and one pane's events:
         # tick k adds one to pane k - 1 (mod the fleet), so pane i has had (n + L - i - 1) // L.
-        n, size = self._ticks(), len(panes)
-        return [{**p, "updated_at": p.get("updated_at", 0) + n * TICK,
-                 "idle_seconds": p.get("idle_seconds", 0) + n * TICK,
-                 "events_seq": p.get("events_seq", 0) + (n + size - i - 1) // size}
-                for i, p in enumerate(panes)]
+        n, size = self._ticks(), len(FLEET)
+        return [{**p, "updated_at": p["updated_at"] + n * TICK,
+                 "idle_seconds": p["idle_seconds"] + n * TICK,
+                 "events_seq": p["events_seq"] + (n + size - i - 1) // size} if TICK else p
+                for i, p in enumerate(FLEET.values())] + ([SIGN_IN] if _signing_in else [])
 
     def _ticks(self): return int((time.monotonic() - self._started) / TICK) if TICK else 0
     def state_version(self): return self._version + self._ticks()
@@ -142,9 +139,10 @@ class DemoWatcher:
     def label_for(self, pane_id): return pane_id
     def tool_for(self, _pane_id): return None
 
-    async def wait_for_state_change(self, _since, timeout):  # noqa: ASYNC109 - mirrors Watcher
-        left = TICK - (time.monotonic() - self._started) % TICK if TICK else timeout
-        await asyncio.sleep(min(timeout, left))
+    async def wait_for_state_change(self, since, timeout):  # noqa: ASYNC109 - mirrors Watcher
+        if self.state_version() <= since:  # a tick may have landed since the route looked
+            await asyncio.sleep(min(timeout, TICK - (time.monotonic() - self._started) % TICK
+                                    if TICK else timeout))
         return self.state_version()
 
 
