@@ -85,6 +85,7 @@ test("a question is about the PR it links and those it names by number", () => {
   assert.deepEqual(about({ prompt: "Review this?", link: www }, [{ href: www, text: "PR" }]), [other41]);
   assert.deepEqual(about({ prompt: "Merge example-org/other#41?", link: other41 }, [{ href: other41, text: "PR" }]), [other41]); // not the pane's #41
   assert.deepEqual(about({ prompt: "Merge it and example-org/shop-api#41?", link: other41 }, [{ href: other41, text: "PR" }]), [other41, href(41)]);
+  for (const prompt of ["Merge not-example-org/shop-api#41?", "Merge #41 and example-org/shop-api#410?"]) assert.deepEqual(about({ prompt, link: other41 }, [{ href: other41, text: "PR" }]), [other41], prompt);
   assert.equal(askPrs({ prs, question: { prompt: "Merge it?", link: href(41) }, links: [{ href: href(41), text: "Cart totals discussion" }] })[0].text, "Cart totals discussion"); // untitled: the link's words
   for (const tab of [`${href(41)}/files#r9`, `${href(41)}/commits/0a1b2c3`, `${href(41)}/conflicts`, `${href(41)}/changes`]) assert.deepEqual(askPrs({ prs, question: { prompt: "See this?", link: tab }, links: [{ href: tab, text: "PR" }] }).map((l) => [l.href, l.open]), [[href(41), tab]]); // the pane's own, opening at the tab
   assert.deepEqual(about({ prompt: "See this?", link: `${href(41)}?notification_referrer_id=1` }, [{ href: `${href(41)}?notification_referrer_id=1`, text: "PR" }]), [href(41)]); // the pane's own, by its own URL
@@ -102,11 +103,16 @@ test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", a
   assert.deepEqual(asked, [64, 64, 2]);
 });
 
-test("a PR the pane says merged is its plain row, whatever the export said before", () => {
+test("a PR the pane says merged is its plain row, whatever the export said before", async () => {
   globalThis.document ??= { hidden: false, addEventListener() {} };
-  const asked = [], { entry } = setupPrEntries({ request: async (url) => { asked.push(url); return { prs: [], complete: true }; }, repaint() {} });
-  const row = entry({ href: "https://github.com/example-org/shop-api/pull/9", text: "Retry", state: "Merged" }, {});
-  assert.deepEqual([row.label, row.state, asked.length], ["Merged", undefined, 0]);
+  const href = "https://github.com/example-org/shop-api/pull/9", asked = [];
+  const { entry } = setupPrEntries({ request: async (url) => { asked.push(url); return { prs: [{ url: href, state: "ready", size: { all: [3, 1] } }], complete: true }; }, repaint() {} });
+  entry({ href, text: "Retry", state: "Open" }, {});
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(entry({ href, text: "Retry", state: "Open" }, {}).state, "ready"); // the export's, cached
+  const row = entry({ href, text: "Retry", state: "Merged" }, { files: [["a.py", 3, 1]] });
+  await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual([row.label, row.state, row.files, asked.length], ["Merged", undefined, 0, 1]);
 });
 
 test("a Later reads the simple times people type, and anything else as the next 10pm", () => {

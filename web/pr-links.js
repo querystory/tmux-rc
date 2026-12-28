@@ -61,7 +61,7 @@ function groups(pane, pages) {
 export function askPrs(pane) {
   const q = pane?.question || {}, named = askLink(pane), pr = named && prUrl(named.href), said = `${q.prompt || ""} ${q.ask || ""}`;
   const linked = (p) => !!named && samePr(named, p.href), says = (p) => { const [, , , o, n, , num] = p.href.split("/");
-    return new RegExp(`#${num}(?!\\d)`).test(said) && (num !== pr?.split("/").pop() || said.toLowerCase().includes(`${o}/${n}#${num}`.toLowerCase())); };
+    return new RegExp(`#${num}(?!\\d)`).test(said) && (num !== pr?.split("/").pop() || new RegExp(`(?<![\\w.-])${`${o}/${n}`.replace(/[.\\]/g, "\\$&")}#${num}(?!\\d)`, "i").test(said)); };
   const own = groups(pane, []).prs.filter((p) => linked(p) || says(p)).toSorted((a, b) => linked(b) - linked(a));
   return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href, text: p.detail ? p.text : named.text || p.text } : p).slice(0, 8);
 }
