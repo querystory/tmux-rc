@@ -298,7 +298,8 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
         s.ws.events = [
             heard(" in staging", at=500),  # late, and not the next one's
             *({**heard(words, role, at), "end_ms": end} for role, words, at, end in (
-                ("input", "Read /tmp/pro", 1000, None), ("input", "ject/report", 2700, 5000),
+                ("input", "Read /tmp/pro", 1000, None), ("input", "ject/", 2700, 3000),
+                ("input", "report", 3000, 5000),
                 ("output", "Hm.", 1500, 1650), ("output", " Draft?", 5050, 5160),
                 ("input", "No, the final one", 5180, 6000)))]
         with pytest.raises(G.ProviderError, match="connection_closed"):
@@ -308,7 +309,8 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
     assert asyncio.run(go()) == s.REQUEST + (
         '\n[1000-?] User: "Read /tmp/pro"'
         '\n[1500-1650] Voice assistant: "Hm."'
-        '\n[2700-5000] User: "ject/report"'
+        '\n[2700-3000] User: "ject/"'
+        '\n[3000-5000] User: "report"'
         '\n[5050-5160] Voice assistant: " Draft?"'
         '\n[5180-6000] User: "No, the final one"')
 
