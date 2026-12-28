@@ -1,6 +1,6 @@
 // The scratch viewer's footer keeps its message box whatever the page's pane: with none open
 // (it closed, or was never found) the To chip reads Choose a pane, the box still takes text,
-// and what was typed stays with its page. Runs app.js's own viewer form, submit handler,
+// and what was typed goes with the page to the pane picked. Runs app.js's own viewer form, submit handler,
 // compose and pruneDrafts on a stub DOM.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -13,7 +13,7 @@ const from = (start, end) => {
   assert.ok(a >= 0 && b > a, `app.js has ${start}`);
   return app.slice(a, b);
 };
-const block = from("function viewerDraft(", "// The To chip") + from("const viewerKey = ", 'enterSubmits($("viewer-form")')
+const block = from("const draftKey = ", "// The To chip") + from("const viewerKey = ", 'enterSubmits($("viewer-form")')
   + from("async function compose(", '$("reply-form").onsubmit') + from("function pruneDrafts(", "function updateComposer(");
 
 class Element {
@@ -85,13 +85,13 @@ test("a page's text stays in its box through a pick, a move and a close", () => 
   assert.equal(h.send.attrs["aria-disabled"], "true");
 });
 
-test("pages sharing a pane never show each other's text, whichever moves", () => {
+test("a pane's own draft is never written over by one the page brings", () => {
   const h = harness([agent, other]);
-  h.useMaker(to("orchard-map", agent)); h.useMaker(to("orchard-plan", agent));
-  h.box().type("the walnut rows");
-  h.useMaker(to("orchard-map", agent)); assert.equal(h.box().typed, "");
-  h.useMaker(to("orchard-map", other)); assert.equal(h.box().typed, "");
-  h.useMaker(to("orchard-plan", agent)); assert.equal(h.box().typed, "the walnut rows");
+  h.useMaker(to("orchard-plan", other)); h.box().type("the walnut rows"); // typed for %5 on another page
+  h.useMaker(to("orchard-map", agent)); h.box().type("prune first");
+  h.useMaker(to("orchard-map", other));
+  assert.equal(h.box().typed, "the walnut rows");
+  h.useMaker(to("orchard-map", agent)); assert.equal(h.box().typed, "prune first");
 });
 
 test("a message stays in its box at a password prompt, and can't go meanwhile", async () => {
