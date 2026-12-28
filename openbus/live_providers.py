@@ -566,7 +566,7 @@ class _GeminiSession:
         )
 
     async def events(self) -> AsyncIterator[Event]:
-        fresh, said, last = True, 0.0, ""
+        fresh, said = True, 0.0
         while True:  # receive() ends at each turn boundary; the session outlives it
             async for r in self._s.receive():
                 if r.usage_metadata:
@@ -580,11 +580,11 @@ class _GeminiSession:
                 sc = r.server_content
                 if sc:
                     if heard := sc.input_transcription:  # words, each to the end of the user's turn
-                        if heard.text:  # or at a word's edge past a pause, if it marks no end
-                            now, edge = time.monotonic(), heard.text[:1].isspace() or (
-                                last[-1:] in ".!?" and heard.text[:1].isupper())
-                            fresh = fresh or (edge and now - said > PAUSE_SECONDS)
-                            said, last = now, heard.text
+                        if heard.text:  # or at a word past a pause, if it marks no end
+                            now, edge = time.monotonic(), heard.text[:1]
+                            fresh = fresh or ((edge.isspace() or edge.isupper())
+                                              and now - said > PAUSE_SECONDS)
+                            said = now
                             yield Event("transcript", role="user", text=heard.text, new=fresh)
                         fresh = bool(getattr(heard, "finished", False)) or (
                             fresh and not heard.text)

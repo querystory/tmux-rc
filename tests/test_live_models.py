@@ -264,8 +264,8 @@ def test_nothing_offered_greys_every_row_and_names_the_cause(monkeypatch):
 
 def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypatch):
     """Gemini captions a few words at a time: they join until a caption is marked finished, or
-    at a word after a pause when none is, so a word split across two captions stays whole."""
-    clock = iter([0, 2.0, 2.2, 5.0, 5.1, 9.0, 12.0, 15.0])
+    at a word (a space or a capital) after a pause when none is, so a split word stays whole."""
+    clock = iter([0, 2.0, 2.2, 5.0, 5.1, 9.0, 12.0, 15.0, 18.0])
     monkeypatch.setattr(P, "time", SimpleNamespace(monotonic=lambda: next(clock)))
 
     def heard(text, finished=None):
@@ -275,7 +275,7 @@ def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypat
 
     replies = [heard("please reba"), heard("se onto main", finished=True),  # a late rest
                heard("then merge."), heard(" check docs"), heard(" first."),  # words past a pause
-               heard("Tell build."), heard("Deploy 2."), heard("10 today")]  # a sentence, a number
+               heard("Run tests"), heard("Push it"), heard("Deploy 2."), heard("10 today")]
 
     class Live:
         async def receive(self):
@@ -293,5 +293,5 @@ def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypat
         return out
     assert asyncio.run(read()) == [("please reba", True), ("se onto main", False),
                                    ("then merge.", True), (" check docs", True), (" first.", False),
-                                   ("Tell build.", True), ("Deploy 2.", True),
-                                   ("10 today", False)]
+                                   ("Run tests", True), ("Push it", True), ("Deploy 2.", True),
+                                   ("10 today", False)]  # a capital opens a line; a digit not
