@@ -6,7 +6,7 @@ import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
-import { linkGroups, askLink, askPrs } from "/pr-links.js";
+import { linkGroups, askLink, askPrs, samePr } from "/pr-links.js";
 import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
@@ -1594,8 +1594,8 @@ function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
   const asks = pane?.question && rawNeedsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
-  const asked = (link) => about.some((pr) => pr.href === link.href);
-  const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => !(ask && link.href === pane.question.link))); // ask.href: a PR's own URL
+  const asked = (link) => about.some((pr) => samePr(link, pr.href));
+  const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
   const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
   renderLinks($("ask-link"), [...ask && !asked(ask) ? [ask] : [], ...about], true);
   show("link-section", !!(links.length || prs.length || pages.length));

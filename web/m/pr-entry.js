@@ -33,11 +33,11 @@ export function footprint({ files, areas }) {
 // only its row (change {}): no export says more, or not yet. `link` is its row in the pane's
 // list, `diffs` where its files are read.
 export const plain = (said) => Array.from(String(said).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join("");
-export function plainPr({ href, text, state }, change, diffs) {
+export function plainPr({ href, open, text, state }, change, diffs) {
   const [, repo, number] = href.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/) || [];
   if (!change || !repo) return null; // another host's /pull/N stays a link
   const { at, files = [] } = change;
-  return { repo, number: +number, url: href, title: plain(text?.trim() || `${repo}#${number}`), label: state, at, diffs, changed: files, files: files.length, areas: [], flags: [], shots: [],
+  return { repo, number: +number, url: href, open, title: plain(typeof text === "string" && text.trim() || `${repo}#${number}`), label: state, at, diffs, changed: files, files: files.length, areas: [], flags: [], shots: [],
     size: files.length ? { all: [1, 2].map((i) => files.reduce((sum, file) => sum + file[i], 0)) } : {} };
 }
 
@@ -101,7 +101,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size), more = p.state || p.files; // with neither, nothing to open: its title is GitHub's link
-    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> ${more ? `<b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button>` : `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(p.title)}</b></a>`}</span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
+    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> ${more ? `<b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button>` : `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(p.title)}</b></a>`}</span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
       <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen || !more) return row;

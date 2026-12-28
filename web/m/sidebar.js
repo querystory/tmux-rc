@@ -13,7 +13,7 @@ import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block } from "/m/composer.js";
 import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
-import { paneLinks, askLink, askPrs } from "/pr-links.js";
+import { paneLinks, askLink, askPrs, samePr } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
 const prefs = { by: "state", rail: false, fold: {}, cards: {}, subagents: true };
@@ -257,7 +257,7 @@ export function setupSidebar(ctx) {
     const options = ctx.answers(needsYou(p) ? p.question : null, p), asks = needsYou(p);
     const about = (asks ? askPrs(p) : []).map((pr) => ctx.prEntries.entry(pr, {})); // never a box: that is an answer
     reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`));
-    const named = asks && askLink(p), link = named && !about.some((pr) => pr.url.toLowerCase() === named.href.toLowerCase()) && named;
+    const named = asks && askLink(p), link = named && !about.some((pr) => samePr(named, pr.url)) && named;
     // A finished turn's first command offer rides every card, Needs you or not (app.js render shows all).
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
     const snoozed = isSnoozed(p);

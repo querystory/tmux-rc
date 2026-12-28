@@ -57,25 +57,26 @@ function groups(pane, pages) {
 // The pull requests a question is about: the one it links (a GitHub PR the pane never worked on
 // too), then each of the pane's it names.
 export function askPrs(pane) {
-  const q = pane?.question || {}, named = askLink(pane), link = named?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
-  const linked = (pr) => pr.href.toLowerCase() === link;
+  const q = pane?.question || {}, named = askLink(pane), pr = named && prUrl(named.href), said = `${q.prompt || ""} ${q.ask || ""}`;
+  const linked = (p) => !!named && samePr(named, p.href);
   const own = groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a));
-  return [...named && prUrl(named.href) && !own.some(linked) ? [named] : [], ...own].slice(0, 8);
+  return [...pr && !own.some(linked) ? [{ ...named, href: pr, open: named.href }] : [], ...own].slice(0, 8); // open: where a tap goes (a comment, say)
 }
 
-// The pull request `href` opens on GitHub (a trailing slash or #comment too), as its own URL; else null.
+// The pull request `href` opens on GitHub (with a trailing slash, query or #comment too), as its own URL; else null.
 export function prUrl(href) {
   try {
     const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)\/?$/) || [];
-    return url.host === "github.com" && !url.search && repo ? `https://github.com/${repo}/pull/${number}` : null;
+    return url.host === "github.com" && repo ? `https://github.com/${repo}/pull/${number}` : null;
   } catch { return null; }
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen
-// link the parser names as the question's own (question.link), and no other, a PR's as its
-// own URL. The rest stay in Links: neither their order nor their shape says which one the
-// question is about.
+// link the parser names as the question's own (question.link), and no other. The rest stay
+// in Links: neither their order nor their shape says which one the question is about.
 export function askLink(pane) {
-  const href = pane?.question?.link, link = href && paneLinks({ links: pane?.links }).find((l) => l.href === href);
-  return link ? { ...link, href: prUrl(href) || href } : null;
+  const href = pane?.question?.link;
+  return (href && paneLinks({ links: pane?.links }).find((link) => link.href === href)) || null;
 }
+// Whether `link` is the PR at `url`, by the PR's own URL (case aside).
+export const samePr = (link, url) => (prUrl(link.href) || link.href).toLowerCase() === url.toLowerCase();
