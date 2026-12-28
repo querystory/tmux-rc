@@ -141,7 +141,10 @@ restatement and button labels on almost every read while its prompt holds still,
 while a pane holds the prompt, command and named rows its shown
 buttons went out on, unanswered,
 each change to them is sent again silently under the same tag: the phone's buttons
-answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate cap. A
+answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate cap.
+So are buttons whose screen moved on (output under the question): an answer's guard
+refuses a tap off another screen. An iPhone gets none of these re-sends, since iOS
+banners every push and Safari shows no buttons, so it keeps the first alert's wording. A
 pane that stops waiting, takes an answer, moves to another prompt or sends a push
 without buttons ends that hold, so the same prompt asked later buzzes. So does a new
 screen whose list heading differs from the held one: the model reads a heading only now

@@ -1313,7 +1313,7 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("the ferns", "t1")  # and back
     settle("a fern", "t1", scans=1)  # a reading too brief to settle voids its buttons,
     settle("the ferns", "t1")  # so they go again once it settles back
-    settle("the ferns", "t2", screen=box("du"))  # output scrolls by: nothing new
+    settle("the ferns", "t2", screen=box("du"))  # output scrolls by: buttons for it
     settle("", "t2", scans=1, screen=box("du"), question=held("du"))  # a brief misread of
     settle("some ferns", "t2", screen=box("du"))  # the same screen, then new words
     _screen[0] = box("du")
@@ -1333,22 +1333,23 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     # answered at the keys before the transcript caught up
     settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
     settle("ferns anew", "t7")  # the same words, other choices: a new question
-    assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 5 + [False] * 5
+    assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 6 + [False] * 5
 
 
 def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(rig, sent, _screen):
     """The model restates a plain question as its own prompt on one read and leaves the
     ask out on the next, while a background agent's output keeps the screen moving. The
-    phone shows the same words either way: one push, whose buttons still answer."""
+    phone shows the same words either way: one buzz, whose buttons follow the screen."""
     prompt = "Shall I water the ferns?"
-    for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
+    for read, command in enumerate(("ls", "ls", "du", "du", "df", "df")):
         question = {"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
                     **({"ask": prompt} if read % 2 else {})}
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
-    assert [p["body"] for p in rig.payloads] == [prompt]
-    _screen[0] = box("ls")  # the screen its buttons were read off
-    assert rig.service.answer(rig.payloads[0]["nonce"], 0) == ("%1", "Yes")
+    assert [(p["body"], p["silent"]) for p in rig.payloads] == [
+        (prompt, False), (prompt, True), (prompt, True)]
+    _screen[0] = box("df")
+    assert rig.service.answer(rig.payloads[-1]["nonce"], 0) == ("%1", "Yes")
 
 
 def test_another_command_between_two_alike_ends_the_button_hold(rig):

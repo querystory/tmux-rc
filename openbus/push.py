@@ -325,8 +325,9 @@ class PushSender:
                             payload.get("tag"), payload.get("title"))
 
     def _deliver(self, subscription: dict, payload: dict, private: str) -> bool:
-        # A quiet re-send only refreshes a held ask's buttons. Safari shows none, and iOS
-        # shows every push as a new banner, so on an Apple device it is the same ask again.
+        # A quiet re-send refreshes a held ask's buttons and wording. Safari shows no
+        # buttons, and iOS shows every push as a new banner, so an Apple device keeps the
+        # first alert's wording rather than get the same ask again.
         if payload.get("silent") and _apple(subscription):
             return False
         try:
@@ -950,11 +951,14 @@ class PushManager:
                                               *renderable_options(question or {})))
             # The model rewords a held question's ask and labels between reads while its
             # prompt stays put: while the pane holds it unanswered, its buttons go out again
-            # whenever they change or a reading in between voided them (the nonce cleanup
-            # above), to answer the ask as it now reads, in place, unbuzzed. Once another
-            # question was read, only the exact ask they answered can bring them back.
+            # whenever they change, a reading in between voided them (the nonce cleanup
+            # above) or the screen they were minted on moved (an answer's guard refuses a
+            # tap off another screen), to answer the ask as it now reads, in place,
+            # unbuzzed. Once another question was read, only the exact ask they answered
+            # can bring them back.
             shown = self._held.get(key)
-            void = shown and shown[2] not in self._nonces and now < shown[3]
+            void = shown and now < shown[3] and self._nonces.get(shown[2], {}).get(
+                "frame") != pane.get("frame", "")
             quiet = bool(offered and shown) and _same_ask(
                 shown[0], same, shown[5] == pane.get("screen")) and (
                 void if shown[1] == fp else shown[4])
