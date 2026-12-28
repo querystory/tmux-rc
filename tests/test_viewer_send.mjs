@@ -107,5 +107,7 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
     await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
     const done = await look();
     assert.equal(done.spin, false); assert.equal(done.label, "Send message"); assert.equal(done.status, "Sent");
+    await pickPane(q); // a pick clears that "Sent" at once, while its save is still out
+    assert.equal((await look()).status, "");
   } finally { moved?.(); sent?.(); checked?.(); await api.close(); }
 });
