@@ -1053,12 +1053,16 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
         pane, enter = fc.args.get("pane_id"), fc.args.get("press_enter", True) is not False
         key = text, pane if isinstance(pane, str) else None, enter  # exactly as it would go
         held = meter.relays.get(key)
+        if _typed(fc.args) is None:  # malformed: dispatch refuses it, the hold stays as it was
+            return None
         if (held and fc.args.get("confirmed") is True and request != held[0]
                 and held[1] < meter.spoken):
             # One yes, one send: every version held for that window goes with it.
             meter.relays = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
             return None
-        meter.relays.setdefault(key, (request, meter.spoken))
+        if not held:  # a new version replaces the one held for that window: the yes is its own
+            meter.relays = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
+            meter.relays[key] = request, meter.spoken
         why = ("it adds words in brackets, so it waits for a yes; read the user the whole "
                "message word for word, the bracketed words too, paths and numbers included (this "
                "readback is the exception to keeping it brief), ask whether to send it, and once "

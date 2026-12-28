@@ -1676,8 +1676,13 @@ def test_a_voice_relay_with_a_reference_waits_for_the_users_yes(monkeypatch):
     _run(L._transcript(_WS(), meter, "user", "yes"))
     meter.answered = True  # the model's turn ended: the yes is a later request
     assert not send(asked)[0]  # their words, but not marked confirmed by the model
-    assert send(yes)[0]
-    assert not send(yes)[0]  # one send per yes
+    changed = _FC(args={"pane_id": "%1", "text": text + "\n", "confirmed": True})
+    assert not send(changed)[0]  # not the text read back: held, and it replaces it
+    assert list(meter.relays) == [(text + "\n", "%1", True)]
+    _run(L._transcript(_WS(), meter, "user", "yes"))
+    meter.answered = True
+    assert send(changed)[0]
+    assert not send(changed)[0]  # one send per yes
 
 
 def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):
