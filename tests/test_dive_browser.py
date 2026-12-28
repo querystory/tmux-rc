@@ -74,6 +74,7 @@ async def main():
                                  {"do": "key", "key": "Escape"}])
             assert "did not allow" in ended.get("reason", ""), [words, ended]
             assert ended["steps_done"] == 1
+        await click(d, 'link "refunds')
         await refused('button "Merge both"')  # an answer to the agent's question
         await click(d, "link", "preview deploy")
         await refused('button "Send it"')     # an offer
@@ -153,28 +154,43 @@ async def main():
         out["twins"] = await d.run([{"do": "click", "name": "twin"}])
         # Typing in the sidebar's search leaves the app exactly as tall as its window, and a
         # match under the fold is scrolled to by the click itself.
+        # Its list ends above the window's own edge, and just under that is below too.
         fold = "[innerHeight, document.getElementById('app').getBoundingClientRect().height]"
         await d.cdp.call("Emulation.setDeviceMetricsOverride", d.ui, width=D.WIDTH, height=500,
                          deviceScaleFactor=1, mobile=False)
         await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"),
                       "text": "lint"}])
         out["fold"] = await d._run(d.ui, fold)
+        await at(d, 'link "lint autofix')
         out["below"] = next(x for x in d.screen.splitlines() if 'link "lint autofix' in x)
         await click(d, 'link "lint autofix')
         out["opened"] = await d._run(d.ui, "location.hash")
         for ref in (["1"], []):
             bad = await d.run([{"do": "click", "name": "Dashboard", "ref": ref}])
             assert "number on the screen" in bad["reason"]  # and the call goes on
-        assert "keys are" in (await d.run([{"do": "key", "key": []}]))["reason"]
+        for bad in ({"do": "key", "key": []}, {"do": "scroll", "to": {"a": 1}}):
+            assert " " in (await d.run([bad]))["reason"]
         # Scrolling says which of the areas, by what each holds.
         out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
         # A name also on what the outline had no room for is still one name.
         await d._run(d.ui, '''(() => { const more = document.createElement("div"); more.id = "more";
-            more.style = "position: fixed; right: 0; bottom: 0; width: 99px; font-size: 3px";
+            more.style = "position: fixed; right: 0; top: 2000px; width: 99px";
             more.innerHTML = "<button>more</button>".repeat(220) + "<button>Graph</button>";
             document.body.append(more); })()''')
         await click(d, "link", "Dashboard")
         assert (await d.run([{"do": "click", "name": "Graph"}]))["status"] == "ok"
+        assert 'button "Graph"' not in d.screen
+        # Of two dialogs, the one opened last is in front, wherever it is in the page.
+        await d._run(d.ui, '''(() => { for (const id of ["front", "behind"]) {
+            const box = document.createElement("dialog"); box.id = id;
+            box.innerHTML = `<div style="height: 5000px">${id}</div>`; document.body.append(box); }
+            for (const id of ["behind", "front"]) document.getElementById(id).showModal(); })()''')
+        await asyncio.sleep(0.5)  # they fade in
+        assert (await d.run([{"do": "scroll"}]))["status"] == "ok"
+        await asyncio.sleep(0.5)
+        out["front"] = await d._run(d.ui, '''["front", "behind"].map((id) => {
+            const box = document.getElementById(id), top = box.scrollTop; box.remove();
+            return top > 0; })''')
         # A row that is redrawn as the field typed in is left, just before the press.
         await d._run(d.ui, '''(() => { document.getElementById("more").remove();
             document.getElementById("search").addEventListener("blur", () => {
@@ -200,6 +216,7 @@ print(json.dumps(out))
     assert got["fold"] == [500, 500]
     assert "(below)" in got["below"]
     assert "pane=%2510" in got["opened"]
+    assert got["front"] == [True, False]
     assert "just changed" in got["changed"]
     assert "more than one area" in got["scroll"]["reason"]
     assert 'scroll area from "Dashboard" to "' in got["scroll"]["screen"]

@@ -43,6 +43,7 @@ _PAGE, _PEER = (Path(__file__).with_name(n).read_text() for n in ("dive_page.js"
 KEYS = {"Enter": 13, "Escape": 27, "Tab": 9, "Backspace": 8, "Delete": 46, "PageUp": 33,
         "PageDown": 34, "End": 35, "Home": 36, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39,
         "ArrowDown": 40}
+SCROLLS = {"up": -0.8 * HEIGHT, "down": 0.8 * HEIGHT, "top": -1e6, "bottom": 1e6}
 
 
 def unavailable() -> str | None:
@@ -626,16 +627,22 @@ class Dive:
             (ref, called), frame = await self._meant(
                 step, [main, *([inner["id"]] if inner else ())])
             it = f"{ref}, {json.dumps(called)}"
-        x0, y0 = (inner["x"], inner["y"]) if inner and frame == inner["id"] else (0, 0)
+
+        async def find(what: str) -> dict:
+            at, (_, inner) = await self._on(frame, what), await self._frames()
+            if inner and frame == inner["id"]:
+                at |= {"x": inner["x"] + at["x"], "y": inner["y"] + at["y"]}
+            return at
         if what in ("click", "type"):
             typing = json.dumps(what == "type")
-            at = await self._on(frame, f"place({it}, {{ type: {typing} }})")
+            place = f"place({it}, {{ type: {typing} }})"
+            at = await find(place)
             if at["select"] and what == "type":
                 text = json.dumps(str(step.get("text") or ""))
                 await self._on(frame, f"choose({it}, {text})")
                 return
             self.doing = called or self.doing
-            await self.click(x0 + at["x"], y0 + at["y"], f", {it}" if frame == main else "")
+            await self.click(at["x"], at["y"], lambda: find(place))
             if what == "type":
                 await self._key("a", 65, commands=["selectAll"])
                 self.typed = str(step.get("text") or "")
@@ -643,10 +650,10 @@ class Dive:
                 if step.get("enter"):
                     await self._key("Enter", 13)
         elif what == "scroll":
-            at = await self._on(frame, f"area({it})")
-            by = {"up": -0.8 * HEIGHT, "top": -1e6, "bottom": 1e6}.get(
-                str(step.get("to")), 0.8 * HEIGHT)
-            await self.scroll(x0 + at["x"], y0 + at["y"], by)
+            if (to := str(step.get("to") or "down")) not in SCROLLS:
+                raise StepError(f"scroll to one of {', '.join(SCROLLS)}")
+            at = await find(f"area({it})")
+            await self.scroll(at["x"], at["y"], SCROLLS[to])
         elif what == "key":
             if str(step.get("key")) not in KEYS:
                 raise StepError(f"keys are {', '.join(KEYS)}")
@@ -661,14 +668,18 @@ class Dive:
     async def _mouse(self, kind: str, x: float, y: float, **more) -> None:
         await self.cdp.call("Input.dispatchMouseEvent", self.ui, type=kind, x=x, y=y, **more)
 
-    async def click(self, x: float, y: float, it: str = "") -> None:
+    async def click(self, x: float, y: float, again=None) -> None:
+        """Press there; `again` looks a step's control up once more, right before."""
         main, _ = await self._frames()
-        at = await self._on(main, f"steady({x}, {y}{it})")
+        at = await self._on(main, f"steady({x}, {y})")
         x, y = at["x"], at["y"]
         if not at["own"]:  # not the box it typed in, nor that box's Send
             self.typed = ""
         await self.tell({"type": "dive_at", "x": x, "y": y, "press": True})
         await self._mouse("mouseMoved", x, y)
+        if again:
+            at = await again()
+            x, y = at["x"], at["y"]
         for kind in ("mousePressed", "mouseReleased"):
             await self._mouse(kind, x, y, button="left", clickCount=1)
 
