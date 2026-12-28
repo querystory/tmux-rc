@@ -604,24 +604,24 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     asyncio.run(w.stop())
     w = start([pane])
     show(60, options=["Yes", "No", "Later"])  # still up after the restart: carried on
+    w.drop_question("%4", "Approve deploy?")  # the dashboard took the answer off the card
+    send("", enter=True)  # so a terminal Enter now answers nothing
+    show(60, options=["Yes", "No", "Later"])
+    assert rows()[3:] == [(40, None, 0, None)]
     send("1", answer=True)
-    monkeypatch.setattr(tmux, "list_panes", lambda: [pane])
-    w.target = "%9"  # watched alone, a pane dropped from view lives on
-    w._forget("%4")
     show(60, options=["Yes", "No", "Later"])
     assert rows()[3:] == [(40, None, 1, "1")]
-    monkeypatch.setattr(tmux, "list_panes", list)
-    w._forget("%4")  # and one tmux no longer lists has closed
+    w._forget("%4")  # the pane closed
     w._publish_states([], record_history=False)
     assert rows()[3] == (40, 60, 1, "1")
     text = json.dumps(h.asks(0, 2e9))
     assert "Approve deploy?" not in text and "tell me" not in text
 
-    w.target = None
     show(80)  # open when the daemon stops; its pane is gone by the next start
     asyncio.run(w.stop())
     h.record([{"pane_id": "%4", "activity": "waiting"}], "srv-1", 85, births={"%4": "100"})
     w = start([])
+    w._publish_states([], record_history=False)
     assert rows()[4] == (80, 85, 0, None)  # its pane's last sight
     show(90)  # one more left open, whose pane then closes before any read of it
     asyncio.run(w.stop())
@@ -629,3 +629,8 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     w._forget("%4")
     w._publish_states([], record_history=False)
     assert rows()[5][:2] == (90, 90)
+    w = start([pane])
+    w.target = "%4"  # one pane watched: no log, its view cannot tell closed from unwatched
+    show(95)
+    asyncio.run(w.stop())
+    assert len(rows()) == 6

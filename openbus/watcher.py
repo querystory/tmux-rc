@@ -794,6 +794,7 @@ class Watcher:
             self.states = merged
             self._bump_state_if_changed(self.states)
         self._write_snoozes()
+        self._write_asks()
 
     def wake(self) -> None:
         """Run a full tick now, re-parsing only what changed on screen: it restamps every
@@ -1390,33 +1391,23 @@ class Watcher:
                 (self._resumed or {}).pop(was["uid"], None)
                 self._ask_events.append(("end", {**was, "at": now}))
 
-    def _listed(self, pane_id: str) -> bool:
-        """Whether tmux still lists the pane's showing's incarnation (or can't answer)."""
-        uid = (self._showing.get(pane_id) or {}).get("uid")
-        try:
-            return uid is not None and uid in {
-                pane_key(self._server, p.id, p.pid) for p in tmux.list_panes()}
-        except (OSError, subprocess.CalledProcessError):
-            return True
-
     def _write_asks(self, *, final: bool = False) -> None:
         """Write the ask log's events in the order they happened, one writer at a time and
         in one transaction; a failure keeps them (the newest thousand) for a retry a minute
-        on, or at once if `final` (shutdown). Loads the last run's open rows first if the
+        on, or at once if `final` (shutdown). Reads the last run's open rows first if the
         start could not."""
         now = time.time()
-        if self.history is None or (now < self._asks_retry and not final):
+        if self.history is None or self.target or (now < self._asks_retry and not final):
             return
         with self._asks_writing:
             with self._publish_lock:
                 events, self._ask_events = self._ask_events, []
             try:
                 if self._resumed is None and self._server:
-                    self._resumed = self.history.open_asks(
-                        self._server, partial(_server_alive, current=self._server), None)
+                    self._load_asks(self._server, tmux.list_panes())
                 if events:
                     self.history.record_asks(events)
-            except (OSError, sqlite3.Error):
+            except (OSError, sqlite3.Error, subprocess.CalledProcessError):
                 self._asks_retry = now + HEARTBEAT
                 logger.warning("Could not write the ask log; retrying in a minute",
                                exc_info=True)
@@ -1425,11 +1416,26 @@ class Watcher:
 
     def shown_ask(self, pane_id: str) -> dict | None:
         """The showing the pane's card is of, for note_reply once the keys are out: none
-        while the card shows another ask, or none (an unread screen keeps the showing)."""
+        unless the card still asks it (an unread or answered card keeps the showing)."""
         with self._publish_lock:
             card = next((s for s in self.states if s.get("pane_id") == pane_id), {})
             was = self._showing.get(pane_id)
-            return was if was and was["ask_id"] == card.get("ask_id") else None
+            return was if was and self._is_needs_you(card) and was["ask_id"] == card.get(
+                "ask_id") else None
+
+    def _load_asks(self, server: str, panes) -> None:
+        """Take up the open rows the last run left (History.open_asks, read only): a pane
+        in this full listing may carry its showing on; any other's ends at its last sight.
+        Not in single-pane mode, whose view cannot tell a closed pane from an unwatched one
+        (docs/design/ask-log.md)."""
+        if self.target:
+            return
+        alive = {pane_key(server, p.id, p.pid) for p in panes}
+        rows = self.history.open_asks(server, partial(_server_alive, current=server))
+        with self._publish_lock:
+            self._ask_events += [("end", {"uid": u, "asked": r["asked"], "at": r["seen"]})
+                                 for u, r in rows.items() if u not in alive]
+            self._resumed = {u: (r["ask_id"], r["asked"]) for u, r in rows.items() if u in alive}
 
     def note_reply(self, asked: dict, option: str | None) -> None:
         """A reply from tmux-rc reached the showing shown_ask read as it went out."""
@@ -1873,12 +1879,9 @@ class Watcher:
         with self._input_generation_lock:  # its answer marker with it, never apart
             self._input_generation.pop(pane_id, None)
             self._answered.pop(pane_id, None)
-        # Watching one pane, a pane dropped from view may live on: only tmux can say.
-        gone = not self.target or not self._listed(pane_id)
         with self._publish_lock:
             self._clear_snooze_locked(pane_id)
-            if gone:
-                self._end_ask_locked(pane_id, time.time())
+            self._end_ask_locked(pane_id, time.time())
 
     def _held(self) -> set[str]:
         """The panes any store holds something for."""
@@ -1941,15 +1944,10 @@ class Watcher:
                                        for u, r in snoozes.items() if r["server"] == server}
             rows = self.history.load_checkpoints()
             self._checkpoints = {u: r for u, r in rows.items() if r["server"] == server}
-            alive = None if panes is None else {pane_key(server, p.id, p.pid) for p in panes}
-            with contextlib.suppress(OSError, sqlite3.Error, subprocess.CalledProcessError):
-                listed = tmux.list_panes() if panes is None else panes  # all, watched or not
-                resumed = self.history.open_asks(  # failing, the first write tries again
-                    server, partial(_server_alive, current=server),
-                    {pane_key(server, p.id, p.pid) for p in listed})
-                with self._publish_lock:
-                    self._resumed = resumed
+            with contextlib.suppress(OSError, sqlite3.Error):  # failing, a write retries
+                self._load_asks(server, panes or [])
             if panes is not None:
+                alive = {pane_key(server, p.id, p.pid) for p in panes}
                 newest: dict[str, float] = {}
                 for r in rows.values():
                     newest[r["server"]] = max(newest.get(r["server"], 0.0), r["last_activity_at"])

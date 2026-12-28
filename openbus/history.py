@@ -576,27 +576,21 @@ class History:
             db.executemany("INSERT INTO pane_snoozes VALUES (?, ?, ?, ?)",
                            [(u, *row) for u, row in rows.items() if row])
 
-    def open_asks(self, server: str, alive_server, alive: set[str] | None
-                  ) -> dict[str, tuple[str, float]]:
-        """{uid: (ask_id, asked)} of this server's open asks, read once at start. Those of
-        a pane not in `alive` (the full pane listing, when given), or of a server not
-        `alive_server`, end when pane history last saw the pane, else when they were asked:
-        as near to when it went as is known, and never later."""
+    def open_asks(self, server: str, alive_server) -> dict[str, dict]:
+        """{uid: {ask_id, asked, seen}} of the open asks of this server, and of any server
+        not `alive_server`: `seen`, when pane history last saw the pane (else when it was
+        asked), as near to when it went as is known. Only reads, so a database too busy or
+        full to write still says what the last run left."""
         with self.connect() as db:
-            _add_asks(db)  # a start too short of disk for it: space may have come back
-            rows = db.execute("SELECT uid, server, ask_id, asked FROM asks WHERE ended IS NULL")
-            left, gone = {}, []
-            for uid, srv, ask_id, asked in rows.fetchall():
-                if srv == server and (alive is None or uid in alive):
-                    left[uid] = ask_id, asked
-                elif srv == server or not alive_server(srv):
-                    gone.append((uid, asked))
-            db.executemany(
-                "UPDATE asks SET ended=max(asked, coalesce((SELECT max(i.last_seen) FROM "
-                "snapshot_intervals i JOIN inventory_payloads p ON p.id=i.payload_id WHERE "
-                "i.last_seen >= asks.asked AND instr(p.panes, '\"' || asks.uid || '\"')), asked)) "
-                "WHERE uid=? AND asked=? AND ended IS NULL", gone)
-        return left
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE name='asks'").fetchone():
+                return {}  # never created: nothing was left
+            rows = db.execute(
+                "SELECT uid, server, ask_id, asked, max(asked, coalesce((SELECT max(i.last_seen) "
+                "FROM snapshot_intervals i JOIN inventory_payloads p ON p.id=i.payload_id WHERE "
+                "i.last_seen >= asks.asked AND instr(p.panes, '\"' || asks.uid || '\"')), "
+                "asked)) FROM asks WHERE ended IS NULL").fetchall()
+        return {uid: {"ask_id": a, "asked": t, "seen": seen} for uid, srv, a, t, seen in rows
+                if srv == server or not alive_server(srv)}
 
     def record_asks(self, events: list[tuple[str, dict]]) -> None:
         """The watcher's ask-log events, in order and in one transaction: a showing that

@@ -37,8 +37,9 @@ a screen that could not be read, or one still waiting on its confirming capture,
 nothing, so a failed parse or a flicker never splits one wait in two.
 
 The tracker records what happened as a list of events (opened, ended, replied), and
-each publish writes them in order, one writer at a time and in one transaction, so a pane
-whose screen keeps failing holds up no other pane's. Each event names its showing by pane and
+each publish, the tick's and an input-driven reread's alike, writes them in order, one
+writer at a time and in one transaction, so a pane whose screen keeps failing holds up no
+other pane's. Each event names its showing by pane and
 start, so a reply credits exactly the showing it went to: never the question it brings up
 next, nor an earlier showing of the same question. A question shown and answered between
 two writes, a question that comes back, a second reply: each falls out of the order of
@@ -50,17 +51,18 @@ clock, which does not restart when a menu's choices change under the same prompt
 ## Restarts and closed panes
 
 At start, the open rows the last run left are read once, before any card is published,
-alongside the snooze and checkpoint preload. A showing still up carries on with its
+alongside the snooze and checkpoint preload. The read only reads, so a database too busy
+or full to write still answers it; if even that fails, the next write tries again with a
+fresh pane listing, and the log starts then. A showing still up carries on with its
 start; one whose pane is gone (absent from the full pane listing, or on a tmux server
-that no longer exists, as after a reboot) ends when pane history last saw the pane, the
-nearest known time to when it went. Counting the downtime as waiting would make every
+that no longer exists, as after a reboot) ends, as an event like any other, when pane
+history last saw the pane, the nearest known time to when it went. Counting the downtime as waiting would make every
 overnight reboot look like hours of neglect. On shutdown the events not yet written are
 written; showings still up stay open for the next run.
 
-A daemon watching a single pane cannot tell a closed pane from one it stopped watching
-by its absence, so when a pane drops out of its view it asks tmux once whether that pane
-still exists, and at start it lists every pane, not only the watched one. If the start
-cannot read the open rows, the first write tries again before logging anything.
+A daemon watching a single pane (`TMUXRC_TARGET`, a development mode) keeps no ask log:
+its view cannot tell a closed pane from one it stopped watching, and a label it follows
+can move between panes, so every ending it recorded would be a guess.
 
 ## Why the table sits outside the migrations
 
@@ -74,7 +76,9 @@ still opens the database after a revert.
 
 Every reply tmux-rc sends to a pane already passes one place, the input wrapper that
 ends a snooze. Noting the reply there is exact; inferring it from the screen afterwards
-would need a guess about who changed it. The showing is read as the keys go out.
+would need a guess about who changed it. The showing is read as the keys go out, and
+only while the card still asks it: once an answer has taken the question off the card,
+a later Enter answers nothing.
 
 What counts is what already ends a snooze: an answer button or push action, a submitted
 typed reply, and Enter pressed in the browser's terminal. A key is kept only for an
