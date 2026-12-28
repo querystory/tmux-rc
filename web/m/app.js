@@ -1172,7 +1172,7 @@ $("viewer-move").onchange = async () => {
   if (!p || !folder) return;
   const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
   move.key = viewerKey(p); // the chip's while it saves
-  paintViewerForm();
+  text($("viewer-status"), ""); paintViewerForm(); // a last "Sent" was the old pane's
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
   if (moving !== move || !viewer.open || $("viewer-out").href !== out || viewer.querySelector("iframe")?.loads > 1) return;

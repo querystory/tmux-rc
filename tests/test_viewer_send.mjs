@@ -15,7 +15,8 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
       await page.route("**/scratch/t/a.html", (route) => route.fulfill({ contentType: "text/html", body: "A page" }));
       await page.route("**/api/scratch/t/pane", async (route) => {
         if (route.request().method() !== "PUT") return route.fulfill({ json: maker });
-        await new Promise((r) => { moved = r; }); // the save is slow
+        const ok = await new Promise((r) => { moved = r; }); // the save is slow; moved(false) fails it
+        if (ok === false) return route.fulfill({ status: 500, json: { detail: "no" } });
         route.fulfill({ json: maker = { ...maker, ...JSON.parse(route.request().postData()) } });
       });
       await page.route("**/api/panes/*/compose", async (route) => { await new Promise((r) => { sent = r; }); route.fulfill({ json: { ok: true } }); });
@@ -38,8 +39,9 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
 
     // The pick shows in the chip at once, while its save is still in flight.
     const [p] = panes;
-    const chip = await page.evaluate((key) => { const s = document.getElementById("viewer-move"); s.value = key; s.dispatchEvent(new Event("change"));
-      return document.querySelector("#viewer-move-picker summary").textContent; }, `${p.pane_id}@${p.birth}`);
+    const pickPane = (q) => { moved = undefined; return page.evaluate((key) => { const s = document.getElementById("viewer-move"); s.value = key; s.dispatchEvent(new Event("change"));
+      return document.querySelector("#viewer-move-picker summary").textContent; }, `${q.pane_id}@${q.birth}`); };
+    const chip = await pickPane(p);
     assert.notEqual(chip, "Choose a pane");
     assert.match(chip, new RegExp(p.session));
     await until(() => moved, "save"); // the save reaches the server
@@ -60,5 +62,17 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
     await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
     const done = await look();
     assert.equal(done.spin, false); assert.equal(done.label, "Send message");
+
+    // Moving on from a pane: the new one names the chip and the old one's box and link hide; a
+    // failed save brings the old one back.
+    const q = panes.find((x) => x.pane_id !== p.pane_id);
+    const other = await pickPane(q);
+    assert.notEqual(other, chip); assert.match(other, new RegExp(q.session));
+    assert.equal(await page.evaluate(() => [document.getElementById("viewer-to").hidden, !document.getElementById("viewer-reply"), document.getElementById("viewer-status").textContent]).then(JSON.stringify), JSON.stringify([true, true, ""]));
+    await until(() => moved, "second save");
+    moved(false);
+    await page.waitForFunction(() => /Could not move/.test(document.getElementById("viewer-status").textContent));
+    assert.equal((await look()).chip, chip);
+    assert.equal(await page.evaluate(() => document.getElementById("viewer-to").hidden), false);
   } finally { moved?.(); sent?.(); await api.close(); }
 });

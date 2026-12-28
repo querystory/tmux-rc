@@ -709,7 +709,8 @@ test("Send spins for its own message in flight, not for a terminal key", async (
   await context.sendKeys(keys);
   await context.compose(active, draft);
   await context.compose(other, draft); // sent to another pane: this one's Send stays quiet
-  assert.deepEqual(spins, ["false", "true", "false"]);
+  await context.compose(active, { segments: () => message, replace() {} }); // from another box
+  assert.deepEqual(spins, ["false", "true", "false", "false"]);
 });
 
 test("Reply form refuses an expired launch", async () => {
