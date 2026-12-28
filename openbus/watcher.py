@@ -1004,7 +1004,11 @@ class Watcher:
             loop.call_later(max(0.0, held[0] - time.time()), expire)
 
         def expire() -> None:
-            if self._snoozes.get(pane_id) is held:  # not woken, answered or snoozed anew since
+            if self._snoozes.get(pane_id) is not held:  # woken, answered or snoozed anew since
+                return
+            if time.time() < held[0]:  # the clock stepped back meanwhile
+                arm()
+            else:
                 self.nudge()
 
         if held[0] is not None and (loop := self._evloop) is not None:
