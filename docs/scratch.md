@@ -259,9 +259,9 @@ The gallery needs a directory the daemon serves and agents that know about it.
     $TMUXRC_SCRATCH_DIR/page-template/, pr-status-template/ and diagram-template/
     exist, start each page from the matching folder's skeleton.html and style.css
     instead of writing your own CSS. A page that asks the user to review or merge
-    PRs shows each as a pr-status-template card: its lines of code split into code,
-    tests and docs, and a tap that opens what it does, its test evidence, its
-    preview link and its diff.
+    PRs shows each as a card (pr-status-template's where it exists): its lines of
+    code split into code, tests and docs, and a tap that opens what it does, its
+    test evidence, its preview link and its diff.
 
 ## What a card shows, and where it comes from
 
