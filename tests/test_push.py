@@ -1220,8 +1220,9 @@ def test_a_turn_already_told_about_never_buzzes_again(rig):
     rig.watcher.states = [{**waiting(held()), "turn": "t1"}]  # a new turn, the same words:
     rig.service.evaluate()  # it settles afresh
     assert len(rig.payloads) == 1
-    settle(held(), "t1")  # the same ask under a new turn: news only after the cooldown
+    settle(held(), "t1")  # the same ask under a new turn: news only once away the cooldown
     assert len(rig.payloads) == 1
+    settle(held(), "gone", activity="working")
     rig.clock[0] += push.ASK_COOLDOWN_SECONDS
     settle(held(), "t1")
     settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: its buttons anew
@@ -1462,7 +1463,8 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     for minute in range(11):  # up past ten minutes from its push
         settle(held(), f"t8-{minute}")
         clock[0] += 60
-    for gone, pushes in ((push.ASK_COOLDOWN_SECONDS - 120, 5), (push.ASK_COOLDOWN_SECONDS, 6)):
+    # (back first a breath before its cooldown ends, then just after)
+    for gone, pushes in ((push.ASK_COOLDOWN_SECONDS - 80, 5), (push.ASK_COOLDOWN_SECONDS, 6)):
         rig.settle(waiting(held()), turn=f"gone{gone}", activity="working")
         clock[0] += gone
         for minute in range(12):  # back, and up past either deadline

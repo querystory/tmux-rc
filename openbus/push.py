@@ -915,10 +915,10 @@ class PushManager:
             last = self._seen.get(pane_id)
             read[pane_id] = since = (asked, last[1] if last and last[0] == asked else now)
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
-                # An ask read for a settle, whatever the turn, stays quiet; a flash (a misread
-                # two scans may share) does not
+                # An ask read for a settle, whatever the turn, stays quiet if it was back in
+                # time; a flash (a misread two scans may share) does not
                 if now - since[1] >= SETTLE_SECONDS and (
-                        now - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS):
+                        since[1] - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS):
                     self._asked[asked] = now
                 if held := self._held.get(key):
                     if _same_ask(held[0], same, held[5] == pane.get("screen")):
@@ -939,7 +939,8 @@ class PushManager:
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}
-            for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
+            for asked in [k for k, at in self._asked.items()  # kept a settle on: a return
+                          if now - at >= ASK_COOLDOWN_SECONDS + SETTLE_SECONDS]:  # may renew
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
                         if (pid, value[0]) in active}
@@ -973,7 +974,7 @@ class PushManager:
             quiet = bool(offered and shown) and _same_ask(
                 shown[0], same, shown[5] == pane.get("screen")) and (
                 void if shown[1] == fp else shown[4])
-            if not quiet and asked in self._asked:
+            if not quiet and now - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS:
                 continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
