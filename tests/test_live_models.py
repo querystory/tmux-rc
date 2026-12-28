@@ -272,7 +272,7 @@ def test_gemini_starts_the_users_line_only_at_a_finished_caption():
         return SimpleNamespace(usage_metadata=None, tool_call=None, data=None, server_content=said)
 
     replies = [heard("Turn off the U", turn=True), heard("SB drive", finished=True),
-               heard("Deploy 2."), heard("10 today")]
+               heard(" "), heard("Deploy 2."), heard("10 today")]  # a blank keeps the start
 
     class Live:
         async def receive(self):

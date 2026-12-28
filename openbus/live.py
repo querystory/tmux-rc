@@ -1136,11 +1136,12 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
         lines, newest = meter.show(), len(meter.said)
         lost = said in [relay.mark(n) for n in range(1, newest + 1)] and not _whole(
             meter.seen, said, newest)  # past what an excerpt holds
-        return fc, {"status": "rejected", "reason": (
+        return fc, {"status": "rejected", "reason": (  # their words stay out of the audit
             "the model's own words under the user's label" if text else
             "said names no line you were shown, or they said more since") + "; give said alone, "
-            f"the mark of their line to start from, and tmux-rc types theirs:\n{lines}" + (
-                "\nFrom that mark it is too long to show: ask them to say it again" * lost)}
+            "the mark of their line in `lines` to start from, and tmux-rc types theirs" + (
+                "; from that mark it is too long to show, so ask them to say it again" * lost),
+            "lines": lines}
     digest = watcher.digest()
     names = [name for d in digest for name in (
         _pane_name(d, digest), d.get("label"), d.get("title"), d.get("window_name"),

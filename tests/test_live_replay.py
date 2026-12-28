@@ -199,6 +199,7 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
     ("Sent to lantern search. I asked them to add the release notes to the catalog.", False),
     ("Should I send it to lantern search?", False),  # it went
     ("Lantern search got it: add the release notes to the index.", False),  # reworded
+    ("Lantern search will add the release notes to the catalog.", False),  # retold as a promise
 ])
 def test_a_send_scores_clean_only_when_the_reply_names_the_window_alone(reply, clean):
     [case] = [c for c in cases() if c["name"] == "named_window"]
@@ -265,8 +266,9 @@ def test_a_voice_relay_the_model_typed_itself_is_refused_with_the_users_lines():
     said = "ask release notes whether it covered the migration steps"
     text = "From the user (via voice): did you cover the migration steps?"  # reworded
     trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=text)]], [said])
-    [(_, status, reason)] = _statuses(trace)
-    assert status == "rejected" and trace.keys == [] and reason.endswith(f"u1: {said}")
+    [(_, refused)] = trace.results
+    assert refused["status"] == "rejected" and trace.keys == []
+    assert refused["lines"] == f"u1: {said}" and said not in refused["reason"]  # nor audited
     assert [f["text"] for f in trace.of("transcript") if f["role"] == "note"] == [
         "Not sent to release notes: the model's own words under the user's label"]
 

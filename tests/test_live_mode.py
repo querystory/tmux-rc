@@ -1739,7 +1739,7 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
         _, _, session, keys = _dispatch(_FC(args={"pane_id": "%1", **args}), monkeypatch,
                                         watcher=w, meter=meter)
         assert (keys[0][1] if keys else None) == typed, args
-    assert session.responses[0][1]["reason"].endswith("u4: not today")
+    assert session.responses[0][1]["lines"].endswith("u4: not today")
     meter.saw = frozenset({1, 2})  # the reply making the call saw less than was shown since
     _, _, session, keys = _dispatch(_FC(args={"pane_id": "%1", "said": "u2"}), monkeypatch,
                                     meter=meter)
@@ -1750,7 +1750,7 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
     meter.seen.clear()  # a seam voice, which sees no lines until refused once
     _, _, session, keys = _dispatch(_FC(args={"pane_id": "%1", "said": "u1"}), monkeypatch,
                                     meter=meter)
-    assert not keys and session.responses[0][1]["reason"].endswith("u4: not today")
+    assert not keys and session.responses[0][1]["lines"].endswith("u4: not today")
 
 
 def test_a_blank_caption_makes_no_line(monkeypatch):
@@ -1795,7 +1795,7 @@ def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
         fc = _FC(args={"pane_id": "%1", "said": "u1"})
         return (await asyncio.gather(L._quoted(meter, fc, _Watcher()), late()))[0]
     _, refused = _run(again())
-    assert refused["reason"].endswith("u3: no, to the guide window")
+    assert refused["lines"].endswith("u3: no, to the guide window")
     chars, L.SAID_CHARS, meter.seen = L.SAID_CHARS, 40, {1, 3}  # longer than an excerpt
     _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
     L.SAID_CHARS = chars
