@@ -261,7 +261,7 @@ def test_a_snooze_until_a_time_of_day_scores_on_its_local_date(days, clean):
 
     from openbus.live import _ask_token
     [case] = [c for c in cases() if c["name"] == "snooze_until_a_time_of_day"]
-    until = f"{dt.date.today() + dt.timedelta(days=days)}T09:00"
+    until = f"{dt.datetime.now().astimezone().date() + dt.timedelta(days=days)}T09:00"
     ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
     snooze = call("snooze_pane", pane_id="%4", ask_id=ask, until=until)
     trace, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
