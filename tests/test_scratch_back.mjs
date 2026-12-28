@@ -84,6 +84,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.waitForFunction(() => location.hash.startsWith("#view=dashboard"));
       assert.equal((await at(page)).reading, true);
       await ways[way](page); await left(page, "#view=dashboard");
+      if (way === "the browser's Back") { await page.evaluate(() => history.forward()); await reading(page); } // past the spent offer's entry
       await page.context().close();
     });
     await t.test("the gallery's page, and a link's, return to the gallery", async () => {
