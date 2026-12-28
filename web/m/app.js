@@ -6,7 +6,7 @@ import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
-import { linkGroups, askLink, askPrs } from "/pr-links.js";
+import { linkGroups, linkKey, askLink, askPrs } from "/pr-links.js";
 import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
@@ -1606,7 +1606,7 @@ function renderRichContent(pane) {
   // The link the question asks you to open leads its card instead of waiting in Links.
   const asks = pane?.question && rawNeedsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
   const asked = (link) => about.some((pr) => pr.href === link.href);
-  const isAsk = (link) => !!ask && link.href.replace(/\/$/, "") === ask.href.replace(/\/$/, ""); // as linkGroups keys them
+  const askKey = ask && linkKey(ask.href), isAsk = (link) => !!askKey && linkKey(link.href) === askKey;
   const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => !isAsk(link)));
   const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
   renderLinks($("ask-link"), ask && !asked(ask) ? [all.pages.find(isAsk) || ask] : [], true);

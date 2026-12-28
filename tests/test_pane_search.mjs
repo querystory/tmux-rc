@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { matchesSearch, matchesFilter, noteSessions, sessionOf, paneName, paneActivity } from "../web/m/pane-model.js";
-import { paneLinks, linkGroups, askLink } from "../web/pr-links.js";
+import { paneLinks, linkGroups, linkKey, askLink } from "../web/pr-links.js";
 
 test("PR titles are primary, with the repository and number beneath", () => {
   const [link] = paneLinks({ prs: [{ repo: "querystory/tmux-rc", number: 245,
@@ -123,6 +123,7 @@ test("a session's scratch pages stay in Links after their URL leaves the screen"
   const page = { href: "https://deck.example/scratch/status/", text: "Status", detail: "Scratch" };
   assert.deepEqual(paneLinks({ links: [] }, [page]), [page]);
   assert.deepEqual(paneLinks({ links: [{ href: page.href, text: "status" }] }, [page]), [page]);
+  assert.equal(linkKey("https://DECK.example:443/scratch/status"), linkKey(page.href)); // one page however the question writes it
   const many = Array.from({ length: 64 }, (_, i) => ({ repo: "a/b", number: i + 1 }));
   assert.deepEqual(paneLinks({ prs: many }, [page]).at(-1), page); // its own cap, not the PRs'
 });
