@@ -493,8 +493,7 @@ function route() {
   // Focus follows: into the view's Back, then back to the card's Details.
   if (CARDS[wasPage] && !page && dashboardVisible()) { $(CARDS[wasPage]).scrollIntoView({ block: "center" }); $(CARDS[wasPage]).querySelector('[data-key^="details:"]')?.focus({ preventScroll: true }); }
   // Not into Restore: its first button is the Restore itself, which an Enter would press.
-  // A phone's view whose pill leads (style.css hides its head) takes focus on the pill's Back, or Scratch's frame.
-  if (page && !wasPage) { $("landing").scrollTop = 0; if (page !== "restore") [...$("dash-page").querySelectorAll(".find-back, .landing-head h2, .scratch-frame")].find((el) => el.getClientRects().length)?.focus({ preventScroll: true }); }
+  if (page && !wasPage) { $("landing").scrollTop = 0; if (page !== "restore") $("dash-page").querySelector(".landing-head h2")?.focus({ preventScroll: true }); }
   if (dashboardVisible() && !wasDashboardVisible) refreshHistory(); // every poll keeps it fresh; forced, the refetch rebuilt every chart on each visit
   if (active && changed) {
     const id = active;
@@ -2182,7 +2181,7 @@ function updateComposer() {
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
 }
 const online = () => $("app").classList.contains("online");
-const setOnline = (on) => { if (on !== online()) { $("app").classList.toggle("online", on); tellScratch(); } }; // the gallery's Back wears the dot too
+const setOnline = (on) => { if (on !== online()) { $("app").classList.toggle("online", on); scratchFrame.contentWindow?.postMessage({ online: on }, "*"); } }; // the gallery's Back wears the dot too
 // Why the open pane's Send can't go now ("" when it can), from live state: the submit asks
 // again rather than trusting the button's last look.
 function sendWhy() {

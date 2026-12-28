@@ -225,7 +225,7 @@ cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 &&
 document.addEventListener("touchmove", (e) => { if (!spread || e.touches.length !== 2) return;
   e.preventDefault();
   const r = apart(e.touches) / spread, n = Math.min(3, Math.max(1, shown + (r < 0.75) - (r > 1.33)));
-  if (n !== shown) { across(n); keep("across", n); spread = apart(e.touches); } }, { passive: false });
+  if (r < 0.75 || r > 1.33) { if (n !== shown) { across(n); keep("across", n); } spread = apart(e.touches); } }, { passive: false }); // a step, or the limit: measured afresh, so a reversal counts
 for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) spread = 0; });
 back.onclick = () => parent.postMessage({ back: true }, "*");
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made

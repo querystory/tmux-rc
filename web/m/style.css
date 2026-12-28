@@ -1046,7 +1046,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
   #app.view-bar > .app-header { display: none; }
   #landing #dash-page:is(:has(> .landing-head), :has(> .sbs-card)) { padding-top: 0; }
   /* A view whose head only named it, as its pill's placeholder does, has none: the pill leads with its Back (app.js). */
-  #dash-page:has(.find-bar > .find-back, > .scratch-frame) .landing-head { display: none; }
+  #dash-page:has(.find-bar > .find-back, > .scratch-frame) .landing-head { position: absolute; width: 1px; height: 1px; min-height: 0; margin: 0; padding: 0; overflow: hidden; clip-path: inset(50%); } /* still the view's heading to a screen reader, and where focus lands */
   /* The head of a view with nothing to search is the same pill: Back, the view's name where a placeholder would be, its actions. */
   :is(#dash-page, .sbs-card) > .landing-head { position: sticky; top: 8px; z-index: 4; flex: none; flex-wrap: wrap; box-sizing: border-box; min-height: 48px; margin: 8px 0 12px; padding: 0 4px 0 2px; gap: 0 4px; border-radius: 24px; background: var(--raised); --ring: var(--raised); box-shadow: 0 0 0 8px var(--bg); }
   #dash-page > .landing-head h2, #brand.view-name { /* Side by side's run title keeps its own lines: a session names it whole */ flex: 1; min-width: 0; margin: 0; font-size: 16px; font-weight: 400; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

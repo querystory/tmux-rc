@@ -12,12 +12,12 @@ test("the filter bar stays pinned and looks the same on Sessions, PRs and Scratc
     const sessions = await demo.open(browser.PHONE, "light");
     const header = sessions.locator(".app-header");
     const look = await header.evaluate(pill), before = (await header.boundingBox()).y;
-    await sessions.evaluate(() => { document.getElementById("sessions").scrollTop = 600; });
+    assert.ok(await sessions.evaluate(() => (document.getElementById("sessions").scrollTop = 600, document.getElementById("sessions").scrollTop)) > 0);
     assert.equal((await header.boundingBox()).y, before); // the list scrolls under it
 
     const prs = await demo.open(browser.PHONE, "light", "#view=prs");
     await prs.locator(".prs-view article").first().waitFor();
-    await prs.evaluate(() => { document.getElementById("landing").scrollTop = 600; });
+    assert.ok(await prs.evaluate(() => (document.getElementById("landing").scrollTop = 600, document.getElementById("landing").scrollTop)) > 0);
     assert.equal((await prs.locator(".prs-view .find-row").boundingBox()).y, 0); // pinned atop the screen, no head over it
     assert.equal(await prs.locator(".prs-view .find-bar").evaluate(pill), look);
 
@@ -66,7 +66,7 @@ test("a phone's views lead with their pill, Back at its left, and nothing scroll
     const [app, frame] = await scratch(demo);
     await frame.locator(".find-back").waitFor(); // shown: the app tells its frame it is on a phone
     assert.ok((await app.locator(".scratch-frame").boundingBox()).y < 20, "no head over the gallery");
-    assert.equal(await app.locator("#dash-page .landing-head").isVisible(), false);
+    assert.ok((await app.locator("#dash-page .landing-head").boundingBox()).height <= 1, "its head is only for screen readers");
     await frame.click(".find-back");
     await app.waitForFunction(() => !location.hash.includes("view=scratch"));
   } finally { await demo.close(); }
