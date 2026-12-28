@@ -986,7 +986,7 @@ class Watcher:
                 and self._parse_valid.get(pid, True))
         if read and (held := self._held_snooze_locked(pid)):
             if pid not in self._snoozes:
-                self._nudge_at(held[0])
+                self._nudge_at(pid, held)
             self._snoozes[pid] = held
             self._preloaded_snoozes.pop(held[2], None)
         if pid not in self._snoozes:
@@ -997,13 +997,19 @@ class Watcher:
         else:
             s["snooze"] = {"until": until}
 
-    def _nudge_at(self, until: float | None) -> None:
-        """Pass the version on when a snooze runs out: digest() drops it at its deadline, and
-        Live rereads it then rather than at the pane's next publish, which a long tick delays."""
-        if until is not None and self._evloop is not None:
+    def _nudge_at(self, pane_id: str, held: tuple) -> None:
+        """Pass the version on when snooze `held` runs out: digest() drops it at its deadline,
+        and Live rereads it then rather than at the pane's next publish, a long tick delays."""
+        def arm() -> None:  # on the loop, so the wait counts from now, not from when queued
+            loop.call_later(max(0.0, held[0] - time.time()), expire)
+
+        def expire() -> None:
+            if self._snoozes.get(pane_id) is held:  # not woken, answered or snoozed anew since
+                self.nudge()
+
+        if held[0] is not None and (loop := self._evloop) is not None:
             with contextlib.suppress(RuntimeError):  # loop closed: nobody is listening
-                self._evloop.call_soon_threadsafe(
-                    self._evloop.call_later, max(0.0, until - time.time()), self.nudge)
+                loop.call_soon_threadsafe(arm)
 
     def is_snoozed(self, pane_id: str, now: float | None = None) -> bool:
         """Whether `pane_id` currently has an active snooze (for push serialization)."""
@@ -1032,8 +1038,8 @@ class Watcher:
             uid = pane_key(server, pane_id, pane_birth) if self.history else None
             if uid:
                 self._unsaved_snoozes[uid] = (server, until, ask_digest)
-            self._snoozes[pane_id] = (until, ask_digest, uid)
-            self._nudge_at(until)
+            self._snoozes[pane_id] = held = (until, ask_digest, uid)
+            self._nudge_at(pane_id, held)
             shown["snooze"] = {"until": until}
             self._bump_state_if_changed(self.states)
         self._write_snoozes()

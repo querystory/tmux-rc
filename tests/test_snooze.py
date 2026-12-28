@@ -112,21 +112,45 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until)[0] == "not_needs_you"
 
 
-def test_snooze_expiry_moves_the_version_without_a_publish(tmp_path: Path):
-    """Live re-sends the deck on a version move, so a lapsed snooze must make one itself."""
-    w, _ = _watcher(tmp_path)
+@pytest.mark.parametrize("restored", [False, True])
+def test_snooze_expiry_moves_the_version_without_a_publish(tmp_path: Path, restored: bool):
+    """Live re-sends the deck on a version move, so a lapsed snooze must make one itself,
+    be it new or restored from the last run's history."""
+    w, hist = _watcher(tmp_path)
 
-    async def expire() -> tuple[int, int]:
-        w._evloop = asyncio.get_running_loop()
-        assert w.snooze_pane("%4", time.time() + 0.05)[0] == "ok"
+    async def expire(w: Watcher) -> tuple[int, int]:
+        loop = asyncio.get_running_loop()
+        if restored:
+            assert w.snooze_pane("%4", time.time() + 0.2)[0] == "ok"  # no loop: no timer
+            w = _restarted(hist)
+            w._evloop = loop
+            _show(w)  # the restore arms it
+        else:
+            w._evloop = loop
+            assert w.snooze_pane("%4", time.time() + 0.2)[0] == "ok"
         v = w.state_version()
         assert w.digest()[0]["snoozed"]
-        return v, await w.wait_for_state_change(v, timeout=2.0)
+        after = await w.wait_for_state_change(v, timeout=2.0)
+        assert w.digest()[0]["needs_you"]
+        assert w.states[0]["snooze"]  # the pane itself was never republished
+        return v, after
 
-    v, after = asyncio.run(expire())
+    v, after = asyncio.run(expire(w))
     assert after > v
-    assert w.digest()[0]["needs_you"]
-    assert w.states[0]["snooze"]  # the pane itself was never republished
+
+
+def test_a_woken_snooze_moves_no_version_at_its_old_deadline(tmp_path: Path):
+    w, _ = _watcher(tmp_path)
+
+    async def wake() -> tuple[int, int]:
+        w._evloop = asyncio.get_running_loop()
+        assert w.snooze_pane("%4", time.time() + 0.05)[0] == "ok"
+        assert w.wake_pane("%4") == "ok"
+        v = w.state_version()
+        return v, await w.wait_for_state_change(v, timeout=0.3)
+
+    v, after = asyncio.run(wake())
+    assert after == v
 
 
 def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
