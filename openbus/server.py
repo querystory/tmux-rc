@@ -766,7 +766,9 @@ async def no_cache(request, call_next):
     # reading responses, so also refuse the blind writes (form posts, no-cors fetches) that
     # would still carry the front door's cookie. Resource loads stay open: a bundle needs
     # them, the API's GETs only read, and 'self' is unreliable in an opaque origin.
-    if path.startswith(("/scratch/", "/docs/mocks/", "/notes/")):
+    # By the path as asked too: a mount answers that one, its 404.html for a .. it refused.
+    if any(p.startswith(("/scratch/", "/docs/mocks/", "/notes/"))
+           for p in (path, request.url.path)):
         resp.headers["Content-Security-Policy"] = scratch.SANDBOX
         # A browser opening a page from a folder of scratch, in a tab or the app's viewer (not
         # the gallery, a loose file, a thumbnail or an asset, nor an agent's curl checking its

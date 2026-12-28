@@ -1009,7 +1009,6 @@ inbox.onsubmit = async (e) => {
 };
 function notesPage() { // at its index each time it is opened
   if (!$("dash-page").contains(notesFrame)) notesFrame.src = "/notes/";
-  inbox.hidden = $("notes-nav").hidden; // a link kept from when Notes was on
   return cardView("Notes", notesFrame, inbox);
 }
 // A gallery page, full screen over the app in a frame of its own (sandboxed by the daemon's CSP
