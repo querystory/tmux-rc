@@ -45,11 +45,12 @@ export function reportHtml(r, { licon, working = false, all = false, title = r.l
 // resolves to whether the command went out to that session. A /rename typed under a question
 // would land in its menu, so the title accepted is `queued` for its conversation until the pane
 // is next on screen free, even after a visit elsewhere; one that fails waits for a tap to retry.
-// A question the watcher is still confirming (`unconfirmed`) holds the keyboard as surely.
-const asking = (pane) => rawNeedsYou(pane) || !!pane.unconfirmed;
+// Whether a question may hold the keyboard: one shown, one the watcher is still confirming
+// (`unconfirmed`), or a pane not read yet since the daemon started (`unknown`).
+const asking = (pane) => rawNeedsYou(pane) || !!pane.unconfirmed || (pane.activity ?? "unknown") === "unknown";
 
 export function setupReport({ mount, live = (paint) => paint(), request, slow, licon, blocked, rename }) {
-  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "";
+  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = null, loads = 0, loading = false, head = "";
   const queued = new Map(); // `${pane_id} ${birth}` -> { title, session, failed }
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
@@ -62,7 +63,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     const working = !!pane && isRunning(pane);
     if (got && queued.get(key)?.session !== got.session_id) queued.delete(key); // another conversation now
     const q = queued.get(key), naming = q ? { title: q.title, waiting: !q.failed, names: [pane.agent_title] } : { names: [paneName(pane), pane.agent_title] };
-    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, byHand: pane.name, why: blocked(pane), ...naming }) + failed()
+    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent: sent && sent.session === got.session_id ? sent.title : "", byHand: pane.name, why: blocked(pane), ...naming }) + failed()
       : failed() || `<p class="muted">Reading this ${AGENTS[pane.tool]} session...</p>`;
     // Drawn apart: the spinner would start over with every change to the report under it.
     const top = `${licon("fileText", 16)}<span>Session report</span>${open && loading ? '<i class="acct-spin"></i><small>Loading</small>' : licon(open ? "chevronUp" : "chevronDown", 16)}`;
@@ -84,11 +85,11 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     queued.delete(at);
     rename(pane, title, session).then((ok) => {
       if (!ok) queued.set(at, { title, session, failed: true });
-      else if (key === at && got?.session_id === session) sent = title;
+      else if (key === at) sent = { title, session }; // shown only on that conversation's report
       if (key === at) render();
     });
   }
-  button.onclick = () => { open = !open; sent = ""; if (open) load(); else asked = ""; render(); };
+  button.onclick = () => { open = !open; sent = null; if (open) load(); else asked = ""; render(); };
   body.addEventListener("click", (e) => {
     if (e.target.closest("[data-all]")) { all = !all; render(); }
     if (e.target.closest("[data-retry]")) { load(); render(); }
@@ -103,7 +104,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     const was = key;
     pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
-    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = sent = ""; }
+    if (key !== was || mount.hidden) { open = all = false; got = sent = null; error = asked = ""; }
     const q = queued.get(key);
     if (q && !q.failed && !asking(pane) && !blocked(pane)) send(key, q.title, q.session);
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded

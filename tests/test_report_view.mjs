@@ -121,7 +121,7 @@ test("a reopening keeps its own answer, though the first one's arrives later", a
 
 test("the button renames the pane on screen, and stays when nothing went out or it may not", async () => {
   const went = []; let why = "You are offline.", sent = false;
-  const v = view([titled({ session_id: "s1" })], { blocked: () => why, rename: async (p, title, sid) => { went.push([p.pane_id, title, sid]); return sent; } });
+  const v = view([titled({ session_id: "s1" }), titled({ session_id: "s2" })], { blocked: () => why, rename: async (p, title, sid) => { went.push([p.pane_id, title, sid]); return sent; } });
   v.update(pane()); v.open(); await settle();
   await v.tap("[data-retitle]");
   assert.deepEqual(went, []);
@@ -131,6 +131,8 @@ test("the button renames the pane on screen, and stays when nothing went out or 
   sent = true; await v.tap("[data-retitle]");
   assert.deepEqual(went, Array(2).fill(["%4", "Garden bed plan", "s1"]));
   assert.match(v.body(), /Sent/);
+  v.update(pane({ state_since: 2 })); await settle(); // another conversation resumed there, with the same suggestion
+  assert.match(v.body(), /data-retitle/);
   v.update(pane({ title: "Garden bed plan" }));
   assert.match(v.body(), /Already its name/);
 });
@@ -145,7 +147,7 @@ test("under a question the title waits for it to end, past a visit elsewhere, an
   assert.deepEqual(went, []); // typed now, it would land in the question's menu
   assert.match(v.body(), /Garden bed plan.*Sent when the question is answered/s);
   v.update(pane({ pane_id: "%9" })); // another pane meanwhile
-  v.update(pane({ ...byHand, unconfirmed: "Which bed?" })); // back, and a next question not yet confirmed
+  for (const unsure of [{ unconfirmed: "Which bed?" }, { activity: "unknown" }]) v.update(pane({ ...byHand, ...unsure })); // back: a next question not yet confirmed, or no read since a restart
   assert.deepEqual(went, []);
   v.update(pane(byHand)); await settle(); // the question is gone
   assert.deepEqual(went.map(([p, ...a]) => [p.pane_id, p.name, ...a]), [["%4", "my beds", "Garden bed plan", "s1"]]); // the name set by hand untouched

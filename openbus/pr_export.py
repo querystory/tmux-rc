@@ -149,7 +149,7 @@ class Export:
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
-        self._titles: tuple = (None, {})
+        self._titles: tuple = (None, {}, set())  # when read, its rows, their repositories
 
     def look_up(self, refs: set[tuple[str, int]]) -> None:
         """Find `refs` in the files, read again only if they changed or one of these was not
@@ -175,15 +175,14 @@ class Export:
             try:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
-                    self._titles = (seen, _titles(folder))
+                    self._titles = (seen, rows := _titles(folder), {repo for repo, _ in rows})
                 fresh = FILES[0] not in self._failed  # else _copy kept the copy from before
             # A half-written row (a cell missing) raises AttributeError or TypeError.
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
                 fresh = False
-            seen, rows = self._titles
-            repos = {repo for repo, _ in rows}
+            seen, rows, repos = self._titles
             return ({r: rows[k] for r in refs if (k := (r[0].lower(), r[1])) in rows}, fresh,
                     [r for r in refs if seen is not None and r[0].lower() not in repos])
 
