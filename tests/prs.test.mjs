@@ -6,9 +6,10 @@ import { readFileSync } from "node:fs";
 const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
-const { span, footprint, chips, diffLines, total, setupPrEntries } = await import(entry);
-const { find, SORTS, stale, within, bySession } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { span, footprint, chips, diffLines, total, setupPrEntries, outstanding, issues } = await import(entry);
+const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
+const { sendIntent } = await import("../web/m/pane-model.js");
 
 test("the folded line counts what it holds, finished work first", () => {
   const prs = ["wait", "ready", "notlive", "fix", "ready", "wait"].map((state) => ({ state }));
@@ -108,4 +109,66 @@ test("a pane's PR row shows its lines once an ask that failed is asked again, an
     entries.paint(node, { ...pr, size: {} }, "list");
     assert.doesNotMatch(markup, /pr-add|pr-del/);
   } finally { Date.now = now; }
+});
+
+test("a Later reads the simple times people type, and anything else as the next 10pm", () => {
+  const now = new Date(2026, 11, 24, 15, 0), at = (said) => new Date(later(said, now) * 1000), hm = (d) => [d.getDate(), d.getHours(), d.getMinutes()];
+  assert.deepEqual(hm(at("tonight")), [24, 22, 0]);
+  assert.deepEqual(hm(at("whenever it's quiet")), [24, 22, 0]);
+  assert.deepEqual(hm(at("after 10:30pm")), [24, 22, 30]);
+  assert.deepEqual(hm(at("9am")), [25, 9, 0]); // passed today: tomorrow's
+  assert.deepEqual(hm(at("tomorrow")), [25, 9, 0]);
+  assert.deepEqual(hm(at("Saturday")), [26, 9, 0]); // the 24th is a Thursday
+  assert.equal(later("in 3h", now), now / 1000 + 3 * 3600);
+  assert.equal(later("in 2 days", now), now / 1000 + 2 * 86400);
+  for (const vague of ["in 1.5h", "after release 2", "25:00", "in 3 months", "10:30:45", "0pm", "10:30p", "10:30 p", "10:30 pmish", "10:30 pm on", "tomorrow at 9am on friday", "Monday at 9am on Thursday", "tonight at 9am on Friday", "tonight, tomorrow at 9am", "Thursday/Friday at 9am"]) assert.deepEqual(hm(at(vague)), [24, 22, 0], vague);
+  assert.deepEqual(hm(at("22:15")), [24, 22, 15]);
+  assert.deepEqual(hm(at("saturday at 10 pm")), [26, 22, 0]);
+  assert.deepEqual(hm(at("tomorrow, at 9am.")), [25, 9, 0]);
+  assert.deepEqual(hm(at("this Thursday at 10pm")), [24, 22, 0]); // today, still ahead
+  assert.deepEqual(hm(at("next Thursday at 10pm")), [31, 22, 0]);
+  assert.deepEqual(hm(at("Thursday at 9am")), [31, 9, 0]); // passed today
+});
+
+test("a Later on another day keeps its time over today's clock change", () => {
+  const was = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  try {
+    const now = new Date(2026, 2, 8, 11, 0); // 2:30am was skipped this morning
+    for (const [said, day] of [["tomorrow at 2:30am", 9], ["2:30am", 9], ["Tuesday at 2:30am", 10]]) assert.equal(later(said, now), new Date(2026, 2, day, 2, 30) / 1000, said);
+  } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
+});
+
+test("a hold's task fixes the PR and turns the reason into a rule", () => {
+  const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 };
+  assert.match(task(p, "too big"), /^The user held .*#7\): too big\. Fix it, push, rerun qs-review\. Then turn the reason into one general rule/);
+  assert.match(task(p, "risky", 1798000000), /left unmerged until .*: risky\. If that reason is a general one/);
+});
+
+test("a hold's task is one line the app may send, however long the reason; a page may not", () => {
+  const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 }, panes = [{ pane_id: "%1", tool: "claude" }, { pane_id: "%2", tool: null }];
+  const send = (text, pane, most) => sendIntent({ intent: "send", pane, text }, panes, most);
+  for (const until of [null, 1798000000]) {
+    const text = task(p, `Split it.\nThen${" again".repeat(330)}`, until);
+    assert.match(text, /Split it\. Then again/);
+    assert.equal(send(text, "%1", 4000)?.text, text);
+    assert.equal(send(text, "%1"), null);
+  }
+  assert.equal(send("hi", "%2", 4000), null); // still never to a shell
+});
+
+test("what is outstanding before a merge: open threads, the latest findings by level, and commits no review saw", () => {
+  const finding = (level) => ({ level, title: "t", text: "", path: "a.py", url: "u" });
+  const pr = { state: "fix", why: "4 unresolved threads", threads: 4, review: { qs: { behind: 2, fix: true, findings: ["P2", "P2", "P1", "P3"].map(finding) }, copilot: { behind: 1 } } };
+  assert.deepEqual(issues(pr, { fix: "Needs a fix" }), ["4 unresolved threads", // its why, said once
+    "qs-review found 3 to fix (1 P1, 2 P2), but hasn't seen the last 2 commits"]); // Copilot's lag counts only where qs-review doesn't run
+  assert.equal(outstanding(pr).at(-2)[1], "Copilot reviewed, but hasn't seen the latest commit");
+  const clean = { state: "ready", why: "reviewed and clean", threads: 0, review: { qs: { behind: 0, fix: false, findings: [] }, copilot: null } };
+  assert.deepEqual(issues(clean), []);
+  assert.deepEqual(outstanding(clean).map(([, said]) => said), ["ready: reviewed and clean", "No unresolved threads", "qs-review clean on the latest commit", "CI: not in the export"]);
+  assert.deepEqual(issues({ ...clean, threads: null, review: { qs: null, copilot: { behind: null } } }), ["Over 100 review threads; can't tell if all are resolved", "Copilot reviewed, on a commit unknown here (no clone)"]);
+  assert.deepEqual(issues({ ...pr, state: "fix", why: "conflicts with main" }, { fix: "Needs a fix" }).slice(0, 2), ["Needs a fix: conflicts with main", "4 unresolved threads"]);
+  assert.deepEqual(issues({ ...clean, state: "fix", why: "4 unresolved threads", threads: 4, changes: ["ana"], review: { qs: { behind: 0, fix: true, findings: [] }, copilot: null } }),
+    ["4 unresolved threads", "Changes requested by ana", "qs-review's latest round isn't clean on the latest commit"]); // a blocker the why leaves out, and a round that can't be read
+  assert.equal(outstanding({ state: "wait" }), null); // nothing known of it: no list
 });

@@ -4,7 +4,6 @@ service answers with."""
 
 import io
 import json
-import subprocess
 import urllib.error
 
 import pytest
@@ -13,6 +12,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, plan_usage, teleport
+from tests.helpers import git
 
 SID = "session_01ExampleSeedPlanner"
 SESSION = {"id": "cse_01ExampleSeedPlanner", "title": "Seed  planner\nfrost dates", "config": {
@@ -56,8 +56,8 @@ def test_the_command_fetches_the_branch_then_teleports_into_a_worktree():
 
 
 def _repo(path, origin):
-    subprocess.run(["git", "init", "-q", str(path)], check=True)
-    subprocess.run(["git", "-C", str(path), "remote", "add", "origin", origin], check=True)
+    git(path.parent, "init", "-q", path)
+    git(path, "remote", "add", "origin", origin)
     return str(path)
 
 
@@ -101,7 +101,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(T, "server_path", lambda: "/nonexistent")
     monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c)
     monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
-    monkeypatch.setattr(T, "show_env", lambda session=None:  # the session's default account
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_:  # the session's default account
                         {"CLAUDE_CONFIG_DIR": str(tmp_path)} if session else {})
     monkeypatch.setattr(S.agent_history, "recent_dirs", lambda: [str(tmp_path / "planner")])
     monkeypatch.setattr(S, "_audit", lambda *a, **k: None)
@@ -112,7 +112,7 @@ def test_teleport_opens_the_window_in_the_sessions_checkout(client, tmp_path, mo
     _signed_in(tmp_path, monkeypatch, SESSION)
     here = _repo(tmp_path / "planner", "https://github.com/example-org/seed-planner.git")
     calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), "%42")[1])
+    monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%42")[1])
     r = client.post("/api/teleport", json={"session": "work", "cloud": f"claude.ai/code/{SID}"})
     assert r.status_code == 200, r.text
     assert r.json() == {"ok": True, "pane_id": "%42", "repo": "example-org/seed-planner",
@@ -138,11 +138,11 @@ def test_the_lookup_and_the_launch_share_one_account_under_tmuxs_home(
     monkeypatch.setenv("HOME", at("daemon"))
     (tmp_path / creds).mkdir(parents=True)
     _signed_in(tmp_path / creds, monkeypatch, {"title": "Notes"})
-    monkeypatch.setattr(T, "show_env", lambda session=None: {"HOME": at("tmux")}
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {"HOME": at("tmux")}
                         if session is None else {"CLAUDE_CONFIG_DIR": at(var)})
     monkeypatch.setattr(S.accounts, "find", lambda d, p: {"dir": d, "default": True})
     calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), "%42")[1])
+    monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%42")[1])
     body = {"session": "work", "cloud": SID, **({"account": account} if account else {})}
     assert client.post("/api/teleport", json=body).status_code == 200
     argv = calls[0][calls[0].index("--") + 1:]
@@ -153,16 +153,16 @@ def test_the_lookup_and_the_launch_share_one_account_under_tmuxs_home(
 def test_single_pane_mode_opens_no_window(client, monkeypatch):
     """The watcher publishes only TMUXRC_TARGET, so the new window could never be shown."""
     monkeypatch.setenv("TMUXRC_TARGET", "%3")
-    monkeypatch.setattr(T, "_run", lambda argv: pytest.fail("must not run"))
+    monkeypatch.setattr(T, "_run", lambda argv, **_: pytest.fail("must not run"))
     r = client.post("/api/teleport", json={"session": "work", "cloud": SID})
     assert r.status_code == 409 and "single-pane" in r.json()["detail"], r.text
 
 
 def test_a_title_ending_in_a_semicolon_does_not_end_the_tmux_command(monkeypatch):
     calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: (calls.append(argv), "%1")[1])
+    monkeypatch.setattr(T, "_run", lambda argv, **_: (calls.append(argv), "%1")[1])
     T.new_window("work", "Sort the seed list;", ["claude"])
-    assert calls[0][calls[0].index("-n") + 1] == "Sort the seed list\\;"
+    assert calls[-1][calls[-1].index("-n") + 1] == "Sort the seed list\\;"
 
 
 @pytest.mark.parametrize(("body", "reply", "status", "says"), [
@@ -178,6 +178,6 @@ def test_a_title_ending_in_a_semicolon_does_not_end_the_tmux_command(monkeypatch
 ])
 def test_a_refusal_opens_no_window(client, tmp_path, monkeypatch, body, reply, status, says):
     _signed_in(tmp_path, monkeypatch, reply)
-    monkeypatch.setattr(T, "_run", lambda argv: pytest.fail("must not run"))
+    monkeypatch.setattr(T, "_run", lambda argv, **_: pytest.fail("must not run"))
     r = client.post("/api/teleport", json={"session": "work", **body})
     assert r.status_code == status and says in r.json()["detail"], r.text
