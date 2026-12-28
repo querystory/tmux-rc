@@ -18,7 +18,7 @@ ABOUT = 4000  # characters of the description
 def evidence(f: dict) -> tuple[str, list[str]] | None:
     """What the model reads of PR `f` (Board.found), and the files it reads in part or not
     at all; None when git can't read them. One git call: its files come in numstat's order."""
-    whole = git(f["clone"], "-c", LARGE, *_DIFF, f["at"]) or ""
+    whole = git(f["clone"], "-c", LARGE, *_DIFF, "--submodule=short", f["at"]) or ""
     sections = [f"diff --git {s}" for s in f"\n{whole}".split("\ndiff --git ")[1:]]
     if not f["files"] or len(sections) != len(f["files"]):
         return None
