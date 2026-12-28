@@ -26,7 +26,7 @@ export function warning(n, src) {
     lack.length ? `The copies start from the last commit, without your ${lack.join(", ").replace(/, (?=[^,()]*(\([^)]*\))?$)/, " and ")}.` : ""].filter(Boolean);
 }
 
-export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, accounts, states, notice, open, link, pages, copy, go, launch }) {
+export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, accounts, states, live = (paint) => paint(), notice, open, link, pages, copy, go, launch }) {
   let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, listTop = 0,
      quick = {}, asking = null; // what a quick read takes here; the run one was asked of from this page
   const opened = new Set(), failed = {}, card = document.createElement("div");
@@ -63,6 +63,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   }
   // An agent that went at once leaves nothing else to say why.
   const exited = (e) => (e.exit ? `<div class="sbs-exit"><p>Exited with code ${e.exit.code}.${e.exit.output ? " The last it showed:" : ""}</p>${e.exit.output ? `<pre>${esc(e.exit.output)}</pre>` : ""}</div>` : "");
+  const openPane = (p) => (p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : "");
   const standing = (p, says) => (p && needsYou(p) ? `<span class="sbs-need">${licon("alert", 12)}${esc(says)}</span>` : esc(says));
   function entry(run, e, n) {
     const f = facts[`${run.id}/${n}`], p = paneOf(e), picked = run.pick === n, dis = busy ? " disabled" : "";
@@ -72,7 +73,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     // An idle agent with no page can be asked for a report.
     const asks = askable(e) ? `<button type="button" class="sbs-ask-report" data-request="${n}"${dis}>${licon("fileText", 16)}Ask for a report</button>` : "";
     const acts = picked ? next(run, e, f, p, n)
-      : `<div class="stale-acts">${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}${!e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
+      : `<div class="stale-acts">${openPane(p)}${!e.error ? `<button type="button" class="${run.pick == null ? "primary" : ""}" data-pick="${n}"${dis}>${licon("check", 16)}Pick</button>` : ""}</div>`;
     const head = `${logo(e.icon, 20)}<div><h3>${esc(named(run, e))}</h3><small>${about}</small></div>${picked ? `<span class="stale-chip done">${licon("circleCheck", 12)}Picked</span>` : ""}`;
     const made = `${e.error ? `<p>${esc(e.error)}</p>` : `${produced(e, `${run.id}/${n}/reply`, n, says)}${asks}`}${exited(e)}`, body = picked ? acts + where(e, f, p, n) + made : made + acts, fold = `${run.id}/${n}/other`;
     // Once one is picked the others are a row each, so what comes next is on the screen.
@@ -94,13 +95,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const draftFor = (run, e, f, how) => (!f?.pushable || !f.commits ? "" : how === "started"
     ? `I picked the work on this branch. Read what changed since ${run.base.slice(0, 7)}, then push the branch and open a draft pull request for it.`
     : "I picked your version. Push its branch and open a draft pull request for it.");
+  // A run as a tap's answer has it. A list asked for before that tap knows nothing of it: the next state lists again.
+  const took = (run) => { lists++; loading = false; stamp = null; runs = runs.map((r) => (r.id === run.id ? run : r)); };
   async function carryOn(n) {
     const run = current(), e = run.entries[n], f = facts[`${run.id}/${n}`];
     busy = "continue"; render();
     try {
       const got = await request(`/api/side-by-side/${run.id}/continue`, JSON_POST({ entry: n }), slow);
-      lists++; loading = false; stamp = null; busy = false;
-      runs = runs.map((r) => (r.id === run.id ? got.run : r));
+      took(got.run); busy = false;
       go(got.pane, draftFor(run, e, f, got.how));
     } catch (err) { busy = false; notice(err.detail || err.message, 10000); render(); }
   }
@@ -130,10 +132,10 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   // every answer under its agent, a table of questions.
   function reading(run, who) {
     const { findings, opinion, unread, cut } = run.read, of = (kind) => findings.filter((f) => f.kind === kind), read = run.entries.map((_, n) => n).filter((n) => !unread.includes(n));
-    const points = (kind, title) => (of(kind).length ? `<section><h4>${title}</h4><ul>${of(kind).map((f) => `<li>${esc(f.point)}</li>`).join("")}</ul></section>` : "");
+    const points = (kind, title, item = (f) => esc(f.point)) => (of(kind).length ? `<section><h4>${title}</h4><ul>${of(kind).map((f) => `<li>${item(f)}</li>`).join("")}</ul></section>` : "");
     const said = (f) => [...new Set(read.map((n) => f.answers[n]?.answer).filter(Boolean))].map((a) => `<span class="cmp-said">${read.filter((n) => f.answers[n]?.answer === a).map(who).join("")}<b>${esc(a)}</b></span>`).join("");
-    const short = `<div class="cmp-short"><div>${points("agree", "They agree")}${of("differ").length ? `<section><h4>They differ</h4><ul>${of("differ").map((f) => `<li><b>${esc(f.question)}</b>${said(f)}</li>`).join("")}</ul></section>` : ""}</div>
-      <div>${of("some").length ? `<section><h4>Only some noticed</h4><ul>${of("some").map((f) => `<li>${esc(f.point)}<span class="cmp-said">${read.filter((n) => f.answers[n]).map(who).join("")}</span></li>`).join("")}</ul></section>` : ""}${points("gap", "They all missed")}</div></div>`;
+    const short = `<div class="cmp-short"><div>${points("agree", "They agree")}${points("differ", "They differ", (f) => `<b>${esc(f.question)}</b>${said(f)}`)}</div>
+      <div>${points("some", "Only some noticed", (f) => `${esc(f.point)}<span class="cmp-said">${read.filter((n) => f.answers[n]).map(who).join("")}</span>`)}${points("gap", "They all missed")}</div></div>`;
     const cell = (f) => (_, n) => { const a = f.answers[n]; return `<div role="cell">${a ? `<b>${esc(a.answer)}</b><small>“${esc(a.quote)}”</small>` : `<span class="muted">${unread.includes(n) ? "Nothing to read" : cut.includes(n) ? "Not in the part read" : "Doesn't say"}</span>`}</div>`; };
     const row = (cells, as) => `<div class="cmp-cells" ${as} style="--of:${run.entries.length}">${cells.join("")}</div>`;
     const table = `<div class="cmp-table" role="table" aria-label="Answers by agent">${row([`<span role="columnheader" aria-label="Question"></span>`, ...run.entries.map((_, n) => `<div role="columnheader">${who(n)}</div>`)], 'role="row"')}${KINDS.map(([kind, title]) => (of(kind).length ? `<section role="rowgroup" aria-label="${title}"><h4>${title}</h4>${of(kind).map((f) => `<div class="cmp-q" role="row"><b role="rowheader">${esc(f.question)}</b>${row(run.entries.map(cell(f)), 'role="none"')}</div>`).join("")}</section>` : "")).join("")}</div>`;
@@ -145,7 +147,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   function reviewer(run) {
     const e = run.review, p = paneOf(e), says = state(e), working = p && isRunning(p);
     const about = e.error ? "" : [standing(p, says || (ready(e) ? "Done" : "")), (working || says === "Starting") && e.transcripts ? "reading transcripts too" : "", !working && e.took ? esc(span(e.took)) : ""].filter(Boolean).join(" · ");
-    return `<div class="cmp-agent"><div class="stale-head">${logo(e.icon, 20)}<div><b>${esc(named(run, e))}</b><small>${about}</small></div>${p ? `<a data-go="${esc(p.pane_id)}">${licon("terminal", 16)}Open pane</a>` : ""}</div>
+    return `<div class="cmp-agent"><div class="stale-head">${logo(e.icon, 20)}<div><b>${esc(named(run, e))}</b><small>${about}</small></div>${openPane(p)}</div>
       ${e.error ? `<p>${esc(e.error)}</p>` : working && !ready(e) ? `<div class="cmp-busy" role="status"><span class="acct-spin"></span>${esc(paneHeadline(p) || "Working")}</div>` : produced(e, `${run.id}/review/reply`, run.entries.length, says)}${exited(e)}</div>`;
   }
   function comparison(run) {
@@ -164,8 +166,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   async function quickRead(id) {
     asking = id; delete failed[id]; render();
     try {
-      const run = await request(`/api/side-by-side/${id}/read`, JSON_POST({}), slow);
-      lists++; loading = false; stamp = null; runs = runs.map((r) => (r.id === id ? run : r));
+      took(await request(`/api/side-by-side/${id}/read`, JSON_POST({}), slow));
     } catch (err) { failed[id] = err.detail || "The answer did not reach this page. If it was made, it will show here."; load(); }
     asking = null; render();
     if (at === id && !failed[id]) card.querySelector(".cmp")?.scrollIntoView({ block: "start" });
@@ -258,16 +259,14 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (!got) { stamp = null; return; } // so the next state asks again
     ({ runs, most, longest = Infinity, server, quick = {} } = got);
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
-    render();
+    live(render); // its row stands above the list
   }
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
   const first = () => { if (panes && !loading && card.isConnected && current() && readFor !== current().id) read(); };
   async function act(path, body, id = at) {
     busy = path; render();
     try {
-      const run = await request(`/api/side-by-side/${id}/${path}`, JSON_POST(body), slow);
-      lists++; loading = false; stamp = null; // a list asked for before this tap knows nothing of it: the next state lists again
-      runs = runs.map((r) => (r.id === run.id ? run : r));
+      took(await request(`/api/side-by-side/${id}/${path}`, JSON_POST(body), slow));
     } catch (err) { notice(err.detail || err.message, path === "commit" ? 20000 : 6000); } // a hook's reason takes reading
     busy = false; render(); read();
   }
@@ -397,8 +396,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     const run = reviewing, [p] = picks, mine = opens;
     starting = true; say(""); paint();
     try {
-      const got = await request(`/api/side-by-side/${run.id}/review`, JSON_POST({ launcher: p.label, model: p.model, account: p.account || undefined, transcripts: q("#compare-transcripts input").checked, usual: src.accounts }), slow);
-      lists++; loading = false; stamp = null; runs = runs.map((r) => (r.id === run.id ? got : r));
+      took(await request(`/api/side-by-side/${run.id}/review`, JSON_POST({ launcher: p.label, model: p.model, account: p.account || undefined, transcripts: q("#compare-transcripts input").checked, usual: src.accounts }), slow));
       if (mine === opens && dialog.open) dialog.close();
       render(); card.querySelector(".cmp-agent")?.scrollIntoView({ block: "center" });
     } catch (err) { (mine === opens && dialog.open ? say : notice)(err.detail || "Sending could not be confirmed. Check the list before trying again."); load(); look(true); accounts().refresh().then(paint); }
