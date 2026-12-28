@@ -727,7 +727,7 @@ def main(args: list[str]) -> str | None:
     if wrong := problems(data, panes, run.get("pane")) + unplaced(data, listed) + holding(held):
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
-    _, held, unsure = deciding(url)  # again after those lookups: a hold put on meanwhile stands
+    held = deciding(url)[1]  # again after those lookups: a hold put on meanwhile stands
     if wrong := holding(held) + [
             f"{ref} is {p['state'].lower()} now: check what still needs the person"
             for ref, p in prs.items() if p and p["state"] != "OPEN"] + [
