@@ -378,11 +378,12 @@ def test_a_reconnect_restores_the_screen_transcript_as_quoted_context(monkeypatc
     they see: "yes" must reach the model with the question it answers, as text that carries
     no call, result or approval, and the card says the context was restored."""
     s = _Fake([_type("yes"), ("Sent yes to work.", [])])
-    kept = s.restore([{"role": "user", "text": "which session had the oom?"},
-                      {"role": "model", "text": "The rate-limit one. Want me to reopen it?"},
-                      {"role": "tool", "text": "read_pane work: ok"},
-                      {"role": "approve", "text": "ok"}, "junk"])
-    assert kept == 3  # a role the client never sends, or no row at all, is dropped
+    kept = asyncio.run(s.restore([
+        {"role": "user", "text": "which session had the oom?"},
+        {"role": "model", "text": "The rate-limit one. Want me to reopen it?"},
+        {"role": "tool", "text": "read_pane work: ok"},
+        {"role": "approve", "text": "ok"}, {"role": ["user"], "text": "x"}, "junk"]))
+    assert kept == 3  # a role the client never sends, a malformed one, or no row, is dropped
     frames, _, typed = _turn(s, "yes", monkeypatch, ok=True)
     first = s.history[0][1]
     assert first.startswith("[Restored conversation]") and first.endswith("\n\nyes")
@@ -391,12 +392,14 @@ def test_a_reconnect_restores_the_screen_transcript_as_quoted_context(monkeypatc
     card = next(f for f in frames if f["type"] == "propose")
     assert card["warn"] == C.CAUTION_RESTORED
     assert typed == [("%1", "yes", True, True)]
-    assert s.restore([{"role": "user", "text": "late"}]) == 0  # never over live history
+    late = [{"role": "user", "text": "late"}]
+    assert asyncio.run(s.restore(late)) == 0  # never over live history
 
 
 def test_restored_text_is_bounded_to_its_tail():
     s = _Fake([])
-    s.restore([{"role": "user", "text": "x" * C.RESTORED_CHARS}, {"role": "model", "text": "end?"}])
+    asyncio.run(s.restore([{"role": "user", "text": "x" * C.RESTORED_CHARS},
+                           {"role": "model", "text": "end?"}]))
     assert "(earlier turns omitted)" in s._restored and s._restored.count("x") < C.RESTORED_CHARS
 
 

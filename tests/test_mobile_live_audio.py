@@ -820,24 +820,33 @@ def test_chat_shows_a_working_row_until_each_turn_is_answered():
 
 
 def test_a_reconnect_hands_back_a_line_per_tool_call():
-    """A dropped connection lost what the assistant had read: the reconnect's transcript
-    carries a line per tool call, kept in the log unseen, in its place among the turns."""
+    """A dropped voice connection lost what the assistant had read: the reconnect's
+    transcript carries a line per tool call, kept in the log unseen, in its place among the
+    turns. An unseen line neither splits the reply from its Open button nor evicts a turn,
+    and the log says the conversation was handed back only once the daemon says so."""
     _run_live(r"""
 (async () => {
   const log = document.getElementById('voice-log');
-  await live.refresh();
-  document.getElementById('chat').onclick(); await flush();
+  await document.getElementById('voice-start').onclick();
   const say = (socket, message) => socket.onmessage({data: JSON.stringify(message)});
   say(sockets[0], {type: 'status', status: 'listening'});
-  say(sockets[0], {type: 'transcript', role: 'user', text: 'the plan?', new_segment: true});
-  say(sockets[0], {type: 'tool', text: 'read_scratch orchard-plan: ok'});
-  say(sockets[0], {type: 'transcript', role: 'model', text: 'It lists three steps.'});
-  assert.equal(log.children.find((row) => row.dataset.role === 'tool').hidden, true);
+  say(sockets[0], {type: 'transcript', role: 'user', text: 'open work', new_segment: true});
+  say(sockets[0], {type: 'open_pane', pane_id: '%1', label: 'work'});
+  say(sockets[0], {type: 'tool', text: 'open_pane work: button_shown'});
+  say(sockets[0], {type: 'transcript', role: 'model', text: 'Tap to open it.'});
+  for (let i = 0; i < 45; i++) say(sockets[0], {type: 'tool', text: `read_pane work: ok ${i}`});
+  const shown = log.children.filter((row) => !row.hidden);
+  assert.deepEqual(shown.map((row) => row.said), ['open work', 'Tap to open it.']);
+  assert.ok(shown[1].querySelector('.voice-open'));  // the reply kept its Open button
   sockets[0].readyState = 3; sockets[0].onclose({code: 1006});
   const backoff = [...timers]; timers.clear(); backoff.forEach((fn) => fn());
   say(sockets[1], {type: 'status', status: 'listening'});
-  const resumed = JSON.parse(sockets[1].sent[0]).transcript;
-  assert.deepEqual(resumed.map((row) => row.role), ['user', 'tool', 'model']);
+  const resumed = sockets[1].sent.map(JSON.parse).find((f) => f.action === 'resume').transcript;
+  assert.equal(resumed.filter((row) => row.role === 'tool').length, 40);
+  assert.equal(resumed.at(-1).text, 'read_pane work: ok 44');
+  assert.ok(!log.children.some((row) => row.dataset.role === 'note'));  // not yet taken
+  say(sockets[1], {type: 'restored'});
+  assert.match(log.children.at(-1).said, /has the conversation above/);
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 

@@ -306,7 +306,7 @@ def test_open_pane_offers_a_button_and_never_touches_the_pane(monkeypatch, text)
         "status": "button_shown", "pane": "work · claude in dev",
         "reason": "the user taps it to open; nothing is open yet"}
     assert typed == [] and w.reparsed == []
-    assert ws.tools == ["open_pane work: button_shown"]  # the line a reconnect hands back
+    assert ws.tools == ["open_pane work · claude in dev: button_shown"]  # for a reconnect
 
 
 def test_open_pane_finds_a_window_opened_before_the_watcher_saw_it(monkeypatch):
@@ -583,6 +583,7 @@ def test_a_card_survives_its_connection_dropping(monkeypatch, ok, drop, cards):
     # The new session's next turn is on the pane the send reached; a Cancel moves nothing.
     assert (focus is not None and "(id=%1)" in focus) is ok
     assert ws.sent[0] == ws.sent[-1] == {"type": "decided", "id": proposal, "ok": ok}
+    assert len(ws.tools) == 1 and ws.tools[0].startswith("type_in_pane work")  # for a reconnect
     assert typed == ([(("%1", "rebase", True, True), {"expected_pid": "4242"})] if ok else [])
     assert audits[-1]["consent"] == ("approved" if ok else "declined")
     assert L._parked == {}  # answered once

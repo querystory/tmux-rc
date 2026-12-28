@@ -181,15 +181,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       .map((row) => ({ role: row.dataset.role, text: row.said })).filter((row) => row.text.trim()); // an Open-only row says nothing
     if (!transcript.length) return;
     current.ws.send(JSON.stringify({ action: "resume", transcript }));
-    // A quiet status line, not an error: nothing failed. One per run of reconnects.
-    if (lastRow()?.dataset.role !== "note") add("note", "Reconnected: the assistant has the conversation above");
   }
   const lastRow = () => typing.isConnected ? typing.previousElementSibling : log.lastElementChild;
   // The open bubble a voice's next words join: its own latest, past any rows of the other
   // voice. Speech is full duplex (a backchannel under the user, both captions streaming at
   // once), so growing only the last row made a new bubble at every switch, a word in each.
   function voiceRow(role) {
-    for (let row = lastRow(); ["user", "model"].includes(row?.dataset.role) && !row.dataset.done; row = row.previousElementSibling)
+    for (let row = lastRow(); row?.hidden || ["user", "model"].includes(row?.dataset.role) && !row.dataset.done; row = row.previousElementSibling)
       if (row.dataset.role === role) return row;
   }
   function add(role, message, newSegment = false, images = []) {
@@ -197,7 +195,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     let row = !newSegment && voiceRow(role);
     if (!row) {
       row = document.createElement("div"); row.className = "voice-entry";
-      row.dataset.role = role;
+      row.dataset.role = role; row.hidden = role === "tool"; // a tool line is kept for restore, unseen
       row.classList.add(["user", "model", "typed", "error", "propose", "note"].includes(role) ? role : "model");
       const heading = document.createElement("strong");
       heading.textContent = { user: "You", model: "Assistant", typed: "Sent to terminal", error: "Connection", propose: "Wants to act" }[role] || "Assistant";
@@ -212,7 +210,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (!dialog.open && !["user", "note", "tool"].includes(role)) unread = true; // not the user's own echo, nor a status line
     // Oldest first, but never a proposal still waiting on the user: the daemon would wait
     // forever for a Send/Cancel that is no longer on screen.
-    for (let old; log.children.length - typing.isConnected > TRANSCRIPT_ROWS && (old = [...log.children].find((r) => r !== typing && !r.querySelector(".voice-actions")));) old.remove();
+    // Unseen tool lines have a budget of their own, so they never evict what the user sees.
+    const rows = () => [...log.children].filter((r) => r !== typing && r.hidden === row.hidden);
+    for (let old; rows().length > TRANSCRIPT_ROWS && (old = rows().find((r) => !r.querySelector(".voice-actions")));) old.remove();
     if (follow) log.scrollTop = log.scrollHeight;
     badge();
     return row;
@@ -560,7 +560,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.turns = message.refused ? Math.max(0, current.turns - 1) : 0;
         add("error", message.message);
       }
-      else if (message.type === "tool") add("tool", message.text, true).hidden = true; // for restore
+      else if (message.type === "tool") add("tool", message.text, true);
+      // A quiet status line, not an error: nothing failed. Only once the daemon took the
+      // history (a provider without restore never says so). One per run of reconnects.
+      else if (message.type === "restored") { if (lastRow()?.dataset.role !== "note") add("note", "Reconnected: the assistant has the conversation above"); }
       else if (message.type === "propose") propose(current, message);
       else if (message.type === "open_pane") offer(message);
       else if (message.type === "expired") settle(current, message.id, "Expired");

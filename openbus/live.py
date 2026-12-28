@@ -568,11 +568,19 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         # The phone shows what the voice did not do too: the voice may not say so (GPT-Live's
         # stays quiet while its backend retries).
         await _not_sent(websocket, watcher, call, result)
-    if known:  # a line the phone keeps, unseen, for a reconnect to hand back (live_chat.restored)
-        where = _labels(watcher).get(rec.get("pane_id")) or rec.get("detail") or ""
-        await websocket.send_json({"type": "tool", "text": " ".join(filter(None, (
-            fc.name, where))) + f": {result['status']}"})
+    if known:
+        await _history(websocket, watcher, fc.name, rec, result)
     await session.send_tool_result(fc, result)
+
+
+async def _history(websocket, watcher, name: str, rec: dict, result: dict) -> None:
+    """A line the phone keeps, unseen, for a reconnect to hand back (live_chat.restored):
+    the tool, the pane as the prompt names it (two "tests" windows stay apart), the outcome."""
+    digest = watcher.digest()
+    d = next((d for d in digest if d["pane_id"] == rec.get("pane_id")), None)
+    where = _pane_name(d, digest) if d else rec.get("detail") or ""
+    await websocket.send_json({"type": "tool", "text": " ".join(filter(None, (
+        name, where))) + f": {result['status']}"})
 
 
 async def _not_sent(websocket, watcher, call, result: dict) -> None:
@@ -820,6 +828,7 @@ async def _resume(websocket: WebSocket, proposal: str, parked: tuple, ok: bool,
                                  _act(websocket, None, call, watcher, meter, rec, ok, pid))
         if ok:  # the model that could explain a refusal went with the old connection
             await _not_sent(websocket, watcher, call, result)
+        await _history(websocket, watcher, call.name, rec, result)
     finally:
         _audit_call(meter, call.name, result, started, rec)
 
@@ -1715,8 +1724,11 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                 await _transcript(websocket, meter, "user", text, new_segment=True,
                                   images=len(images))
         elif action == "resume" and hasattr(session, "restore"):  # a reconnect
-            logger.info("[live] chat context restored: %d rows",
-                        session.restore(data.get("transcript")))
+            # Awaited before the next action is read: the turn after it has the history.
+            kept = await session.restore(data.get("transcript"))
+            logger.info("[live] context restored: %d rows", kept)
+            if kept:  # the phone says so only now: a session without restore() keeps quiet
+                await websocket.send_json({"type": "restored"})
         elif action == "approve":  # the user's Send / Cancel on a proposed action
             proposal, ok = str(data.get("id")), data.get("ok") is True
             answer = meter.approvals.get(proposal)

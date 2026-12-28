@@ -65,7 +65,8 @@ pane, or press a control key. The backend owns targeting and tool execution.
 Delegate when the user asks about a pane, asks you to act, says yes to an action you
 offered, or corrects a request.
 Pass the user's complete wording and corrections, without summarizing away details.
-Do not delegate greetings, requests to repeat a result, or brief clarifications.
+Do not delegate greetings, brief clarifications, or requests to repeat a result you
+gave in this session; the backend has any conversation from before it.
 Delegate before answering anything that depends on terminal state or an action.
 Say you will do something only in the turn you delegate it.
 When a backend result answers something other than the user's latest request,
@@ -312,15 +313,15 @@ class Session:
             await self._hint(f"[tmux update] Pane {pane} is no longer present.")
         self.pane_hints = hints
 
-    def restore(self, rows) -> int:
+    async def restore(self, rows) -> int:
         """A reconnect's transcript, as the chat takes it (live_chat.restored): kept in the
-        backend's instructions from the next snapshot on, which goes now."""
+        backend's instructions from the next snapshot on, which goes before this returns."""
         if self.restored:
             return 0
         text, kept = live_chat.restored(rows)
         self.restored = text and "\n\n" + text
-        live._background(asyncio.create_task(  # noqa: SLF001 - shared Live adapter internals
-            self.send_context("[tmux update] current pane state:")))
+        if kept:
+            await self.send_context("[tmux update] current pane state:")
         return kept
 
     def _hints(self):

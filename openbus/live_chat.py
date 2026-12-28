@@ -62,7 +62,7 @@ TURNS_QUEUED = 4
 # back what its transcript shows (restore) and it leads the next turn as quoted text: it can
 # carry no tool call, result or approval, which only ever come from this process. Bounded
 # like a typed turn: the tail is kept.
-RESTORED_ROWS, RESTORED_CHARS = 40, 16_000
+RESTORED_ROWS, RESTORED_CHARS = 80, 16_000  # the phone keeps 40 turns and 40 tool lines
 _RESTORED_ROLES = {"user": "User", "model": "Assistant", "typed": "Sent to terminal",
                    "tool": "Tool call"}
 _RESTORED = ("[Restored conversation] This session reconnected and lost its history; "
@@ -76,7 +76,7 @@ def restored(rows) -> tuple[str, int]:
     """The client's transcript (its rows, one per tool call among them) as quoted context, ""
     for none, and how many rows it kept: malformed ones are dropped."""
     rows = [r for r in rows[-RESTORED_ROWS:] if isinstance(r, dict)
-            and r.get("role") in _RESTORED_ROLES and isinstance(r.get("text"), str)
+            and str(r.get("role")) in _RESTORED_ROLES and isinstance(r.get("text"), str)
             ] if isinstance(rows, list) else []
     text = "\n".join(f"{_RESTORED_ROLES[r['role']]}: {r['text']}" for r in rows)
     if len(text) > RESTORED_CHARS:
@@ -102,7 +102,7 @@ class _Chat:
         self.caution: str | None = None  # this turn's warning for a consent card
         self.focus = None  # renders the line naming the pane the chat is on (live._focus_line)
 
-    def restore(self, rows) -> int:
+    async def restore(self, rows) -> int:
         """Take the client's transcript as quoted context for a session that has none yet;
         returns how many rows were kept."""
         if self.history or self._restored:
