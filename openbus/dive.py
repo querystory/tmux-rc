@@ -21,7 +21,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 import uvicorn
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
 from . import live_providers
@@ -62,7 +62,6 @@ MARK = b"x-tmuxrc-dive"  # goes with a request the hub passes to another machine
 _INNER = {"birth", "ask_id", "question", "picker", "prompt"}
 _USUAL = {("enter", "True"), ("literal", "True"), ("literal", "False"), ("prefix", "False")}
 _POLLS = ("/api/state", "/live")  # open for as long as nothing changes, so no step waits for one
-_TAKES = "/api/export"  # a GET that hands over everything, to a browser with nowhere to put it
 
 
 class Gate:
@@ -94,16 +93,16 @@ class Gate:
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
         try:
-            # The one part of an address beside its path that a card needs: which machine acts.
-            machine = dict(parse_qsl(scope["query_string"].decode(),
-                                     keep_blank_values=True)).get("machine")
-            fields = [*([("on machine", machine)] if machine else ()),
+            # What an address says beside its path: which machine acts, and that it is a file.
+            query = dict(parse_qsl(scope["query_string"].decode(), keep_blank_values=True))
+            fields = [*([("on machine", query["machine"])] if query.get("machine") else ()),
+                      *([("download", "")] if "download" in query else ()),
                       *_fields(dict(scope["headers"]).get(b"content-type", b""), body)]
         except ValueError as e:
             return await answer({"detail": str(e)}, 400)
         verdict = self.dive.verdict(scope["method"], path, fields)
         if verdict == "refuse":
-            return await answer({"detail": "Export from your own tmux-rc, not in a Dive"}, 403)
+            return await Response(status_code=204)(scope, receive, send)  # the page stays
         if verdict == "pretend":
             return await answer({"ok": True, "sent": False, "attached": False})
         whole = iter([{"type": "http.request", "body": body, "more_body": False}])
@@ -363,10 +362,8 @@ class Dive:
         pane, what = _on_pane(path)
         if what in _VIEWS or path.startswith(_DEVICE):
             return "pretend"
-        if path == _TAKES:
-            return "refuse"
-        if method in ("GET", "HEAD"):
-            return "read"
+        if method in ("GET", "HEAD"):  # a file has nowhere to go here, all of tmux-rc's least
+            return "refuse" if path == "/api/export" or ("download", "") in fields else "read"
         # A message in the very words this Dive just typed into the box (_do), which the user
         # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
         # and is asked about, as are a password, a file, and any key press.

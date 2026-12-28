@@ -105,7 +105,10 @@ async def main():
         export = await d.run([{"do": "click", "ref": await at(d, "Export all: only from",
                                                                  "disabled")}])
         assert "greyed out" in export["reason"], export
-        assert await d._run(d.ui, "fetch('/api/export').then((r) => r.status)") == 403
+        assert await d._run(d.ui, "fetch('/api/export').then((r) => r.status)") == 204
+        await d._run(d.ui, "document.getElementById('export-open').scrollIntoView()")
+        await tap(d, "document.getElementById('export-open')")
+        assert not await d._run(d.ui, "document.getElementById('export-dialog').open")
         await d.run([{"do": "key", "key": "Escape"}])
         asked = len(out["cards"])
         await click(d, "link", "refunds")

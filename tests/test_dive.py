@@ -143,6 +143,8 @@ def test_reads_run_as_no_one_looking_and_view_changes_only_seem_to():
     send, cards = through()
     assert send("GET", "/api/state").json() == {"real": True}
     assert ran == [("GET", "/api/state", b"", True)]
+    for path in ("/api/export?part=state", "/scratch/report/?download=1"):  # files
+        assert send("GET", path).status_code == 204
     for path in ("/api/panes/%1/select", "/api/panes/%1/fit", "/api/push/subscribe"):
         assert send("POST", path).json()["ok"] is True
     assert len(ran) == 1
