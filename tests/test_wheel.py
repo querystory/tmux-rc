@@ -3,10 +3,7 @@
 The gate is the app's own request: SGR mouse reports on the alternate screen. An inline
 app's history is already in tmux's scrollback, and the bytes would reach a shell or an
 inline agent as garbage keystrokes."""
-import os
-import shutil
 import subprocess
-import time
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -15,6 +12,8 @@ from fastapi.testclient import TestClient
 
 import openbus.tmux as T
 from openbus import server
+from tests.helpers import until
+from tests.test_click import report
 
 
 def fake_tmux(monkeypatch, flags="1 1 1 0"):
@@ -29,10 +28,6 @@ def fake_tmux(monkeypatch, flags="1 1 1 0"):
     monkeypatch.setattr(T, "pane_pid", lambda _pane_id: "1234")
     monkeypatch.setattr(T, "_run", run)
     return sent
-
-
-def report(argv):
-    return bytes.fromhex("".join(argv[argv.index("-H") + 1:])).decode()
 
 
 @pytest.mark.parametrize(("lines", "seq"), [(2, "\x1b[<64;41;13M" * 2), (-1, "\x1b[<65;41;13M")])
@@ -105,40 +100,15 @@ def test_endpoint_bounds_one_request(monkeypatch, lines):
     wheel.assert_not_called()
 
 
-def test_real_tmux_delivers_only_to_a_mouse_app(tmp_path, monkeypatch):
-    """Against a private tmux server (never the user's: explicit -S, $TMUX unset): a
-    shell gets nothing, and an app that turns on the alternate screen and SGR mouse
-    reports reads the exact wheel bytes."""
-    if not shutil.which("tmux"):
-        pytest.skip("tmux is not installed")
-    socket = str(tmp_path / "wheel.sock")
-    env = {k: v for k, v in os.environ.items() if k != "TMUX"}
-
-    def run(args):
-        return subprocess.check_output(["tmux", "-S", socket, *args], text=True, env=env)
-
-    def wait_for(predicate):
-        for _ in range(100):
-            if predicate():
-                return True
-            time.sleep(0.02)
-        return False
-
-    pane = None
-    try:
-        pane = run(["new-session", "-d", "-P", "-F", "#{pane_id}",
-                    "-x", "40", "-y", "10", "sh"]).strip()
-        monkeypatch.setattr(T, "_run", run)
-        pid = T.pane_pid(pane)
-        assert not T.wheel(pane, 1, expected_pid=pid)
-        run(["send-keys", "-t", pane,
-             r"printf '\033[?1049h\033[?1000h\033[?1006h'; stty -icanon -echo; cat -v", "Enter"])
-        assert wait_for(lambda: run(["display-message", "-p", "-t", pane,
-                                     "#{alternate_on}#{mouse_sgr_flag}"]).strip() == "11")
-        assert T.wheel(pane, 1, expected_pid=pid)
-        assert wait_for(lambda: "^[[<64;21;6M" in run(["capture-pane", "-p", "-t", pane]))
-    finally:
-        # Close only the pane this test made; the private server exits with it.
-        if pane:
-            subprocess.run(["tmux", "-S", socket, "kill-pane", "-t", pane], check=False,
-                           env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+def test_real_tmux_delivers_only_to_a_mouse_app(private_tmux):
+    """Against a private tmux server: a shell gets nothing, and an app that turns on the
+    alternate screen and SGR mouse reports reads the exact wheel bytes."""
+    pane = private_tmux("-x", "40", "-y", "10", "sh")
+    pid = T.pane_pid(pane)
+    assert not T.wheel(pane, 1, expected_pid=pid)
+    T.run("send-keys", "-t", pane,
+          r"printf '\033[?1049h\033[?1000h\033[?1006h'; stty -icanon -echo; cat -v", "Enter")
+    assert until(lambda: T.run("display-message", "-p", "-t", pane,
+                               "#{alternate_on}#{mouse_sgr_flag}") == "11")
+    assert T.wheel(pane, 1, expected_pid=pid)
+    assert until(lambda: "^[[<64;21;6M" in T.run("capture-pane", "-p", "-t", pane))

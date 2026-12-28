@@ -11,11 +11,11 @@ export const briefBytes = (s) => { const t = s.trim(); return new TextEncoder().
 // The consent line: what is read, who writes the brief, and who gets it, before anything is sent.
 export function consent(o, t, account, paste) {
   const what = o.evidence_kind === "transcript"
-    ? `the first request, your later messages and the newest turns of this ${byteLabel(o.size)} transcript (at most about 160,000 characters)`
+    ? `the first request, any saved summary of older turns, your later messages and the newest turns of this ${byteLabel(o.size)} transcript (at most about 160,000 characters)`
     : "this pane's screen and up to 2,000 rows of scrollback (at most 32,000 characters)";
   const told = o.evidence_kind === "transcript" ? ` It is told where the full transcript is and may read it, so more of it can go to ${t.vendor}.` : "";
   const then = `Then starts ${t.label}${account ? ` on ${account.name}` : ""}, which sends it to ${t.vendor}.${told} No tokens are spent on the source account.`;
-  return paste ? `Pastes the end of this conversation from ${o.source_label} into a message you can edit: ${o.evidence_kind === "transcript" ? "your messages and the replies, each cut to 8,000 characters, tool output as short notes" : "the screen's text"}, word for word, newest first until ${byteLabel(BRIEF_LIMIT)} is full. No AI writes it, and nothing is sent until you start. ${then}`
+  return paste ? `Pastes the end of this conversation from ${o.source_label} into a message you can edit: ${o.evidence_kind === "transcript" ? "your messages and the replies (and any saved summary of older turns), each cut to 8,000 characters, tool output as short notes" : "the screen's text"}, word for word, newest first until ${byteLabel(BRIEF_LIMIT)} is full. No AI writes it, and nothing is sent until you start. ${then}`
     : `Sends ${what} from ${o.source_label} to ${o.daemon_vendor}, which writes a brief you can edit. ${then}`;
 }
 
