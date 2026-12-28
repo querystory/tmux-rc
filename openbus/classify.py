@@ -776,22 +776,23 @@ def one_key(key: object) -> bool:
     return isinstance(char, str) and len(char) == 1 and char.isprintable() and not char.isspace()
 
 
-def _key_shown(key: str, option: object, row: str) -> bool:
+def _key_shown(key: str, option: object, row: str, *, chords: bool = False) -> bool:
     """Whether `row` gives `key` to `option` as a hint spells it ("ctrl+k approve", "r
-    retry", "[r] Retry"): the key in its own case ("M-J" is Alt+Shift+J), the action any
-    case and a whole word. A chord approves a command its card never names, so one pinned
-    to the wrong action or key must not be offered. A bare key stands unless the row shows
-    it only as a chord's tail ("k" for "ctrl+k approve": typed, it lands in the composer)."""
-    row = " ".join(row.replace("[", " ").replace("]", " ").split())  # "[r]  Retry": "r Retry"
+    retry", "[r] Retry", "alt+] manage"): the key in its own case ("M-J" is Alt+Shift+J),
+    the action any case and a whole word. A chord approves a command its card never names,
+    so on a notice with `chords` every key must be shown so. Elsewhere a bare key stands
+    unless the row shows it only as a chord's tail ("k" for "ctrl+k approve": typed, it
+    lands in the composer)."""
+    rows = [" ".join(r.split()) for r in (row, row.replace("[", " ").replace("]", " "))]
     def shown(mod: str, char: str) -> bool:
         pair = f"{mod}{char} {option}".lower()
         n = len(pair)
-        return any(row[i:i + n].lower() == pair and row[i + len(mod)] == char
-                   and not row[i + n:i + n + 1].isalnum()
-                   and not row[i - 1:i].isalnum() and row[i - 1:i] != "+"
-                   for i in range(len(row) - n + 1))
+        return any(r[i:i + n].lower() == pair and r[i + len(mod)] == char
+                   and not r[i + n:i + n + 1].isalnum()
+                   and not r[i - 1:i].isalnum() and r[i - 1:i] != "+"
+                   for r in rows for i in range(len(r) - n + 1))
     mod, char = _spelled(key)
-    return shown(mod, char) if mod else shown("", char) or not any(
+    return shown(mod, char) if mod or chords else shown("", char) or not any(
         shown(m, char) for m in ("ctrl+", "alt+"))
 
 
@@ -833,7 +834,8 @@ def _framed(question: dict, visible: str) -> str:
             one_key(k) and "".join(_spelled(k)).lower() in row.lower() for k in keys)]
         hint = hints[0] if len(hints) == 1 else 0  # 0: the prompt's next row, no command
         span = "\n".join([head, *below[:hint + 1]]) if rows and hint and all(
-            _key_shown(k, o, below[hint]) for k, o in zip(keys, options, strict=False)) else ""
+            _key_shown(k, o, below[hint], chords=True)
+            for k, o in zip(keys, options, strict=False)) else ""
     else:
         span = "" if (is_approval(question) or not rows) and not edges else visible[
             (edges or [top.start()])[-1]:end.end()]
@@ -1649,7 +1651,8 @@ def classify(  # noqa: PLR0913
         notice = _framed(question, visible).rpartition("\n")[2] if chorded(question) else visible
         if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
                                    and len(keys) == len(options) > 0
-                                   and all(one_key(k) and _key_shown(k, o, notice)
+                                   and all(one_key(k) and _key_shown(
+                                       k, o, notice, chords=chorded(question))
                                            for k, o in zip(keys, options, strict=True))):
             style = question["answer_style"] = "text"
             question.pop("options", None)

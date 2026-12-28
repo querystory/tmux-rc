@@ -234,7 +234,7 @@ let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the 
 // The token of the key question this stream's latest frame shows (server _live),
 // "" until it says: a chord goes only while it is its card's (chordTap).
 let liveQuestion = "";
-let seenChord = ["", ""]; // [pane, token]: the last token painted beside its frame (chordTap)
+let seenChord = ["", "", false]; // [pane, token, notice in view]: the last token painted beside its frame (chordTap)
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you
 // near the top and kept, since a history row never changes. Rows are counted from the
 // oldest one tmux keeps, so new output (which only adds rows below) never renumbers a row
@@ -1852,7 +1852,7 @@ const noticeInView = (id) => {
   const box = $("terminal-scroll").getBoundingClientRect(), rows = at < 0 ? [] : captureLines.slice(at).map((n) => n.getBoundingClientRect());
   return rows.length > 0 && rows[0].top >= box.top && rows.every((r) => r.left >= box.left && r.right <= box.right);
 };
-const noteChord = () => { if (showsLatest(active)) seenChord = [active, noticeInView(active) ? liveQuestion : ""]; }; // "" too: a newer frame unparsed
+const noteChord = () => { if (showsLatest(active)) seenChord = [active, liveQuestion, noticeInView(active)]; }; // "" too: a newer frame unparsed
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
 function paintCapture(force = false) {
   // A reflow (new width) or a switch of screen renumbers every row, and trimmed or cleared
@@ -2318,13 +2318,17 @@ async function answer(id, option, index, offer = false) {
   // frame shows the command. A card whose parse ran ahead of a stalled stream, or one left
   // behind by a stream that ran ahead, waits.
   const chord = body && !body.literal;
-  const tap = chord && chordTap(q, seenChord[0] === id ? seenChord[1] : "", showsLatest(id));
-  // A terminal that paired its frame with another token, on screen now or at the last
-  // look, asks for a fresh parse: a first look reuses the card's reading.
+  const [seenPane, seenToken, inView] = seenChord, mine = seenPane === id;
+  const tap = chord && chordTap(q, mine && inView ? seenToken : "", showsLatest(id));
+  // The card's own token beside a notice not wholly in view: no parse can fix that, the
+  // user brings it into view. Otherwise a terminal that paired its frame with another
+  // token, on screen now or at the last look, asks for a fresh parse; a first look reuses
+  // the card's reading.
+  const hidden = mine && seenToken === q.fp && !inView;
   if (tap === "look") { leaveChatFull(); navigate(id, "terminal"); }
-  if (tap === "changed" || (tap === "look" && seenChord[0] === id)) post(paneUrl(id, "reread")).catch(() => {});
+  if (!hidden && (tap === "changed" || (tap === "look" && mine))) post(paneUrl(id, "reread")).catch(() => {});
   if (chord && tap !== "send") {
-    notice(tap === "look" ? "Check the command on screen, then tap again." : CHANGED);
+    notice(hidden ? "Scroll so the whole command shows, then tap again." : tap === "look" ? "Check the command on screen, then tap again." : CHANGED);
     startState(); return settle(false);
   }
   if ((cursor || !body) && active !== id) navigate(id);

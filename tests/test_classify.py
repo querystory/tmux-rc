@@ -1555,6 +1555,8 @@ def test_key_notice_takes_a_chord_by_its_tmux_name(monkeypatch):
     capital = screen.replace("ctrl+k approve · alt+j manage", "Ctrl+k approve · Alt+j manage")
     for keys, options, shot in ((["C-k", "M-j"], ("Approve", "Manage"), screen),
                                 (["C-k", "M-j"], ("Approve", "Manage"), capital),
+                                (["C-k", "M-]"], ("Approve", "Manage"),  # a bracket key
+                                 screen.replace("alt+j manage", "alt+] manage")),
                                 (["M-j", "C-k"], ("Manage", "Approve"), screen),  # any order
                                 (["C-k", "M-j"], ("Approve", "Manage"), quoting)):
         result = classify(_pane("agy"), shot, box(keys, options))
@@ -1562,10 +1564,11 @@ def test_key_notice_takes_a_chord_by_its_tmux_name(monkeypatch):
         assert result["question"]["keys"] == keys
     # Only Ctrl or Alt and one key: the screen's own spelling or a bare prefix is no key.
     # Nor a chord the hint pairs with another action (Manage on ctrl+k would approve) or
-    # key ("M-J" is Alt+Shift+J), nor the bare letter of one (typed, "k" lands in the
+    # key ("M-J" is Alt+Shift+J), nor a bare letter the hint does not give (typed, "k" lands in the
     # composer), nor a prompt that is the hint row, whose frame holds no command.
     for bad in (box(["ctrl+k", "M-j"]), box(["C-", "M-j"]), box(["C-kk", "M-j"]),
                 box(["S-k", "M-j"]), box(["M-j", "C-k"]), box(["k", "M-j"]), box(["C-k", "M-J"]),
+                box(["a", "M-j"]),  # a bare letter the hint never gives Approve
                 box(["C-k", "M-j"], prompt="ctrl+k approve · alt+j manage")):
         assert style(screen, bad) != "key"
     assert style(quoting, box(["M-j", "C-k"])) != "key"
