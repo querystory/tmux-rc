@@ -5,7 +5,9 @@ keyless entry is never offered), the rate card riding on the entry, and — the 
 property shared with launchers — the WebSocket refusing any label the server did not
 offer, so the client can never pick a model id or backend of its own."""
 
+import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 import starlette.websockets
@@ -258,3 +260,35 @@ def test_nothing_offered_greys_every_row_and_names_the_cause(monkeypatch):
     flash = next(m for m in v["live_models"] if m["label"] == "Gemini 3 Flash")
     assert flash["hint"].endswith("GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY")
     assert "key" in _refused(c, "/api/live-mode").reason
+
+
+def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypatch):
+    """Gemini captions a few words at a time: they join until a caption is marked finished, or
+    after a pause when none is, so a word split across two captions stays whole."""
+    clock = iter([0, 0.2, 0.4, 5.0, 5.1])
+    monkeypatch.setattr(P, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+
+    def heard(text, finished=None):
+        said = SimpleNamespace(input_transcription=SimpleNamespace(text=text, finished=finished),
+                               output_transcription=None, interrupted=False, turn_complete=False)
+        return SimpleNamespace(usage_metadata=None, tool_call=None, data=None, server_content=said)
+
+    replies = [heard("please reba"), heard("se onto main", finished=True), heard("then merge"),
+               heard("check docs"), heard(" first")]  # after a pause, with no end marked
+
+    class Live:
+        async def receive(self):
+            for r in replies:
+                yield r
+            raise RuntimeError  # ends the test's read
+
+    s = P._GeminiSession(Live(), images=False)
+
+    async def read():
+        out = []
+        with pytest.raises(RuntimeError):
+            async for ev in s.events():
+                out.append((ev.text, ev.new))
+        return out
+    assert asyncio.run(read()) == [("please reba", True), ("se onto main", False),
+                                   ("then merge", True), ("check docs", True), (" first", False)]

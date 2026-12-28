@@ -385,6 +385,11 @@ def test_a_handoff_ends_the_users_line_however_soon_they_speak_again():
                      {**said, "delta": "and tag it", "start_ms": start}])  # late: no gap
         asyncio.run(drain(s))
         assert s.meter.said == lines
+    s = session([{**said, "delta": "merge the chan"}, handoff,  # a late rest, then a request
+                 {**said, "delta": "ge.", "start_ms": 400, "end_ms": 500},
+                 {**said, "delta": "Ask docs", "start_ms": 950, "end_ms": 1200}])
+    asyncio.run(drain(s))
+    assert s.meter.said == ["merge the change.", "Ask docs"]
 
 
 def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):

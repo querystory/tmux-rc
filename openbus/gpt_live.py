@@ -407,7 +407,7 @@ class Session:
                 self.caption_end[role] = event.get("end_ms", start)
                 if role == "user":  # after a handoff, any gap: a late word's rest has none
                     self.meter.hear(event["delta"], new or (self.handed and gap > 0))
-                    self.handed = False
+                    self.handed = self.handed and gap <= 0
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
@@ -444,13 +444,12 @@ class Session:
                     if rid and rid in self.ended:
                         continue
                     self.ended.add(rid)
-                    calls = self.calls.pop(delegation, [])
+                    calls, saw = self.calls.pop(delegation, []), self.saw.pop(delegation, None)
                     self.meter.rec.event("backend", delegation_id=delegation, outcome=nk,
                                          text=self.replies.pop(delegation, ""))
                     if nk == "response.completed" and calls:
                         try:
-                            saw = self.saw.pop(delegation, None)  # what its calls go by
-                            self.work.put_nowait((delegation, calls, saw))
+                            self.work.put_nowait((delegation, calls, saw))  # what they go by
                         except asyncio.QueueFull:
                             # Keep receiving voice while tools run; do not block
                             # the audio receiver or leave a long delayed-action queue.

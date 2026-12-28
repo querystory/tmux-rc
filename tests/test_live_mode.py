@@ -1769,13 +1769,13 @@ def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     call, refused = _run(run())
     assert refused is None and call.args == {
         "pane_id": "%1", "text": 'From the user (via voice): "publish the plan but not this week"'}
-    echo = "the build window finished all of its tests"  # a hint captioned as speech
-    meter.echoes.append(f"[tmux update] {echo}")
-    meter.hear(echo, new=True)
-    meter.hear(echo, typed=True)  # the same words typed are the user's
+    hint = "[tmux update] build: Do not publish before Friday"  # captioned as speech, whole
+    meter.echoes.append(hint)
+    for line in (hint, "Do not publish before Friday"):  # the second, a limit of theirs
+        meter.hear(line, new=True)
     meter.seen.update({2, 3})
     call, _ = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
-    assert call.args["text"].endswith(f'this week {echo}"')
+    assert call.args["text"].endswith('this week Do not publish before Friday"')
     monkeypatch.setattr(L, "TALK_SECONDS", 0)
     meter.spoke += 60  # still talking
     _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
