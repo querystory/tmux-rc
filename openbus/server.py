@@ -1497,16 +1497,16 @@ def send(pane_id: str, body: SendBody, request: Request):
         return (_composer_text(_screen(pane.id, mark_dim=True) or "", s.harness)
                 if expunge.in_front(s) else None)
 
-    def asking() -> None:
+    def asking() -> bool:
         # A text question leaves the box empty: the pane's card, as the phone's, says it asks.
         card = _card(pane.id)
-        if (Watcher._is_needs_you(card) or card.get("unconfirmed")  # noqa: SLF001
-                or card.get("activity") == "unknown"):
-            raise _QuestionHeldError
+        return bool(Watcher._is_needs_you(card) or card.get("unconfirmed")  # noqa: SLF001
+                    or card.get("activity") == "unknown")
 
     def free() -> None:
         session.append(s := _pane_session(pane.id, body.birth, body.session)[1])
-        asking()
+        if asking():  # nothing typed yet: the phone sends it again once the question ends
+            raise _QuestionHeldError
         if box() != "":
             msg = "Its input box has unsent text or a menu open, so nothing was sent."
             raise tmux.PaneChangedError(msg)
@@ -1518,10 +1518,9 @@ def send(pane_id: str, body: SendBody, request: Request):
             raise tmux.PaneChangedError(msg)
 
     def typed() -> None:
-        # Last before the Enter, after the wait it needs: a menu may have opened meanwhile.
+        # Last before the Enter, after the wait it needs: a menu or question may have come.
         tmux._settle_before_return(pane.id)  # noqa: SLF001
-        asking()
-        if box() != body.keys:
+        if asking() or box() != body.keys:  # the command stays in the box: no retry
             msg = "Something opened as the title was typed, so it was not entered. Check the pane."
             raise tmux.PaneChangedError(msg)
 
