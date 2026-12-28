@@ -20,7 +20,6 @@ import logging
 import re
 import subprocess
 import textwrap
-import unicodedata
 from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
@@ -1157,7 +1156,7 @@ def _working_prs(value, repository: str | None, text: str,
         return []
     out = []
     seen = set()
-    text = unicodedata.normalize("NFKC", _without_gh_hint(text))  # ５７ is 57
+    text = _without_gh_hint(text)
     cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(text)}
     local = {r.lower() for r in (repository, *known) if r}
     for item in value:

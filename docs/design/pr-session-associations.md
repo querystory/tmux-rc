@@ -152,12 +152,12 @@ cannot place elsewhere falls to the pane's own origin, so an agent discussing a 
 repository with no pane open yields a link to a PR that was never there. When GitHub answers that the repository has no pull
 request with that number, the PR is dropped from the pane's set. Only that answer counts: a
 network, authentication or rate-limit failure, or a repository the login cannot see, proves
-nothing and keeps the link. With an export of GitHub configured, the export answers for
-the repositories it covers instead: it is late but never misses a PR, so a number it lacks
-is none if it lists a higher one of that repository, or if the number is far past the newest
-it lists (a commit hash read as a PR goes this way). This is why the lookup is a GraphQL query rather than
+nothing and keeps the link. This is why the lookup is a GraphQL query rather than
 `gh pr view`, whose not-found is told apart from its other failures only by the wording on
-stderr. Attributing the PR to the right repository is the classifier's job (see "Work in
+stderr. With an export of GitHub configured, the export answers instead for the repositories
+it covers, and its evidence is the PR numbers it lists: it is late but never misses a PR, so
+a number it lacks is none if it lists a higher one of that repository, or if the number is
+far past the newest it lists (a commit hash read as a PR goes this way). Attributing the PR to the right repository is the classifier's job (see "Work in
 another checkout"); this check only removes what it got wrong. Two background workers fetch titles, from
 gh with an eight-second timeout; a shared 512-entry cache refreshes successes after 15 minutes
 and retries failures after one minute. Failed refreshes retain the last title. If gh,
