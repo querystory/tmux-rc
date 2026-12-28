@@ -246,7 +246,7 @@ def install() -> None:
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),
-            found=lambda repo, n: {"local": True, "repo": repo, "number": n},
+            found=lambda repo, n: {"local": True, "repo": repo, "number": n, "at": "demo"},
             clones=SimpleNamespace(shot=lambda _repo, _n, *shot: demo.pull_shot(*shot)))
         words = server.pull_requests.STATES, server.pr_export.IMPACT
         server.pull_requests.report = lambda _read, _states, of=None: demo.pull_requests(*words, of)

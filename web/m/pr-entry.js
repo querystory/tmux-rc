@@ -84,7 +84,7 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
-// Its explanation in the model's words (GET /api/prs/explain): `t` is what is known of it, `head`
+// Its explanation in the model's words (POST /api/prs/explain): `t` is what is known of it, `head`
 // the diff range (base...head) shown now. Asked for on a tap; one written for an older range stays until asked again.
 // Its button and its box: the button joins the entry's moves, the box goes under them.
 const said = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
@@ -132,9 +132,9 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     for (const d of node.querySelectorAll("details")) keep(node, d);
     node._pr = p; node._paint = () => paint(node, p, place, own); node._fold = `${place} ${p.url}`;
     node.classList.add("pr-entry");
-    const isOpen = open.has(node._fold), [ask, box] = p.at ? explainHtml(told.get(p.url) || {}, p.at, licon) : [];
-    // Explain joins the opened line's moves, or, with none, the line holding its counts and age.
-    const go = !isOpen || !ask ? {} : own.acts ? { acts: own.acts + ask } : { from: (own.from || "") + ask };
+    const isOpen = open.has(node._fold), [ask, box] = p.head ? explainHtml(told.get(p.url) || {}, p.at, licon) : [];
+    // Explain joins the opened line's moves (the PR view's, even with none), or else the line holding its counts and age.
+    const go = !isOpen || !ask ? {} : own.acts || own.from === undefined && own.acts !== undefined ? { acts: own.acts + ask } : { from: (own.from || "") + ask };
     html(node, draw(p, isOpen, { ...own, ...go, said: box }));
     for (const d of node.querySelectorAll("details")) if (unfolded.has(foldKey(node, d))) d.open = true;
     text(node.querySelector(".pr-wait"), p.since ? span(Date.now() / 1000 - p.since) : "");
@@ -147,7 +147,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     if (told.get(p.url)?.asking) return;
     const t = { got: told.get(p.url)?.got, asking: true };
     told.set(p.url, t); node._paint(); repaint();
-    try { t.got = await request(`/api/prs/explain?${new URLSearchParams({ repo: p.repo, number: p.number })}`, { method: "POST" }, slow); }
+    try { t.got = await request(`/api/prs/explain?${new URLSearchParams({ repo: p.repo, number: p.number, at: p.at })}`, { method: "POST" }, slow); }
     catch (err) { t.error = err.detail || err.message; }
     t.asking = false; live(() => { node._paint(); repaint(); });
   }

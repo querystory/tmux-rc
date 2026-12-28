@@ -1071,14 +1071,18 @@ def get_pr_diff(repo: str, number: int, at: str, path: str):
 
 
 @app.post("/api/prs/explain")
-def explain_pr(repo: str, number: int):
+def explain_pr(repo: str, number: int, at: str):
     """What a PR the page has does and how, in the model's words (explain.py), out of local git;
-    kept until a push changes what it reads."""
+    kept until what it reads changes. `at` is the diff range the page shows."""
     f = app.state.pr_board.found(repo, number)
     if not (f and f.get("local")):
         raise HTTPException(404, "its changes aren't in a clone here")
+    if f["at"] != at:
+        raise HTTPException(409, "it has changed since this page loaded. Tap Explain again.")
+    if os.environ.get("TMUXRC_NO_LLM") == "1":
+        raise HTTPException(503, "no model is set up here (TMUXRC_NO_LLM)")
     if (out := explain.build(f)) is None:
-        raise HTTPException(502, "the model didn't answer. Tap Explain to try again.")
+        raise HTTPException(502, "git or the model didn't answer. Tap Explain to try again.")
     return out
 
 
