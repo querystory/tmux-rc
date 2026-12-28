@@ -45,6 +45,7 @@ ELSEWHERE = {"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROP
                         "CLAUDE_CODE_USE_FOUNDRY", "apiKeyHelper"},
              "codex": {"OPENAI_API_KEY", "CODEX_API_KEY"}}
 OFF = {"", "0", "false", "no", "off"}
+MANAGED = Path("/etc/claude-code/managed-settings.json")  # Claude's system-wide policy
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
 GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
               "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
@@ -107,8 +108,8 @@ def _held(pid: str, tool: str) -> str | None:
 
 def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     """Whether the agent signs in by a name in ELSEWHERE: set in its environment or, for
-    Claude, in its settings (the user's, in its config dir, and the project's, under its
-    cwd: their env block and apiKeyHelper). A value is only compared with OFF, never kept.
+    Claude, in its settings (managed, the user's, in its config dir, and the project's, under
+    its cwd: their env block and apiKeyHelper). A value is only compared with OFF, never kept.
     Settings passed at launch (--settings), not a plain file, or unreadable, and an unknown
     cwd, are not known to be clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
@@ -120,13 +121,13 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
             cwd = Path(os.readlink(f"/proc/{agent}/cwd"))
         except OSError:
             return True
-        for path in (config / "settings.json", cwd / ".claude/settings.json",
+        for path in (MANAGED, config / "settings.json", cwd / ".claude/settings.json",
                      cwd / ".claude/settings.local.json"):
-            if not path.exists():
-                continue
             try:  # a FIFO would block the poll for every account
+                if not path.exists():
+                    continue
                 settings = json.loads(path.read_text()) if path.is_file() else None
-            except (OSError, ValueError):
+            except (OSError, ValueError, RecursionError):
                 settings = None
             if settings is None:
                 return True
