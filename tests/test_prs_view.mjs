@@ -103,6 +103,8 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     await page.mouse.move(ref.x + 4, ref.y + 4); await page.mouse.down(); await page.waitForTimeout(600);
     await page.keyboard.down("Control"); await page.mouse.up(); await page.keyboard.up("Control");
     assert.deepEqual([await bar.locator("[data-pick=merge]").textContent(), await page.evaluate(() => window.tabbed)], ["Merge 3", 2]);
+    await line(413).locator(".pr-ref").click(); // a plain click on it picks, opening nothing
+    assert.deepEqual([await bar.locator("[data-pick=merge]").textContent(), await page.evaluate(() => window.tabbed)], ["Merge 2", 2]);
     await bar.locator("[data-pick=cancel]").click();
     await line(413).locator(".pr-name").click({ modifiers: ["Shift"] }); // a shift-click starts it too
     assert.deepEqual([await bar.locator("span").textContent(), await line(413).locator(".pr-body").count()], ["1 selected", 0]);
