@@ -401,13 +401,12 @@ def latest(rollout: Path, thread: str) -> Path:
 # (transcript, number) -> (file identity, bytes read, how they name it)
 _named: dict[tuple[Path, int], tuple[int, int, frozenset[str]]] = {}
 _named_lock = threading.Lock()  # panes are read in parallel; never held while reading a file
-_WORD = frozenset((string.ascii_letters + string.digits + "_-").encode())
-_HEX = frozenset(string.hexdigits.encode())
-# A first look reads a transcript's last _LOOK bytes: the screen the model named a number from
-# holds only the conversation's latest turns (and a screenshot or two), so its own words are
-# there; one long session's whole transcript ran to 819 MB, and reading it per link froze the
-# daemon. Later looks read on from there, _LOOK at a time.
-_LOOK = 1 << 22
+_WORD = frozenset(string.ascii_letters + string.digits + "_-")
+# A first look reads a transcript's last _RECORDS records: the screen the model named a number
+# from holds only the conversation's latest turns, so its own words are there; one long
+# session's whole transcript ran to 819 MB, and reading it per link froze the daemon. Records,
+# not bytes, so a screenshot after the PR leaves it in reach; _CAP bounds even those.
+_RECORDS, _CAP = 200, 1 << 26
 _WORKERS = 4  # of a long session's hundreds of subagent files, the newest hold the screen's turns
 
 
@@ -434,27 +433,32 @@ def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
 
 
 def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
-    """How the file names `number`: "" for standing alone, and each repository it is written
-    with (a PR link, "owner/name#N"), stopping once that is `repo`. A first look reads the last
-    _LOOK bytes; the next starts where it ended, so each byte is read once."""
+    """How the file's records name `number`: "" for standing alone, and each repository it is
+    written with (a PR link, "owner/name#N"), stopping once that is `repo`. A first look starts
+    _RECORDS records from the end; the next where it ended, so each record is read once."""
+    want = str(number)
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
             seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
             if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
-                pos, names = max(0, size - _LOOK), frozenset()  # mid-record: its end counts
+                pos, names = _start(f, size), frozenset()
             f.seek(pos)
-            while repo not in names and (chunk := f.read(_LOOK) + f.readline()):
-                whole = chunk[:chunk.rfind(b"\n") + 1]  # the last line may still be being written
-                if _alone(whole, str(number).encode()):
-                    # JSON escapes and colours undone, so a link after a quote is still one
-                    text = whole.decode("unicode_escape", errors="replace")
-                    text = tmux._ANSI.sub("", text)  # noqa: SLF001 - the one terminal-escape rule
+            for line in f:
+                if not line.endswith(b"\n"):  # still being written
+                    break
+                pos += len(line)
+                if want.encode() not in line:
+                    continue
+                try:
+                    text = tmux._ANSI.sub("", "\n".join(_strings(json.loads(line))))  # noqa: SLF001
+                except ValueError:
+                    continue
+                if _alone(text, want):
                     names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
                                     if int(m[3]) == number)}
-                pos += len(whole)
-                if whole != chunk:
-                    break
+                    if repo in names:
+                        break
     except OSError:
         return None
     with _named_lock:
@@ -465,24 +469,43 @@ def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
     return names
 
 
-def _alone(data: bytes, number: bytes) -> bool:
-    """Whether the number stands by itself in these JSON lines: not part of a longer one, an
-    id, a hash, a date or a time, nor the value of a field (a token count)."""
-    at = data.find(number)
+def _start(f, size: int) -> int:
+    """Where the file's last _RECORDS records begin, at most _CAP from its end."""
+    buf, lines = b"", 0
+    while len(buf) < min(size, _CAP) and lines <= _RECORDS:
+        step = min(size - len(buf), 1 << 20)
+        f.seek(size - len(buf) - step)
+        block = f.read(step)
+        buf, lines = block + buf, lines + block.count(b"\n")
+    end = len(buf) - 1  # before the last record's own line break
+    for _ in range(_RECORDS):
+        end = buf.rfind(b"\n", 0, end)
+        if end < 0:
+            return 0 if len(buf) == size else size - len(buf) + buf.find(b"\n") + 1
+    return size - len(buf) + end + 1
+
+
+def _strings(value) -> list[str]:
+    """A record's words: every string in it but a blob (an image, a signature) of no spaces."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    if isinstance(value, list):
+        return [s for v in value for s in _strings(v)]
+    return [value] if isinstance(value, str) and (len(value) < 256 or " " in value) else []
+
+
+def _alone(text: str, number: str) -> bool:
+    """Whether the number stands by itself: not part of a longer one, an id, a hash, a date or
+    a time."""
+    at = text.find(number)
     while at >= 0:
-        end = at + len(number)
-        before, after = data[max(0, at - 6):at], data[end:end + 2]
-        # A line break or a character such as a curly quote, written as a JSON escape.
-        escaped = (before[-2:] in (b"\\n", b"\\t", b"\\r")
-                   or (before[:2] == b"\\u" and all(c in _HEX for c in before[2:])
-                       and len(before) == 6))
+        before, after = text[max(0, at - 2):at], text[at + len(number):at + len(number) + 2]
         if not ((after[:1] and after[0] in _WORD)
-                or (after[:1] in (b".", b":") and after[1:].isdigit())
-                or (before and before[-1] in _WORD and not escaped)
-                or (before[-1:] in (b".", b":") and before[-2:-1].isdigit())
-                or ((field := before.rstrip(b" ")).endswith(b'":') and field[-3:-2] != b"\\")):
+                or (after[:1] in (".", ":") and after[1:].isdigit())
+                or (before[-1:] and before[-1] in _WORD)
+                or (before[-1:] in (".", ":") and before[:1].isdigit())):
             return True
-        at = data.find(number, at + 1)
+        at = text.find(number, at + 1)
     return False
 
 

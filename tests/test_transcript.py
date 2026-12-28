@@ -255,7 +255,7 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     assert time.monotonic() - started < 10
     for text in ("fix #418", "418", "PR 418.", "see\n418 and 419", "(418,419)",
-                 "Review PR \u201c418\u201d",
+                 "Review PR \u201c418\u201d", "PR \x1b[1m418\x1b[0m",
                  "https://github.com/example-org/garden/pull/418", '{"number":418}'):
         transcript._named.clear()
         path.write_text(_line(text))
@@ -290,20 +290,21 @@ def test_a_number_another_repository_is_named_with_is_that_ones(homes):
 def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeypatch):
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     pane, read = _pane("7"), []
-    alone = transcript._alone
-    monkeypatch.setattr(transcript, "_alone", lambda data, n: read.append(data) or alone(data, n))
+    strings = transcript._strings
+    monkeypatch.setattr(transcript, "_strings",  # each record, not its parts
+                        lambda v: (read.append(v) if "message" in v else None) or strings(v))
     path.parent.mkdir(parents=True)
-    path.write_text(_line("plan the beds"))
+    path.write_text(_line("plan PR 4180"))
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
-    assert read == [_line("plan the beds").encode()]  # unchanged: nothing read twice
+    assert len(read) == 1  # unchanged: nothing read twice
     with path.open("a") as f:
         f.write(_line("fix PR 418")[:-4])  # a line still being written
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     with path.open("a") as f:
         f.write(_line("fix PR 418")[-4:])
     assert transcript.mentions(pane, SID, 418, GARDEN) is True
-    assert read[-1] == _line("fix PR 418").encode()
+    assert len(read) == 2
     (other := path.with_name("other")).write_text(_line("x" * 200))
     other.replace(path)  # another file in its place, then one that is shorter
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
@@ -314,8 +315,8 @@ def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeyp
 def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     path.parent.mkdir(parents=True)
-    path.write_text(_line("fix PR 418") + _line("x" * 100) + _line("and PR 7"))
-    monkeypatch.setattr(transcript, "_LOOK", len(_line("and PR 7")) + 5)
+    path.write_text(_line("fix PR 418") + _line("iVBO+418/" + "A" * 300) + _line("and PR 7"))
+    monkeypatch.setattr(transcript, "_RECORDS", 2)  # a screenshot is one, and no words
     assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is False  # long ago
     assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
     old = path.with_suffix("") / "subagents/agent-a.jsonl"
