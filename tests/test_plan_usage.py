@@ -437,15 +437,9 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
-    # Born as the process whose env was read, though the id was reborn since.
-    assert found[("claude", "u-omp")]["sole"] == {
-        "%1": ("1", "omp", "omp1"), "%2": ("2", "omp", "omp2")}
-    # %1's profile holds a second login no listed dir has: it could be on either.
-    plan_usage._omp[()] = (plan_usage._omp[()][0], {"u-omp", "u-other"})
-    found = usage.discover([{"pane_id": "%1", "tool": "omp"}, {"pane_id": "%2", "tool": "omp"}],
-                           lambda pane_id: pane_id[1:])
-    assert found[("claude", "u-omp")]["panes"] == ["%1", "%2"]
-    assert found[("claude", "u-omp")]["sole"] == {"%2": ("2", "omp", "omp2")}
+    assert calls == ["%1", "%2"]  # each pane's birth read once, though reborn since
+    # omp may rotate among its profile's logins (as last cached): never surely on one.
+    assert found[("claude", "u-omp")]["sole"] == {}
 
 
 def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
@@ -526,7 +520,7 @@ def test_a_pane_on_several_accounts_stays_blocked(tmp_path):
     usage.accounts[("claude", "b")] = {**usage.accounts[("claude", "a")], "key": "b"}
     assert usage.lifted("%1", "b1", since=1000, now=3000) is None  # omp: which login is unknown
     del usage.accounts[("claude", "b")]
-    usage.accounts[("claude", "a")]["sole"] = {}  # its profile holds a login not listed
+    usage.accounts[("claude", "a")]["sole"] = {}  # an omp pane on one listed login
     assert usage.lifted("%1", "b1", since=1000, now=3000) is None
 
 
@@ -611,4 +605,6 @@ def test_a_google_pane_lifts_from_discovery(tmp_path):
     found = usage.discover([{"pane_id": "%1", "tool": "gemini"}], lambda p: "b" + p[1:])
     assert found[("gemini", "g")]["sole"] == {"%1": ("b1", "gemini", "b1")}
     usage.accounts = {k: {**a, "error": None} for k, a in found.items()}
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None  # not read whole since start
+    usage._whole = set(found)
     assert usage.lifted("%1", "b1", since=1000, now=3000) == 2000

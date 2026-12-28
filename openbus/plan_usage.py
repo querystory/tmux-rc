@@ -168,12 +168,10 @@ def omp_accounts(launch: list[str], who: tuple, fresh: bool = False) -> set[str]
     return ids
 
 
-def pane_envs(panes: list[dict], birth, claude_dirs=(), fresh=False,
-              held: dict | None = None) -> list[tuple[str, dict, str]]:
+def pane_envs(panes: list[dict], birth, claude_dirs=(), fresh=False) -> list[tuple[str, dict, str]]:
     """(tool, pane_env, pane id) for each live Claude or Codex pane. An omp pane counts as
     a Claude pane on each of `claude_dirs` signed in to an account its profile holds: omp
-    may rotate between them, and which one a pane is on now is not exposed. `held` gets
-    each omp pane's count of logins, listed or not: one listed match proves no more."""
+    may rotate between them, and which one a pane is on now is not exposed."""
     out = []
     for p in panes:
         tool, pane_id = p.get("tool"), p["pane_id"]
@@ -181,8 +179,6 @@ def pane_envs(panes: list[dict], birth, claude_dirs=(), fresh=False,
             out.append((tool, pane_env(pid, tool), pane_id))
         elif tool == "omp" and claude_dirs and (pid := birth(pane_id)):
             ids = omp_accounts(*omp_launch(pid), fresh)
-            if held is not None:
-                held[pane_id] = len(ids)
             out += [("claude", env_for("claude", d), pane_id) for d in claude_dirs
                     if oauth_account(d, env_for("claude", d)).get("accountUuid") in ids]
     return out
@@ -384,7 +380,7 @@ class PlanUsage:
         self._fetched: dict[str, float] = {}
         self._errors: dict[tuple[str, str], str | None] = {}
         self._unsaved: set[tuple[str, str]] = set()  # fetched, but the write failed
-        self._partial: set[tuple[str, str]] = set()  # last answer lacked a pool (google_quota)
+        self._whole: set[tuple[str, str]] = set()  # Google logins read whole since start
         # poll() publishes accounts and writes their samples under it, and lifted() reads
         # both under it: a cleared error must not meet the samples it replaced.
         self._lock = threading.Lock()
@@ -392,7 +388,7 @@ class PlanUsage:
     def discover(self, panes: list[dict], birth) -> dict[tuple[str, str], dict]:
         """Every account a live agent pane uses, plus the known profiles' (accounts.py)."""
         found: dict[tuple[str, str], dict] = {}
-        listed, held = self.profiles(), {}
+        listed = self.profiles()
         # Once per pane: a pane id reborn mid-discovery must not read one process's env and
         # record the next one's birth as the pane it was read from.
         # So with its agent, named before its env is read: a client started in the same shell
@@ -406,7 +402,7 @@ class PlanUsage:
                 seen[pane_id] = pid, program, pid and program and _agent(pid, program)
             return seen[pane_id][0]
         sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
-            panes, born, [d for t, d in listed if t == "claude"], fresh=True, held=held)
+            panes, born, [d for t, d in listed if t == "claude"], fresh=True)
         for tool, env, pane_id in sources:
             config = home(tool, env)
             if tool == "codex":  # a home that has logged nothing yet reads "no data yet"
@@ -419,7 +415,8 @@ class PlanUsage:
                                                                   "panes": [], "sole": {}})
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
-                if pane_id and held.get(pane_id, 1) == 1:  # surely on this account, as born
+                # omp may rotate among its profile's logins, as cached: never surely one.
+                if pane_id and tools.get(pane_id) != "omp":
                     account["sole"][pane_id] = seen[pane_id]
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
             google = self.google.accounts(google_envs(panes, born),
@@ -468,8 +465,7 @@ class PlanUsage:
                      for s in samples]
         with self._lock:
             self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
-            self._partial = {k for k in self._partial if k not in whole} | {
-                k for k, all_read in whole.items() if not all_read}
+            self._whole = (self._whole - whole.keys()) | {k for k, ok in whole.items() if ok}
             if rows and self.history:
                 # Until its samples land, an account's published verdict is newer than
                 # its stored readings, so lifted() must not read them.
@@ -484,18 +480,20 @@ class PlanUsage:
         until the agent next works, so the model reads it blocked long after the reset.
         Lifted takes both: a window of the pane's one account read at 100% with its reset
         after the notice and now past, and every window of that account under its limit
-        now, as the meter reads it. A pane that may be on several accounts (omp's, even
-        with one listed) cannot tell which, and stays blocked, as does one whose id was
+        now, as the meter reads it. A pane that may be on several accounts (omp's)
+        cannot tell which, and stays blocked, as does one whose id was
         reborn since discovery (`birth`), or whose agent is not still the process discovered,
-        in the foreground (another client in its shell may be on another account), and one
-        whose meter last answered without a pool, which may be the spent one. The notice's own
+        in the foreground (another client in its shell may be on another account), and a
+        Google one whose meter has not answered with every pool since start: a missing one
+        may be the spent one. The notice's own
         "resets 3pm" is not matched: it is free text, which code must not read (AGENTS.md, Parser).
         So a limit the meter has no window for stays blocked unless one of its windows hit
         and reset after the notice too."""
         with self._lock:
             on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
             if (len(on) != 1 or not self.history or not birth
-                    or on[0][0] in self._unsaved | self._partial):
+                    or on[0][0] in self._unsaved
+                    or (on[0][0][0] not in ENV and on[0][0] not in self._whole)):
                 return None
             born, program, agent = on[0][1].get("sole", {}).get(pane_id) or (None, None, None)
             if born != birth or not program:

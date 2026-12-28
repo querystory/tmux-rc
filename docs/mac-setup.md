@@ -141,6 +141,7 @@ These come from code that expects Linux.
 | A finished Scratch page's card says **In progress**, then **Stopped**. The page itself opens | The gallery lists files with GNU `find -printf`, which macOS `find` does not support |
 | Scratch cards have no thumbnail | Playwright's browser is looked for where Linux keeps it |
 | A pane can show the wrong agent or account | Both are read from `/proc`, so on a Mac they rest on what the screen shows |
+| A pane stays marked as out of usage after its limit resets | Clearing it checks in `/proc` that the agent holds its terminal |
 | `make doctor` says `tmux-rc.service is not running` | It checks for the systemd unit. Use the `launchctl print` command above |
 
 ## If something goes wrong
