@@ -80,6 +80,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // app.js routes it here through follow().
   let profiles = [], defaults = {}, shared = {}, filter = [];
   let openPicker = null; // the New window sheet's account step, redrawn when the accounts change
+  // session \n provider: { checked, dir, name } while that default saves; its box holds it, disabled, in every sheet.
+  const saving = {};
   const signedIn = () => profiles.filter((p) => p.signed_in);
   const several = (provider) => signedIn().filter((p) => p.provider === provider).length > 1;
   const any = () => PROFILED.some(several);
@@ -212,7 +214,6 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.className = "acct-picker";
     const picks = {}, done = new AbortController(); // picks: the accounts tapped, kept across sessions
     let step = null; // { provider, start, pick } while the account step shows; pick: the account shown
-    const saving = {}; // session \n provider: { checked, dir, name } while that default saves; its box holds it, disabled
     const paint = () => {
       const session = select.value;
       // An account signed out elsewhere: forget its tap, and with one account left, the agents again.

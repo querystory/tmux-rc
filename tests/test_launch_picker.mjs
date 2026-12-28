@@ -56,6 +56,7 @@ test("another session keeps a launcher's account step and the account tapped", {
     await page.fill("#launch-name", "picked");
     const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/sessions"));
     await page.click("#launch-dialog .acct-picker [data-start]");
-    assert.equal((await sent).postDataJSON().account, personal, "Start sends the account shown");
+    const { name, account } = (await sent).postDataJSON();
+    assert.deepEqual({ name, account }, { name: "picked", account: personal }, "Start sends the account shown");
   } finally { await api.close(); }
 });
