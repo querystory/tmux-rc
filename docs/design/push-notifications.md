@@ -151,12 +151,12 @@ wavering. The notification still opens the pane, which shows the ask it is on.
 same fingerprint for a push with buttons, since an answer is minted against exactly
 that ask; a push without buttons is the text the phone shows, the rows on offer, the
 command they decide and the named rows in full (the body may clip them), and for a wait
-with no question the commands on offer, in any order, and a rewind picker's entries, the
-text compared with each run of whitespace as one space (a re-read may wrap or pad a
-row). That costs two rows that differ only in a run of spaces reading as one ask, and a
-padded prompt clipped a few characters further on than the phone shows; telling a
-terminal's wrap from a meaningful space would take the screen, which the notifier does
-not read. Not
+with no question the replies and commands on offer, in any order, and a rewind picker's
+entries, the text (the body as the phone gets it, choice labels, rows) compared with each run of
+whitespace as one space, as a re-read may wrap or pad it. That costs two rows that differ
+only in a run of spaces reading as one ask, and a wrap that moves where a long body is cut
+reading as a new one; telling a terminal's wrap from a meaningful space would take the
+screen, which the notifier does not read. Not
 a list heading the body cannot fit: the model quotes one only now and then, so two lists
 with identical rows under different headings read as one ask. So a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled

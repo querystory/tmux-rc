@@ -1314,7 +1314,7 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
         assert len(rig.payloads) == pushes
     # but a heading it cannot show, quoted on one read and not the next, or a wrap, is no news
     settle({"prompt": "Do 1 now?", "answer_style": "text", "subject": "Atlas shelf",
-            "items": ["1.\n   " + "x" * push.PUSH_BODY_MAX + "globe "]}, "globe-heading")
+            "items": ["1. " + "x" * push.PUSH_BODY_MAX + "globe\n "]}, "globe-heading")
     assert len(rig.payloads) == 19
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # two short rows, the first given an edge space
     for first, pushes in (("1. Dust the shelf", 20), ("1. Dust the shelf ", 20),
