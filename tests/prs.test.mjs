@@ -86,6 +86,18 @@ test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", a
   assert.deepEqual(asked, [64, 64, 2]);
 });
 
+test("PR links are not asked while the app is covered, nor a batch queued just before, and are once it is seen", async () => {
+  globalThis.document ??= { hidden: false, addEventListener() {} };
+  let covered = false;
+  const asked = [], { at } = setupPrEntries({ unseen: () => covered, request: async (url) => { asked.push(new URL(url, "http://x").searchParams.getAll("of")); return { prs: [], complete: true }; }, repaint() {} });
+  const link = "https://github.com/example-org/shop-api/pull/1", tick = () => new Promise((done) => setTimeout(done, 10));
+  at(link); covered = true; await tick(); // queued, then a page opened before it went
+  covered = true; at(link); await tick(); // painted under the page
+  assert.deepEqual(asked, []);
+  covered = false; at(link); await tick(); // the first paint seen
+  assert.deepEqual(asked, [[link.toLowerCase()]]);
+});
+
 test("a Later reads the simple times people type, and anything else as the next 10pm", () => {
   const now = new Date(2026, 11, 24, 15, 0), at = (said) => new Date(later(said, now) * 1000), hm = (d) => [d.getDate(), d.getHours(), d.getMinutes()];
   assert.deepEqual(hm(at("tonight")), [24, 22, 0]);
