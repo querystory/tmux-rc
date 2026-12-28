@@ -324,9 +324,9 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: leaveRestore });
-// A spent offer turns its Restore into the dashboard in place, not a Back (as its own Back button is), so
-// Forward always still leads on, past whatever was opened over it or after it.
-function leaveRestore() { if (page === "restore") navigate(null, "dashboard", { mode: "replace" }); }
+// A spent offer leaves Restore as its Back button does, but in place when anything is ahead of it, so Forward
+// still leads on. Without the Navigation API nobody knows: in place, which costs at most a Back that stays put.
+function leaveRestore() { if (page === "restore") globalThis.navigation?.canGoForward ?? true ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),

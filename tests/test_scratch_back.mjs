@@ -33,6 +33,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.tap("#close-viewer");
     },
     "its Back, after a reload": async (page) => { await page.reload(); await reading(page); await page.tap("#close-viewer"); } };
+  const pin = async (page) => { await page.waitForSelector("#pin-checkout-variants", { state: "attached" }); await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); };
   const left = async (page, hash) => { await reading(page, false); await page.waitForFunction((h) => location.hash === h, hash); };
   try {
     for (const [way, leave] of Object.entries(ways)) await t.test(way, async () => {
@@ -80,7 +81,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
       await page.evaluate(() => document.getElementById("restore").click());
       await page.waitForFunction(() => location.hash === "#view=restore");
-      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor();
+      await pin(page); await frame(page).waitFor();
       spent = true; await refresh(page);
       await page.waitForFunction(() => location.hash.startsWith("#view=dashboard"));
       assert.equal((await at(page)).reading, true);
@@ -100,7 +101,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       });
       await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
       await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
-      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor();
+      await pin(page); await frame(page).waitFor();
       await page.evaluate(() => history.back()); await left(page, "#view=restore");
       await page.evaluate(() => document.getElementById("prs-tab").click()); await page.waitForFunction(() => location.hash === "#view=prs"); // drops the page ahead
       await page.evaluate(() => history.back()); await page.waitForFunction(() => location.hash === "#view=restore");
@@ -125,17 +126,18 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.context().close();
     });
     await t.test("Back to Restore before a reload has asked keeps an offer that still stands", async () => {
-      let slow = false;
+      let hold = null, release;
       const page = await open("#view=dashboard", async (p) => {
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
-        await p.route("**/api/restore", async (route) => { if (slow) await new Promise((r) => setTimeout(r, 2000)); await route.continue().catch(() => {}); });
+        await p.route("**/api/restore", async (route) => { await hold; await route.continue().catch(() => {}); });
       });
       await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
       await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
-      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor();
-      slow = true; await page.reload(); await reading(page);
-      await page.evaluate(() => history.back()); await left(page, "#view=restore");
-      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+      await pin(page); await frame(page).waitFor();
+      hold = new Promise((r) => { release = r; }); await page.reload(); await reading(page);
+      await page.evaluate(() => history.back()); await left(page, "#view=restore"); // its reply held
+      await page.evaluate(() => new Promise(requestAnimationFrame)); assert.equal((await at(page)).hash, "#view=restore");
+      release(); await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
       assert.equal((await at(page)).hash, "#view=restore");
       await page.context().close();
     });
@@ -148,7 +150,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       });
       await first;
       const stopped = page.waitForEvent("requestfailed", (r) => r.url().includes("/live")); // the held poll, cancelled
-      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor(); await stopped;
+      await pin(page); await frame(page).waitFor(); await stopped;
       await page.waitForTimeout(1500); // a stream restarted would ask again at once
       assert.equal(live, 1);
       const resumed = page.waitForRequest((r) => r.url().includes("/live"));

@@ -56,7 +56,7 @@ jobs:
           path: |
             ~/.cache/tmux-rc/playwright
             ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('Makefile') }}
+          key: playwright-webkit-${{ runner.os }}-${{ hashFiles('Makefile') }}
       # scripts/screenshots.mjs pins the UI font to Liberation Sans.
       - uses: ./.github/actions/apt-install
         with:
