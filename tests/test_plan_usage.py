@@ -451,16 +451,19 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
 
 
 def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
-    # pid: comm, environ, pgrp, the terminal's foreground group (4: suspended behind vim)
+    # pid: comm, environ, pgrp, the terminal's foreground group (4: suspended behind vim;
+    # 5: foreground, but on a terminal of its own)
     tree = {"1": ("bash", "", 2), "2": ("agy", "", 2), "3": ("agy", "AGY_ADC_AUTH=true", 3),
-            "4": ("agy", "", 4)}
+            "4": ("agy", "", 4), "5": ("agy", "", 2)}
 
     def read(pid, what):
         comm, env, pgrp = tree[pid]
-        stat = f"{pid} ({comm}) S 1 {pgrp} 1 34816 {3 if pid == '3' else 2} 0"
+        tty = 34817 if pid == "5" else 34816
+        stat = f"{pid} ({comm}) S 1 {pgrp} 1 {tty} {3 if pid == '3' else 2} 0"
         return {"comm": comm, "environ": env, "cmdline": comm, "stat": stat}[what]
     monkeypatch.setattr(plan_usage.tmux, "proc_read", read)
-    for kids, personal in ((["2"], True), (["3"], False), ([], False), (["4"], False)):
+    for kids, personal in ((["2"], True), (["3"], False), ([], False), (["4"], False),
+                           (["5"], False)):
         monkeypatch.setattr(plan_usage.tmux, "processes", lambda pid, k=kids: [pid, *k])
         assert plan_usage.personal_agy("1") is personal
 
@@ -509,8 +512,10 @@ def test_a_failed_write_keeps_the_pane_blocked_until_its_samples_land(tmp_path):
     usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
     usage.discover = lambda panes, birth: {k: {**a, "homes": [tmp_path]}
                                            for k, a in usage.accounts.items()}
-    usage.fetch = lambda config, now: [{"window": "5h", "seconds": 18000, "t": now,
-                                        "pct": 100, "resets_at": 20000}]  # at it again
+    def fetch(config, now):  # at it again; meanwhile the stored readings are not news
+        assert usage.lifted("%1", "b1", since=1000, now=now) is None
+        return [{"window": "5h", "seconds": 18000, "t": now, "pct": 100, "resets_at": 20000}]
+    usage.fetch = fetch
     record, usage.history.record_usage = usage.history.record_usage, None  # write fails
     with pytest.raises(TypeError):
         usage.poll([], None, now=3000)

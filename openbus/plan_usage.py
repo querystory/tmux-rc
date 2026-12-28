@@ -92,7 +92,9 @@ def _foreground(pid: str) -> bool:
 def _held(pid: str, tool: str) -> str | None:
     """The tool's own process under the pane that holds its terminal: a client suspended
     behind another shows no notice, and a shell the agent exited to has no account."""
-    return next((p for p in _iter_agents(pid, tool) if _foreground(p)), None)
+    tty = tmux.proc_stat(pid)[4:5]  # its controlling terminal: the pane's, not another
+    return next((p for p in _iter_agents(pid, tool)
+                 if _foreground(p) and tmux.proc_stat(p)[4:5] == tty), None)
 
 
 def _environ(pid: str, keys: tuple[str, ...]) -> dict:
@@ -385,9 +387,9 @@ class PlanUsage:
         self._fetched: dict[str, float] = {}
         self._errors: dict[tuple[str, str], str | None] = {}
         self._unsaved: set[tuple[str, str]] = set()  # fetched, but the write failed
-        # Odd while poll() publishes accounts and writes their samples: lifted() reads
-        # neither then, nor across a change, so a cleared error never meets the samples it
-        # replaced, and readers never wait on each other or on the write.
+        # Odd while poll() fetches, publishes accounts and writes their samples: lifted()
+        # reads neither then, nor across a change, so neither a cleared error nor a fresh
+        # reading meets the samples it replaces, and readers never wait.
         self._writes = 0
 
     def discover(self, panes: list[dict], birth) -> dict[tuple[str, str], dict]:
@@ -440,6 +442,13 @@ class PlanUsage:
         return self.fetch(homes[-1], now)
 
     def poll(self, panes: list[dict], birth, now: float | None = None) -> None:
+        self._writes += 1  # odd from the first fetch: its readings are pending (lifted)
+        try:
+            self._poll(panes, birth, now)
+        finally:
+            self._writes += 1
+
+    def _poll(self, panes: list[dict], birth, now: float | None) -> None:
         now = time.time() if now is None else now
         accounts = self.discover(panes, birth)
         rows = []
@@ -467,18 +476,14 @@ class PlanUsage:
             self._errors[(tool, key)] = account["error"]
             rows += [(tool, key, s["window"], s["seconds"], s["t"], s["pct"], s["resets_at"])
                      for s in samples]
-        self._writes += 1
-        try:
-            self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
-            if rows and self.history:
-                # Until its samples land, an account's published verdict is newer than
-                # its stored readings, so lifted() must not read them.
-                written = {(r[0], r[1]) for r in rows}
-                self._unsaved |= written
-                self.history.record_usage(rows)
-                self._unsaved -= written
-        finally:
-            self._writes += 1
+        self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
+        if rows and self.history:
+            # Until its samples land, an account's published verdict is newer than
+            # its stored readings, so lifted() must not read them.
+            written = {(r[0], r[1]) for r in rows}
+            self._unsaved |= written
+            self.history.record_usage(rows)
+            self._unsaved -= written
 
     def lifted(self, pane_id: str, birth: str | None, since: float, now: float) -> float | None:
         """When the limit a pane has read as quota-blocked since `since` reset, or None
