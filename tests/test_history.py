@@ -200,6 +200,7 @@ def _start_app(monkeypatch, history):
     monkeypatch.setattr(server.Watcher, "start", lambda _self: None)
     monkeypatch.setattr(server.Watcher, "stop", stop)
     monkeypatch.setattr(server, "_advertise_scratch", lambda: None)  # never the live tmux
+    monkeypatch.setattr(server, "_scratch_dir", None)  # nor the dev's live previews
 
     async def check():
         async with server.lifespan(server.app):

@@ -144,8 +144,13 @@ sys.argv = ['demo_server', '19234']
 demo = runpy.run_module('scripts.demo_server', run_name='__main__')  # as `make demo` starts it
 from openbus import accounts, scratch, server
 print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-api"))))
-# and keeps its state (accounts, bindings) in its run, never the caller's
-print(all(p.is_relative_to(demo["RUN"]) for p in (accounts.store_path(), scratch.BINDINGS)))
+# and keeps its state (accounts, bindings, pins) in its run, never the caller's
+read = []
+scratch.pinned = lambda root, pins: read.append(pins) or []
+next(r.endpoint for r in server.app.routes if getattr(r, "path", "") == "/api/pins"
+     and "GET" in r.methods)()
+print(all(p.is_relative_to(demo["RUN"]) for p in (accounts.store_path(), scratch.BINDINGS, *read))
+      and len(read) == 1)
 """], check=True, timeout=60, capture_output=True, text=True,
                            env={**os.environ, "TMPDIR": str(tmp_path)})
     trusted, sheet, own_state = asked.stdout.splitlines()[-3:]
