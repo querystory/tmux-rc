@@ -21,6 +21,7 @@ import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, antigravity, expunge, google_quota, plan_usage
 from openbus.watcher import Watcher
+from tests.helpers import executable
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -74,7 +75,7 @@ def test_discovery_names_each_account_from_its_non_secret_info(home):
 def test_a_label_names_the_account_and_forgetting_only_hides_it(home, monkeypatch):
     shown = {None: {"CLAUDE_CONFIG_DIR": str(home / ".claude-personal")}}
     monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
-    monkeypatch.setattr(T, "show_env", lambda session=None: shown.get(session, {}))
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: shown.get(session, {}))
     calls = []
     monkeypatch.setattr(T, "_run", lambda argv, **_: calls.append(argv) or "")
     personal = str(home / ".claude-personal")
@@ -88,6 +89,47 @@ def test_a_label_names_the_account_and_forgetting_only_hides_it(home, monkeypatc
                      ["set-environment", "-t", "=work", "-r", "CLAUDE_CONFIG_DIR"]]
     with pytest.raises(ValueError, match="default"):
         accounts.edit(str(home / ".claude"), forget=True)
+
+
+def test_forgetting_preserves_a_newly_selected_account_past_cache(home, tmp_path, monkeypatch):
+    """Forgetting an account must read live tmux defaults (fresh=True), not a warm cache:
+    if a session switched to another account outside tmux-rc, forgetting the old one must
+    not clear the new selection."""
+    sock = tmp_path / "tmux.sock"
+    sock.touch()
+    monkeypatch.delenv("TMUXRC_TMUX_SOCKET", raising=False)
+    monkeypatch.setenv("TMUX", f"{sock},4242,0")
+    personal = str(home / ".claude-personal")
+    team = str(home / ".claude-team")
+    env_by_scope = {None: "", "work": f"CLAUDE_CONFIG_DIR={personal}\n"}
+    set_calls = []
+
+    def fake_run(argv):
+        if argv[0] == "display-message":
+            return f"4242\t{sock}\n"
+        if argv[0] == "show-environment":
+            scope = argv[2].lstrip("=") if argv[1] == "-t" else None
+            return env_by_scope[scope]
+        if argv[0] == "set-environment":
+            set_calls.append(argv)
+            return ""
+        raise AssertionError(f"unexpected tmux call: {argv}")
+
+    stat_line = f"4242 (tmux: server) S {' '.join(['0'] * 18)} 9001 0\n"
+    monkeypatch.setattr(T, "proc_read", lambda pid, name: stat_line
+                        if (pid, name) == ("4242", "stat") else "")
+    monkeypatch.setattr(T, "_run", fake_run)
+    monkeypatch.setattr(T, "list_panes", lambda: [T.Pane("work", "1", "w", "0", "%9", "bash", "t")])
+
+    # Establish verified server and warm show_env cache with `personal` on "work".
+    T.server_uid(strict=True)
+    assert accounts.session_defaults(["work"])["work"]["claude"] == personal
+    # Switch "work" externally (bypassing T.set_env so the cache stays warm with `personal`).
+    env_by_scope["work"] = f"CLAUDE_CONFIG_DIR={team}\n"
+    assert T.show_env("work") == {"CLAUDE_CONFIG_DIR": personal}  # cache is indeed stale
+
+    accounts.edit(personal, forget=True)
+    assert set_calls == []  # `team` stayed selected; `personal` was not cleared on "work"
 
 
 def test_adding_creates_a_private_dir_and_links_only_shared_files(home):
@@ -157,11 +199,9 @@ def test_codex_is_asked_about_that_dir_alone(tmp_path, monkeypatch):
     # run on the dir it was asked about, whatever CODEX_HOME the daemon itself has, and
     # never handed the daemon's secrets.
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "codex").write_text(
-        f'#!/bin/sh\n[ -z "$OPENAI_API_KEY" ] && [ "$*" = "login status" ] '
+    executable(
+        bin_dir / "codex", f'#!/bin/sh\n[ -z "$OPENAI_API_KEY" ] && [ "$*" = "login status" ] '
         f'&& [ "$CODEX_HOME" = "{tmp_path / "in"}" ]\n')
-    (bin_dir / "codex").chmod(0o755)
     monkeypatch.setattr(T, "server_path", lambda: str(bin_dir))
     monkeypatch.setattr(accounts, "_CODEX_SEEN", {})
     monkeypatch.setattr(accounts, "_codex_status", CODEX_STATUS)
@@ -256,7 +296,7 @@ def test_report_maps_panes_and_asks_session_defaults_only_with_several(home, mon
     (alice / ".claude.json").write_text((alice.parent / ".claude.json").read_text())  # both
     monkeypatch.setattr(plan_usage, "pane_env", lambda pid, tool: envs[pid])
     shown = {None: {"CLAUDE_CONFIG_DIR": str(home / ".claude-personal")}, "work": {}}
-    monkeypatch.setattr(T, "show_env", lambda session=None: shown.get(session, {}))
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: shown.get(session, {}))
     states = [{"pane_id": "%1", "tool": "claude", "session": "work"},
               {"pane_id": "%2", "tool": "claude", "session": "work"},
               {"pane_id": "%3", "tool": "claude", "session": "work"}]
@@ -286,7 +326,7 @@ def test_an_omp_pane_wears_the_chip_of_the_claude_account_it_signs_in_to(home, m
     monkeypatch.setattr(plan_usage, "omp_launch", lambda pid: (["/bin/omp"], ()))
     monkeypatch.setattr(plan_usage, "_omp", {(): (0.0, {"u-me"})})  # as PlanUsage last read
     monkeypatch.setattr(plan_usage, "read_omp", pytest.fail)  # a request never waits on omp
-    monkeypatch.setattr(T, "show_env", lambda session=None: {})
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {})
     report = accounts.report([{"pane_id": "%1", "tool": "omp"}], lambda pane_id: pane_id[1:])
     assert {p["tilde"]: p["panes"] for p in report["profiles"]}["~/.claude-personal"] == ["%1"]
     assert sum(p["panes"] == ["%1"] for p in report["profiles"]) == 1
@@ -420,7 +460,6 @@ def test_only_codex_s_own_callback_is_replayed(url, ok):
 
 def test_a_pasted_callback_reaches_the_waiting_login(client, home, monkeypatch):
     import http.server
-    import threading
     got, replies, location, page = [], [(302, "")], ["http://example.com/"], [200]
 
     class Login(http.server.BaseHTTPRequestHandler):
@@ -747,12 +786,13 @@ def test_a_link_inside_the_session_refuses_the_move(home, moving, tmp_path):
 
 
 def test_a_move_whose_agent_cannot_start_copies_nothing(home, moving, monkeypatch):
-    # On the daemon's PATH, not tmux's: the window would still fail to start it.
-    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if path == "/s" else None)
+    # Nowhere on the PATH the window would get, which the install folders follow.
+    monkeypatch.setattr(S.shutil, "which",
+                        lambda c, path=None: c if (path or "").split(":")[0] == "/s" else None)
     assert moving(".claude-personal").status_code == 400
     assert not (home / ".claude-personal/projects").exists()
     # A session's own PATH, which the window inherits, wins over the server's.
-    monkeypatch.setattr(T, "show_env", lambda session=None: {"PATH": "/s"} if session else {})
+    monkeypatch.setattr(T, "show_env", lambda session=None, **_: {"PATH": "/s"} if session else {})
     assert moving(".claude-personal").status_code == 200
 
 
@@ -873,9 +913,7 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
         "antigravity", "kay@example.org")
     assert "~/.gemini" not in found and "~/.gemini-notes" not in found
     bin_dir = home / "bin"  # an agy that says what it was given
-    bin_dir.mkdir()
-    (bin_dir / "agy").write_text('#!/bin/sh\necho "$SSH_TTY $*"\n')
-    (bin_dir / "agy").chmod(0o755)
+    executable(bin_dir / "agy", '#!/bin/sh\necho "$SSH_TTY $*"\n')
     path = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
     out = subprocess.run(accounts.command("antigravity", work, "agy --model m"), check=True,
                          text=True, capture_output=True, env=path).stdout
@@ -962,8 +1000,10 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     with contextlib.closing(sqlite3.connect(data / f"conversations/{SID}.db")) as held:
         held.execute("CREATE TABLE steps (said TEXT)")
         held.execute("BEGIN EXCLUSIVE")
+        began = time.monotonic()
         with pytest.raises(TimeoutError):
             accounts.copy_session(session, dst, replace=True)
+        assert time.monotonic() - began < 4  # by SNAPSHOT_S, not sqlite's 5s busy timeout
         held.rollback()
     (data / f"conversations/{SID}.db").write_bytes(b"not a database, but not empty either")
     with pytest.raises(OSError, match="database"):

@@ -54,36 +54,17 @@ async function boot(probes, { last = null, failed = new Script(), appBoots = fal
   return { delays, reloads };
 }
 
-test("a boot that failed mid-restart reloads once the daemon answers", async () => {
-  assert.deepEqual(await boot([false, false, true]), { delays: [2000, 4000, 8000], reloads: 1 });
-});
-
-test("a daemon down past the backoff leaves the Reload button", async () => {
-  assert.deepEqual(await boot([false, false, false, false, true]), { delays: [2000, 4000, 8000, 16000], reloads: 0 });
-});
-
-test("a second failure with the daemon up is a real error: no loop", async () => {
-  assert.deepEqual(await boot([true], { last: "failed to load /v/1/m/app.js" }), { delays: [2000], reloads: 0 });
-});
-
-test("a second failure that saw the daemon down still heals", async () => {
-  assert.deepEqual(await boot([false, true], { last: "failed to load /v/1/m/app.js" }), { delays: [2000, 4000], reloads: 1 });
-});
-
-test("a page that booted late is left alone", async () => {
-  assert.deepEqual(await boot([true], { appBoots: true }), { delays: [2000], reloads: 0 });
-});
-
-test("a page that booted without its stylesheet still heals", async () => {
-  const failed = Object.assign(new Link(), { rel: "stylesheet" });
-  assert.deepEqual(await boot([true], { failed, appBoots: true }), { delays: [2000], reloads: 1 });
-});
-
-test("a failure that can't be recorded reloads only after seeing the daemon down", async () => {
-  assert.deepEqual(await boot([true], { storage: false }), { delays: [2000], reloads: 0 });
-  assert.deepEqual(await boot([false, true], { storage: false }), { delays: [2000, 4000], reloads: 1 });
-});
-
-test("a probe stalled in the tunnel gives way to the next", async () => {
-  assert.deepEqual(await boot(["stall", true]), { delays: [2000, 4000], reloads: 1 });
+const FAILED = "failed to load /v/1/m/app.js";
+for (const [name, ...cases] of [
+  ["a boot that failed mid-restart reloads once the daemon answers", [[false, false, true], {}, [2000, 4000, 8000], 1]],
+  ["a daemon down past the backoff leaves the Reload button", [[false, false, false, false, true], {}, [2000, 4000, 8000, 16000], 0]],
+  ["a second failure with the daemon up is a real error: no loop", [[true], { last: FAILED }, [2000], 0]],
+  ["a second failure that saw the daemon down still heals", [[false, true], { last: FAILED }, [2000, 4000], 1]],
+  ["a page that booted late is left alone", [[true], { appBoots: true }, [2000], 0]],
+  ["a page that booted without its stylesheet still heals", [[true], { failed: Object.assign(new Link(), { rel: "stylesheet" }), appBoots: true }, [2000], 1]],
+  ["a failure that can't be recorded reloads only after seeing the daemon down",
+    [[true], { storage: false }, [2000], 0], [[false, true], { storage: false }, [2000, 4000], 1]],
+  ["a probe stalled in the tunnel gives way to the next", [["stall", true], {}, [2000, 4000], 1]],
+]) test(name, async () => {
+  for (const [probes, how, delays, reloads] of cases) assert.deepEqual(await boot(probes, how), { delays, reloads });
 });
