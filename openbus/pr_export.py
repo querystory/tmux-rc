@@ -188,15 +188,12 @@ class Export:
         return number <= self.newest.get(repo.lower(), number - 1)
 
     def disowns(self, repo: str, number: int) -> bool:
-        """Whether a PR the titles don't list is none at all: the export is late but never misses
-        one, so a number below one they list is none, and so is one far past the newest (a
-        commit hash read as a PR). Above the newest by less, it may be too new for them. From
-        one read of the titles, so a newer read meanwhile can't contradict it."""
+        """Whether a PR the titles don't list is none at all: one far past the newest they list
+        (a commit hash read as a PR). Above the newest by less, it may be too new for them."""
         with self._lock:
             seen, listed = self._titles
             numbers = [n for r, n in listed if r == repo.lower()]
-            return bool(seen) and (repo.lower(), number) not in listed and bool(numbers) and (
-                number < max(numbers) or number > max(numbers) + AHEAD)
+            return bool(seen and numbers) and number > max(numbers) + AHEAD
 
     @property
     def failed(self) -> bool:

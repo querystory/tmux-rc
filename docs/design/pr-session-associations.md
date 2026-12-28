@@ -155,9 +155,8 @@ network, authentication or rate-limit failure, or a repository the login cannot 
 nothing and keeps the link. This is why the lookup is a GraphQL query rather than
 `gh pr view`, whose not-found is told apart from its other failures only by the wording on
 stderr. With an export of GitHub configured, the export answers instead for the repositories
-it covers, and its evidence is the PR numbers it lists: it is late but never misses a PR, so
-a number it lacks is none if it lists a higher one of that repository, or if the number is
-far past the newest it lists (a commit hash read as a PR goes this way). Attributing the PR to the right repository is the classifier's job (see "Work in
+it covers, and its evidence is the PR numbers it lists: a number it lacks is none if it is
+far past the newest it lists for that repository (a commit hash read as a PR goes this way). Attributing the PR to the right repository is the classifier's job (see "Work in
 another checkout"); this check only removes what it got wrong. Two background workers fetch titles, from
 gh with an eight-second timeout; a shared 512-entry cache refreshes successes after 15 minutes
 and retries failures after one minute. Failed refreshes retain the last title. If gh,
