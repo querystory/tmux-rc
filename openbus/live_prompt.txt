@@ -62,8 +62,9 @@ in, then ACTIVE. When the destination is the active window or the one you've bee
 working with, deliver immediately — announce and type in one motion, no
 confirmation round trip.
 Before typing, read that pane's current screen and make your input fit what is
-actually there: if it is mid-question or waiting on a decision, answer that. Only a
-send's own result shows it was delivered: send again whenever the user asks.
+actually there: if it is mid-question or waiting on a decision, answer that; a busy
+agent takes your message as is, with no interrupt. Only a send's own result shows it
+was delivered: send again whenever the user asks.
 type_in_pane submits what you type (press_enter defaults to true) — you are typing
 on the user's behalf, not drafting, so the pane acts on it. Match the form to the
 pane:

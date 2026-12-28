@@ -437,9 +437,12 @@ to leave a message alone once it was "being worked on" and never to repeat a com
 so it read the agent's plan as the message having landed and reported that plan instead. With
 static screens the old prompt resent fine; the case puts the busy screen on the pane. GPT-Live
 backend: runs where a turn sent nothing while the backend said the agent was "already
-implementing that", 5/12 to 0/9. The prompt now treats only a send's own result as delivery and
-sends again whenever asked. Runs passing every check, 1/12 to 5/9: the rest forward the user's
-complaint to the assistant along with the request, or send twice on the resend.
+implementing that", 5/12 to 0/6 (0/15 counting earlier drafts). The prompt now treats only a send's own result as delivery,
+sends again whenever asked, and says a busy agent takes a message with no interrupt: without
+that last clause the backend pressed C-c in a busy pane before sending in 2/20 runs of a
+private case (0/20 before; 0/8 with it). Runs passing every check, 1/12 to 4/6: the rest
+forward the user's complaint to the assistant along with the request, or send twice on the
+resend.
 
 ## Session report (`research/eval/report/`)
 
