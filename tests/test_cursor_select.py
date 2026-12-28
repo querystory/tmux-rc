@@ -248,6 +248,17 @@ def test_a_codex_marker_binds_only_the_row_it_marks_unless_every_row_is_numbered
     back = dark.replace("Dark", "Back")
     assert "numbered" not in _cursor(back, "Pick one", ["Back up files", "Extra Back"], 0,
                                      CODEX_PANE)
+    # A row is numbered only where 1 to N each open on the model's label, once each.
+    roast = "  Pick one\n\n› 1. Dark roast\n  2. Decaf\n  3. Dark\n\n  ↑↓ move · enter choose"
+    assert "numbered" not in _cursor(roast, "Pick one", ["Dark", "Decaf"], 0, CODEX_PANE)
+    twice = "  Pick one\n\n› 1. Apply\n     1. Apply only to selected files\n  2. Skip\n"
+    assert "numbered" not in _cursor(twice, "Pick one", ["Apply", "Skip"], 0, CODEX_PANE)
+    # Unnumbered, two labels wrapping after the same words: only the marked one binds.
+    coast = ("  Pick one\n\n› East Coast, primary\n  server\n  East Coast, primary\n"
+             "  storage\n\n  enter confirm")
+    picks = ["East Coast, primary server", "East Coast, primary storage"]
+    assert "picker" in _cursor(coast, "Pick one", picks, 0, CODEX_PANE)
+    assert "picker" not in _cursor(coast, "Pick one", picks, 1, CODEX_PANE)
     # A framed row's marker still marks it: the reading of the other row does not bind.
     framed = "  Pick one\n\n┃ ❯ No   ┃\n┃   Yes  ┃\n\n  enter confirm"
     assert "picker" not in _cursor(framed, "Pick one", ["No", "Yes"], 1, CODEX_PANE)

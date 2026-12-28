@@ -485,6 +485,29 @@ CASES = [
         {"sent": [], "selected": 1, "notes": 1},
     ),
     (
+        # Typing filters this list, so a digit would too: the arrows walk it as before.
+        "a numbered picker that filters by typing is walked with arrows",
+        {"options": SIX, "selected": 0, "numbered": True, "keymap": FULL_KM, "reads": True},
+        "three", 2,
+        {"sent": ["Down", "Down", "Enter"], "selected": 2, "notes": []},
+    ),
+    (
+        # The digit committed and the next dialog, under the same heading, holds the row too.
+        "no Enter goes to the dialog a digit opened",
+        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True, "next_dialog": ["two", "zwei"]},
+        "two", 1,
+        {"sent": ["2"], "selected": 0, "notes": 1},
+    ),
+    (
+        # The card is cleared at once, before any newer parse: the digit took the row.
+        "a digit whose card clears without a parse committed",
+        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True, "close_quietly": True},
+        "two", 1,
+        {"sent": ["2"], "selected": 1, "notes": []},
+    ),
+    (
         # Unnumbered: a misread first frame sends one wrong move, and the next parse's
         # reading re-anchors the walk, which comes back to the row.
         "a misread anchor is corrected by the next frame's reading",
@@ -611,6 +634,8 @@ function fake(spec) {{
       // rows past it: a redraw that is not the digit's work).
       const lands = Number(t) - 1 + (spec.stray_digit || 0);
       if (ok && spec.numbered && !spec.dead_digits) p.selected = lands;
+      if (ok && spec.next_dialog) {{ p.options = spec.next_dialog; p.selected = 0; }}
+      if (ok && spec.close_quietly) {{ p.open = false; p.parsed_at -= 1; }}
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}

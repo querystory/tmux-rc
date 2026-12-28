@@ -302,7 +302,7 @@ export async function pickCursorRow(io, targetText, targetIndex) {
 // commits. Resolves like walk(), or to { index, rows }: the tapped row on the latest list,
 // for the arrow walk to take over from (no marker on the row, no digit, row 10 and on).
 async function jump(io, text, index) {
-  let rows = null, before = io.parsedAt(), stale = 0;
+  let rows = null, listed = null, before = io.parsedAt(), stale = 0;
   // The tapped row on `q`: by index while the rows have not moved under it, else by text.
   const find = (q) => {
     const at = (rows === null || sameRows(rows, q.options)) && q.options[index] === text
@@ -315,18 +315,20 @@ async function jump(io, text, index) {
     const q = picker(io), row = q ? find(q) : -1;
     if (row < 0) return false; // gone, or two rows now wear its text: never a coin flip
     const select = bindings(q).select, arrows = { index: row, rows };
-    if (!select || q.numbered !== true) return arrows;
+    // A digit goes only where it cannot filter, and onto the list it was pressed on.
+    if (!select || q.numbered !== true || bindings(q).search) return arrows;
+    if (!digit && !sameRows(listed, q.options)) return false; // another dialog now
     if (q.pointed !== row) {
       if (!digit || row > 8) return arrows;
-      before = io.parsedAt();
+      before = io.parsedAt(); listed = q.options;
       const sent = await io.sendText(String(row + 1), q);
       if (sent === STALE) { if (await retry()) continue; return false; }
       if (!sent) return false;
-      // No picker read back: the digit committed only if a newer parse shows it gone (a
-      // pane left or closed reads no parse at all).
+      // No picker read back: the digit committed only if the card goes too, in a pane
+      // still in view (one left or closed reads parsed_at 0).
       if (sent.picker === null) {
         await waitForFrame(io, before, () => false);
-        return io.parsedAt() > before && !picker(io);
+        return io.parsedAt() > 0 && !picker(io);
       }
       if (sent.picker === q.picker) return arrows; // dropped (Antigravity ignores digits)
       // A frame of the screen it changed, then the marker must say it is on the row.

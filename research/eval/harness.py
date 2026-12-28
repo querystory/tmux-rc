@@ -196,21 +196,22 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
     presence; `context` is read by code and is exact. `picker` is scored by presence: code
     sets it where the model's highlighted label is on screen (on the ❯/› row, if one is
     drawn), so a tap can walk it, or where every row is drawn behind its digit
-    (`numbered`, by presence), whatever the model reads as highlighted: the tap then presses
-    that digit and checks `pointed`, the marker row's number, which is exact. An
+    (`numbered`), whatever the model reads as highlighted: the tap then presses that digit
+    and checks `pointed`, the marker's row. Both are exact, a bool apart from a number. An
     `ask` pinned null asserts a menu is NOT restated (a present one is left to the judge)."""
     if field is None:
         return None
     if isinstance(field, dict):
         vals = tuple(_keymap(field.get(k)) if k == "keymap" else _labels(field.get(k))
                      if k == "items" else bool(field.get(k)) if k in _PRESENCE
-                     else (isinstance(v := field.get(k), bool), v) if k == "free_text"
-                     else field.get(k) for k in extra)  # free_text: JS false !== 0
+                     else (isinstance(v := field.get(k), bool), v) if k in _TYPED
+                     else field.get(k) for k in extra)  # JS false !== 0, true !== "true"
         return ("present", field.get("answer_style"), *vals)
     return ("present", None) if field else None
 
 
-_PRESENCE = {"subject", "picker", "numbered"}  # question fields scored by presence
+_PRESENCE = {"subject", "picker"}  # question fields scored by presence
+_TYPED = {"free_text", "numbered", "pointed"}  # and by value with its JS type: bool or not
 
 
 def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
