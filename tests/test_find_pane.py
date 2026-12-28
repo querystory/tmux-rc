@@ -44,37 +44,25 @@ def test_auto_named_window_falls_back_to_session_and_index(monkeypatch):
     assert find_pane("other:1.2") is AUTO
 
 
-def test_auto_named_siblings_get_distinct_labels():
-    """The regression: every unnamed window in a session used to render as the bare
-    session name, so a fleet of agents was a column of identical headings."""
-    siblings = [Pane("work", str(i), "node", "0", f"%{i}", "node", "t", "/home/x/proj")
-                for i in range(3)]
-    assert [p.label for p in siblings] == ["work:0", "work:1", "work:2"]
-
-
-def test_agent_cli_window_names_are_generic():
-    """tmux names a window after the command that launched it, so a fleet of agents
-    self-names into a wall of "claude" rows. Those fall through to the qualified label
-    like any other command name; a user-chosen name still wins."""
-    agent = Pane("work", "6", "claude", "0", "%6", "node", "t", "/home/x/proj")
-    named = Pane("work", "7", "review the PR", "0", "%7", "node", "t", "/home/x/proj")
-    assert agent.label == "work:6"
-    assert named.label == "review the PR"
-
-
-@pytest.mark.parametrize(
-    ("window", "cmd"), [("opencode", "opencode"), ("bun", "bun"), ("freehand", "freehand")],
-)
-def test_agent_auto_window_name_is_generic(window, cmd):
-    agent = Pane("work", "8", window, "0", "%8", cmd, "OpenCode", "/home/x/proj")
-    assert agent.label == "work:8"
-
-
-def test_label_falls_back_to_cwd_with_index_when_session_is_generic():
-    """No meaningful window OR session name: the cwd basename identifies the project,
-    the index identifies the window."""
-    p = Pane("0", "2", "bash", "0", "%9", "bash", "t", "/home/x/thing/")
-    assert p.label == "thing:2"
+@pytest.mark.parametrize(("pane", "label"), [
+    # Every unnamed window in a session used to render as the bare session name, so a fleet
+    # of agents was a column of identical headings.
+    *((Pane("work", str(i), "node", "0", f"%{i}", "node", "t", "/home/x/proj"), f"work:{i}")
+      for i in range(3)),
+    # tmux names a window after the command that launched it, so a fleet of agents self-names
+    # into a wall of "claude" rows: generic, like any other command name...
+    (Pane("work", "6", "claude", "0", "%6", "node", "t", "/home/x/proj"), "work:6"),
+    *((Pane("work", "8", cmd, "0", "%8", cmd, "OpenCode", "/home/x/proj"), "work:8")
+      for cmd in ("opencode", "bun", "freehand")),
+    # ... while a user-chosen name still wins.
+    (Pane("work", "7", "review the PR", "0", "%7", "node", "t", "/home/x/proj"), "review the PR"),
+    # No meaningful window OR session name: the cwd basename identifies the project, the
+    # index identifies the window.
+    (Pane("0", "2", "bash", "0", "%9", "bash", "t", "/home/x/thing/"), "thing:2"),
+], ids=["sibling-0", "sibling-1", "sibling-2", "claude", "opencode", "bun", "freehand",
+        "user-named", "cwd"])
+def test_label(pane, label):
+    assert pane.label == label
 
 
 def test_no_match_returns_none(monkeypatch):

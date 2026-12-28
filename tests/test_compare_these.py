@@ -315,7 +315,6 @@ def test_the_ledger_has_each_read_under_its_own_kind_at_its_models_price(monkeyp
     monkeypatch.setattr(llm, "last_error", shown)
     monkeypatch.setattr(llm, "_MODEL", llm.QUALITY)  # also where the panes' is the same, at theirs
     monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
-    monkeypatch.setattr(llm, "_backoff", {"delay": 0.0, "until": 0.0, "armed": 0.0, "reason": ""})
     monkeypatch.setattr(llm.time, "time", lambda: at)
 
     def ask(text, generate=lambda **_: Reply):
