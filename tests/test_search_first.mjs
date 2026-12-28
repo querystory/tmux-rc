@@ -1,6 +1,7 @@
 // A search's matches come right under the box, in both layouts: the cards above the list
 // (Restore, Old sessions, Side by side, the PR nudge) hide, and a Needs-you pane the search
-// misses is not listed, while one it matches is. Clearing the search brings it all back.
+// misses is not listed, while one it matches is, though Needs you still counts them all.
+// A search looks past the Needs you tab too. Clearing the search brings it all back.
 // Needs the Makefile's Playwright; skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -17,6 +18,8 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       const visible = (sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => e.offsetParent).map((e) => e.textContent));
       await page.waitForFunction((sel) => document.querySelector(sel), rows);
       const cards = (await visible(CARDS)).length;
+      const needCount = () => page.locator('#side-list .sb-group [data-s="need"]').textContent();
+      const needs = viewport === demo.WIDE && await needCount();
       assert.ok(cards > 0, "the demo shows cards above the list");
       await page.fill("#search", "docs");
       await page.waitForFunction((sel) => !document.querySelector(sel)?.offsetParent, "#nudge");
@@ -30,6 +33,14 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       await page.fill("#search", "refunds");
       await page.waitForFunction((sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent).join().includes("refunds"), rows);
       assert.equal(await page.locator(rows).count(), 1);
+      if (needs) assert.equal(await needCount(), needs);
+      else { // the phone's Needs you tab
+        await page.fill("#search", "");
+        await page.click('#list-nav [data-filter="attention"]');
+        await page.fill("#search", "docs");
+        await page.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes("docs"), rows);
+        await page.click('#list-nav [data-filter="all"]');
+      }
       await page.fill("#search", "");
       await page.waitForFunction((sel) => document.querySelector(sel)?.offsetParent, "#nudge");
       assert.equal((await visible(CARDS)).length, cards);

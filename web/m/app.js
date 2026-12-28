@@ -211,7 +211,7 @@ let focusPushComposer = false, linked = null; // linked: a link's draft, offered
 let sort = "updated";
 try { if (localStorage.getItem("tmuxrc-sort") === "session") sort = "session"; } catch {}
 // Whether panes that need you show outside the filters (renderList): per browser, on by default.
-let pinNeeds = true, outside = new Set();
+let pinNeeds = true, outside = new Set(), needCount = 0;
 // The agent filter (the URL's agent=) and the dashboard's tmux session: one scope that the
 // list, its filter menu and the dashboard's chips and charts (atlas.js) all read and set.
 const scope = $("session-atlas")._scope = { tools: [], session: "", pick: (tools) => { scope.tools = tools; stayPut(); }, pickSession: (session) => { scope.session = session; stayPut(); } };
@@ -540,16 +540,16 @@ function updateRow(button, pane) {
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
-  setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
+  setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), needing: () => needCount, sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
 const idleOpt = renderSidebar.group("Fleet graph: idle panes within", Object.fromEntries(IDLE_PICKS.map((v) => [v, v === "All" ? "All idle panes" : `${v.slice(0, -1)} day${v === "1d" ? "" : "s"}`])), (v) => { idleWithin(v); render(); });
 function emptyMessage(query) {
   if (!loaded) return "Loading sessions...";
   if (!booted) return "Reading terminal sessions...";
   const accts = accounts.on(), q = $("search").value.trim(), verb = filter.map((f) => STATE_VERB[f]).join(" or ");
-  if (!filter.length && !accts.length && !q) return tmuxRunning ? "No tmux panes are open." : NO_TMUX;
-  const what = `${accts.length ? `${accts.join(" or ")} ` : ""}panes`;
-  return q ? `No ${what}${verb ? ` that ${verb}` : ""} match "${q}".` : `No ${what}${verb ? ` ${verb}` : ""}.`;
+  if (q) return `No panes match "${q}".`; // a search looks through all of them
+  if (!filter.length && !accts.length) return tmuxRunning ? "No tmux panes are open." : NO_TMUX;
+  return `No ${accts.length ? `${accts.join(" or ")} ` : ""}panes${verb ? ` ${verb}` : ""}.`;
 }
 function renderList() {
   showMoves.forget(0); // the reader's own search or sort, unless a live paint is what called
@@ -559,11 +559,14 @@ function renderList() {
   const query = $("search").value.trim().toLowerCase();
   const mine = panes.filter((p) => accounts.matches(p) && ofAgent(p)); // the account and agent filters, else every pane
   // Panes that need you show whatever the account filter says (marked as outside it), unless
-  // the state filter leaves Needs you out or the setting is off. A search narrows them too:
-  // its matches come first, right under the box.
+  // the state filter leaves Needs you out or the setting is off.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
-  outside = new Set(pin ? panes.filter((p) => needsYou(p) && matchesSearch(p, query) && !(accounts.matches(p) && ofAgent(p))).map((p) => p.pane_id) : []);
-  const subset = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter) && matchesSearch(p, query));
+  outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p))).map((p) => p.pane_id) : []);
+  const kept = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter));
+  // A search looks through every session, whatever the tab and filters say, and lists only its
+  // matches; Needs you still counts every pane it holds.
+  const subset = query ? panes.filter((p) => matchesSearch(p, query)) : kept;
+  needCount = kept.filter((p) => needsYou(p)).length;
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(accounts.matches)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -574,7 +577,7 @@ function renderList() {
   const inline = renderSidebar.drafts.get(active);
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(subset);
-  if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
+  if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset); } // a folded sidebar's class would hide the chips
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
@@ -632,7 +635,7 @@ function renderList() {
 // it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
 // pinned, and one that starts asking becomes a card in its place there. Only a list that is about
 // who needs you (their tab, a shared link's) has no such group.
-function renderPhoneList(subset, query) {
+function renderPhoneList(subset) {
   const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
   subset = subset.filter((p) => !pinned.includes(p));
   const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
@@ -641,8 +644,7 @@ function renderPhoneList(subset, query) {
   // Headings tell the pinned from the rest, which may have its own (its sessions').
   const rows = pinned.length ? [{ heading: "Pinned", key: "pinned" }, ...pinned, ...(rest.length && !rest[0].heading ? [{ heading: "Other sessions", key: "others" }] : []), ...rest] : rest;
   // A card for answers to tap: a question's, or a finished turn's offers.
-  // Searching, a Needs-you pane the search misses is a row, as in the sidebar.
-  const carded = (p) => !(query && outside.has(p.pane_id)) && (needsYou(p) || offersOf(p).length > 0);
+  const carded = (p) => needsYou(p) || offersOf(p).length > 0;
   reconcile($("pane-list"), rows, (p) => p.heading ? p.key : carded(p) ? `ask:${p.pane_id}` : p.pane_id, (p) => {
     if (p.heading) { const node = document.createElement("h2"); node.className = "session-label"; return node; }
     if (!carded(p)) return makeRow(p);
