@@ -170,7 +170,7 @@ def bus(monkeypatch):
 
 def test_a_click_answers_its_token_and_the_body_is_never_markup(bus):
     bus.signals = [(1, "NotificationClosed", 4, 2), (1, "ActionInvoked@:1.9", 5, "default"),
-                   (1, "NotificationClosed"),
+                   (1, "NotificationClosed"), (1, "ActivationToken", 5),
                    (1, "ActivationToken", 5, "token-1"), (0, "ActionInvoked", 5, "default")]
     assert desktop.notify("api", 'Run <a href="http://example.com">a</a> && b?') == "token-1"
     assert bus.calls[-1][1][4] == 'Run &lt;a href="http://example.com"&gt;a&lt;/a&gt; &amp;&amp; b?'

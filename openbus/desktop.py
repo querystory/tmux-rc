@@ -98,7 +98,7 @@ def notify(title: str, body: str) -> str | None:
                     continue
                 member = signal.header.fields[HeaderFields.member]
                 if member == "ActivationToken":
-                    token = signal.body[1]
+                    token = "".join(signal.body[1:2])  # a server may omit it
                 elif member == "ActionInvoked":
                     return token
                 elif member == "NotificationClosed":
