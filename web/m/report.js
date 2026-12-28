@@ -64,7 +64,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.
   return (next, fresh) => {
     const was = key;
-    pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
+    pane = next; key = pane ? `${pane.pane_id} ${pane.birth} ${pane.tool}` : ""; // another agent there: another report
     mount.hidden = !pane || fresh || !AGENT_TOOLS.has(pane.tool); // the daemon says why one it can't read
     if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = ""; }
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded

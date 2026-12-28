@@ -638,8 +638,10 @@ def _spoken(e: dict) -> tuple[str | None, object]:
             text = text[:end].removeprefix("<USER_REQUEST>")
         return "user" if e.get("source") == "USER_EXPLICIT" else "message", text.strip()
     if e.get("type") == "PLANNER_RESPONSE":  # agy's words, then its tool calls
-        calls = [{"type": "tool_use", "name": c.get("name"), "input": c.get("args")}
-                 for c in e.get("tool_calls") or [] if isinstance(c, dict)]
+        calls = e.get("tool_calls")
+        calls = [c for c in calls if isinstance(c, dict)] if isinstance(calls, list) else []
+        calls = [{"type": "tool_use", "name": c.get("name"), "input": {k: _unquoted(v) for k, v in (
+            c["args"] if isinstance(c.get("args"), dict) else {}).items()}} for c in calls]
         return "assistant", [{"type": "text", "text": e.get("content")}, *calls]
     if e.get("type") == "event_msg" and isinstance(event := e.get("payload"), dict):
         item = event["item"] if isinstance(event.get("item"), dict) else event
@@ -649,6 +651,16 @@ def _spoken(e: dict) -> tuple[str | None, object]:
     msg = e.get("message")
     return ("assistant" if e["type"] == "assistant" else "user" if _typed(e) else "message",
             msg.get("content") if isinstance(msg, dict) else None)
+
+
+def _unquoted(value: object) -> object:
+    """An agy tool argument: it writes a command line as a JSON string inside the JSON, cut
+    short at times, which stays as written."""
+    try:
+        said = json.loads(value) if isinstance(value, str) else value
+    except ValueError:
+        return value
+    return said if isinstance(said, str) else value
 
 
 def _words(content) -> str | None:

@@ -38,6 +38,9 @@ def build(session: expunge.Session, files: list[Path], worked: list[dict]) -> di
             family = agent_history.family(sid, index)  # and one read then could vanish
             own = family[0] if family and family[0]["session_id"] == sid else None
             typed = agent_history.typed(own) if own else None
+        if session.harness == "antigravity":  # its entry is only as fresh as the last reconcile
+            typed = [t for who, t, _ in transcript.turns(files[-1], 1 << 20, 1 << 16, dated=True)
+                     if who == "user"]
         refs = [_ref(url) for e in family for url in e.get("prs") or []]
         refs += [(p["repo"].lower(), p["number"]) for p in worked]
         prs = became(list(dict.fromkeys(r for r in refs if r)), sid)

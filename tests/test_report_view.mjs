@@ -63,10 +63,10 @@ test("nothing is asked for until it is opened, and once per quiet spell", async 
 });
 
 test("a refusal is shown, and not asked again on every poll", async () => {
-  const v = view([Object.assign(new Error("Request failed (409)"), { detail: "neither its title nor its status line names it" })]);
-  v.update(pane({ tool: "codex" })); v.open(); await settle();
-  v.update(pane({ tool: "codex" }));
-  assert.match(v.body(), /Can't tell: neither its title/);
+  const v = view([Object.assign(new Error("Request failed (409)"), { detail: "tmux-rc can't read OpenCode sessions yet" })]);
+  v.update(pane({ tool: "opencode" })); v.open(); await settle(); // an agent it can't read has the card, saying so
+  v.update(pane({ tool: "opencode" }));
+  assert.match(v.body(), /Can't tell: tmux-rc can't read OpenCode sessions yet/);
   assert.equal(v.asked.length, 1);
 });
 
@@ -87,8 +87,10 @@ test("another pane starts folded; every agent's has the report, a shell's none",
     v.update(p, fresh);
     assert.equal(v.mount.hidden, true);
   }
-  v.update(pane({ tool: "antigravity" })); // the daemon says why, for an agent it can't read
+  v.update(pane()); v.open(); await settle();
+  v.update(pane({ tool: "antigravity" })); // another agent in the same pane: not the last one's report
   assert.equal(v.mount.hidden, false);
+  assert.equal(v.body(), "");
 });
 
 test("a reopening keeps its own answer, though the first one's arrives later", async () => {
