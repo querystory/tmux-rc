@@ -231,14 +231,15 @@ def stamp(meta: Path, fields: dict) -> None:
     which a regeneration from another pane must not hand to the reviser. A folder with no
     page yet is a handoff (an orchestrator's pending folder its worker first writes): its
     writer is dropped, so the worker's pane is recorded. Whether it has a page is scratch's
-    own call (a report.html published without an index is one), but a writer is saved only
-    once a page lands: with one, a page pending again (a PDF just replaced, an index removed
-    for a moment) keeps it too. Read and written under
-    opt()'s lock, so an Unpublish made meanwhile is never undone by a stale read."""
+    own call (a report.html published without an index is one). A recorded writer
+    ("agent_pane") is saved only once a page lands, so a page pending again (a PDF just
+    replaced, an index removed for a moment) keeps it; a searched one is kept while any file
+    of the page is there, as an older tmux-rc saved one into placeholders too. Read and
+    written under opt()'s lock, so an Unpublish made meanwhile is never undone by a stale read."""
     card = scratch.read(meta.parent.parent, meta.parent, fresh=True)
     with scratch.locked(meta.parent):
         old = scratch.load(meta, {})
-        paged = bool(card and not card["pending"]) or bool(old.get("agent_session"))
+        paged = bool(old.get("agent_pane") or (card and (card["page"] or not card["pending"])))
         kept = {k: v for k, v in old.items() if k in (
             "publish", "publish_failed", "updating", *(_WRITER if paged else ()))}
         made = old.get("generated")  # malformed, as annotate reads it: none

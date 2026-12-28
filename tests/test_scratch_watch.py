@@ -513,6 +513,7 @@ async def test_a_page_the_index_sees_land_has_its_writer_recorded(tmp_path, monk
         service, _, _ = _pusher(tmp_path, index, {"pane_id": "%1", "tool": "claude", "birth": "1"})
         monkeypatch.setattr(service.watcher, "booted", lambda: True, raising=False)
         service.landed()
+        await asyncio.to_thread(service._recorder.join, 10)  # map's scan starts its own
         _folder(root, "map", meta={"pane": "%1"})
         index.refresh(["map"])
         service.landed()

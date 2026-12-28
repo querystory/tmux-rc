@@ -434,7 +434,7 @@ def test_a_recorded_writer_outlasts_a_page_pending_again(tmp_path):
     recorded = {"pane": "%7", "agent_session": "s-writer", "agent_pane": "%7",
                 "generated": ["agent_session", "agent_pane"]}
     searched = {"pane": "%7", "agent_session": "s-writer", "generated": ["agent_session"]}
-    for name, file, meta in (("pdf", "doc.pdf", recorded), ("gone", None, searched)):
+    for name, file, meta in (("pdf", "doc.pdf", searched), ("gone", None, recorded)):
         (tmp_path / name).mkdir()
         (tmp_path / name / "meta.json").write_text(json.dumps(meta))
         if file:
@@ -442,6 +442,11 @@ def test_a_recorded_writer_outlasts_a_page_pending_again(tmp_path):
         assert scratch.named(tmp_path, name)["pending"]
         scratch_publish.stamp(tmp_path / name / "meta.json", {"pane": "%8"})
         assert json.loads((tmp_path / name / "meta.json").read_text()) == {**meta, "pane": "%8"}
+    # A search's guess an older tmux-rc saved into a placeholder goes to its worker.
+    (tmp_path / "bare").mkdir()
+    (tmp_path / "bare" / "meta.json").write_text(json.dumps(searched))
+    scratch_publish.stamp(tmp_path / "bare" / "meta.json", {"pane": "%8"})
+    assert json.loads((tmp_path / "bare" / "meta.json").read_text()) == {"pane": "%8"}
 
 
 def test_a_session_wrote_a_folder_only_if_its_transcript_names_it(tmp_path):
