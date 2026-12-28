@@ -577,10 +577,11 @@ class History:
                            [(u, *row) for u, row in rows.items() if row])
 
     def open_asks(self, server: str, alive) -> dict[str, str]:
-        """{uid: ask_id} of this server's asks not yet ended, read once at startup. Those of
+        """{uid: ask_id} of this server's asks not yet ended, read once at start. Those of
         a server not `alive(server)` end when pane history last saw their pane, else when
         they were asked: as near to when the pane went as is known, and never later."""
         with self.connect() as db:
+            _add_asks(db)  # a start too short of disk for it: space may have come back
             open_on = db.execute("SELECT DISTINCT server FROM asks WHERE ended IS NULL")
             gone = [(s,) for (s,) in open_on if s != server and not alive(s)]
             db.executemany(
@@ -602,15 +603,16 @@ class History:
                   ":ended, :here, :option)")
         credit = ("UPDATE asks SET here=1, option=coalesce(option, :option) WHERE rowid=(SELECT "
                   "max(rowid) FROM asks WHERE uid=:uid AND ask_id=:ask_id AND "
-                  "(ended IS NULL OR asked >= :asked))")
+                  "(ended IS NULL OR asked = :asked))")  # open, or this very showing of it
         with self.connect() as db:
             late = [r for r in replies if not db.execute(credit, r).rowcount]
             db.executemany("UPDATE asks SET ended=? WHERE uid=? AND ended IS NULL",
                            [(now, u) for u in ended])
             db.executemany(insert, [{"ended": None, "here": 0, "option": None, **a}
                                     for a in asked])
-            db.executemany(insert, [{**r, "ended": now, "here": 1} for r in late
-                                    if not db.execute(credit, r).rowcount])
+            for r in late:  # one at a time: a second reply to it finds the first's row
+                if not db.execute(credit, r).rowcount:
+                    db.execute(insert, {**r, "ended": now, "here": 1})
 
     def asks(self, since: float, until: float) -> list[dict]:
         """Asks open at any time in this span, oldest first; an open one has no `ended`."""

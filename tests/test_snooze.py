@@ -584,7 +584,8 @@ def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
     show(activity="running", waiting_on=None)
     w._record_asks("srv-1", {"%4"}, 160.0)  # its screen went unread: no ending, no reply yet
     assert rows()[0][2:] == (0, None)
-    w.target = "%9"
+    w.target, listed = "%9", [SimpleNamespace(id="%4", pid="100")]
+    monkeypatch.setattr(tmux, "list_panes", lambda: listed)
     w._publish_states([], record_history=False)
     w._record_asks("srv-1", set(), 170.0)  # a pane this daemon does not watch: still open
     w.target = None
@@ -592,16 +593,22 @@ def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
     w._record_asks("srv-1", set(), 200.0)
     show(prompt="Deploy staging too?")  # answered before any tick logged it
     send("ship it, then tell me", enter=True)
-    show(prompt="Approve deploy?")  # the first question again: a new ask
+    show(prompt="Approve deploy?")  # the first question again: a new showing of it
+    send("yes, ship it", enter=True, answer=True)  # guarded, yet words: no key kept
     w._record_asks("srv-1", set(), 300.0)
     w.target = "%4"  # watched alone from here: its own close still ends its ask
     show(prompt="Approve deploy?", options=["Yes", "No", "Later"])  # new choices
     w._record_asks("srv-1", set(), 350.0)
-    w._publish_states([], record_history=False)  # the pane closed
+    w._publish_states([], record_history=False)
+    listed.clear()  # the pane closed
     w._record_asks("srv-1", set(), 400.0)
-    assert [r[1:] for r in rows()] == [(200.0, 1, "1"), (300.0, 1, None), (350.0, 0, None),
+    assert [r[1:] for r in rows()] == [(200.0, 1, "1"), (300.0, 1, None), (350.0, 1, None),
                                        (400.0, 0, None)]
-    assert [r[0] for r in rows()[1:]] == [50.0, 50.0, 350.0]  # a replacement starts when seen
+    assert rows()[1][0] < rows()[2][0] < rows()[3][0]  # each showing starts when first shown
+    show()  # replied to, and the daemon stops before a tick writes it
+    send("1", answer=True)
+    w.flush_replies()
+    assert rows()[-1][2:] == (1, "1")  # logged as a showing of its own
     text = json.dumps(h.asks(0, 2e9))
     assert "Approve deploy?" not in text and "tell me" not in text
     assert push.chosen({"answer_style": "menu", "options": ["Yes", "No"]}, "Yes") is None

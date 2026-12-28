@@ -34,44 +34,54 @@ final inventory of a tick, as the pane history does, never from the progressive
 publishes during a tick, which mix old and new cards.
 
 A pane whose screen went unread this tick, or has no first reading yet after a restart,
-keeps its ask as it was, and so does a pane the daemon does not watch (single-pane mode)
-on a tmux server still running, whose absence from the inventory says nothing. Otherwise a failed parse would end an ask that is still on
+keeps its ask as it was. Otherwise a failed parse would end an ask that is still on
 screen, and the next read would open it again as a new one, splitting one long wait in
-two. The open asks are read back from the database once at startup for the same reason:
-a restart does not repeat an ask the last daemon already logged. Open asks of a tmux
+two. A daemon watching a single pane cannot tell a closed pane from an unwatched one by
+its absence, so it asks tmux which panes still exist before ending an absent pane's ask.
+The open asks are read back from the database once at startup for the same reason: a
+restart does not repeat an ask the last daemon already logged. Open asks of a tmux
 server that is provably gone (a reboot) end when pane history last saw their pane, the
-nearest known time to when it went; counting the downtime as waiting would make
-every overnight reboot look like hours of neglect.
+nearest known time to when it went; counting the downtime as waiting would make every
+overnight reboot look like hours of neglect.
 
-A new ask that replaces an open one on the same pane starts when it is first seen. The
-dashboard's waiting clock does not restart when a menu's choices change under the same
-prompt, but the ask's identity does, and reusing that clock would count the same minutes
-twice.
+## Why each showing of an ask has its own start
 
-The table is not a numbered migration step, unlike the rest of the history schema. It is
-created, if missing, on every start, outside the migrations, so a disk too full even for
-it, or a payload rebuild deferred for space, leaves out only the ask log while the rest of
-history runs on, and an older tmux-rc still opens the database after a revert.
+An ask starts when the dashboard first showed it. The dashboard's waiting clock does not
+restart when a menu's choices change under the same prompt, but the ask's identity does,
+and reusing that clock would count the same minutes twice. That first-shown time also
+tells one showing from another: the same question can come back, minutes or seconds
+later, and a reply must credit the showing it was sent to, never an earlier one.
+
+## Why the table sits outside the migrations
+
+Unlike the rest of the history schema, the table is not a numbered migration step. It is
+created whenever it is missing, at start and again when the log next writes after a
+failure. A disk too full to create it leaves out only the ask log, the rest of history
+runs on, and the log returns once space does. An older tmux-rc still opens the database
+after a revert.
 
 ## Why "answered here" is captured at the send, and written by the tick
 
 Every reply tmux-rc sends to a pane already passes one place, the input wrapper that
 ends a snooze. Marking the ask there is exact. Inferring it from the screen afterwards
-would need a guess about who changed it. The reply is tied to the ask the pane's card
-showed as the keys went out, by its identity and when its wait began, so a quick answer
-never credits the question it brings up next, nor an earlier ask of the same question.
+would need a guess about who changed it. The reply is tied to the showing the pane's
+card had as the keys went out, so a quick answer never credits the question it brings
+up next, nor an earlier showing of the same question.
+
 The send only notes it in memory; the tick that logs asks writes it with them in one
-transaction, so there is one writer. A reply whose ask the tick never logged (shown and
-answered between two full ticks) is logged as an ask of its own that has ended, rather
-than lost.
+transaction, so there is one writer. A reply whose showing the tick never logged (shown
+and answered between two full ticks) is logged as an ask of its own that has ended,
+rather than lost, and a second reply to it finds that row. Replies no tick has written
+yet are written at shutdown.
 
 What counts as a reply from here is what already ends a snooze: an answer button or push
-action, and a submitted typed reply. A key is kept only for the first two, and only when
-it is one of the question's own one-key answers (a menu digit, a listed key); both are
-checked against the screen under the send lock before they go out. Keys pressed in the
-browser's terminal and Live Chat's one-key presses are keystrokes, not answers: crediting
-them would need the same screen check, which those paths deliberately do not make, so an
-ask they answer counts as answered elsewhere.
+action, a submitted typed reply, and Enter pressed in the browser's terminal. A key is
+kept only for an answer button or push action, and only when it is one of the question's
+own one-key answers (a menu digit, a listed key); both are checked against the screen
+under the send lock before they go out. Other keys pressed in the browser's terminal, and
+Live Chat's one-key presses, are keystrokes, not answers: crediting them would need the
+same screen check, which those paths deliberately do not make, so an ask they answer
+counts as answered elsewhere.
 
 A reply from here marks the ask but does not end it: the ask ends when the card leaves
 Needs you, so a reply the agent ignores still counts as waiting.
@@ -82,7 +92,8 @@ The branch looked like the obvious join to the work, but agents commonly sit at 
 repository root and work in a worktree through `git -C`, so the pane's directory names
 the wrong branch (the digest learned this joining effort). The pane's pull requests are
 what the rest of tmux-rc already trusts for that join, so those are kept instead, with
-the directory beside them.
+the directory beside them. The digest copies none of them: it keeps only the times and
+whether each was answered here.
 
 ## Alternatives rejected
 

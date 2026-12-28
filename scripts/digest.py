@@ -238,7 +238,8 @@ def gather(now: float) -> dict:
 
     panes, accounts = api("state")["panes"], api("usage")["accounts"]
     try:  # without the ask log the rest still stands; a day and an hour, cut to `now` in lay
-        asks = api("history/asks?window=25h")["asks"]
+        asks = [{k: a[k] for k in ("asked", "ended", "here")}  # no pane details in facts.json
+                for a in api("history/asks?window=25h")["asks"]]
     except (OSError, ValueError, http.client.HTTPException):  # refused, slow, cut short
         asks = []
     names = {p["dir"]: p["name"] for p in api("accounts")["profiles"]}  # as the Usage tab says
