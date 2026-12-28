@@ -1943,7 +1943,7 @@ button.pr-anyway { border-color: var(--amber); color: var(--amber); }
 .sw-title h3 { margin: 0; font-size: 15px; }
 .sw-title span { color: var(--muted); font-size: 13px; }
 .sw-title b { color: var(--amber); font-weight: 600; }
-.sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); align-items: start; gap: 12px; }
+.sw-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); align-items: start; gap: 12px; }
 .sw-tile { display: flex; flex-direction: column; min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--fg); text-decoration: none; overflow: hidden; }
 .sw-tile:hover { border-color: var(--muted); }
 .sw-tile.need { border: 2px solid var(--amber); }
