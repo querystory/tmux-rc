@@ -79,12 +79,8 @@ tail; and held voice is cleared by when a block is handled, not when it was capt
 tried and dropped: every case it fixed (a new answer queued since, a pause in the reply)
 opened another, while a user who keeps talking is heard as soon as the page catches up.
 A fixed loudness bar was tried and
-dropped: it never heard a quiet speaker, but anything under -60 dBFS is never speech: in a
-near-silent room, breath after a cough sat four times over the floor and kept Live stopped for
-two seconds. A quarter second of speech stops everything playing; anything shorter changes
-nothing. Lowering Live's voice at the first loud frame was tried and dropped: on a call most
-of those dips were coughs and noise, heard as Live faltering, and the stop alone comes a
-quarter second later. The reply that was cut keeps streaming in, because GPT-Live
+dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
+more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live
 never stops sending and marks no end of a response, so it is dropped for as long as the user
 talks. Voice after a pause in it may be the answer: that is held, and plays whole once the mic
 hears the user stop. With no pause, playing resumes 1.5 s after the user finishes or mutes. And because GPT-Live does not
@@ -92,7 +88,8 @@ talk over a speaking user, whatever it sends once the mic has listened 4 s past 
 even if the mic still hears sound, so a noise mistaken for talking cannot silence Live for longer.
 What is held is capped at 2 s of audio and dropped past it, and nothing held or paused
 survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
-cap plays once the mic hears the user stop. A cough shorter than the quarter second is ignored (a longer one stops it, as speech would),
+cap plays once the mic hears the user stop. A cough shorter than the quarter second only ducks Live for a moment (a longer one stops it,
+as speech would),
 and a muted phone hears nothing. 
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
@@ -448,9 +445,9 @@ when the voice model delegates, and a `backend` event with the text the backend 
 back and how its response ended. The protocol never sends the task wording the voice
 model passes to the backend (the delegation event is metadata), so the user's transcript
 just before a `handoff` is the best record of what was asked. A `talk_over` event is the
-phone's own talk-over detector acting: `duck` (a burst of sound
-begins; nothing changes), `stop` (cut), `release` (the burst was nothing) and `ended` (the
-user has finished). Its `mic_ms` places it in `mic.wav` (the
+phone's own talk-over detector acting: `duck` (Live's voice lowered as the user starts),
+`stop` (cut), `release` (back to full volume: the burst was nothing, or a mute or stall
+reset it) and `ended` (the user has finished). Its `mic_ms` places it in `mic.wav` (the
 server's `t_ms` is when it arrived), and one without `mic_ms` has no place in the saved audio.
 `mic_ms` is where the triggering sample is saved; `late_ms`, separately, is how long after
 it was captured the phone acted (a busy page delays it). Adding them places the act only when

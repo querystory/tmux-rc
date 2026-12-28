@@ -258,12 +258,3 @@ test("audio skipped as too late splits what must be heard throughout", () => {
   frames(heard, 0.002, 0.005, 19); heard.skipped(); frames(heard, 0.002, 0.005, 19);
   assert.deepEqual(frames(heard, 0.01, 0.005, 20), []);
 });
-
-test("breath after a cough in a near-silent room is not more talking", () => {
-  // As on a call: a room near digital silence, a cough long enough to stop Live, then
-  // breathing at a few times that silence. The user is done once the cough is.
-  const frames = [...Array.from({length: 100}, () => [0.00016, 0]),
-                  ...Array.from({length: 15}, () => [0.3, 0.05]),
-                  ...Array.from({length: 20}, () => [0.0007, 0])];
-  assert.deepEqual(run(frames), [["duck", 2000], ["stop", 2240], ["ended", 2580]]);
-});

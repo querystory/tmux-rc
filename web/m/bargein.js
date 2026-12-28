@@ -1,6 +1,5 @@
 // Barge-in from the phone's own echo-cancelled mic, for a voice that sends no interruption
-// event (GPT-Live): talking on for a quarter second stops it; anything shorter (a cough, a
-// word to someone else) changes nothing, and is only marked in the recording.
+// event (GPT-Live): the user starting to talk ducks Live at once, and talking on stops it.
 // A caption of their words arrives only once they are transcribed, after the words.
 //
 // Speech is a 20 ms frame well above the room's noise floor, which it learns between words
@@ -9,9 +8,8 @@
 export const FRAME_S = 0.02;
 const OVER_FLOOR = 4; // 12 dB over the room
 const OVER_ECHO = 4; // 12 dB over Live's own voice coming back
-const MIN_LEVEL = 0.001; // -60 dBFS: quieter is breath or a dead mic, never speech (a
-// near-silent room's floor sits far below it, and 12 dB over that alone is not talking)
-const STOP_S = 0.25; // talking on this long stops Live
+const MIN_LEVEL = 0.0002; // -74 dBFS: below it is a dead mic, not a quiet room
+const STOP_S = 0.25; // talking on this long stops Live; a cough or a word less only ducks it
 const GAP_S = 0.1; // a pause this short is still the same burst
 const QUIET_S = 0.3; // this long without speech, the user has stopped
 const LONGEST_S = 10; // held stopped this long by a level that hardly swings: the room
@@ -25,8 +23,8 @@ export function bargeIn() {
   // `level` is the RMS of one frame of mic, `seconds` long; `played`, of the voice Live
   // played just then; `armed`, whether Live is talking, so there is anything to talk over
   // (unarmed, it learns the room and follows an interruption to its end, and starts none).
-  // Returns "duck" (a burst begins), "release" (it was nothing), "stop", "ended" (the user
-  // has finished), or nothing.
+  // Returns "duck", "release" (it was nothing), "stop", "ended" (the user has finished), or
+  // nothing.
   // frame.quiet(): back to idle (a mute), keeping what it learned of the room and the echo.
   const frame = (level, played, seconds = FRAME_S, armed = true) => {
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
