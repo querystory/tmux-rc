@@ -100,7 +100,7 @@ def _ran(offers: list[str], text: str) -> list[str]:
     *_, turn = [None, *_CLAUDE_TURN_RE.finditer(view)]
     if not turn or turn["live"]:
         return []
-    rows = [row.strip() for row in _below_turn(view, turn.end()).split("\n")]
+    rows = [row.strip(" \t") for row in _below_turn(view, turn.end()).split("\n")]
     # Spaces within a row are the command's, as typed; a wrap that fell on one keeps it on
     # neither row. The echo ends where its output (⎿) or a blank row begins, so a longer
     # command's first rows are not it.
@@ -108,7 +108,7 @@ def _ran(offers: list[str], text: str) -> list[str]:
               for i in range(len(rows)) for j in range(i + 1, min(i + 4, len(rows) + 1))
               if j == len(rows) or not rows[j] or rows[j].startswith("⎿")
               for gaps in product(("", " "), repeat=j - i - 1)}
-    return [o for o in offers if o.startswith("! ") and o.strip() in echoed]
+    return [o for o in offers if o.startswith("! ") and o.strip(" \t\n") in echoed]
 
 
 def _below_turn(visible: str, end: int) -> str:
@@ -1222,7 +1222,7 @@ def _from_reply(offer: str, reply: str | None) -> str:
     the screen cut."""
     key = " ".join(offer.split())
     lines = [(" ".join(t.split()), t) for block in _code_blocks(reply)
-             if "\n" not in (t := block["text"].strip())]
+             if "\n" not in (t := block["text"].strip(" \t\n"))]  # as _one_line
     for hits in ({t for k, t in lines if k == key},  # exact, else a prefix; only one block
                  {t for k, t in lines if f"{k} ".startswith(f"{key} ")}):
         if hits:

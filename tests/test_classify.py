@@ -1665,12 +1665,14 @@ def test_a_sent_offer_is_spent():
     result = classify(_pane("claude"), wrapped,
                       _llm({**read, "offers": ["! make deploy TARGET=staging"]}))
     assert (result["activity"], result.get("offers")) == ("idle", None)
-    # Its spaces are its own: an echo of `touch 'ab'` or `touch 'a  b'` is not `touch 'a b'`.
-    for echo in ("! touch 'ab'", "! touch 'a  b'"):
+    # Its spaces are its own: an echo of `touch 'ab'` or `touch 'a  b'` is not `touch 'a b'`,
+    # nor one of `touch draft` the `touch draft` with a trailing no-break space.
+    for offer, echo in (("! touch 'a b'", "! touch 'ab'"), ("! touch 'a b'", "! touch 'a  b'"),
+                        ("! touch draft\u00a0", "! touch draft")):
         quoted = sent.replace("\n! make deploy\n", f"\n{echo}\n").replace(
-            "  ! make deploy", "  ! touch 'a b'")
-        result = classify(_pane("claude"), quoted, _llm({**read, "offers": ["! touch 'a b'"]}))
-        assert (result["activity"], result.get("offers")) == ("waiting", ["! touch 'a b'"])
+            "  ! make deploy", f"  {offer}")
+        result = classify(_pane("claude"), quoted, _llm({**read, "offers": [offer]}))
+        assert (result["activity"], result.get("offers")) == ("waiting", [offer])
     # A longer command, or output that names it, is not the command sent.
     for other in ("! make deployment", "  ⎿  next: ! make deploy",
                   "! make deploy\n--force\n  ⎿  Uploading 3 files…"):
@@ -1998,6 +2000,9 @@ def test_transcript_code_blocks_beat_the_models_retyping():
     result = classify(_pane(), "git status", _llm({"copyables": [{"text": "git status"}]}),
                       reply=reply)
     assert result["copyables"] == [{"label": "", "text": "git status"}]
+    # A no-break space ending the block's command is the filename's, kept whole.
+    end = "! stat -- draft\u00a0"
+    assert classify_mod._from_reply(end, f"```\n{end}\n```") == end
 
 
 @pytest.mark.parametrize(("sample", "tool", "style", "kept"), [
