@@ -16,6 +16,11 @@ from openbus import dive as D
 ran = []
 
 
+@pytest.fixture(autouse=True)
+def _finished(monkeypatch):
+    monkeypatch.setattr(D, "QUIET_SECONDS", 0)
+
+
 async def _app(request: Request):
     ran.append((request.method, request.url.path, body := await request.body(), D.driving.get()))
     if request.url.path == "/api/state" and "broken" in request.query_params:
@@ -192,9 +197,10 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     assert not cards
     assert through.shown == ["Merge PR #7"]
     # Once: the same words again, from a button, are the button's, if the user has spoken since.
-    assert "done before" in send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).text
+    for same in ("Merge PR #7", "Merge. PR 7!"):
+        assert "done before" in send("POST", "/api/panes/%1/compose", **message(same)).text
     through.dive.heard("User", "again", new=True)
-    through.dive.again = "again"
+    through.dive.again, through.dive.read = "again", 1
     assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 403
     for body in (message("Merge PR #8"), message("typed", birth=(None, "43")),  # since restarted
                  message("typed", secret=(None, "typed")),
@@ -213,6 +219,39 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     assert send("POST", "/api/panes/%9/compose", **message("a\r\nb")).status_code == 409
     assert not cards
     assert not through.shown
+
+
+@pytest.mark.parametrize(("then", "read", "goes"), [
+    ([", but only", " the first"], 1, "refused"),  # half an order was all the step had
+    ([", but only", " the first"], 3, "sent"),  # it had it all: only the pause is waited for
+    (["and"] * 30, 1, "asked"),  # they never stop, or a radio does not
+    ([], 1, "sent")])
+@pytest.mark.parametrize("by_hand", [False, True])
+def test_nothing_goes_while_the_user_is_still_saying_what_they_want(
+        monkeypatch, then, read, goes, by_hand):
+    monkeypatch.setattr(D, "QUIET_SECONDS", 0.05)
+    monkeypatch.setattr(D, "TALK_SECONDS", 0.2)
+    _, cards = through(answer=True, typed="merge both")
+    dive, ended = through.dive, []
+    dive.rec.event = lambda kind, /, **fields: ended.append(fields)
+
+    async def go():
+        dive.heard("User", "merge both", new=True)
+        dive.read, dive.by_hand = read, by_hand
+        async with D._door(APP, dive) as base, httpx.AsyncClient(base_url=base) as client:
+            sending = asyncio.ensure_future(client.post("/api/panes/%1/compose", files={
+                "text": (None, "merge both"), "birth": (None, "42")}))
+            for words in then:
+                await asyncio.sleep(0.01)
+                assert by_hand or goes == "asked" or not ran
+                dive.heard("User", words, new=False)
+            return (await sending).status_code
+    assert asyncio.run(go()) == (403 if goes == "refused" and not by_hand else 200)
+    assert bool(cards) == (goes == "asked" and not by_hand)
+    assert bool(ran) == (goes != "refused" or by_hand)
+    if not ran:  # and the backend is told all of it, and may do it over
+        assert ended[-1]["result"].endswith(': "merge both, but only the first"')
+        assert not dive.settled
 
 
 def test_one_order_makes_a_thing_once_and_may_read_or_press_a_key_again():
@@ -284,6 +323,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
             for keys, ok in (("Yes, merge", True), ("Yes, merge", False), ("1", True)):
                 dive.heard("User", " merge ", new=False)
                 dive.heard("User", "it", new=False)
+                dive.read = dive.captions
                 got = await dive.run([{"do": "click", "name": keys, "again": "Merge it!"}])
                 assert next(iter(dive.cards.values()))[0]["asks"] == "Merge?"
                 assert "waiting for the user" in got["reason"]
@@ -299,6 +339,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                     assert "cancelled before" in (await again()).text or ok
                     assert events[-1][1]["result"].endswith("the user has not spoken since")
                     dive.heard("User", "Okay.", new=True)
+                    dive.read = dive.captions
                     for dive.again in ("", "merge it", "Oka"):  # their words, and from since
                         assert (await again()).status_code == 403
                         assert events[-1][1]["result"].endswith('They said: "Okay."')

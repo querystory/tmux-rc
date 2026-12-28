@@ -671,8 +671,11 @@ def test_a_dives_backend_has_what_was_said_and_done_in_order():
         async def hear(*events):
             s.ws.events = [*events, {"type": "session.closed"}]
             await drain(s)
-        await hear(said("input", "Press the", 0), said("output", "Pressing", 200),
+        begun = {"type": "response.event", "delegation_id": "d",
+                 "event": {"type": "response.created"}}
+        await hear(said("input", "Press the", 0), begun, said("output", "Pressing", 200),
                    said("input", " merge button", 400))
+        assert s.read == {"d": 0}  # begun before it could be given these words
         made.past.append(["", "Not done: cancelled"])
         await hear(said("input", " there", 800))
         send = s.ws.send
@@ -683,6 +686,8 @@ def test_a_dives_backend_has_what_was_said_and_done_in_order():
             await send(event)
         s.ws.send = slow
         await asyncio.sleep(0.5)
+        await hear(begun)
+        assert s.read == {"d": made.captions}
         return s.ws.sent[-1]["session"]["delegation"]["responses"]["instructions"]
     assert asyncio.run(go()).endswith("""
 User: Press the merge button

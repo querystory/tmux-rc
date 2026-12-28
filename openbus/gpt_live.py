@@ -126,9 +126,11 @@ its terminal and a box to message it; other links open pages, some inside the ap
 When two tries at the same thing have failed, take another way there: search for it, or open the
 page that lists it. When that fails too, stop, and say in a sentence what is in the way.
 
-Send together the steps you can already see, and call ui again for what only shows afterwards.
-To answer a question, find where the app shows it and read it there: pages, filters and scrolling
-reach what is not on screen, and an agent is messaged only when the user asks for that.
+Send together the steps you can already see, and call ui again for what only shows afterwards. To
+answer a question, find where the app shows it and read it there: pages, filters and scrolling
+reach what is not on screen, and an agent is messaged only when the user asks for that. Look for
+things by reading, searching and opening pages; press a button that changes something, as Merge,
+Snooze or Restore does, when that change is what the user asked for.
 
 A button in the row of "X" belongs to agent X's place in a list, an unmarked one to the page open.
 To answer an agent or send it something, first open it, and check from its title and screen that it
@@ -368,6 +370,7 @@ class Session:
         self.pane_hints = {} if dive else self._hints()
         self.last_context = {}
         self.prompt, self.telling = "", None  # what was last sent as a Dive's backend's
+        self.told, self.read = 0, {}  # the captions in it (Dive.captions), and in each response's
         if dive:
             dive.looked, dive.say = self.looked, self.say
         self.context_lock = asyncio.Lock()
@@ -421,6 +424,7 @@ class Session:
         # refused rather than reached.
         if self.dive:
             self.dive.heard("User", text, new=True)
+            await self.looked()
         if not self.composing:
             self.meter.answered = True
         self.composing += 1
@@ -473,11 +477,12 @@ class Session:
     async def looked(self, _screen=None) -> None:
         """What a Dive's backend goes by changed: the screen, or what was said or done. Sent
         before a ui call's result is, so it goes on with what that call left."""
-        text = dive_instructions(self.dive)
+        text, said = dive_instructions(self.dive), self.dive.captions
         if not self.closing and text != self.prompt:
             self.prompt = text
             await self.send({"type": "session.update", "session": {"delegation": {
                 "type": "responses", "responses": {"instructions": text}}}})
+            self.told = max(self.told, said)
 
     async def say(self, news: str) -> None:
         """Have the voice tell the user something the backend is no longer waiting for."""
@@ -587,7 +592,7 @@ class Session:
                 delegation = event.get("delegation_id")
                 nk = nested.get("type")
                 if nk == "response.created":
-                    self.calls[delegation] = []
+                    self.calls[delegation], self.read[delegation] = [], self.told
                 elif nk == "response.output_text.delta":
                     self.replies[delegation] = self.replies.get(delegation, "") + nested.get(
                         "delta", "")
@@ -635,6 +640,8 @@ class Session:
     async def execute(self):
         while True:
             delegation, calls = await self.work.get()
+            if self.dive:
+                self.dive.read = self.read.get(delegation, 0)
             for item in calls:
                 if self.closing:
                     return

@@ -86,6 +86,13 @@ One function decides each request:
   for it. That there are such words, and that they are the user's, is checked here; whether they
   ask for it is the model's to judge. For the same reason its prompt ends on what was said and
   done, in order. A message put in other words is another request, which only the prompt covers.
+- **Waits for the user to finish:** anything a step sends or changes. The voice hands an order over
+  while it is still being spoken, so that finding the agent starts early, and the model sent the
+  first half on its own. An action therefore goes only once the user has been quiet for a second
+  and a half, and only if the model had been given all they said by then when it chose it. If not,
+  nothing goes and the model chooses again. No wording is judged. By the time a message is ready
+  the user has mostly been quiet that long, so it is seldom held up. With someone who talks on, or
+  a radio, it becomes a card. A longer pause in mid-order still passes for its end.
 - **Waits for Allow on the user's device:** all the rest, key presses into a pane included,
   whether or not anyone thought of it. No answer, no device or an ended Dive means no.
 
