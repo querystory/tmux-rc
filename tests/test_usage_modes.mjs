@@ -87,7 +87,8 @@ test("the session list's strip draws a ring card per window, the account by its 
   const fill = `may fill ~${clock(now + H, now)}`, reset = `resets ${clock(win.resets_at, now)}`;
   assert.ok(el.innerHTML.includes(`<small class="out">· ${fill}</small>`)); // the forecast, and the reset still beside the window
   assert.ok(el.innerHTML.includes(`alt="" width="12" height="12">Claude · 5-hour · ${reset}</span>`)); // one account: the provider, by its logo
-  assert.ok(el.innerHTML.includes(`aria-label="Claude 5-hour"`) && el.innerHTML.includes(`Claude 5-hour: 40% used, ${fill}, ${reset};`)); // and to a screen reader, in the same words
+  const said = `Claude 5-hour: 40% used, ${fill}, ${reset};`; // the tooltip, and a screen reader's name and value, in the same words
+  for (const attr of [`title="${said}`, `aria-label="Claude 5-hour"`, `aria-valuetext="${said}`]) assert.ok(el.innerHTML.includes(attr), attr);
   renderStrip(el, [{ provider: "claude", windows: [{ ...win, window: "7d Fable" }] }, { provider: "gemini", windows: [{ ...win, window: "1d" }] }], { now });
   assert.deepEqual(el.innerHTML.match(/(?<=· )(Weekly Fable|Daily)(?=<)/g), ["Weekly Fable", "Daily"]);
 });
