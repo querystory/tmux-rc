@@ -427,10 +427,10 @@ def test_many_panes_changing_at_once_send_one_hint():
         s = session()
         s.watcher.digest = lambda: digest
         if fail:  # a failed send is sent again by the next update
-            send, s.ws.send = s.ws.send, None
+            hint, s._hint = s._hint, None
             with pytest.raises(TypeError):
                 await s.send_context("[tmux update] something")
-            s.ws.send = send
+            s._hint = hint
         await s.send_context("[tmux update] something")
         return [e["content"].split("\n\n") for e in s.ws.sent
                 if e["type"] == "session.thinking.append"]
