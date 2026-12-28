@@ -1018,7 +1018,8 @@ const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe
 const reloadOrHold = (what) => { const box = $("viewer-form").querySelector("#viewer-reply"); viewerHeld = !!box && !$("viewer-form").hidden && (box.contains(document.activeElement) || !!box.textContent) && what; return viewerHeld || reloadViewer(); };
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
-// and with Auto-reload checked (remembered on this device) the page reloads at once.
+// and with Auto-reload checked (remembered on this device) the page reloads at once, or once no
+// message is being written below it (reloadOrHold).
 let viewerVersion = null, viewerHeld = false;
 $("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
