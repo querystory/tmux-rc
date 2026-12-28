@@ -1019,10 +1019,11 @@ class Dive:
                     said, step.get("sees"))
                 # To the newest line, it is to whatever that is once it goes.
                 self.relayed = said
-                # Said since the last message: what picked an agent then does not pick one now.
+                # In this message, and since the last one: what picked an agent then does not now.
                 since = self.passed[self.passed[1] < len(self.spoken)]
-                self.told_to = bool(said) and _quotes(str(step.get("told") or ""), " ".join(
-                    words for _, words in self.spoken[since:]))
+                self.told_to = bool(said) and all(
+                    _quotes(str(step.get("told") or ""), words) for words in (
+                        self.relay(said), " ".join(words for _, words in self.spoken[since:])))
                 self.draft = self.typed, self.order[1]
                 pane = self._pane((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")

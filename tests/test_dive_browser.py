@@ -183,10 +183,12 @@ async def main():
             "said": f"u{len(d.spoken) - 1}", "sees": ["#413", "do it now"]},
             {**send, "ref": await at(d, 'button "Send message"')}])
         assert told == {"status": "ok", "steps_done": 3, "requests_done": 1}, told
-        for words, picks in (("", True), ("and shorter", False)):  # who got it, for that request
+        for words, said, picks in (("", 1, True), ("and shorter", 1, False),  # that request's
+                                   ("then ask, ok", 1, True), ("bye", 0, False)):  # nor another's
             if words:
                 d.heard("User", words, new=True)
-            await d.run([{"do": "type", "ref": box, "said": "u1", "told": "then ask"}])
+            await d.run([{"do": "type", "ref": box, "told": "then ask",
+                          "said": f"u{1 if said else len(d.spoken)}"}])
             assert d.told_to == picks, words
         await d.run([{"do": "type", "ref": box, "text": ""}])
         assert len(out["cards"]) == asked, out

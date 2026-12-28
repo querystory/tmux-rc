@@ -53,8 +53,8 @@ The user talks to Dive, not to the agents. "Can you look into" and "summarize" a
 answer. For work only an agent can do, with none named, it asks which one to tell. The prompt alone
 did not hold: "can you change that" still went to whichever agent seemed to fit. So a message goes
 without a tap only when the step also quotes the user's words that pick that agent, and those are
-checked to be theirs, and said since the last message. Whether they truly pick it stays the
-model's judgement. Any other becomes a card.
+checked to be theirs, part of this message, and said since the last one. Whether they truly pick it
+stays the model's judgement. Any other becomes a card.
 
 The model reads the screen, so the text must be large enough to read, and the window large enough
 that a list shows more than its first rows. The window is 1440 by 1300, drawn at 1.25 times its

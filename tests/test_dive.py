@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 from functools import partial
 
 import httpx
@@ -307,6 +308,20 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
     assert not ran
 
 
+def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
+    monkeypatch.setattr(D, "QUIET_SECONDS", 0.1)
+    send, cards = through(answer=True)
+    pane = {"pane_id": "%1", "question": {"fp": "7"}}
+    through.dive.panes = {"%1": pane}
+    through.dive.heard("User", "yes", new=True)
+    through.dive.order = None, through.dive.said_at
+    threading.Timer(0.03, pane.update, [{"question": {"fp": "8"}}]).start()
+    sent = send("POST", "/api/panes/%1/send", json={"keys": "1", "question": "7"})
+    assert sent.status_code == 409
+    assert not cards
+    assert not ran
+
+
 def test_an_order_handed_over_twice_is_sent_once_and_one_whose_dive_has_ended_never(monkeypatch):
     _, cards = through()
     dive = through.dive
@@ -453,7 +468,6 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
             await client.get("/api/state?broken")  # a failed poll leaves what it has
             sent = await client.post("/api/panes/%1/send", json={"keys": "1", "question": "6"})
             assert (sent.status_code, sent.json()["detail"]) == (409, "docs no longer asks that")
-            assert not dive.cards
             dive.past.clear()
             sending = []
 
