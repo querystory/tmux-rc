@@ -165,9 +165,12 @@ class Export:
         one the export doesn't list, or can't be read for."""
         return self.titles([(repo, number)])[0].get((repo, number))
 
-    def titles(self, refs: list[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict], bool]:
-        """Those of `refs` the export lists, as title() has them, from one reading, and whether
-        that reading is current: not while the file can't be read again and a copy stands."""
+    def titles(self, refs: list[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict], bool,
+                                                           list[tuple[str, int]]]:
+        """From one reading: those of `refs` the export lists, as title() has them; whether that
+        reading is current, not while the file can't be read again and a copy stands; and those
+        it can't speak for, as it lists no PR of their repository (an outage proves none absent,
+        so while none could be read there are none)."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
@@ -179,14 +182,10 @@ class Export:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
                 fresh = False
-            rows = self._titles[1]
-            return {r: rows[k] for r in refs if (k := (r[0].lower(), r[1])) in rows}, fresh
-
-    def covers(self, repo: str) -> bool:
-        """Whether the titles read last list any PR of `repo`, or none could be read yet (an
-        outage proves no repository absent): one they don't is asked elsewhere."""
-        with self._lock:
-            return self._titles[0] is None or any(r == repo.lower() for r, _ in self._titles[1])
+            seen, rows = self._titles
+            repos = {repo for repo, _ in rows}
+            return ({r: rows[k] for r in refs if (k := (r[0].lower(), r[1])) in rows}, fresh,
+                    [r for r in refs if seen is not None and r[0].lower() not in repos])
 
     def ruled_out(self, repo: str, number: int) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another

@@ -253,7 +253,7 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
     (folder / "github_prs.csv").unlink()  # or gone
     assert export.title("example-org/garden", 1)["state"] == "OPEN" and not export.titles([])[1]
     (folder / "github_prs.csv").write_text(ROW.partition("\n")[0] + "\n")  # none at all, truly
-    assert export.titles([("example-org/garden", 1)]) == ({}, True)
+    assert export.titles([("example-org/garden", 1)]) == ({}, True, [("example-org/garden", 1)])
     with pytest.raises(AssertionError, match="asked GitHub"):
         pr_titles.fetch_pr("elsewhere/shed", 1)
 
@@ -354,4 +354,4 @@ def test_the_titles_are_a_copy_only_while_their_own_file_is(bucket, monkeypatch)
         bucket.export.look_up(REFS)
     assert bucket.export.failed  # the board's
     assert bucket.export.titles(list(REFS)) == (
-        {("example-org/garden", 1): {"title": "Bed", "state": "OPEN", "draft": False}}, True)
+        {("example-org/garden", 1): {"title": "Bed", "state": "OPEN", "draft": False}}, True, [])

@@ -38,7 +38,7 @@ const titled = (more) => report({ left: { asked: "Plan the beds.", left: "Plante
 
 test("a suggested title has a button, unless it is missing or already the name", () => {
   const html = (names) => reportHtml(titled(), { licon, names });
-  assert.match(html(["misc"]), /Garden bed plan<\/b><button[^>]*data-retitle aria-disabled="false"/);
+  assert.match(html(["misc"]), /Garden bed plan<\/b><button[^>]*data-retitle data-key="title Garden bed plan" aria-disabled="false"/); // a tap meant for it never sends a newer one (live-lists.js)
   assert.match(html(["misc", "Garden bed plan"]), /Already its name/); // the tmux title, or the agent's own
   assert.doesNotMatch(html(["misc", "Garden bed plan"]), /data-retitle/);
   assert.doesNotMatch(said(report()), /Suggested title/);
@@ -127,7 +127,7 @@ test("the button renames the pane on screen, and stays when nothing went out or 
   assert.deepEqual(went, []);
   why = ""; v.update(pane());
   await v.tap("[data-retitle]");
-  assert.match(v.body(), /data-retitle aria-disabled="false"/);
+  assert.match(v.body(), /data-retitle[^>]*aria-disabled="false"/);
   sent = true; await v.tap("[data-retitle]");
   assert.deepEqual(went, Array(2).fill(["%4", "Garden bed plan", "s1"]));
   assert.match(v.body(), /Sent/);
@@ -145,7 +145,9 @@ test("under a question the title waits for it to end, past a visit elsewhere, an
   assert.deepEqual(went, []); // typed now, it would land in the question's menu
   assert.match(v.body(), /Garden bed plan.*Sent when the question is answered/s);
   v.update(pane({ pane_id: "%9" })); // another pane meanwhile
-  v.update(pane(byHand)); await settle(); // back, and the question is gone
+  v.update(pane({ ...byHand, unconfirmed: "Which bed?" })); // back, and a next question not yet confirmed
+  assert.deepEqual(went, []);
+  v.update(pane(byHand)); await settle(); // the question is gone
   assert.deepEqual(went.map(([p, ...a]) => [p.pane_id, p.name, ...a]), [["%4", "my beds", "Garden bed plan", "s1"]]); // the name set by hand untouched
   v.open(); await settle(); // a newer suggestion came
   assert.match(v.body(), /Garden bed plan<\/b><button[^>]*data-retitle/); // the retry is for the title accepted

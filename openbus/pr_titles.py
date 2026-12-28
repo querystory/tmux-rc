@@ -47,9 +47,10 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
     None for every failure that proves nothing: network, auth, rate limit, a repository
     this login cannot see. With an export of GitHub configured (pr_export.py) it is read
     there instead, at no API cost, for each repository the export covers."""
-    if pr_export.configured() and ((found := pr_export.shared().title(repo, number))
-                                   or pr_export.shared().covers(repo)):
-        return found
+    if pr_export.configured():
+        found, _, elsewhere = pr_export.shared().titles([(repo, number)])
+        if not elsewhere:
+            return found.get((repo, number))
     owner, _, name = repo.partition("/")
     stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
                      "-f", f"name={name}", "-F", f"number={number}"], 8, stopping)

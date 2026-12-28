@@ -284,7 +284,7 @@ def hung(world, tmp_path, monkeypatch):
 def test_a_gh_that_never_answers_costs_the_report_only_what_it_would_say(hung, monkeypatch, state):
     export = SimpleNamespace(configured=lambda: bool(state), shared=lambda: SimpleNamespace(
         titles=lambda refs: ({r: {"title": "Bed 5", "state": state, "draft": False} for r in refs},
-                             True), covers=lambda _: True))
+                             True, [])))
     monkeypatch.setattr(report, "pr_export", export)
     started = time.monotonic()
     out = hung.build()
@@ -304,8 +304,9 @@ def test_a_gh_out_of_time_is_stopped_with_its_helpers():
 def exported(monkeypatch, rows, *, covers=True, failed=False):
     def titles(refs):
         export.asked.append(refs)
-        return {r: rows[r[1]] for r in refs if rows[r[1]]}, not failed
-    export = SimpleNamespace(titles=titles, covers=lambda _: covers, asked=[])
+        return ({r: rows[r[1]] for r in refs if rows[r[1]]}, not failed,
+                [] if covers else list(refs))
+    export = SimpleNamespace(titles=titles, asked=[])
     monkeypatch.setattr(report, "pr_export", SimpleNamespace(
         configured=lambda: True, shared=lambda: export))
     return export
