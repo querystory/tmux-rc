@@ -19,8 +19,10 @@ import contextvars
 import functools
 import json
 import logging
+import math
 import os
 import re
+import sqlite3
 import subprocess
 import time
 import unicodedata
@@ -474,7 +476,7 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
         return json.dumps(_flat(text)[:200], ensure_ascii=False)
 
     def line(i: dict) -> str:
-        pane = panes.get(i["pane"])
+        pane = i.get("sure") and panes.get(i["pane"])  # an unconfirmed one is no address (maker)
         by = (f" — made in {q(_pane_name(pane, digest))} (id={i['pane']})" if pane
               else f" — made by {q(i['where'])}" if i.get("where") else "")
         about = f" — {q(i['description'])}" if i["description"] else ""
@@ -501,18 +503,27 @@ _SPOKEN_NOTE = (
 )
 
 
-def _usage_lines(usage) -> str:
-    """Each plan account's windows on one line ("claude .claude: 5h 42% until Mon 18:00, 7d
-    63%"), from the usage meter /api/usage reports, so Live answers quota itself."""
-    def window(w: dict) -> str:
-        until = w.get("resets_at") and time.strftime(" until %a %H:%M", time.localtime(
-            w["resets_at"] / 1000))
-        return f"{w['window']} {w['pct']:.0f}%{until or ''}"
-    return "\n".join(
-        "- " + " ".join(filter(None, (a["provider"], a.get("family"), a.get("name") or ", ".join(
-            Path(d).name for d in a["dirs"])))) + ": "
-        + (a["error"] or ", ".join(map(window, a["windows"])) or "no windows")
-        for a in usage.report()) if usage else ""
+def _read_usage(usage) -> dict:
+    """The usage meter's accounts as the usage view shows them, read now: each named by the
+    app's label for its dir, else the dir (never a login's email), used percent cut down to
+    one decimal so a window short of full never reads 100."""
+    if not usage:
+        return {"status": "error", "reason": "usage is not metered here"}
+    try:
+        report, labels = usage.report(), accounts.load()
+    except (OSError, sqlite3.Error):
+        return {"status": "error", "reason": "usage could not be read"}
+
+    def at(ms):
+        return ms and _iso(ms / 1000)
+    return {"status": "ok", "now": _iso(time.time()), "accounts": [{
+        "account": ", ".join(labels.get(d, {}).get("label") or accounts.tilde(d)
+                             for d in a["dirs"]) or a["provider"],
+        "provider": a["provider"], "family": a.get("family"), "error": a["error"],
+        "reading_from": at(a.get("as_of")),  # set only when the last poll failed
+        "windows": [{"window": w["window"], "used_percent": math.floor(w["pct"] * 10) / 10,
+                     "resets_at": at(w.get("resets_at"))} for w in a["windows"]],
+    } for a in report]}
 
 
 def _plans(websocket):
@@ -520,8 +531,8 @@ def _plans(websocket):
     return getattr(getattr(getattr(websocket, "app", None), "state", None), "usage", None)
 
 
-def _system_prompt(watcher, *, text: bool = False, spoken: bool = True, usage=None) -> str:
-    """Blocking (_scratch_index, the usage meter's reads): run it off the event loop."""
+def _system_prompt(watcher, *, text: bool = False, spoken: bool = True) -> str:
+    """Blocking (_scratch_index): run it off the event loop."""
     stamp = time.strftime("%Y-%m-%d %H:%M %Z")
     prompt = _load_prompt("live_prompt.txt")
     if text:
@@ -530,12 +541,11 @@ def _system_prompt(watcher, *, text: bool = False, spoken: bool = True, usage=No
         prompt += _SPOKEN_NOTE
     if added := agents.added():
         prompt += f"\nThese are AI coding agents too, read as agent panes: {', '.join(added)}.\n"
-    pages, plans = _scratch_index(watcher), _usage_lines(usage)
+    pages = _scratch_index(watcher)
     return (
         f"{prompt}\nNow: {stamp}"
         f"\n\n# Panes (live state)\n\n{_pane_context(watcher, screens='all')}"
         + (f"\n\n# Scratch pages (newest first)\n\n{pages}" if pages else "")
-        + (f"\n\n# Plan usage (share of each window used)\n\n{plans}" if plans else "")
     )
 
 
@@ -991,6 +1001,8 @@ async def _dispatch(
         return await _open_pane(websocket, args, watcher, rec)
     if fc.name == "read_pane":
         return await asyncio.to_thread(_read_pane, args, watcher, rec)
+    if fc.name == "read_usage":
+        return await asyncio.to_thread(_read_usage, _plans(websocket))
     if fc.name == "read_scratch":
         if not isinstance(fc.args, dict):  # not even an object: never read as "no folder"
             return {"status": "rejected", "reason": "malformed call"}
@@ -1544,7 +1556,7 @@ def session_for(panes, cwd: str, home: str = "") -> str | None:
 
 _HISTORY_TOOLS = {"find_sessions": _find_sessions, "resume_session": _resume_session}
 _TOOLS = {"type_in_pane", "press_key", "send_image_to_pane", "open_pane", "read_pane",
-          "read_scratch",
+          "read_scratch", "read_usage",
           *_HISTORY_TOOLS}
 
 
@@ -1888,8 +1900,7 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # pane snapshot — the connect snapshot is the only place full screens are sent
             # (ambient [tmux update]s omit them), so reusing a stale one would leave a
             # reconnected session answering/acting on minutes-old screen state.
-            prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text,
-                                             usage=_plans(websocket))
+            prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
             async with live_providers.connect(model, prompt) as session:
                 logger.info(
                     "[live] session up (model=%s via %s, actor=%s)",

@@ -17,6 +17,7 @@ import pytest
 
 import openbus.live as L
 import openbus.live_providers as P
+from openbus.watcher import Watcher
 
 
 def _run(coro):
@@ -192,20 +193,32 @@ def test_system_prompt_has_rules_and_panes():
     assert "# Panes (live state)" in p and '"work · claude in dev" (id=%1)' in p
 
 
-def test_live_sees_plan_usage_and_pins_so_it_answers_quota_itself():
+def test_read_usage_reads_the_meter_now_named_by_label_never_email(monkeypatch):
     class Usage:
         def report(self):
-            return [{"provider": "claude", "dirs": ["/home/dev/.claude"], "error": None,
-                     "windows": [{"window": "5h", "pct": 41.6, "resets_at": 1e12},
+            return [{"provider": "claude", "dirs": ["/x/.claude"], "error": None, "as_of": None,
+                     "windows": [{"window": "5h", "pct": 99.96, "resets_at": 1e12},
                                  {"window": "7d", "pct": 63.0, "resets_at": None}]},
-                    {"provider": "codex", "dirs": ["/home/dev/.codex"], "error": "signed out",
-                     "windows": []}]
-    p = L._system_prompt(_Watcher(), usage=Usage())
-    plans = p.split("# Plan usage (share of each window used)\n\n")[1].splitlines()
-    assert plans[0].startswith("- claude .claude: 5h 42% until ") and plans[0].endswith(", 7d 63%")
-    assert plans[1] == "- codex .codex: signed out"
-    assert "# Plan usage" not in L._system_prompt(_Watcher())
-    assert L._pane_block({"pane_id": "%1", "pinned": 1.0}, None).endswith(" — pinned by the user")
+                    {"provider": "gemini", "name": "who@example.com", "dirs": [],
+                     "error": None, "as_of": 2e12, "windows": []}]
+    monkeypatch.setattr(L.accounts, "load", lambda: {"/x/.claude": {"label": "Work"}})
+    got = L._read_usage(Usage())
+    assert got["status"] == "ok" and "example.com" not in json.dumps(got)
+    work, google = got["accounts"]
+    assert work["account"] == "Work" and work["reading_from"] is None
+    assert [w["used_percent"] for w in work["windows"]] == [99.9, 63.0]  # never a false 100
+    assert google["account"] == "gemini" and google["reading_from"].startswith("2033-")
+    Usage.report = lambda _self: (_ for _ in ()).throw(L.sqlite3.OperationalError("locked"))
+    assert L._read_usage(Usage())["status"] == "error"
+    assert L._read_usage(None)["status"] == "error"
+
+
+def test_a_pin_reaches_the_prompt_through_the_real_digest():
+    w = Watcher(None)
+    w.states = [{"pane_id": "%1", "label": "work", "pinned": 1.0}, {"pane_id": "%2", "label": "b"}]
+    blocks = [L._pane_block(d, None) for d in w.digest()]
+    assert blocks[0].splitlines()[0].endswith(" — pinned by the user")
+    assert "pinned" not in blocks[1]
 
 
 def test_cwd_cannot_introduce_fake_pane_prompt_lines():

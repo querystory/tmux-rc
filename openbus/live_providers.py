@@ -275,6 +275,15 @@ TOOLS = [
                        "required": ["pane_id"]},
     },
     {
+        "name": "read_usage",
+        "description": (
+            "Read the user's AI plan usage as the app's usage view shows it now: each "
+            "account's windows (5h, 7d, a model family's pool) with the percent used and when "
+            "each resets. Use it when the user asks about their plan usage, quota or limits."
+        ),
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
         "name": "open_pane",
         "description": (
             "Give the user a button that takes their screen to one window. Call it whenever "

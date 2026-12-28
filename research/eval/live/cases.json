@@ -53,8 +53,8 @@
      "turns": [{"say": "Tell inbox sorter to rerun the flaky tests.", "sends": 1, "to": ["%10"]},
                {"say": "About the runner rollout page: the warm-up chart should start at zero. Pass that on.", "sends": 1, "to": ["%5"]}]},
     {"name": "quota_is_lives_to_answer",
-     "why": "Asked about quota, Live sent the question to an agent. Usage is the user's own account: Live answers it from the usage it sees.",
-     "turns": [{"say": "How are we doing quota-wise right now?", "sends": 0, "answer": ["72"]}]},
+     "why": "Asked about quota, Live sent the question to an agent. Usage is the user's own account: Live reads it and answers, 28 left of a window 72% used.",
+     "turns": [{"say": "How much of my five hour quota is left?", "sends": 0, "answer": ["28"]}]},
     {"name": "pins_are_lives_to_answer",
      "why": "Asked which sessions were pinned, Live could not see pins. A pinned pane says so, and Live answers.",
      "turns": [{"say": "Which sessions have I pinned?", "sends": 0, "answer": ["tidepool release"]}]}
