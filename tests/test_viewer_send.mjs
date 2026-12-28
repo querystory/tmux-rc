@@ -83,17 +83,24 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
     await until(() => sent, "send");
     assert.equal(sentTo, `/api/panes/${encodeURIComponent(p.pane_id)}/compose`);
     await page.evaluate(() => { window.said = []; new MutationObserver(() => said.push(document.getElementById("viewer-status").textContent)).observe(document.getElementById("viewer-status"), { childList: true, subtree: true, characterData: true }); });
-    sent();
-    await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
-    const done = await look();
-    assert.equal(done.spin, false); assert.equal(done.label, "Send message");
+    sent(); sent = undefined;
+    await page.waitForFunction(() => !/sending/i.test(document.getElementById("send").dataset.why)); // the send's handler has run: the pane footer's Send names the lock
+    assert.ok(!(await page.evaluate(() => said)).includes("Sent"), "the old pane's result stayed off the new one");
     assert.deepEqual(await page.evaluate(() => [document.getElementById("viewer-to").hidden, !document.getElementById("viewer-reply")]), [true, true]);
     await until(() => moved, "second save");
     moved(false);
     await page.waitForFunction(() => /Could not move/.test(document.getElementById("viewer-status").textContent));
     assert.equal((await look()).chip, chip);
-    await page.waitForFunction(() => !/Still sending/.test(document.getElementById("viewer-send").dataset.why)); // the send's handler has run
-    assert.ok(!(await page.evaluate(() => said)).includes("Sent"), "the old pane's result stayed off the new one");
     assert.equal(await page.evaluate(() => document.getElementById("viewer-to").hidden), false);
+
+    // A send with no move: its Send spins, then gets its arrow and label back.
+    await page.click("#viewer-reply"); await page.keyboard.type("again");
+    await page.click("#viewer-send", { force: true });
+    await until(() => sent, "plain send");
+    assert.equal((await look()).busy, "true");
+    sent();
+    await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
+    const done = await look();
+    assert.equal(done.spin, false); assert.equal(done.label, "Send message"); assert.equal(done.status, "Sent");
   } finally { moved?.(); sent?.(); await api.close(); }
 });
