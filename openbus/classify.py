@@ -1128,13 +1128,15 @@ def _without_gh_hint(text: str) -> str:
 
 
 def _alone(text: str, number: int) -> bool:
-    """Whether `number` is written by itself in `text`, not inside a hash, an id or a longer
-    number."""
+    """Whether `number` is written by itself in `text` (or right after "PR"), not inside a
+    hash, an id or a longer number."""
     n = str(number)
     at = text.find(n)
     while at >= 0:
+        start = at - 2 if text[max(at - 2, 0):at].lower() == "pr" else at
         end = at + len(n)
-        if not any(c.isalnum() or c == "_" for c in (text[at - 1:at], text[end:end + 1])):
+        before = text[max(start - 1, 0):start]
+        if not any(c.isalnum() or c == "_" for c in (before, text[end:end + 1])):
             return True
         at = text.find(n, at + 1)
     return False

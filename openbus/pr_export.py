@@ -30,7 +30,6 @@ from . import accounts, scratch_markdown
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 120  # seconds between looks at a bucket: only a new generation is downloaded (_fetch)
-LATE = 900  # seconds an export may take from reading GitHub to its file's write time
 # What a qs-review says a change does beyond its size: a table's rows, each one of its words.
 IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
           "Irreversible": {"none", "yes", "unclear"},
@@ -150,7 +149,7 @@ class Export:
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
-        self._titles: tuple = (None, {})
+        self._titles: tuple = (None, {}, {})  # (seen, titles, each repo's newest PR opened at)
         self._unlisted: dict[tuple[str, int], float] = {}  # a PR it lacks -> when first asked
 
     def look_up(self, refs: set[tuple[str, int]]) -> None:
@@ -169,7 +168,7 @@ class Export:
             try:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
-                    self._titles = (seen, _titles(folder))
+                    self._titles = (seen, *_titles(folder))
             # A half-written row (a cell missing) raises AttributeError or TypeError.
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
@@ -189,17 +188,18 @@ class Export:
         return number <= self.newest.get(repo.lower(), number - 1)
 
     def disowns(self, repo: str, number: int) -> bool:
-        """Whether a PR the titles don't list is none at all: the export is late, never missing
-        one, so one below a number they list is none, and so is one that titles written well
-        after it was first asked about still lack. Until then it may be too new for them. All
-        from one read of the titles, so a newer one read meanwhile can't contradict it."""
+        """Whether a PR the titles don't list is none at all. A number on screen that is a PR was
+        one when first asked about, and the export is late but never misses one: so it is none
+        once the same titles list a higher number of its repository, or one opened since."""
         key = (repo.lower(), number)
         with self._lock:
-            seen, listed = self._titles
+            seen, listed, opened = self._titles
             if not seen or key in listed:
+                self._unlisted.pop(key, None)
                 return False
             asked = self._unlisted.setdefault(key, time.time())
-            return seen[0][0] > asked + LATE or any(r == key[0] and n > number for r, n in listed)
+            return opened.get(key[0], 0) > asked or any(
+                r == key[0] and n > number for r, n in listed)
 
     @property
     def failed(self) -> bool:
@@ -380,12 +380,16 @@ def _prs(rows) -> Iterator[dict]:
         yield row
 
 
-def _titles(folder: Path) -> dict[tuple[str, int], dict]:
+def _titles(folder: Path) -> tuple[dict[tuple[str, int], dict], dict[str, float]]:
+    """Each PR's title, state and draft, and each repository's newest PR opened at."""
+    titles, opened = {}, {}
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
-        read = _prs(rows)
-        return {("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"])): {
-            "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
-            "draft": r["pr_is_draft"] == "True"} for r in read}
+        for r in _prs(rows):
+            key = ("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"]))
+            titles[key] = {"title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
+                           "draft": r["pr_is_draft"] == "True"}
+            opened[key[0]] = max(opened.get(key[0], 0), when(r["pr_created_at"]))
+    return titles, opened
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict],
