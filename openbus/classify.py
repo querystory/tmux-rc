@@ -1323,7 +1323,16 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
-_ROW_SECRET = secrets.token_bytes(16)  # per process: a saved or synced key matches nothing
+def _row_secret() -> bytes:
+    """The machine id: it outlives a restart, so a restored card still finds its row, and
+    a card synced to another machine matches nothing there."""
+    try:
+        return Path("/etc/machine-id").read_bytes()[:64]
+    except OSError:  # none (macOS): per process, so a restart reads the row afresh
+        return secrets.token_bytes(16)
+
+
+_ROW_SECRET = _row_secret()
 
 
 def _row_key(row, pane: str) -> str:

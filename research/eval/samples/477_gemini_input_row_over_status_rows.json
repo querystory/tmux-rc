@@ -1,0 +1,11 @@
+{
+  "description": "Gemini CLI idle with an unsent draft in its input box, whose row opens with > rather than Claude's ❯, and four rows under it (closing border, mode, status header and values). input_below counts those four rows.",
+  "current_command": "gemini",
+  "capture": "✦ The bird-count summary now groups sightings by week; the 12 tests pass.\n\n╭──────────────────────────────────────────────────────────────────────────────╮\n│ > also chart the weekly totals                                               │\n╰──────────────────────────────────────────────────────────────────────────────╯\n [INSERT]\n workspace (/directory)    branch    sandbox       /model             quota\n ~/src/bird-counts         main      no sandbox    gemini-3-pro       4% used",
+  "expected": {
+    "tool": "gemini",
+    "activity": "idle",
+    "input_below": 4,
+    "headline": "Bird-count summary groups sightings by week; tests pass"
+  }
+}

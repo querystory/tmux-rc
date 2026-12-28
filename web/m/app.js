@@ -46,9 +46,6 @@ const NO_TIMEOUT = 2 ** 31 - 1;
 // outlast 15s, and letting go before that read put the answered menu back on the card.
 const ANSWER_PENDING_MS = 15000;
 const ANSWER_GIVE_UP_MS = 60000;
-// Being this close to the bottom of the terminal counts as following it, so a frame
-// keeps the view pinned to the tail; further up, the user is reading and we leave it.
-const FOLLOW_SLACK_PX = 48;
 const VERSION_POLL_MS = 5000;
 
 // Inline Lucide paths, matching the existing UI; no external assets behind IAP.
@@ -1819,7 +1816,7 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // holds back moves nothing yet.
 let termHeight = 0, termTop = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
 function tailTop(rows, height) {
-  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.end - rows)];
+  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.filter((i) => i < shown.end).length - rows];
   return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
 }
 // "input", or reading the rows below it: "end" at the last one, "rows" on the way there,
@@ -1827,7 +1824,7 @@ function tailTop(rows, height) {
 // "" further up, where the user is reading and the view is left alone.
 function following(top = $("terminal-scroll").scrollTop) {
   const s = $("terminal-scroll"), height = termHeight || s.clientHeight, input = tailTop(paintedRows, height);
-  if (top < input - FOLLOW_SLACK_PX) return "";
+  if (top < input - 1) return "";
   if (top <= input + 1) return "input";
   rowsPast = top - input;
   return top + height >= s.scrollHeight - 1 ? "end" : "rows";
@@ -1871,7 +1868,8 @@ function paintLines(lines) {
 function frameLines() {
   const all = renderCaptureLines(latestCapture, { color: true }), kept = fitAlt ? keptRows(all) : [...all.keys()];
   // `end`: past the last row with text, where the pane read's count of rows under the input
-  // starts (it reads the screen with its trailing blank rows dropped).
+  // starts (it reads the screen with its trailing blank rows dropped, and a full-screen app's
+  // blank runs squeezed as keptRows does, so that count is of kept rows: tailTop).
   const end = all.findLastIndex((line) => !/^(?:<[^>]*>|\s)*$/.test(line)) + 1;
   return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length, end });
 }
