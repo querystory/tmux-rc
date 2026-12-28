@@ -1,0 +1,14 @@
+{
+  "description": "Invented Copilot CLI turn under way, on a Claude model: the pane is Copilot's, under its own title.",
+  "current_command": "node",
+  "processes": [
+    "node /usr/local/bin/copilot"
+  ],
+  "title": "Sort the seed packets by sowing month - GitHub Copilot",
+  "capture": "\u001e[visible screen]\u001f\n [Current]  Sessions   Issues   Pull requests   Gists\n\n ❯ Sort the seed packets by sowing month\n\n ● Count the packets\n\n The list mixes spring and autumn sowings, so I am grouping it by month\n\n ~/seed-library [⎇ main]\n────────────────────────────────────────────────────────────────────────────────\n❯\n────────────────────────────────────────────────────────────────────────────────\n ◎ Working · 1.2 KiB ctrl+c interrupt                            claude-sonnet-4.5\n",
+  "expected": {
+    "tool": "copilot",
+    "activity": "running",
+    "headline": "Sorting the seed packets by sowing month"
+  }
+}

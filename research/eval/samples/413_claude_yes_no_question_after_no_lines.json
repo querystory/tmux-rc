@@ -1,0 +1,17 @@
+{
+  "description": "Claude auto-mode turn ending with a plain yes/no question, after a report whose lines open with \"No\": the question's accept and decline are its buttons, and no \"no\" or \"yes\" offer repeats them.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ how did the overnight backup go\n\n● The overnight backup of the recipe archive finished at 03:12.\n\n  - No files were skipped.\n  - No checksum mismatches.\n  - The oldest snapshot (from August) is now past the 90-day limit.\n\n  Should I delete the August snapshot?\n\n✻ Simmered for 5s · done 8:02 AM\n\n──────────────────────────────────────────────────────────────────────────────────────────────── recipes ─\n❯\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/recipe-archive on main | Opus 5.5 | dev@example.com | telemetry: •stats •prompts •tools\n  session: +41/-7 lines · 18% ctx · 2h10m · $3.20   |  history: 22 prompts · 30 tools · 0.8MB · 0 imgs\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "reply_buttons": true
+    },
+    "offers": null,
+    "buttons_at_most": 2,
+    "headline": "Asked whether to delete the August backup snapshot"
+  }
+}

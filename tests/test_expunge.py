@@ -2,7 +2,6 @@
 guess. Every config dir here is a temp dir: never the real ~/.claude or ~/.codex."""
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from openbus import accounts, expunge, server, stale, tmux, watcher
 from openbus.expunge import Empty, Refused, Session
+from tests.helpers import jsonl
 
 A, B = "0f0f0f0f-1111-4222-8333-444444444444", "0e0e0e0e-5555-4666-8777-888888888888"
 CODEX_SCREEN = f"› \n  gpt-5.5 high · ~/src/example-org/api · {A}\n"
@@ -27,10 +27,6 @@ def files(root: Path) -> set[str]:
 
 def session(harness: str, root: Path) -> Session:
     return Session(harness, A, root, root.parent / "ah" / "index" / harness, 1, "1")
-
-
-def jsonl(path, rows):
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 
 @pytest.fixture
@@ -223,7 +219,7 @@ def test_identify_finds_the_one_agent_under_the_pane(monkeypatch, tmp_path):
 @pytest.mark.parametrize(("procs", "screen", "reason"), [
     ({10: ("bash", [11, 12], None), 11: ("claude", [], A), 12: ("claude", [], B)}, "",
      "more than one"),
-    ({10: ("bash", [], None)}, "", "no Claude Code or Codex"),
+    ({10: ("bash", [], None)}, "", "no Claude Code, Codex or Antigravity"),
     ({10: ("codex", [], None)}, "› \n  gpt-5.5 high · ~/src/example-org/api\n", "status line"),
     # An item missing ahead of session-id: its place can't be told, so it refuses.
     ({10: ("codex", [], None)}, CODEX_SCREEN.replace("~/src/example-org/api · ", ""),
@@ -289,7 +285,7 @@ def test_codex_sign_in_is_no_session(monkeypatch, tmp_path):
         monkeypatch.setattr(tmux, "proc_read", lambda pid, name, argv=argv: "\0".join(argv)
                             if name == "cmdline" and pid == 11 else read(pid, name))
         assert expunge.identify("10", "").session_id == A
-        with pytest.raises(Empty, match="no Claude Code or Codex"):
+        with pytest.raises(Empty, match="no Claude Code, Codex or Antigravity"):
             expunge.identify("11", "")
 
 
@@ -392,7 +388,7 @@ def test_a_failed_expunge_still_drops_the_summaries_and_says_it_failed(
     def unreadable(*_a):
         raise PermissionError("no")
     monkeypatch.setattr(*((expunge, "_drop_lines") if broken == "the session's files"
-                          else (stale, "_save")), unreadable)
+                          else (stale.scratch, "save")), unreadable)
     r = TestClient(server.app).post("/api/panes/%251/expunge", json=CONFIRM)
     assert r.status_code == 500 and "failed partway" in r.json()["detail"]
     assert not (claude / f"projects/-src-api/{A}.jsonl").exists()
@@ -417,22 +413,16 @@ def test_a_killed_window_leaves_the_next_state_at_once(monkeypatch):
     assert [p["pane_id"] for p in state["panes"]] == ["%2"] and "%1" in w._force_parse
 
 
-def test_kill_window_names_exactly_the_panes_it_killed(monkeypatch, tmp_path):
-    """On a throwaway server (-S): the guard and the listing run in the kill's own command."""
-    if not shutil.which("tmux"):
-        pytest.skip("tmux is not installed")
-    socket = str(tmp_path / "kill.sock")
-
-    def run(args):
-        return subprocess.check_output(["tmux", "-f", "/dev/null", "-S", socket, *args], text=True)
-    monkeypatch.setattr(tmux, "_run", run)
+def test_kill_window_names_exactly_the_panes_it_killed(fresh_socket):
+    """On a throwaway server: the guard and the listing run in the kill's own command."""
+    fresh_socket()
     fmt = ["-P", "-F", "#{pane_id} #{pane_pid}"]
-    target = tuple(run(["new-session", "-d", "-x", "80", "-y", "20", *fmt, "sh"]).split())
-    split = tuple(run(["split-window", "-t", target[0], *fmt, "sh"]).split())
-    other = run(["new-window", "-d", *fmt, "sh"]).split()[0]
+    target = tuple(tmux.run("new-session", "-d", "-x", "80", "-y", "20", *fmt, "sh").split())
+    split = tuple(tmux.run("split-window", "-t", target[0], *fmt, "sh").split())
+    other = tmux.run("new-window", "-d", *fmt, "sh").split()[0]
     assert tmux.kill_window(target[0], "1") == []  # another process owns it now: kept
     assert sorted(tmux.kill_window(target[0], target[1])) == sorted([target, split])
-    assert run(["list-panes", "-a", "-F", "#{pane_id}"]).split() == [other]
+    assert tmux.run("list-panes", "-a", "-F", "#{pane_id}") == other
     tmux.kill_window(other)  # its last window: the throwaway server exits with it
 
 
@@ -469,3 +459,34 @@ def test_close_with_a_birth_kills_only_that_incarnation(monkeypatch):
     assert client.post("/api/panes/%251/close?birth=1234").json()["killed"] == [["%1", "1234"]]
     assert client.post("/api/panes/%251/close?birth=").status_code == 200  # no birth: unguarded
     assert killed == ["999", "1234", None]
+
+
+def test_an_agy_pane_is_the_conversation_whose_lock_it_holds(tmp_path, monkeypatch):
+    readlink = os.readlink
+    def first_closed(path):  # a descriptor closed between the listing and its read
+        if path.endswith("/fd/0"):
+            raise FileNotFoundError(path)
+        return readlink(path)
+    monkeypatch.setattr(expunge.os, "readlink", first_closed)
+    work = tmp_path / ".gemini-work"  # another account's dir (openbus/antigravity.py)
+    (work / "antigravity-cli/presence").mkdir(parents=True)
+    (work / "antigravity-cli/conversations").mkdir()
+    (work / f"antigravity-cli/conversations/{A}.db").write_bytes(b"SQLite")
+    lock = work / f"antigravity-cli/presence/{A}.lock"
+    lock.touch()
+    agy = tmp_path / "agy"
+    agy.symlink_to("/bin/sh")
+    for held, found in ((os.devnull, None), (lock, A)):
+        with subprocess.Popen([agy, "-c", 'exec 3<"$0"; echo; read -r _', held,
+                               f"--gemini_dir={work}"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as p:
+            p.stdout.readline()  # holding it now
+            try:
+                if found is None:
+                    with pytest.raises(Empty, match="not opened"):
+                        expunge.identify(str(p.pid), "")
+                else:
+                    s = expunge.identify(str(p.pid), "")
+                    assert (s.harness, s.session_id, s.root) == ("antigravity", A, work)
+            finally:
+                p.stdin.close()
