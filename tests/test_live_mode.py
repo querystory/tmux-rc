@@ -1783,14 +1783,22 @@ def test_a_slow_older_request_does_not_reopen_a_finished_one(monkeypatch):
 
 def test_a_yes_told_to_retry_still_goes_after_another_held_text_does(monkeypatch):
     """A confirmed call told to come again (ahead of its caption) still goes on its retry
-    after a newer request sends a different held text there: only what was sent is done."""
+    after a newer request sends a different held text there; the refused request's other,
+    unconfirmed sends there stay done, a draft sent at a long-idle window on the user's yes
+    included."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
     meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    watcher = _Watcher()
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
 
     def send(request, text, **args):
         _run(L._handle_tool_call(ws, session, _FC("type_in_pane", {
-            "pane_id": "%2", "text": text, **args}), _Watcher(), meter, request))
+            "pane_id": "%2", "text": text, **args}), watcher, meter, request))
         return session.responses[-1][1]["status"]
 
     for request in ("first", "date", "ls"):  # the order of their handoffs
@@ -1801,9 +1809,15 @@ def test_a_yes_told_to_retry_still_goes_after_another_held_text_does(monkeypatch
     _run(L._transcript(ws, meter, "user", "yes, both"))
     assert send("ls", "ls", confirmed=True) == "sent"
     assert send("date", "date", confirmed=True) == "sent"
+    assert send("first", "pwd") == "rejected"
+    meter, watcher = L._Meter("s", "a", P._DEFAULT[0]), Idle()
+    assert send(1, "date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "no, only draft pwd there"))
+    assert send(2, "pwd", press_enter=False, confirmed=True) == "sent"
+    assert send(1, "ls") == "rejected"
     for task in list(L._tasks):
         task.cancel()
-    assert typed == ["ls", "date"]
+    assert typed == ["ls", "date", "pwd"]
 
 
 def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
