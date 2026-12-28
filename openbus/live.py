@@ -668,6 +668,8 @@ def _audit_call(meter: _Meter, name: str, result: dict, started: float, rec: dic
     # The recording keeps it whole (local only), so what was heard lines up with what was done.
     meter.rec.event("tool", tool=name, rec=rec, result=result)
     status, reason = result["status"], result.get("reason")
+    if name == "ui":  # why a Dive's step stopped can quote the user
+        reason = None
     _audit(
         meter, f"live_{name}",
         outcome="ok" if status in _DONE

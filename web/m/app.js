@@ -2213,7 +2213,7 @@ async function sendKeys(body, id = active) {
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
     // 403: a Dive's, which did not get past the daemon or the user's Cancel.
-    else notice(error?.status === 403 ? `Nothing was sent: ${error.detail}` : "Delivery could not be confirmed. Check the terminal before retrying.");
+    else notice(error?.status === 403 ? `Nothing was sent: ${error.detail || "it was refused."}` : "Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending = false; render(); }
   return delivered;
 }

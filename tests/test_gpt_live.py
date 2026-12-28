@@ -597,8 +597,8 @@ def test_unavailable_model_never_connects(monkeypatch, app, selection, key):
     assert refused.value.code == 1008
 
 
-def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps():
-    made, flags, ran = dive.Dive(None), [], []
+def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps(monkeypatch):
+    made, flags, ran, audited = dive.Dive(None), [], [], []
     s = G.Session(Wire(), Browser(), Watcher(), L._Meter("test", "test", G.ENTRY), made)
 
     async def flag(words):
@@ -607,7 +607,10 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps():
 
     async def run(steps):
         ran.append(steps)
+        if ran[2:]:  # why can quote the user, and the audit leaves this machine
+            return {"status": "stopped", "reason": 'They said: "hunter2"'}
         return {"status": "ok"}
+    monkeypatch.setattr(L, "_audit", lambda _, action, **k: audited.append((action, k["outcome"])))
     made.flag, made.run = flag, run
 
     async def go():
@@ -624,6 +627,7 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps():
         await stop(worker)
         assert "[ui]" in s.meter._transcript()
         assert "hunter2" not in s.meter._transcript()
+        assert audited == [("live_ui", "stopped")]
     asyncio.run(go())
     assert flags == ["the export is broken"] * 2
     assert ran[:2] == [[], [{"do": "back"}]]
