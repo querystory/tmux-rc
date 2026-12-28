@@ -137,13 +137,14 @@ def test_recent_asks_with_the_newest_visits_that_fit_a_short_url(tmp_path):
     def lab(request):
         seen.append(request)
         return peer(request)
-    visits = [(f"lab:{'界' * 20}{i}", float(i)) for i in range(50)]
+    visits = [(f"lab:{'界' * 20}{i}", float(50 - i)) for i in range(50)]  # newest first, as History
     fleet = fleet_with(lab)
     fleet.scratch_root = str(tmp_path)
     (tmp_path / "lab:wip").mkdir()  # the hub's own, which drops lab's wip: one more asked
     asyncio.run(fleet.recent(visits, 5))
     sent = seen[-1].url.params.get_list("visit")
-    assert 0 < len(sent) < 50 and sent[0] == f"0.0:{'界' * 20}0"
+    assert 0 < len(sent) < 50
+    assert sent == [f"{50.0 - i}:{'界' * 20}{i}" for i in range(len(sent))]  # the newest kept
     assert len(str(seen[-1].url)) < peers.VISITS + 200
     assert seen[-1].url.params["n"] == "6"
 
