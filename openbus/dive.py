@@ -66,6 +66,8 @@ MARK = b"x-tmuxrc-dive"  # goes with a request the hub passes to another machine
 # Said on no card: which screen a request was made on, and how a key press is sent as usual.
 _INNER = {"birth", "ask_id", "question", "picker", "prompt"}
 _USUAL = {("enter", "True"), ("literal", "True"), ("literal", "False"), ("prefix", "False")}
+# Changes nothing, though it is a POST and may run a program here: asked about, but free to repeat.
+_LOOKUPS = ("/api/launchers/models", "/api/side-by-side/source", "/handoff/preview")
 _POLLS = ("/api/state", "/live")  # open for as long as nothing changes, so no step waits for one
 
 
@@ -189,11 +191,10 @@ class Gate:
                     became = f"Not done ({end.result()})" if end.result() else "Done"
                     news = (f"{became}: {_on_pane(path)[1] or asks} for {to}: "
                             + json.dumps(_words(fields)))
-                    # One order may press a key twice, or have Side by Side read its runs again,
-                    # but not say or make a thing twice.
+                    # One order may press a key or look a thing up twice, not say or make it twice.
                     settles = over is False or not (
-                        end.result() or ("literal", "False") in fields
-                        or path.startswith("/api/side-by-side/"))
+                        end.result() or ("literal", "False") in fields or path.endswith(_LOOKUPS)
+                        or (path.startswith("/api/side-by-side/") and path[-1].isdigit()))
                     dive._soon(dive.ended(end, news, same, settles=settles))  # noqa: SLF001
 
 

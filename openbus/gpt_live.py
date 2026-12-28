@@ -554,13 +554,13 @@ class Session:
                 # Display grouping only: never use transcript timing to trigger tools.
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
-                await live._transcript(  # noqa: SLF001 - shared Live adapter internals
-                    self.browser, self.meter, role, event["delta"], new_segment=new,
-                    start_ms=start, end_ms=self.caption_end[role])
-                if self.dive:
+                if self.dive:  # before the phone, which may be slow to take it
                     self.dive.heard("User" if role == "user" else "You, aloud", event["delta"], new)
                     if role == "user" and (not self.telling or self.telling.done()):
                         self.telling = asyncio.create_task(self._tell())
+                await live._transcript(  # noqa: SLF001 - shared Live adapter internals
+                    self.browser, self.meter, role, event["delta"], new_segment=new,
+                    start_ms=start, end_ms=self.caption_end[role])
                 # The user speaking: the phone drops the voice it has queued beyond what it
                 # is playing now. GPT-Live stops its own speech when talked over but sends no
                 # event for it, and its docs leave the queue to the client, which played out
