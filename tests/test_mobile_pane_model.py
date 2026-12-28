@@ -560,7 +560,9 @@ const paneBindings = Object.fromEntries(
     return [name, paneModel[name]];
   }),
 );
-const functionNames = ["updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane"];
+const functionNames = [
+  "updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane", "warn",
+];
 const functions = functionNames.map((name) => {
   const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -568,7 +570,7 @@ const functions = functionNames.map((name) => {
 });
 const consts = [
   "KEPT", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
-  "staleFor", "sending", "same", "sentTo", "warn",
+  "staleFor", "sending", "same", "sentTo",
 ];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
@@ -623,7 +625,7 @@ function app({
   const keyButtons = [button(), button()];
   const nodes = {
     send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
-    "reply-form": { onsubmit: null }, "terminal-status": {},
+    "reply-form": { onsubmit: null }, "terminal-status": {}, "scratch-viewer": {}, notice: { hidden: true },
     keys: { querySelectorAll: () => keyButtons },
     app: { classList: { contains: (name) => name === "online" } },
   };
@@ -640,7 +642,10 @@ function app({
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
     request,
-    notice: (value, _ms, action) => { notices.push(value); actions.push(action); },
+    notice: (value, _ms, action) => {
+      const [said, act] = Array.isArray(value) ? value.at(-1) : [value, action];
+      notices.push(said); actions.push(act);
+    },
     render: () => context.updateComposer(),
     location: { hash: "#pane=%257" }, ending: new Map(),
     navigate: (id, view, options) => navigations.push([id, view, { ...options }]),

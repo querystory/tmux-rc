@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { sendBlock } from "../web/m/composer.js";
+import vm from "node:vm";
 import { demoTest, demo } from "./helpers/demo.mjs";
+import { cut, read } from "./helpers/web.mjs";
 
 test("a draft that can go has no reason", () => {
   assert.equal(sendBlock({ empty: false }), "");
@@ -19,6 +21,22 @@ test("a send in flight blocks only its own pane", () => {
   const sending = new Set(["%1"]);
   assert.match(sendBlock({ sending, pane: "%1", empty: false }), /sending/);
   assert.equal(sendBlock({ sending, pane: "%2", empty: false }), "");
+});
+
+test("overlapping sends' warnings share the bar, each with its own button, until another notice", () => {
+  const app = read("m/app.js"), box = { hidden: true, children: [], append(...nodes) { this.children.push(...nodes); } };
+  const sandbox = { $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text: (node, said) => { node.children = [said]; },
+    clearTimeout() {}, setTimeout() {}, noticeTimer: 0, document: { createElement: (tagName) => ({ tagName }) } };
+  vm.runInNewContext(`${cut(app, "function notice(", "const accounts = ")}${cut(app, "function warn(", "async function sendKeys(")}
+    this.notice = notice; this.warn = warn;`, sandbox);
+  const said = () => box.children.map((n) => n.textContent ?? n).join("");
+  sandbox.warn("Build", "Held, not sent.", ["Send anyway", () => {}]);
+  sandbox.warn("Docs", "Nothing was sent.");
+  sandbox.warn("Docs", "Delivery could not be confirmed.");
+  assert.equal(said(), "Build: Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
+  sandbox.notice("Copied");
+  sandbox.warn("Docs", "Nothing was sent.");
+  assert.equal(said(), "Docs: Nothing was sent.");
 });
 
 // The wide layout's case: a sidebar card's Reply goes while the open pane's message is still out.
@@ -47,7 +65,9 @@ demoTest("a sidebar Reply goes while another pane is still sending", { timeout: 
     await reached[theirs].promise;
     assert.ok(Date.now() - first < 30000, "the Reply waited for the first send to time out"); // the app's is 45s
     answer[theirs].resolve({ json: { ok: true } });
+    const title = await page.textContent("#pane-title");
     await page.evaluate((to) => { location.hash = `#pane=${to}`; }, theirs);
+    await page.waitForFunction((was) => document.querySelector("#pane-title").textContent !== was, title); // its composer is up
     await page.fill("#reply", "Label the trays");
     await page.click("#send");
     await page.waitForFunction(() => document.querySelector("#draft-status").textContent === "Sent");

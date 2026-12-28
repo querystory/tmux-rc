@@ -336,12 +336,16 @@ const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-d
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
 // Over a scratch page in the viewer (a modal, so the app's own bar is hidden), the viewer's bar.
+// `message` may be a list of [text, action], each action's button after its text (warn()).
 function notice(message = "", ms = 0, action = null) {
   shared = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
-  const box = $($("scratch-viewer").open ? "viewer-notice" : "notice");
-  text(box, message); box.hidden = !message;
-  if (action) { const [label, go, href] = action, run = () => { notice(); go(); };
-    box.append(" ", Object.assign(document.createElement(href ? "a" : "button"), { textContent: label, onclick: href ? inApp(run) : run }, href ? { href } : { type: "button" })); }
+  const box = $($("scratch-viewer").open ? "viewer-notice" : "notice"), parts = Array.isArray(message) ? message : [[message, action]];
+  box.hidden = !parts[0][0]; box.warned = Array.isArray(message) && message;
+  parts.forEach(([said, act], i) => {
+    if (i) box.append(" ", said); else text(box, said);
+    if (act) { const [label, go, href] = act, run = () => { notice(); go(); };
+      box.append(" ", Object.assign(document.createElement(href ? "a" : "button"), { textContent: label, onclick: href ? inApp(run) : run }, href ? { href } : { type: "button" })); }
+  });
   if (message && ms) noticeTimer = setTimeout(() => notice(), ms);
 }
 
@@ -2195,10 +2199,14 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
-// A send's warning names the pane it went to, taken as it began, as sends to several panes overlap
-// (its session and id too where another pane has its name).
+// Sends to several panes overlap, so a send's warning names the pane it went to, taken as it began
+// (its session and id too where another pane has its name), and joins the other panes' warnings
+// still on show rather than replacing them, each with its own button.
 const sentTo = (id) => { const p = panes.find((q) => q.pane_id === id), name = p ? paneName(p) : id; return p && panes.some((q) => q !== p && paneName(q) === name) ? `${name} (${p.session}, ${id})` : name; };
-const warn = (to, message, ...rest) => notice(`${to}: ${message}`, ...rest);
+function warn(to, message, action) {
+  const box = $($("scratch-viewer").open ? "viewer-notice" : "notice"), shown = !box.hidden && box.warned || [];
+  notice([...shown.filter((part) => part[2] !== to), [`${to}: ${message}`, action, to]]);
+}
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
@@ -2419,7 +2427,7 @@ async function compose(id, value, birth, fields = {}) {
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
-      warn(to, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
+      warn(to, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { inFlight(id, -1); render(); }
