@@ -231,7 +231,7 @@ const pendingAnswers = new Map();
 // to it (_html). Set when a frame was held back for a selection, so selectionchange
 // knows there is something to catch up on.
 let captureLines = [], captureDirty = false;
-let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the painted frame's rows (frameLines)
+let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0, end: 0 }; // the painted frame's rows (frameLines)
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you
 // near the top and kept, since a history row never changes. Rows are counted from the
 // oldest one tmux keeps, so new output (which only adds rows below) never renumbers a row
@@ -948,7 +948,7 @@ const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/sc
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
 let scratchView = stored("tmuxrc-scratch-view", "grid");
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
-const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
+const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
@@ -957,7 +957,8 @@ scratchFrame.addEventListener("load", tellScratch);
 addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
-  if (reload && e.source === shown?.contentWindow) return reloadViewer(); // a placeholder or an updating page (viewerFrame)
+  if (e.data?.hello && e.source === shown?.contentWindow) return tellScratch();
+  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadViewer(); // an updating page or a placeholder (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
@@ -1007,7 +1008,7 @@ function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled, hash });
@@ -1027,11 +1028,29 @@ function paintUpdate(available) {
   if (available && $("viewer-auto").checked) return reloadViewer();
   $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
 }
+// Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
+// It spins only while that is known: not once its agent has stopped, nor after two asks
+// unanswered, when the line stays and says so.
+let viewerUpdating = null, missed = 0, polls = 0, pollHeard = 0; // asks made, and the last answered
+function paintUpdating({ version, update }) {
+  missed = version ? 0 : missed + 1;
+  if (version && (!update || update.label)) viewerUpdating = update; // empty: its meta.json is being written
+  const lost = missed > 1, still = lost || !!viewerUpdating?.stopped, line = $("viewer-updating");
+  line.classList.toggle("pending", !!viewerUpdating && !still); line.classList.toggle("stopped", still);
+  text(line, viewerUpdating ? `${viewerUpdating.label}: ${viewerUpdating.what}${lost ? " · can’t check now, trying again" : ""}` : "");
+}
 async function checkUpdate() {
+  const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
-  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({})), { version } = answer;
-  if (!version || frame !== viewer.querySelector("iframe")) return; // no answer, or another page meanwhile
+  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
+  if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
+  if (turn < pollHeard) return; // one asked since was answered first
+  pollHeard = turn;
+  const was = viewerUpdating;
+  if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
+  if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
+  if (!version) return; // no answer
   paintPublish(answer);
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
@@ -1067,7 +1086,7 @@ $("viewer-auto").onchange = () => {
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
-  $("viewer-out").href = out; paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
+  $("viewer-out").href = out; paintUpdating({ version: true }); paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
@@ -1104,7 +1123,7 @@ const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
 // anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.title || a.firstChild.textContent); };
+const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent); };
 const scratchLink = (a) => !!scratchUrl(a?.href, location.href);
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.
@@ -1440,7 +1459,15 @@ function drawPage(moved = false) {
     ...(Array.isArray(pane?.status_entries) ? pane.status_entries.slice(0, 4) : []),
     ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
-  reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
+  // They sit under the terminal: changing its height in the frame that also changes them
+  // keeps the view where it was, at the tail if it followed it. So does a new count of the
+  // rows under the input, once no text is selected (selectionchange brings it then).
+  holdView(() => {
+    reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
+    footerRows = pane?.input_below ?? 0;
+    if (latestFrame !== paintedFrame || footerRows === paintedRows) return;
+    if (!selecting()) paintedRows = footerRows;
+  });
   // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
   const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
   show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
@@ -1783,11 +1810,40 @@ $("tall-rows").onchange = (e) => {
   e.target.value = tallRows; store("tmuxrc-tall-rows", tallRows); refitNow();
 };
 
-function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = 0; resetEarlier(); }
-// At the tail, judged at the box's height before a shrink the ResizeObserver below has not
-// seen yet: a frame painted in between still follows, and the observer then keeps it there.
-let termHeight = 0;
-const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
+function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = paintedRows = 0; resetEarlier(); }
+// The tail is where the user types: the status rows the pane read finds under it (the card's
+// `input_below`) are on the chips and card already, so they stay a scroll below.
+//
+// Where the view is has to be asked before rows, count or height change, and is restored
+// after: the old position says nothing in the new frame. So it is judged at the height last
+// settled at (termHeight), which a resize (the session chips landing after the frame)
+// leaves behind until the observer sees it. A box that grew (the keyboard closing) may have
+// had its position clamped by then, so the last one scrolled to (termTop) stands in.
+//
+// The count comes late, and goes while a menu is up: the view is placed by the count of the
+// frame on screen (paintedRows), measured on the old frame and put back on the new one, so
+// rows that arrive keep their place below the input, and a count whose frame a selection
+// holds back moves nothing yet.
+let termHeight = 0, termTop = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
+function tailTop(rows, height) {
+  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.findIndex((i) => i >= shown.end - rows)];
+  return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
+}
+// "input", or reading the rows below it: "end" at the last one, "rows" on the way there,
+// `rowsPast` px past the input, which a frame or a resize then keeps.
+// "" further up, where the user is reading and the view is left alone.
+function following(top = $("terminal-scroll").scrollTop) {
+  const s = $("terminal-scroll"), height = termHeight || s.clientHeight, input = tailTop(paintedRows, height);
+  if (top < input - FOLLOW_SLACK_PX) return "";
+  if (top <= input + 1) return "input";
+  rowsPast = top - input;
+  return top + height >= s.scrollHeight - 1 ? "end" : "rows";
+}
+function toTail(at = "input") {
+  const s = $("terminal-scroll");
+  s.scrollTop = at === "end" ? s.scrollHeight : tailTop(paintedRows, s.clientHeight) + (at === "rows" ? rowsPast : 0);
+  termHeight = s.clientHeight;
+}
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The
@@ -1821,22 +1877,26 @@ function paintLines(lines) {
 // screen (capture_live), so no row of it ever lands in #earlier, which shows rows as they are.
 function frameLines() {
   const all = renderCaptureLines(latestCapture, { color: true }), kept = fitAlt ? keptRows(all) : [...all.keys()];
-  return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length });
+  // `end`: past the last row with text, where the pane read's count of rows under the input
+  // starts (it reads the screen with its trailing blank rows dropped).
+  const end = all.findLastIndex((line) => !/^(?:<[^>]*>|\s)*$/.test(line)) + 1;
+  return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length, end });
 }
-const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
+const selecting = () => getSelection()?.isCollapsed === false;
+const selectionHolds = (lines) => selecting() && selectionDirty(getSelection(), lines);
 function paintCapture(force = false) {
   // A reflow (new width) or a switch of screen renumbers every row, and trimmed or cleared
   // history moves the frame's first row back: the rows held here no longer line up, so drop them
   // (and, by replacing `earlier`, any chunk still on its way), even if a selection holds
   // this frame back. While one does, nothing loads (loadEarlier), so no rows are placed
   // against a frame that is not the one on screen.
-  const [top, screen] = latestGeometry;
+  // Where the view is, asked before those rows go: without them it may sit clamped at the end.
+  const [top, screen] = latestGeometry, follow = following();
   if (screen !== earlier.screen || top < earlier.seen) resetEarlier(top, screen);
   earlier.seen = top;
   const lines = frameLines();
   if (selectionHolds(lines)) { captureDirty = true; return; }
   captureDirty = false;
-  const scroll = $("terminal-scroll"), follow = following();
   // Empty, the held range follows the frame while you follow the tail and no request is
   // using it as its edge. Reading further up, it stays, so the rows output scrolls out from
   // under you come back as a gap, and this frame waits for them: loadEarlier lands them
@@ -1845,7 +1905,8 @@ function paintCapture(force = false) {
   if (!follow && !force && earlier.end < top && !backingOff()) { loadEarlier(); return; }
   paintLines(lines);
   paintedFrame = latestFrame; shownTop = top; shown = lines;
-  if (follow) scroll.scrollTop = scroll.scrollHeight;
+  if (!selecting()) paintedRows = footerRows; // a new count waits for the selection to end
+  if (follow) toTail(follow);
   loadEarlier();
 }
 function resetEarlier(top = 0, screen = "") {
@@ -1868,7 +1929,7 @@ function holdView(change, ifAbove = false) {
   const y = mark.getBoundingClientRect().top;
   const hold = !ifAbove || !$("earlier").firstChild || y < box.getBoundingClientRect().top; // nothing above: the frame it is
   change();
-  if (tail) box.scrollTop = box.scrollHeight;
+  if (tail) toTail(tail);
   else if (hold) box.scrollTop += mark.getBoundingClientRect().top - y;
 }
 const backingOff = () => performance.now() - (earlier.failed ?? -Infinity) < 3000; // after a failed request
@@ -1905,7 +1966,7 @@ async function loadEarlier() {
     const tail = following();
     for (const [node, markup] of redraws) draw(node, markup);
     pre.append(...held); Object.assign(h, { end: heldEnd, tail: heldTail, wraps: heldWraps }); if (whole(heldTail)) h.head = heldTail;
-    if (tail) box.scrollTop = box.scrollHeight;
+    if (tail) toTail(tail);
     if (paintedFrame !== latestFrame) paintCapture(force); // the frame that waited
   };
   try {
@@ -2764,7 +2825,7 @@ for (const d of document.querySelectorAll("dialog:not(#drawer)")) { // the drawe
 WIDE.addEventListener?.("change", () => [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()));
 function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
 $("zoom-in").onclick = () => zoom(1); $("zoom-out").onclick = () => zoom(-1);
-$("tail").onclick = () => { $("terminal-scroll").scrollTop = $("terminal-scroll").scrollHeight; wheelHome(active); };
+$("tail").onclick = () => { toTail(); wheelHome(active); };
 // Overscroll past the top of the live view scrolls the pane's own app (overscroll.js). Only
 // tools whose fullscreen mode takes the wheel: Codex, omp and shells write their history
 // into tmux, which the view already shows, and the daemon refuses anything else that has
@@ -2827,10 +2888,8 @@ function overscrollPane(dy) {
   wheelSpring = setTimeout(() => { if (!wheel.net) wheel.pull = 0; paintWheelCue(); }, IDLE_MS);
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
-$("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
-// A box that shrinks (the chips wrapping to a second row, the keyboard opening) keeps its
-// scrollTop, so the tail would slide out of view and stop being followed: one at it stays.
-new ResizeObserver(([{ target: s }]) => { if (s.clientHeight < termHeight && following()) s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; }).observe($("terminal-scroll"));
+$("terminal-scroll").addEventListener("scroll", (e) => { termTop = e.currentTarget.scrollTop; loadEarlier(); }, { passive: true });
+new ResizeObserver(() => { const { clientHeight, scrollTop } = $("terminal-scroll"), at = clientHeight !== termHeight && following(clientHeight > termHeight ? Math.max(scrollTop, termTop) : scrollTop); if (at) toTail(at); termHeight = clientHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.
@@ -3558,7 +3617,7 @@ function scratchNews(news = []) {
   if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
-document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
+document.addEventListener("selectionchange", () => { if (terminalVisible() && (captureDirty || (footerRows !== paintedRows && !selecting()))) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
 window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both

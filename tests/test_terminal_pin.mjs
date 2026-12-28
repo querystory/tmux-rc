@@ -21,22 +21,27 @@ demoTest("the terminal's last line stays in view when the chip bar grows", async
       const polled = route.fetch({ timeout: 0 }).then(async (response) => ({ response, data: await response.json() }));
       const got = await Promise.race([polled, grown.then(() => null)]).catch(() => undefined);
       if (got === undefined) return; // the page closed meanwhile
-      if (!got) return route.fulfill({ json: { ...last, text: last.text + "\nnew row".repeat(30), frame: "grown" } });
+      if (!got) { // output above the composer: its seven status rows stay under it, blank rows under them
+        const rows = last.text.split("\n");
+        return route.fulfill({ json: { ...last, text: [...rows.slice(0, -8), ...Array(30).fill("new row"), ...rows.slice(-8), "   ", ""].join("\n"), frame: "grown" } });
+      }
       if (typeof got.data.text === "string") last = got.data;
       await route.fulfill({ response: got.response, json: got.data });
     });
   });
   await page.waitForFunction(() => document.getElementById("capture").textContent.trim());
   await page.waitForTimeout(1000); // the chips have landed and the view has settled at the tail
+  // The tail is the composer: the demo card's input_below status rows stay below the fold.
   const hidden = () => page.evaluate(() => {
-    const box = document.getElementById("terminal-scroll"), last = document.getElementById("capture").lastElementChild;
-    return Math.round(last.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom);
+    const box = document.getElementById("terminal-scroll"), rows = [...document.getElementById("capture").children];
+    const input = rows.findLast((row) => row.textContent.trim() === "❯");
+    return Math.round(input.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom);
   });
-  assert.ok(await hidden() <= 0, "at the tail once open");
+  assert.ok(Math.abs(await hidden()) <= 1, "at the input once open");
   const atTail = async (when) => { // soon, and still there a moment later
-    for (let i = 0; i < 100 && await hidden() > 0; i++) await page.waitForTimeout(20);
+    for (let i = 0; i < 100 && Math.abs(await hidden()) > 1; i++) await page.waitForTimeout(20);
     await page.waitForTimeout(100);
-    assert.ok(await hidden() <= 0, `${when}: last line ${await hidden()}px below the view`);
+    assert.ok(Math.abs(await hidden()) <= 1, `${when}: input row ${await hidden()}px off the bottom edge`);
   };
   // An idle terminal: no frame repaints it, so only the observer keeps the tail in view.
   await page.evaluate(() => { document.getElementById("session-chips").style.paddingBottom = "60px"; });
@@ -47,9 +52,9 @@ demoTest("the terminal's last line stays in view when the chip bar grows", async
   await page.waitForFunction((n) => document.getElementById("capture").childElementCount > n, rows);
   await page.evaluate(() => window.release());
   await atTail("grown");
-  // Read further up, a shrink leaves the view where it was.
+  // Read further up, above the input and the rows under it, a shrink leaves the view where it was.
   const first = () => page.evaluate(() => Math.round(document.getElementById("capture").firstElementChild.getBoundingClientRect().top));
-  await page.evaluate(() => { const box = document.getElementById("terminal-scroll"); box.scrollTop = box.scrollHeight - box.clientHeight - 200; });
+  await page.evaluate(() => { const box = document.getElementById("terminal-scroll"); box.scrollTop = box.scrollHeight - box.clientHeight - 600; });
   await page.waitForTimeout(500);
   const before = await first();
   await page.evaluate(() => { document.getElementById("session-chips").style.paddingBottom = "240px"; });

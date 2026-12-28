@@ -117,7 +117,7 @@ from . import (  # noqa: E402
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
-from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
+from .classify import _host_tool, picker_digest, place_input, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -1277,7 +1277,10 @@ def get_snapshot(pane_id: str, snap_id: str):
 # Live screens (docs/design/screens-wall.md): the newest screens of the panes a wall shows, for
 # a page that refreshes every few seconds over the tunnel. Only the rows a tile shows, each cut
 # at a width no tile reaches, and only the screens that moved since the wall's last read: `have`
-# is that read's snapshot id per pane. A POST, as the lists grow with the fleet.
+# is that read's snapshot id per pane. A POST, as the lists grow with the fleet. A tile ends at
+# the input as the open terminal rests on it (docs/design/live-view.md, "Resting at the input"):
+# the card's input row, where this snapshot shows it, and the status rows under it cut. A
+# snapshot newer than the card (a menu in its place) shows whole; a new cut is a new screen.
 SCREEN_ROWS_MAX = 60
 SCREEN_COLS = 100
 
@@ -1290,12 +1293,19 @@ class ScreensRead(BaseModel):
 
 @app.post("/api/screens")
 def screens(body: ScreensRead):
-    out = {}
+    out, inputs = {}, {s.get("pane_id"): s.get("input_row") for s in app.state.watcher.states}
     for pane_id in dict.fromkeys(body.panes):
         got = app.state.watcher.screen(pane_id)
-        if got and body.have.get(pane_id) != got[0]:
-            tail = got[1].rstrip().split("\n")[-body.rows:]
-            out[pane_id] = {"id": got[0], "text": "\n".join(line[:SCREEN_COLS] for line in tail)}
+        if not got:
+            continue
+        card = {"input_row": inputs.get(pane_id)}  # found again on this very screen, or no cut
+        place_input(card, got[1], pane_id)
+        cut = card.get("input_below", 0)
+        sid = f"{got[0]}-{cut}" if cut else got[0]
+        if body.have.get(pane_id) != sid:
+            rows = tmux.strip_dim(got[1]).rstrip().split("\n")
+            tail = rows[:len(rows) - cut][-body.rows:]
+            out[pane_id] = {"id": sid, "text": "\n".join(line[:SCREEN_COLS] for line in tail)}
     return out
 
 
@@ -3559,20 +3569,27 @@ if _scratch_dir:
                 "about": scratch.about(root, name), "title": page.get("title"),
                 "icon": page.get("icon")}
 
+    def _makers() -> tuple:
+        """What scratch.update finds a page's agent by."""
+        watcher = app.state.watcher
+        return list(watcher.states), lambda entry: live.running_pane(entry, watcher)
+
     @app.get("/api/scratch/{name}/version")
     def scratch_version(name: str, archived: bool = False) -> dict:
-        """The folder's version (scratch.version), for the scratch viewer. Where the host
-        publishes, a live folder's published copy and why its last copy failed too, for the
-        viewer's Publish (never an archived one's, as the gallery's)."""
-        at = f"{scratch_markdown.ARCHIVE}/{name}" if archived else name
-        if (v := scratch.version(Path(_scratch_dir), at)) is None:
+        """The folder's version (scratch.version) and the `update` under way to its page
+        (scratch.update), for the scratch viewer. Where the host publishes, a live folder's
+        published copy and why its last copy failed too, for the viewer's Publish (never an
+        archived one's, as the gallery's)."""
+        root = Path(_scratch_dir)
+        if (i := scratch.viewed(root, f"{scratch_markdown.ARCHIVE}/{name}" if archived
+                                else name)) is None:
             raise HTTPException(404)  # mid-rewrite, gone or in progress: no answer, not a change
-        # none for an archived page, at its old link too (no live folder of its name)
-        if archived or not scratch_publish.configured() or not (
-                card := scratch.named(Path(_scratch_dir), name)):
-            return {"version": v}
-        return {"version": v, "publishing": True, "publish": card.get("publish"),
-                "publish_failed": card.get("publish_failed")}
+        answer = {"version": scratch.version(i), "update": scratch.update(i, *_makers())}
+        # none for an archived page, at its old link too
+        if i["folder"].parent != root or not scratch_publish.configured():
+            return answer
+        return {**answer, "publishing": True, "publish": i["publish"],
+                "publish_failed": i["publish_failed"]}
 
     class ScratchPane(BaseModel):
         pane: str
@@ -3613,9 +3630,7 @@ if _scratch_dir:
     _mount_static("/scratch", _scratch_dir, partial(
         scratch_markdown.Files, web=WEB_DIR,
         pending=lambda name: scratch.placeholder(Path(_scratch_dir), name, _who),
-        updating=lambda name: scratch.bar(
-            Path(_scratch_dir), name, list(app.state.watcher.states),
-            lambda entry: live.running_pane(entry, app.state.watcher))))
+        updating=lambda name: scratch.bar(Path(_scratch_dir), name, *_makers())))
 
 
 def _visited(kind: str, key: str) -> None:

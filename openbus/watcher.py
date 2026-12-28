@@ -32,6 +32,7 @@ from .classify import (
     _host_tool,
     bootstrap,
     classify,
+    place_input,
     prompt_gone,
     question_rows,
     screen_offers,
@@ -86,7 +87,7 @@ IDLE_RECAPTURE_SECONDS = 30.0
 # Bump when classification or the fingerprint changes meaning: stored cards then miss
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
-CARD_VERSION = 217
+CARD_VERSION = 218
 # LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
 # settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
 # capturing whenever activity, geometry/mode, tty echo state, or input may have changed
@@ -681,14 +682,13 @@ class Watcher:
         return None
 
     def screen(self, pane_id: str) -> tuple[str, str] | None:
-        """The pane's newest snapshot as (id, plain text of its screen, no scrollback), or None
+        """The pane's newest snapshot as (id, its screen with dim marks, no scrollback), or None
         before its first capture: Live screens' read, which costs no capture of its own."""
         hist = self.snapshots.get(pane_id)
         if not hist:
             return None
         snap = hist[-1]
-        screen = _snap_text(snap).rpartition(tmux.VISIBLE_SCREEN)[2]
-        return snap["id"], tmux.strip_dim(screen.removeprefix("\n"))
+        return snap["id"], _snap_text(snap).rpartition(tmux.VISIBLE_SCREEN)[2].removeprefix("\n")
 
     async def _loop(self) -> None:
         while True:
@@ -1439,6 +1439,7 @@ class Watcher:
                 Watcher._question_prompt(s), s.get("parsed_at"),
                 s.get("last_activity_at"),
                 tuple(s.get("offers") or ()),  # re-read on an unreparsed screen (_tick_pane)
+                s.get("input_below"),  # counted again on a reflow, which reads nothing
                 s["snooze"].get("until") if isinstance(s.get("snooze"), dict) else False,
             ))
             for s in states
@@ -2168,6 +2169,8 @@ class Watcher:
                 elif _reflowed(text, last):
                     self._prev_fp[pane.id] = fp
                     moved = False
+                    # The rows under the input were counted at the old width: count them again.
+                    place_input(self._state.get(pane.id) or {}, text, pane.id)
                 else:
                     self._prev_fp.pop(pane.id)  # changed under the redraw: read it
                     moved = True
@@ -2451,7 +2454,8 @@ class Watcher:
             # rejected, yet the URLs it read off the screen still stand, and a login
             # link printed in that turn would otherwise never reach the card. Offers are the
             # other: buttons that send, held to this screen alone (classify.screen_offers),
-            # never the last card's, which the user may have answered since.
+            # never the last card's, which the user may have answered since. So is the count
+            # of rows under the input: a menu may have taken its place.
             offers = state.get("offers")
             replacement_tool = state.get("identity_tool")
             previous_tool = previous.get("identity_tool", previous.get("tool"))
@@ -2461,6 +2465,8 @@ class Watcher:
             )
             state = {**previous, "links": state.get("links") or previous.get("links")}
             state.pop("offers", None)
+            state.pop("input_below", None)
+            state.pop("input_row", None)
             if offers:
                 state["offers"] = offers
             if known_replacement:
