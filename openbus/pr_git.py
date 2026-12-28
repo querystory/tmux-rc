@@ -76,9 +76,18 @@ def running(root: Path) -> tuple[str, dict[str, float]] | None:
         return None
     held, since = set(listed), dict.fromkeys(listed, time.time())
     log = git(at, "reflog", "--no-show-signature", "--date=unix", "--format=%H %gd")
-    for line in (log or "").splitlines()[:REFLOG]:
-        commit, _, stamp = line.partition(" ")  # HEAD@{1798280683}
-        held &= set((git(at, "rev-list", commit, "^origin/main") or "").split())
+    checkouts = [line.split() for line in (log or "").splitlines()[:REFLOG]]  # HEAD@{1798280683}
+    # One walk of every checkout's commits beyond main, each with its parents; a git call per
+    # checkout took seconds on a long-lived integration branch.
+    walked = git(at, "rev-list", "--parents", *{c for c, _ in checkouts}, "^origin/main")
+    parents = {c: ps for c, *ps in map(str.split, (walked or "").splitlines())}
+    for commit, stamp in checkouts:
+        seen, todo = set(), [commit]
+        while todo:
+            if (c := todo.pop()) in parents and c not in seen:
+                seen.add(c)
+                todo += parents[c]
+        held &= seen
         since |= dict.fromkeys(held, float(stamp.strip("HEAD@{}")))
         if not held:
             break
