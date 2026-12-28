@@ -1318,7 +1318,6 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .q-cmd:empty, .q-items:empty, .task small:empty, .agent small:empty, .uv-errs:empty, .pr-late:empty, #list-nav .count:empty,
 #fresh-meta:empty, #fresh-recent:empty, #earlier:empty, #draft-status:empty, #voice-status:empty, #voice-log:empty, #landing-title:empty, #landing-sub:empty,
 #session-chips:empty, #rename-error:empty, #snooze-error:empty, #viewer-status:empty, #viewer-updating:empty { display: none; }
-#side-filter-picker .menu-clear:disabled { opacity: .45; cursor: default; background: none; }
 .acct-pill button { display: inline-flex; min-height: 0; align-items: center; padding: 0; border-radius: 50%; color: inherit; }
 /* A menu's options (.acct-opt in any .header-picker-menu): a check for each pick. The filter
    menu (wide): State, Account, Group by and Sort by in one dropdown, each account's dot on
