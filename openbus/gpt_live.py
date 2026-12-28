@@ -563,8 +563,6 @@ class Relayed(Session):
     it runs through OpenRouter, whose managed backend holds 16,384 characters of instructions,
     less than the prompt and one screen, and keeps the panes as they stood at the start.
 
-    `browser` is a Phone.
-
     A handoff carries no task text, so its request is what was said since the one before it, up
     to its own place on the audio clock, which the captions are stamped with too. The chat model
     keeps the rest as its own history."""
@@ -615,8 +613,8 @@ class Relayed(Session):
             self.closing = True  # whatever stopped it, no request is begun after
 
     def handed_off(self, event):
-        # Without its place, whose words are whose can't be told from here on, so the call ends
-        # rather than act on a guess; likewise for the user's words (said).
+        # As in said: without its place, whose words are whose can't be told from here on, so
+        # the call ends rather than act on a guess.
         if (at := clock(event, "offset_ms")) is None:
             raise ProviderError({"code": "voice_time_missing"})
         try:

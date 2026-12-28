@@ -274,7 +274,9 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
         ("d1", "Done."), ("d2", "Done."), (None, "Done."), ("d3", s.UNHEARD)]
 
 
-def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypatch):
+def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
+    """Cut off by late captions, it isn't run. A line breaks only at a pause the clock shows
+    (half a path is not a line of its own), whatever the voice says in between."""
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
     s.said("user", heard("run the check"))
@@ -286,10 +288,14 @@ def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypat
     async def go():
         assert await s._request(900) is None  # not settled by the deadline
         s.said("user", heard(" in staging", at=500))  # late, and not the next one's
-        s.said("user", heard("what changed?", at=1000))
+        for words, at, end in (("Read /tmp/pro", 1000, 2700), ("ject/", 2700, None),
+                               ("report", 4700, 5000)):
+            s.said("user", {**heard(words, at=at), "end_ms": end})
+        s.said("model", heard("Sure.", at=9900))  # after the request, before its last words
+        s.said("user", heard("Then stop", at=9000))
         s.SETTLED_SECONDS = 0
-        return await s._request(1900)
-    assert asyncio.run(go()) == s.REQUEST + "\nUser: what changed?"
+        return await s._request(9800)
+    assert asyncio.run(go()) == s.REQUEST + "\nUser: Read /tmp/project/report\nThen stop"
 
 
 @pytest.mark.parametrize("event", [
@@ -314,20 +320,6 @@ def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(
     assert [m["text"] for m in got if m["type"] == "transcript"] == [
         "Sure.", " On it."]
     assert "Start a new call and say it again" in got[-1]["message"]
-
-
-def test_captions_join_as_said():
-    """A line breaks only at a pause the clock shows (half a path is not a line of its own),
-    whatever the voice says in between."""
-    s = relayed(Client(), [{**heard(words, at=at), "end_ms": end} for words, at, end in (
-        ("Read /tmp/pro", 0, 1700), ("ject/", 1700, None), ("report", 3700, 4000),
-        ("Then stop", 9000, 9500))])
-    s.ws.events.insert(3, {
-        **heard("Sure.", at=9900), "type": "session.output_transcript.delta"})
-    with pytest.raises(G.ProviderError, match="connection_closed"):
-        asyncio.run(s.receive())
-    assert asyncio.run(s._request(9800)) == (
-        s.REQUEST + "\nUser: Read /tmp/project/report\nThen stop")
 
 
 @pytest.mark.parametrize("lost", [False, True])
@@ -383,6 +375,8 @@ def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(monkeypa
              ] if client.bodies else []
     assert [a.rpartition("User: ")[2] for a in asked] == (
         [] if lost else ["run the check in staging", "which one?"])
+    relay = "From the user: run the check in staging"  # verbatim, though the phone never got it
+    assert lost or not L._not_theirs(meter, relay)
 
 
 def test_a_phone_too_far_behind_ends_the_call(monkeypatch):
