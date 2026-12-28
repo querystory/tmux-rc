@@ -317,6 +317,7 @@ def test_a_live_session_at_a_guessed_rate_is_flagged(monkeypatch):
     assert not used(model="example-voice", rates={"audio_in": 0, "audio_out": 9})  # free
     assert not used(model="gemini-live-2.5-flash-native-audio")
     assert used(model="gemini-live-2.5-flash-native-audio", backend="azure-openai")  # an alias
+    assert live_providers.list_rates("gemini-3.1-flash-lite", "anthropic") is None  # a gateway
 
 
 def test_cached_input_with_its_own_rate_needs_no_full_one(monkeypatch):
@@ -333,6 +334,8 @@ def test_cached_input_with_its_own_rate_needs_no_full_one(monkeypatch):
 def test_a_zero_price_the_environment_sets_is_a_price(monkeypatch):
     reply = _response(prompt_token_count=5, candidates_token_count=5)
     monkeypatch.setattr(llm, "_MODEL", "example-unlisted")
+    monkeypatch.setattr(llm, "_IN_PER_M", None)
+    monkeypatch.setattr(llm, "_OUT_PER_M", None)
     assert llm._tokens_cost(reply).unpriced
     monkeypatch.setattr(llm, "_IN_PER_M", 0.0)
     assert llm._tokens_cost(reply).unpriced  # no output price yet

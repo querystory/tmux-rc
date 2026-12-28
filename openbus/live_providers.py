@@ -196,10 +196,11 @@ _CHAT_DEFAULT = [
 
 
 def list_rates(model: str, backend: str) -> Split | None:
-    """A chat model's list price, from the defaults above or the parser's table; None unknown."""
+    """A chat model's list price, from the defaults above or (on Vertex) the parser's table;
+    None unknown. Another provider's model of the same name bills at its own price."""
     if backend not in _CHAT:
         return None
-    text_in, text_out = llm.list_price(model)
+    text_in, text_out = llm.list_price(model) if backend == "vertex-chat" else (0, 0)
     return next((m.rates for m in _CHAT_DEFAULT if (m.model, m.backend) == (model, backend)),
                 Split(text_in, text_out, 0, 0, text_in * 0.1, 0) if text_in else None)
 

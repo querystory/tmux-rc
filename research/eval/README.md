@@ -392,9 +392,9 @@ directly over the Responses API with the instructions, tools and effort the live
 gives it: in a voice session a typed turn goes straight to it, and it makes every routing
 call. What that leaves out is the voice front end's handoff, which needs audio. `--model
 gemini-*` runs a Vertex chat model the daemon's text mode uses; `--effort` and `--prompt`
-(a candidate `live_prompt.txt`) are for A/B. Keys come from
-`~/.config/tmux-rc/openai.env`, as for the daemon; Vertex takes the same three variables
-as above.
+(a candidate `live_prompt.txt`) are for A/B. OpenAI and Anthropic keys come from
+`~/.config/tmux-rc/openai.env`, as for the daemon; a Gemini replay takes its project or key
+from the shell, as above, and every replay needs `TMUXRC_METRICS_LOG`.
 
 Baseline on main (b49ca13c), three runs each:
 
