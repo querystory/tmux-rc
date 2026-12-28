@@ -273,7 +273,7 @@ the menu was drawn for, and it is audited with the session id and the target dir
 
 Pane "…" → **Send to another agent…** offers three methods. **AI Handoff**, the default when a
 model is set up to write briefs, starts any agent on a short brief the person edits first, and
-**Paste** (the default otherwise) on the conversation word for word; both have their own
+**Paste** (the default otherwise) on an excerpt of it, word for word, that they can edit; both have their own
 endpoints and [design](cross-harness-handoff.md). **Full transcript**, described here and
 offered only between Claude Code and Codex, carries a Claude Code
 conversation to Codex, or a Codex one to Claude Code, on one of the other agent's signed-in

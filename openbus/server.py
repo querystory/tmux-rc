@@ -2684,17 +2684,25 @@ def _started(s, target: Path, pane_id: str) -> bool:
     return bool(tmux.proc_stat(pid)) and tmux.pane_pid(pane_id) == pid  # its own, alive
 
 
+def _shows(pane_id: str, session_id: str) -> bool:
+    """Whether the window shows `session_id` as its agent's own, as Expunge identifies a pane
+    but without its deletion checks: the proof a move's close needs, as a command line or an
+    open file can come before a refused resume. A tmux hiccup only means not shown."""
+    with suppress(expunge.Refused, subprocess.CalledProcessError, OSError):
+        pane = tmux.find_pane(pane_id)
+        return bool(pane and pane.pid) and expunge.identify(
+            pane.pid, tmux.capture_pane(pane.id), session_id, pane.title).session_id == session_id
+    return False
+
+
 def _resumed(pane_id: str, session_id: str) -> bool:
-    """Whether the window shows `session_id` as its agent's own within MOVE_START_S, read as
-    Expunge reads a pane (_pane_session): the proof a move's close waits for, as a command line,
-    a registration or an open file can all come before a refused resume."""
+    """_shows, waiting up to MOVE_START_S."""
     deadline = time.monotonic() + MOVE_START_S
-    while True:  # a tmux hiccup only means not shown: the send already stands
-        with suppress(HTTPException, subprocess.CalledProcessError, OSError):
-            return bool(_pane_session(pane_id, tmux.pane_pid(pane_id) or "", session_id))
+    while not _shows(pane_id, session_id):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.2)
+    return True
 
 
 @app.post("/api/panes/{pane_id}/move")
@@ -2754,7 +2762,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 return accounts.running(replace(s, harness=to, root=target, session_id=sid),
                                         target)
             logs = agent_move.transcripts(s)  # the ones the note names too
-            sent = _sizes(logs)
+            sent = _snapshot(s)
             moved = replace(s, harness=to, root=target, session_id=agent_move.move(
                 s, to, target, cwd, shutil.which(agent, path=path) or agent, path, busy, logs))
         elif not body.resume_existing:
@@ -2788,24 +2796,21 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
-    # Closed only while the new window shows the session and the source took no turn since it
-    # was sent, checked again last before the kill. Not shown: reported as not started, so the
-    # sheet asks to check first.
+    # Closed only once the new window shows the session, and, checked again after the source
+    # is, still does while the source took no turn since it was sent. Not shown: reported as
+    # not started, so the sheet asks to check first.
     opened = body.close and _resumed(new, moved.session_id)
-    closed = opened and _close_source(request, pane.id, body, lambda: _sizes(logs) == sent
-                                      and _resumed(new, moved.session_id))
+    closed = opened and _close_source(request, pane.id, body, lambda: _shows(
+        new, moved.session_id) and sent is not None and _snapshot(s) == sent)
     return {**_opened(new), "copied": copied, "closed": closed,
             **({"started": opened} if body.close else {})}
 
 
-def _sizes(logs: list[Path]) -> list[int]:
-    """Each transcript's size, -1 if unreadable: whether the conversation went on."""
-    def size(p: Path) -> int:
-        try:
-            return p.stat().st_size
-        except OSError:
-            return -1
-    return [size(p) for p in logs]
+def _snapshot(s) -> list | None:
+    """The session's transcripts and their sizes, None if unreadable: whether it went on."""
+    with suppress(OSError, ValueError, LookupError):
+        return [(p, p.stat().st_size) for p in agent_move.transcripts(s)]
+    return None
 
 
 def _close_source(request: Request, pane_id: str, body: MoveBody, ready) -> bool:

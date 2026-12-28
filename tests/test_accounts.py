@@ -749,18 +749,19 @@ def test_a_copy_running_on_the_target_is_never_replaced_or_resumed_twice(home, m
 
 def test_a_move_closes_only_on_the_window_showing_its_session(monkeypatch):
     monkeypatch.setattr(S, "MOVE_START_S", 0)
-    monkeypatch.setattr(T, "pane_pid", lambda _id: "7")
+    monkeypatch.setattr(T, "find_pane", lambda _id: T.Pane("work", "2", "w", "0", "%42", "codex",
+                                                          "t", pid="7"))
+    monkeypatch.setattr(T, "capture_pane", lambda _id: "screen")
     seen = []
-    def shows(pane_id, birth, expected):  # as Expunge reads the new window
-        seen.append((pane_id, birth, expected))
+    def identify(pid, screen, expected, title):  # as Expunge reads the new window
+        seen.append((pid, screen, expected))
         if expected != "thread-1":
-            raise S.HTTPException(409, "this pane is running a different session now")
-        return pane_id, expected, ([], [])
-    monkeypatch.setattr(S, "_pane_session", shows)
+            raise expunge.Refused("this pane is running a different session now")
+        return SimpleNamespace(session_id=expected)
+    monkeypatch.setattr(expunge, "identify", identify)
     assert S._resumed("%42", "thread-1") and not S._resumed("%42", "thread-2")
-    assert seen == [("%42", "7", "thread-1"), ("%42", "7", "thread-2")]
-    monkeypatch.setattr(S, "_pane_session", lambda *_: T._run(["display-message", "-t", "%0"]))
-    monkeypatch.setattr(T, "_run", lambda *_: (_ for _ in ()).throw(
+    assert seen == [("7", "screen", "thread-1"), ("7", "screen", "thread-2")]
+    monkeypatch.setattr(T, "capture_pane", lambda _id: (_ for _ in ()).throw(
         subprocess.CalledProcessError(1, "tmux")))
     assert not S._resumed("%42", "thread-1")  # tmux gone: not shown, never an error
 
@@ -907,6 +908,7 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
         raising=False)
     monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
     monkeypatch.setattr(S, "_resumed", lambda *_: True)
+    monkeypatch.setattr(S, "_shows", lambda *_: True)
     def send(*binding, **flags):
         shown[:] = binding or [lambda: None] * 2
         return moving(".codex2", agent="codex", agent_token="claude:1:1", **flags)
@@ -925,7 +927,7 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
     grew = iter(range(99))
-    monkeypatch.setattr(S, "_sizes", lambda _logs: [next(grew)])  # the source took a turn
+    monkeypatch.setattr(S, "_snapshot", lambda _s: [next(grew)])  # the source took a turn
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(S, "_resumed", lambda *_: False)  # the window never shows the session
     assert send(close=True).json() == {"ok": True, "pane_id": "%42", "copied": [],
