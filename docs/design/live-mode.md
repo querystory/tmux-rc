@@ -109,9 +109,9 @@ dispatcher and audit.
 A handoff says only that something was asked. The request is everything said since the last one,
 taken 0.4 s after the user's words stop coming, since the last of them trail the handoff. With
 nothing new said, nothing is done. Slicing the transcript by the handoff's time on the audio
-clock was tried instead: it kept two overlapping requests apart, but could cut the last word
-off, and needed a rule for every caption that came late or untimed. The cost of this one is that
-someone who talks on without a pause waits until they do. The voice gets no pane hints here:
+clock was tried instead: it kept apart two requests said in one breath, but could cut the last
+word off, and needed a rule for every caption that came late or untimed. The cost of this one is
+that someone who talks on without a pause waits until they do, and is heard as making one request. The voice gets no pane hints here:
 GPT-Live has captioned one as the user's words, and those are what this backend acts on.
 
 The cost is $0.05/min plus the price OpenRouter reports for each backend call. What it gives

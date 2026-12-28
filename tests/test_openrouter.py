@@ -271,6 +271,23 @@ def test_a_request_keeps_who_said_what_and_a_stalled_loop_cuts_none_short(monkey
     assert asyncio.run(relayed._request()) is None  # only the voice spoke
 
 
+def test_requests_made_while_one_is_being_worked_stay_apart(relayed):
+    """Nothing takes them off the queue here: the worker is busy throughout."""
+    async def go():
+        collector = asyncio.create_task(relayed.collect())
+        for n, words in enumerate(("Tell the shell to wait.", "Tell the writer to stop.")):
+            relayed.said("user", words)
+            relayed.handed_off(f"d{n}")
+            while relayed.work.qsize() <= n:  # the pause between them
+                await asyncio.sleep(0.05)
+        collector.cancel()
+        return [relayed.work.get_nowait() for _ in range(2)]
+    first, second = asyncio.run(go())
+    assert (first[0], second[0]) == ("d0", "d1")
+    assert "shell" in first[1] and "writer" not in first[1]
+    assert "writer" in second[1] and "shell" not in second[1]
+
+
 def test_a_typed_turn_is_a_request_and_pane_news_reaches_the_model_that_works(
         monkeypatch, posts, relayed):
     monkeypatch.setattr(G, "backend_instructions", lambda _watcher: "the panes now")
