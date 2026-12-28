@@ -49,6 +49,7 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
                                    or pr_export.shared().covers(repo)):
         return found
     owner, _, name = repo.partition("/")
+    asked = time.time()  # what was named before the question was put
     stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
                      "-f", f"name={name}", "-F", f"number={number}"], 8, stopping)
     try:
@@ -58,7 +59,7 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
             where = ["repository", "pullRequest"]
             missing = any(e.get("type") == "NOT_FOUND" and e.get("path") == where
                           for e in reply["errors"])
-            return {"title": None, "state": "MISSING", "at": time.time()} if missing else None
+            return {"title": None, "state": "MISSING", "at": asked} if missing else None
         title, state = pr.get("title"), pr.get("state")
         return {
             "title": title.strip()[:300] if isinstance(title, str) and title.strip() else None,

@@ -73,6 +73,11 @@ def _input(w, pane_id, at=1_000.0):
     w._reparse_now(pane_id)
 
 
+def refs(prs):
+    """The PRs without when each was first seen (watcher._accumulate_prs)."""
+    return [{k: v for k, v in pr.items() if k != "seen"} for pr in prs]
+
+
 def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
     frames = iter(["working on 4955", "all open PRs: 1 2 3", "now fixing 4960"])
     results = iter([
@@ -96,14 +101,14 @@ def test_working_prs_accumulate_but_a_visible_pr_list_adds_nothing(monkeypatch):
     w._forced_this_tick = set()
 
     first = w._tick_pane(pane)
-    assert first["prs"] == [_pr(4955)]
-    assert first["working_prs"] == first["prs"]  # what this read works on (pr_titles.shown)
+    assert refs(first["prs"]) == [_pr(4955)]
+    assert first["working_prs"] == refs(first["prs"])  # what this read works on (pr_titles.shown)
 
     listed = w._tick_pane(pane)
     assert listed["prs"] == first["prs"]
 
     second = w._tick_pane(pane)
-    assert second["prs"] == [_pr(4955), _pr(4960)]
+    assert refs(second["prs"]) == [_pr(4955), _pr(4960)]
 
 
 def test_a_questions_prs_are_looked_up_beside_the_panes_own(monkeypatch):
@@ -165,7 +170,7 @@ def test_unmatched_target_is_not_proof_of_pane_death(monkeypatch):
     monkeypatch.setattr(W.tmux, "find_pane", lambda target: None)
     w._prs["%1"] = [_pr(4955)]
     w._tick()
-    assert w._prs["%1"] == [_pr(4955)]
+    assert refs(w._prs["%1"]) == [_pr(4955)]
 
 
 def test_digest_exposes_accumulated_prs():
@@ -194,8 +199,11 @@ def test_associations_keep_recent_evidence_with_a_fixed_budget():
     w._accumulate_prs("%1", [{"repo": "EXAMPLE-ORG/example-app", "number": 1}])
     w._accumulate_prs("%1", [_pr(1000)])
     assert len(w._prs["%1"]) == W.MAX_PRS_PER_PANE
-    assert w._prs["%1"][-2:] == [_pr(1), _pr(1000)]
+    assert refs(w._prs["%1"][-2:]) == [_pr(1), _pr(1000)]
     assert not any(p["number"] == 2 for p in w._prs["%1"])
+    first = w._prs["%1"][-2]["seen"]
+    w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1}])
+    assert w._prs["%1"][-1]["seen"] == first  # when it was first seen, not last
 
 
 def test_no_llm_mode_skips_repository_resolution(monkeypatch):
@@ -672,7 +680,7 @@ def test_scrollback_bootstrap_rehydrates_pr_associations(monkeypatch):
     w = Watcher(None)
     w._maybe_bootstrap([_Pane()])
 
-    assert w._prs["%1"] == [_pr(4955)]
+    assert refs(w._prs["%1"]) == [_pr(4955)]
     assert "working_prs" not in w._boot["%1"]
 
 
@@ -691,7 +699,7 @@ def test_a_pane_outside_a_checkout_publishes_only_the_pr_its_screen_names(monkey
     w = Watcher(None, use_llm=True)
     w._forced_this_tick = set()
     card = w._tick_pane(_Pane(cwd="/home/dev/src/acme"))
-    assert card["prs"] == [{"repo": "acme/shop", "number": 817}]
+    assert refs(card["prs"]) == [{"repo": "acme/shop", "number": 817}]
 
 
 def test_a_screen_link_keeps_when_it_first_showed_until_it_leaves():

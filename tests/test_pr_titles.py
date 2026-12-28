@@ -1,6 +1,7 @@
 import json
 import subprocess
 import sys
+import time
 from concurrent.futures import Future
 from threading import Event
 
@@ -178,16 +179,20 @@ def test_only_githubs_not_found_marks_a_pr_missing(monkeypatch):
         assert fetch_pr("example-org/widgets", 9041) is None
 
 
+def test_githubs_missing_holds_for_what_was_named_before_it_was_asked(cache, monkeypatch):
+    """A number may open as a PR later: one named since GitHub was asked still shows."""
+    _gh(monkeypatch, _reply(None, {"type": "NOT_FOUND", "path": ["repository", "pullRequest"]}))
+    cache._pending[("o/r", 7)] = _found(fetch_pr("o/r", 7))
+    named = [{"repo": "o/r", "number": 7, "seen": seen} for seen in (1.0, time.time() + 60)]
+    assert cache.enrich(named) == named[1:]
+
+
 def test_a_missing_pr_is_dropped_and_a_failed_lookup_keeps_the_link(cache):
     prs = [{"repo": "example-org/widgets", "number": n} for n in (9041, 9042)]
     for pr, result in zip(prs, ({"title": None, "state": "MISSING"}, None), strict=True):
         cache._pending[(pr["repo"], pr["number"])] = _found(result)
     assert cache.enrich(prs) == prs[1:]
     assert cache.enrich(prs) == prs[1:]  # the model naming it again does not bring it back
-    # GitHub's answer holds for what was named before it; a question read since shows it.
-    cache._cache[(prs[0]["repo"], 9041)] = (float("inf"), {"state": "MISSING", "at": 5.0})
-    asked = [{**prs[0], "seen": seen} for seen in (4.0, 6.0)]
-    assert cache.enrich(asked) == asked[1:]
 
 
 def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown(cache):
