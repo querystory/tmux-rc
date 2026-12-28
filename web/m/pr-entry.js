@@ -168,8 +168,8 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
-  // The entry to draw for a PR row: the export's, else plainPr's from `change` (none: null). Its
-  // links go to `link.open` where the row has one (askPrs).
-  const entry = (link, change, diffs) => { const p = at(link.href); return p ? { ...p, open: link.open } : plainPr(link, change, diffs); };
+  // The entry to draw for a PR row: the export's (not once the pane says it merged or closed), else
+  // plainPr's from `change` (none: null). Its links go to `link.open` where the row has one (askPrs).
+  const entry = (link, change, diffs) => { const p = !["Merged", "Closed"].includes(link.state) && at(link.href); return p ? { ...p, open: link.open } : plainPr(link, change, diffs); };
   return { paint, at, entry, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
 }
