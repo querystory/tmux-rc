@@ -58,7 +58,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     await page.mouse.move(at.x + 40, at.y + 8); await page.mouse.down(); await page.waitForTimeout(700); await page.mouse.up();
     assert.equal(await page.locator(".prs-view .pr-body").count(), 0); // the press picked it, opened nothing
     await line(413).locator(".pr-name").click();
-    await line(412).locator("a.pr-disc").click(); // in select mode the disc is a tick
+    await line(412).locator("a.pr-disc").click({ modifiers: ["Control"] }); // in select mode the disc is a tick, even to a Ctrl-click
     await line(398).locator(".pr-name").click(); // not Ready: dimmed, and not picked
     assert.deepEqual([await bar.locator("span").textContent(), await bar.locator("[data-pick=merge]").textContent(), await page.locator(".pr-picked").count()], ["3 selected", "Merge 3", 3]);
     await bar.locator("[data-pick=merge]").click();

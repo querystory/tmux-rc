@@ -258,9 +258,10 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
-  // A modified or middle press on a link skips the line's picking (the browser opens it), as everywhere; its context menu stays off.
+  // A modified or middle press on a link skips the line's picking (the browser opens it), as everywhere, but for the
+  // session disc that select mode draws as the tick; the context menu stays off.
   const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
-  const mine = (e) => (plainClick(e) || !e.target.closest("a[href]")) && line(e);
+  const mine = (e) => (plainClick(e) || !e.target.closest(picking ? "a[href]:not(.pr-disc)" : "a[href]")) && line(e);
   card.addEventListener("pointerdown", (e) => {
     held = false; clearTimeout(hold);
     const node = mine(e);
