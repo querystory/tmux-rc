@@ -677,6 +677,13 @@ def _unblocked_ask(result: dict) -> None:
         result.pop("rewind", None)
 
 
+def _links(read) -> list[dict]:
+    """A read's links that name a URL; anything malformed is dropped."""
+    links = read.get("links") if isinstance(read, dict) else None
+    return [link for link in (links if isinstance(links, list) else [])
+            if isinstance(link, dict) and isinstance(link.get("href"), str)]
+
+
 def _ground_visible_fields(
     result: dict, text: str, pane: Pane, llm_fn, prompt: str, host_tool: str | None,
     reply: str | None = None,
@@ -713,8 +720,18 @@ def _ground_visible_fields(
     evidence = (visible[:box.end()] if box else visible) if bad_action else identity_chrome
     if superseded:
         # The re-read reads from the agent's last message, above the input box and any
-        # unsent draft: the superseded ask is not there to quote again.
-        evidence = superseded
+        # unsent draft: the superseded ask is not there to quote again. That message may
+        # still point to a link above it, so the first read's links that the screen shows
+        # there go with it, for the re-read to keep if the message still offers them. One
+        # is on screen only exactly (a login code differs by case or a dash), as a hidden
+        # target or as text the terminal wrapped, and in the conversation: a URL in the
+        # unsent draft or the footer below the input box is no offer.
+        above = [link["href"] for link in _links(result)
+                 if _quoted(link["href"], _below_turn(visible, 0), url=True)
+                 and not _quoted(link["href"], superseded, url=True)]
+        evidence = (f"[Links on screen above the agent's last message; put one in \"links\" "
+                    f"only if that message still points the user to it: {' '.join(above)}]\n"
+                    if above else "") + superseded
     receipt = None
     if bad_question and host_tool == "omp" and (
         (omp := _omp_title(pane)) and omp["state"] not in (None, "!")
@@ -749,8 +766,8 @@ def _ground_visible_fields(
         # Only the viewport re-read vouches for a link: the first read also saw history.
         # Links survive a failed re-read, which the watcher publishes on the kept card.
         result.pop("links", None)
-        if retry and isinstance(retry.get("links"), list) and retry["links"]:
-            result["links"] = retry["links"]
+        if _links(retry):
+            result["links"] = _links(retry)
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
                         "offers", "copyables", "fresh", "recent_sessions")
         if bad_question and result.get("tool") == "omp":
@@ -959,11 +976,22 @@ def _parses(command: str) -> bool:
         return False
 
 
-def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False) -> int:
+def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False,
+            url: bool = False) -> int:
     """How often the model's quote of the screen is on it (0: it is not): its exact text,
     the terminal's wraps allowed for (a wrap may fall at a space or inside a word) and the
     bars framing a transcript row ignored. `rows`: the quote fills its rows, start to end,
     and a blank row (or the screen's end) follows, so no wrapped remainder was left out.
+    `url`: the quote is a whole URL, never part of a longer one (another code, a redirect
+    target): a space or an opening bracket or quote starts it, and a space, a closing one,
+    or a sentence's last mark ends it, with nothing but such marks before the next space
+    ("url'0" is a longer URL). A hyperlink's hidden target ("](url)") is compared
+    whole: a sentence's marks belong to prose, and there they would be part of the URL,
+    and a URL nested inside one (a redirect's "?next=(url)") is no sighting.
+    A row break bounds it only where it cannot be a wrap inside a longer URL: before it,
+    the row above ends in no URL joint (`/=?&#%`) or opening mark; after it, a blank row or
+    the screen's end follows (a URL ending at a row's end may go on below, and the screen
+    cannot tell).
     `whole`: it is whole words there ("no" is not on a screen that only says "now")."""
     if not isinstance(text, str) or not text.strip():
         return 0
@@ -979,7 +1007,20 @@ def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False) -> i
         exact = rf"^[ \t]*{exact}[ \t]*(?:\n[ \t]*$|\Z)"
     elif whole:
         exact = rf"(?<!\w){exact}(?!\w)"
-    return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
+    exact = f"({exact})"
+    visible = _FRAME_BARS_RE.sub("", visible)
+    if url:
+        # Row padding would hide the mark the row above ends in.
+        visible = "\n".join(map(str.rstrip, visible.split("\n")))
+        # A hidden target matches only whole; any other target (its row breaks the terminal's
+        # wraps, each onto a row with text, so no blank run can split two ways) is skipped
+        # uncounted, so a URL nested in one ("?next=(url)") is no sighting. Brackets and
+        # quotes open a URL only after a space or a row's start: "?to=(url)" nests it.
+        exact = (rf"\]\({exact}(?=\))|\]\((?:[^()\s]|\([^()\s]*\)|[ \t]*\n[ \t]*(?=\S))*\)|"
+                 rf"(?:\A[ \t]*|(?<![/=?&#%(\[<\"'`])\n[ \t]*|(?<=\S)[ \t]+)[(\[<\"'`]*{exact}"
+                 rf"(?=[.,;:!?]?(?:[ \t]|\n[ \t]*$|\Z|[)\]>\"'`][)\]>\"'`.,;:!?]*(?:\s|\Z)))")
+    return sum(bool(m.lastindex)
+               for m in re.finditer(exact, visible, re.MULTILINE))
 
 
 def _words(text: str) -> list[str]:
