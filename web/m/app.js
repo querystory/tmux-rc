@@ -1844,7 +1844,15 @@ function frameLines() {
 // is drawn (a selection can hold one back; reading history above leaves it out of view). On
 // screen is rendered, not just selected: a full-screen chat hides the pane behind it.
 const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty && following();
-const noteChord = () => { if (showsLatest(active)) seenChord = [active, liveQuestion]; }; // "" too: a newer frame unparsed
+// The card's notice is in view: its prompt's row inside the terminal's box, the foot too
+// (showsLatest), so the command drawn between them is on screen.
+const noticeInView = (id) => {
+  const prompt = panes.find((p) => p.pane_id === id)?.question?.prompt, row = prompt && captureLines.findLast((n) => n.textContent.includes(prompt));
+  if (!row) return false;
+  const box = $("terminal-scroll").getBoundingClientRect(), r = row.getBoundingClientRect();
+  return r.top >= box.top && r.bottom <= box.bottom;
+};
+const noteChord = () => { if (showsLatest(active)) seenChord = [active, noticeInView(active) ? liveQuestion : ""]; }; // "" too: a newer frame unparsed
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
 function paintCapture(force = false) {
   // A reflow (new width) or a switch of screen renumbers every row, and trimmed or cleared

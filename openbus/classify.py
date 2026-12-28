@@ -779,19 +779,21 @@ def one_key(key: object) -> bool:
 def _key_shown(key: str, option: object, row: str) -> bool:
     """Whether `row` pairs `key` with `option` as a hint spells it ("ctrl+k approve", "r
     retry"): the key in its own case ("M-J" is Alt+Shift+J), the action any case and a
-    whole word. A chord approves a command its card never names, so one pinned to the
-    wrong action or key must not be offered, nor a bare letter where the hint needs a
-    modifier (typed, "k" lands in the composer)."""
-    def shown(mod: str, char: str) -> bool:
-        pair = f"{mod}{char} {option}".lower()
-        n = len(pair)
-        return any(row[i:i + n].lower() == pair and row[i + len(mod)] == char
-                   and not row[i + n:i + n + 1].isalnum()
-                   and not row[i - 1:i].isalnum() and row[i - 1:i] != "+"
-                   for i in range(len(row) - n + 1))
-    if len(key) == 1:
-        return shown("", key) and not any(shown(mod, key) for mod in ("ctrl+", "alt+"))
-    return shown({"C-": "ctrl+", "M-": "alt+"}[key[:2]], key[2:])
+    whole word, a bare key not the tail of a chord's ("k" in "ctrl+k approve", typed, lands
+    in the composer). A chord approves a command its card never names, so one pinned to
+    the wrong action or key must not be offered."""
+    mod, char = _spelled(key)
+    pair = f"{mod}{char} {option}".lower()
+    n = len(pair)
+    return any(row[i:i + n].lower() == pair and row[i + len(mod)] == char
+               and not row[i + n:i + n + 1].isalnum()
+               and not row[i - 1:i].isalnum() and row[i - 1:i] != "+"
+               for i in range(len(row) - n + 1))
+
+
+def _spelled(key: str) -> tuple[str, str]:
+    """A key as a hint spells it: its modifier ("ctrl+", "alt+", or none) and character."""
+    return {"C-": "ctrl+", "M-": "alt+"}.get(key[:-1], ""), key[-1]
 
 
 def chorded(question: dict) -> bool:
@@ -806,9 +808,10 @@ def _framed(question: dict, visible: str) -> str:
     prompt's last whole row, or its last sentence in a paragraph (or that row), down to its
     last option. "" unless all are on screen in that order, and with no edge for an approval
     (its command may be anywhere) or a sentence (the paragraph's start is unknown). A chord
-    notice's rows run from its prompt's row down to the first row below that pairs every
-    action with its key (_key_shown), with a row between: agy draws the command it
-    approves there, so a prompt that is the hint row frames no command, and nothing."""
+    notice's rows run from its prompt's row down to its hint row, the one row below that
+    spells every key, if it pairs each with its action (_key_shown) and a row lies between:
+    agy draws the command it approves there. A prompt that is the hint row, or a command
+    quoting the keys too, frames nothing."""
     prompt, options = _question_prompt(question), question.get("options")
     if not (prompt and isinstance(options, list) and options
             and all(isinstance(o, str) and o.strip() for o in options)):
@@ -821,10 +824,12 @@ def _framed(question: dict, visible: str) -> str:
     edges = [m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, top.start())]
     if chorded(question):
         head, _, below = visible[top.start():].partition("\n")
-        pairs = list(zip(question["keys"], options, strict=False))
-        hint = next((i for i, row in enumerate(below.split("\n")) if i and all(
-            one_key(k) and _key_shown(k, o, row) for k, o in pairs)), None)
-        span = "\n".join([head, *below.split("\n")[:hint + 1]]) if rows and hint else ""
+        keys, below = question["keys"], below.split("\n")
+        hints = [i for i, row in enumerate(below) if all(
+            one_key(k) and "".join(_spelled(k)) in row for k in keys)]
+        hint = hints[0] if len(hints) == 1 else 0  # 0: the prompt's next row, no command
+        span = "\n".join([head, *below[:hint + 1]]) if rows and hint and all(
+            _key_shown(k, o, below[hint]) for k, o in zip(keys, options, strict=False)) else ""
     else:
         span = "" if (is_approval(question) or not rows) and not edges else visible[
             (edges or [top.start()])[-1]:end.end()]

@@ -31,7 +31,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from pywebpush import WebPushException, webpush
 
 from . import scratch, tmux
-from .classify import _host_tool, is_approval
+from .classify import _host_tool, chorded, is_approval
 from .history import snoozed
 
 logger = logging.getLogger(__name__)
@@ -947,8 +947,10 @@ class PushManager:
             # the rows on offer and the command they decide, so a re-read that rewords a
             # prompt the body does not show is no news.
             body = _push_text(body, PUSH_BODY_MAX)
+            # A chord notice's words and labels repeat for every command: its frame names it.
             asked = (key, fp if offered else (body, (question or {}).get("context"),
-                                              *renderable_options(question or {})))
+                                              *renderable_options(question or {}),
+                                              chorded(question or {}) and pane.get("frame")))
             # The model rewords a held question's ask and labels between reads while its
             # prompt stays put: while the pane holds it unanswered, its buttons go out again
             # whenever they change or a reading in between voided them (the nonce cleanup

@@ -585,6 +585,25 @@ def test_key_notice_chord_only_opens_the_app(tmp_path):
     assert [a["action"] for a in sender.payloads[0]["actions"]] == ["answer:2"]
 
 
+def test_each_command_a_chord_notice_asks_about_is_news(tmp_path):
+    """A chord notice's notification has no buttons and the same words for every command,
+    so its frame (the command among its rows) is what tells the next worker's ask apart."""
+    question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
+                "options": ["Approve", "Manage"], "keys": ["C-k", "M-j"]}
+    def notice(command, turn):
+        screen = (f" ┃ worker needs approval for Bash\n ┃ ● Bash({command})\n"
+                  " ┃ ctrl+k approve · alt+j manage\n")
+        return [{**waiting(question, screen), "turn": turn}]
+    clock, watcher = [100.0], Watcher()
+    service, sender = manager(tmp_path, watcher, clock)
+    for state in (notice("git log -5", "1"), notice("rm -rf build", "2")):
+        watcher.states = state
+        service.evaluate()
+        clock[0] += push.SETTLE_SECONDS
+        service.evaluate()
+    assert len(sender.payloads) == 2
+
+
 def test_action_refuses_a_screen_advanced_from_the_keyboard(rig, sent, _screen):
     """Keyboard input never reaches the input generation: until the new frame's parse is
     published, only a fresh capture shows the notification's question is gone."""
