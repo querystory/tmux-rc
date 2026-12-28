@@ -1,6 +1,7 @@
 """What a Dive's browser may do (openbus/dive.py): the Gate, and the device it answers to."""
 
 import asyncio
+import json
 from functools import partial
 
 import httpx
@@ -337,22 +338,21 @@ def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet()
     assert shot == [1]
 
 
-def test_nothing_starts_once_the_user_has_hung_up():
-    for typed, late in (("go", False), ("", False), ("", True)):  # late: once it is on a card
-        send, cards = through(answer=True, typed=typed)
-        through.dive.hung_up = not late
-        if late:
-            allowed = through.dive.allowed
+@pytest.mark.parametrize(("typed", "by_hand", "late"), [
+    ("go", False, False), ("", False, False), ("", True, False), ("", False, True)])
+def test_nothing_starts_once_the_user_has_hung_up(typed, by_hand, late):
+    send, cards = through(answer=True, typed=typed)
+    dive = through.dive
+    dive.by_hand, dive.hung_up, allowed = by_hand, not late, dive.allowed
 
-            async def allow(*a, allowed=allowed, dive=through.dive):
-                dive.hung_up = await allowed(*a)
-                return dive.hung_up
-            through.dive.allowed = allow
-        got = send("POST", "/api/panes/%1/compose", files={"text": (None, "go"),
-                                                           "birth": (None, "42")})
-        assert got.status_code == 403
-        assert bool(cards) == late
-        assert not ran
+    async def allow(*a):  # late: once it is on a card
+        dive.hung_up = True
+        return await allowed(*a)
+    dive.allowed = allow
+    assert send("POST", "/api/panes/%1/compose", files={
+        "text": (None, "go"), "birth": (None, "42")}).status_code == 403
+    assert bool(cards) == late
+    assert not ran
 
 
 @pytest.mark.parametrize("screens", ["xaabb", "xaabcdefghi"])  # the second never holds still
@@ -519,16 +519,18 @@ class Phone:
     async def close(self, code, reason):
         self.closed = (code, reason)
 
-    async def receive_json(self):
+    async def receive(self):
         message = await self.inbox.get()
         if message is None:
-            raise WebSocketDisconnect(1006)
-        if isinstance(message, KeyError):
-            raise message
-        return message
+            return {"type": "websocket.disconnect"}
+        return {"type": "websocket.receive", **(
+            {"bytes": message} if isinstance(message, bytes) else {"text": json.dumps(message)})}
 
 
 def test_an_end_counts_as_it_is_heard_behind_a_tap_or_from_a_page_just_closed():
+    async def gone(_):
+        raise WebSocketDisconnect(1006)
+
     async def main(closed):
         phone = Phone()
         line = D.Line(phone, "mine")
@@ -537,12 +539,16 @@ def test_an_end_counts_as_it_is_heard_behind_a_tap_or_from_a_page_just_closed():
         phone.inbox.put_nowait({"action": "dive_hand"})
         await asyncio.sleep(0.01)
         assert not line.dive.hung_up
-        if closed:  # as a picture that failed to go tells
-            line.ws = None
+        if closed:  # as a picture that can't go tells first
+            phone.send_json = gone
+            await line.send_json({"type": "dive_frame"})
+        phone.inbox.put_nowait({"action": "audio"})
+        await asyncio.sleep(0)
         phone.inbox.put_nowait({"action": "stop"})
         await asyncio.sleep(0.01)
         assert line.dive.hung_up  # though the session has yet to read the tap
-        assert [(await line.receive_json())["action"] for _ in range(2)] == ["dive_hand", "stop"]
+        assert [(await line.receive_json())["action"] for _ in range(3)] == [
+            "dive_hand", "audio", "stop"]
         listening.cancel()
     asyncio.run(asyncio.wait_for(main(closed=False), 5))
     asyncio.run(asyncio.wait_for(main(closed=True), 5))
@@ -569,7 +575,7 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkey
         await asyncio.sleep(0)  # what changes while it is caught up comes after, in order
         await line.send_json({"type": "dive_asked", "id": "a"})
         second.inbox.put_nowait(["not a message"])
-        second.inbox.put_nowait(KeyError("text"))  # a binary frame
+        second.inbox.put_nowait(b"")  # a binary frame
         second.inbox.put_nowait({"action": "stop"})
         assert await asyncio.wait_for(line.receive_json(), 1) == {"action": "stop"}
         await asyncio.sleep(0.01)

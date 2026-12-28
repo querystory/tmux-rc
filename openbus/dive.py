@@ -170,6 +170,8 @@ class Gate:
                 settled = await dive.unsaid(order, asks, _said(fields), same, receive)
                 if settled is None:  # they talk on and on, so only they can say
                     verdict = kept["verdict"] = "ask"
+            if verdict != "read" and dive.hung_up:  # and no card for no one
+                settled = "the call has ended"
             if settled:
                 end.set_result(f"nothing was sent: {settled}")
                 return await answer({"detail": settled.partition(", and ")[0]}, 403)
@@ -182,7 +184,7 @@ class Gate:
                 end.set_result(f"{no}, so nothing went to {to}")
                 return await answer(
                     {"detail": "you tapped Cancel, or the Dive ended"}, 403)
-            if verdict != "read" and dive.hung_up:
+            if verdict != "read" and dive.hung_up:  # meanwhile
                 end.set_result(f"the call has ended, so nothing went to {to}")
                 return await answer({"detail": "the Dive ended"}, 403)
             await self.app(scope, replay, noted)
@@ -260,6 +262,15 @@ def _words(fields: list[tuple[str, str]]) -> str:
 
 # --- The user's device. ---
 
+async def _read(ws) -> dict:
+    """What a page says next. Starlette's receive_json reads no more once a send has failed, and
+    the End that was on its way is lost."""
+    message = await ws.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code") or 1006)
+    return json.loads(message["text"])
+
+
 class Line:
     """The user's device, across its connections. A phone's drops for seconds at a time (the
     tunnel, a lock, a lift), so the browser and the call outlive it: the session reads and
@@ -328,9 +339,8 @@ class Line:
                 try:
                     if not await self._give(ws, message) and message["type"] != "audio":
                         continue  # for the page that has its place, but for stale speech
-                except (WebSocketDisconnect, RuntimeError):  # closed, or closing
-                    if self.ws is ws:
-                        self.ws = None
+                except (WebSocketDisconnect, RuntimeError):
+                    pass  # closed, or closing: listen hears the last of it, and then that
             return
 
     async def _give(self, ws, message: dict) -> bool:
@@ -372,11 +382,11 @@ class Line:
                 await self.changed.wait()
                 continue
             # A new connection replaces one still half open, so wait on either.
-            heard, changed = (asyncio.ensure_future(w) for w in (ws.receive_json(),
+            heard, changed = (asyncio.ensure_future(w) for w in (_read(ws),
                                                                  self.changed.wait()))
             try:
                 await asyncio.wait({heard, changed}, return_when=asyncio.FIRST_COMPLETED)
-                if heard.done() and self.ws in (ws, None):  # its last words count
+                if heard.done() and self.ws is ws:  # not a page since replaced
                     if not isinstance(message := heard.result(), dict):
                         continue
                     self.heard.put_nowait(message)
@@ -386,7 +396,7 @@ class Line:
                         if not self.begun:
                             self.over = True
                             self.work.cancel()
-            except KeyError:  # a binary frame
+            except (KeyError, TypeError):  # a binary frame
                 continue
             except (WebSocketDisconnect, RuntimeError, ValueError):
                 if self.ws is ws:
@@ -631,8 +641,6 @@ class Dive:
                     break
         finally:
             gone.cancel()
-        if self.hung_up:  # as before it starts (Gate): no card for no one
-            return "the call has ended"
         if wait <= 0 and self.said_at > order[1]:
             self.more = self.said_at
             return ("the user said more after this order was handed over, and it goes only whole. "
