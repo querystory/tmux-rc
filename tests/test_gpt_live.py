@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -414,19 +415,23 @@ def test_panes_as_they_stand_at_the_start_are_never_hinted():
         '[tmux update] ## "orchard" (id=%2) — unknown']
 
 
-def test_many_panes_changing_at_once_send_one_hint():
+def test_many_panes_changing_at_once_send_one_hint_each_update_until_all_are_told():
     """After a restart every pane is parsed afresh, so a call reconnected then saw all of them
-    change at once; a hint each ended it with GPT-Live's too_many_pending_appends."""
+    change at once; a hint each ended it with GPT-Live's too_many_pending_appends. A pane
+    that needs the user leads, and what does not fit goes in the next update."""
     async def run():
         s = session()
         s.watcher.digest = lambda: [{"pane_id": f"%{i}", "label": f"o{i}", "activity": "waiting",
                                      "needs_you": i == 41} for i in range(2, 42)]
-        await s.send_context("[tmux update] something")
+        for _ in range(12):
+            await s.send_context("[tmux update] something")
         return [e["content"] for e in s.ws.sent if e["type"] == "session.thinking.append"]
 
-    hints = asyncio.run(run())  # a pane that needs the user leads, so the cut never drops it
-    assert len(hints) == 1 and len(hints[0].encode()) <= 480
+    hints = asyncio.run(run())
+    assert 1 < len(hints) < 12 and all(len(h.encode()) <= 480 for h in hints)
     assert hints[0].startswith('[tmux update] ## "o41" (id=%41) — needs you')
+    told = re.findall(r"id=(%\d+)|Pane (%\d+)", "\n".join(hints))
+    assert sorted(a or b for a, b in told) == sorted(f"%{i}" for i in range(1, 42))
 
 
 def test_an_idle_panes_age_ticking_sends_no_hint_and_each_hint_is_recorded():

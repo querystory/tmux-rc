@@ -305,13 +305,22 @@ class Session:
         # into the voice model's small context window or repeating unchanged panes. One
         # hint per update: after a restart every pane is parsed afresh, and a hint each
         # overran GPT-Live's pending appends (too_many_pending_appends) and ended the call.
-        hints = self._hints()
-        news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
-            f"[tmux update] Pane {pane} is no longer present."
-            for pane in self.pane_hints.keys() - hints.keys()]
-        self.pane_hints = hints
-        if news:
-            await self._hint("\n\n".join(news).encode()[:480].decode("utf-8", errors="ignore"))
+        # Whole notices are packed into it; one that does not fit stays unmarked, so the
+        # next update carries it.
+        hints, sent = self._hints(), []
+        for pane in [*hints, *(self.pane_hints.keys() - hints.keys())]:
+            if self.pane_hints.get(pane) == (hint := hints.get(pane)):
+                continue
+            note = hint or f"[tmux update] Pane {pane} is no longer present."
+            if sent and len("\n\n".join([*sent, note]).encode()) > 480:
+                continue
+            sent.append(note)
+            if hint is None:
+                del self.pane_hints[pane]
+            else:
+                self.pane_hints[pane] = hint
+        if sent:
+            await self._hint("\n\n".join(sent).encode()[:480].decode("utf-8", errors="ignore"))
 
     def _hints(self):
         # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane
