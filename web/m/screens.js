@@ -27,7 +27,7 @@ export const inView = (middles, left) => Math.max(0, middles.findIndex(x => x > 
 // repaint; while the wall is off screen (scrolled away, another page, a hidden tab) it reads nothing.
 export function setupScreens(ctx) {
   const screens = new Map();
-  let wall = null, rows = 0, phone = false, seen = false, settle = null, queue = Promise.resolve();
+  let wall = null, rows = 0, phone = false, seen = false, settle = null, reading = false, again = false;
   const paint = () => {
     for (const tile of wall.querySelectorAll('.sw-tile')) {
       const s = screens.get(tile._key), pre = tile.querySelector('pre');
@@ -49,8 +49,13 @@ export function setupScreens(ctx) {
     for (const [id, s] of Object.entries(got)) screens.set(id, s);
     paint();
   };
-  // One read at a time, so an older reply never lands over a newer one; a missed read waits for the next.
-  const read = () => { queue = queue.then(get).catch(() => {}); };
+  // One read at a time, so an older reply never lands over a newer one; asks meanwhile (a tick, a
+  // swipe) make one more read after it, however many. A failed read waits for the next.
+  const read = () => {
+    if (reading) { again = true; return; }
+    reading = true;
+    get().catch(() => {}).finally(() => { reading = false; if (again) { again = false; read(); } });
+  };
   const tick = () => { read(); setTimeout(tick, REFRESH_MS); };
   // A swipe reads the screens it lands on at once, not on the next tick.
   const swiped = () => { clearTimeout(settle); settle = setTimeout(read, 150); };
@@ -69,6 +74,7 @@ export function setupScreens(ctx) {
     if (img.getAttribute('src') !== src) img.src = src;
     a.querySelector('b').textContent = paneName(p);
     a.querySelector('.sw-sess').textContent = p.session || '';
+    a.ariaLabel = [paneName(p), p.session, label].filter(Boolean).join(', '); // not the whole screen
     Object.assign(a.querySelector('.badge'), { className: `badge ${cls}`, textContent: label });
   };
   return (root, panes, onPhone) => {

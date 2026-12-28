@@ -18,6 +18,9 @@ const identify = (el, node) => ({ el, asks: el._asks, item: keyOf(node), pr: el.
 const onScreen = ({ y, h }) => y < innerHeight && y + h > 0;
 const near = ({ y, h }) => y < 2 * innerHeight && y + h > -innerHeight; // or within a screen of it, to slide in from there
 const scrolled = (box) => box ? box.scrollTop + scrolled(box.parentElement) : 0;
+// How far an action's own strips (Live screens' swipe) have been scrolled sideways, up to its list's box:
+// a swipe moves the action, not the list.
+const swiped = (el, box) => !el || el === box ? 0 : el.scrollLeft + swiped(el.parentElement, box);
 
 // `lists()` gives [a list's items, what it is a list of]: another pane's overview is another list, not
 // this one changed (and a falsy one is not shown yet). They come from their boxes' children, as a
@@ -52,7 +55,8 @@ export function liveLists(lists) {
     }
     for (const item of items.values()) if (onScreen(item)) for (const el of [item.node, ...item.node.querySelectorAll(`${ACTION}, ${LINE}`)]) {
       const box = el.matches(`${ACTION}, ${LINE}`) && el.checkVisibility?.() !== false && el.getBoundingClientRect(); // not a closed menu's
-      if (box.height) actions.set(el, { ...identify(el, item.node), box, x: box.x - item.dx, y: box.y - item.dy });
+      const sx = swiped(el.parentElement, item.node.parentElement);
+      if (box.height) actions.set(el, { ...identify(el, item.node), box, sx, x: box.x - item.dx + sx, y: box.y - item.dy });
     }
     return { of, items, away, actions, scrolls };
   });
@@ -101,11 +105,11 @@ export function liveLists(lists) {
   function misses({ el, node, list }, x, y) {
     const now = performance.now(), lately = shifts.filter((s) => now - s.at < (s.loading ? REACT_MS : HOLD_MS) && s.list === list);
     if (!lately.length) return false;
-    const it = identify(el, node), scroll = scrolled(node.parentElement);
+    const it = identify(el, node), scroll = scrolled(node.parentElement), sx = swiped(el.parentElement, node.parentElement);
     return lately.some((s) => {
       const at = y + scroll - (s.scrolls.get(node.parentElement) ?? scroll); // scrolled since: where it was then
       const had = [...s.actions.values()].filter((a) => el.matches(LINE) || !a.el.matches(LINE)); // a line lies under its own actions
-      const there = had.filter(({ box: b }) => x >= b.left && x < b.right && at >= b.top && at < b.bottom);
+      const there = had.filter(({ box: b, sx: bx }) => x + sx - bx >= b.left && x + sx - bx < b.right && at >= b.top && at < b.bottom);
       return !there.some((a) => same(a, it)) && (there.length > 0 || !s.loading && had.some((a) => same(a, it))); // one may lie over another
     });
   }

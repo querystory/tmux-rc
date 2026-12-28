@@ -24,8 +24,8 @@ every pane in a grid (a full-height strip on the phone), and B. B was built beca
   count keeps the wall short, and keeps a large fleet's refresh small.
 - **Casual users see nothing new.** One pane, or panes all at rest, draw no wall.
 
-The cost: it pushes the fleet graph and the phone's list down by one screen while panes are
-busy, and an idle pane that stopped by mistake is only counted, not shown (the list still has
+The cost: while panes are busy it pushes the phone's list down by one strip, and the
+dashboard's other cards by a row of tiles per few busy panes (more on a narrow window), and an idle pane that stopped by mistake is only counted, not shown (the list still has
 it). If the user picks A, the module stays: A is the same render over every pane, mounted in a
 page of its own.
 

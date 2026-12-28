@@ -20,8 +20,10 @@ test("a phone reads the screen in view and its neighbours, the desk every tile",
 });
 
 test("the tile in view is the first whose middle is past the strip's edge, gaps and all", () => {
-  const middles = (scrolled) => [0, 1, 2, 3].map((i) => 16 + i * (300 + 10) + 150 - scrolled); // 16px padding, 300px tiles, 10px gaps
+  const middles = (scrolled) => Array.from({ length: 40 }, (_, i) => 16 + i * (300 + 10) + 150 - scrolled); // 16px padding, 300px tiles, 10px gaps
   assert.equal(inView(middles(0), 0), 0);
   assert.equal(inView(middles(3 * 310), 0), 3); // snapped to the fourth: the third's sliver does not count
-  assert.equal(inView(middles(9999), 0), 0); // none: the first
+  assert.equal(inView(middles(35 * 310), 0), 35); // far along, where width alone (no gaps) would be two tiles off
+  assert.deepEqual(wanted([...Array(40).keys()], inView(middles(35 * 310), 0), true), [34, 35, 36]);
+  assert.equal(inView(middles(99999), 0), 0); // none: the first
 });
