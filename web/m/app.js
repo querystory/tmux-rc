@@ -1836,6 +1836,7 @@ function toTail(at = "input") {
   const s = $("terminal-scroll");
   s.scrollTop = at === "end" ? s.scrollHeight : tailTop(paintedRows, s.clientHeight) + (at === "rows" ? rowsPast : 0);
   termHeight = s.clientHeight;
+  termTop = s.scrollTop;  // before its scroll event, which a resize may beat
 }
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of

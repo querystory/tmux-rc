@@ -1370,18 +1370,19 @@ def place_input(card: dict, text: str, pane: str) -> bool:
     # Beside a side panel the phone draws rows the read does not see: no count fits both.
     if not (key := card.pop("input_row", None)) or SIDE_PANEL in text:
         return True
-    rows = [r.strip() for r in _visible(text).split("\n")]
+    raw = _visible(text).split("\n")
+    rows = [r.strip() for r in raw]
     # The whole row, or an empty box's one-character glyph where the box draws a hint after
     # it (Gemini's).
     at = [i for i in [i for i, r in enumerate(rows) if r][-INPUT_ROWS:] if key in {
           _row_key(rows[i], pane), _row_key(rows[i].strip("│ ")[:1], pane)}]
     if not at:
         return False
-    # A draft wraps onto the rows under its first, down to the rule closing its box (a rule
-    # between side bars is the draft's own), and the fold goes under the last of them. With
-    # no box (Codex) the quoted row is all we know.
+    # A draft wraps onto the rows under its first, down to the rule closing its box, which
+    # starts the row (a rule indented or between side bars is the draft's own), and the fold
+    # goes under the last of them. With no box (Codex) the quoted row is all we know.
     end = next((i - 1 for i in range(at[-1] + 1, len(rows)) if "─" in rows[i]
-                and set(rows[i]) <= BOX_DRAWING and rows[i][0] != "│"), at[-1])
+                and set(rows[i]) <= BOX_DRAWING and raw[i][:1] not in " │"), at[-1])
     if below := sum(map(bool, rows[end + 1:])):
         card.update(input_row=key, input_below=below)
     return True

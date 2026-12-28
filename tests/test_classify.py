@@ -10,6 +10,8 @@ from openbus import tmux
 from openbus.classify import VISIBLE_SCREEN, bootstrap, classify
 from openbus.tmux import Pane
 
+ROW_SECRET = classify_mod._row_secret  # the real store, before conftest swaps in a test key
+
 
 def test_opaque_session_identifiers_are_not_titles():
     for name in ("00000000-0000-7000-8000-000000000001", " ABCDEF0123456789 "):
@@ -2331,6 +2333,16 @@ def test_a_startup_banner_with_no_turn_under_it_is_fresh():
 
 
 
+def test_the_row_key_outlives_a_restart_and_only_its_owner_reads_it(tmp_path, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    ROW_SECRET.cache_clear()
+    key = ROW_SECRET()
+    ROW_SECRET.cache_clear()  # a restart
+    assert ROW_SECRET() == key and len(key) == 32
+    assert (tmp_path / "tmux-rc" / "row-key").stat().st_mode & 0o777 == 0o600
+    ROW_SECRET.cache_clear()
+
+
 def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
     """The open terminal rests on the row the model names, so it must be one near the end."""
     screen = "● Done.\n\n────\n│ ❯ draft │\n────\n  ~/src on main\n  ⏵⏵ accept edits on\n"
@@ -2348,6 +2360,7 @@ def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
     for tool, shown, said, want in (
             ("claude", screen.replace("│ ❯ draft │", "❯ a long\n\n  draft"), "❯ a long", 3),
             ("claude", screen.replace("│ ❯ draft │", "❯ a long\n\n  draft"), "draft", 3),
+            ("claude", screen.replace("│ ❯ draft │", "❯ a long\n  ───\n  draft"), "❯ a long", 3),
             ("gemini", "✦ Done.\n╭────╮\n│ > Press 'Esc' for NORMAL mode. │\n╰────╯\n [INSERT]\n",
              ">", 2),
             ("gemini", "✦ Done.\n╭────╮\n│ > one │\n│     │\n│ ─── │\n│ two │\n╰────╯\n [INSERT]\n",
