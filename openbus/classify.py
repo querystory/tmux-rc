@@ -333,11 +333,15 @@ answer_style alone.
 """
 
 # Codex's automatic approval review draws a timed status row that the shared prompt can
-# read as the user's question. Said in the Codex fragment, every wording flipped
-# unrelated Claude samples, so it rides only on Codex's panes.
-_CODEX_REVIEW_HINT = """
+# read as the user's question, and its background shell commands can read as workers.
+# Said in the Codex fragment or the shared prompt, every wording flipped unrelated
+# Claude samples, so these ride only on Codex's panes.
+_CODEX_HINT = """
 Codex can hand a command to its own automatic reviewer: a "Reviewing approval request (…)"
 row with a timer, over that command, is the reviewer at work, and the turn is "running".
+Shell commands Codex runs in the background (its background terminals, exec sessions or
+jobs, however the section is headed) are its own work, not subagents, and do not make the
+turn "running": read the host by its own chrome.
 """
 
 # The production parser prompt lives in parser_prompt.txt (a load-bearing ~120-line
@@ -1379,7 +1383,7 @@ def classify(  # noqa: PLR0913
         if "1. Submit answers" in visible:
             prompt += _REVIEW_ANSWERS_HINT
         if process_tool == "codex":
-            prompt += _CODEX_REVIEW_HINT
+            prompt += _CODEX_HINT
         result = llm_fn(prompt, payload)
     if not isinstance(result, dict):
         # A failed parse knows nothing about the screen, so it must not INVENT a state.
