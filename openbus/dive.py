@@ -36,6 +36,7 @@ WIDTH, HEIGHT = 1440, 1300
 ZOOM = 2.5  # a close-up, at most
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
+LOAD_SECONDS = 15  # for the app to show, inside the half minute a phone waits for a call
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
 QUIET_SECONDS = 2.5  # with no word from the user, and they have finished: few pauses are longer
 TALK_SECONDS = 8  # for them to finish, before what waits for it is asked about instead
@@ -866,13 +867,21 @@ class Dive:
                 await self._on(inner["id"], "settled()")
 
     async def drawn(self) -> None:
-        """Once the app has loaded and held still, so the first request needs no look."""
-        for _ in range(20):
-            before = self.screen
-            await asyncio.sleep(0.25)
-            with suppress(StepError):
-                if len(await self.look()) == len(before) > 0 and "\n" in before:
-                    return
+        """Once the app has loaded and held still, so the first request needs no look. One that
+        never does will do; one that can't be read in LOAD_SECONDS is a failed start."""
+        read = False
+        try:
+            async with asyncio.timeout(LOAD_SECONDS):
+                while True:
+                    before = self.screen
+                    await asyncio.sleep(0.25)
+                    with suppress(StepError):
+                        now, read = await self.look(), True
+                        if len(now) == len(before) and "\n" in before:
+                            return
+        except TimeoutError:
+            if not read:
+                raise StepError("the app did not load in time") from None
 
     async def _meant(self, step: dict, frames: list[str]) -> tuple[tuple[int, str], str]:
         """The control a step is for, what it is called, and its frame: the one with its number,

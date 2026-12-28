@@ -710,9 +710,13 @@ User: there
 User: No, go on""")
 
 
-def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, monkeypatch):
+@pytest.mark.parametrize("loads", [True, False])
+def test_a_dive_starts_on_its_own_prompt_and_the_page_as_it_is(connect, monkeypatch, loads):
     made, wire, news = dive.Dive(None), connect(Connection()), iter(range(9))
-    monkeypatch.setattr(Watcher, "state_version", lambda _: next(news))
+    looks, phone = iter(range(99)), Browser()
+    phone.receive_json = asyncio.Event().wait
+    monkeypatch.setattr(dive, "LOAD_SECONDS", 1)
+    monkeypatch.setattr(Watcher, "state_version", lambda _: next(news))  # a pane keeps changing
     monkeypatch.setattr(L, "_pane_context", lambda *_, **__: "ordinary Live's")
 
     async def call(*_):
@@ -720,23 +724,21 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
     monkeypatch.setattr(G, "_call", call)
 
     async def look():
-        if not next(looks):
+        if not (next(looks) and loads):
             raise dive.StepError("the page is still loading")
         made.screen = "loaded\nas it is now"
         return made.screen
-    made.look, looks = look, iter(range(9))
+    made.look = look
 
     async def go():
         made.work = [asyncio.ensure_future(asyncio.Event().wait())]
-        phone = Browser()
-        phone.receive_json = asyncio.Event().wait
         await G.run_session(phone, Watcher(), L._Meter("test", "test", G.ENTRY), dive=made)
-    with pytest.raises(G.ProviderError, match="closed"):
+    with pytest.raises(RuntimeError, match="closed" if loads else "did not load"):
         asyncio.run(go())
+    assert any(m.get("status") == "listening" for m in phone.messages) is loads
     prompts = [e["session"]["delegation"]["responses"]["instructions"] for e in wire.sent
                if e["type"] == "session.update"]
-    assert len(prompts) == 1
-    assert prompts[0].endswith("as it is now")
+    assert [p.endswith("as it is now") for p in prompts] == [True] * loads
 
 
 def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
