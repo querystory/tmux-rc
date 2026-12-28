@@ -359,16 +359,20 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     if wanted:
         diffs.extend(f"copyables: kept a bar in {c[:40]!r}" for c in copied
                      if re.search("[▎│┃]", c))
-    # Opt-in: each expected URL must be offered whole, however the screen wrapped it.
-    if "links" in expected:
+    # Opt-in: each expected URL must be offered whole, however the screen wrapped it, and
+    # none of `links_exclude` may be offered.
+    if "links" in expected or "links_exclude" in expected:
         links = candidate.get("links")  # untrusted model JSON: only http(s) string hrefs count
         # The phone offers the first three unique ones (web/pr-links.js), so look no further.
         hrefs = list(dict.fromkeys(
             link["href"].rstrip("/") for link in links if isinstance(link, dict)
             and isinstance(link.get("href"), str) and re.match(r"https?://", link["href"])
         ))[:3] if isinstance(links, list) else []
-        if missing := [href for href in expected["links"] if href.rstrip("/") not in hrefs]:
+        if missing := [href for href in expected.get("links", []) if href.rstrip("/") not in hrefs]:
             diffs.append(f"links: missing {missing!r}")
+        if offered := [href for href in expected.get("links_exclude", [])
+                       if href.rstrip("/") in hrefs]:
+            diffs.append(f"links: offered {offered!r}")
     for k, got in presence.items():
         c, e = bool(got), bool(expected.get(k))
         if c != e:

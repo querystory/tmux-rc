@@ -764,7 +764,8 @@ def _ground_visible_fields(
         retry.pop("question", None)
     if bad_action:
         # Only the viewport re-read vouches for a link: the first read also saw history.
-        # Links survive a failed re-read, which the watcher publishes on the kept card.
+        # The re-read's links stand even when its own question or rewind fails below; with
+        # no re-read at all, the watcher can only keep the previous card's.
         result.pop("links", None)
         if _links(retry):
             result["links"] = _links(retry)
