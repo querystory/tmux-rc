@@ -2178,7 +2178,7 @@ class Watcher:
             capture_at = self._captured[pane.id][1]
             fp = self._seen_fp[pane.id]
             row = None
-            skipped, hold, moved = True, False, False
+            skipped, hold, moved, phase = True, False, False, ""
         else:
             skipped, cached_secret = False, None
             capture_at = now
@@ -2236,14 +2236,19 @@ class Watcher:
                                 # in. Its turn state is unknown, so a known one re-reads it once.
                                 or told != self._parsed_reply.setdefault(pane.id, (told[0], None)))
         previous = self._state.get(pane.id)
+        # A screen that moved across our resize is read, but is no activity while the agent's
+        # conversation stands where the last reading left it: a window grown to 500 rows shows
+        # history it already had. With no transcript to say so, it counts.
+        redrawn = moved and phase and said is not None and said == (previous or {}).get("turn")
         # Seed from tmux on restart; only observed content changes advance this clock.
         last_activity = (previous or {}).get("last_activity_at")
         if last_activity is None:
             last_activity = min(seed or now, now)
-        elif moved:
+        elif moved and not redrawn:
             last_activity = now
-        if moved:
+        if moved and not redrawn:
             self._unchanged_since[pane.id] = last_activity
+        entered = last_activity if redrawn else now  # what a redraw shows was there before it
         idle = int(now - self._unchanged_since.get(pane.id, now))
 
         # Record a snapshot whenever content changed (bounded ring buffer, for timeline).
@@ -2293,7 +2298,7 @@ class Watcher:
             # Same activity/question as the last parse (nothing re-classified), so this
             # returns the persisted entry time unchanged — the client's clock keeps
             # climbing while the pane sits still.
-            cached["state_since"] = self._state_since_for(pane.id, cached, now, idle_seed)
+            cached["state_since"] = self._state_since_for(pane.id, cached, entered, idle_seed)
             cached["updated_at"] = now
             cached["last_activity_at"] = last_activity
             cached["snapshot_id"] = self.snapshots[pane.id][-1]["id"]  # a restore's is stale
@@ -2561,7 +2566,7 @@ class Watcher:
         state["idle_seconds"] = idle
         # When this pane entered its current activity/question state — the client ticks
         # `now - state_since` live so idle/waiting durations stay honest between parses.
-        state["state_since"] = self._state_since_for(pane.id, state, now, idle_seed)
+        state["state_since"] = self._state_since_for(pane.id, state, entered, idle_seed)
         state["updated_at"] = now
         state["last_activity_at"] = last_activity
         # parsed_at advances ONLY on a real LLM parse (this path), unlike updated_at

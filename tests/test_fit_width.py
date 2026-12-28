@@ -257,8 +257,18 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     assert len(app.parses) == 2
 
 
-def test_something_new_during_the_redraw_is_still_read(app, monkeypatch):
-    before = app.tick()["last_activity_at"]
+@pytest.mark.parametrize("said", [None, "kept", "moved"])
+def test_something_new_during_the_redraw_is_still_read(app, monkeypatch, said):
+    """It is read, and it is activity unless the agent's transcript stands where the last
+    reading left it: then the redraw only shows what the agent already had (a window grown
+    to 500 rows), and neither clock moves to it."""
+    turn = [said and "turn-1"]
+    monkeypatch.setattr(watcher.transcript, "read_pane",
+                        lambda *_: watcher.transcript.PaneTranscript(None, None, turn[0], None))
+    app.w.request_reparse(app.id)
+    first = app.tick()
+    before, since = first["last_activity_at"], first["state_since"]
+    turn[0] = "turn-2" if said == "moved" else turn[0]
     resize_and_wait(app, 50)
     app.tick()  # mid-redraw: excused
     os.kill(int(T._run(["display-message", "-p", "-t", app.id, "#{pane_pid}"])), signal.SIGUSR1)
@@ -267,8 +277,11 @@ def test_something_new_during_the_redraw_is_still_read(app, monkeypatch):
     app.tick()  # still inside the redraw window: excused too
     monkeypatch.setattr(fit, "REDRAW_SECONDS", 0)  # the redraw's time is up
     state = app.tick()  # settled, and not just a reflow of what was last read
-    assert len(app.parses) == 2
-    assert state["last_activity_at"] > before
+    assert len(app.parses) == 3
+    if said == "kept":
+        assert (state["last_activity_at"], state["state_since"]) == (before, since)
+    else:
+        assert state["last_activity_at"] > before
 
 
 def test_a_fit_before_the_first_look_is_read_as_usual(pane, monkeypatch):
