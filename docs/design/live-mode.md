@@ -639,6 +639,11 @@ approved a card they read as the reopen, and the model then described work the p
   exist only as futures in the live process), and anything in it the user could just as
   well have typed. It is bounded like a turn, keeping the tail. The log row saying it was
   handed back is the visible marker.
+- The handed-back log carries a line per tool call (what was read, sent, snoozed or
+  refused), which the phone keeps unseen. Text alone lost what the assistant had looked at:
+  after a tunnel drop the voice no longer knew which page it had just read and named
+  another. A voice session takes the same transcript, into its backend's instructions,
+  since GPT-Live's backend has no turn to put it in front of.
 - What a bare "yes" agrees to is the chat model's reading, not a word list's. A list of
   agreement words and a question-mark test once refused such turns in code; they judged
   meaning with rules (every new phrasing was a new pattern) and were removed. The consent

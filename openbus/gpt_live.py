@@ -20,7 +20,7 @@ from contextlib import asynccontextmanager
 
 import websockets
 
-from . import live, live_providers
+from . import live, live_chat, live_providers
 
 # GPT-Live's stand-in table entry. The adapter owns a whole SESSION, not the connection the
 # seam knows how to open, so it is deliberately not in the configured table — but
@@ -223,6 +223,7 @@ class Session:
         # that pile in its context it chatted instead of delegating a request it misheard.
         self.pane_hints = self._hints()
         self.last_context = {}
+        self.restored = ""  # the client's transcript, after a reconnect (restore)
         self.context_lock = asyncio.Lock()
         self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
 
@@ -293,8 +294,8 @@ class Session:
         # bound even for terminal noise/non-English text. It is only a hint; pane answers
         # delegate.
         snapshot = text.startswith("[tmux update] current pane state:")
-        if snapshot:
-            text = await asyncio.to_thread(backend_instructions, self.watcher)
+        if snapshot:  # with any conversation a reconnect restored
+            text = await asyncio.to_thread(backend_instructions, self.watcher) + self.restored
         if text != self.last_context.get(snapshot):
             await self.send({"type": "session.update", "session": {"delegation": {
                 "type": "responses", "responses": {"instructions": text}}}} if snapshot
@@ -310,6 +311,17 @@ class Session:
         for pane in self.pane_hints.keys() - hints.keys():
             await self._hint(f"[tmux update] Pane {pane} is no longer present.")
         self.pane_hints = hints
+
+    def restore(self, rows) -> int:
+        """A reconnect's transcript, as the chat takes it (live_chat.restored): kept in the
+        backend's instructions from the next snapshot on, which goes now."""
+        if self.restored:
+            return 0
+        text, kept = live_chat.restored(rows)
+        self.restored = text and "\n\n" + text
+        live._background(asyncio.create_task(  # noqa: SLF001 - shared Live adapter internals
+            self.send_context("[tmux update] current pane state:")))
+        return kept
 
     def _hints(self):
         # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane

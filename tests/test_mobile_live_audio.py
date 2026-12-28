@@ -819,6 +819,29 @@ def test_chat_shows_a_working_row_until_each_turn_is_answered():
       "live_models": [{"label": "Sonnet", "text": True}]})
 
 
+def test_a_reconnect_hands_back_a_line_per_tool_call():
+    """A dropped connection lost what the assistant had read: the reconnect's transcript
+    carries a line per tool call, kept in the log unseen, in its place among the turns."""
+    _run_live(r"""
+(async () => {
+  const log = document.getElementById('voice-log');
+  await live.refresh();
+  document.getElementById('chat').onclick(); await flush();
+  const say = (socket, message) => socket.onmessage({data: JSON.stringify(message)});
+  say(sockets[0], {type: 'status', status: 'listening'});
+  say(sockets[0], {type: 'transcript', role: 'user', text: 'the plan?', new_segment: true});
+  say(sockets[0], {type: 'tool', text: 'read_scratch orchard-plan: ok'});
+  say(sockets[0], {type: 'transcript', role: 'model', text: 'It lists three steps.'});
+  assert.equal(log.children.find((row) => row.dataset.role === 'tool').hidden, true);
+  sockets[0].readyState = 3; sockets[0].onclose({code: 1006});
+  const backoff = [...timers]; timers.clear(); backoff.forEach((fn) => fn());
+  say(sockets[1], {type: 'status', status: 'listening'});
+  const resumed = JSON.parse(sockets[1].sent[0]).transcript;
+  assert.deepEqual(resumed.map((row) => row.role), ['user', 'tool', 'model']);
+})().catch(error => {console.error(error); process.exitCode = 1;});
+""", {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
+
+
 def test_a_card_outlives_a_dropped_connection():
     """A phone drops the socket on every lock: the card stays open, a tap reconnects at once
     and goes on the new socket, and only the daemon (or ending the chat) expires a card."""

@@ -72,10 +72,13 @@ class _Session:
 
 class _WS:
     def __init__(self):
-        self.sent = []
+        self.sent, self.tools = [], []  # tool lines apart: the phone keeps them unseen
 
     async def send_json(self, obj):
-        self.sent.append(obj)
+        if obj.get("type") == "tool":
+            self.tools.append(obj["text"])
+        else:
+            self.sent.append(obj)
 
 
 _METER = L._Meter("s1", "tester", P._DEFAULT[0])  # a tool call only reads it
@@ -303,6 +306,7 @@ def test_open_pane_offers_a_button_and_never_touches_the_pane(monkeypatch, text)
         "status": "button_shown", "pane": "work · claude in dev",
         "reason": "the user taps it to open; nothing is open yet"}
     assert typed == [] and w.reparsed == []
+    assert ws.tools == ["open_pane work: button_shown"]  # the line a reconnect hands back
 
 
 def test_open_pane_finds_a_window_opened_before_the_watcher_saw_it(monkeypatch):

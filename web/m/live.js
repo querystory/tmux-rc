@@ -173,10 +173,11 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     }));
   }
   // A reconnect opens a daemon session with no history (a restart loses it): hand back the
-  // conversation this log shows, so a "yes" still answers the question above it. Text
-  // only: approvals and tool results never come from here (live_chat.restore).
+  // conversation this log shows, with a line per tool call (what was read, sent, refused), so
+  // a "yes" still answers the question above it. Text only: approvals and tool results
+  // never come from here (live_chat.restored).
   function restore(current) {
-    const transcript = [...log.children].filter((row) => ["user", "model", "typed"].includes(row.dataset.role))
+    const transcript = [...log.children].filter((row) => ["user", "model", "typed", "tool"].includes(row.dataset.role))
       .map((row) => ({ role: row.dataset.role, text: row.said })).filter((row) => row.text.trim()); // an Open-only row says nothing
     if (!transcript.length) return;
     current.ws.send(JSON.stringify({ action: "resume", transcript }));
@@ -208,7 +209,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     else if (role === "propose") body.innerHTML = renderChatText(message || "", names()); // one line, never grown
     else body.textContent += message || "";
     body.before(...images.map(chatThumb));
-    if (!dialog.open && !["user", "note"].includes(role)) unread = true; // not the user's own echo, nor a status line
+    if (!dialog.open && !["user", "note", "tool"].includes(role)) unread = true; // not the user's own echo, nor a status line
     // Oldest first, but never a proposal still waiting on the user: the daemon would wait
     // forever for a Send/Cancel that is no longer on screen.
     for (let old; log.children.length - typing.isConnected > TRANSCRIPT_ROWS && (old = [...log.children].find((r) => r !== typing && !r.querySelector(".voice-actions")));) old.remove();
@@ -534,7 +535,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.up = true; current.listening = message.status === "listening";
         if (!current.listening) drop(current);
         current.held = message.status === "reconnecting"; current.dirty = false; // see viewing()
-        if (current.listening) { clearTimeout(current.deadline); current.tries = 0; viewing(current); if (current.text) restore(current); resync(current);
+        if (current.listening) { clearTimeout(current.deadline); current.tries = 0; viewing(current); restore(current); resync(current);
           for (const turn of current.pending.splice(0)) sendText(...turn); }
         current.connectionStatus = message.status === "reconnecting" ? "Reconnecting..." : "Connecting...";
         audioStatus(current);
@@ -559,6 +560,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.turns = message.refused ? Math.max(0, current.turns - 1) : 0;
         add("error", message.message);
       }
+      else if (message.type === "tool") add("tool", message.text, true).hidden = true; // for restore
       else if (message.type === "propose") propose(current, message);
       else if (message.type === "open_pane") offer(message);
       else if (message.type === "expired") settle(current, message.id, "Expired");

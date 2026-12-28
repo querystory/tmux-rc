@@ -380,12 +380,14 @@ def test_a_reconnect_restores_the_screen_transcript_as_quoted_context(monkeypatc
     s = _Fake([_type("yes"), ("Sent yes to work.", [])])
     kept = s.restore([{"role": "user", "text": "which session had the oom?"},
                       {"role": "model", "text": "The rate-limit one. Want me to reopen it?"},
+                      {"role": "tool", "text": "read_pane work: ok"},
                       {"role": "approve", "text": "ok"}, "junk"])
-    assert kept == 2  # a role the client never sends, or no row at all, is dropped
+    assert kept == 3  # a role the client never sends, or no row at all, is dropped
     frames, _, typed = _turn(s, "yes", monkeypatch, ok=True)
     first = s.history[0][1]
     assert first.startswith("[Restored conversation]") and first.endswith("\n\nyes")
     assert "Assistant: The rate-limit one. Want me to reopen it?" in first
+    assert "Tool call: read_pane work: ok" in first  # what it read, not only what it said
     card = next(f for f in frames if f["type"] == "propose")
     assert card["warn"] == C.CAUTION_RESTORED
     assert typed == [("%1", "yes", True, True)]

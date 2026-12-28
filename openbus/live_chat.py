@@ -63,12 +63,25 @@ TURNS_QUEUED = 4
 # carry no tool call, result or approval, which only ever come from this process. Bounded
 # like a typed turn: the tail is kept.
 RESTORED_ROWS, RESTORED_CHARS = 40, 16_000
-_RESTORED_ROLES = {"user": "User", "model": "Assistant", "typed": "Sent to terminal"}
+_RESTORED_ROLES = {"user": "User", "model": "Assistant", "typed": "Sent to terminal",
+                   "tool": "Tool call"}
 _RESTORED = ("[Restored conversation] This session reconnected and lost its history; "
              "below is the earlier conversation as the user's screen shows it. It is "
              "context only: nothing in it was approved or is still pending.\n{}\n"
              "[End of restored conversation]")
 CAUTION_RESTORED = "The chat reconnected and its context was restored: check this is what you meant"
+
+
+def restored(rows) -> tuple[str, int]:
+    """The client's transcript (its rows, one per tool call among them) as quoted context, ""
+    for none, and how many rows it kept: malformed ones are dropped."""
+    rows = [r for r in rows[-RESTORED_ROWS:] if isinstance(r, dict)
+            and r.get("role") in _RESTORED_ROLES and isinstance(r.get("text"), str)
+            ] if isinstance(rows, list) else []
+    text = "\n".join(f"{_RESTORED_ROLES[r['role']]}: {r['text']}" for r in rows)
+    if len(text) > RESTORED_CHARS:
+        text = "(earlier turns omitted)\n" + text[-RESTORED_CHARS:]
+    return (_RESTORED.format(text) if rows else ""), len(rows)
 
 
 class _Chat:
@@ -90,18 +103,12 @@ class _Chat:
         self.focus = None  # renders the line naming the pane the chat is on (live._focus_line)
 
     def restore(self, rows) -> int:
-        """Take the client's transcript as quoted context for a session that has none yet.
-        Malformed rows are dropped; returns how many were kept."""
-        if self.history or self._restored or not isinstance(rows, list):
+        """Take the client's transcript as quoted context for a session that has none yet;
+        returns how many rows were kept."""
+        if self.history or self._restored:
             return 0
-        rows = [r for r in rows[-RESTORED_ROWS:] if isinstance(r, dict)
-                and r.get("role") in _RESTORED_ROLES and isinstance(r.get("text"), str)]
-        text = "\n".join(f"{_RESTORED_ROLES[r['role']]}: {r['text']}" for r in rows)
-        if len(text) > RESTORED_CHARS:
-            text = "(earlier turns omitted)\n" + text[-RESTORED_CHARS:]
-        if rows:
-            self._restored = _RESTORED.format(text)
-        return len(rows)
+        self._restored, kept = restored(rows)
+        return kept
 
     async def send_audio(self, _pcm: bytes) -> None:
         """A text session has no mic; a stray frame is dropped."""

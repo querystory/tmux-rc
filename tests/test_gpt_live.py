@@ -359,6 +359,25 @@ def test_a_fleet_snapshot_replaces_the_backends_pane_state_instead_of_piling_up(
     assert '"quarry"' in prompts[1] and '"orchard"' not in prompts[1]
 
 
+def test_a_reconnect_hands_the_backend_what_it_read_and_sent():
+    """A tunnel drop started a new voice session that no longer knew which page it had read;
+    the phone's transcript, a line per tool call among it, goes into the backend's
+    instructions at once, and stays there through later snapshots."""
+    async def run():
+        s = session()
+        assert s.restore([{"role": "user", "text": "what does the plan page say?"},
+                          {"role": "tool", "text": "read_scratch orchard-plan: ok"}]) == 2
+        for task in list(L._tasks):
+            await task
+        await s.send_context("[tmux update] current pane state: later")
+        assert s.restore([{"role": "user", "text": "again"}]) == 0  # once a connection
+        return [e["session"]["delegation"]["responses"]["instructions"]
+                for e in s.ws.sent if e["type"] == "session.update"]
+
+    prompts = asyncio.run(run())
+    assert prompts and all("Tool call: read_scratch orchard-plan: ok" in p for p in prompts)
+
+
 def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):
     """A scratch page or an inactive pane's screen is in the backend's prompt but not in
     the snapshot text, so a repeat of that text must still carry a change to either."""
