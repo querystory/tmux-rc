@@ -518,7 +518,8 @@ def emit_client_error(
 ) -> None:
     """One record per browser-side failure the client reports (docs/design or issue #57).
 
-    `kind` is the reporting site ('mic', 'ws', 'poll', 'onerror', 'unhandledrejection');
+    `kind` is the reporting site ('mic', 'ws', 'poll', 'onerror', 'unhandledrejection', 'boot'),
+    or 'jank', a scroll stutter's timing report and no failure: count failures without it;
     `name` the error's class (NotAllowedError, TypeError, …); `endpoint` the URL/path it
     failed against; `ua_class` a coarse platform bucket. These STRUCTURAL fields plus the
     anonymous `session` and loopback-trusted `actor` are always sent — enough to answer

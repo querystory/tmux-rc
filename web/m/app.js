@@ -577,6 +577,10 @@ function emptyMessage(query) {
   return q ? `No ${what}${verb ? ` that ${verb}` : ""} match "${q}".` : `No ${what}${verb ? ` ${verb}` : ""}.`;
 }
 function renderList() {
+  const start = performance.now();
+  try { drawList(); } finally { jank.mark("list", start); } // inside a render too, or alone (a search, a PR's details)
+}
+function drawList() {
   showMoves.forget(0); // the reader's own search or sort, unless a live paint is what called
   show("clear-search", !!$("search").value);
   accounts.paintFilter(); // the pill names the search

@@ -31,6 +31,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
   const start = now();
   scroll(180); // a state arrived and rendered in this frame
   p.mark("state", start + 10, "40 panes"); p.mark("render", start + 100, "", start + 170);
+  p.mark("parse", start + 180, "", start + 181); // begun as the stall ended: not its cause
   p.touch(false); // lifted after the stall began: it was a drag's
   scroll(16, 70, 16);
   p.mark("render", now() - 4000, "", now() - 3900); // before the episode began: not in it
@@ -43,7 +44,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
     { at: 16, ms: 180, finger: true, did: ["state 170ms 40 panes", "render 70ms"] },
     { at: 212, ms: 70, finger: false, did: [] },
   ]);
-  assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70] });
+  assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70], parse: [1, 1, 1] });
   assert.deepEqual([r.frames, r.mutations], [5, 3]); // up to the last frame that scrolled, none of the quiet after
   assert.deepEqual([r.rowsAfter, r.nodesAfter], [42, 900]);
 });
@@ -76,6 +77,12 @@ test("a stall once scrolling has stopped is not counted", () => {
   at(now() + 1000); p.scrolled(); at(now() + 100); p.scrolled(); at(now() - 68); frames(0); // the last event ran late in its frame
   frames(116); idle(); // and none came since
   assert.deepEqual(sent, []);
+});
+
+test("a stall that ends between scroll events is confirmed by the next", () => {
+  const { p, sent, frames, scroll, idle } = probe();
+  p.scrolled(); scroll(16); frames(16); scroll(16); frames(160); scroll(16); frames(16); scroll(16); idle(); // events every other frame
+  assert.deepEqual(sent.map((r) => r.worst[0].ms), [160]);
 });
 
 test("timing starts with the scroll, though the frame's time came first", () => {

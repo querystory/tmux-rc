@@ -564,7 +564,8 @@ def _launchers() -> list[dict]:
 
 
 class ClientErrorBody(BaseModel):
-    """A browser-side failure report (see /api/client-error, web/m/app.js reportError).
+    """A browser-side failure report, or a scroll stutter's timing report (kind `jank`, no
+    failure: web/m/jank.js), as /api/client-error and web/m/app.js reportError send them.
     All optional so a partial report still lands; fields are length-capped in the
     endpoint before they reach telemetry."""
 
