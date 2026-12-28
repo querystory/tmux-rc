@@ -105,7 +105,7 @@ Gemini CLI saves what you ask it to remember into `~/.gemini/GEMINI.md` (agy's `
 writes to a rule file too), so the shared file is linked beside it as `~/.gemini/AGENTS.md`,
 which agy reads as is: linked as `GEMINI.md`, those memories would land in every agent's
 rules. Gemini CLI reads it once `context.fileName` in `~/.gemini/settings.json` is
-`["GEMINI.md", "AGENTS.md"]`; the command sets that when the key is unset. Since memories go
+`["GEMINI.md", "AGENTS.md"]`; the command sets that when it is unset or empty. Since memories go
 to the first name, the link is made only while that is `GEMINI.md` and leads nowhere near the
 shared file; any other setting, or one it cannot read, is reported instead. The paths come
 from each tool's source as installed here (Codex 0.162, opencode 1.18, omp 18.4, Gemini CLI

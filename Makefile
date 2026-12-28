@@ -56,7 +56,7 @@ install-units:
 install-agent-hooks:
 	uv run python scripts/agent_hooks.py install
 
-# One AGENTS.md for every agent CLI (docs/deploy/previews.md); never overwrites a file.
+# One AGENTS.md for the CLIs agent_hooks.py knows (docs/deploy/previews.md); never replaces one.
 link-instructions:
 	uv run python scripts/agent_hooks.py link
 
