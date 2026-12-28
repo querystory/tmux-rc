@@ -8,9 +8,6 @@ import base64
 import hashlib
 import json
 import re
-import shutil
-import subprocess
-import time
 from itertools import pairwise
 from pathlib import Path
 from urllib.parse import quote
@@ -19,6 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openbus import server, tmux
+from tests.helpers import node, until
 
 # A data: URL is a module on every node; a .js file URL with no package.json saying so is
 # CommonJS on nodes without module-syntax detection (see test_capture_lines.py).
@@ -32,32 +30,17 @@ PRINT = ("awk 'BEGIN{{for(i={0};i<{0}+{1};i++){{if(i%7==0)printf \"\\033[31m\";"
 
 
 @pytest.fixture
-def pane(tmp_path, monkeypatch):
-    if not shutil.which("tmux"):
-        pytest.skip("tmux is not installed")
-    socket = str(tmp_path / "earlier.sock")
-
-    def run(args):
-        return subprocess.check_output(["tmux", "-S", socket, *args], text=True)
-
-    monkeypatch.setattr(tmux, "_run", run)
-    pane = run(["-f", "/dev/null", "start-server", ";", "set", "-g", "history-limit", "50000",
-                ";", "new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "80", "-y", "10",
-                "sh"]).strip()
+def pane(fresh_socket):
+    fresh_socket()
+    pane = tmux.run("start-server", ";", "set", "-g", "history-limit", "50000", ";",
+                    "new-session", "-d", "-P", "-F", "#{pane_id}", "-x", "80", "-y", "10", "sh")
 
     def emit(start, count, target=pane):  # rows L<start>.., then wait until tmux has them
-        run(["send-keys", "-t", target, PRINT.format(start, count), "Enter"])
-        for _ in range(250):
-            if f"L{start + count - 1:05d}" in run(["capture-pane", "-p", "-t", target]):
-                return
-            time.sleep(0.02)
-        pytest.fail("tmux never received the rows")
+        tmux.run("send-keys", "-t", target, PRINT.format(start, count), "Enter")
+        until(lambda: f"L{start + count - 1:05d}" in tmux.run("capture-pane", "-p", "-t", target),
+              lambda: "tmux never received the rows")
 
-    try:
-        yield pane, emit, run
-    finally:
-        window = run(["display-message", "-p", "-t", pane, "#{window_id}"]).strip()
-        subprocess.run(["tmux", "-S", socket, "kill-window", "-t", window], check=False)
+    return pane, emit, tmux._run
 
 
 def numbers(text):
@@ -89,8 +72,6 @@ def test_chunks_stay_aligned_while_history_grows(pane):
 
 
 def test_chunks_render_like_one_capture(pane):
-    if not shutil.which("node"):
-        pytest.skip("node is not installed")
     pane, emit, run = pane
     emit(1, 1200)
     _, top, _ = tmux.capture_live(pane)
@@ -117,9 +98,8 @@ def test_chunks_render_like_one_capture(pane):
               "const one = renderCaptureLines(whole, { color: true });"
               "const split = groups.flatMap((c) => renderCaptureLines(c, { color: true }));"
               "process.stdout.write(JSON.stringify({ one, split }));")
-    out = json.loads(subprocess.check_output(
-        ["node", "--input-type=module", "-e", script],
-        input=json.dumps({"whole": whole, "groups": groups}), text=True))
+    out = json.loads(node("--input-type=module", "-e", script,
+                          input=json.dumps({"whole": whole, "groups": groups})))
     assert out["split"] == out["one"]
     assert "color:" in "".join(out["one"]) and "<a href" in "".join(out["one"])
 
@@ -128,8 +108,6 @@ def test_rejoined_edges_render_like_one_capture(pane):
     """The client's own rejoin at one edge (app.js loadEarlier): a gap's first piece after
     the held last line, or a prepended chunk's last piece before the held first line. Each
     must keep the colors the line had, which the held piece alone does not carry."""
-    if not shutil.which("node"):
-        pytest.skip("node is not installed")
     pane, emit, run = pane
     emit(1, 600)
     _, top, _ = tmux.capture_live(pane)
@@ -160,8 +138,7 @@ def test_rejoined_edges_render_like_one_capture(pane):
               "  if (JSON.stringify(gap) !== one || JSON.stringify(up) !== one) bad.push(whole);"
               "}"
               "process.stdout.write(JSON.stringify(bad));")
-    bad = json.loads(subprocess.check_output(["node", "--input-type=module", "-e", script],
-                                             input=json.dumps(pairs), text=True))
+    bad = json.loads(node("--input-type=module", "-e", script, input=json.dumps(pairs)))
     assert pairs and bad == []
 
 

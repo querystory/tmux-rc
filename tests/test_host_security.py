@@ -1,31 +1,17 @@
 """In-memory Host admission, without making requests to a running daemon."""
 
-import asyncio
 
 import pytest
 
 from openbus.host_security import TrustedHostMiddleware
+from tests.helpers import admit
 
 
 def request(monkeypatch, hosts=(), *, kind="http", configured="", bind="127.0.0.1",
             extra=()):
     monkeypatch.setenv("TMUXRC_ALLOWED_HOSTS", configured)
     monkeypatch.setenv("TMUXRC_HOST", bind)
-    calls, sent = [], []
-
-    async def app(scope, receive, send):
-        calls.append("dispatched")
-
-    async def receive():
-        raise AssertionError("Admission must not consume a request body")
-
-    async def send(message):
-        sent.append(message)
-
-    headers = [("host", host) for host in hosts] + list(extra)
-    scope = {"type": kind, "headers": [(k.encode(), v.encode()) for k, v in headers]}
-    asyncio.run(TrustedHostMiddleware(app)(scope, receive, send))
-    return calls, sent
+    return admit(TrustedHostMiddleware, [("host", host) for host in hosts] + list(extra), type=kind)
 
 
 @pytest.mark.parametrize("kind", ["http", "websocket"])

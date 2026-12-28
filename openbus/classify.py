@@ -1233,7 +1233,7 @@ def _fold_sends(result: dict) -> None:
 # (a blank row or a rule comes next). Gemini CLI and Antigravity: the ╭…╰ box holding a
 # "> " row. OpenCode: the "┃" rows above its "╹━━━" rule, the last its mode and model
 # ("┃  Build · Claude Opus 5.5 · …").
-_PROMPT_LINE_RE = re.compile(f"^[ \\t│]*[{PROMPT_GLYPHS}]")
+_PROMPT_LINE_RE = re.compile(_PROMPT_ROW)
 _RULE_LINE_RE = re.compile(r"^[ \t]*(?:[─━]{3,}|╰)")
 _GEMINI_INPUT_RE = re.compile(r"^[ \t]*│[ \t]*>")
 _VIM_NORMAL_RE = re.compile(r"\[NORMAL\]")
@@ -1550,7 +1550,7 @@ def classify(  # noqa: PLR0913
             question["items"] = quoted
         if not _quoted(question.get("subject"), view):
             question.pop("subject", None)
-        # A question with no style is answered as text (models.py).
+        # A question with no style is answered as text.
         style, asked = question.get("answer_style", "text"), _question_prompt(question)
         # A menu answer is its row's digit, so a menu shows its prompt above its last option
         # row. A prompt only on that row ("1. Continue? [y/N]"), below it (a bare [y/N]

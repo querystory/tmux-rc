@@ -31,7 +31,6 @@ from .transcript import _entries, _stamp, _typed
 
 NOTE_CHARS = 4000  # a tool note's cut, as Codex's importer cuts a tool result
 BUDGET = 400_000  # characters a written Claude transcript keeps: about 100k tokens
-TURN = BUDGET // 4  # and any one turn: the first ask and the newest turn always fit
 IMPORT_S = 60.0  # how long Codex's importer may take
 PROJECT_NAME = 200  # the longest project folder name Claude Code spells out whole
 TOOL = {"function_call": "arguments", "custom_tool_call": "input"}  # a Codex call's input field
@@ -42,11 +41,12 @@ FILES, CALLS, LINE, PATHS = 20, 5, 200, 4096  # changed files; open calls; chara
 
 
 def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | None,
-         busy: Callable[[str], bool]) -> str:
+         busy: Callable[[str], bool], logs: list[Path] | None = None) -> str:
     """Carry session `s` to agent `to` on the account at `target`; the new session's id.
     `agent` is the target's executable, run on `path` (the tmux session's PATH); `busy`
-    says whether a thread id is running on the target (an earlier move's, appended to)."""
-    if not (logs := _logs(s)):
+    says whether a thread id is running on the target (an earlier move's, appended to).
+    `logs`: the transcripts() already chosen, for the note to name the same."""
+    if not (logs := transcripts(s) if logs is None else logs):
         raise LookupError("this session has no transcript to move yet")
     if to == "codex":
         return to_codex(logs[0], agent, target, cwd, path, busy)
@@ -54,18 +54,31 @@ def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | No
 
 
 def _logs(s: Session) -> list[Path]:
-    """The session's transcript: one file, or a Codex thread's rollout, then its later segments."""
-    return sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
+    """What a move carries: Claude's newest copy of the session (another may sit in a second
+    project dir), or a Codex thread's rollout, then its later segments."""
+    logs = sorted((p for p in files(s, s.root) if p.suffix == ".jsonl" and p.is_file()),
                   key=lambda p: p.name)
+    return [max(logs, key=lambda p: p.stat().st_mtime)] if s.harness == "claude" and logs else logs
 
 
-def note(s: Session, cwd: str, path: str | None) -> str:
+def transcripts(s: Session) -> list[Path]:
+    """_logs, refused if one is a link, which could carry another conversation under this
+    one's name, or resolves out of the account."""
+    logs = confined(_logs(s), s.root)
+    if any(p.is_symlink() for p in logs):
+        raise ValueError("a transcript is a link, not the file itself")
+    return logs
+
+
+def note(s: Session, cwd: str, path: str | None, logs: list[Path] | None = None) -> str:
     """The moved session's first message: what carried over from `s`, where its full transcript
     is, how `cwd` stands in git (run on `path`), and to check and then wait, as the old pane may
     still be at work there. It goes on a command line, which any local user can read: paths,
     git's file names and tool names, never the conversation. The source's id is only ever inside
-    a path, as a whole argument would read as that session running (accounts.running)."""
-    logs, agent = _logs(s), NAMES[s.harness]  # none, if the session was deleted since it was read
+    a path, as a whole argument would read as that session running (accounts.running). `logs`:
+    the ones moved; else none, if the session was deleted since it was read."""
+    logs = [p for p in (_logs(s) if logs is None else logs) if os.path.isfile(p)]  # never raises
+    agent = NAMES[s.harness]
     shown = logs[:]
     while len(shown) > 1 and len(os.fsencode("\n".join(map(str, shown)))) > PATHS:
         del shown[0]
@@ -312,9 +325,9 @@ def _text(content) -> str:
     """A message's text: a string, or the text of its parts, an image's place marked."""
     if isinstance(content, str):
         return content
-    return "\n".join(c.get("text") or ("[An image was here; it did not carry over.]"
-                                       if "image" in str(c.get("type")) else "")
-                     for c in content if isinstance(c, dict)) if isinstance(content, list) else ""
+    return "\n".join(filter(None, (t if isinstance(t := c.get("text"), str) and t else (
+        "[An image was here; it did not carry over.]" if "image" in str(c.get("type")) else "")
+        for c in content if isinstance(c, dict)))) if isinstance(content, list) else ""
 
 
 def _note(kind: str, body: str, name: str = "") -> str:
@@ -333,7 +346,7 @@ def codex_items(rows: Iterable[dict]) -> Iterator[tuple[str, str, str, str]]:
         if not isinstance(p, dict):
             continue
         item = p["item"] if isinstance(p.get("item"), dict) else p
-        kind, t = d.get("type"), item.get("type")
+        kind, t = d.get("type"), str(item.get("type"))  # a malformed one matches nothing
         if kind == "event_msg" and t in ("UserMessage", "user_message"):
             yield "user", "", _text(item.get("content")) or _text(item.get("message")), ""
         elif kind != "response_item":
@@ -370,7 +383,7 @@ def codex_turns(rollouts: list[Path]) -> list[list[str]]:
 def budget(turns: list[list[str]], limit: int = BUDGET) -> list[list[str]]:
     """The first turn (the person's first ask) and the newest that fit in `limit` characters,
     with a note where turns were left out; a turn over a quarter of it keeps its start."""
-    cap = limit // 4
+    cap = limit // 4  # any one turn: the first ask and the newest turn always fit
     turns = [[r, t if len(t) <= cap else t[:cap] + "\n[The rest of this turn was cut to fit.]"]
              for r, t in turns]
     kept, size = [], len(turns[0][1]) if turns else 0
