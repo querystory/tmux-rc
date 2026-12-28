@@ -100,7 +100,7 @@ says what was filtered ("No Personal panes need you") and, if panes it hides nee
 them ("5 panes on other accounts need you · Show").
 
 The phone has the same filter button beside its search, opening the menu as a bottom sheet
-with Clear filters (while one is on), State, Account and Sort by. It used to have a sideways-scrolling row of every
+with Clear filters (while one is on), State, Agent, Account and Sort by. It used to have a sideways-scrolling row of every
 account under search, which hid the one that was on: a list of one account's panes showed no
 sign of being filtered. Then the active filters' chips sat under search, but with the tab bar
 and the plan meters that was a third band of chrome over the list. Now nothing sits under
