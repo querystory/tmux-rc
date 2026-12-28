@@ -98,7 +98,7 @@ says what was filtered ("No Personal panes need you") and, if panes it hides nee
 them ("5 panes on other accounts need you · Show").
 
 A Needs-you card's answers are quiet: the agent's recommended answer (its own "(Recommended)"
-mark, else the first) is one slate button, the rest a neutral fill with a hairline edge (light grey, or the raised
+mark, else the first) is one slate button, the rest a neutral fill with a grey edge (light grey, or the raised
 colour in Dark mode), and Reply, Copy and
 Snooze plain text. Green on every answer made each card loud, and read like the account pills.
 

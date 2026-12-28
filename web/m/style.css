@@ -3,7 +3,7 @@
   --term-bg: #101312; --term-dim: #a1ada6; --term-accent: #83ddb3; /* the terminal is dark in both themes */
   color-scheme: dark;
   --bg: #101312; --surface: #191d1b; --raised: #252b28; --line: #343d38;
-  --fg: #edf2ef; --muted: #a1ada6; --accent: #83ddb3; --accent-bg: #193c2c; --lift: #2b322f; --answer: var(--raised); --answer-lead: #64748b;
+  --fg: #edf2ef; --muted: #a1ada6; --accent: #83ddb3; --accent-bg: #193c2c; --lift: #2b322f; --answer: var(--raised); --answer-lead: #64748b; --answer-edge: #7d8a83;
   --amber: #f1c56a; --amber-bg: #352d1c; --red: #ff9696; --purple: #a371f7;
   /* Fleet chart states, in history order: Needs you, Running, Idle, Unknown, Compacting, Waiting, Quota blocked. */
   --chart-s0: #f1bd53; --chart-s1: #60c992; --chart-s2: #3f4a55; --chart-s3: #4a5261; --chart-s4: #bea5ee; --chart-s5: #8bbdf5; --chart-s6: #ff9696;
@@ -13,7 +13,7 @@
 :root.light {
   color-scheme: light;
   --bg: #f5f7f6; --surface: #fff; --raised: #e7ede9; --line: #ccd7d0;
-  --fg: #1b2821; --muted: #53655b; --accent: #146b46; --accent-bg: #dcf4e7; --lift: #fff; --answer: #eef0f2; --answer-lead: #334155;
+  --fg: #1b2821; --muted: #53655b; --accent: #146b46; --accent-bg: #dcf4e7; --lift: #fff; --answer: #eef0f2; --answer-lead: #334155; --answer-edge: #6f7f76;
   --amber: #815600; --amber-bg: #fff2d4; --red: #b52c36; --purple: #8250df;
   --chart-s0: #f2ad32; --chart-s1: #39b978; --chart-s2: #e3e8ed; --chart-s3: #d1d8e2; --chart-s4: #9363c4; --chart-s5: #729cc1; --chart-s6: #b52c36;
   --acct-0: #0f766e; --acct-1: #7c3aed; --acct-2: #64748b; --acct-3: #b45309; --acct-4: #0369a1; --acct-5: #be123c;
@@ -788,8 +788,8 @@ dialog.beside, #voice-dialog.beside { position: fixed; inset: 0 auto 0 var(--sid
 .sb-replies :is(button, a) { min-height: 40px; max-width: 100%; padding: 0 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-size: 13px; font-weight: 600; }
 /* Answers here are quiet so a list of asks is not a wall of colour: the agent's recommended
    one (else the first) in slate, the rest in a neutral fill (light grey, or dark raised in Dark
-   mode) with a hairline edge, so a hovered card cannot swallow them; wrapping when long. */
-.sb-replies button:not(.sb-quiet, .link-copy) { padding: 6px 12px; background: var(--answer); white-space: normal; overflow-wrap: anywhere; text-align: left; }
+   mode) with an edge at 3:1 against a hovered card (--answer-edge), so it cannot swallow them; wrapping when long. */
+.sb-replies button:not(.sb-quiet, .link-copy) { padding: 6px 12px; border-color: var(--answer-edge); background: var(--answer); white-space: normal; overflow-wrap: anywhere; text-align: left; }
 .sb-replies button.default { background: var(--answer-lead); color: #fff; }
 @media (hover: hover) { .sb-replies button:not(.sb-quiet, .link-copy):hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--fg) 6%, var(--answer)); } .sb-replies button.default:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, #000 12%, var(--answer-lead)); } }
 .sb-replies button:not(.sb-quiet, .link-copy, .default):active:not(:disabled, [aria-disabled="true"]) { background: color-mix(in srgb, var(--fg) 12%, var(--answer)); }
