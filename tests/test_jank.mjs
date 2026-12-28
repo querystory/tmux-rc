@@ -27,7 +27,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
   p.touch(true);
   const start = now();
   frames(180); // a state arrived and rendered in this frame
-  p.mark("state", start + 10, "279 panes"); p.mark("render", start + 100, "", start + 170);
+  p.mark("state", start + 10, "40 panes"); p.mark("render", start + 100, "", start + 170);
   p.touch(false);
   p.scrolled(); frames(16, 70, 16);
   p.mark("render", now() - 4000, "", now() - 3900); // before the episode began: not in it
@@ -36,7 +36,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
   const [r] = sent;
   assert.equal(r.slow, 2);
   assert.deepEqual(r.worst, [
-    { at: 16, ms: 180, finger: true, did: ["state 170ms 279 panes", "render 70ms"] },
+    { at: 16, ms: 180, finger: true, did: ["state 170ms 40 panes", "render 70ms"] },
     { at: 212, ms: 70, finger: false, did: [] },
   ]);
   assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70] });
