@@ -338,13 +338,14 @@ def test_indexed_walks_the_index_again_only_for_an_entry_not_where_it_was(tmp_pa
     monkeypatch.setattr(agent_history.time, "monotonic", lambda: 0)  # within one minute
     index, when = tmp_path / "index", "2026-01-01T10:00:00Z"
     _entry(index, "claude", "a", "/none", when, when)
+    for parent in "bc":  # there before the walks: what lands in them below stamps no harness dir
+        (index / "codex" / parent).mkdir(parents=True)
     real, walks = Path.glob, []
     monkeypatch.setattr(Path, "glob", lambda p, *a, **k: walks.append(p) or real(p, *a, **k))
     assert set(agent_history.indexed(["a"])) == {"a"}
     assert set(agent_history.indexed(["a"])) == {"a"}
     assert len(walks) == 1
     _entry(index, "codex", "sub", "/none", when, when, parent="b")
-    (index / "codex" / "c").mkdir()  # before the walk: the move below stamps no harness dir
     assert set(agent_history.indexed(["a", "sub"])) == {"a", "sub"}
     assert len(walks) == 2
     (index / "codex" / "b" / "sub.md").rename(index / "codex" / "c" / "sub.md")
