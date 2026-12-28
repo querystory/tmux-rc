@@ -191,7 +191,7 @@ def main() -> None:
     save_name = _take("--save")
     target = argv[0] if argv else None
     if save_name:  # the capture it saves must not land on the log
-        require_eval_env(writes=[SAMPLES / f"{save_name}.{ext}" for ext in ("txt", "png")])
+        require_eval_env(files=[SAMPLES / f"{save_name}.{ext}" for ext in ("txt", "png")])
 
     pane = tmux.find_pane(target)
     if pane is None:

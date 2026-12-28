@@ -113,6 +113,20 @@ def _rates(model: str) -> tuple[Split, frozenset]:
     return Split(*[0] * len(Split._fields)), frozenset(Split._fields)
 
 
+def _load_keys(model: LiveModel) -> None:
+    """The key file, where keys live outside every checkout, as the daemon reads it; but a
+    credential the shell names for this provider stays the only one, so the SDK can't prefer
+    the file's account. A Gemini key there must not outrank the project: none for Gemini."""
+    if model.backend == "vertex-chat":
+        return
+    groups = [set(need.split("|")) for need in model.needs]
+    named = {k for g in groups for k in g if os.environ.get(k)}
+    load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
+    for g in (g for g in groups if g & named):
+        for k in g - named:
+            os.environ.pop(k, None)
+
+
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
     trace = await replay(Fleet.load(case), [t["say"] for t in case["turns"]], connect,
                          model=model, seconds=300)
@@ -155,9 +169,8 @@ def main() -> int:
     rates, unpriced = _rates(args.model)
     model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
     # Billing and the log from the shell first, so the key file can't supply them.
-    require_eval_env(google=model.backend == "vertex-chat", writes=(args.json,))
-    if model.backend != "vertex-chat":  # a Gemini key there must not outrank the project
-        load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
+    require_eval_env(google=model.backend == "vertex-chat", files=(args.json,))
+    _load_keys(model)
     if why := model.unavailable:  # named, never an account the SDK finds on disk
         ap.error(why)
     load = live._load_prompt

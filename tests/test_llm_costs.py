@@ -13,7 +13,7 @@ from openbus import gpt_live, live, live_chat, live_providers, llm
 from openbus.config import metrics_log
 from openbus.live_providers import LiveModel
 from research.eval.__main__ import _vertex_caller
-from research.eval.live.__main__ import Backend
+from research.eval.live.__main__ import Backend, _load_keys
 from research.eval.live.__main__ import _rates as live_card
 from scripts import llm_costs
 
@@ -255,9 +255,36 @@ def test_an_eval_never_writes_its_results_over_the_log(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(evals.os, "environ", {"GEMINI_API_KEY": "k", "TMUXRC_METRICS_LOG": "log"})
     (tmp_path / "alias").symlink_to(tmp_path / "log")
-    evals.require_eval_env(writes=(None, tmp_path / "results.json"))
-    with pytest.raises(SystemExit, match="erase the log"):
-        evals.require_eval_env(writes=(tmp_path / "alias",))
+    evals.require_eval_env(files=(None, tmp_path / "results.json"))
+    with pytest.raises(SystemExit, match="run's own files"):
+        evals.require_eval_env(files=(tmp_path / "alias",))
+
+
+def test_a_replay_keeps_the_shells_credential_and_the_files_gateway(monkeypatch, tmp_path):
+    (tmp_path / ".config/tmux-rc").mkdir(parents=True)
+    (tmp_path / ".config/tmux-rc/openai.env").write_text(
+        "ANTHROPIC_API_KEY=file\nANTHROPIC_BASE_URL=https://gateway.example\n")
+    monkeypatch.setattr(evals.Path, "home", lambda: tmp_path)
+    claude = LiveModel("x", "example-claude", "anthropic")
+    for shell, key in (({"ANTHROPIC_AUTH_TOKEN": "shell"}, "ANTHROPIC_AUTH_TOKEN"),
+                       ({}, "ANTHROPIC_API_KEY")):
+        monkeypatch.setattr(evals.os, "environ", dict(shell))
+        _load_keys(claude)
+        assert evals.os.environ == {key: "shell" if shell else "file",
+                                    "ANTHROPIC_BASE_URL": "https://gateway.example"}
+
+
+def test_a_digest_eval_on_a_compatible_endpoint_needs_no_google(lines, monkeypatch, tmp_path):
+    from scripts import digest, digest_eval
+    for v in ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY", "TMUXRC_LLM_TIMEOUT_MS"):
+        monkeypatch.delenv(v, raising=False)
+    monkeypatch.setenv("TMUXRC_LLM_API", "openai")
+    monkeypatch.setenv("TMUXRC_METRICS_LOG", str(tmp_path / "log"))
+    evals.require_eval_env(google=not digest_eval.llm_compatible.classifier_configured())
+    monkeypatch.setattr(llm.llm_compatible, "complete", lambda *_a, **_k: ('{"ok": 1}', (9, 0, 3)))
+    ask, _ = digest.model(kind="eval")
+    ask("system", "the tomato bed")
+    assert lines[-1]["kind"] == "eval"
 
 
 def test_a_replay_loads_no_env_file():

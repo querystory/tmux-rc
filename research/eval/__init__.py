@@ -12,11 +12,12 @@ _NEEDED = (("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY"),  # who pays: a Vertex pro
            ("TMUXRC_METRICS_LOG",))  # where each call is logged
 
 
-def require_eval_env(*, google: bool = True, writes=()) -> None:
+def require_eval_env(*, google: bool = True, files=()) -> None:
     """Exit naming what's missing unless the environment names a Google project or key (when
     `google`, with no compatible endpoint to outrank it) and a metrics log it can append to.
     A blank one counts as unset, here and for the client's choice of route. A relative log
-    path is taken from the current directory. `writes`: files the run replaces, never the log."""
+    path is taken from the current directory. `files`: what the run reads or replaces, which
+    the log must not be."""
     for k in (k for alts in _NEEDED for k in alts if not os.environ.get(k, "x").strip()):
         del os.environ[k]
     missing = [" or ".join(alts) for alts in _NEEDED[0 if google else 1:]
@@ -34,5 +35,5 @@ def require_eval_env(*, google: bool = True, writes=()) -> None:
         os.close(os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600))  # owner-only
     except OSError as e:
         sys.exit(f"TMUXRC_METRICS_LOG can't be written: {e}")
-    if any(w and Path(w).exists() and os.path.samefile(w, log) for w in writes):
-        sys.exit("a results file is TMUXRC_METRICS_LOG: writing it would erase the log")
+    if any(w and Path(w).exists() and os.path.samefile(w, log) for w in files):
+        sys.exit("TMUXRC_METRICS_LOG is one of the run's own files: name another")

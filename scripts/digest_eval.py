@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from openbus import llm_compatible
 from research.eval import require_eval_env
 from scripts import digest
 
@@ -77,7 +78,9 @@ def main(folder: Path) -> None:
                        for name in ("facts.json", "baseline.json"))
     base = {**baseline, **digest.lay(baseline, facts)}
     seed = folder / "themes.json"  # optional: the registry the model starts from
-    require_eval_env(writes=(folder / "model.json",))
+    # Gemini unless a compatible endpoint is named: the route the scheduled digest takes.
+    require_eval_env(google=not llm_compatible.classifier_configured(),
+                     files=[folder / n for n in ("facts.json", "baseline.json", "model.json")])
     (ask, usage), start = digest.model(kind="eval"), time.time()
     reg = json.loads(seed.read_text()) if seed.exists() else {}
     first, model = (digest.build(facts, reg, ask) for _ in range(2))
