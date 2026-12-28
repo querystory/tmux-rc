@@ -23,6 +23,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tempfile
 import threading
 import time
 from collections import defaultdict
@@ -96,6 +97,22 @@ def inside(path: Path, root: Path) -> bool:
         return False
 
 
+def exported(folder: Path, on_error=None) -> dict[Path, os.stat_result]:
+    """The files export copies, with their lstat: no meta.json, nothing hidden, no symlink."""
+    kept = {}
+    for d, dirs, files in folder.walk(on_error=on_error):
+        dirs[:] = [n for n in dirs if not n.startswith(".")]  # a .git or .venv is never read
+        for path in (d / f for f in files if not f.startswith(".")):
+            try:
+                if stat.S_ISREG((st := path.lstat()).st_mode):
+                    kept[path] = st
+            except OSError as e:
+                if on_error and not isinstance(e, FileNotFoundError):  # one gone is just gone
+                    on_error(e)
+    kept.pop(folder / "meta.json", None)
+    return kept
+
+
 def export(folder: Path, out: Path, web: Path) -> None:
     """`tmux-rc scratch export <folder> <out>`: the folder as static files any file host can
     serve (docs/scratch.md), each .md page also rendered to its .html as the daemon renders
@@ -111,12 +128,7 @@ def export(folder: Path, out: Path, web: Path) -> None:
     out.mkdir(parents=True, exist_ok=True)  # there, even for a folder with nothing to export
     def unreadable(e: OSError):  # a folder the walk cannot read fails the export, not drops
         raise e
-    kept = set()
-    for d, dirs, files in folder.walk(on_error=unreadable):
-        dirs[:] = [n for n in dirs if not n.startswith(".")]  # a .git or .venv is never read
-        kept |= {d / f for f in files
-                 if not f.startswith(".") and (d / f).is_file() and not (d / f).is_symlink()}
-    kept.discard(folder / "meta.json")
+    kept = exported(folder, unreadable)
     used = set()
     for file in kept:
         rel = file.relative_to(folder)
@@ -234,7 +246,6 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
     sidecars = {str(folder / name) for name in SIDECARS}  # its own, not a page's images/thumb.webp
     files = [(at, f) for at, f in files if f not in sidecars]
     meta, thumb, names = _meta(folder), folder / "thumb.webp", {f for _, f in files}
-    shot = inside(thumb, folder) and thumb.is_file() and thumb.stat()
     read, meta = meta is not None, meta or {}
     if not (files or meta):
         return None
@@ -276,8 +287,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "publish": meta.get("publish"),  # its published copy's URL (scratch_publish)
             "publish_failed": meta.get("publish_failed"),  # why its last copy failed
             "read": read,  # meta.json read whole, or none: one half-written says nothing yet
-            "thumb": shot and shot.st_mtime,  # dated by the edit it shows (scratch_sidecars)
-            "thumb_id": shot and shot.st_ctime_ns}  # which shot it is: each is written anew
+            "thumb": inside(thumb, folder) and thumb.is_file() and thumb.stat().st_mtime}
 
 
 def read(root: Path, folder: Path, files: list | None = None, *,
@@ -332,11 +342,19 @@ def load(store: Path | None, empty: list | dict) -> list | dict:
 
 
 def save(store: Path, data: list | dict) -> None:
+    """Write a store of tmux-rc's state whole or not at all, readable by its owner alone
+    whatever the umask: they hold prompts, tokens and what was said. The mode is set before
+    anything is in the file, and the rename swaps it in for an older, wider one."""
     store.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-    tmp = store.with_suffix(f".{threading.get_ident()}.tmp")  # each request its own
-    tmp.touch(0o600)  # what pages say, and where: the user's alone
-    tmp.write_text(json.dumps(data))
-    tmp.replace(store)
+    fd, tmp = tempfile.mkstemp(dir=store.parent, prefix=f".{store.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            os.fchmod(fd, 0o600)
+            json.dump(data, out)
+        Path(tmp).replace(store)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def bind(root: Path, name: str, pane: str, birth: str, states: list[dict]) -> None:
@@ -378,17 +396,17 @@ def act(root: Path, action: str, names: list[str]) -> list[str]:
     in one step; a folder whose name is taken where it goes is left where it is. All of it
     works on scratch and its archive as opened, never their paths again, so a link swapped
     in meanwhile (for `.archive`, say) can't take a move or a delete out of scratch."""
-    if not all(n and n == Path(n).name and n[0] != "." and "\0" not in n for n in names):
+    if not all(map(folder_name, names)):
         raise ValueError("a name is one folder of scratch")
-    archive_dir = scratch_markdown.ARCHIVE
     with _ACT:  # overlapping batches (a Delete and a Restore) never share a folder midway
-        done = _act(root, action, names, archive_dir)
+        done = _act(root, action, names)
     if action != "delete" and done:
         _notify_index(root, done)
     return done
 
 
-def _act(root: Path, action: str, names: list[str], archive_dir: str) -> list[str]:
+def _act(root: Path, action: str, names: list[str]) -> list[str]:
+    archive_dir = scratch_markdown.ARCHIVE
     top = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
         if action == "archive":
@@ -453,15 +471,6 @@ def listing(root: Path, *, archived: bool = False) -> list[dict]:
     return items(archive(root)) if archived else items(root)
 
 
-def _coming(i: dict, panes: dict, read) -> str:
-    """How a page in progress is coming along (progress), by the panes as they are now: from
-    what its card last read it from (resolve), else by its meta.json."""
-    pane, birth, named = (_BASIS.get((i["name"], i["inode"]))
-                          or _basis(panes, _open(i, panes, read), i["pane"]))
-    now = panes.get(pane)  # that pane, not another under its recycled id
-    return progress(now if now and now.get("birth") == birth else None, named, i["since"])
-
-
 def tag(listed: list[dict], states: list[dict] = ()) -> str:
     """What the open gallery compares to see that it changed: a folder came, went or
     changed (its page too, say renamed to its index), its thumbnail, title or description
@@ -471,34 +480,36 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
     working and quiet look the same. In no particular order, as the gallery sorts after
     listing."""
     panes = {s.get("pane_id"): s for s in states}
-    read = functools.cache(tmux.proc_stat)  # as _progress reads
-    return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb_id"],
+    return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
                               i["publish_failed"], i["session_id"] or i["missed"])
                              for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
-                     *sorted((i["name"], i["named"], _coming(i, panes, read) == "stopped",
-                              bool(_open(i, panes, read)))
+                     *sorted((i["name"], i["named"], _coming(i, panes) == "stopped",
+                              bool(_open(i, panes)))
                              for i in listed if i["pending"] or i["updating"]))))
 
 
-REDRAW = 300  # seconds: how stale the gallery may be on what drawn_from cannot see
+def _coming(i: dict, panes: dict) -> str:
+    """A page in progress's progress: as its card last read it (resolve), else by meta.json."""
+    pane, birth, named = (_BASIS.get((i["name"], i["inode"]))
+                          or _basis(panes, _open(i, panes), i["pane"]))
+    now = panes.get(pane)  # that pane, not another under its recycled id
+    return progress(now if now and now.get("birth") == birth else None, named, i["since"])
 
 
 def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
-    """One value for what the kept gallery is drawn from, to draw it again only on a change:
-    every card's fields and tag's, each page in progress working or quiet, the panes its
-    cards linked (`shown`) as they are now, and the REDRAW window, within which what none of
-    them says (a writer found in another pane, an account) shows."""
-    panes, read = {s.get("pane_id"): s for s in states}, functools.cache(tmux.proc_stat)
+    """What the kept gallery is drawn from, to draw it again only on a change: every card,
+    each page in progress's progress, the panes its cards link (`shown`), and the five
+    minutes within which what none of them says (a writer found, a failed shot) shows."""
+    panes = {s.get("pane_id"): s for s in states}
     return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
-                 int(time.time() // REDRAW),
-                 tuple((i["name"], _coming(i, panes, read)) for i in listed
-                       if i["pending"] or i["updating"]),
-                 tuple(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
-                                         "window_name"))) for s in states
-                       if s.get("pane_id") in shown)))
+                 int(time.time() // 300), *((i["name"], _coming(i, panes)) for i in listed
+                                            if i["pending"] or i["updating"]),
+                 *(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
+                                     "window_name")))
+                   for s in states if s.get("pane_id") in shown)))
 
 
 def prepare(listed: list[dict]) -> list[dict]:
@@ -550,23 +561,18 @@ def folder_newest(folder: str | Path) -> float:
 
 
 def opened(root: Path, visits: list[tuple[str, float]], n: int,
-           states: list[dict] = (), *, cached: dict[str, dict] | None = None,
-           newest: dict[str, float] | None = None) -> list[dict]:
+           states: list[dict] = (), *, changed: dict[str, float] | None = None,
+           card=None) -> list[dict]:
     """The first `n` folders of scratch by when each was last opened (`visits`, (name,
     when)) or changed (changes): the title and link the gallery gives each, whether its page
-    is still in progress or being updated (not stopped), and that time."""
+    is still in progress or being updated (not stopped), and that time. A ScratchIndex gives
+    its own `changed` (as changes) and `card` (a folder's, by name)."""
+    changed = changes(root) if changed is None else changed
+    card = card or (lambda name: read(root, root / name))
     seen = dict(visits)
-    if cached is None:
-        at = {name: max(when, seen.get(name, 0)) for name, when in changes(root).items()}
-        found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
-                             if (item := read(root, root / name))), n))
-    else:
-        when_of = newest if newest is not None else {
-            name: max(i["updated"], i["named"]) for name, i in cached.items()
-        }
-        at = {name: max(when_of.get(name, 0.0), seen.get(name, 0)) for name in cached}
-        found = [(dict(cached[name]), t)
-                 for name, t in sorted(at.items(), key=lambda a: -a[1])[:n]]
+    at = {name: max(when, seen.get(name, 0)) for name, when in changed.items()}
+    found = list(islice(((item, t) for name, t in sorted(at.items(), key=lambda a: -a[1])
+                         if (item := card(name))), n))
     _progress([i for i, _ in found], states)
     return [_link(i, t) for i, t in found]
 
@@ -780,30 +786,29 @@ def daemon_panes() -> set[str]:
     return _daemons[1]
 
 
-def server_of(pane: dict, read=None) -> str | None:
+def server_of(pane: dict) -> str | None:
     """The pane's tmux server as one process, as restore.identity() names one: this boot,
     its pid and its start (the pane program's parent, as a server always is), since a pid
-    and its start repeat across boots and machines. None unreadable. `read`, tmux.proc_stat
-    or a cache of it."""
-    read = read or tmux.proc_stat
-    stat = read(pane["birth"]) if pane.get("birth") else []
-    server = read(stat[1]) if len(stat) >= 20 else []
+    and its start repeat across boots and machines. None unreadable."""
+    stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
+    server = tmux.proc_stat(stat[1]) if len(stat) >= 20 else []
     try:
-        return f"{tmux.boot_id()}:{stat[1]}:{server[19]}" if len(server) >= 20 else None
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f"{f.read().strip()}:{stat[1]}:{server[19]}" if len(server) >= 20 else None
     except OSError:
         return None
 
 
-def made_in(pane: dict, created: float, server: str | None = None, read=None) -> bool:
+def made_in(pane: dict, created: float, server: str | None = None) -> bool:
     """Whether the pane was already open when the folder appeared (unknown counts as yes):
     its process older than the folder, or its tmux server the one meta.json recorded the
     pane under (`server`, noted by _open). A server never reuses a %N, so a pane whose
     program restarted since (respawn-pane, a resume) is still that pane, though younger
     than the folder. Across a server restart, or on a page imported from another machine,
     the id may name some other pane, and only the pane's own age can say."""
-    stat = (read or tmux.proc_stat)(pane["birth"]) if pane.get("birth") else []
+    stat = tmux.proc_stat(pane["birth"]) if pane.get("birth") else []
     return (len(stat) < 20 or tmux.started_at(stat[19]) <= created + 60
-            or (server is not None and server == server_of(pane, read)))
+            or (server is not None and server == server_of(pane)))
 
 
 def where(pane: dict) -> str:
@@ -818,12 +823,11 @@ def where(pane: dict) -> str:
 def _author(i: dict, tool: str | None, acct: dict) -> None:
     """The agent, its account and that account's chip colour, and `who` reading them as
     "claude · Work"; the account left out when it only repeats the agent ("Codex")."""
-    i["tool"], i["account"], i["color"] = tool, acct.get("name"), acct.get("color")
-    account = i["account"]
-    if account and account.lower() != (tool or "").lower():
-        i["who"] = f"{tool} · {account}" if tool else account
-    else:
-        i["who"] = tool or "unknown"
+    account = acct.get("name")
+    if account and account.lower() == (tool or "").lower():
+        account = None
+    i["tool"], i["account"], i["color"] = tool, account, acct.get("color")
+    i["who"] = " · ".join(filter(None, (tool, account))) or "unknown"
 
 
 def progress(pane: dict | None, named: str | None, created: float) -> str:
@@ -848,27 +852,24 @@ def _progress(listed: list[dict], states: list[dict]) -> dict:
     """Each item's `state` (progress, read while one is pending), and its `pane` while that
     pane is still open. Returns the panes by id."""
     panes = {s.get("pane_id"): s for s in states}
-    # Each pane's processes read once, not once a card naming it: hundreds of cards name a
-    # few panes, and each read waits its turn for the GIL behind the watcher's busy threads.
-    read = functools.cache(tmux.proc_stat)
     for i in listed:
-        pane = _open(i, panes, read)
+        pane = _open(i, panes)
         _read(i, panes, pane, i["pane"])
         i["pane"] = pane
     return panes
 
 
-def _open(i: dict, panes: dict, read) -> str | None:
+def _open(i: dict, panes: dict) -> str | None:
     """The pane i's meta.json names, while it is open and still that pane: an id from
     before a tmux restart names some other pane now."""
     if not (pane := panes.get(i["pane"])):
         return None
-    if made_in(pane, i["named"], None, read):  # its own: its server noted, for after a respawn
-        if (server := server_of(pane, read)) not in (None, i["server"]):  # makes it young
+    if made_in(pane, i["named"]):  # its own: its server noted, for after a respawn makes it
+        if (server := server_of(pane)) not in (None, i["server"]):  # young (made_in)
             annotate(i["folder"] / "meta.json", i["folder"].parent, "server", server,
                      i["inode"], was=i["server"])
         return i["pane"]
-    return i["pane"] if made_in(pane, i["named"], i["server"], read) else None
+    return i["pane"] if made_in(pane, i["named"], i["server"]) else None
 
 
 def _basis(panes: dict, pane: str | None, named: str | None) -> tuple:
@@ -996,8 +997,8 @@ def thumbed(i: dict) -> dict:
 
 
 def _thumb(i: dict) -> str:
-    """Its thumbnail's URL, named by which shot it is: kept for good (server.no_cache)."""
-    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={i["thumb_id"]}'
+    """Its thumbnail's URL, by the shot it is: kept for good (scratch_markdown.Files)."""
+    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={i["thumb"]}'
 
 
 def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # noqa: PLR0913
@@ -1008,8 +1009,8 @@ def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # n
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
-    `publishing`, with Publish and Unpublish (scratch_publish.configured); `seen`, the tag the
-    open gallery compares, if not tag's."""
+    `publishing`, with Publish and Unpublish (scratch_publish.configured); `seen`, the
+    open gallery's tag if not tag's."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
@@ -1034,7 +1035,7 @@ def _chip(i: dict, e: dict) -> str:
     either filters the cards to it."""
     tool = (f'<button type="button" class="who tool">{e["tool"]}</button>' if "tool" in e
             else '<span class="tool">unknown</span>')
-    if not i.get("account") or i["account"].lower() == (i.get("tool") or "").lower():
+    if not i["account"]:  # none, or it only repeats the agent (_author)
         return tool
     return (f'{tool}<button type="button" class="who acct-badge" '
             f'style="--a:var(--acct-{e.get("color", "")})"><i class="acct-dot"></i>'
@@ -1151,32 +1152,45 @@ def _at(root: Path, name: str) -> dict | None:
     return read(base, base / name)
 
 
-def version(root: Path, name: str) -> str | None:
+def viewed(root: Path, name: str) -> dict | None:
+    """The card of the folder the scratch viewer has open, archived as placeholder's: read once
+    for all its check answers. None for no folder, or one in progress, whose placeholder
+    reloads itself."""
+    i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
+    return i if i and not i["pending"] else None
+
+
+def version(i: dict) -> str:
     """What the scratch viewer compares, every few seconds, to see the page open changed on
     disk: its folder (a replacement is new), its page, how many files and the newest, never
-    a sidecar. Archived, as placeholder's. None for no folder, or one in progress, whose
-    placeholder reloads itself."""
-    i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
-    if not i or i["pending"]:
-        return None
+    a sidecar."""
     return f'{i["inode"]}:{i["page"].name}:{i["files"]}:{i["updated"]}'
 
 
-def bar(root: Path, name: str, states: list[dict],
-        pane_of=lambda _entry: None) -> tuple[str, str] | None:
-    """An updating folder's notice on its rendered (Markdown) pages: the tab's label and a
-    thin bar, whose ask (as the placeholder's) reloads the page once the update is done or
-    its files change. None for any other folder. `states` and `pane_of` find its reviser as
-    the gallery does (no accounts: it is asked every few seconds). Archived, as
-    placeholder's. ("", "") while meta.json is unreadable (mid-write): no answer yet."""
-    i = _at(root, name)
+def update(i: dict | None, states: list[dict], pane_of=lambda _entry: None) -> dict | None:
+    """The update under way to the page of `i` (a card), for its Markdown bar and the app's
+    viewer: its `label` (status), `what` is changing, and whether it has `stopped`. None for
+    any other folder. `states` and `pane_of` find its reviser as the gallery does (no
+    accounts: it is asked every few seconds). Empty while meta.json is unreadable
+    (mid-write): no answer yet."""
     if i and not i["read"]:
-        return "", ""
+        return {}
     if not (i and i["updating"]):
         return None
     resolve([i], states, [], pane_of)
-    label, every = status(i), 60000 if i["state"] == "stopped" else 5000
-    return label, (f'<p class="updating {i["state"]}" role="status">{label}: '
-                   f'{escape(i["updating"])} · reloads when done'
+    return {"label": status(i), "what": str(i["updating"]), "stopped": i["state"] == "stopped",
+            "updated": i["updated"]}
+
+
+def bar(root: Path, name: str, *who) -> tuple[str, str] | None:
+    """An updating folder's notice on its rendered (Markdown) pages (`who`: update's): the
+    tab's label and a thin bar, whose ask (as the placeholder's) reloads the page once the
+    update is done or its files change. None for any other folder, ("", "") for no answer yet.
+    Archived, as placeholder's."""
+    if not (u := update(_at(root, name), *who)):
+        return u if u is None else ("", "")
+    label, what = u["label"], u["what"]
+    return label, (f'<p class="updating{" stopped" * u["stopped"]}" role="status">'
+                   f'{label}: {escape(what)} · reloads when done'
                    '<span id="offline" hidden> · Reconnecting…</span></p>'
-                   + _ask(hash((label, i["updating"], i["updated"])), every))
+                   + _ask(hash((label, what, u["updated"])), 60000 if u["stopped"] else 5000))

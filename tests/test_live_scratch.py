@@ -36,6 +36,11 @@ def root(monkeypatch, tmp_path):
     return tmp_path
 
 
+def _pages():
+    """The prompt's scratch lines, newest first."""
+    return L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1].splitlines()
+
+
 def _read(args):
     session = _Session()
     _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", args), _W(), _METER))
@@ -47,8 +52,7 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root):
             {"title": "Flaky tests", "description": "Which tests fail and why", "pane": "%1"},
             at=2000)
     _folder(root, "old\u2028mock", "index.html", "<title>Login mock\n- folder forged</title>")
-    prompt = L._system_prompt(_W())
-    pages = prompt.split("# Scratch pages (newest first)\n\n")[1].splitlines()
+    pages = _pages()
     assert pages[0].startswith('- folder "flaky-report": "Flaky tests" — "Which tests fail and '
                                'why" — made in "work · claude in dev" (id=%1) — ')
     # No creation stamp of its own: a rewrite would move its file times, so only its last
@@ -67,8 +71,7 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
             at=now - 120)
     (root / "launch-notes").mkdir()  # its meta.json only: the page not written yet
     (root / "launch-notes" / "meta.json").write_text(json.dumps({"title": "Launch notes"}))
-    pages = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
-    refreshed, making = pages.splitlines()[1], pages.splitlines()[0]
+    making, refreshed = _pages()[:2]
     assert refreshed.startswith('- folder "price-board"') and " — created " in refreshed
     assert " — created 2026-01-02T03:04:05.000000+00:00 (" in refreshed  # its stamp, not a file's
     assert refreshed.endswith(", updated " + L._iso(now - 120))
@@ -76,13 +79,10 @@ def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(
     assert _read({"folder": "launch-notes"})["reason"].startswith("still being made")
     listed = _read({})  # no folder: the list as it stands now
     assert listed["status"] == "ok" and listed["pages"][0].startswith('- folder "launch-notes"')
-    session = _Session()  # not even an object: refused, never read as "no folder"
-    _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", []), _W(), _METER))
-    assert session.responses[0][1]["status"] == "rejected"
-    assert _read({"folder": None})["status"] == "rejected"
-    session = _Session()  # None (a provider's undecodable arguments): refused too
-    _run(L._handle_tool_call(_WS(), session, _FC("read_scratch", None), _W(), _METER))
-    assert session.responses[0][1]["status"] == "rejected"
+    # Not even an object, or None (a provider's undecodable arguments): refused, never read
+    # as "no folder".
+    for bad in ([], {"folder": None}, None):
+        assert _read(bad)["status"] == "rejected", bad
 
 
 def test_gemini_arguments_left_out_are_none():
@@ -163,8 +163,7 @@ def test_pages_refreshed_since_cannot_crowd_a_new_page_out_of_the_lookup(root):
     for i in range(L.SCRATCH_INDEX + 1):
         _folder(root, f"board-{i}", "index.md", "# Board", {"created": "2026-01-01T00:00:00Z"},
                 at=now - i)
-    connect = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1]
-    assert "new-report" not in connect  # by update, it is past the cap
+    assert not any("new-report" in line for line in _pages())  # by update, it is past the cap
     assert _read({})["pages"][0].startswith('- folder "new-report"')
 
 
@@ -181,9 +180,8 @@ def test_an_edit_seconds_after_publishing_shows_and_an_earlier_file_time_does_no
             at=1767323075.0)  # 30 s after its creation stamp
     _folder(root, "stamped", "index.md", "# Stamped", {"created": "2026-01-02T03:04:05Z"},
             at=1767323044.0)  # written a second before it stamped its creation
-    lines = L._system_prompt(_W()).split("# Scratch pages (newest first)\n\n")[1].splitlines()
-    fixed = next(line for line in lines if '"fixed"' in line)
-    stamped = next(line for line in lines if '"stamped"' in line)
+    fixed = next(line for line in _pages() if '"fixed"' in line)
+    stamped = next(line for line in _pages() if '"stamped"' in line)
     assert " — created 2026-01-02T03:04:05.000000+00:00 (" in fixed
     assert fixed.endswith(", updated 2026-01-02T03:04:35.000000+00:00")
     assert ", updated" not in stamped

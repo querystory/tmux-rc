@@ -154,6 +154,9 @@ $(PLAYWRIGHT):
 	node $(PLAYWRIGHT_DIR)/node_modules/playwright/cli.js install chromium-headless-shell
 	touch $@
 
+.PHONY: playwright
+playwright: $(PLAYWRIGHT)
+
 demo:
 	uv run python -m scripts.demo_server 18039
 

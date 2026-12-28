@@ -18,6 +18,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import termios
 import threading
 import time
@@ -180,8 +181,30 @@ def _prompt_capture_args(pane_id: str) -> list[str]:
     return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
 
 
-def _prompt_line(text: str) -> bool:
-    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
+def _agent_draft(tty: str) -> bool:
+    """The cursor's row is a draft in an agent's input box: the tty edits no lines and
+    passes ^C on as a key, as agents keep it, and one is in its foreground group (not always
+    leading it: a script may have started it). Can't tell reads as no."""
+    try:
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            if termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ISIG):
+                return False
+        finally:
+            os.close(fd)
+        rows = subprocess.check_output(
+            ["ps", "-ww", "-t", tty.removeprefix("/dev/"), "-o", "pid=,pgid=,tpgid=,args="],
+            text=True, timeout=2).splitlines()
+    except _UNREADABLE:
+        return False
+    # /proc has the exact arguments; ps's text, where there is none, splits a path at a space.
+    return any(argv and group == foreground and (program(pid) or _program(argv)) in PROCESS_TOOLS
+               for pid, group, foreground, *argv in map(str.split, rows))
+
+
+def _prompt_line(text: str, tty: str) -> bool:
+    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2])
+                ) and not _agent_draft(tty)
 
 
 def _password_prompt(
@@ -197,7 +220,7 @@ def _password_prompt(
     # is cut off only if the prompt is taller than the pane.
     line = _run(_prompt_capture_args(pane_id))
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return _prompt_line(line) and _quiet_reader(tty, shell_pid)
+    return _prompt_line(line, tty) and _quiet_reader(tty, shell_pid)
 
 
 @dataclass(frozen=True)
@@ -268,7 +291,8 @@ class Pane:
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
         do agent TUIs, editors and an idle shell's readline, so it only rules out; an
         idle shell is ruled out outright (see _quiet_reader). And
-        the row the cursor sits on ends in a password prompt. ICANON is not a signal:
+        the row the cursor sits on ends in a password prompt that is not an agent's draft
+        (see _agent_draft). ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
         is common in the field. Cached on the `Pane` until invalidated (the watcher
         clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
@@ -449,7 +473,6 @@ def _drop_env_for_socket(skey: _SocketKey) -> None:
 
 
 def _invalidate_env(skey: _SocketKey, session: str | None = None) -> None:
-    session = session or None
     with _meta_lock:
         _meta_gen[0] += 1
         if session is None:
@@ -482,9 +505,7 @@ def _verified_server(skey: _SocketKey) -> _ServerIdentity | None:
     return None
 
 
-def boot_id(*, strict: bool = True) -> str:
-    """The machine's boot id (/proc), read once; unreadable, OSError if `strict`, else
-    'nobootid'."""
+def _boot_id(*, strict: bool) -> str:
     with _meta_lock:
         if _boot_id_cache:
             return _boot_id_cache[0]
@@ -502,13 +523,15 @@ def boot_id(*, strict: bool = True) -> str:
 
 
 def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None = None,
-         env: dict[str, str] | None = None) -> str:
+         env: dict[str, str] | None = None, path: str | None = None) -> str:
     """Run a tmux command, returning stdout. Raises on non-zero exit.
 
     Every tmux call goes through here, so TMUXRC_TMUX_SOCKET (a `tmux -L` socket name)
     points the whole daemon at a server other than the default one: a dev daemon or test
     can then create and kill sessions without touching the user's own server. `prefix`
-    and `env` exist for new_session alone — see there.
+    and `env` exist for new_session alone — see there. `path` is the PATH a command it starts
+    runs on: tmux takes that from the client that asks, over the server's and any `-e`, so
+    without it an agent would run on the daemon's own, which may not have it.
 
     Bounded by a timeout so a wedged tmux (server hang, blocked pipe) can't block the poll
     thread forever and silently freeze all cards (the 'stale, no error' failure). A
@@ -520,6 +543,8 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
         path_env = os.environ.get("PATH") if env is None else env.get("PATH", "")
         # Wrapper launches (systemd-run --scope) resolve tmux themselves against env PATH.
         binary = "tmux" if prefix else _tmux_bin(path_env)
+        if path is not None:
+            env = {**(os.environ if env is None else env), "PATH": path}
         cmd = [*(prefix or []), binary, *(["-L", sock] if sock else []), *args]
         try:
             return subprocess.run(
@@ -544,8 +569,34 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
         raise subprocess.CalledProcessError(returncode=124, cmd=e.cmd) from e
 
 
+def _cached(cache: dict, skey: _SocketKey, key, ttl: float, read: Callable[[], object],
+            *, fresh: bool = False):
+    """`read()`, or (unless `fresh`) its answer from under `ttl` seconds ago while the same
+    verified server still owns the socket. Stored only if that held throughout the read and
+    nothing was invalidated meanwhile; a `read` that raises stores nothing."""
+    live = _verified_server(skey)
+    now = time.monotonic()
+    with _meta_lock:
+        if not fresh and live is not None:
+            hit = cache.get(key)
+            if hit is not None and hit[2] == live and now - hit[1] < ttl:
+                return hit[0]
+        gen = _meta_gen[0]
+    value = read()
+    if live is not None and _verified_server(skey) == live:
+        with _meta_lock:
+            if _meta_gen[0] == gen:
+                at = time.monotonic()
+                if len(cache) >= _ENV_CACHE_MAX:
+                    for k in [k for k, (_, ts, _) in cache.items() if at - ts >= ttl]:
+                        del cache[k]
+                    if len(cache) >= _ENV_CACHE_MAX:
+                        cache.clear()
+                cache[key] = (value, at, live)
+    return value
+
+
 def _env_scope(session: str | None) -> list[str]:
-    session = session or None
     return ["-t", f"={session}"] if session else ["-g"]  # "=": that session exactly
 
 
@@ -568,32 +619,14 @@ def show_env(session: str | None = None, *, fresh: bool = False) -> dict[str, st
     server for display reads; pass fresh=True before mutations, launches, or snapshots."""
     session = session or None
     skey = _socket_key()
-    live = _verified_server(skey)
-    key = (skey, session)
-    now = time.monotonic()
-    with _meta_lock:
-        if not fresh and live is not None:
-            hit = _env_cache.get(key)
-            if hit is not None and hit[2] == live and now - hit[1] < _SHOW_ENV_TTL:
-                return dict(hit[0])
-        gen = _meta_gen[0]
-    try:
+
+    def read() -> dict[str, str]:
         out = _run(["show-environment", *_env_scope(session)])
+        return {k.lstrip("-"): v for k, _, v in (line.partition("=") for line in out.splitlines())}
+    try:
+        return dict(_cached(_env_cache, skey, (skey, session), _SHOW_ENV_TTL, read, fresh=fresh))
     except subprocess.CalledProcessError:
         return {}
-    parsed = {k.lstrip("-"): v for k, _, v in (line.partition("=") for line in out.splitlines())}
-    if live is not None and _verified_server(skey) == live:
-        with _meta_lock:
-            if _meta_gen[0] == gen:
-                at = time.monotonic()
-                if len(_env_cache) >= _ENV_CACHE_MAX:
-                    for k in [k for k, (_, ts, _) in _env_cache.items()
-                              if at - ts >= _SHOW_ENV_TTL]:
-                        del _env_cache[k]
-                    if len(_env_cache) >= _ENV_CACHE_MAX:
-                        _env_cache.clear()
-                _env_cache[key] = (parsed, at, live)
-    return dict(parsed)
 
 
 def server_uid(*, strict: bool = False) -> str:
@@ -613,7 +646,7 @@ def server_uid(*, strict: bool = False) -> str:
     servers and — the case that bit us — start before any exists. A pid CHANGE also
     re-derives: one tmux server is one identity."""
     global _server_uid  # noqa: PLW0603 - the documented cache this function exists to fill
-    boot = boot_id(strict=strict)
+    boot = _boot_id(strict=strict)
     skey = _socket_key()
     now = time.monotonic()
     with _meta_lock:
@@ -693,26 +726,14 @@ def server_running() -> bool:
 def prefix_key() -> str:
     """The tmux prefix key (e.g. 'C-a'), sent in `/api/state` as a compatibility fallback
     for older peers/clients (current clients use `send_prefix`). Falls back to C-b."""
+    def read() -> str:
+        parts = _run(["show-options", "-g", "prefix"]).split()  # e.g. "prefix C-a"
+        return parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
     skey = _socket_key()
-    live = _verified_server(skey)
-    now = time.monotonic()
-    with _meta_lock:
-        if live is not None:
-            hit = _prefix_cache.get(skey)
-            if hit is not None and hit[2] == live and now - hit[1] < _PREFIX_TTL:
-                return hit[0]
-        gen = _meta_gen[0]
     try:
-        out = _run(["show-options", "-g", "prefix"]).strip()  # e.g. "prefix C-a"
-        parts = out.split()
-        key = parts[1] if len(parts) >= 2 and parts[1] != "None" else "C-b"
+        return _cached(_prefix_cache, skey, skey, _PREFIX_TTL, read)
     except subprocess.CalledProcessError:
         return "C-b"
-    if live is not None and _verified_server(skey) == live:
-        with _meta_lock:
-            if _meta_gen[0] == gen:
-                _prefix_cache[skey] = (key, time.monotonic(), live)
-    return key
 
 
 def active_pane_id() -> str | None:
@@ -834,8 +855,22 @@ def find_pane(target: str | None) -> Pane | None:
 def select_pane(pane_id: str) -> None:
     """Make this pane the active one in tmux (focus its window + the pane within it),
     so tapping a card on the phone focuses the same pane on the host."""
-    _run(["select-window", "-t", pane_id])
-    _run(["select-pane", "-t", pane_id])
+    _run(["select-window", "-t", pane_id, ";", "select-pane", "-t", pane_id])
+
+
+def _owned(pid: str) -> str:
+    """The guard for _run_if: process `pid` still owns the pane. tmux reuses pane ids."""
+    return f"#{{==:#{{pane_pid}},{int(pid)}}}"
+
+
+def _run_if(pane_id: str, guard: str, command: str,
+            path: str | None = None) -> list[str] | None:
+    """The output lines of tmux `command`, or None if `guard` declined it. The server checks
+    and runs in one command, so nothing can change in between."""
+    lines = [line for line in _run(["if-shell", "-F", "-t", pane_id, guard, command,
+                                    "display-message -p kept"], path=path).splitlines()
+             if line]
+    return None if lines == ["kept"] else lines
 
 
 def kill_window(pane_id: str, pid: str | None = None) -> list[tuple[str, str]]:
@@ -846,22 +881,19 @@ def kill_window(pane_id: str, pid: str | None = None) -> list[tuple[str, str]]:
     once (watcher.drop_panes) and the next tick evicts it (watcher._gc); a tick already
     running may publish it once more, which the client hides by birth (app.js endPane).
 
-    With `pid`, only while that process still owns the pane: tmux reuses pane ids, and the
-    server checks and kills in one command, so a newer pane under the id is never hit. The
-    command's other branch says when it declined. Returns the panes it killed as (id, pid),
-    listed in the same command as the kill so the set is exact, or [] when it declined."""
+    With `pid`, only while that process still owns the pane. Returns the panes it killed as
+    (id, pid), listed in the same command as the kill so the set is exact, or [] when it
+    declined."""
     kill = (shlex.join(["list-panes", "-t", pane_id, "-F", "#{pane_id} #{pane_pid}"])
             + " ; " + shlex.join(["kill-window", "-t", pane_id]))
-    guard = f"#{{==:#{{pane_pid}},{int(pid)}}}" if pid is not None else "1"
-    out = _run(["if-shell", "-F", "-t", pane_id, guard, kill, "display-message -p kept"])
-    return [tuple(line.split(" ", 1)) for line in out.splitlines() if line not in ("", "kept")]
+    killed = _run_if(pane_id, "1" if pid is None else _owned(pid), kill)
+    return [tuple(line.split(" ", 1)) for line in killed or ()]
 
 
 def kill_pane(pane_id: str, pid: str) -> bool:
-    """Close this one pane, only while `pid` owns it (kill_window's guard), leaving any other
-    the user has put in its window. Whether it was closed."""
-    return not _run(["if-shell", "-F", "-t", pane_id, f"#{{==:#{{pane_pid}},{int(pid)}}}",
-                     shlex.join(["kill-pane", "-t", pane_id]), "display-message -p kept"]).strip()
+    """Close this one pane, only while `pid` owns it, leaving any other the user has put in
+    its window. Whether it was closed."""
+    return _run_if(pane_id, _owned(pid), shlex.join(["kill-pane", "-t", pane_id])) is not None
 
 
 def _literal(arg: str) -> str:
@@ -894,9 +926,46 @@ def rename(pane: Pane, session: str | None, name: str | None) -> bool:
     return True
 
 
+# Where the known agents' own installers and Homebrew put programs. The PATH of a tmux server
+# or a service often lacks some: a Mac's service PATH has no Homebrew, and Claude Code's local
+# install is only ever a shell alias, which no PATH lookup sees.
+AGENT_DIRS = ("~/.local/bin", "~/.claude/local", "~/.opencode/bin", "~/.bun/bin",
+              "/opt/homebrew/bin", "/usr/local/bin")
+
+
+def widened(path: str) -> str:
+    """`path`, then the folders it lacks of AGENT_DIRS and of the daemon's own PATH (but its
+    virtualenv, as in server_env): last, so what the user's own PATH finds always wins."""
+    # A Python outside any virtualenv shares its folder with other programs: /usr/local/bin.
+    venv = os.environ.get("VIRTUAL_ENV") or (sys.prefix if sys.prefix != sys.base_prefix else "")
+    own = os.environ.get("PATH", "").split(os.pathsep)
+    return _extended(path, [*map(os.path.expanduser, AGENT_DIRS),
+                            *(d for d in own if not venv or d != os.path.join(venv, "bin"))])
+
+
+def _extended(path: str, more: list[str]) -> str:
+    """`path`, then each folder of `more` that exists and it lacks."""
+    have = path.split(os.pathsep)
+    extra = [d for d in dict.fromkeys(more) if d and d not in have and os.path.isdir(d)]
+    return os.pathsep.join([path, *extra] if path else extra)
+
+
+def session_path(session: str) -> str | None:
+    """The PATH a command tmux-rc starts in `session` is looked up in, and runs on: the
+    session's own if it sets one, else the server's, widened. None if tmux can't say."""
+    env = show_env(session, fresh=True)
+    return widened(env["PATH"]) if "PATH" in env else server_path()
+
+
 def server_path() -> str | None:
-    """PATH from the tmux SERVER's global environment — the list a new window's command is
-    actually looked up in — or None if tmux can't say.
+    """The PATH a command tmux-rc starts is looked up in: the tmux server's, widened to where
+    agents install."""
+    path = _server_path()
+    return None if path is None else widened(path)
+
+
+def _server_path() -> str | None:
+    """PATH from the tmux SERVER's global environment, or None if tmux can't say.
 
     The daemon rarely starts the server (only new_session with none running, after a
     reboot); it normally connects to whatever is already running. A server started from a
@@ -935,20 +1004,18 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
     arguments are never parsed as shell syntax, but each still goes through _literal."""
     return _run(
         ["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", cwd or "#{session_path}",
-         "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)]
-    ).strip()
+         "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)],
+        path=session_path(session)).strip()
 
 
 def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
     """Restart the pane on `command` in `cwd`, killing what runs in it (-k): the same pane,
-    so its place and card stay. Only while `pid` still owns it, checked and restarted in one
-    command as kill_window does, so a second tap cannot kill the restarted agent. False when
-    it declined."""
+    so its place and card stay. Only while `pid` still owns it, so a second tap cannot kill
+    the restarted agent. False when it declined."""
     restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
                           *([command] if isinstance(command, str) else command)])
-    guard = f"#{{==:#{{pane_pid}},{int(pid)}}}"
-    return "kept" not in _run(["if-shell", "-F", "-t", pane_id, guard, restart,
-                               "display-message -p kept"])
+    session = _run(["display-message", "-p", "-t", pane_id, "#{session_name}"]).strip()
+    return _run_if(pane_id, _owned(pid), restart, path=session_path(session)) is not None
 
 
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
@@ -990,7 +1057,7 @@ def server_env() -> dict[str, str]:
     except (OSError, subprocess.SubprocessError):
         logger.warning("Login shell did not report a PATH; the new tmux server gets the "
                        "daemon's", exc_info=True)
-    return env
+    return env | {"PATH": widened(env.get("PATH", ""))}
 
 
 def new_session(name: str, cwd: str, command: str | list[str] | None = None, window: str = "",
@@ -1004,8 +1071,9 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
     `systemctl --user restart tmux-rc` would kill it along with every session in it.
     `command` (a configured launcher's) runs in the first window, as in new_window; None
     leaves tmux's default, the user's login shell. `env` is server_env() if the caller
-    already has it. `size` (columns, rows) sizes a session no client is attached to, which
-    tmux would otherwise make 80x24; it becomes the session's default-size too."""
+    already has it. On a server already running, the command gets that server's PATH, where it
+    was looked up, then `env`'s. `size` (columns, rows) sizes a session no client is attached
+    to, which tmux would otherwise make 80x24; it becomes the session's default-size too."""
     scope = []
     if os.environ.get("INVOCATION_ID"):  # set by systemd for the units it runs
         # Absolute: _run resolves argv[0] on the login shell's PATH, which may lack it.
@@ -1021,9 +1089,11 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
         argv += ["-n", window]
     if size:
         argv += ["-x", str(size[0]), "-y", str(size[1])]
+    env = server_env() if env is None else env
+    if (path := _server_path()) is not None:
+        env = {**env, "PATH": _extended(path, env.get("PATH", "").split(os.pathsep))}
     try:
-        return _run([*argv, *_argv(command)], prefix=scope,
-                    env=server_env() if env is None else env).strip()
+        return _run([*argv, *_argv(command)], prefix=scope, env=env).strip()
     finally:
         _invalidate_server(_socket_key())
 
@@ -1336,7 +1406,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
     if check_secret:
         # Piggyback the cursor-row capture only when a cheap local foreground sample
-        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` in capture_pane().
+        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` for it.
         before = _tty_state(pane.tty, pane.pid)
         if before and before[0] and before[2] is not None:
             prompt_nonce = os.urandom(16).hex()
@@ -1358,7 +1428,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             pane.__dict__["secret_state"] = False
         elif prompt_out is not None and after == before:
             quiet = after[1] or after[2] != int(pane.pid)
-            val = quiet and _prompt_line(prompt_out)
+            val = quiet and _prompt_line(prompt_out, pane.tty)
             pane.__dict__["secret"] = val
             pane.__dict__["secret_state"] = val
     if mark_dim:
@@ -1630,10 +1700,9 @@ def running_pane(running: dict, birth: str | None = None) -> str | None:
 
 def started_at(ticks: str) -> float:
     """The wall-clock time of a /proc start time (proc_stat's [19], ticks after boot)."""
-    # The boot time as /proc/stat's btime is, now, so it follows a clock change, but asked of
-    # the clocks rather than read from a file: a scratch gallery asks it of every card.
-    booted = time.time() - time.clock_gettime(time.CLOCK_BOOTTIME)
-    return booted + int(ticks) / os.sysconf("SC_CLK_TCK")
+    with open("/proc/stat") as f:
+        btime = next(int(line.split()[1]) for line in f if line.startswith("btime "))
+    return btime + int(ticks) / os.sysconf("SC_CLK_TCK")
 
 
 INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as one
@@ -1650,11 +1719,16 @@ def executable(pid: int | str) -> str:
 
 
 def program(pid: int | str) -> str:
-    """The program a process runs: its argv[0], or the script or -m module an interpreter
+    """The program a process runs (_program), from /proc."""
+    # an empty value counts
+    return _program(proc_read(pid, "cmdline").removesuffix("\0").split("\0"))
+
+
+def _program(argv: list[str]) -> str:
+    """The program a command line runs: its argv[0], or the script or -m module an interpreter
     runs. bun/node: the word after it. Python: past its own switches, which may share a
     dash and take their value attached or as the next word (-umfreehand, -W ignore); inline
     -c code names no program, so the interpreter stands."""
-    argv = proc_read(pid, "cmdline").removesuffix("\0").split("\0")  # an empty value counts
     cmd = os.path.basename(argv[0])
     if cmd in INTERPRETERS:
         return os.path.basename(argv[1]) if len(argv) > 1 else cmd
@@ -1680,7 +1754,7 @@ def ancestors(pid: int):
     while pid > 1:
         yield pid
         try:
-            pid = int(proc_read(pid, "stat").rsplit(")", 1)[1].split()[1])
+            pid = int(proc_stat(pid)[1])
         except (ValueError, IndexError):
             return
 
@@ -1801,7 +1875,7 @@ def send_keys(
             # again, discarding the elapsed-time measurement at the one call that exists
             # purely to be measured. Skipping both leaves the real last chunk's time in
             # place, which is what the Return should be judged against.
-            while b:
+            while i < len(b):
                 j = min(i + _SEND_CHUNK_BYTES, len(b))
                 while j < len(b) and b[j] & 0xC0 == 0x80:  # back off a split code point
                     j -= 1
@@ -1824,8 +1898,6 @@ def send_keys(
                                      if now - at > _ENTER_SETTLE_S]:
                             del _last_paste[dead]
                 i = j
-                if i >= len(b):
-                    break
         else:
             # A Return asked for by NAME is a submit like any other, and the live tools
             # can produce exactly that: the model may return type_in_pane(press_enter=
@@ -2028,12 +2100,10 @@ def set_clipboard_image(png: bytes) -> list[str]:
     with _clip_lock:
         _clip_procs[:] = [p for p in _clip_procs if p.poll() is None]
     env_x = {**os.environ, "DISPLAY": os.environ.get("DISPLAY", ":0")}
-    attempts = [
-        ("wl-copy", ["wl-copy", "-t", "image/png"]),
-        ("xclip", ["xclip", "-selection", "clipboard", "-t", "image/png"]),
-    ]
-    for name, cmd in attempts:
-        if shutil.which(cmd[0]) is None:
+    for cmd in (["wl-copy", "-t", "image/png"],
+                ["xclip", "-selection", "clipboard", "-t", "image/png"]):
+        name = cmd[0]
+        if shutil.which(name) is None:
             continue
         try:
             # These tools serve the clipboard selection: wl-copy stays in the

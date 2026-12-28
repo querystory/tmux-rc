@@ -11,6 +11,8 @@ from unittest import mock
 
 import pytest
 
+from tests.helpers import executable
+
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 
@@ -143,13 +145,11 @@ def test_bash_only_guard_gets_the_edit_tools(tmp_path):
 
 @pytest.mark.parametrize("timer", [0, 1, 4])  # systemctl is-enabled: enabled, disabled, no unit
 def test_check_reports_the_digest_timer(tmp_path, timer):
-    stub, log = tmp_path / "bin/systemctl", tmp_path / "systemctl.log"
-    stub.parent.mkdir()
-    stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\ncase "$*" in *.timer) exit {timer};; esac\n')
-    stub.chmod(0o755)
-    gh = stub.with_name("gh")  # never run: asking it can refresh, and so rotate, its login
-    gh.write_text(f"#!/bin/sh\necho gh ran >> {log}\n")
-    gh.chmod(0o755)
+    log = tmp_path / "systemctl.log"
+    stub = executable(tmp_path / "bin/systemctl", f'#!/bin/sh\necho "$@" >> {log}\n'
+                      f'case "$*" in *.timer) exit {timer};; esac\n')
+    # Never run: asking gh can refresh, and so rotate, its login.
+    executable(stub.with_name("gh"), f"#!/bin/sh\necho gh ran >> {log}\n")
     (tmp_path / ".local/bin").mkdir(parents=True)
     (tmp_path / ".local/bin/agent-history").touch()
     path = str(stub.parent)
@@ -181,9 +181,7 @@ def test_other_history_hooks(tmp_path, harness, installed, configured):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     if installed:
-        cli = bin_dir / harness
-        cli.write_text("#!/bin/sh\nexit 0\n")
-        cli.chmod(0o755)
+        executable(bin_dir / harness, "#!/bin/sh\nexit 0\n")
     custom, xdg = tmp_path / "custom-freehand", tmp_path / "custom-config"
     # A stale default-home hook must not satisfy a custom home's check.
     if harness == "freehand":

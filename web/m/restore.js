@@ -2,21 +2,21 @@
 // died, grouped as tmux had it, sessions over windows over panes, each pane ticked by the
 // daemon's default. Nothing comes back without the tap that names the count. `mount` is the
 // list's row that opens the view; `card` is the view's body, which app.js places.
-import { since, home } from "/m/pane-model.js";
+import { esc, since, home } from "/m/pane-model.js";
 
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => `&#${c.charCodeAt(0)};`);
 const key = (wid, p) => `${wid}:${p.index}`;
 const WORKING = new Set(["running", "compacting"]); // mid-task when tmux died: an idle time would read 0s
 
-export function setupRestore({ mount, request, slow, logos, licon, notice, running, open, opened, closed }) {
+export function setupRestore({ mount, request, slow, logos, licon, notice, running, open, opened, closed, live = (paint) => paint() }) {
   let offer = null, picked = new Map(), pending = false;
   const card = document.createElement("div");
   card.className = "restore-card";
   mount.onclick = open;
 
   const panesOf = (s) => s.windows.flatMap(w => offer.windows[w.id].panes.map(p => [w.id, p]));
-  const restorable = () => Object.entries(offer.windows).flatMap(([wid, w]) =>
-    w.panes.filter(p => !p.blocked && picked.get(key(wid, p))).map(p => [wid, p]));
+  const allPanes = (o) => Object.entries(o?.windows || {}).flatMap(([wid, w]) => w.panes.map(p => [wid, p]));
+  const chosenOf = (panes) => panes.filter(([w, p]) => !p.blocked && picked.get(key(w, p)));
+  const restorable = () => chosenOf(allPanes(offer));
 
   const paneRow = (w, p) => `<label class="restore-pane${p.blocked ? " blocked" : ""}">
     <input type="checkbox" data-key="${esc(key(w, p))}"${picked.get(key(w, p)) && !p.blocked ? " checked" : ""}${p.blocked ? " disabled" : ""}>
@@ -35,7 +35,7 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
     const head = '<div class="landing-head"><h2>Restore your workspace</h2></div>';
     if (!offer) { card.innerHTML = `${head}<p class="muted">Nothing to restore.</p>`; return; }
     const chosen = restorable(), agents = chosen.filter(([, p]) => p.binding).length;
-    const sessions = offer.sessions.filter(s => panesOf(s).some(([w, p]) => !p.blocked && picked.get(key(w, p))));
+    const sessions = offer.sessions.filter(s => chosenOf(panesOf(s)).length);
     const ago = since({ state_since: offer.died_at }, Date.now());
     const what = `${agents ? `${agents} agent${agents === 1 ? "" : "s"}` : `${chosen.length} pane${chosen.length === 1 ? "" : "s"}`} in ${sessions.length} session${sessions.length === 1 ? "" : "s"}`;
     // The folded rail shows only the icon, so the name rides on the button itself.
@@ -44,7 +44,7 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
     mount.setAttribute("aria-label", mount.title);
     card.innerHTML = `${head}<p class="muted">tmux stopped ${esc(ago)} ago. Pick what comes back; agents resume into their conversations.</p>
       ${offer.sessions.map(s => {
-        const rows = panesOf(s), open = rows.filter(([w, p]) => !p.blocked && picked.get(key(w, p))).length;
+        const rows = panesOf(s), open = chosenOf(rows).length;
         const live = rows.filter(([, p]) => !p.blocked).length;
         return `<details class="restore-session" data-name="${esc(s.name)}"${shut.has(s.name) ? "" : " open"}>
           <summary><input type="checkbox" data-session="${esc(s.name)}" aria-label="All of ${esc(s.name)}"${open && open === live ? " checked" : ""}
@@ -98,7 +98,7 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
   });
 
   let asked = 0, asks = 0;
-  const targets = (o) => new Map(o ? Object.entries(o.windows).flatMap(([wid, w]) => w.panes.map(p => [key(wid, p), p.resume_from || ""])) : []);
+  const targets = (o) => new Map(allPanes(o).map(([w, p]) => [key(w, p), p.resume_from || ""]));
   async function refresh() {
     if (pending) return;
     asked = Date.now();
@@ -113,10 +113,10 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
     const before = targets(offer);
     offer = next;
     const changed = offer?.server !== was;
-    if (changed) picked = new Map(offer ? Object.entries(offer.windows).flatMap(([wid, w]) => w.panes.map(p => [key(wid, p), p.default])) : []);
+    if (changed) picked = new Map(allPanes(offer).map(([w, p]) => [key(w, p), p.default]));
     // A pick was for the account its note named: one whose account changed is picked again or not at all.
     else for (const [k, to] of targets(offer)) if (before.has(k) && before.get(k) !== to) picked.delete(k);
-    render();
+    live(render); // it stands above the list
     if (!offer) closed(); // a spent offer, or a link to one, shows the dashboard
     else if (changed && !running()) opened();
   }

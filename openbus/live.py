@@ -28,7 +28,6 @@ import uuid
 from collections import deque
 from datetime import UTC, datetime
 from pathlib import Path
-from types import SimpleNamespace
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
@@ -51,7 +50,7 @@ from .classify import _host_tool, _load_prompt, _visible
 from .config import env_flag
 from .expunge import codex_names, codex_status_line, codex_status_segments, codex_thread
 from .live_chat import TURNS_KEPT, TURNS_QUEUED
-from .live_providers import KEYS, LiveModel
+from .live_providers import KEYS, LiveModel, ToolCall
 
 logger = logging.getLogger(__name__)
 
@@ -252,10 +251,7 @@ def _screen_tail(watcher, pane_id: str) -> str:
     shows it: the agent's greyed input suggestion dropped and our ⟪dim⟫ markers off. A
     text chat model quotes what it is given, so marked text came back into the replies the
     user reads. Empty if none captured yet."""
-    hist = watcher.snapshots.get(pane_id) or []
-    if not hist:
-        return ""
-    lines = _visible(hist[-1]["text"] or "").rstrip().splitlines()[-SCREEN_TAIL_LINES:]
+    lines = _visible(_screen(watcher, pane_id)).rstrip().splitlines()[-SCREEN_TAIL_LINES:]
     return tmux.tail_marked("\n".join(lines), SCREEN_TAIL_CHARS)  # cut on a line boundary
 
 
@@ -277,9 +273,9 @@ def _pane_name(d: dict, digest: list[dict] = ()) -> str:
     """A pane's user-facing identity as the phone's list row shows it: its name (paneName's
     rungs: the agent's own title, else the window label), its tool and its session chip,
     `example-app · codex in example-app`. The prompt lists it and the model names it so, and
-    the card and Open button read the same as the reply above them. The window number (the row's
-    small print, "Window 7") is added only when another pane in `digest` reads the same, so
-    two "tests" panes stay tellable apart. Splits of one window share even that, as their
+    the card and Open button read the same as the reply above them. The window number
+    is added only when another pane in `digest` reads the same, so two "tests" panes stay
+    tellable apart. Splits of one window share even that, as their
     rows do; the card's Open button shows which, and the audit has the pane address. Newlines
     collapse so a stray title can't split the heading."""
     def base(p: dict) -> str:
@@ -412,9 +408,8 @@ def _pane_context(watcher, screens: str) -> str:
     digest = watcher.digest()
     tails: dict[str, str] = {}
     if screens == "active":
-        for d in digest:
-            if d.get("tmux_active"):
-                tails[d["pane_id"]] = _screen_tail(watcher, d["pane_id"])
+        tails = {d["pane_id"]: _screen_tail(watcher, d["pane_id"])
+                 for d in digest if d.get("tmux_active")}
     elif screens == "all":
         # Allocate SCREEN_BUDGET_CHARS priority-first — the active pane, then panes at
         # work, then the least-idle — but RENDER in digest order, which is tmux's own
@@ -468,7 +463,7 @@ def _scratch_index(watcher, *, fresh: bool = False) -> str:
     if fresh:
         listed.sort(key=lambda i: -(i["created"] if i.get("stamped") is None else i["stamped"]))
     listed = listed[:SCRATCH_INDEX]
-    scratch.resolve(listed, list(watcher.states), [], pane_finder(watcher),
+    scratch.resolve(listed, list(watcher.states), [], lambda e: running_pane(e, watcher),
                     wait=not fresh)  # read once a connection, so never half known
     digest = watcher.digest()
     panes = {d["pane_id"]: d for d in digest}
@@ -547,8 +542,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     if fc.name == "send_image_to_pane" and isinstance(fc.args, dict):
         pinned = meter.image(fc.args.get("image_number"))
         if pinned:  # a bad or aged-out number stays as asked, and is refused at dispatch
-            call = SimpleNamespace(
-                id=fc.id, name=fc.name, args={**fc.args, "image_number": pinned[0]})
+            call = ToolCall(fc.id, fc.name, {**fc.args, "image_number": pinned[0]})
     # The name is provider data: anything but a known string (a list is unhashable) is
     # refused here, before it can reach a set lookup.
     known = isinstance(fc.name, str) and fc.name in _TOOLS
@@ -863,7 +857,7 @@ async def _approved(
         summary = f"Resume {entry.get('title') or args.get('session_id')}"
         if entry:  # titles repeat: the card also says which tool, where, when, and which id
             card["session"] = {
-                "tool": entry.get("harness"), "cwd": _home_relative(entry.get("cwd") or ""),
+                "tool": entry.get("harness"), "cwd": accounts.tilde(entry.get("cwd") or ""),
                 "last_active": entry.get("last_active"), "id": entry["session_id"][:8]}
     elif fc.name == "press_key":
         summary = f"Press {args.get('key')} in {pane}"
@@ -942,25 +936,19 @@ def _keystrokes(fc, pane_id: str) -> tuple[tuple | None, str | None, bool]:
     "what" for the audit/feed, whether it counts as submitted); send_args None when it is
     malformed, which _dispatch rejects and a consent card does not draw as an action."""
     args = fc.args if isinstance(fc.args, dict) else {}
-    raw_pane_id = args.get("pane_id")
-    send_args = what = None
-    submitted = False
     if fc.name == "type_in_pane" and (typed := _typed(args)):
-        text, raw_enter = typed
-        send_args = (pane_id, text, raw_enter, True)  # literal text
-        what, submitted = text, raw_enter
-    elif (
+        text, enter = typed
+        return (pane_id, text, enter, True), text, enter  # literal text
+    if (
         fc.name == "press_key"
-        and isinstance(fc.args, dict)
-        and isinstance(raw_pane_id, str)
+        and isinstance(args.get("pane_id"), str)
         and isinstance(args.get("key"), str)
         and not (set(args) - {"pane_id", "key"})
     ):
         key = KEYS.get(args["key"])
-        if key:
-            send_args = (pane_id, key, False, False)  # named key, not literal, no auto-Enter
-            what, submitted = f"[{key}]", key == "Enter"
-    return send_args, what, submitted
+        if key:  # named key, not literal, no auto-Enter
+            return (pane_id, key, False, False), f"[{key}]", key == "Enter"
+    return None, None, False
 
 
 async def _dispatch(
@@ -1337,7 +1325,7 @@ async def _find_sessions(_websocket, args: dict, watcher, rec: dict) -> dict:
                 **({"running_unknown": True} if s.get("running_unknown") else {}),
             })
         # The path, shortened under home, so two repos with one name stay distinct.
-        results.append({"repo": _home_relative(p["repo"]), "sessions": sessions})
+        results.append({"repo": accounts.tilde(p["repo"]), "sessions": sessions})
     ids = [s["session_id"] for r in results for s in r["sessions"]]
     rec.update(results=len(ids), top=",".join(ids[:3]))
     return {"status": "ok", "results": results}
@@ -1353,41 +1341,29 @@ _resume_lock = asyncio.Lock()
 _resumed: dict[str, tuple[str, str, dict, str | None]] = {}
 
 
-def pane_finder(watcher):
-    """running_pane for one look over many sessions (a scratch gallery's cards): each
-    process's Codex config dir read once, not once a session for every Codex pane."""
-    home_of = functools.cache(_home_of)
-    return lambda entry: running_pane(entry, watcher, home_of=home_of)
-
-
-def running_pane(entry: dict, watcher, account: str | None = None, home_of=None) -> str | None:
+def running_pane(entry: dict, watcher, account: str | None = None) -> str | None:
     """The pane a running agent-history session is in, in THIS tmux server, or None.
     Blocking (it may ask tmux): the scratch gallery shares it. A Codex thread is in the pane
     showing it even when no process holds it (another CODEX_HOME's app-server has exited).
     With `account`, the copy in that config dir is meant, whichever the index names."""
-    home_of = home_of or _home_of
     running = entry.get("running") or {}
     pane = (at := running.get("tmux_pane")) and tmux.running_pane(running, watcher.pane_birth(at))
     if entry.get("harness") == "codex":
         home = account or (entry.get("source") or "").rpartition("/sessions/")[0]
         home = Path(plan_usage.canonical(home)).resolve() if home else None
         # agent-history pairs a client with a held thread by id alone: it may run the copy.
-        if not (pane and _codex_in(str(running["pid"]), home, home_of)):
-            pane = _codex_pane(watcher, entry, home, home_of)
+        if not (pane and _codex_in(str(running["pid"]), home)):
+            pane = _codex_pane(watcher, entry, home)
     return pane or None
 
 
-def _home_of(pid: str) -> Path:
-    """The config dir the Codex at or under this process runs on, through any link."""
-    return plan_usage.home("codex", plan_usage.pane_env(pid, "codex")).resolve()
+def _codex_in(pid: str | None, home: Path | None) -> bool:
+    """Whether the Codex at or under this process runs on `home`, through any link; None is any."""
+    return home is None or (bool(pid) and plan_usage.home(
+        "codex", plan_usage.pane_env(pid, "codex")).resolve() == home)
 
 
-def _codex_in(pid: str | None, home: Path | None, home_of=_home_of) -> bool:
-    """Whether the Codex at or under this process runs on `home`; None is any."""
-    return home is None or (bool(pid) and home_of(pid) == home)
-
-
-def _codex_pane(watcher, entry: dict, home: Path | None, home_of=_home_of) -> str | None:
+def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
@@ -1397,8 +1373,7 @@ def _codex_pane(watcher, entry: dict, home: Path | None, home_of=_home_of) -> st
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
-    codex = {p: title for p, title in codex.items()
-             if _codex_in(watcher.pane_birth(p), home, home_of)}
+    codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
     panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
     if not panes and home:
         shown, names = codex_status_line(home), codex_names(home)
@@ -1412,11 +1387,6 @@ def _screen(watcher, pane_id: str) -> str:
     and drops panes while this runs)."""
     hist = watcher.snapshots.get(pane_id)
     return (hist and hist[-1]["text"]) or ""
-
-
-def _home_relative(path: str) -> str:
-    home = os.path.expanduser("~")
-    return "~" + path[len(home):] if path.startswith(home + "/") else path
 
 
 async def _resume_session(websocket, args: dict, watcher, rec: dict) -> dict:
@@ -1462,7 +1432,7 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
     if entry is None:
         return {"status": "rejected", "reason": "unknown session"}
     argv, cwd = entry.get("resume_argv") or [], entry.get("cwd") or ""
-    rec.update(tool=argv[0] if argv else "-", cwd=_home_relative(cwd))
+    rec.update(tool=argv[0] if argv else "-", cwd=accounts.tilde(cwd))
 
     # Never start a second process on a live session's transcript — including when
     # agent-history couldn't tell whether one is running.
