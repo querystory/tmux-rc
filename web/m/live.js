@@ -13,7 +13,6 @@ import { bargeIn, FRAME_S } from "/m/bargein.js";
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
 const PLAYBACK_RATE = 24000; // Rate of the PCM the server streams back.
 const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's speech drops.
-const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-14 dB).
 const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
 const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
 const HOLD_MAX_S = 2; // The most held while waiting on the mic: a network burst, not a backlog.
@@ -390,10 +389,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // Voice that came while the user still talks is the cut reply going on, not an answer.
     if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
     if (act) logTalkOver(current, act);
-    if (act === "duck") volume(current, DUCK_GAIN);
-    else if (act === "release") volume(current, 1);
-    else if (act === "stop") {
-      volume(current, 1);
+    if (act === "stop") {
       if (voiced) {
         silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
         current.cutFor = 0;
@@ -404,14 +400,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // on the server's side of the wire). mic_ms places it on mic.wav's clock (not the server's
   // t_ms): the PCM sent on this socket up to the triggering frame. A marker without it has no
   // place in the saved audio: its frame was never sent (mute, backpressure), or none caused it.
-  function logTalkOver(current, act, fromMic = true) {
+  function logTalkOver(current, act) {
     // Held with the batch its triggering block is in, and told once that batch is sent.
     const mic_ms = Math.round((current.micSent + current.micPending) * 1000 / CAPTURE_RATE);
     // late_ms: how long after its triggering sample was captured the phone acted (the block
     // can wait behind a busy page); see live-mode.md for when mic_ms + late_ms places the act.
     const late_ms = Math.round(late(current) * 1000);
-    // A change no mic block caused (a mute, a stall's reset) has no place and no delay.
-    (current.marks ||= []).push(fromMic ? { act, mic_ms, late_ms } : { act });
+    (current.marks ||= []).push({ act, mic_ms, late_ms });
   }
   // The held markers, with their place in mic.wav once their batch went out (`sent`), or
   // without it when the batch was discarded (mute, backpressure, a closing socket).
@@ -429,13 +424,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // again, says the user is done.
   function resumed(current) {
     current.opening = []; current.openingS = 0; current.paused = 0; current.cutFor = 0;
-    current.bargeIn.quiet(true); unduck(current); current.lastChunk = null;
+    current.bargeIn.quiet(true); current.lastChunk = null;
     current.heardAt = Date.now();
-  }
-  function unduck(current) {  // full volume, said so if it was lowered
-    if (!current.duck) return;
-    if (current.duck.gain.value < 1) logTalkOver(current, "release", false);
-    volume(current, 1);
   }
   // The user has finished (or muted): drop the cut reply only until its voice falls silent,
   // at once when it already has.
@@ -451,20 +441,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.discard = opening.length || current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
     for (const [data, rate] of opening) { try { playAudio(current, data, rate); } catch {} }
   }
-  function volume(current, gain) {  // what has not played yet plays at the new volume
-    const now = current.play.currentTime, was = current.duck.gain.value;
-    current.rendered = current.rendered.flatMap((s) => s.end <= now ? [s] : s.at >= now
-      ? [{ ...s, level: s.level * gain / was }]  // a piece playing now: split where it changed
-      : [{ ...s, end: now }, { ...s, at: now, level: s.level * gain / was }]);
-    current.duck.gain.value = gain;
-  }
   // How long ago the mic block now being handled was captured.
   const late = (current) => Math.max(0, (current.capture?.currentTime ?? 0) - (current.capturedUntil ?? Infinity));
   function recent(current) {
     const now = current.play?.currentTime;
     return (current.rendered = current.rendered.filter((s) => now <= s.end + ECHO_TAIL_S));
   }
-  // Muted, or on a new connection, nobody is talking over Live: nothing stays ducked or
+  // Muted, or on a new connection, nobody is talking over Live: nothing stays
   // dropped, and what the detector learned of the room stays.
   function unheard(current, fresh = false) {
     // Voice held while the user was audible is the old reply: neither it nor its pause opens.
@@ -474,9 +457,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.bargeIn.quiet();
     if (fresh) {  // a new socket: a new recording, which owes nothing to the old one's markers
       current.marks = []; current.clearPending?.(); current.clearFrame?.();  // its mic audio too
-      volume(current, 1); current.discard = 0; current.opening = [];
+      current.discard = 0; current.opening = [];
     } else {
-      unduck(current); tellMarks(current, false);  // a mute: no mic frame placed it
+      tellMarks(current, false);  // a mute: no mic frame placed it
       reopen(current);
     }
   }
@@ -583,7 +566,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.output.pause(); current.output.srcObject = null;
       }
       current.destination?.stream.getTracks().forEach((track) => track.stop());
-      current.destination?.disconnect(); current.duck?.disconnect();
+      current.destination?.disconnect();
       current.nodes.forEach((node) => { try { node.disconnect(); } catch {} });
       silence(current);
       current.capture?.close().catch(() => {});
@@ -636,12 +619,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
     const source = current.play.createBufferSource(); source.buffer = buffer;
     source.level = Math.sqrt(channel.reduce((sum, v) => sum + v * v, 0) / (channel.length || 1));
-    source.connect(current.duck || current.destination); current.queued.add(source);
+    source.connect(current.destination); current.queued.add(source);
     source.onended = () => current.queued.delete(source);
     current.playAt = Math.max(current.playAt, current.play.currentTime);
     source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
     if (current.talkOver) recent(current).push({ at: source.at, end: current.playAt, voiced: !silent,
-      level: source.level * current.duck.gain.value });
+      level: source.level });
   }
   async function capture(current) {
     // See lm-tap-at.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.
@@ -746,7 +729,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       let message; try { message = JSON.parse(data); } catch { return; }
       if (message.type === "status") {
         if (current.held && current.dirty && current.proposals.size && message.status === "connecting") return revive(current, true);
-        current.frameMs = message.frame_ms; current.talkOver = message.talk_over === "phone" && !!current.duck;
+        current.frameMs = message.frame_ms; current.talkOver = message.talk_over === "phone" && !!current.capture;
         current.up = true; current.listening = message.status === "listening";
         if (!current.listening) drop(current);
         current.held = message.status === "reconnecting"; current.dirty = false; // see viewing()
@@ -830,7 +813,6 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       // One duplex graph drives real assistant playback through an audio element.
       current.play = current.capture = new AudioContext();
       current.destination = current.capture.createMediaStreamDestination();
-      current.duck = current.capture.createGain(); current.duck.connect(current.destination);
       current.output = new Audio(); current.output.srcObject = current.destination.stream;
       // A second resume/play can succeed while an earlier request stays pending.
       // Observe actual state changes instead of awaiting those original promises.
