@@ -11,7 +11,8 @@ direct dashboard controls.
 
 Install tmux 3.4 or newer, Python 3.12 or newer, and [uv](https://docs.astral.sh/uv/).
 Keep an existing tmux session running, or start one and launch your preferred agent.
-Get a key from [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys), then:
+Get a key from [openrouter.ai/settings/keys](https://openrouter.ai/settings/keys), then, in a
+terminal outside tmux (a model reads every tmux pane, so it would read a key typed in one):
 
 ```bash
 export OPENROUTER_API_KEY=your-key

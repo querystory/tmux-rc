@@ -78,6 +78,7 @@ class _Chat:
     wire format and supplies _user / _model / _complete / _results."""
 
     images = True  # both vendors' chat models take image parts
+    cost: float | None = None  # USD so far, from a provider that says it
 
     def __init__(self, model: LiveModel, system: str) -> None:
         self.model, self.system, self.history = model, system, []
@@ -165,7 +166,7 @@ class _Chat:
                     self._model(_FAILED)
                     break
                 self._usage = [a + b for a, b in zip(self._usage, usage, strict=True)]
-                yield Event("usage", usage=Split(*self._usage))
+                yield Event("usage", usage=Split(*self._usage), cost=self.cost)
                 if not (reply or calls):
                     if acted and not asked:
                         asked = True
@@ -309,7 +310,7 @@ class _OpenRouter(_Chat):
         super().__init__(model, system)
         self._client = client
         self._tools = [{"type": "function", "function": d} for d in tools()]
-        self.cost = 0.0  # USD, as OpenRouter priced each request
+        self.cost = 0.0
 
     def _user(self, text: str, images=()) -> None:
         self.history.append({"role": "user", "content": [

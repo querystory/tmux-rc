@@ -110,11 +110,12 @@ class _LiveUsage:
     def __init__(self, rates: live_providers.Split) -> None:
         self.rates = rates
         self.split = live_providers.Split(*[0] * len(rates))
+        self.billed: float | None = None
 
-    def set(self, split: live_providers.Split) -> None:
-        """Take the provider's latest CUMULATIVE Split — overwrite, don't sum: the last
-        event of a connection carries its totals."""
-        self.split = live_providers.Split(*split)
+    def set(self, split: live_providers.Split, billed: float | None = None) -> None:
+        """Take the provider's latest CUMULATIVE Split, and its own price where it says one:
+        overwrite, don't sum: the last event of a connection carries its totals."""
+        self.split, self.billed = live_providers.Split(*split), billed
 
     @property
     def cached(self) -> int:
@@ -133,6 +134,8 @@ class _LiveUsage:
         return self.split.text_out + self.split.audio_out
 
     def cost(self) -> float:
+        if self.billed is not None:
+            return self.billed
         return sum(n / 1e6 * rate for n, rate in zip(self.split, self.rates, strict=True))
 
 
@@ -1774,7 +1777,7 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
     try:
         async for ev in session.events():
             if ev.kind == "usage":
-                meter.usage.set(ev.usage)
+                meter.usage.set(ev.usage, ev.cost)
             elif ev.kind == "tool_call":
                 meter.note(f"[typed] {ev.call.args}")
                 await then(_handle_tool_call(  # the request it came in, however long it waits

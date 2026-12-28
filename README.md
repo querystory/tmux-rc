@@ -19,7 +19,8 @@ install](#run-it-as-a-service)).
 ## Quick start
 
 Two lines, on the machine where your tmux runs, with a key from
-[openrouter.ai/settings/keys](https://openrouter.ai/settings/keys):
+[openrouter.ai/settings/keys](https://openrouter.ai/settings/keys). Use a terminal outside tmux:
+tmux-rc has a model read every tmux pane, and a key typed in one would be read too.
 
 ```bash
 export OPENROUTER_API_KEY=your-key
@@ -58,7 +59,8 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 ```
 
 **No key at all?** `TMUXRC_NO_LLM=1` in their place runs heuristics-only: every pane, its live
-terminal and manual control, with limited status hints, and no pane text sent to any model.
+terminal and manual control, with limited status hints, and no model reading the panes. Chat and voice stay off too, unless
+you turned them on with your own keys.
 
 ### Install it from a clone
 
@@ -472,7 +474,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model; on OpenRouter, any of its model ids works too. A comparison's quick read uses `gemini-3.8-flash` instead (its box says about what one costs), or a compatible endpoint's own model where one is set |
-| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio |
+| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio, or OpenRouter when its key is the only one set |
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
 | `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
@@ -537,7 +539,7 @@ classifier error and uses heuristics. Live Mode uses its own settings.
 The scheduled digest uses the same configured endpoint and model, and defaults to a
 600-second HTTP timeout when `TMUXRC_LLM_TIMEOUT_MS` is unset. Its Gemini-only model
 and thinking overrides apply on the legacy route. An empty `TMUXRC_LLM_API=` (or any
-other blank value) leaves the Vertex route in place.
+other blank value) leaves the Vertex, AI Studio or OpenRouter route in place.
 
 ### What it costs
 

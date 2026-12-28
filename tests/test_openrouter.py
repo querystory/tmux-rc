@@ -107,6 +107,8 @@ def test_an_unused_key_says_what_keeps_it_unused(monkeypatch):
 
 def test_the_key_alone_turns_on_chat_and_voice(monkeypatch):
     assert L.enabled()
+    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([  # left from keys since removed
+        {"label": "Gemini 3 Flash", "model": "example", "backend": "vertex-chat"}]))
     assert L.pick(None) is G.VIA_OPENROUTER and L.pick(None, text=True) is P.OPENROUTER_CHAT
     monkeypatch.setenv("TMUXRC_LIVE_MODE", "0")
     assert not L.enabled()
@@ -148,7 +150,17 @@ def test_chat_wire_shapes():
     assert body["messages"][2] == CALL  # whole: the model's signed reasoning goes back with it
     assert body["messages"][3] == {"role": "tool", "tool_call_id": "c1",
                                    "content": '{"status": "sent"}'}
-    assert chat.cost == 0.75
+    client.answers.append(answer("Hello.", cost=0.25))
+
+    async def turn():
+        await chat.send_text("hi")
+        async for event in chat.events():
+            if event.kind == "usage":
+                return event
+    usage = L._LiveUsage(P.OPENROUTER_CHAT.rates)
+    event = asyncio.run(turn())
+    usage.set(event.usage, event.cost)
+    assert usage.cost() == 1.0  # what was billed, not the rate card
 
 
 def test_chat_out_of_credits_ends_it_in_plain_words():
@@ -185,15 +197,16 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
     s.meter.end_turn = lambda: end_turn() or s.spoke.put_nowait(1)
 
     async def go():
-        worker = asyncio.create_task(s.execute())
+        workers = [asyncio.create_task(w) for w in s.workers()]
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
         await asyncio.wait_for(s.spoke.get(), 5)
         await s.send_text("and now?")  # typed: the next request, on the same conversation
         client.answers.append(answer("Passed."))
         await asyncio.wait_for(s.spoke.get(), 5)
-        worker.cancel()
-        await asyncio.gather(worker, *L._tasks, return_exceptions=True)
+        for worker in workers:
+            worker.cancel()
+        await asyncio.gather(*workers, *L._tasks, return_exceptions=True)
     asyncio.run(go())
     assert "User: Tell the shell to run make." in client.messages(0)[1]["content"][0]["text"]
     assert [args[:2] for args in typed] == [("%1", "make")]
@@ -204,6 +217,26 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
     assert s.meter.usage.cost() == 0.75
 
 
+def test_a_request_made_while_another_is_worked_keeps_its_own_words(monkeypatch):
+    s = relayed(Client())
+    s.SETTLED_SECONDS = 0.05
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.3)
+
+    async def go():
+        collector = asyncio.create_task(s.collect())  # with nothing working them yet
+        for id_, words in (("d1", "check the shell"), ("d2", "read the report"), ("d3", "")):
+            s.said("user", words, new=True)
+            s.handed_off({"delegation": {"id": id_}})
+            await asyncio.sleep(0.2)
+        await asyncio.sleep(0.3)
+        collector.cancel()
+    asyncio.run(go())
+    queued = [s.work.get_nowait() for _ in range(s.work.qsize())]
+    assert [(d, t.partition("]\n")[2]) for d, t, _ in queued] == [
+        ("d1", "User: check the shell"), ("d2", "User: read the report")]
+    assert [(e["delegation_id"], e["content"]) for e in s.ws.sent] == [("d3", s.UNHEARD)]
+
+
 def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):
     s = relayed(Client())
     monkeypatch.setattr(G, "backend_instructions", lambda _watcher: "the panes now")
@@ -211,13 +244,16 @@ def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):
     asyncio.run(s.send_context("[tmux update] pane %1 screen"))
     assert s.chat.system == "the panes now"
     assert list(s.chat._context) == ["[tmux update] pane %1 screen"]
-    assert not s.ws.sent  # OpenRouter refuses a change to the delegation
+    s.pane_hints = {}  # every pane is news now
+    asyncio.run(s.send_context("[tmux update] pane %1 screen again"))
+    assert not s.ws.sent  # a change to the delegation is refused, a hint may return as speech
 
 
 @pytest.mark.parametrize("code, says", [
     ("credit_balance_exhausted", "out of credits at OpenAI"), ("other_code", "other_code")])
 def test_a_voice_session_starts_in_client_mode_and_its_refusal_is_readable(monkeypatch, code, says):
     wire, opened = Connection({"type": "error", "error": {"code": code}}), []
+    monkeypatch.setenv("TMUXRC_GPT_LIVE_INPUT_PER_M", "")  # a direct session's setting
     monkeypatch.setattr(G.websockets, "connect", lambda url, **kw: opened.append((url, kw)) or wire)
     meter = L._Meter("test", "test", G.VIA_OPENROUTER)
     with pytest.raises((P.Unreachable, G.ProviderError), match=says):

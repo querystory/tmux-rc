@@ -30,7 +30,7 @@ def unset() -> str | None:
     """Why no quick read can be made here, or None."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return "Quick read needs a model, and TMUXRC_NO_LLM turns them off."
-    if llm.endpoint() or any(
+    if llm_compatible.openrouter_key() or llm_compatible.classifier_configured() or any(
             os.environ.get(k) for k in ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY")):
         return None
     return ("Quick read needs a model key. Set OPENROUTER_API_KEY or GEMINI_API_KEY, then "

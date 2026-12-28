@@ -185,21 +185,21 @@ _CHAT_DEFAULT = [
 ]
 
 
-# What takes both defaults' place on an OpenRouter key alone: the same chat model, there. Its
-# voice is GPT-Live, which is never in the table (live.offered).
+# The whole table on an OpenRouter key alone: the same chat model, there. Every configured entry
+# needs a provider's own key, and voice is GPT-Live, which is never in the table (live.offered).
 OPENROUTER_CHAT = LiveModel("Gemini 3 Flash", "google/gemini-3-flash-preview", "openrouter-chat",
                             _CHAT_DEFAULT[0].rates)
 
 
 def models() -> list[LiveModel]:
     """The configured table. Re-read per call (cheap) so it tracks env like enabled()."""
-    default, chat = (([], [OPENROUTER_CHAT]) if llm_compatible.openrouter_key()
-                     else (_DEFAULT, _CHAT_DEFAULT))
-    table = json_list("TMUXRC_LIVE_MODELS", default, _coerce)
+    if llm_compatible.openrouter_key():
+        return [OPENROUTER_CHAT]
+    table = json_list("TMUXRC_LIVE_MODELS", _DEFAULT, _coerce)
     if len({m.label for m in table}) != len(table):
         logger.warning("TMUXRC_LIVE_MODELS has duplicate labels; using defaults")
-        table = default
-    return table if any(m.text for m in table) else table + chat
+        table = _DEFAULT
+    return table if any(m.text for m in table) else table + _CHAT_DEFAULT
 
 
 # Named keys press_key can send — a fixed whitelist, mapped to the tmux key names
@@ -412,7 +412,8 @@ class Event:
     """One provider-neutral thing the model did. `kind` is one of: audio (24 kHz PCM16 in
     `data`), transcript (`role` user|model + `text`), tool_call (`call`), turn_complete,
     interrupted (the user barged in — stop playback), usage (`usage`: a Split of token
-    counts, CUMULATIVE for the connection; the *_in fields EXCLUDE the cached ones)."""
+    counts, CUMULATIVE for the connection; the *_in fields EXCLUDE the cached ones, and
+    `cost` their USD so far where the provider says it, in place of the entry's rates)."""
 
     kind: str
     data: bytes | None = None
@@ -420,6 +421,7 @@ class Event:
     text: str | None = None
     call: ToolCall | None = None
     usage: Split | None = None
+    cost: float | None = None
 
 
 # Named for how it reads at the call site (`live_providers.Unreachable`), where the

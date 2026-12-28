@@ -181,6 +181,8 @@ class Usage:
         self.final = False
         self.seen = set()
         self.long_context_pricing = backend == BACKEND
+        if backend is None:  # priced by who serves it (relayed), so by no rates of ours
+            return
         # A backend override must carry its own rates, rather than silently use Luna's.
         defaults = ("0.2", "0.02", "1.2") if backend == BACKEND else (None,) * 3
         self.rates = []
@@ -480,6 +482,10 @@ class Session:
     def handed_off(self, event):
         """A delegation: the managed backend has already begun on it."""
 
+    def workers(self):
+        """What runs beside the voice for the whole session."""
+        return [self.execute()]
+
     async def execute(self):
         while True:
             delegation, calls = await self.work.get()
@@ -530,20 +536,27 @@ class Relayed(Session):
     it runs through OpenRouter, whose managed backend holds 16,384 characters of instructions,
     less than the prompt and one screen, and keeps the panes as they stood at the start.
 
-    A handoff carries no task text, so the request is what was said since the last one; the
-    chat model keeps the rest as its own history."""
+    A handoff carries no task text, so its request is what was said since the last one, taken
+    as it is made: words said while an earlier request is worked are the next one's. The chat
+    model keeps the rest as its own history."""
 
     # Captions trail the voice, so a handoff can come before the request's last words. They
     # are in once none has landed for this long.
     SETTLED_SECONDS = 0.4
     REQUEST = ("[Voice conversation since the last request, as transcribed. Do what the user "
                "asks for in it.]")
+    UNHEARD = ("Nothing new was heard with this request. If the one before it doesn't cover it, "
+               "ask the user to say it again.")
     APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
 
     def __init__(self, ws, browser, watcher, meter, chat):
         super().__init__(ws, browser, watcher, meter)
         self.chat = chat
         self.dialog, self.said_at = [], 0.0
+        self.handoffs = asyncio.Queue()
+
+    def workers(self):
+        return [self.collect(), self.execute()]
 
     async def send_text(self, text, images=()):
         if not self.closing:
@@ -558,6 +571,10 @@ class Relayed(Session):
         else:
             await self.chat.send_context(text)
 
+    async def _hint(self, content):
+        """None here: a hint can come back transcribed as the user's words (Session._hint), and
+        those words are what the chat model acts on. It has the panes itself."""
+
     def said(self, role, words, *, new):
         if new or not self.dialog or self.dialog[-1][0] != role:
             self.dialog.append((role, ""))
@@ -565,23 +582,34 @@ class Relayed(Session):
         if role == "user":
             self.said_at = time.monotonic()
 
-    def handed_off(self, event):
-        try:
-            self.work.put_nowait((event["delegation"]["id"], None, ()))
-        except asyncio.QueueFull:
-            raise ProviderError({"code": "terminal_queue_full"}) from None
+    def _heard(self):
+        return any(role == "user" and words.strip() for role, words in self.dialog)
 
-    async def _request(self):
-        deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
-        while (not any(role == "user" for role, _ in self.dialog)
-               or time.monotonic() - self.said_at < self.SETTLED_SECONDS):
-            if time.monotonic() >= deadline:
-                break
-            await asyncio.sleep(0.05)
-        dialog, self.dialog = self.dialog, []
-        names = {"user": "User", "model": "Voice assistant"}
-        return self.REQUEST + "".join(
-            f"\n{names[role]}: {words.strip()}" for role, words in dialog)
+    def handed_off(self, event):
+        self.handoffs.put_nowait(event["delegation"]["id"])
+
+    async def collect(self):
+        """Each handoff's request, taken in turn while the ones before it are worked."""
+        while True:
+            delegation = await self.handoffs.get()
+            deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
+            while (not self._heard()
+                   or time.monotonic() - self.said_at < self.SETTLED_SECONDS):
+                if time.monotonic() >= deadline:
+                    break
+                await asyncio.sleep(0.05)
+            if not self._heard():
+                await self._say(delegation, self.UNHEARD)
+                continue
+            dialog, self.dialog = self.dialog, []
+            names = {"user": "User", "model": "Voice assistant"}
+            await self.work.put((delegation, self.REQUEST + "".join(
+                f"\n{names[role]}: {words.strip()}" for role, words in dialog), ()))
+
+    async def _say(self, delegation, text):
+        for part in textwrap.wrap(text, self.APPEND_CHARS):
+            await self.send({"type": "session.commentary.append",
+                             "delegation_id": delegation, "content": part})
 
     async def execute(self):
         events = self.chat.events()
@@ -589,7 +617,7 @@ class Relayed(Session):
             delegation, text, images = await self.work.get()
             if delegation is None:  # typed: a request of its own (live._Meter.asking)
                 self.meter.answered = True
-            await self.chat.send_text(text or await self._request(), images)
+            await self.chat.send_text(text, images)
             reply = []
             async for event in events:
                 if event.kind == "tool_call":
@@ -599,14 +627,12 @@ class Relayed(Session):
                 elif event.kind == "transcript":
                     reply.append(event.text)
                 elif event.kind == "usage":
-                    self.meter.usage.relayed(event.usage, self.chat.cost)
+                    self.meter.usage.relayed(event.usage, event.cost)
                 elif event.kind == "turn_complete":
                     break
             said = "".join(reply)
             self.meter.rec.event("backend", delegation_id=delegation, text=said)
-            for part in textwrap.wrap(said, self.APPEND_CHARS):
-                await self.send({"type": "session.commentary.append",
-                                 "delegation_id": delegation, "content": part})
+            await self._say(delegation, said)
             self.meter.end_turn()
 
 
@@ -633,7 +659,7 @@ async def _run(browser, watcher, meter):
     # provider it names is what the shared emit path reports — passing "provider" here
     # too would collide with that keyword argument.
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
-    meter.usage = Usage(BACKEND if relayed else backend)  # a relayed one is priced for us
+    meter.usage = Usage(None if relayed else backend)
     await browser.send_json({"type": "status", "status": "connecting"})
     instructions = await asyncio.to_thread(backend_instructions, watcher)
     async with (
@@ -683,7 +709,7 @@ async def _run(browser, watcher, meter):
             tasks = [
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
-                asyncio.create_task(session.execute()),
+                *map(asyncio.create_task, session.workers()),
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
             ]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)

@@ -100,11 +100,13 @@ starts, and is refused to accounts that attach their own OpenAI key. So the voic
 to tmux-rc (client delegation), and the chat model does it: same prompt, same tools, same
 guarded dispatcher and audit. A handoff carries no task text, so the request is the transcript
 since the last one, taken once no caption has landed for 0.4 s, since captions trail the voice.
-The answer goes back for the voice to say. Requests are worked one at a time, in order.
+The answer goes back for the voice to say. Requests are worked one at a time, in order. The
+voice gets no pane hints here: GPT-Live has captioned one as the user's words, and here those
+words are what the backend acts on.
 
 The cost is $0.05/min plus the price OpenRouter reports for each backend call. What it gives
-up next to a direct OpenAI key: one more hop, that short wait on each request, and an alpha
-endpoint that can change without notice.
+up next to a direct OpenAI key: one more hop, that short wait on each request, a voice that
+knows the panes only by asking, and an alpha endpoint that can change without notice.
 
 ## Why voice, why now
 
