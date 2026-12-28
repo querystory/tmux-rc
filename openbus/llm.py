@@ -1043,8 +1043,7 @@ def _complete(
     usage = _tokens_cost(resp, model)
     if not isinstance(answer, str) or not answer.strip():
         e = llm_compatible.InvalidCompletionError()
-        # Billed all the same (all of it thought, say), unless the reply reported no usage.
-        e.usage = usage if getattr(resp, "usage_metadata", None) else None
+        e.usage = usage  # billed all the same: all of it thought, say
         raise e
     return answer, usage
 
@@ -1059,7 +1058,7 @@ def _ask(endpoint, system: str | None, text: str, epoch: int | None = None, *,
         answer = _unwrap_json_fence(answer)
     try:
         return _parse_json(answer, epoch), usage
-    except ValueError as e:  # billed all the same: the caller records it
+    except (ValueError, RecursionError) as e:  # billed all the same: the caller records it
         e.usage = usage
         raise
 

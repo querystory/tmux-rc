@@ -14,7 +14,8 @@ CODEX = (Path(llm.__file__).with_name("parser_codex.txt")).read_text()
 def _call(day, prompt="p1", dest="vertex:garden:global"):
     return {"ts": 86400 * day, "kind": "parse", "dest": dest, "model": "m",
             "prompt": prompt, "text": f"bed {day}: carrots", "thinking": None,
-            "output": {"headline": "Carrots"}, "usage": [100, 0, 10, 0.002]}
+            "output": {"headline": "Carrots"} if prompt else "Carrots",  # an object, or a line
+            "usage": [100, 0, 10, 0.002]}
 
 
 pytestmark = pytest.mark.usefixtures("private_files")
@@ -37,7 +38,8 @@ def ask(monkeypatch):
 
     def answer(_endpoint, system, text, **_):
         seen.append(system)
-        return {"headline": "Root" if text.startswith("bed 2") else "Carrots"}, (50, 0, 5, 0.001)
+        headline = "Root" if text.startswith("bed 2") else "Carrots"
+        return ({"headline": headline} if system else headline), (50, 0, 5, 0.001)
     monkeypatch.setattr(llm, "_ask", answer)
     monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: None)
     monkeypatch.setattr(llm, "destination", lambda _endpoint: "vertex:garden:global")
@@ -151,6 +153,7 @@ def test_a_capture_others_can_write_is_refused(capture, ask, monkeypatch):
     {"usage": None}, {"usage": [1, 0, 1]}, {"usage": [1, 0, 1, "free"]}, {"text": 5},
     {"thinking": 1}, {"prompt": 7}, {"model": None}, {"ts": "0"}, {"ts": float("nan")},
     {"usage": [10, 1000, 0, 0.0]},  # more cached than input: a negative cost
+    {"output": {"headline": "Carrots"}},  # a plain-text call answers with a line
 ])
 def test_a_malformed_call_is_never_sent_nor_counted(tmp_path, ask, capsys, bad):
     path = tmp_path / "capture.jsonl"
@@ -183,6 +186,14 @@ def test_costs_compare_models_at_their_own_rates(tmp_path, ask, capsys):
     assert "total" not in out
     llm_replay.main(["--capture", str(path), "--model", "newer", "--rates", "2", "4"])
     assert "$0.000020 -> $0.000120" in capsys.readouterr().out
+
+
+def test_a_call_with_no_usage_reported_is_not_priced_as_free(tmp_path, ask, capsys):
+    path = tmp_path / "capture.jsonl"
+    path.write_text(json.dumps({**_call(0, None), "usage": [0, 0, 0, 0.0]}) + "\n")
+    llm_replay.main(["--capture", str(path)])
+    out = capsys.readouterr().out
+    assert "1 left out of the costs" in out and "total" not in out
 
 
 def test_each_price_override_stands_alone(monkeypatch):

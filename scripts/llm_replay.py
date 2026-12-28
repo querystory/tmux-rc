@@ -5,9 +5,10 @@
 Reads the capture TMUXRC_LLM_CAPTURE names (README, "Replaying calls"). `--prompt` is an
 edited copy of one openbus/*.txt prompt or fragment: its text replaces that file's (`--base`,
 by default the file of the same name in this checkout) inside each captured system prompt.
-Old and new costs are both today's price of the tokens, each at its own model's rates:
+Old and new costs are both today's list price of the tokens, each at its own model's rates
+(no cache discount on either side, since a replay starts cold):
 TMUXRC_IN_PER_M / TMUXRC_OUT_PER_M are the configured model's, and `--rates IN OUT` gives
-`--model`'s. A call on a model of unknown rates shows no cost.
+`--model`'s. A call on a model of unknown rates, or with no usage reported, shows no cost.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ def is_call(rec) -> bool:
         and all(k in rec and isinstance(rec[k], str | None) for k in ("prompt", "thinking"))
         and isinstance(usage := rec.get("usage"), list) and len(usage) == 4
         and all(map(_amount, usage)) and usage[1] <= usage[0]  # cached input is part of input
+        and isinstance(rec["output"], str if rec["prompt"] is None else dict)  # a line, an object
     )
 
 
@@ -108,11 +110,10 @@ def pricer(llm, endpoint, named: str | None, given: list[float] | None):
         return None if None in merged else merged
 
     def cost(model: str, usage) -> float | None:
-        if (per_m := rates(model)) is None:
+        in_tok, _, out_tok, _ = usage or (0, 0, 0, 0)
+        if not in_tok or (per_m := rates(model)) is None:  # every real call sends some input
             return None
-        in_tok, cached, out_tok, _ = usage
-        # As the daemon does: a compatible endpoint's cached input has no known discount.
-        return llm.gemini_cost(in_tok, 0 if endpoint else cached, out_tok, per_m)
+        return llm.gemini_cost(in_tok, 0, out_tok, per_m)
     return cost
 
 
@@ -208,8 +209,8 @@ def main(argv: list[str] | None = None) -> int:
     for why, n in skipped.items():
         print(f"{n} skipped: {why}")
     if priced < billed:
-        print(f"{billed - priced} left out of the costs: a model's rates aren't known "
-              "(--rates, TMUXRC_IN_PER_M / TMUXRC_OUT_PER_M)")
+        print(f"{billed - priced} left out of the costs: no usage reported, or a model's rates "
+              "aren't known (--rates, TMUXRC_IN_PER_M / TMUXRC_OUT_PER_M)")
     if priced:
         print(f"total ${old:.4f} -> ${new:.4f}, "
               f"per call ${old / priced:.6f} -> ${new / priced:.6f}")

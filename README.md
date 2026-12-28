@@ -531,9 +531,12 @@ text for scratch descriptions), the thinking level sent, the answer and its toke
 one-line summary is kept, and compared, as the app shows it: its first 200 characters. The trace
 log can't serve here, since it keeps only a screen's tail and never the prompt. `make
 llm-replay ARGS="--kind parse -n 50 --prompt FILE"` (or `--model M`) reruns the latest
-calls of one kind under the candidate and prints each call's old and new cost, the
+calls of one kind under the candidate (FILE is an edited copy of one `openbus/*.txt`
+prompt; name the original with `--base openbus/parser_prompt.txt` unless the copy keeps
+its file name) and prints each call's old and new cost, the
 answers that changed, and a monthly projection from how often that kind answered. Both
-costs are today's price of the tokens at each call's own model's rates; give a candidate
+costs are today's list price of the tokens at each call's own model's rates, with no
+cache discount on either side, since a replay starts cold; give a candidate
 model's with `--rates IN OUT` (USD per 1M tokens), or a model tmux-rc has no rates for
 shows no cost. A
 replay goes only to the endpoint (URL, or Vertex project and region) and model the call
