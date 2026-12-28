@@ -35,6 +35,7 @@ def _fresh_cache(monkeypatch, tmp_path):
     monkeypatch.setattr(scratch, "_bare", set())
     monkeypatch.setattr(scratch, "_shown", set())
     monkeypatch.setattr(scratch, "_handoff", {})
+    monkeypatch.setattr(scratch, "_named", {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -411,13 +412,19 @@ def test_a_session_started_after_its_pane_was_named_is_not_the_writer(tmp_path, 
     # which reads the page: well inside the allowance for a handoff, yet never its writer.
     monkeypatch.setattr(scratch.expunge, "identify", lambda *_: SimpleNamespace(
         session_id="s-next", start="0", harness="claude"))
-    monkeypatch.setattr(scratch, "written", lambda _s: {"tide-chart", "map"})
+    monkeypatch.setattr(scratch, "written", lambda _s: {"tide-chart", "map", "pdf"})
     states, now = [{"pane_id": "%7", "tool": "claude", "birth": "1"}], time.time()
     monkeypatch.setattr(scratch.tmux, "started_at", lambda _start: now - 30)
     for name, named, writer in (("tide-chart", now - 60, None), ("map", now - 20, "s-next")):
         _folder(tmp_path, name, named, {"pane": "%7"})
         scratch.record([_landed(tmp_path, name)], states)
         assert scratch.named(tmp_path, name)["session_id"] == writer
+    # Nor once a page still to land (a PDF settling) has its title rewritten meanwhile.
+    _folder(tmp_path, "pdf", now - 60, {"pane": "%7"})
+    scratch.witness({**scratch.named(tmp_path, "pdf"), "pending": True}, arrived=True)
+    (tmp_path / "pdf" / "meta.json").write_text(json.dumps({"pane": "%7", "title": "PDF"}))
+    scratch.record([_landed(tmp_path, "pdf", arrived=False)], states)
+    assert scratch.named(tmp_path, "pdf")["session_id"] is None
 
 
 def test_a_recorded_writer_outlasts_a_page_pending_again(tmp_path):

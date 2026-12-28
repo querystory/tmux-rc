@@ -55,6 +55,7 @@ _paged: set[tuple] = set()  # (name, inode) witness has seen with a page and no 
 _bare: set[tuple] = set()  # (name, inode) witness has seen with no page yet
 _shown: set[tuple] = set()  # (name, inode) witness has seen with a page, meta.json read or not
 _handoff: dict[tuple, str] = {}  # (name, inode) -> the pane under whose mark its page came
+_named: dict[tuple, tuple] = {}  # (name, inode) -> (pane, when meta.json first named it)
 SEARCHER = "scratch-writers"  # the author search's thread
 _QUEUE = threading.Lock()
 _queued: dict[tuple, dict] = {}  # the folders (by _key) its one thread searches for, or will
@@ -777,6 +778,8 @@ def witness(item: dict, arrived: bool) -> None:
         _making.discard(key)
         _first.pop(key, None)
         return
+    if pane and _named.get(key, (None,))[0] != pane:  # a rewrite naming it again is no later
+        _named[key] = (pane, item["named"])
     if item["pending"]:
         if key not in _finished and (item["page"] or key in _bare):  # never a page removed
             _making.add(key)
@@ -786,10 +789,11 @@ def witness(item: dict, arrived: bool) -> None:
     _finished.add(key)
     if key not in _making:
         return
+    named = _named[key][1] if pane else item["named"]
     if (seen := _first.get(key)) is None:
-        _first[key] = (pane, time.time(), item["named"])
+        _first[key] = (pane, time.time(), named)
     elif not seen[0] and pane:
-        _first[key] = (pane, seen[1], item["named"])
+        _first[key] = (pane, seen[1], named)
 
 
 def record(items: list[dict], states: list[dict] | None) -> set[str]:
