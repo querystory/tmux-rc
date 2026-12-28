@@ -241,8 +241,9 @@ def install() -> None:
     server.side_by_side.repos = lambda _dirs: ["/work/shop-api", "/work/docs-site"]
     server.report.build = lambda _s, _files, worked: (  # no transcript, index or GitHub is read
         demo.REPORT if worked[0]["pane_id"] == "%8" else demo.NO_PR_REPORT)
-    if hasattr(server, "explain"):  # no model is asked
+    if hasattr(server, "explain"):  # no model is asked, so none needs setting up
         server.explain.build = lambda _f: demo.EXPLAIN
+        os.environ.pop("TMUXRC_NO_LLM", None)
     if hasattr(server, "pull_requests"):  # no export, clone or index is read
         server.app.state.pr_board = SimpleNamespace(
             read=lambda *_: None, diff=lambda *asked: demo.pull_diff(asked[-1]),

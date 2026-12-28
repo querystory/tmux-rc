@@ -148,7 +148,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const t = { got: told.get(p.url)?.got, asking: true };
     told.set(p.url, t); node._paint(); repaint();
     try { t.got = await request(`/api/prs/explain?${new URLSearchParams({ repo: p.repo, number: p.number, at: p.at })}`, { method: "POST" }, slow); }
-    catch (err) { t.error = err.detail || err.message; }
+    catch (err) { t.error = err.detail || err.message; if (err.status === 409) forget(); } // changed: read it afresh
     t.asking = false; live(() => { node._paint(); repaint(); });
   }
   document.addEventListener("click", (e) => {

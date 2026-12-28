@@ -46,7 +46,7 @@ test("Explain is a button until asked, then what it changes, how, and what it cu
   assert.match(explainHtml({}, "a1", icon), /data-explain aria-label="Explain"[^>]*>.*> Explain</s);
   assert.match(explainHtml({ asking: true }, "a1", icon), /data-explain [^>]* disabled>.*Reading this pull request/s);
   const shown = explainHtml({ got }, "a1", icon);
-  assert.ok(!shown.includes("data-explain") && !shown.includes("Look twice") && !shown.includes("older commit"));
+  assert.ok(!shown.includes("data-explain") && !shown.includes("Look twice") && !shown.includes("latest changes"));
   assert.match(shown, /Beds water &lt;themselves>\..*<li><code>water<\/code> runs daily\.<\/li>.*not at all: poetry\.lock/s);
   assert.match(explainHtml({ got }, "b2", icon), /Explain again".*Written before its latest changes/s);
   assert.match(explainHtml({ error: "the model didn't answer" }, "a1", icon), /Explain again".*Can't tell: the model/s);

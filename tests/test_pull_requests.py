@@ -707,6 +707,7 @@ def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monke
     """Explain (explain.py): the whole diff by file, code before docs before tests; a lock file,
     a binary file and a long test file's tail cut, and said so. Kept until what it reads changes."""
     monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
+    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
     stale._judged.cache_clear()
     monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
     world.prs[0]["pr_body"] = "Beds water themselves."
