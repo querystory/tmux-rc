@@ -76,7 +76,7 @@ again, so a session with hundreds of pull requests is slow once.
 
 The readings sit beside the stale verdicts, in a file only its owner can read, and Expunge
 removes a session's from it even when another step of it fails. Expunge does not take
-Antigravity sessions yet, so theirs stay until the transcript changes. The daemon's log of its model
+Antigravity sessions yet, so a reading of one stays on disk until a newer one replaces it. The daemon's log of its model
 calls is separate: it keeps the end of what was sent and the whole answer, for every call the
 daemon makes, and Expunge does not clear it.
 

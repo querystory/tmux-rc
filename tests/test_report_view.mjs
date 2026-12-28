@@ -64,7 +64,9 @@ test("nothing is asked for until it is opened, and once per quiet spell", async 
 
 test("a refusal is shown, and not asked again on every poll", async () => {
   const v = view([Object.assign(new Error("Request failed (409)"), { detail: "tmux-rc can't read OpenCode sessions yet" })]);
-  v.update(pane({ tool: "opencode" })); v.open(); await settle(); // an agent it can't read has the card, saying so
+  v.update(pane({ tool: "opencode" })); // an agent it can't read has the card, saying so
+  assert.equal(v.mount.hidden, false);
+  v.open(); await settle();
   v.update(pane({ tool: "opencode" }));
   assert.match(v.body(), /Can't tell: tmux-rc can't read OpenCode sessions yet/);
   assert.equal(v.asked.length, 1);
