@@ -105,7 +105,8 @@ def gemini_names() -> list | None:
     """Gemini CLI's context.fileName, cleaned as Gemini does; None if unreadable or malformed."""
     path = GEMINI / "settings.json"
     try:
-        names = (json.loads(path.read_text()).get("context") or {}).get("fileName")
+        context = json.loads(path.read_text()).get("context")
+        names = None if context is None else context.get("fileName")
     except FileNotFoundError:  # unset, unless a link to it dangles
         if path.is_symlink():
             return None

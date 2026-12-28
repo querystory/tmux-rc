@@ -263,7 +263,8 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     (None, True), (["\ufeffGEMINI.md ", "AGENTS.md"], True), (3, False), ("unreadable", False),
     ("./AGENTS.md", False), ([" ", "AGENTS.md"], False), (["/AGENTS.md", "AGENTS.md"], False),
     (["../.gemini/AGENTS.md"], False), (["/GEMINI.md"], False), ("locked", False),
-    ("dangling", False), ("not utf-8", False), (0, False), (["GEMINI.md", 5, "AGENTS.md"], False)])
+    ("dangling", False), ("not utf-8", False), (0, False), (["GEMINI.md", 5, "AGENTS.md"], False),
+    ("context list", False)])
 def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
     """Only a first context.fileName of GEMINI.md keeps Gemini's memories out of AGENTS.md."""
     executable(tmp_path / "bin/gemini", "#!/bin/sh\nexit 0\n")
@@ -279,9 +280,13 @@ def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
             (tmp_path / "dotfiles").mkdir(mode=0)
     if names == "not utf-8":
         settings.write_bytes(b"\xff")
+    if names == "context list":
+        settings.write_text('{"context": []}')
     setup = agent_hooks("link", tmp_path)
     assert setup.returncode == 0 and (f"skipped  {settings}" in setup.stdout) == (not linked)
     assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == linked
+    if names == "context list":  # malformed settings are left as they are
+        assert settings.read_text() == '{"context": []}'
     if not linked:  # links made by hand are reported
         for name in ("AGENTS.md", "GEMINI.md"):
             (tmp_path / ".gemini" / name).symlink_to(tmp_path / ".config/agents/AGENTS.md")
