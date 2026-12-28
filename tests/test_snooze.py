@@ -593,9 +593,14 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     show(32)  # the first question again: a showing of its own
     send("yes, ship it", enter=True, answer=True)  # guarded, yet words: no key kept
     show(40, options=["Yes", "No", "Later"])  # new choices, the waiting clock unmoved
+    card = w.states[0]
     for drawn in ({"activity": "unknown", "parse_ok": False},  # an unread screen
                   {"activity": "running", "unconfirmed": {"prompt": "Next?"}}):  # a flicker
         w._publish_states([{**w.states[0], **drawn}], record_history=False)
+    w._publish_states([{**card, "parse_ok": False}], record_history=False)  # a failed read
+    w._parse_valid["%4"] = True  # the next read succeeded, its card not yet published
+    send("", enter=True)  # so an Enter now is no answer to the card still drawn
+    w._publish_states([], record_history=False)
     assert rows() == [(10, 20, 1, "1"), (30, 32, 1, None), (32, 40, 1, None),
                       (40, None, 0, None)]
     shown = client.get("/api/history/asks?window=90d").json()["asks"]

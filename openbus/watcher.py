@@ -507,6 +507,7 @@ class Watcher:
         self._ask_events: list[tuple[str, dict]] = []
         self._asks_retry = 0.0  # a failed write waits until then
         self._asks_writing = threading.Lock()  # one writer, from taking events to commit
+        self._unread_asks: set[str] = set()  # panes whose published card was not a read
         self._boot: dict[
             str, dict
         ] = {}  # pane_id -> bootstrap {summary, name, events, ts, seq}; ts/seq gate refreshes
@@ -852,15 +853,16 @@ class Watcher:
             if self._held_snooze_locked(pane_id):  # the answer ended its own (pane_input),
                 return  # so this one is of a later question under the same prompt
             now = time.time()
-            shown = (s for s in self.states if s.get("pane_id") == pane_id)
+            shown = [s for s in self.states if s.get("pane_id") == pane_id]
             cards = [s for s in (self._state.get(pane_id), *shown) if s]
             asked = {self._pending_key(s)[1:] for s in cards if self._question_prompt(s) == prompt}
             if not asked:  # dropped already (a second report): keep that guard as it is
                 return
             self._dropped[pane_id] = asked, now
             dropped = [s for s in cards if self._drop_question(s, asked)]
+            if any(s is c for s in dropped for c in shown):  # answered on the dashboard:
+                self._end_ask_locked(pane_id, now)  # a return is a showing of its own
             if dropped:  # the clock in the new state starts at the answer, not the next parse
-                self._end_ask_locked(pane_id, now)  # answered: a return is a showing of its own
                 since = self._state_since_for(pane_id, dropped[0], now)
                 for s in dropped:
                     s["state_since"] = since
@@ -986,6 +988,9 @@ class Watcher:
                 and self._parse_valid.get(pid, True))
         if read and s.get("activity") != "unknown" and not s.get("unconfirmed"):
             self._track_ask_locked(pid, s, now)
+            self._unread_asks.discard(pid)
+        else:  # its showing stays, but is offered to no reply (shown_ask)
+            self._unread_asks.add(pid)
         if read and (held := self._held_snooze_locked(pid)):
             self._snoozes[pid] = held
             self._preloaded_snoozes.pop(held[2], None)
@@ -1422,8 +1427,8 @@ class Watcher:
         with self._publish_lock:
             card = next((s for s in self.states if s.get("pane_id") == pane_id), {})
             was = self._showing.get(pane_id)
-            return was if was and self._is_needs_you(card) and self.pane_parse_valid(
-                pane_id) and was["ask_id"] == card.get("ask_id") else None
+            return was if was and self._is_needs_you(card) and pane_id not in self._unread_asks \
+                and was["ask_id"] == card.get("ask_id") else None
 
     def _load_asks(self, server: str, panes) -> None:
         """Take up the open rows the last run left (History.open_asks, read only): a pane
@@ -1884,6 +1889,7 @@ class Watcher:
         with self._publish_lock:
             self._clear_snooze_locked(pane_id)
             self._end_ask_locked(pane_id, time.time())
+            self._unread_asks.discard(pane_id)
 
     def _held(self) -> set[str]:
         """The panes any store holds something for."""
