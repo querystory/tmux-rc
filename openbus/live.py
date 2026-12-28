@@ -2000,9 +2000,7 @@ async def _dive(line, websocket, watcher, meter) -> None:
     await line.send_json({"type": "status", "status": "connecting"})
     async with dives.surface(websocket.app, line.send_json,
                              websocket.query_params.get("tz")) as line.dive:
-        line.dive.who = lambda pane: next(
-            ((_pane_name(d), d["question"]) for d in watcher.digest() if d["pane_id"] == pane),
-            (pane, None))
+        line.dive.name = _pane_name
         await gpt_live.run_session(line, watcher, meter, dive=line.dive)
 
 

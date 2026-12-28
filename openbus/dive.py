@@ -114,12 +114,23 @@ class Gate:
 
         async def replay():
             return next(whole, None) or await receive()
+        if path == "/api/state":  # what its page shows of each agent (who)
+            scope = {**scope, "headers": [
+                h for h in scope["headers"] if h[0] != b"accept-encoding"]}
+            parts = []
+
+            async def kept(message):
+                parts.append(message.get("body", b""))
+                if message["type"] == "http.response.body" and not message.get("more_body"):
+                    dive.state = b"".join(parts)
+                await send(message)
+            return await self.app(scope, replay, kept)
         if path.endswith(_POLLS):
             return await self.app(scope, replay, send)
         # What became of it, for the step that made it: None once done, or why it was not.
         end = asyncio.get_running_loop().create_future()
         (dive.asked if verdict == "read" else dive.held).append(end)
-        to = dive.who(_on_pane(path)[0])[0] or asks
+        to = dive.who(_on_pane(path)[0], fields)[0] or asks
         if verdict == "elsewhere":
             end.set_result(f"nothing was sent: that button answers {to}, whose page is not the "
                            "one open. If that is who the user means, open it first")
@@ -373,7 +384,8 @@ class Dive:
 
     def __init__(self, tell, zone: str | None = None):
         self.base, self.tell, self.zone, self.looked = "", tell, zone, None
-        self.who = lambda pane: (pane, None)  # its name to the user, and what it asks them
+        self.state = b"{}"  # every pane as its page has it, from /api/state
+        self.name = lambda pane: pane["pane_id"]  # to the user
         self.running: dict[asyncio.Future, str] = {}  # allowed, and not over yet
         # What became of its last requests, for the model; and those a step stopped waiting for.
         self.news: deque[str] = deque(maxlen=6)
@@ -425,7 +437,7 @@ class Dive:
     async def allowed(self, method: str, path: str, fields: list, receive, end) -> bool:
         """The user's answer to one held request; False if the page gave up on it."""
         ask, answer = secrets.token_hex(8), asyncio.get_running_loop().create_future()
-        to, asks = self.who(_on_pane(path)[0])
+        to, asks = self.who(_on_pane(path)[0], fields)
         card = {"type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
                 "to": to, "asks": asks, "words": _words(fields)}
         self.cards[ask] = card, answer, end
@@ -446,6 +458,15 @@ class Dive:
                     self._soon(self.looked(self.screen))
                 await self.tell({"type": "dive_asked", "id": ask, "ok": ok})
         return ok
+
+    def who(self, pane: str, fields: list) -> tuple[str, str | None]:
+        """A pane's name, and what it asks: the question a held answer is for, never a newer one."""
+        shown = next((p for p in json.loads(self.state).get("panes", ()) if p["pane_id"] == pane),
+                     {"pane_id": pane})
+        asks, to = shown.get("question"), dict(fields).get("question")
+        if not isinstance(asks, dict) or (to and to != asks.get("fp")):
+            asks = {}
+        return self.name(shown), asks.get("ask") or asks.get("prompt")
 
     async def ended(self, end: asyncio.Future, news: str) -> None:
         """A request that changes something has ended: the model's prompt says so from now on,

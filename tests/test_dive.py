@@ -17,6 +17,9 @@ ran = []
 
 async def _app(request: Request):
     ran.append((request.method, request.url.path, body := await request.body(), D.driving.get()))
+    if request.url.path == "/api/state" and "asking" in request.query_params:
+        return JSONResponse({"panes": [{"pane_id": "%1", "label": "docs", "question": {
+            "prompt": "Proceed?", "ask": "Merge?", "fp": "7"}}]})
     return JSONResponse({"took": False} if b'"1"' in body else {"real": True},
                         409 if "%9" in request.url.path else 200)
 
@@ -234,11 +237,12 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     async def say(news):
         said.append(news)
     dive = D.Dive(tell)
-    dive.looked, dive.say, dive.who = looked, say, lambda _: ("docs", "Merge?")
+    dive.looked, dive.say, dive.name = looked, say, lambda pane: pane["label"]
     dive._settle, dive.look = nothing, nothing
 
     async def go():
         async with D._door(APP, dive) as base, httpx.AsyncClient(base_url=base) as client:
+            await client.get("/api/state?asking")
             sending = []
 
             async def step(_):
@@ -261,6 +265,9 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                     "Not done: the user did not allow it, so nothing went to docs",
                     "Not done: docs did not react to it: its question is still open"]
     assert screens[-1] == "\n".join(said)
+    # An answer to an older question than the page now has is never shown under the new one.
+    assert dive.who("%1", [("question", "6")]) == ("docs", None)
+    assert dive.who("%1", [("question", "7")]) == ("docs", "Merge?")
     assert 'Allowed, not over yet, for docs: "Yes, merge"' in screens  # and no card is up
 
 
