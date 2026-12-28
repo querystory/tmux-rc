@@ -114,7 +114,7 @@ document.documentElement.classList.toggle("light", !matchMedia("(prefers-color-s
 <script>
 const framed = window.top !== window;
 document.documentElement.classList.toggle("framed", framed);
-for (const t of document.querySelectorAll("time")) t.textContent = ago(+t.dataset.t);
+for (const t of globalThis.ago ? document.querySelectorAll("time") : []) t.textContent = ago(+t.dataset.t); // its script lost: no ages, the rest still works
 const box = document.querySelector("input");
 const from = new URLSearchParams(location.search).get("pane");
 const filter = () => { const q = box.value.trim().toLowerCase();
