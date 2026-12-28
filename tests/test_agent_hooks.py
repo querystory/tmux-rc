@@ -262,7 +262,8 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
 @pytest.mark.parametrize(("names", "linked"), [
     (None, True), (["\ufeffGEMINI.md ", "AGENTS.md"], True), (3, False), ("unreadable", False),
     ("./AGENTS.md", False), ([" ", "AGENTS.md"], False), (["/AGENTS.md", "AGENTS.md"], False),
-    (["../.gemini/AGENTS.md"], False), (["/GEMINI.md"], False), ("locked", False)])
+    (["../.gemini/AGENTS.md"], False), (["/GEMINI.md"], False), ("locked", False),
+    ("dangling", False), ("not utf-8", False)])
 def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
     """Only a first context.fileName of GEMINI.md keeps Gemini's memories out of AGENTS.md."""
     executable(tmp_path / "bin/gemini", "#!/bin/sh\nexit 0\n")
@@ -275,6 +276,11 @@ def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
         settings.unlink()
         settings.symlink_to(tmp_path / "locked/settings.json")
         (tmp_path / "locked").mkdir(mode=0)
+    if names == "dangling":
+        settings.unlink()
+        settings.symlink_to(tmp_path / "gone.json")
+    if names == "not utf-8":
+        settings.write_bytes(b"\xff")
     setup = agent_hooks("link", tmp_path)
     assert setup.returncode == 0 and (f"skipped  {settings}" in setup.stdout) == (not linked)
     assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == linked
