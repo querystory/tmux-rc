@@ -117,21 +117,21 @@ test("an open page says it is being updated until it is done, its agent stops or
   });
 });
 
-// A page landing in place of its placeholder, or an updating page's edit offered once, waits while a
+// A page landing in place of its placeholder, or an edit Auto-reload takes, waits while a
 // message is being written in the viewer's box (focused, or holding a draft): a fresh frame took the
 // box's focus mid-word. Once the box is left empty, it reloads.
-for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for the message being written`, { skip: !demo && "no Playwright" }, async (t) => {
+for (const kind of ["placeholder", "edit"]) test(`a ${kind}'s reload waits for the message being written`, { skip: !demo && "no Playwright" }, async (t) => {
   const api = await demo.startDemo();
   t.after(() => api.close());
   const { write, meta } = folders(api), name = `held-${kind}`;
   if (kind === "placeholder") meta(name, { title: "Seed list" }); // pending: no page yet
-  else write(name, "r.html", "<script>addEventListener('message', (e) => e.data === 'offer' && parent.postMessage({ reload: 'offer' }, '*'));</script>R"), meta(name, { title: "Seed list" }); // as scratch_ask.js offers an edit
-  const page = await api.open(demo.WIDE, "light", `#view=scratch&open=/scratch/${name}/${kind === "offer" ? "r.html" : ""}`, undefined, async (p) => {
+  else write(name, "r.html", "<p>Rows"), meta(name, { title: "Seed list" });
+  const page = await api.open(demo.WIDE, "light", `#view=scratch&open=/scratch/${name}/${kind === "edit" ? "r.html" : ""}`, undefined, async (p) => {
     await p.clock.install();
     await p.route(`**/api/scratch/${name}/pane*`, (route) => route.fulfill({ json: { pane: "%1", birth: null, about: "From t:" } })); // the demo fleet's first claude pane
   });
   const auto = (on) => page.evaluate((checked) => { const box = document.getElementById("viewer-auto"); box.checked = checked; box.dispatchEvent(new Event("change")); }, on);
-  await auto(kind === "offer"); // a page landing is not Auto-reload's to hold back
+  await auto(kind === "edit"); // a page landing is not Auto-reload's to hold back
   const box = page.locator("#viewer-reply"), tick = async () => { await page.clock.fastForward(5000); await page.waitForTimeout(400); };
   const frame = () => page.evaluate(() => { const f = document.querySelector("#scratch-viewer iframe"); return (f.tag ??= Math.random()); });
   await box.waitFor(); await box.click();
@@ -139,14 +139,14 @@ for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for 
   if (kind === "placeholder") { // landed: the placeholder's next ask says so
     const told = page.waitForResponse((r) => r.url().includes(`/${name}/?seen=`));
     write(name, "index.html", "<p>Landed"); await tick(); await told;
-  } else await page.evaluate(() => document.querySelector("#scratch-viewer iframe").contentWindow.postMessage("offer", "*"));
+  } else write(name, "r.html", "<p>Rows and beds");
   await tick(); await tick(); // focused, empty
   assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
   await page.keyboard.type("hello"); await page.evaluate(() => document.activeElement.blur());
   await tick(); await tick(); // a draft, left
   assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
   assert.equal(await box.textContent(), "hello");
-  if (kind === "offer") { await auto(false); assert.ok(await page.locator("#viewer-reload").isVisible(), "held, Auto-reload off: offered instead"); await auto(true); }
+  if (kind === "edit") { await auto(false); assert.ok(await page.locator("#viewer-reload").isVisible(), "held, Auto-reload off: offered instead"); await auto(true); }
   await box.click(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace");
   await page.evaluate(() => document.activeElement.blur());
   for (let i = 0; i < 6 && await frame() === shown; i++) await tick();

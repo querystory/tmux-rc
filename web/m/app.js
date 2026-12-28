@@ -1041,14 +1041,14 @@ async function checkUpdate() {
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
   const loads = frame.loads, archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch((e) => ({ status: e.status })), { version } = answer; // finding its agent can take 10s on a busy host
-  if (frame !== viewer.querySelector("iframe") || frame.loads !== loads) return; // another page meanwhile
+  if (frame !== viewer.querySelector("iframe") || frame.loads > Math.max(loads, 1)) return; // another page meanwhile (its first load is this one's)
   if (turn < pollHeard) return; // one asked since was answered first
   pollHeard = turn;
   const was = viewerUpdating;
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
   if (version) paintPublish(answer);
-  if (viewerHeld && (version || answer.status === 404)) return reloadOrHold(viewerHeld); // the server answered (a placeholder's folder: 404)
+  if (viewerHeld && (version || (viewerHeld === "page" && answer.status === 404))) return reloadOrHold(viewerHeld); // the server answered (a placeholder's folder: 404)
   if (!version) return; // no answer
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
