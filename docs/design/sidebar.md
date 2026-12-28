@@ -88,11 +88,14 @@ one setting with the phone's Settings. The filters live in the URL as comma list
 (`filter=working,finished`, `acct=`, `q=`), so a link or Back restores them and an old
 single-value link still reads (as do the old names, `running` and `recent`).
 
-Panes that need you are the one thing a filter must not hide: an account or search filter
-once left "Nothing needs your attention" on screen while another account's pane was asking.
-So whenever State is All or includes Needs you, every pane that needs you shows in its
-section, and those the account or search filter leaves out are dimmed and marked "outside
-filter", so the filter still reads as honest. Picking only Working (say) is an explicit
+Panes that need you are the one thing a filter must not hide: an account filter once left
+"Nothing needs your attention" on screen while another account's pane was asking. So
+whenever State is All or includes Needs you, every pane that needs you shows in its
+section, and those the account filter leaves out are dimmed and marked "outside filter", so
+the filter still reads as honest. A search is different: it looks through every session,
+whatever the tab and filters say, and lists only its matches right under the box, while the
+Needs you heading keeps counting every pane that needs you; opening the Needs you tab or
+clearing the search brings the filtered list back. Picking only Working (say) is an explicit
 choice, so nothing is forced in then. Settings › Appearance can turn it off. An empty list
 says what was filtered ("No Personal panes need you") and, if panes it hides need you, offers
 them ("5 panes on other accounts need you · Show").

@@ -562,11 +562,10 @@ function renderList() {
   // the state filter leaves Needs you out or the setting is off.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
   outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p))).map((p) => p.pane_id) : []);
-  const kept = panes.filter((p) => outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter));
   // A search looks through every session, whatever the tab and filters say, and lists only its
-  // matches; Needs you still counts every pane it holds.
-  const subset = query ? panes.filter((p) => matchesSearch(p, query)) : kept;
-  needCount = kept.filter((p) => needsYou(p)).length;
+  // matches; Needs you still counts every pane that needs you, as its tab does.
+  const subset = panes.filter((p) => query ? matchesSearch(p, query) : outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter));
+  needCount = (pinNeeds ? panes : mine).filter((p) => needsYou(p)).length;
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(accounts.matches)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -583,7 +582,7 @@ function renderList() {
   // Empty, while panes the filter hides need you: say so, a click from them.
   const needing = subset.length ? [] : panes.filter((p) => needsYou(p)), hidden = needing.length, accts = accounts.on();
   // A phone's list narrowed by the filter menu says so at its foot too, a tap from all of them.
-  const scopedOn = !hidden && !WIDE.matches && accts.length + filter.length + scope.tools.length > 0, scoped = subset.filter((p) => !outside.has(p.pane_id)).length; // not the pinned
+  const scopedOn = !hidden && !query && !WIDE.matches && accts.length + filter.length + scope.tools.length > 0, scoped = subset.filter((p) => !outside.has(p.pane_id)).length; // not the pinned
   show("empty-needs", hidden > 0 || scopedOn);
   // A search nothing open matches may be work from an earlier session: Chat can look.
   show("empty-history", !subset.length && !!$("search").value.trim() && !$("chat").hidden);
@@ -2704,7 +2703,7 @@ const openUsage = () => {
 $("usage").onclick = openUsage;
 $("usage").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openUsage(); } };
 // Needs you is a one-of filter; Sessions leaves it for the list, keeping any the menu set.
-$("list-nav").querySelectorAll("[data-filter]").forEach((button) => { button.onclick = () => { filter = button.dataset.filter === "attention" ? ["attention"] : String(filter) === "attention" ? [] : filter; navigate(); }; }); // a tab is a request for the list
+$("list-nav").querySelectorAll("[data-filter]").forEach((button) => { button.onclick = () => { if (button.dataset.filter === "attention") $("search").value = ""; filter = button.dataset.filter === "attention" ? ["attention"] : String(filter) === "attention" ? [] : filter; navigate(); }; }); // a tab is a request for the list
 // paintTheme is index.html's boot script's, which paints the stored theme before this loads.
 function setTheme(theme) {
   store("tmuxrc-theme", theme); paintTheme(theme);

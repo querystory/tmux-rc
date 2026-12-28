@@ -17,6 +17,7 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       const [rows, need] = viewport === demo.PHONE ? ["#pane-list .pane-row", ".needs-you"] : ["#side-list :is(.sb-row, .sb-card)", ".need"];
       const visible = (sel) => page.locator(sel).evaluateAll((els) => els.filter((e) => e.offsetParent).map((e) => e.textContent));
       await page.waitForFunction((sel) => document.querySelector(sel), rows);
+      for (const card of CARDS.split(", ")) await page.locator(card).waitFor(); // two of them come just after the rows
       const cards = (await visible(CARDS)).length;
       const needCount = () => page.locator('#side-list .sb-group [data-s="need"]').textContent();
       const needs = viewport === demo.WIDE && await needCount();
@@ -39,6 +40,9 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
         await page.click('#list-nav [data-filter="attention"]');
         await page.fill("#search", "docs");
         await page.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes("docs"), rows);
+        await page.click('#list-nav [data-filter="all"]');
+        await page.click('#list-nav [data-filter="attention"]'); // opening the tab ends the search
+        assert.equal(await page.inputValue("#search"), "");
         await page.click('#list-nav [data-filter="all"]');
       }
       await page.fill("#search", "");

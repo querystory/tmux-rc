@@ -103,7 +103,8 @@ alike; see [sidebar.md](sidebar.md).
   Work is Work's working panes), the button counting what is on. A phone has the same
   button beside its search, opening the menu as a bottom sheet. While on, the account's chip shows under search, labelled "Account"
   beside the "State" and "Search" chips (`State ● Working ✕  Account ● Work ✕  Search "api" ✕`,
-  the search in the URL as `q=api`), so one line says everything narrowing the list; a phone's
+  the search in the URL as `q=api`), so one line says everything narrowing the list (a search,
+  while on, looks past the others through every session); a phone's
   list shows no chips (the button's count and the list's foot say it), and on its dashboard
   (no search there) the account's chip sits under the header. It applies to the list, the strip and the dashboard.
   It lives in the URL beside the state filter as comma lists
