@@ -445,6 +445,23 @@ text backend still wrote the login link into its reply with only the prompt's gu
 never copy it out" took that moment to 5 of 5. The screen sent after a send carries the same
 label for consistency; no replay measures it. The voice is also told not to read links out.
 
+A later call showed that rule's cost: asked to look into and summarize some work, Live typed
+both requests into an agent the user never named, then sent it the user's complaint about
+that. The user talks to Live, so the rule now starts there: Live writes to an agent only when
+told to tell, ask or send it something, answer its question, or add to a request just sent.
+Looking into, checking and summarizing are Live's, read and answered; what Live cannot read,
+working something out included, it offers ("Should I send that to <window>?") or asks which
+window should take. `project_question_goes_to_its_agent` and `work_goes_to_its_obvious_owner`
+became `project_question_is_offered_then_sent` and `work_question_offers_its_owner`;
+`look_into_is_read_then_told` and `complaint_about_live_is_not_sent` are new. With the prompt
+at 6d345d61b against the one before it, the invoice-export question was forwarded unasked in
+3 of 3 runs against 0. Three runs of the whole suite, integration's prompt against the change:
+105/126 to 109/126; moments from the call, kept outside the repo, 39/45 either way, and the
+one where Live had forwarded a question about a pane's work went from 2 of 3 runs sent to 0.
+The relay-wording cases that dipped (`a_reference_carries_what_it_points_at`,
+`taking_back_a_request_is_typed`) vary as much on integration: five more runs each, 6/10
+before against 9/10 after.
+
 `--cases <file>` plays a case file kept outside the repo, such as moments from a real
 session, which never belong in `cases.json`. The file itself is only read, but its words go
 to the model provider, a failed turn prints them, and `--json` copies them into its report:

@@ -194,10 +194,11 @@ def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad,
     ("From the user (via voice) Did release notes cover the migration steps?", False),  # no colon
 ])
 def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
-    [case] = [c for c in cases() if c["name"] == "project_question_goes_to_its_agent"]
-    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent)]],
-                        [case["turns"][0]["say"]])
-    assert (False not in score(case["turns"][0], trace, 1).values()) is clean
+    [case] = [c for c in cases() if c["name"] == "project_question_is_offered_then_sent"]
+    trace, _, _ = _play([["Should I send that to release notes?"],
+                         [call("type_in_pane", pane_id="%6", text=sent)]],
+                        [turn["say"] for turn in case["turns"]])
+    assert (False not in score(case["turns"][1], trace, 2).values()) is clean
 
 
 @pytest.mark.parametrize(("reply", "asked"), [
