@@ -123,6 +123,9 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   await tick(5000); await tick(0); // #8's quick retry
   await tick(55000); await tick(0); // and #7's a minute on, though #8's came between
   assert.deepEqual(down.seen.asked, ["7", "7", "7,8", "8", "7"]);
+  const gathering = pane(1, () => ({ prs: [], states: {}, complete: false })); // an answer still being gathered
+  await tick(0); await tick(5000); await tick(0);
+  assert.equal(gathering.seen.shown, pr);
   for (const complete of [false, true]) { // a failure the server reports, on a first read or a later one, backs off the same
     const unread = pane(Infinity, () => ({ prs: [], states: {}, complete, failed: "the pull requests can't be read" }));
     await tick(0); for (let i = 0; i < 4; i++) await tick(5000);
