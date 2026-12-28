@@ -771,7 +771,13 @@ def active_pane_id() -> str | None:
     except subprocess.CalledProcessError:
         return None
     used = [c.split("\t") for c in clients if c.split("\t")[1:2] == ["0"]]
-    return max(used, key=lambda c: int(c[0]))[2] if used else picked or None
+    if not used:
+        return picked or None
+    # Activity is in whole seconds: among terminals used in the same second, tmux's own pick
+    # (by its precise clock) where it is one of theirs.
+    top = max(int(c[0]) for c in used)
+    tied = [c[2] for c in used if int(c[0]) == top]
+    return picked if picked in tied else tied[0]
 
 
 def list_panes() -> list[Pane]:

@@ -38,6 +38,7 @@ class _Client:
     def __init__(self, session_id: str) -> None:
         self.proc = tmux.control_client(session_id)
         self.live: float | None = None  # when it started reporting; None once it stops
+        self.heard = 0.0  # when it last reported output, from any pane
         self.settled = threading.Event()  # attached, or ended trying
 
 
@@ -95,6 +96,8 @@ class Control:
                 if not ok or sid not in used or c.proc.poll() is not None:
                     self._detach(self._clients.pop(sid))
             wanted = [sid for sid in used if ok and sid not in self._clients]
+            if wanted and picked in self._clients:  # attached after them, it stays tmux's pick
+                wanted.append(picked)
         for sid in sorted(wanted, key=lambda s: (s == picked, used[s])):
             if not self._attach(sid):
                 self._until = time.time() + RETRY_SECONDS
@@ -126,12 +129,13 @@ class Control:
                 self._detach(c)
             self._clients.clear()
 
-    def silent_since(self, session: str, pane_id: str, at: float) -> bool | None:
-        """Whether `pane_id` has printed nothing since `at` (wall time), or None when no client
-        has been watching its session since then, so only tmux's activity clock can tell."""
+    def silent_since(self, session: str, pane_id: str, at: float, active: float) -> bool | None:
+        """Whether `pane_id` has printed nothing since `at` (wall time), or None when only
+        tmux's activity clock can tell: no client has been watching its session since then,
+        or its window's clock (`active`) shows output its client has not reported yet."""
         c = self._clients.get(self._ids.get(session, ""))
         live = c and c.live
-        if not live or live > at:
+        if not live or live > at or c.heard < active:
             return None
         return self._printed.get(pane_id, 0.0) < at
 
@@ -146,7 +150,7 @@ class Control:
         bytes, octal-escaped, after the id; only the id is read."""
         for line in c.proc.stdout:
             if line.startswith(b"%output "):
-                self._printed[line.split(b" ", 2)[1].decode()] = time.time()
+                self._printed[line.split(b" ", 2)[1].decode()] = c.heard = time.time()
             elif line.startswith(_FOCUS):
                 self._focus.set()
             elif line.startswith(b"%session-changed "):  # attached: what follows is reported
@@ -170,8 +174,12 @@ class Control:
 
     @staticmethod
     def _detach(c: _Client) -> None:
-        """Closing its stdin detaches a control client; it then exits by itself."""
+        """Closing its stdin detaches a control client; it then exits by itself, or is killed
+        once ATTACH_SECONDS pass (a hung one, so its reader ends too)."""
         try:
             c.proc.stdin.close()
         except OSError:
             pass
+        reap = threading.Timer(ATTACH_SECONDS, lambda: c.proc.poll() is None and c.proc.kill())
+        reap.daemon = True
+        reap.start()

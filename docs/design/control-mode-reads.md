@@ -23,7 +23,9 @@ every focus move as they happen.
   clock was the window's, so an idle pane beside a busy one was recaptured every tick,
   and same-second bursts needed a timing rule of their own. Geometry, copy mode, a dead
   pane and the tty checks still guard the skip; the 30s reconciliation stays because a
-  terminal reset (`send-keys -R`) changes the screen without printing.
+  terminal reset (`send-keys -R`) changes the screen without printing. A window clock
+  ahead of the latest output its client has reported means the stream is behind (a flood
+  backs it up), and the clock decides until it catches up.
 - **No control mode, no change.** A session without a live client (tmux older than 3.2,
   which lacks `-f`, a client that died, a session just created, or none watched, below)
   falls back to the activity clock for its panes.
@@ -73,8 +75,8 @@ pane is the most recently used session's. So new clients attach least recently u
 first and tmux's own pick last (session activity has whole-second resolution), one at a
 time (two attaching at once land in either order), and the order tmux had is the order it
 keeps. Clients are keyed by session id, so a rename keeps its client. A client that dies
-and reattaches alone does move its session to the front; a command run outside tmux with
-no target would then land there.
+is attached again before the pick's, which is attached anew after it, so its session does
+not move to the front. A client that does not leave when told is killed.
 
 Every session gets a client, or none does (group members and sessions outside a
 `TMUXRC_TARGET` watch included): watching only some would reorder the sessions tmux picks
