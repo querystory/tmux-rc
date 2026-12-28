@@ -1679,9 +1679,10 @@ class Watcher:
                         q for q in self._prs.get(pane_id, [])
                         if q.get("session") != sid or q.get("named")  # a move's, meanwhile
                         or (q["repo"].lower(), q["number"]) not in refused]
-                    self._checkpointed.pop(pane_id, None)  # so the row is corrected, too
             candidates = found
         self._add_prs(pane_id, candidates)
+        if self._checkpointed.get(pane_id, ()) is None:  # just restored: the row lacks this read
+            self._checkpointed.pop(pane_id)
 
     def carry_prs(self, pane_id: str, session_id: str, new_id: str, moved_id: str) -> None:
         """A session moved to pane `new_id`, as `moved_id` there: its PRs go with it. One

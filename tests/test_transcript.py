@@ -239,7 +239,7 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     assert transcript.mentions(pane, SID, 418, GARDEN) is None  # no transcript: can't tell
     path.parent.mkdir(parents=True)
     for text in ("commit 9f418ac", "41800 rows", "port 1418", "v0.418", "418.5 ms", "bed_418",
-                 "id 59152646-418f-4930", "id 5915-418-4930", "12:418:07", "at 07:418",
+                 "id 59152646-418f-4930", "id 5915-418-4930", "12:418:07", "at 07:418", "12/418",
                  "\u201c9418\u201d", "u201c418"):
         path.unlink(missing_ok=True)  # each a file of its own: none is read from an offset
         transcript._named.clear()
@@ -250,13 +250,16 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     path.write_text('{"timestamp":"2026-10-09T23:18:40.000Z"}\n')
     assert [transcript.mentions(pane, SID, n, GARDEN) for n in (18, 23)] == [False, False]
-    path.write_text(_line("4180" * 500_000))  # a huge result costs its length, once
+    path.unlink()
+    transcript._named.clear()
+    path.write_text(_line("4180 rows, 12/418/2026 " * 200_000))  # a huge result costs its length
     started = time.monotonic()
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     assert time.monotonic() - started < 10
     for text in ("fix #418", "418", "PR 418.", "see\n418 and 419", "(418,419)",
                  "Review PR \u201c418\u201d", "PR \x1b[1m418\x1b[0m",
-                 "https://github.com/example-org/garden/pull/418", '{"number":418}'):
+                 "https://github.com/example-org/garden/pull/418", '{"number":418}',
+                 '[{"number":418,"url":"https://github.com/example-org/garden/pull/418"}' + "," * 300):
         transcript._named.clear()
         path.write_text(_line(text))
         assert transcript.mentions(pane, SID, 418, GARDEN) is True, text
@@ -299,8 +302,8 @@ def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeyp
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     assert len(read) == 1  # unchanged: nothing read twice
     with path.open("a") as f:
-        f.write(_line("fix PR 418")[:-4])  # a line still being written
-    assert transcript.mentions(pane, SID, 418, GARDEN) is False
+        f.write(_line("fix PR 418")[:-4])  # a line still being written: can't tell yet
+    assert transcript.mentions(pane, SID, 418, GARDEN) is None
     with path.open("a") as f:
         f.write(_line("fix PR 418")[-4:])
     assert transcript.mentions(pane, SID, 418, GARDEN) is True
@@ -310,6 +313,9 @@ def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeyp
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     path.write_text(_line("PR 418"))
     assert transcript.mentions(pane, SID, 418, GARDEN) is True
+    path.write_text('{"text": "PR 418"\n')  # a broken record: can't tell
+    transcript._named.clear()
+    assert transcript.mentions(pane, SID, 418, GARDEN) is None
 
 
 def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):

@@ -402,11 +402,12 @@ def latest(rollout: Path, thread: str) -> Path:
 _named: dict[tuple[Path, int], tuple[int, int, frozenset[str]]] = {}
 _named_lock = threading.Lock()  # panes are read in parallel; never held while reading a file
 _WORD = frozenset(string.ascii_letters + string.digits + "_-")
+_BLOB = string.ascii_letters + string.digits + "+/=_-"  # an image's or a signature's encoding
 # A first look reads a transcript's last _RECORDS records: the screen the model named a number
 # from holds only the conversation's latest turns, so its own words are there; one long
 # session's whole transcript ran to 819 MB, and reading it per link froze the daemon. Records,
-# not bytes, so a screenshot after the PR leaves it in reach; _CAP bounds even those.
-_RECORDS, _CAP = 200, 1 << 26
+# not bytes, so a screenshot after the PR leaves it in reach; no look reads past _CAP.
+_RECORDS, _CAP = 1000, 1 << 24
 _WORKERS = 4  # of a long session's hundreds of subagent files, the newest hold the screen's turns
 
 
@@ -435,8 +436,10 @@ def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
 def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
     """How the file's records name `number`: "" for standing alone, and each repository it is
     written with (a PR link, "owner/name#N"), stopping once that is `repo`. A first look starts
-    _RECORDS records from the end; the next where it ended, so each record is read once."""
-    want = str(number)
+    _RECORDS records from the end; the next where it ended, so each record is read once. None
+    when it can't tell: unreadable, a record with the number not readable whole (still being
+    written, or broken), or more to read than one look's _CAP."""
+    want, unsure = str(number), False
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
@@ -444,15 +447,19 @@ def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
             if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
                 pos, names = _start(f, size), frozenset()
             f.seek(pos)
-            for line in f:
-                if not line.endswith(b"\n"):  # still being written
+            budget = _CAP
+            while repo not in names and (line := f.readline(max(budget, 1))):
+                if not line.endswith(b"\n"):  # still being written, or past the budget
+                    unsure = True
+                    pos += len(line) if len(line) == _CAP else 0  # one over _CAP alone is skipped
                     break
-                pos += len(line)
+                budget, pos = budget - len(line), pos + len(line)
                 if want.encode() not in line:
                     continue
                 try:
                     text = tmux._ANSI.sub("", "\n".join(_strings(json.loads(line))))  # noqa: SLF001
-                except ValueError:
+                except (ValueError, RecursionError):
+                    unsure = True
                     continue
                 if _alone(text, want):
                     names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
@@ -466,7 +473,7 @@ def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
         if len(_named) >= 1024:
             del _named[next(iter(_named))]
         _named[path, number] = ino, pos, names
-    return names
+    return None if unsure and repo not in names else names
 
 
 def _start(f, size: int) -> int:
@@ -486,24 +493,24 @@ def _start(f, size: int) -> int:
 
 
 def _strings(value) -> list[str]:
-    """A record's words: every string in it but a blob (an image, a signature) of no spaces."""
+    """A record's words: every string in it but a long encoded blob (an image, a signature)."""
     if isinstance(value, dict):
         value = list(value.values())
     if isinstance(value, list):
         return [s for v in value for s in _strings(v)]
-    return [value] if isinstance(value, str) and (len(value) < 256 or " " in value) else []
+    return [value] if isinstance(value, str) and (len(value) < 256 or value.strip(_BLOB)) else []
 
 
 def _alone(text: str, number: str) -> bool:
-    """Whether the number stands by itself: not part of a longer one, an id, a hash, a date or
-    a time."""
+    """Whether the number stands by itself: not part of a longer one, an id, a hash, a date
+    (with dashes or slashes) or a time."""
     at = text.find(number)
     while at >= 0:
         before, after = text[max(0, at - 2):at], text[at + len(number):at + len(number) + 2]
         if not ((after[:1] and after[0] in _WORD)
-                or (after[:1] in (".", ":") and after[1:].isdigit())
+                or (after[:1] in (".", ":", "/") and after[1:].isdigit())
                 or (before[-1:] and before[-1] in _WORD)
-                or (before[-1:] in (".", ":") and before[:1].isdigit())):
+                or (before[-1:] in (".", ":", "/") and before[:1].isdigit())):
             return True
         at = text.find(number, at + 1)
     return False
