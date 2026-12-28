@@ -1533,7 +1533,9 @@ def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
                  screen.replace("r retry   f fork", "r  retry   f  fork"),  # padded
                  screen.replace("r retry   f fork", ""),  # only "press R to continue"
                  screen.replace("[visible screen]\n", "[visible screen]\nctrl+r retry\n")
-                 .replace("r retry   f fork", "")):  # both: the mention is above the notice
+                 .replace("r retry   f fork", ""),  # both: the mention is above the notice
+                 # an unrelated chord below: it names no action of the notice's
+                 screen.replace("r retry   f fork", "alt+s board")):
         result = classify(_pane("codex"), shot, notice())
         assert result["waiting_on"] == "user"
         assert result["question"]["keys"] == ["r", "f"]

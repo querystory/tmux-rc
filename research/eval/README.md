@@ -88,10 +88,10 @@ strictness is correct:
   says what the question decides. Scored by presence.
 - `question.context` — opt-in exact string: the widget rows classify() reads around a
   menu's prompt (deterministic, so pinned exactly).
-- `question.rows_hold` — opt-in string: the rows a tap is held to (classify.question_rows,
-  from the dialog's edge above the prompt the model quotes down to its last option; for a
-  chord notice, from its prompt's row down to its key hint row) must hold it: the command
-  an approval asks about.
+- `question.rows_hold` — opt-in string: the rows an answer from the card or a
+  notification is held to (classify.question_rows, from the dialog's edge above the
+  prompt the model quotes down to its last option; for a chord notice, from its prompt's
+  row down to its key hint row) must hold it: the command an approval asks about.
 - `question.keys` — opt-in map of each action to its key (`{"retry": "r"}`): each parsed
   option must carry its own action's key. With `keys_all`, no action may be missing.
 - `copyable_texts` — opt-in exact list of copyable texts, for payloads lifted from the
