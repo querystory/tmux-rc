@@ -485,8 +485,10 @@ def test_codex_thread_is_found_by_its_name_in_the_pane_title(tmp_path, monkeypat
     assert pane("t1") == "%4"
     assert pane("t2") == "%6"  # its old name is t1's no more
     assert pane("t3") is None  # two threads share the name
-    # Running, its indexed copy on an account no pane is on: found by name on the pane's own.
-    assert pane("t1", "/x/.codex-b/sessions/2026/01/02/rollout-x.jsonl") == "%4"
+    # Running, its indexed copy on an account no pane is on: a title alone may be a previous
+    # client's, so only the pane's status bar, read on the pane's own account, counts (below).
+    moved = "/x/.codex-b/sessions/2026/01/02/rollout-x.jsonl"
+    assert pane("t1", moved) is None
     for bad in ("tui = false", "[tui]\nstatus_line = false"):  # a bad config is no status line
         (tmp_path / "config.toml").write_text(bad + "\n")
         assert pane("t1") == "%4"
@@ -501,7 +503,7 @@ def test_codex_thread_is_found_by_its_name_in_the_pane_title(tmp_path, monkeypat
         w.snapshots = {"%4": [{"id": "s", "ts": 1.0,
                                "text": "output\n\n› \n\n  " + " · ".join(segments)}]}
     bar("gpt-6 medium", "/repo", "Pick an export format")
-    assert pane("t1") == "%4"
+    assert pane("t1") == pane("t1", moved) == "%4"
     bar("gpt-6 medium", "Pick an export format", "Something else")
     assert pane("t1") is None
     (tmp_path / "config.toml").write_text('[tui]\nstatus_line = ["model-with-reasoning", '

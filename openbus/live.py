@@ -1383,7 +1383,8 @@ def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
     sid = entry["session_id"]
     codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
     panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
-    if not panes:  # by its name, as each pane's own account knows it
+    if not panes:  # by its name, as each pane's own account knows it: off `home`, on the
+        # status bar alone, as a title may be a previous client's left on the pane
         by_home: dict[Path, dict] = {}
         for p, title in codex.items():
             if home or (pid := watcher.pane_birth(p)):
@@ -1391,7 +1392,8 @@ def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
         for at, titles in by_home.items():
             shown, names = codex_status_line(at), codex_names(at)
             panes |= {p for p, title in titles.items()
-                      if codex_thread(names, title, shown, _screen(watcher, p)) == sid}
+                      if codex_thread(names, title if home else "", shown,
+                                      _screen(watcher, p)) == sid}
     return panes.pop() if len(panes) == 1 else None
 
 
