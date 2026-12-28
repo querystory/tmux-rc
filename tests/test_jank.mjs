@@ -6,12 +6,13 @@ import { jankProbe, EVERY_MS, MOST } from "../web/m/jank.js";
 // A probe on a hand-driven clock: `frames(...gaps)` runs one frame after each gap, `idle()` lets the episode end.
 function probe() {
   let t = 1000, pending = null, observed = 0, stopped = 0;
-  const sent = [];
+  const sent = [], queued = [];
   const p = jankProbe({ send: (line) => sent.push(JSON.parse(line)), rows: () => 42, nodes: () => 900,
     observe: (count) => { observed++; count(3); return () => { stopped++; count(2); }; },
-    now: () => t, frame: (f) => { pending = f; }, later: (f) => f() });
+    now: () => t, frame: (f) => { pending = f; }, later: (f) => queued.push(f) });
   const frames = (...gaps) => { for (const g of gaps) { t += g; const f = pending; pending = null; f(t); } };
-  return { p, sent, frames, idle: () => { while (pending) frames(16); }, at: (ms) => { t = ms; }, now: () => t, watched: () => [observed, stopped] };
+  const idle = () => { while (pending) frames(16); };
+  return { p, sent, frames, idle: (late = () => {}) => { idle(); late(); queued.splice(0).forEach((f) => f()); }, scrolling: (ms) => { for (let s = 0; s < ms; s += 16) { p.scrolled(); frames(16); } }, at: (ms) => { t = ms; }, now: () => t, watched: () => [observed, stopped] };
 }
 
 test("smooth scrolling sends nothing", () => {
@@ -29,7 +30,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
   frames(180); // a state arrived and rendered in this frame
   p.mark("state", start + 10, "40 panes"); p.mark("render", start + 100, "", start + 170);
   p.touch(false);
-  p.scrolled(); frames(16, 70, 16);
+  p.scrolled(); frames(16); p.scrolled(); frames(70); p.scrolled(); frames(16);
   p.mark("render", now() - 4000, "", now() - 3900); // before the episode began: not in it
   idle();
   assert.equal(sent.length, 1);
@@ -44,10 +45,29 @@ test("a stutter reports its slowest frames, with what the app did during each", 
   assert.deepEqual([r.rows, r.nodes], [42, 900]);
 });
 
-test("a page gone hidden (no frames for seconds) is no stutter", () => {
+test("time away from the page is no stutter; a long stall in sight is one", () => {
   const { p, sent, frames, idle } = probe();
-  p.scrolled(); frames(16, 8000); idle();
+  p.scrolled(); frames(16); p.cancel(); frames(2000); // the page went hidden: no frames until it came back
+  p.scrolled(); frames(16, 16); idle();
   assert.deepEqual(sent, []);
+  p.scrolled(); frames(16, 8000); p.scrolled(); idle();
+  assert.deepEqual(sent.map((r) => r.worst[0].ms), [8000]);
+});
+
+test("a stall once scrolling has stopped is not counted", () => {
+  const { p, sent, frames, idle } = probe();
+  p.scrolled(); frames(16, 16, 140); idle(); // a refresh blocked the page in the quiet after the scroll
+  assert.deepEqual(sent, []);
+});
+
+test("a long scroll keeps what the app did at its start, and a long task told of late", () => {
+  const { p, sent, frames, idle, scrolling, now } = probe();
+  p.scrolled();
+  const start = now();
+  frames(150); p.mark("render", start, "", start + 140);
+  scrolling(7000);
+  idle(() => p.mark("longtask", start + 5, "", start + 145)); // delivered after the last frame
+  assert.deepEqual(sent[0].worst[0].did, ["render 140ms", "longtask 140ms"]);
 });
 
 test("reports are spaced out and capped per page load", () => {

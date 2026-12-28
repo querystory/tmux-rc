@@ -266,6 +266,21 @@ function reconcile(parent, values, keyOf, build, update) {
   previous.forEach((node) => node.remove());
 }
 
+// Scroll stutter on the session list goes to the journal as browser failures do (reportError, jank.js),
+// with what the app did meanwhile. The list is the sidebar's on a wide screen.
+const sessionList = () => $(WIDE.matches ? "side-list" : "pane-list");
+const jank = jankProbe({ send: (line) => reportError("jank", { message: line }), rows: () => sessionList().children.length, nodes: () => document.getElementsByTagName("*").length,
+  observe: (count) => {
+    const seen = new MutationObserver((records) => count(records.length));
+    seen.observe(sessionList(), { childList: true, subtree: true, characterData: true, attributes: true });
+    return () => { count(seen.takeRecords().length); seen.disconnect(); };
+  } });
+addEventListener("scroll", (e) => { if (e.target.contains?.(sessionList())) jank.scrolled(); }, { capture: true, passive: true });
+document.addEventListener("visibilitychange", () => jank.cancel());
+for (const type of ["touchstart", "touchend", "touchcancel"]) addEventListener(type, (e) => jank.touch(e.touches.length > 0), { passive: true });
+if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("longtask")) { // not in Safari: there the frames alone tell
+  new PerformanceObserver((list) => { for (const t of list.getEntries()) jank.mark("longtask", t.startTime, "", t.startTime + t.duration); }).observe({ type: "longtask" });
+}
 async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -286,7 +301,8 @@ async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
       else if (typeof detail?.message === "string") Object.assign(error, detail, { detail: detail.message }); // a refusal with data (the move's older copy)
       throw error;
     }
-    return await response.json();
+    const body = await response.text(), parsing = performance.now();
+    try { return JSON.parse(body); } finally { jank.mark("parse", parsing, `${Math.round(body.length / 1024)}KB ${url.split("?")[0]}`); } // a whole fleet's state takes a phone a while
   } finally {
     clearTimeout(timer);
     external?.removeEventListener("abort", abort);
@@ -306,18 +322,6 @@ function reportError(kind, detail) {
 }
 window.addEventListener("error", (e) => reportError("onerror", e.error || e.message));
 window.addEventListener("unhandledrejection", (e) => reportError("unhandledrejection", e.reason));
-// Scroll stutter on the session list goes to the journal the same way (jank.js), with what the app did meanwhile.
-const jank = jankProbe({ send: (line) => reportError("jank", { message: line }), rows: () => $("pane-list").children.length, nodes: () => document.getElementsByTagName("*").length,
-  observe: (count) => {
-    const seen = new MutationObserver((records) => count(records.length));
-    seen.observe($("pane-list"), { childList: true, subtree: true, characterData: true, attributes: true });
-    return () => { count(seen.takeRecords().length); seen.disconnect(); };
-  } });
-addEventListener("scroll", (e) => { if (e.target.contains?.($("pane-list"))) jank.scrolled(); }, { capture: true, passive: true });
-for (const type of ["touchstart", "touchend", "touchcancel"]) addEventListener(type, (e) => jank.touch(e.touches.length > 0), { passive: true });
-if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("longtask")) { // not in Safari: there the frames alone tell
-  new PerformanceObserver((list) => { for (const t of list.getEntries()) jank.mark("longtask", t.startTime, "", t.startTime + t.duration); }).observe({ type: "longtask" });
-}
 function pause(ms, signal) {
   return new Promise((resolve) => {
     const finish = () => { clearTimeout(timer); signal?.removeEventListener("abort", finish); resolve(); };

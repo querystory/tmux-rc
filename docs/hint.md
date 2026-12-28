@@ -271,9 +271,12 @@ makes them queryable. Use them to answer **"how often does the client fail, on w
 platform, for whom"** — e.g. Live Mode mic failures broken down by `ua_class`. Attributes:
 
 - **`kind`** — the reporting site: `'mic'` | `'ws'` | `'poll'` | `'onerror'` |
-  `'unhandledrejection'`. **Always present** (capped 64 chars). The primary GROUP BY —
+  `'unhandledrejection'` | `'boot'` | `'jank'`. **Always present** (capped 64 chars). The primary GROUP BY —
   `COUNT(*)` by `kind` is the failure-type breakdown; `kind = 'mic'` isolates Live Mode
-  microphone failures.
+  microphone failures. `'jank'` is no failure but a session list scroll stutter (web/m/jank.js):
+  leave it out of failure counts with `kind <> 'jank'`. Its JSON summary is in `message`, so
+  only under `TMUXRC_QSDEBUG` here; the daemon's journal always gets it, as
+  `client scroll jank: '<json>' [<user agent>]` (at most one per 10 s; `'boot'` likewise).
 - **`name`** — the error's class (`NotAllowedError`, `TypeError`, close code, …). NULLABLE
   (absent for a plain-string failure with no error object). For `kind = 'mic'`, this
   distinguishes a permission denial (`NotAllowedError`) from no-device (`NotFoundError`).

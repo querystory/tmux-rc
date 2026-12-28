@@ -7,57 +7,61 @@ export const SLOW_MS = 50; // a frame this late is a visible hitch, even at Low 
 export const IDLE_MS = 300; // this long with no scroll ends the episode
 export const REPORT_MS = 100; // an episode reports once its slow frames add up to this
 export const EVERY_MS = 30000, MOST = 10; // at most one report this often, and so many a page load
-const KEEP_MS = 5000; // marks older than this can't overlap an episode still running
+const KEEP_MS = 5000, LATER_MS = 1000; // marks kept between episodes; a report waits for late ones (a long task's)
 
 // `send(line)` gets each report, `rows()` and `nodes()` count the list's rows and the page's elements
 // at its end, and `observe(count)` watches the list's DOM for the episode, returning a stop.
-export function jankProbe({ send, rows, nodes, observe, now = () => performance.now(), frame = (f) => requestAnimationFrame(f), later = (f) => setTimeout(f, 1000) }) {
+export function jankProbe({ send, rows, nodes, observe, now = () => performance.now(), frame = (f) => requestAnimationFrame(f), later = (f) => setTimeout(f, LATER_MS) }) {
   let episode = null, finger = false, sent = 0, sentAt = -Infinity;
-  let marks = []; // [kind, start, end, note]
+  let marks = [], held = Infinity, pending = false; // [kind, start, end, note]; none ending after `held` is dropped
+  const release = () => { if (!pending) held = episode ? episode.start : Infinity; };
 
-  const tick = (t) => {
-    const e = episode;
+  const tick = (e) => (t) => {
+    if (episode !== e) return; // cancelled
     const gap = t - e.prev;
-    if (gap > KEEP_MS) { episode = null; return e.stop?.(); } // no frames while the page was hidden
     e.prev = t; e.frames++;
     if (gap > SLOW_MS) e.slow.push([t - gap, gap, finger]);
-    if (t - e.last > IDLE_MS) finish(t); else frame(tick);
+    if (gap <= SLOW_MS && t - e.last > IDLE_MS) finish(t); else frame(tick(e)); // after a stall, the scroll events it held up land first
   };
-  const finish = (end) => {
-    const e = episode;
-    episode = null;
-    e.stop?.();
-    const lost = e.slow.reduce((sum, [, gap]) => sum + gap, 0);
-    if (lost < REPORT_MS || sent >= MOST || end - sentAt < EVERY_MS) return;
-    sent++; sentAt = end;
-    const during = marks.filter(([, start, stop]) => stop >= e.start && start <= end);
-    const totals = {};
-    for (const [kind, start, stop] of during) { const t = totals[kind] ||= [0, 0, 0]; t[0]++; t[1] += stop - start; t[2] = Math.max(t[2], stop - start); }
-    const ms = (v) => Math.round(v);
-    const worst = [...e.slow].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([at, gap, held]) => ({
-      at: ms(at - e.start), ms: ms(gap), finger: held,
-      did: during.filter(([, start, stop]) => stop >= at && start <= at + gap).map(([kind, start, stop, note]) => `${kind} ${ms(stop - start)}ms${note ? ` ${note}` : ""}`),
-    }));
-    const report = { ms: ms(end - e.start), frames: e.frames, slow: e.slow.length, lost: ms(lost), worst,
-      totals: Object.fromEntries(Object.entries(totals).map(([kind, [n, sum, most]]) => [kind, [n, ms(sum), ms(most)]])),
-      mutations: e.mutations, rows: rows(), nodes: nodes(), up: ms(end / 1000) };
-    later(() => send(JSON.stringify(report)));
+  const end = () => { const e = episode; episode = null; e?.stop(); return e; };
+  const finish = (stop) => {
+    const e = end();
+    const slow = e.slow.filter(([at]) => at <= e.last); // only while it scrolled: a stall after the last scroll is not a stutter
+    const lost = slow.reduce((sum, [, gap]) => sum + gap, 0);
+    if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
+    sent++; sentAt = stop; pending = true;
+    later(() => { // with the long tasks the browser tells of after the frame they delayed
+      pending = false; release();
+      const ms = (v) => Math.round(v), took = ([, start, until]) => ms(until - start);
+      const during = marks.filter(([, start, until]) => until >= e.start && start <= stop);
+      const totals = {};
+      for (const m of during) { const t = totals[m[0]] ||= [0, 0, 0]; t[0]++; t[1] += took(m); t[2] = Math.max(t[2], took(m)); }
+      const worst = [...slow].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([at, gap, down]) => ({
+        at: ms(at - e.start), ms: ms(gap), finger: down,
+        did: during.filter(([, start, until]) => until >= at && start <= at + gap).slice(0, 6).map((m) => `${m[0]} ${took(m)}ms${m[3] ? ` ${m[3]}` : ""}`),
+      }));
+      send(JSON.stringify({ ms: ms(stop - e.start), frames: e.frames, slow: slow.length, lost: ms(lost), worst, totals,
+        mutations: e.mutations, rows: rows(), nodes: nodes(), up: ms(stop / 1000) }));
+    });
   };
 
   return {
-    // Something the app did, from `start` to now (or `end`).
-    mark(kind, start, note = "", end = now()) {
-      marks.push([kind, start, end, note]);
-      if (marks[0][2] < end - KEEP_MS) marks = marks.filter(([, , stop]) => stop >= end - KEEP_MS);
+    // Something the app did, from `start` to now (or `until`).
+    mark(kind, start, note = "", until = now()) {
+      marks.push([kind, start, until, note]);
+      const keep = Math.min(held, until - KEEP_MS);
+      if (marks[0][2] < keep) marks = marks.filter((m) => m[2] >= keep);
     },
     touch(down) { finger = down; },
     scrolled() {
       const t = now();
       if (episode) { episode.last = t; return; }
-      episode = { start: t, last: t, prev: t, frames: 0, slow: [], mutations: 0 };
-      const e = episode;
+      const e = episode = { start: t, last: t, prev: t, frames: 0, slow: [], mutations: 0 };
+      held = Math.min(held, t);
       e.stop = observe((n) => { e.mutations += n; });
-      frame(tick);
+      frame(tick(e));
     },
+    // The page went out of sight: its frames stopped, and the time away is no stutter.
+    cancel() { if (end()) release(); },
   };
 }
