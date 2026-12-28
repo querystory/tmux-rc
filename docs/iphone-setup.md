@@ -78,7 +78,8 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   occurrence of the same question to notify again.
 - The same question on a pane (for one without buttons: the same text, choices and command)
   buzzes once while it stays up, however much the agent writes under it, and again
-  only after **ten minutes** without it, and a pane you just answered from the app stays quiet for
+  only after **ten minutes** without it (or without the pane being read, if the parser is
+  down), and a pane you just answered from the app stays quiet for
   **thirty seconds**. Snoozing the pane, or a daemon restart, ends that ten minutes
   early.
 - The cap is **three buzzing notifications per pane incarnation per rolling fifteen
