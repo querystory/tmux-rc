@@ -1686,13 +1686,6 @@ def proc_stat(pid: int | str) -> list[str]:
     return proc_read(pid, "stat").rpartition(")")[2].split()
 
 
-def foreground(pid: int | str) -> bool:
-    """Whether a process holds its terminal: running in its foreground group, not stopped
-    (Ctrl-Z) or put in the background behind its shell, which then gets what is typed."""
-    stat = proc_stat(pid)
-    return bool(stat) and stat[0] != "T" and stat[2] == stat[5]
-
-
 def running_pane(running: dict, birth: str | None = None) -> str | None:
     """A running agent session's pane in THIS tmux server, or None. Its %N (agent-history's
     `running`) comes from whatever server the agent ran under, so it counts only if that

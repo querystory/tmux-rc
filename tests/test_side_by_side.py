@@ -285,13 +285,6 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
     asked.clear()
     assert sbs.owners(states)({**pages[0], "session_id": "conv", "writer": {
         "running": {"pid": 0}}}) and asked == [f"dead {e['pane']}"]
-    for stat in (["T", "1", "7", "0", "0", "7"], ["S", "1", "7", "0", "0", "9"]):
-        # in its pane, but stopped (Ctrl-Z) or in the background: the shell has the keys
-        monkeypatch.setattr(sbs.tmux, "proc_stat", lambda _pid, stat=stat: stat)
-        monkeypatch.setattr(sbs.tmux, "ancestors", lambda _pid: [int(e["birth"])])
-        monkeypatch.setattr(sbs.agent_history, "get", lambda _sid: {
-            "running": {"pid": int(e["birth"]), "tmux_pane": e["pane"]}})
-        assert not sbs.owners(states)(pages[0])
     asked.clear()
     assert not sbs.owners([])(pages[0])
     assert "live conv" not in asked  # its pane closed: no process scan

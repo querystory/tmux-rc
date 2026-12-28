@@ -926,8 +926,7 @@ def _left(entry: dict, pane: str, birth: str) -> bool:
     if running := entry.get("running"):
         # By its process, where one is named (pid 0: Codex's daemon holds the thread): another
         # tmux server has a pane of the same id, and one outside tmux names no pane at all.
-        return bool(running.get("pid")) and (tmux.running_pane(running, birth) != pane
-                                             or not tmux.foreground(running["pid"]))
+        return bool(running.get("pid")) and tmux.running_pane(running, birth) != pane
     return bool(entry) and not entry.get("running_unknown")
 
 

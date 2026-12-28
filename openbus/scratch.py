@@ -595,11 +595,6 @@ def maker(root: Path, name: str, states: list[dict],
         return None
     # waits for the author's search: a message must not go to the wrong agent
     pane = _target(item, resolve([item], states, [], pane_of, wait=True), owner)
-    # A writer stopped with Ctrl-Z, or in the background, has left its shell the keys; a pane
-    # the page was moved to is the user's own pick.
-    run = (item["writer"] or {}).get("running") or {} if item["sure"] else {}
-    if run.get("pid") and not tmux.foreground(run["pid"]) and name not in _bound(states):
-        return None
     return pane if folder() == first else None
 
 
