@@ -12,7 +12,7 @@ import httpx
 _ENV = ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_LLM_API_KEY")
 
 
-# The one key that runs everything (docs/design/openrouter.md), and what keeps it unused.
+# The one key that runs everything (docs/design/live-mode.md), and what keeps it unused.
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
 _DIRECT = ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
            "AZURE_OPENAI_API_KEY")
@@ -62,11 +62,12 @@ def direct_provider() -> str | None:
 
 
 def openrouter_key() -> str | None:
-    """OpenRouter's key while it is in use: only with no direct provider set. Whoever set one
-    chose where their panes' text goes, and a key exported for some other tool must not
-    reroute any of it, not even the features their own keys don't cover."""
+    """OpenRouter's key while it is in use: only with models on and no direct provider set.
+    Whoever set one chose where their panes' text goes, and a key exported for some other tool
+    must not reroute any of it, not even the features their own keys don't cover."""
     key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    return key if key and not direct_provider() else None
+    off = os.environ.get("TMUXRC_NO_LLM") == "1" or direct_provider()
+    return key if key and not off else None
 
 
 def openrouter_endpoint(model: str) -> ClassifierEndpoint | None:

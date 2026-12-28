@@ -14,6 +14,7 @@ from openbus import live_providers as P
 from tests.test_gpt_live import Browser, Connection, Watcher, Wire, typed  # noqa: F401 - a fixture
 
 DIRECT = {name: {name: "example"} for name in llm_compatible._DIRECT} | {
+    "TMUXRC_NO_LLM": {"TMUXRC_NO_LLM": "1"},
     "TMUXRC_LLM_*": {"TMUXRC_LLM_API": "openai", "TMUXRC_LLM_MODEL": "example-model",
                      "TMUXRC_LLM_BASE_URL": "https://api.example.test/v1"}}
 

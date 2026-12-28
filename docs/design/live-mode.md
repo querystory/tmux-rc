@@ -85,6 +85,27 @@ Protocol references: [WebSockets](https://developers.openai.com/api/docs/guides/
 [delegation](https://developers.openai.com/api/docs/guides/live-delegation), and
 [session lifecycle](https://developers.openai.com/api/docs/guides/live-conversations).
 
+### Through OpenRouter
+
+With `OPENROUTER_API_KEY` and no provider of the user's own, Live Mode is on without its flag,
+chat runs Gemini 3 Flash there, and voice is the same GPT-Live 1.2 at OpenRouter's realtime
+endpoint (alpha). One rule decides it for the whole daemon (`llm_compatible.openrouter_key`):
+any direct provider set, and OpenRouter is not used for anything, not even for a feature that
+provider doesn't cover. Filling such gaps would be convenient, but a key exported for some
+other tool would then quietly reroute pane text whose owner chose otherwise.
+
+The voice's backend differs. OpenAI's managed one is capped there at 16,384 characters of
+instructions, about our prompt before any pane, cannot be given newer panes once the session
+starts, and is refused to accounts that attach their own OpenAI key. So the voice hands work
+to tmux-rc (client delegation), and the chat model does it: same prompt, same tools, same
+guarded dispatcher and audit. A handoff carries no task text, so the request is the transcript
+since the last one, taken once no caption has landed for 0.4 s, since captions trail the voice.
+The answer goes back for the voice to say. Requests are worked one at a time, in order.
+
+The cost is $0.05/min plus the price OpenRouter reports for each backend call. What it gives
+up next to a direct OpenAI key: one more hop, that short wait on each request, and an alpha
+endpoint that can change without notice.
+
 ## Why voice, why now
 
 tmux-rc already solved *observation* (cards, summaries, the live frame stream) and
