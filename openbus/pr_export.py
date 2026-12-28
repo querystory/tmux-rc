@@ -19,7 +19,6 @@ import os
 import threading
 import time
 from collections.abc import Iterator
-from contextlib import suppress
 from datetime import datetime
 from functools import cache, lru_cache
 from html.parser import HTMLParser
@@ -31,7 +30,7 @@ from . import accounts, scratch_markdown
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 120  # seconds between looks at a bucket: only a new generation is downloaded (_fetch)
-SKEW = 300  # seconds this clock may trail GitHub's
+AHEAD = 1000  # more numbers than a repository opens between two exports
 # What a qs-review says a change does beyond its size: a table's rows, each one of its words.
 IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
           "Irreversible": {"none", "yes", "unclear"},
@@ -151,8 +150,7 @@ class Export:
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
-        self._titles: tuple = (None, {}, {})  # (seen, titles, each repo's newest PR opened at)
-        self._unlisted: dict[tuple[str, int], float] = {}  # a PR it lacks -> when first asked
+        self._titles: tuple = (None, {})
 
     def look_up(self, refs: set[tuple[str, int]]) -> None:
         """Find `refs` in the files, read again only if they changed or one of these was not
@@ -170,14 +168,12 @@ class Export:
             try:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
-                    self._titles = (seen, *_titles(folder))
+                    self._titles = (seen, _titles(folder))
             # A half-written row (a cell missing) raises AttributeError or TypeError.
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
-            if found := self._titles[1].get(key := (repo.lower(), number)):
-                self._unlisted.pop(key, None)
-            return found
+            return self._titles[1].get((repo.lower(), number))
 
     def covers(self, repo: str) -> bool:
         """Whether the titles read last list any PR of `repo`, or none could be read yet (an
@@ -192,19 +188,15 @@ class Export:
         return number <= self.newest.get(repo.lower(), number - 1)
 
     def disowns(self, repo: str, number: int) -> bool:
-        """Whether a PR the titles don't list is none at all. A number on screen that is a PR was
-        one when first asked about, and the export is late but never misses one: so it is none
-        once the same titles list a higher number of its repository, or one opened since."""
-        key = (repo.lower(), number)
+        """Whether a PR the titles don't list is none at all: the export is late but never misses
+        one, so a number below one they list is none, and so is one far past the newest (a
+        commit hash read as a PR). Above the newest by less, it may be too new for them. From
+        one read of the titles, so a newer read meanwhile can't contradict it."""
         with self._lock:
-            asked = self._unlisted.setdefault(key, time.time())
-            seen, listed, opened = self._titles
-            if not seen or key in listed:
-                return False
-            if gone := opened.get(key[0], 0) > asked + SKEW or any(
-                    r == key[0] and n > number for r, n in listed):
-                del self._unlisted[key]  # its link goes; the same number later is asked afresh
-            return gone
+            seen, listed = self._titles
+            numbers = [n for r, n in listed if r == repo.lower()]
+            return bool(seen) and (repo.lower(), number) not in listed and bool(numbers) and (
+                number < max(numbers) or number > max(numbers) + AHEAD)
 
     @property
     def failed(self) -> bool:
@@ -385,17 +377,12 @@ def _prs(rows) -> Iterator[dict]:
         yield row
 
 
-def _titles(folder: Path) -> tuple[dict[tuple[str, int], dict], dict[str, float]]:
-    """Each PR's title, state and draft, and each repository's newest PR opened at."""
-    titles, opened = {}, {}
+def _titles(folder: Path) -> dict[tuple[str, int], dict]:
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
-        for r in _prs(rows):
-            key = ("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"]))
-            titles[key] = {"title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
-                           "draft": r["pr_is_draft"] == "True"}
-            with suppress(ValueError):  # a date it can't read is no evidence, not a broken file
-                opened[key[0]] = max(opened.get(key[0], 0), when(r["pr_created_at"]))
-    return titles, opened
+        read = _prs(rows)
+        return {("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"])): {
+            "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
+            "draft": r["pr_is_draft"] == "True"} for r in read}
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict],

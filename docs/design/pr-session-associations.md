@@ -154,12 +154,12 @@ request with that number, the PR is dropped from the pane's set. Only that answe
 network, authentication or rate-limit failure, or a repository the login cannot see, proves
 nothing and keeps the link. With an export of GitHub configured, the export answers for
 the repositories it covers instead: it is late but never misses a PR, so a number it lacks
-is none once it lists a higher one of that repository, or one opened well after the number
-was first looked up (a commit hash read as a PR goes this way). This is why the lookup is a GraphQL query rather than
+is none if it lists a higher one of that repository, or if the number is far past the newest
+it lists (a commit hash read as a PR goes this way). This is why the lookup is a GraphQL query rather than
 `gh pr view`, whose not-found is told apart from its other failures only by the wording on
 stderr. Attributing the PR to the right repository is the classifier's job (see "Work in
-another checkout"); this check only removes what it got wrong. Two background workers fetch titles with
-an eight-second timeout; a shared 512-entry cache refreshes successes after 15 minutes
+another checkout"); this check only removes what it got wrong. Two background workers fetch titles, from
+gh with an eight-second timeout; a shared 512-entry cache refreshes successes after 15 minutes
 and retries failures after one minute. Failed refreshes retain the last title. If gh,
 authentication or network access is unavailable, the link falls back to the reference.
 Title updates participate in the state change signal even while a pane is idle.

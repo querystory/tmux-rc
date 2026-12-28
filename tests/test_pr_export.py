@@ -1,7 +1,5 @@
 """The export behind the Pull requests page when it is in a bucket (openbus/pr_export.py); a
 folder's is tested with the page (test_pull_requests.py)."""
-import os
-
 import pytest
 
 from openbus import pr_export, pr_titles
@@ -218,9 +216,7 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
     monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
     assert pr_titles.fetch_pr("Example-Org/garden", 1) == {
         "title": "Bed", "state": "OPEN", "draft": False}
-    # Not listed in titles that hold a PR opened after it was first asked about (this
-    # clock's 1000): no PR at all.
-    assert pr_titles.fetch_pr("example-org/garden", 2) == {"title": None, "state": "MISSING"}
+    assert pr_titles.fetch_pr("example-org/garden", 2) is None  # not listed: unknown, not missing
     with pytest.raises(AssertionError, match="asked GitHub"):  # a repository it has nothing of
         pr_titles.fetch_pr("elsewhere/shed", 1)
     assert bucket.copied == ["github_prs.csv"]  # the other file, twice its size, is not needed
@@ -258,34 +254,21 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
         pr_titles.fetch_pr("elsewhere/shed", 1)
 
 
-def test_a_pr_the_export_still_lacks_once_it_lists_a_newer_one_is_missing(monkeypatch, tmp_path):
-    """A link to a number that is no PR (a commit hash read as one) goes once titles that list a
-    PR opened after it was first asked about still lack it; until then it may be too new."""
+def test_a_number_the_export_cannot_hold_is_missing(monkeypatch, tmp_path):
+    """A link to a number that is no PR (a commit hash read as one) goes: one below a PR the
+    export lists, or far past its newest. One just past it may be too new for it, and stays."""
     monkeypatch.setattr(pr_titles, "run_gh", lambda *_, **__: pytest.fail("asked GitHub"))
     (folder := tmp_path / "local").mkdir()
-    (prs := folder / "github_prs.csv").write_text(ROW)
+    fifth = ROW.splitlines()[1].replace("garden,1,", "garden,5,").replace("/pull/1,", "/pull/5,")
+    (folder / "github_prs.csv").write_text(ROW + fifth + "\n")
     monkeypatch.setenv("TMUXRC_PR_EXPORT", str(folder))
     export = Export(tmp_path / "copy")
     monkeypatch.setattr(pr_export, "shared", lambda: export)
-    now = pr_export.when("2026-02-01T00:00:00+00:00")
-    monkeypatch.setattr(pr_export.time, "time", lambda: now)
-    assert pr_titles.fetch_pr("example-org/garden", 4210) is None  # maybe too new for it
-    row = ROW.splitlines()[1]
-
-    def opened(number, at):
-        return row.replace("1,https", f"{number},https").replace("/pull/1,", f"/pull/{number},") \
-            .replace("2026-01-01T00:00:00Z", at) + "\n"
-    # One opened a minute later, within how far this clock may trail GitHub's: maybe too new.
-    prs.write_text(ROW + opened(2, "2026-02-01T00:01:00Z"))
-    os.utime(prs, (now + 9999, now + 9999))
-    assert pr_titles.fetch_pr("example-org/garden", 4210) is None
-    prs.write_text(ROW + opened(2, "2026-02-01T00:01:00Z") + opened(5, "2026-02-02T00:00:00Z"))
-    os.utime(prs, (now + 99999, now + 99999))
-    assert pr_titles.fetch_pr("example-org/garden", 4210) == {"title": None, "state": "MISSING"}
-    now += 2 * 86400  # after #5 opened
-    assert pr_titles.fetch_pr("example-org/garden", 4211) is None  # first asked now
-    assert pr_titles.fetch_pr("example-org/garden", 4) == {"title": None, "state": "MISSING"}
-    assert pr_titles.fetch_pr("example-org/garden", 2)["state"] == "OPEN"
+    missing = {"title": None, "state": "MISSING"}
+    assert pr_titles.fetch_pr("example-org/garden", 5)["state"] == "OPEN"
+    assert pr_titles.fetch_pr("example-org/garden", 4) == missing
+    assert pr_titles.fetch_pr("example-org/garden", 481302) == missing
+    assert pr_titles.fetch_pr("example-org/garden", 6 + pr_export.AHEAD - 1) is None
 
 
 def test_a_file_cut_as_it_is_opened_stays_cut_though_its_name_is_replaced(tmp_path):
