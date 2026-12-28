@@ -2195,14 +2195,21 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
-// A send's warning names its pane: with sends to several panes in flight, one may fail while another lands.
-const warn = (id, message, ...rest) => notice(`${paneName(panes.find((p) => p.pane_id === id) || { pane_id: id })}: ${message}`, ...rest);
+// Sends to several panes overlap, so each pane's failed send keeps its warning, named for its pane
+// (its window too where another pane reads the same), shown with the others' until it sends again.
+const warnings = new Map();
+function warn(id, message, action) {
+  const p = panes.find((q) => q.pane_id === id), name = p ? [paneName(p), twinWindow(p, panes)].filter(Boolean).join(" ") : id;
+  if (message) warnings.set(id, [`${name}: ${message}`, action]); else warnings.delete(id);
+  const all = [...warnings.values()];
+  notice(all.map(([said]) => said).join(" "), 0, all.findLast(([, go]) => go)?.[1]);
+}
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
   inFlight(id, 1);
   try {
-    notice(); render(); // inside the try: a render that throws must not keep `sending` held
+    warn(id); render(); // inside the try: a render that throws must not keep `sending` held
     const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
     if (sent?.took === false) warn(id, UNTAKEN);
@@ -2381,7 +2388,7 @@ async function compose(id, value, birth, fields = {}) {
   let asked = false; // until then no key can have gone
   inFlight(id, 1);
   try {
-    notice(); render(); // inside the try, as sendKeys
+    warn(id); render(); // inside the try, as sendKeys
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
     // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
     await paneInput.run(id, async () => {
@@ -2415,7 +2422,7 @@ async function compose(id, value, birth, fields = {}) {
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
-      warn(id, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
+      warn(id, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { inFlight(id, -1); render(); }

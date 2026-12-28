@@ -560,14 +560,16 @@ const paneBindings = Object.fromEntries(
     return [name, paneModel[name]];
   }),
 );
-const functionNames = ["updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane"];
+const functionNames = [
+  "updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane", "warn",
+];
 const functions = functionNames.map((name) => {
   const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
 const consts = [
-  "KEPT", "warn", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
+  "KEPT", "warnings", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
   "staleFor",
 ];
 for (const name of consts) {
@@ -787,21 +789,26 @@ test("compose sends to its explicit target while another pane is active", async 
 test("a send in flight holds only its own pane", async () => {
   const panes = [{ pane_id: active }, { pane_id: other }];
   const { context, draft, requests } = app({ panes });
-  const request = context.request;
-  let release;
-  context.request = (...args) => new Promise((done) => { release = () => done(request(...args)); });
+  const request = context.request, releases = [];
+  const held = (...args) => new Promise((done) => releases.push(() => done(request(...args))));
+  context.request = held;
   const pending = context.compose(other, draft);
   await setImmediate();
   draft.replace(message);
   assert.equal(context.sendWhy(), "");
   context.request = request;
   assert.equal(await context.compose(active, draft), true);
-  // Still held once the other pane's is done, and through a confirmed message queued behind it.
+  // Held while its send, then a confirmed message queued behind it, are still going.
   draft.replace(message);
+  context.request = held;
   const queued = context.compose(other, draft);
+  releases[0]();
+  assert.equal(await pending, true);
+  await setImmediate();
   assert.equal(await context.sendKeys(keys, other), false);
-  release();
-  assert.deepEqual([await pending, await queued], [true, true]);
+  context.request = request;
+  releases[1]();
+  assert.equal(await queued, true);
   assert.equal(await context.sendKeys(keys, other), true);
   assert.deepEqual(requests.map((r) => r.url), ["/api/panes/%257/compose",
     "/api/panes/%258/compose", "/api/panes/%258/compose", "/api/panes/%258/send"]);
