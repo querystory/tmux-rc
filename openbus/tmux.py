@@ -2038,7 +2038,7 @@ def click(pane_id: str, from_bottom: int, col: int, *,
             while top > 1 and plain[top - 2].strip(" "):  # the screen if they start it
                 top -= 1
             seen = "\n".join(plain[top - 1:row])
-            fresh = _ANSI.sub("", tapped) == expected_shown and (
+            fresh = expected_text is not None and _ANSI.sub("", tapped) == expected_shown and (
                 expected_text == seen
                 or (top == 1 and f"\n{expected_text}".endswith(f"\n{seen}")))
         if not fresh:

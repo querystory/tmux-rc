@@ -170,6 +170,13 @@ def test_changed_row_under_the_tap_never_receives_click(monkeypatch, seen):
     assert sent == []
 
 
+def test_a_tap_naming_no_row_and_no_frame_sends_nothing(monkeypatch):
+    sent = fake_tmux(monkeypatch, "None")
+    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text=None,
+                       expected_shown="None")
+    assert sent == []
+
+
 @pytest.mark.parametrize(("seen", "sends"), [
     ("Delete draft 1?\n[Yes] [No]", False),  # the same buttons, answering another question
     ("Delete draft 2?\n[Yes] [No]", True),
