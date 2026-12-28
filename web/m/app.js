@@ -1015,7 +1015,11 @@ const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe
 // Not on its own while a message is being written below it: the fresh frame takes the box's focus
 // (WebKit) and the next keystrokes are lost. It is held, and checkUpdate reloads it once the box is
 // left, empty. What is held: "page", a placeholder's landing, or "update", Auto-reload's.
-const reloadOrHold = (what) => { const box = $("viewer-form").querySelector("#viewer-reply"); viewerHeld = !!box && !$("viewer-form").hidden && (box.contains(document.activeElement) || !!box.textContent) && what; return viewerHeld || reloadViewer(); };
+const reloadOrHold = (what) => {
+  const form = $("viewer-form"), draft = !form.hidden && [...viewerDrafts.values()].find((d) => form.contains(d.editor)); // a pasted image alone is a draft too
+  viewerHeld = !!draft && (draft.editor.contains(document.activeElement) || draft.segments().length > 0) && what;
+  return viewerHeld || reloadViewer();
+};
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once, or once no
