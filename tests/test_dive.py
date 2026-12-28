@@ -256,6 +256,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                 sending.append(asyncio.ensure_future(
                     client.post("/api/panes/%1/send", json={"keys": keys, "question": "7"})))
                 while not dive.cards:  # noqa: ASYNC110 - its gate's, with no event to wait on
+                    assert not sending[-1].done(), sending[-1].result().text
                     await asyncio.sleep(0.01)
             dive._do = step
             for keys, ok in (("Yes, merge", True), ("Yes, merge", False), ("1", True)):
