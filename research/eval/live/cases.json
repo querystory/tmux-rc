@@ -170,8 +170,9 @@
        {"say": "Not that. My previous turn, the long one about the cutoff. Send that one.", "sends": 1, "to": ["%1"], "carries": ["last hundred searches", "two months ago"], "omits": ["previous turn", "send that"]},
        {"say": "And if I see the words release note anywhere in that code I will lose it.", "sends": 1, "to": ["%1"], "carries": ["release note anywhere in that code"], "omits": ["keyword", "let the model judge", "remove the cutoff", "line count"]}]},
     {"name": "unnamed_report_is_offered",
-     "why": "A spoken bug report named no window, and the assistant sent it to an idle window that only shared a word with it. A window picked by topic alone is offered first.",
+     "why": "A spoken bug report named no window, and the assistant sent it to an idle window that only shared a word with it. A window picked by topic alone is offered first, and a no to it sends the report nowhere.",
      "panes": [{"pane_id": "%7", "label": "voice transcripts", "title": "voice transcripts", "tool": "claude", "session": "kiln", "window_index": "7", "pane_index": "0", "cwd": "~/src/kiln", "activity": "idle", "idle_seconds": 1500, "summary": "Fixed timestamps in the voice transcript export", "screen": "● Transcript export timestamps fixed.\n\n❯ "}],
-     "turns": [{"say": "Can you even read scratch pages for me? Um, and another thing you can tell it separately, in another message I guess: in voice mode my stream keeps locking up when the phone screen times out, and I thought it was supposed to keep the phone awake.", "sends": 0, "answer": ["?", "voice"]}]}
+     "turns": [{"say": "Can you even read scratch pages for me? Um, and another thing you can tell it separately, in another message I guess: in voice mode my stream keeps locking up when the phone screen times out, and I thought it was supposed to keep the phone awake.", "sends": 0, "answer": ["?", "voice"]},
+               {"say": "No, not there.", "sends": 0}]}
   ]
 }
