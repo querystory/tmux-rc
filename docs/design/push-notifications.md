@@ -130,35 +130,25 @@ the screen for a pane with no transcript), so the same ask in a later conversati
 still buzzes. But a turn also moves while the card holds still: an agent writing to
 its log under an open question, or the user's own answer redrawing a shell. So the
 same ask on the same pane stays quiet while it stays up and for ten minutes after,
-whatever the turn (a fixed ten minutes re-buzzed an agent with no transcript every ten
-minutes, its ticking screen a new turn each time), and
-a pane the app sent input to in the last thirty seconds stays quiet entirely: the
-user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
-of the last one leaving the screen does not buzz. "Up" means read on screen two scans running (one scan's flash renews nothing), so ten
-minutes with no successful read (the parser down) count as away, though only for the
-cooldown: after it, the same ask on a new turn buzzes, while a held one the model
-merely rewords is still updated silently. A push every relay refused
-counts as sent too (the sender's queue took it, and its turn is told), so that ask waits
-for ten minutes off the screen like any other. Nor is anything re-sent
-to renew a long-held ask's buttons once they expire after ten minutes: a re-send would bring
-back a notification the user dismissed, and a tap on an expired button opens the pane
-instead, as one on a screen that has moved since already does. Likewise a pane that goes
-back to an ask it was told about, inside its cooldown and after a push for another,
-leaves that other one on the phone: replacing it would bring back what the user dismissed, and every way to tell a
-real return from a model wavering between two readings re-buzzes or re-shows on the
-wavering. The notification still opens the pane, which shows the ask it is on.
-"The same ask" is the
-same fingerprint for a push with buttons, since an answer is minted against exactly
-that ask; a push without buttons is the text the phone shows, the rows on offer, the
-command they decide and the named rows in full (the body may clip them), and for a wait
-with no question a rewind picker's entries (not the replies it offers: the model reads
-those only now and then, so a wait whose only change is its offer stays quiet), the text (the body as the phone gets it, choice labels, rows) compared with each run of
-whitespace as one space, as a re-read may wrap or pad it. That costs two rows that differ
-only in a run of spaces reading as one ask, and a wrap that moves where a long body is cut
-reading as a new one; telling a terminal's wrap from a meaningful space would take the
-screen, which the notifier does not read. Not
-a list heading the body cannot fit: the model quotes one only now and then, so two lists
-with identical rows under different headings read as one ask. So a
+whatever the turn (a fixed ten minutes from the push re-buzzed an agent with no
+transcript every ten minutes, its ticking screen a new turn each time), and a pane the
+app sent input to in the last thirty seconds stays quiet entirely: the user is on it.
+"Up" means read two scans running, so a one-scan flash renews nothing and a parser
+outage counts as time away. The costs: an identical ask repeated within ten minutes of
+leaving does not buzz; a push every relay refused still counts as sent; and nothing is
+re-sent to renew buttons that expire on a long-held ask, or to replace another ask's
+notification when the pane goes back to a told one, since either would bring back what
+the user dismissed (the notification still opens the pane, which shows its ask).
+
+"The same ask" is the same fingerprint for a push with buttons, since an answer is
+minted against exactly that ask. A push without buttons is the body the phone gets, the
+rows on offer, the command they decide and the named rows in full, plus a rewind
+picker's entries for a wait with no question, each with whitespace runs read as one
+space, since a re-read may wrap or pad it. Left out are what the model reads only now
+and then: a heading the body cannot fit, and replies a wait offers. Terminal wraps
+cannot be told from meaningful spaces without the screen, so two rows differing only in
+a run of spaces read as one ask, and a wrap that moves where a long body is cut reads
+as a new one. So a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled
 away) under the same restatement stays quiet. The model rewords a held question's
 restatement and button labels on almost every read while its prompt holds still, so
@@ -185,8 +175,8 @@ path remains planned and is not part of the blocking-push implementation.
 **4. Settle before pushing.** Agent screens flap — a menu flashes, redraws, and the
 next parse sees it differently (#64 lists the same traps for Live Mode's completion
 detection). A blocking push waits ~5s of the fingerprint, turn and ask holding
-stable before sending. This also absorbs the answered-instantly case: user was at the terminal,
-answered within seconds, no push.
+stable before sending. This also absorbs the answered-instantly case: user was at the
+terminal, answered within seconds, no push.
 
 **5. Rate cap as runaway insurance.** At most one milestone push per pane per
 5 minutes — and blocking gets its own emergency ceiling (first push immediate,

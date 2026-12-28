@@ -847,17 +847,13 @@ class PushManager:
                 or (items and len(body) > PUSH_BODY_MAX)
                 or not self.watcher.pane_birth(pane["pane_id"])):
             offered = []
-        # A turn moves with every line the agent writes and every capture of a pane
-        # with no transcript, the user's own answer among them; the ask on the card may
-        # not. So the same ask is not news again while it stays up, nor for a while after,
-        # whatever the turn: an agent with no transcript whose screen ticks under an
-        # unanswered ask would otherwise buzz each time a fixed cooldown ran out. One
-        # with buttons is the exact ask they answer; one without is what the phone shows,
-        # the rows on offer, the command they decide and the named rows in full (a heading
-        # only when it fits, as the model quotes one only now and then), and with no
-        # question a rewind picker's entries (not replies on offer, which the model reads
-        # only now and then); text with its whitespace runs as one space, as a re-read may
-        # wrap or pad it. So a re-read that rewords a prompt the body does not show is no news.
+        # A turn moves with every line the agent writes and every capture of a pane with
+        # no transcript; the ask on the card may not, so the same ask is not news again
+        # while it stays up, nor for a while after (evaluate). One with buttons is the
+        # exact ask they answer; one without is what the phone shows, the rows on offer,
+        # the command they decide, the named rows in full and a rewind picker's entries,
+        # whitespace runs as one space (a re-read may wrap or pad). Not what the model
+        # reads only now and then: a heading the body cannot fit, replies on offer.
         def flat(text) -> str:
             return " ".join(str(text or "").split())
 
