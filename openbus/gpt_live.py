@@ -20,7 +20,6 @@ from contextlib import asynccontextmanager
 
 import httpx
 import websockets
-from starlette.websockets import WebSocketDisconnect
 
 from . import dive as dives
 from . import live, live_providers
@@ -217,16 +216,13 @@ async def _connect(key, url=URL):
         raise _refused(exc.response.status_code) from None
 
 
-async def _call(dive, line, key, config) -> str:
+async def _call(dive, key, config) -> str:
     """Start the session over WebRTC, the only way it takes video, from the Dive's browser;
     return the URL of our own connection to it. The key and the tools stay here."""
-    sdp = await dive.offer()
-    if line.over:  # another Dive took its place while it started
-        raise WebSocketDisconnect(1001)
     async with httpx.AsyncClient(timeout=20) as client:
         answer = await client.post(
             URL.replace("wss:", "https:"), headers={"Authorization": "Bearer " + key},
-            json={"session": config, "transport": {"type": "webrtc", "sdp": sdp}})
+            json={"session": config, "transport": {"type": "webrtc", "sdp": await dive.offer()}})
     if answer.status_code != 201:
         raise _refused(answer.status_code)
     made = answer.json()
@@ -654,7 +650,7 @@ async def run_session(browser, watcher, meter, *, dive=None):
             },
         },
     }
-    async with _connect(key, await _call(dive, browser, key, config) if dive else URL) as ws:
+    async with _connect(key, await _call(dive, key, config) if dive else URL) as ws:
         session = Session(ws, browser, watcher, meter, dive)
         if dive:
             dive.looked = session.looked

@@ -70,7 +70,7 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
     ("the user did not allow it, so it was not done", {"status": "stopped", "steps_done": 1}),
     ("tmux-rc refused it (409)", {"status": "stopped", "steps_done": 1}),
     ("", {"status": "stopped", "steps_done": 1}),  # no one has answered yet
-    ("the app is still working on that: look again", {"status": "stopped", "steps_done": 1})])
+    ("the app is still loading", {"status": "stopped", "steps_done": 1})])
 def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does):
     monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
     monkeypatch.setattr(D, "READ_SECONDS", 0.05)
@@ -87,8 +87,8 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
                     end.set_result(ended)
 
         async def nothing(*_):
-            return set()
-        dive._do, dive._settle, dive.look, dive._said = step, nothing, nothing, nothing
+            pass
+        dive._do, dive._settle, dive.look = step, nothing, nothing
         return await dive.run([{"do": "click"}, {"do": "click"}])
     got = asyncio.run(go())
     why = got.pop("reason", None)
@@ -252,8 +252,8 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkey
         monkeypatch.setattr(D, "CLOSE_SECONDS", 0.01)  # a page that never takes it in
         line = D.Line(Phone(), "stuck")
         await line.telling.acquire()
-        await asyncio.wait_for(line.end(), 1)
-        assert line.over
+        await asyncio.wait_for(line.end(last={"type": "error"}), 0.1)
+        assert line.ws is None
     asyncio.run(main())
 
 

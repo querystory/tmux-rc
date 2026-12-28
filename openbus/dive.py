@@ -182,6 +182,7 @@ class Line:
         self.changed = asyncio.Event()
         self.over = False
         self.status = {"type": "status", "status": "connecting"}  # as last told
+        self.work: asyncio.Task | None = None  # its session, from before the browser opens
         self.telling = asyncio.Lock()  # one message at a time to this page, in order
 
     @classmethod
@@ -203,19 +204,23 @@ class Line:
         self.changed.set()
         self.changed = asyncio.Event()
 
-    async def end(self, why: str = "") -> None:
-        """No more of this Dive, and its page is told so, or it would try to rejoin; with `why`,
-        for a reason it shows."""
-        self.over = True
-        with suppress(TimeoutError):  # what was said before this, an error above all, gets there
-            async with asyncio.timeout(CLOSE_SECONDS), self.telling:
-                pass
+    async def end(self, why: str = "", last: dict | None = None) -> None:
+        """No more of this Dive, starting or open, and its page is told so, or it would try to
+        rejoin; with `why`, for a reason it shows. What was said before, and `last`, go first."""
+        self.over, by = True, asyncio.get_running_loop().time() + CLOSE_SECONDS
+        if why and self.work:
+            self.work.cancel()
+        with suppress(Exception):
+            async with asyncio.timeout_at(by):
+                if last:
+                    await self.send_json(last)
+                async with self.telling:
+                    pass
         ws = self.ws
         self._to(None)
-        if ws:
-            with suppress(Exception):
-                async with asyncio.timeout(CLOSE_SECONDS):
-                    await ws.close(1008 if why else 1000, why)
+        with suppress(Exception):
+            async with asyncio.timeout_at(by):
+                await ws.close(1008 if why else 1000, why)
 
     async def send_json(self, message: dict) -> None:
         if message["type"] == "status":
@@ -298,6 +303,7 @@ class Dive:
 
     def __init__(self, tell, zone: str | None = None):
         self.base, self.tell, self.zone, self.looked = "", tell, zone, None
+        self.submits = False  # the step under way sends a form, so a write must follow
         self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
         # How each read and each write of the step under way ended (Gate).
         self.asked: list[asyncio.Future] = []
@@ -492,7 +498,7 @@ class Dive:
             mine, done, why = self.turn, 0, None
             for step in steps[:STEPS]:
                 self.asked, self.held = asked, held = [], []
-                at, said = self.at, await self._said()
+                self.submits = False
                 try:
                     async with self.hands:
                         if mine != self.turn:
@@ -502,11 +508,17 @@ class Dive:
                         await self._do(step)
                     done += 1
                     await self._settle()
+                    slow = set()
                     if asked:  # a send may look something up first
                         _, slow = await asyncio.wait(asked, timeout=READ_SECONDS)
                         await self._settle()
-                        if slow and not held:
-                            raise StepError("the app is still working on that: look again")  # noqa: TRY301
+                    for _ in range(10):  # its write may start a moment late
+                        if held or not self.submits:
+                            break
+                        await asyncio.sleep(0.1)
+                    if not held and (slow or self.submits):
+                        raise StepError("the app sent nothing yet: look for why before trying "  # noqa: TRY301
+                                        "again" if self.submits else "the app is still loading")
                 except StepError as e:
                     why = str(e)[:300]
                     break
@@ -517,21 +529,10 @@ class Dive:
                                    e.result() for e in held)), None)):
                         break
                     await self._settle()
-                # A notice, as why nothing was sent; not a page's own, nor "Sent".
-                if done < len(steps) and not held and at == self.at and (
-                        new := await self._said() - said):
-                    why = f"the app says: {' '.join(new)}"[:300]
-                    break
             with suppress(StepError):
                 await self.look()
             return {"status": "stopped" if why else "ok", "steps_done": done,
                     **({"reason": why} if why else {})}
-
-    async def _said(self) -> set[str]:
-        """What the app's own notices say now."""
-        with suppress(StepError):
-            return set(await self._on((await self._frames())[0], "said()"))
-        return set()
 
     async def _settle(self) -> None:
         await asyncio.sleep(0.03)  # a click's navigation starts
@@ -567,12 +568,13 @@ class Dive:
             if at["select"] and what == "type":
                 await self._on(frame, f"choose({ref}, {json.dumps(str(step.get('text') or ''))})")
                 return
-            await self.click(x0 + at["x"], y0 + at["y"])
+            self.submits = await self.click(x0 + at["x"], y0 + at["y"]) and what == "click"
             if what == "type":
                 await self._key("a", 65, commands=["selectAll"])
                 self.typed = str(step.get("text") or "")
                 await self.cdp.call("Input.insertText", self.ui, text=self.typed)
                 if step.get("enter"):
+                    self.submits = at["form"]
                     await self._key("Enter", 13)
         elif what == "scroll":
             at = await self._on(frame, f"place({ref})" if step.get("ref") else "area()")
@@ -592,7 +594,8 @@ class Dive:
     async def _mouse(self, kind: str, x: float, y: float, **more) -> None:
         await self.cdp.call("Input.dispatchMouseEvent", self.ui, type=kind, x=x, y=y, **more)
 
-    async def click(self, x: float, y: float) -> None:
+    async def click(self, x: float, y: float) -> bool:
+        """Whether it was on a button that sends a form."""
         main, _ = await self._frames()
         at = await self._on(main, f"steady({x}, {y})")
         x, y = at["x"], at["y"]
@@ -602,6 +605,7 @@ class Dive:
         await self._mouse("mouseMoved", x, y)
         for kind in ("mousePressed", "mouseReleased"):
             await self._mouse(kind, x, y, button="left", clickCount=1)
+        return at["submits"]
 
     async def scroll(self, x: float, y: float, by: float) -> None:
         await self.tell({"type": "dive_at", "x": x, "y": y})
@@ -632,7 +636,10 @@ class Dive:
         return await self._run(self.peer, "divePeer.offer()")
 
     async def accept(self, sdp: str) -> None:
-        await self._run(self.peer, f"divePeer.answer({json.dumps(sdp)})")
+        try:
+            await self._run(self.peer, f"divePeer.answer({json.dumps(sdp)})")
+        except StepError as e:
+            raise live_providers.Unreachable(str(e)) from None
 
     async def hear(self, pcm16k: bytes) -> None:
         self._soon(self._run(self.peer, f'divePeer.hear("{base64.b64encode(pcm16k).decode()}")'))
@@ -658,7 +665,7 @@ class Dive:
             self.picture.clear()
             with suppress(StepError):  # one picture lost, not the call
                 if await self._run(self.peer, f'divePeer.see("{self.jpeg}")') == "failed":
-                    raise ConnectionError("the call's sound and picture were cut off")
+                    raise live_providers.Unreachable("The call's sound and picture were cut off")
 
     async def _watch(self) -> None:
         while True:

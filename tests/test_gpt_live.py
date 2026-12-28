@@ -606,43 +606,49 @@ def test_a_page_coming_back_to_an_ended_dive_does_not_start_another(monkeypatch,
     assert (ended.value.code, ended.value.reason) == (1008, "That Dive has ended")
 
 
-@pytest.mark.parametrize("replaced", [False, True])
-def test_a_dive_that_never_connects_or_was_replaced_never_listens(monkeypatch, app, replaced):
-    """The provider's yes is not sound and picture, and one replaced as it starts asks nothing."""
+@pytest.mark.parametrize(("at", "done"), [
+    ("before", []), ("offer", ["browser"]), ("post", ["browser", "paid"])])
+def test_a_replaced_dive_stops_wherever_its_start_had_got_to(monkeypatch, app, at, done):
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
     calls = []
 
-    class Blocked:
-        screen, work = "", []
+    async def replaced(here):
+        if here == at:
+            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(
+                dive.Line.current.end("Another Dive started")))
+            await asyncio.sleep(5)
+
+    class Earlier:
+        async def end(self, _):
+            if at == "before":
+                await dive.Line.current.end("Another Dive started")
+
+    class Made:
+        screen = ""
 
         async def offer(self):
-            dive.Line.current.over = replaced  # while the browser makes its offer
-            return "sdp"
+            await replaced("offer")
 
         async def accept(self, _):
-            raise dive.StepError("the call's sound and picture did not connect")
-
-        def showing(self):
-            return []
+            calls.append("accepted")
 
     @contextlib.asynccontextmanager
     async def surface(*_):
-        yield Blocked()
+        calls.append("browser")
+        yield Made()
 
     async def post(*_, **__):
         calls.append("paid")
-        return httpx.Response(201, json={"transport": {"sdp": ""}, "session": {"id": "x"}})
+        await replaced("post")
     monkeypatch.setattr(dive, "surface", surface)
+    monkeypatch.setattr(dive.Line, "current", Earlier())
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
-    told = []
     url = "/api/live-mode?mode=dive&fresh=1&session=new&model=GPT-Live%201.2"
-    with pytest.raises(WebSocketDisconnect), app.websocket_connect(url) as ws:
+    with pytest.raises(WebSocketDisconnect) as ended, app.websocket_connect(url) as ws:
         while True:
-            told.append(ws.receive_json())
-    assert {m.get("status") for m in told if m["type"] == "status"} == {"connecting"}
-    assert dive.Line.current.status["status"] == "connecting"  # all a rejoining page is told
-    assert [m["type"] for m in told if m["type"] == "error"] == ([] if replaced else ["error"])
-    assert calls == ([] if replaced else ["paid"])
+            assert ws.receive_json()["type"] == "status"
+    assert (ended.value.code, ended.value.reason) == (1008, "Another Dive started")
+    assert calls == done
 
 
 def test_provider_diagnostic_reaches_browser(monkeypatch, app):

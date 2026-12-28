@@ -83,20 +83,13 @@ async def main():
                          {"do": "type", "ref": await at(d, "field", "Message"),
                           "text": out["cards"][-1].partition("compose ")[2]}])
         # Nor by the user's own finger on the picture.
-        await click(d, 'button "Merge"')
-        send = re.escape((await at(d, 'button "Send"')).partition(".")[2])
-        spot = await d._on((await d._frames())[0], f"place('{send}')")
-        await d.told("dive_hand", spot)
+        for button in ("Merge", "Send"):
+            ref = (await at(d, f'button "{button}"')).partition(".")[2]
+            await d.told("dive_hand", await d._on((await d._frames())[0], f"place('{ref}')"))
+            await asyncio.sleep(0.5)
         await asyncio.sleep(1)
         await d.run([{"do": "key", "key": "Escape"}])
         assert out["cards"][-1] == out["cards"][-2]
-        # The provider's yes with no way through is not yet a call.
-        far = await d._run(d.peer, f'''(async () => {{ const far = new RTCPeerConnection();
-            await far.setRemoteDescription({{ type: "offer", sdp: {json.dumps(await d.offer())} }});
-            return (await far.createAnswer()).sdp; }})()''')
-        ready = asyncio.ensure_future(d.accept(far))
-        assert not (await asyncio.wait({ready}, timeout=1))[0]
-        ready.cancel()
         await click(d, "link", "Pull requests")
         await click(d, 'button "Drop the old search box')
         await click(d, 'button "Merge"')
@@ -104,16 +97,17 @@ async def main():
         out["export"] = await d._run(d.ui, "fetch('/api/export').then((r) => r.status)")
         asked = len(out["cards"])
         await click(d, "link", "refunds")
-        await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
-                      "text": "Hold until Friday\\nthen ask"}])
-        await click(d, 'button "Send message"')
+        told = await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
+                             "text": "Hold until Friday\\nthen ask"},
+                            {"do": "click", "ref": await at(d, 'button "Send message"')}])
+        assert told == {"status": "ok", "steps_done": 2}
         assert len(out["cards"]) == asked, out
-        # A notice, as why the app itself sent nothing, reaches the model and drops the rest.
-        await d._run(d.ui, '''document.getElementById("keyboard").onclick = () => {
-            const n = document.getElementById("notice");
-            n.hidden = false; n.textContent = "Not sent"; }; 1''')
-        out["notice"] = await d.run([{"do": "click", "ref": await at(d, "Terminal keys")},
-                                     {"do": "scroll"}])
+        # A Send that sends nothing, as when the app finds why not, is told every time.
+        await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
+            (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, { capture: true }); 1''')
+        await d.run([{"do": "type", "ref": await at(d, "field", "Message"), "text": "hi"}])
+        out["unsent"] = [await d.run([{"do": "click", "ref": await at(d, "Send message")},
+                                      *more]) for more in ([], [{"do": "back"}])]
         await d._run(d.ui, "location.href = 'http://example.org/'; 1")
         await asyncio.sleep(0.5)
         out["at"] = await d._run(d.ui, "location.pathname")
@@ -133,10 +127,49 @@ print(json.dumps(out))
     assert got["export"] == 403
     assert got["typed"] == ["Hold until Friday\nthen ask"], got
     assert got["at"] == "/m/"
-    assert got["notice"] == {"status": "stopped", "steps_done": 1,
-                             "reason": "the app says: Not sent"}
+    for unsent in got["unsent"]:
+        assert (unsent["status"], unsent["steps_done"]) == ("stopped", 1)
+        assert "sent nothing" in unsent["reason"]
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]
+
+
+def test_no_phone_is_told_it_listens_before_sound_and_picture_connect(tmp_path):
+    """The provider's yes with no way through is not a call: not to this phone, nor to the same
+    page coming back meanwhile, which hears why it ended."""
+    got = run("""
+import os, threading
+import httpx
+from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+D._PEER = D._PEER.replace("10000", "3000")
+async def post(*_, json, **__):  # an answer from a far end no candidate leads to
+    made = D.Line.current.dive
+    sdp = await made._run(made.peer, f'''(async () => {{ const far = new RTCPeerConnection();
+        await far.setRemoteDescription({{ type: "offer", sdp: {dumps(json["transport"]["sdp"])} }});
+        return (await far.createAnswer()).sdp; }})()''')
+    posted.set()
+    return httpx.Response(201, json={"transport": {"sdp": sdp}, "session": {"id": "x"}})
+dumps, posted, told = json.dumps, threading.Event(), []
+httpx.AsyncClient.post = post
+url = "/api/live-mode?mode=dive&session=a&model=GPT-Live%201.2"
+logging.disable()
+with TestClient(server.app) as app, app.websocket_connect(url + "&fresh=1") as first:
+    told.append(first.receive_json())
+    assert posted.wait(60)
+    with app.websocket_connect(url) as second:
+        try:
+            while True:
+                told.append(second.receive_json())
+        except WebSocketDisconnect:
+            pass
+print(json.dumps([m for m in told if m["type"] in ("status", "error")]), flush=True)
+os._exit(0)
+""", tmp_path, TMUX=f"{tmp_path}/none.sock,0,0", HOME=str(tmp_path), TMUXRC_NO_LLM="1",
+              TMUXRC_LIVE_MODE="1", TMUXRC_ALLOWED_HOSTS="testserver",
+              OPENAI_API_KEY="test-not-a-key")
+    assert {m["status"] for m in got if m["type"] == "status"} == {"connecting"}, got
+    assert "did not connect" in got[-1]["message"]
 
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")

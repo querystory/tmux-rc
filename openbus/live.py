@@ -1993,6 +1993,16 @@ def pick(label: str | None, *, text: bool = False) -> live_providers.LiveModel |
     return next((m for m in menu if m.label == label), None)
 
 
+async def _dive(line, websocket, watcher, meter) -> None:
+    """A Dive from its browser's start, as one task, so another can end it at any point."""
+    from . import gpt_live  # noqa: PLC0415 - as in live_mode
+
+    await line.send_json({"type": "status", "status": "connecting"})
+    async with dives.surface(websocket.app, line.send_json,
+                             websocket.query_params.get("tz")) as line.dive:
+        await gpt_live.run_session(line, watcher, meter, dive=line.dive)
+
+
 @router.websocket("/api/live-mode")
 async def live_mode(websocket: WebSocket) -> None:
     if not enabled():
@@ -2045,17 +2055,20 @@ async def live_mode(websocket: WebSocket) -> None:
                        fresh=bool(websocket.query_params.get("fresh")))
         if use_gpt:
             if dive:
-                await line.send_json({"type": "status", "status": "connecting"})
-                async with dives.surface(websocket.app, line.send_json,
-                                         websocket.query_params.get("tz")) as made:
-                    line.dive = made
-                    await gpt_live.run_session(line, watcher, meter, dive=made)
+                line.work = asyncio.ensure_future(_dive(line, websocket, watcher, meter))
+                if line.over:  # another took its place already
+                    line.work.cancel()
+                await line.work
             else:
                 await gpt_live.run_session(websocket, watcher, meter)
         else:
             await _run_session(websocket, watcher, meter)
     except WebSocketDisconnect:
         reason = "client gone"  # phone lock / tab close / tunnel drop — the normal ends
+    except asyncio.CancelledError:
+        if not (dive and line.over):  # the daemon is stopping
+            raise
+        reason = "replaced"
     except Exception as e:  # noqa: BLE001 - the session's last stop: report it, never crash the WS
         reason, outcome = "error", f"error: {type(e).__name__}"  # the class, never provider text
         meter.rec.event("error", error=repr(e))  # local, so the provider's words are kept
@@ -2070,11 +2083,9 @@ async def live_mode(websocket: WebSocket) -> None:
         (logger.error if fatal else logger.exception)(
             "[live] session failed%s", f": {e}" if fatal else ""
         )
+        error = {"type": "error", "message": str(e) if fatal else "live session failed"}
         with contextlib.suppress(Exception):
-            async with asyncio.timeout(dives.CLOSE_SECONDS):
-                await (line if dive else websocket).send_json(
-                    {"type": "error", "message": str(e) if fatal else "live session failed"}
-                )
+            await (line.end(last=error) if dive else websocket.send_json(error))
     finally:
         if dive:
             await line.end()
