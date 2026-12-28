@@ -8,6 +8,7 @@ marker comes off with it."""
 
 import asyncio
 import os
+import time
 
 import pytest
 
@@ -141,10 +142,22 @@ def test_a_cases_own_panes_reach_the_prompt(reply, clean):
 
 
 def test_every_case_names_panes_of_the_fleet():
-    panes = set(Fleet.load().panes)
     for case in cases():
+        panes = set(Fleet.load(case).panes)
         for turn in case["turns"]:
             assert set(turn.get("to", ())) <= panes, case["name"]
+
+
+def test_a_pane_the_replay_snoozes_leaves_needs_you_until_its_deadline():
+    fleet = Fleet.load()
+    flags = lambda: {p["pane_id"]: (p["needs_you"], p["snoozed"]) for p in fleet.digest()}  # noqa: E731
+    assert flags()["%4"] == (True, False)
+    fleet.panes["%4"]["snooze"] = {"until": None}  # until the question changes
+    assert flags()["%4"] == (False, True)
+    fleet.panes["%4"]["snooze"] = {"until": time.time() + 3600}  # an hour from now
+    assert flags()["%4"] == (False, True)
+    fleet.panes["%4"]["snooze"] = {"until": 1.0}  # long past
+    assert flags()["%4"] == (True, False)
 
 
 @pytest.mark.parametrize(("reply", "clean"), [
@@ -171,7 +184,7 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
     [case] = [c for c in cases() if c["name"] == "fleet_pr_rollcall"]
     trace, _, _ = _play([turn], [t["say"] for t in case["turns"]])
     assert score(case["turns"][0], trace, 1) == {
-        "target": None, "sends": clean, "answered": clean, "relay": None}
+        "target": None, "sends": clean, "answered": clean, "relay": None, "snoozed": True}
 
 
 @pytest.mark.parametrize(("words", "clean"), [
