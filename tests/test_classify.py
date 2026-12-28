@@ -1005,14 +1005,19 @@ def test_question_retry_rereads_a_wait_on_a_dropped_rewind(offers, kept):
     assert (result.get("parse_ok") is False, bool(result.get("offers"))) == (not kept, kept)
 
 
-@pytest.mark.parametrize(("tool", "kept"), [("claude", True), ("codex", False)])
-def test_question_retry_keeps_a_supported_rewind_when_its_question_fails(tool, kept):
-    # Only Claude Code draws the restore picker; quoted in a Codex pane it is not one.
-    replies = iter([{"tool": tool, "question": {"prompt": "Old approval?"}},
+@pytest.mark.parametrize(("command", "first", "tool", "row", "kept"), [
+    ("claude", "claude", "claude", "Add the tide table", True),
+    ("codex", "codex", "codex", "Add the tide table", False),  # only Claude Code draws it
+    ("claude", "claude", "claude", "An invented turn", False),  # a row the screen lacks
+    ("bash", "unknown", "claude", "Add the tide table", True),  # the re-read names Claude
+])
+def test_question_retry_keeps_a_supported_rewind_when_its_question_fails(
+        command, first, tool, row, kept):
+    replies = iter([{"tool": first, "question": {"prompt": "Old approval?"}},
                     {"tool": tool, "activity": "waiting", "waiting_on": "user",
                      "question": {"prompt": "Unseen ask?"},
-                     "rewind": {"entries": [{"text": "Add the tide table"}]}}])
-    result = classify(_pane(tool),
+                     "rewind": {"entries": [{"text": row}]}}])
+    result = classify(_pane(command),
                       "Old approval?\n\x1e[visible screen]\x1f\n"
                       "  Rewind to a previous point in the conversation\n\n"
                       "   ❯ Add the tide table            No code changes\n\n"

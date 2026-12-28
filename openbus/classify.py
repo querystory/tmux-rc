@@ -562,11 +562,16 @@ def _supported_question(question, text: str, tool) -> bool:
 
 
 def _supported_rewind(rewind, visible: str, tool) -> bool:
-    """Claude Code's restore picker on screen: no other agent draws one, so its words
-    quoted in another agent's pane are not it."""
-    text = " ".join(visible.split()).casefold()
-    return (bool(rewind) and tool == "claude" and "rewind to a previous point" in text
-            and "enter to restore" in text)
+    """Claude Code's restore picker on screen, with a row the model names: no other agent
+    draws one, and its words in prose (another agent's, or Claude's own) are not it."""
+    def flat(words: str) -> str:
+        return " ".join(words.split()).casefold()
+    text = flat(visible)
+    entries = rewind.get("entries") if isinstance(rewind, dict) else None
+    return (tool == "claude" and "rewind to a previous point" in text
+            and "enter to restore" in text and isinstance(entries, list)
+            and any(isinstance(e, dict) and isinstance(row := e.get("text"), str)
+                    and flat(row) and flat(row) in text for e in entries))
 
 
 def _unblocked_ask(result: dict) -> None:
@@ -653,6 +658,8 @@ def _ground_visible_fields(
             for key in state_fields:
                 if key in retry:
                     result[key] = retry[key]
+            if not host_tool and isinstance(retry.get("tool"), str):
+                result["tool"] = retry["tool"]  # no process proves one: the re-read's stands
         else:
             result["activity"] = "unknown"
             result["parse_ok"] = False  # Do not retire this screen after a failed re-read.
