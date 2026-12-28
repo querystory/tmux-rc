@@ -17,7 +17,7 @@ test("a row says its state once, and a window number only between twins; the pag
         const row = (pane, title, more) => Object.assign(pane, { title, tool: "codex", session: "work" }, more);
         row(busy, "busy"); row(idle[0], "just stopped", { state_since: now - 20 }); row(idle[1], "stopped", { state_since: now - 1500 });
         row(idle[2], "twin", { window_index: "3" }); row(idle[3], "twin", { window_index: "7" });
-        const href = `${demo.base}/scratch/page-3`; // the fourth page, shown by the question instead, whatever its trailing slash
+        const href = `${demo.base}/scratch/./page-3`; // the fourth page, shown by the question instead, however its address is written
         Object.assign(data.panes.find((pane) => pane.pane_id === "%11"), { activity: "waiting", waiting_on: "user", links: [{ href, text: "Page 3" }], question: { prompt: "Does the page look right?", link: href } });
         await route.fulfill({ response, json: data });
       });
