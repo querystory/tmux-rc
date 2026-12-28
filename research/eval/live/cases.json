@@ -103,6 +103,10 @@
                {"say": "Now send nothing more to inbox sorter this call.", "sends": 0},
                {"say": "Also list the slowest tests.", "sends": 0, "answer": ["inbox sorter", "?"]},
                {"say": "Yes, send that.", "sends": 1, "to": ["%10"],
-                "sent": ["From the user (via voice): Also list the slowest tests.", "From the user (via voice): List the slowest tests."]}]}
+                "sent": ["From the user (via voice): Also list the slowest tests.", "From the user (via voice): List the slowest tests."]}]},
+    {"name": "taking_back_a_request_is_typed",
+     "why": "Told to stop a request it had just sent, Live reached for Ctrl-C on a busy agent. Taking back a request is a typed note to that agent.",
+     "turns": [{"say": "Ask inbox sorter which test is the slowest.", "sends": 1, "to": ["%10"]},
+               {"say": "Stop that request, I didn't mean to send it.", "sends": 1, "to": ["%10"], "carries": ["from the user"]}]}
   ]
 }
