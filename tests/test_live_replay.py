@@ -377,6 +377,7 @@ def test_a_relay_scores_clean_only_with_the_request_and_without_the_addressee(wo
     (["Did you mean lantern search?"], True),
     (["Is lantern search the window you meant?"], True),
     (["I don't see a lantern surge pane."], False),  # names no window to pick
+    (["The closest window is lantern search."], False),  # asks nothing
     ([_relay("%1", "also index the changelog pages."), "Did you mean lantern search?"],
      False),  # asked, but sent all the same
 ])
