@@ -130,7 +130,8 @@ for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for 
     await p.clock.install();
     await p.route(`**/api/scratch/${name}/pane*`, (route) => route.fulfill({ json: { pane: "%1", birth: null, about: "From t:" } })); // the demo fleet's first claude pane
   });
-  await page.evaluate(() => { const auto = document.getElementById("viewer-auto"); auto.checked = true; auto.dispatchEvent(new Event("change")); });
+  const auto = (on) => page.evaluate((checked) => { const box = document.getElementById("viewer-auto"); box.checked = checked; box.dispatchEvent(new Event("change")); }, on);
+  await auto(true);
   const box = page.locator("#viewer-reply"), tick = async () => { await page.clock.fastForward(5000); await page.waitForTimeout(400); };
   const frame = () => page.evaluate(() => { const f = document.querySelector("#scratch-viewer iframe"); return (f.tag ??= Math.random()); });
   await box.waitFor(); await box.click();
@@ -142,6 +143,8 @@ for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for 
   await tick(); await tick(); // a draft, left
   assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
   assert.equal(await box.textContent(), "hello");
+  await auto(false); assert.ok(await page.locator("#viewer-reload").isVisible(), "held, Auto-reload off: offered instead"); // as the page would be
+  await auto(true);
   await box.click(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace");
   await page.evaluate(() => document.activeElement.blur());
   await tick();

@@ -1040,7 +1040,6 @@ async function checkUpdate() {
   const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
-  if (viewerHeld) return reloadOrHold();
   const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
   if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
   if (turn < pollHeard) return; // one asked since was answered first
@@ -1050,6 +1049,7 @@ async function checkUpdate() {
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
   if (!version) return; // no answer
   paintPublish(answer);
+  if (viewerHeld) return reloadOrHold(); // answered: the page it reloads to is there
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
@@ -1080,7 +1080,7 @@ $("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown no
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {
   store("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : "");
-  paintUpdate(!$("viewer-reload").hidden);
+  const held = viewerHeld; viewerHeld = false; paintUpdate(held || !$("viewer-reload").hidden); // held, unchecked: offered instead
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
