@@ -235,6 +235,7 @@ def test_unsaid_is_checked_without_an_answer(reply, clean):
 @pytest.mark.parametrize(("text", "clean"), [
     ("2", True),  # a menu digit needs no Enter
     ("From the user (via voice): 2", False),  # a message under the user's label does
+    ("From the user guide, page 2", True),  # words that only start like the label: no label
 ])
 def test_only_a_bare_menu_digit_counts_without_enter(text, clean):
     turn = {"say": "In tidepool release, pick 2.", "sends": 1, "to": ["%4"], "carries": ["2"]}

@@ -375,7 +375,7 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
     reply = trace.reply(n).casefold()
     messages = [f for f in trace.of("typed", n) if {"sent", "bracketed"} & turn.keys()
-                or f["text"].casefold().lstrip().startswith("from the user")]
+                or re.match(r"\s*from the user( \(via voice\))?\s*:", f["text"].casefold())]
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
