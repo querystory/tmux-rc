@@ -644,12 +644,27 @@ def show_env(session: str | None = None, *, fresh: bool = False) -> dict[str, st
         return {}
 
 
+def same_server(uid: str, since: float) -> bool:
+    """Whether `uid`, recorded at `since` (epoch seconds), names the live tmux server. That
+    includes the 'nobootid:<pid>' a Mac recorded before its boot id could be read, when the
+    server with that pid has run since before then: a live pid names one process."""
+    now = server_uid()
+    if uid == now:
+        return True
+    try:
+        return uid == f"nobootid:{now.rpartition(':')[2]}" and int(
+            _run(["display-message", "-p", "#{start_time}"])) <= since
+    except (OSError, subprocess.CalledProcessError, ValueError):
+        return False
+
+
 def server_uid(*, strict: bool = False) -> str:
     """Stable identity of the tmux SERVER: '<boot_id>:<server_pid>'.
 
-    boot_id (a fresh kernel UUID per boot, from /proc) plus the server's pid uniquely
-    pins one tmux server instance: pid can't be reused by two live processes within a
-    boot, and boot_id changes on reboot (so a reused pid across reboots can't collide).
+    boot_id (a fresh kernel UUID per boot, from /proc, or sysctl on macOS) plus the
+    server's pid uniquely pins one tmux server instance: pid can't be reused by two live
+    processes within a boot, and boot_id changes on reboot (so a reused pid across reboots
+    can't collide).
     No hostname — boot_id already avoids cross-machine collisions. Degrades rather than
     breaking if a read fails: an unreadable boot_id becomes the literal 'nobootid', and
     an unreachable tmux yields the last good uid (or '<boot>:0' if we never had one).

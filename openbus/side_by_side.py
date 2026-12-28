@@ -723,7 +723,8 @@ def _inert(wt: str, wait: float = 120, env: dict | None = None) -> dict[str, str
 def _ours(entry: dict) -> tmux.Pane | None:
     """The pane this run opened, if it is still that one: ids are reused, by this server
     and by the next."""
-    if not entry.get("birth") or not tmux.server_running() or tmux.server_uid() != entry["server"]:
+    if not entry.get("birth") or not tmux.server_running() or not tmux.same_server(
+            entry["server"], entry.get("started", 0)):
         return None
     pane = tmux.find_pane(entry["pane"])
     return pane if pane and pane.pid == entry["birth"] else None

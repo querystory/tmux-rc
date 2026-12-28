@@ -45,31 +45,37 @@ def test_failure_keeps_last_good(monkeypatch):
     assert T.server_uid() == good
 
 
+def _mac(monkeypatch, sysctl_gives):
+    """A Mac whose sysctl prints `sysctl_gives` (or raises it), with tmux server 4242,
+    started at 1000."""
+    def run(argv, **options):
+        assert argv == ["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"]
+        assert options == {"check": True, "capture_output": True, "text": True, "timeout": 5}
+        if isinstance(sysctl_gives, Exception):
+            raise sysctl_gives
+        return subprocess.CompletedProcess(argv, 0, stdout=sysctl_gives)
+
+    monkeypatch.setattr(T.sys, "platform", "darwin")
+    monkeypatch.setattr(T.subprocess, "run", run)
+    monkeypatch.setattr(T, "_run", lambda argv: "1000\n" if "start_time" in argv[-1] else "4242\n")
+
+
 def test_macos_names_the_boot_without_proc(monkeypatch):
     """macOS has no /proc: a strict read used to raise there on every tick, so the watcher
     never recorded any history and the hourly chart stayed empty."""
-    def sysctl(argv, **_):
-        assert argv[-1] == "kern.bootsessionuuid"
-        return subprocess.CompletedProcess(argv, 0, stdout="B007-1D\n")
-
-    monkeypatch.setattr(T.sys, "platform", "darwin")
-    monkeypatch.setattr(T.subprocess, "run", sysctl)
-    monkeypatch.setattr(T, "_run", lambda argv: "4242\n")
+    _mac(monkeypatch, "B007-1D\n")
     assert T.server_uid(strict=True) == "B007-1D:4242"
+    # What it recorded before then still names this server, if it has run since before.
+    assert T.same_server("B007-1D:4242", 0)
+    assert T.same_server("nobootid:4242", 1500)
+    assert not T.same_server("nobootid:4242", 900)
+    assert not T.same_server("nobootid:7", 1500)
 
 
-@pytest.mark.parametrize("broken", ["times out", "fails", "prints nothing"])
+@pytest.mark.parametrize("broken", [subprocess.TimeoutExpired("sysctl", 5),
+                                    subprocess.CalledProcessError(1, "sysctl"), "\n"])
 def test_macos_unreadable_boot_id_fails_only_strict_reads(monkeypatch, broken):
-    def sysctl(argv, **_):
-        if broken == "times out":
-            raise subprocess.TimeoutExpired(argv, 5)
-        if broken == "fails":
-            raise subprocess.CalledProcessError(1, argv)
-        return subprocess.CompletedProcess(argv, 0, stdout="\n")
-
-    monkeypatch.setattr(T.sys, "platform", "darwin")
-    monkeypatch.setattr(T.subprocess, "run", sysctl)
-    monkeypatch.setattr(T, "_run", lambda argv: "4242\n")
+    _mac(monkeypatch, broken)
     assert T.server_uid() == "nobootid:4242"
     with pytest.raises(OSError, match="bootsessionuuid"):
         T.server_uid(strict=True)
