@@ -859,6 +859,12 @@ class PushManager:
                 self._asked.pop(asked, None)
             self.store.forget(key)  # last: a save it cannot make raises
 
+    def _generation(self, pane: dict) -> int:
+        """The pane's input generation: a peer's as its state published it, ours live."""
+        if "machine" in pane:
+            return pane.get("input_generation", 0)
+        return self.watcher.pane_input_generation(pane["pane_id"])
+
     def evaluate(self) -> None:
         if self._stopping.is_set():
             return
@@ -886,8 +892,7 @@ class PushManager:
             # moved is when the user last acted on the pane. A first sighting is no input.
             # A peer's comes with its published state, as its parse validity does.
             seen = self._inputs.get(key := _pane_key(pane))  # a recycled id starts afresh
-            generation = (pane.get("input_generation", 0) if peer
-                          else self.watcher.pane_input_generation(pane_id))
+            generation = self._generation(pane)
             inputs[key] = seen if seen and seen[0] == generation else (
                 generation, now if seen else float("-inf"))
             if not (pane.get("parse_ok", True) if peer
@@ -1059,8 +1064,7 @@ class PushManager:
                 # too: its generation moved, and the next scan starts its quiet window.
                 is_snoozed = getattr(self.watcher, "is_snoozed", None)
                 if ((callable(is_snoozed) and is_snoozed(pane_id, self.wall_clock()))
-                        or (not peer and self.watcher.pane_input_generation(pane_id)
-                            != inputs[key][0])):
+                        or self._generation(pane) != inputs[key][0]):
                     if nonce:
                         with self._lock:
                             self._nonces.pop(nonce, None)

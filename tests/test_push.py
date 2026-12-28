@@ -1611,7 +1611,8 @@ def test_a_peer_answer_goes_to_the_peer_with_its_own_token(tmp_path):
 @pytest.mark.parametrize(("answer", "error"), [
     (httpx.Response(409, json={"detail": "the pending question has changed"}),
      "question has changed"),
-    (httpx.Response(200, json={"ok": True, "took": False}), "did not take")])  # digit ignored
+    (httpx.Response(200, json={"ok": True, "took": False}), "did not take"),  # digit ignored
+    (httpx.Response(200, text="<html>sign in</html>"), "no acknowledgement")])  # a proxy's page
 def test_a_peer_s_refusal_reaches_the_tap(tmp_path, answer, error):
     service, sender, show, settle = hub_with_peer(tmp_path, lambda _r: answer)
     show(peer_ask())
