@@ -244,11 +244,29 @@ def test_system_prompt_has_rules_and_panes():
     assert "# Panes (live state)" in p and '"work · claude in dev" (id=%1)' in p
 
 
-def test_gemini_gets_no_tool_with_an_empty_object():
-    from openbus.live_providers import gemini_tools
-    got = {t["name"]: t for t in gemini_tools()}
-    assert "parameters" not in got["read_usage"] and "parameters" in got["read_pane"]
-    assert all(t["parameters"]["properties"] for t in got.values() if "parameters" in t)
+def test_gemini_voice_declares_no_tool_with_an_empty_object(monkeypatch):
+    from google import genai
+    seen = {}
+
+    class Client:
+        def __init__(self, **_kw):
+            self.aio = SimpleNamespace(live=SimpleNamespace(connect=self.connect))
+
+        @contextlib.asynccontextmanager
+        async def connect(self, model, config):
+            seen["config"] = config
+            yield None
+
+    async def opened():
+        model = P.LiveModel("g", "gemini-live", "gemini-api")
+        async with P._GeminiSession.open(model, "sys"):
+            pass
+
+    monkeypatch.setattr(genai, "Client", Client)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    _run(opened())
+    declared = {f.name: f.parameters for f in seen["config"].tools[0].function_declarations}
+    assert declared["read_usage"] is None and declared["read_pane"].properties
 
 
 def test_read_usage_reads_the_meter_now_named_by_label_never_email(monkeypatch):
