@@ -8,7 +8,6 @@ import os
 import re
 import subprocess
 import sys
-from pathlib import Path
 from unittest.mock import patch
 
 from openbus import pr_export, pull_requests, quick_read, scratch_sidecars
@@ -64,6 +63,18 @@ def test_history_fills_the_chart(tmp_path):
     day = history.query("24h", now=demo.NOW)["samples"]
     assert all(s["source"] == "daemon" for s in day)
     assert day[-1]["n"][1] == sum(p["activity"] == "running" for p in demo.fleet())
+    slept = demo.NOW - sum(demo.GAPS[0]) // 2 * demo.STEP  # a night the laptop slept
+    assert history.query("1h", now=slept)["samples"][-1]["source"] == "gap"
+
+
+def test_only_the_suites_demos_get_blank_thumbnails(tmp_path, monkeypatch):
+    """A render that fails leaves no thumbnail, so a published shot's check still sees it."""
+    monkeypatch.delenv("TMUXRC_DEMO_THUMBS", raising=False)  # as for a published shot
+    for thumbs in ("unset", "blank"):
+        (root := tmp_path / thumbs).mkdir()
+        demo.seed_scratch(root)
+        assert {(f / "thumb.webp").exists() for f in root.iterdir()} == {thumbs == "blank"}
+        monkeypatch.setenv("TMUXRC_DEMO_THUMBS", "blank")
 
 
 def test_plan_usage_reads_like_a_typical_day(tmp_path):
@@ -114,42 +125,34 @@ def test_restore_offer_shows_every_default_and_a_refusal(tmp_path, monkeypatch):
     assert set(panes.values()) == {(True, None)}
 
 
-def test_a_demo_run_leaves_no_temp_dir_and_clears_those_a_kill_left(tmp_path):
+def test_a_demo_run_starts_without_tmux_on_its_port_and_leaves_no_temp_dir(tmp_path):
+    # One child, as each costs a whole import of the server and a seeded fleet: it clears
+    # the runs a kill left, trusts browsers on the port it was given, answers the compare
+    # sheet from the demo's own accounts, keeps its state in its run, and removes its run.
     gone = subprocess.Popen(["true"])
     gone.wait()
     killed, *kept = (tmp_path / f"tmux-rc-demo-{pid}-x"  # a live one's, or none at all
                      for pid in (gone.pid, os.getpid(), "9" * 20, "scratch"))
     for run in (killed, *kept):
         (run / "scratch-x").mkdir(parents=True)
-    subprocess.run([sys.executable, "-c", "import scripts.demo_server"], check=True, timeout=60,
-                   env={**os.environ, "TMPDIR": str(tmp_path)})
-    assert set(tmp_path.iterdir()) == set(kept)
-
-
-def test_the_demo_keeps_its_state_in_its_run_not_the_callers(tmp_path):
-    """Pins, bindings and accounts are the caller's own: screenshots never show them."""
-    where = json.loads(subprocess.run([sys.executable, "-c", """
-import json
-from scripts import demo_server
-from openbus import accounts, scratch, server
-print(json.dumps([str(p) for p in (demo_server.RUN, accounts.store_path(), server._pins(),
-                                   scratch.BINDINGS)]))
-"""], check=True, timeout=60, capture_output=True, text=True,
-        env={**os.environ, "XDG_STATE_HOME": str(tmp_path)}).stdout)
-    run, *paths = map(Path, where)
-    assert all(path.is_relative_to(run) for path in paths), where
-
-
-def test_the_demos_compare_sheet_loads_without_tmux(tmp_path):
     asked = subprocess.run([sys.executable, "-c", """
-import json
-from scripts import demo_server
-demo_server.install()
-from openbus import server
+import json, runpy, sys, uvicorn
+from openbus.browser_security import BrowserOriginMiddleware
+uvicorn.run = lambda app, **kw: print(('http', '127.0.0.1', kw['port'])
+                                      in BrowserOriginMiddleware(app).origins)
+sys.argv = ['demo_server', '19234']
+demo = runpy.run_module('scripts.demo_server', run_name='__main__')  # as `make demo` starts it
+from openbus import accounts, scratch, server
 print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-api"))))
+# and keeps its state (accounts, bindings) in its run, never the caller's
+print(all(p.is_relative_to(demo["RUN"]) for p in (accounts.store_path(), scratch.BINDINGS)))
 """], check=True, timeout=60, capture_output=True, text=True,
                            env={**os.environ, "TMPDIR": str(tmp_path)})
-    assert set(json.loads(asked.stdout.splitlines()[-1])["accounts"]) == {"claude", "codex"}
+    trusted, sheet, own_state = asked.stdout.splitlines()[-3:]
+    assert trusted == "True"
+    assert own_state == "True"
+    assert set(json.loads(sheet)["accounts"]) == {"claude", "codex"}
+    assert set(tmp_path.iterdir()) == set(kept)
 
 
 def test_the_showcase_read_quotes_its_pages(tmp_path):

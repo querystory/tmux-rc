@@ -1,14 +1,12 @@
-"""History must distinguish no panes, no evidence, and reconstructed evidence."""
+"""History must distinguish no panes from no evidence."""
 import json
-import socket
-from datetime import datetime
 from pathlib import Path
 
 import pytest
 
+from openbus import history as history_mod
 from openbus.history import (
     _SPACE_MARGIN,
-    BACKFILL_TTL,
     MIGRATIONS,
     History,
     _extend,
@@ -18,7 +16,6 @@ from openbus.history import (
     state_index,
     sum_counts,
 )
-from scripts.backfill_history import reconstruct
 
 
 def pane(pid="%1", activity="running", **extra):
@@ -48,21 +45,6 @@ def test_heartbeat_and_outage(tmp_path):
     assert data["samples"][2]["n"] == [0, 1, 0, 0, 0, 0, 0]
     assert data["samples"][-1]["n"] is None
     assert data["samples"][-1]["source"] == "gap"
-
-
-def test_backfill_is_idempotent_expires_and_never_masks_live_outage(tmp_path):
-    h = History(tmp_path / "h.db")
-    rows = [(600, "s:%1:10", "claude", 1, 999999), (660, "s:%2:20", "codex", 0, 999999)]
-    assert h.import_logs(rows) == 2
-    assert h.import_logs(rows) == 0
-    sample = h.query("all", now=700)["samples"][-1]
-    assert sample["n"] == [1, 1, 0, 0, 0, 0, 0]
-    assert sample["source"] == "logs"
-    assert sample["groups"][0]["session"] is None
-    assert h.query("all", now=700 + BACKFILL_TTL)["samples"][-1]["n"] is None
-    h.record([], "s", 720)
-    assert h.query("all", now=730)["samples"][-1]["n"] == [0, 0, 0, 0, 0, 0, 0]
-    assert h.query("all", now=1000)["samples"][-1]["source"] == "gap"
 
 
 def test_identity_and_dimensions_are_structural_only(tmp_path):
@@ -103,42 +85,6 @@ def test_newer_agents_count_as_foreground(tool):
         "foreground": [0, 0, 1, 0, 0, 0, 0],
         "background": [0, 0, 0, 0, 0, 0, 0],
     }
-
-
-def test_backfill_rejects_ambiguity_wrong_host_old_server_and_missing_states(tmp_path):
-    trace, journal = tmp_path / "trace", tmp_path / "journal"
-    stamp = "2026-09-21 12:00:00,000"
-    t = datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S,%f").timestamp()  # noqa: DTZ007
-    out = {"tool": "claude", "activity": "running", "events": [{"text": "finished test"}]}
-    trace.write_text(f"{stamp} OUT: {json.dumps(out)}\n")
-    row = {"MESSAGE": "%1: dropped 1 re-emitted event(s), e.g. 'finished test'",
-           "__REALTIME_TIMESTAMP": str(int((t + .1) * 1e6)), "_BOOT_ID": "boot",
-           "_HOSTNAME": socket.gethostname(), "_SYSTEMD_USER_UNIT": "tmux-rc.service"}
-    journal.write_text(json.dumps(row) + "\n")
-    lifetimes = [{"server": "boot:pid", "pane_id": pid, "birth": "123",
-                  "start": t - 1, "end": t + 10} for pid in ("%1", "%2")]
-    rows, stats = reconstruct(trace, journal, "boot:pid", t - 1, lifetimes)
-    assert rows == [(t, "boot:pid:%1:123", "claude", 1, t + 10)]
-    assert stats["matched"] == 1
-    assert reconstruct(trace, journal, "boot:pid", t - 1, [])[0] == []
-    wrong_generation = [dict(lifetimes[0], start=t + .01)]
-    assert reconstruct(trace, journal, "boot:pid", t - 1, wrong_generation)[0] == []
-    overlapping = [lifetimes[0], dict(lifetimes[0], birth="456")]
-    with pytest.raises(ValueError, match="Overlapping"):
-        reconstruct(trace, journal, "boot:pid", t - 1, overlapping)
-    assert reconstruct(trace, journal, "boot:pid", t + 10, lifetimes)[0] == []
-    assert reconstruct(trace, journal, "otherboot:pid", t - 1, [])[0] == []
-    second = dict(row, MESSAGE=row["MESSAGE"].replace("%1:", "%2:"))
-    journal.write_text(json.dumps(row) + "\n" + json.dumps(second) + "\n")
-    assert reconstruct(trace, journal, "boot:pid", t - 1, lifetimes)[1]["ambiguous_identity"] == 2
-    # A second identity is ambiguous even when only the first has lifetime proof.
-    assert reconstruct(trace, journal, "boot:pid", t - 1, lifetimes[:1])[0] == []
-    journal.write_text(json.dumps(row) + "\n")
-    trace.write_text(trace.read_text() * 2)
-    assert reconstruct(trace, journal, "boot:pid", t - 1, lifetimes)[1]["ambiguous"] == 1
-    row["_HOSTNAME"] = "another-machine"
-    journal.write_text(json.dumps(row) + "\n")
-    assert reconstruct(trace, journal, "boot:pid", t - 1, lifetimes)[0] == []
 
 
 def test_all_time_query_is_bounded(tmp_path):
@@ -318,30 +264,6 @@ def test_recycled_pane_records_identity_change_before_heartbeat(tmp_path):
     ]
 
 
-def test_log_state_never_crosses_verified_lifetime_end(tmp_path):
-    h = History(tmp_path / "h.db")
-    h.import_logs([(600, "s:%1:100", "claude", 1, 660),
-                   (720, "s:%1:101", "codex", 0, 900)])
-    samples = h.query("all", now=800)["samples"]
-    assert samples[0]["n"] == [0, 1, 0, 0, 0, 0, 0]
-    assert samples[1]["n"] is None
-    assert samples[-1]["n"] == [1, 0, 0, 0, 0, 0, 0]
-
-
-def test_legacy_imports_retained_but_not_used_without_lifetime_proof(tmp_path):
-    import sqlite3
-
-    path = tmp_path / "h.db"
-    with sqlite3.connect(path) as db:
-        db.execute("CREATE TABLE log_observations (t REAL, uid TEXT, tool TEXT, state INTEGER, "
-                   "PRIMARY KEY(t, uid))")
-        db.execute("INSERT INTO log_observations VALUES (600, 's:%1', 'claude', 1)")
-    h = History(path)
-    assert h.query("all", now=700)["samples"][-1]["n"] is None
-    with h.connect() as db:
-        assert db.execute("SELECT count(*) FROM log_observations").fetchone()[0] == 1
-
-
 def test_database_and_recreated_sidecars_are_private(tmp_path):
     import stat
 
@@ -368,7 +290,7 @@ def test_shared_parent_is_rejected_without_changing_its_permissions(tmp_path):
 
 def test_heartbeats_coalesce_without_losing_outages_or_state_changes(tmp_path):
     h = History(tmp_path / "h.db")
-    for now in range(600, 87000, 60):
+    for now in range(83400, 87000, 60):  # an hour of heartbeats, straddling the 1h window
         h.record([pane()], "s", now)
     with h.connect() as db:
         assert db.execute("SELECT count(*) FROM inventory_payloads").fetchone()[0] == 1
@@ -382,6 +304,29 @@ def test_heartbeats_coalesce_without_losing_outages_or_state_changes(tmp_path):
     samples = h.query("1h", now=88000)["samples"]
     assert any(s["source"] == "gap" for s in samples)
     assert samples[-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+
+def test_only_observations_skip_the_commit_fsync(tmp_path, monkeypatch):
+    from contextlib import contextmanager
+
+    h, real, levels = History(tmp_path / "h.db"), History.connect, []
+
+    @contextmanager
+    def connect(self, **how):
+        with real(self, **how) as db:
+            levels.append(db.execute("PRAGMA synchronous").fetchone()[0])
+            yield db
+
+    monkeypatch.setattr(History, "connect", connect)
+    h.record([pane()], "s", 600)
+    assert h.save_checkpoints([{"uid": "s:%1:5", "server": "s", "fp": "x", "idle_since": None,
+                                "card": None, "last_activity_at": 600.0}], now=600)
+    assert levels == [1, 1]  # NORMAL for the observations
+    assert list(h.load_checkpoints()) == ["s:%1:5"]
+    levels.clear()
+    h.delete_checkpoints(["s:%1:5"])  # what an expunge confirms
+    assert levels == [2]  # FULL
+    assert h.load_checkpoints() == {}
 
 
 def test_legacy_snapshot_migration_preserves_history_and_gaps(tmp_path):
@@ -413,18 +358,6 @@ def test_legacy_snapshot_migration_preserves_history_and_gaps(tmp_path):
     assert samples[-1]["foreground"] == samples[-1]["background"] == [0] * 7
 
 
-def test_verified_reimport_restores_legacy_row_without_overwriting_verified_data(tmp_path):
-    h = History(tmp_path / "h.db")
-    with h.connect() as db:
-        db.execute("INSERT INTO log_observations VALUES (600, 's:%1:10', 'claude', 2, NULL)")
-    rows = [(600, "s:%1:10", "claude", 1, 900)]
-    assert h.import_logs(rows) == 1
-    assert h.import_logs(rows) == 0
-    assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
-    assert h.import_logs([(600, "s:%1:10", "codex", 0, 999)]) == 0
-    assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
-
-
 def test_progressive_ui_inventory_is_not_persisted(tmp_path, monkeypatch):
     from openbus import tmux
     from openbus.watcher import Watcher
@@ -438,33 +371,6 @@ def test_progressive_ui_inventory_is_not_persisted(tmp_path, monkeypatch):
         assert db.execute("SELECT count(*) FROM snapshots").fetchone()[0] == 0
     watcher._publish_states([pane()])
     assert history.query()["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
-
-
-def test_historical_unknown_session_is_not_a_real_session_name(tmp_path):
-    h = History(tmp_path / "h.db")
-    h.import_logs([(600, "s:%1:10", "claude", 1, 900)])
-    h.record([pane(session="(historical session unknown)")], "s", 720)
-    samples = h.query("all", now=720)["samples"]
-    assert samples[0]["groups"][0]["session"] is None
-    assert samples[-1]["groups"][0]["session"] == "(historical session unknown)"
-
-
-@pytest.mark.parametrize("override", [{"birth": None}, {"birth": " "}, {"start": "600"},
-                                      {"start": True}, {"end": None}, {"end": float("nan")},
-                                      {"end": 599}, {"pane_id": 1}])
-def test_backfill_rejects_invalid_interval_fields(tmp_path, override):
-    life = {"server": "s", "pane_id": "%1", "birth": "10", "start": 600, "end": 900}
-    with pytest.raises(ValueError, match="Invalid pane lifetime"):
-        reconstruct(tmp_path / "trace", tmp_path / "journal", "s", 500, [dict(life, **override)])
-
-
-def test_backfill_rejects_overlap_after_an_earlier_observation(tmp_path):
-    lives = [{"server": "s", "pane_id": "%1", "birth": "10", "start": 600, "end": 900},
-             {"server": "s", "pane_id": "%1", "birth": "20", "start": 800, "end": 1000}]
-    # Reject the interval set before reading observations, even one at 700 which
-    # initially matches only the first life but could carry into the second birth.
-    with pytest.raises(ValueError, match="Overlapping"):
-        reconstruct(tmp_path / "trace", tmp_path / "journal", "s", 500, lives)
 
 
 def test_worker_states_exclude_shells_finished_workers_and_waiting_parents(tmp_path):
@@ -487,8 +393,6 @@ def test_worker_states_exclude_shells_finished_workers_and_waiting_parents(tmp_p
 
 def test_old_history_does_not_invent_worker_counts(tmp_path):
     h = History(tmp_path / "h.db")
-    h.import_logs([(600, "s:%1", "claude", 1, 900)])
-    assert h.query(now=600)["samples"][-1]["foreground"] is None
     with h.connect() as db:
         payload = json.dumps([{"uid": "s:%1", "session": "work", "tool": "claude", "state": 1}])
         db.execute(
@@ -504,7 +408,7 @@ def test_old_history_does_not_invent_worker_counts(tmp_path):
 
 
 @pytest.mark.parametrize("legacy", ["BETWEEN 0 AND 3", "BETWEEN 0 AND 5"])
-def test_log_constraint_upgrade_keeps_old_observations(tmp_path, legacy):
+def test_old_log_imports_survive_an_upgrade_but_are_not_shown(tmp_path, legacy):
     import sqlite3
 
     path = tmp_path / "h.db"
@@ -514,9 +418,12 @@ def test_log_constraint_upgrade_keeps_old_observations(tmp_path, legacy):
                    "valid_until REAL, PRIMARY KEY(t,uid))")
         db.execute("INSERT INTO log_observations VALUES (600, 'old', 'claude', 1, 900)")
     h = History(path)
-    h.import_logs([(660, "new", "codex", 4, 900), (660, "waiting", "claude", 5, 900),
-                   (660, "quota", "claude", 6, 900)])
-    assert h.query(now=660)["samples"][-1]["n"] == [0, 1, 0, 0, 1, 1, 1]
+    data = h.query("all", now=700)
+    assert (data["first"], data["samples"][-1]["n"]) == (700_000, None)
+    with h.connect() as db:
+        db.execute("INSERT INTO log_observations VALUES (660, 'quota', 'claude', 6, 900)")
+        assert db.execute("SELECT uid, state FROM log_observations ORDER BY t").fetchall() == [
+            ("old", 1), ("quota", 6)]
 
 
 def test_lead_extends_the_start_at_the_windows_bucket_size(tmp_path):
@@ -606,10 +513,16 @@ def _autoindex_pages(db) -> int | None:
         return None
 
 
+def _v2_payload(session, uids):
+    """A stored inventory of running panes, as the daemon wrote it before payload hashes."""
+    return json.dumps({"version": 2, "panes": [
+        {"uid": uid, "session": session, "tool": "claude", "state": 1,
+         "foreground": [0, 1, 0, 0, 0, 0, 0], "background": [0] * 7} for uid in uids
+    ]}, separators=(",", ":"), sort_keys=True)
+
+
 def test_payload_hash_migration_preserves_json_shrinks_index_and_dedups(tmp_path, monkeypatch):
     import sqlite3
-
-    from openbus import history as history_mod
 
     monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
@@ -668,8 +581,6 @@ def test_payload_hash_migration_preserves_json_shrinks_index_and_dedups(tmp_path
 
 
 def test_query_memoizes_repeated_payload_ids(tmp_path, monkeypatch):
-    from openbus import history as history_mod
-
     h = History(tmp_path / "h.db")
     for t in range(600, 1200, 60):
         h.record([pane(activity="running")], "s", t)
@@ -703,12 +614,7 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
     from types import SimpleNamespace
 
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    _seed_pre_hash_db(path, [_v2_payload("demo", ["s:%1:1"])])
 
     # Zero headroom: defer hash migration (stay at v13), keep record/query 100% live.
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
@@ -741,16 +647,9 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp
 def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, monkeypatch):
     from contextlib import contextmanager
 
-    from openbus import history as history_mod
-
     monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    _seed_pre_hash_db(path, [_v2_payload("demo", ["s:%1:1"])])
 
     real_connect = History.connect
     fk_after = []
@@ -773,16 +672,9 @@ def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, mon
 def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
     import sqlite3
 
-    from openbus import history as history_mod
-
     monkeypatch.setattr(history_mod, "_has_space", lambda *_a, **_kw: True)
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    _seed_pre_hash_db(path, [_v2_payload("demo", ["s:%1:1"])])
 
     # Hold an open read transaction so wal_checkpoint(TRUNCATE) reports busy=1.
     reader = sqlite3.connect(path, isolation_level=None)
@@ -805,17 +697,9 @@ def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monke
     import sqlite3
     from contextlib import contextmanager
 
-    from openbus import history as history_mod
-
     path = tmp_path / "h.db"
     payloads = [] if empty else [
-        json.dumps({"version": 2, "panes": [
-            {"uid": f"srv:%{i}:10", "session": f"demo-{k}", "tool": "claude", "state": 1,
-             "foreground": [0, 1, 0, 0, 0, 0, 0], "background": [0] * 7}
-            for i in range(40)
-        ]}, separators=(",", ":"), sort_keys=True)
-        for k in range(6)
-    ]
+        _v2_payload(f"demo-{k}", [f"srv:%{i}:10" for i in range(40)]) for k in range(6)]
     _seed_pre_hash_db(path, payloads)
     with sqlite3.connect(path) as db:
         pages = db.execute("PRAGMA page_count").fetchone()[0]
@@ -825,9 +709,9 @@ def test_payload_hash_migration_recovers_from_disk_full_mid_copy(tmp_path, monke
     capped = False
 
     @contextmanager
-    def capped_connect(self):
+    def capped_connect(self, **how):
         nonlocal capped
-        with real_connect(self) as db:
+        with real_connect(self, **how) as db:
             if not capped:
                 capped = True
                 # Leave room for metadata/user_version on retry, not for table creation/copy.
@@ -863,15 +747,8 @@ def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
     from contextlib import contextmanager
     from types import SimpleNamespace
 
-    from openbus import history as history_mod
-
     path = tmp_path / "h.db"
-    payload = json.dumps({"version": 2, "panes": [{"uid": "s:%1:1", "session": "demo",
-                                                   "tool": "claude", "state": 1,
-                                                   "foreground": [0, 1, 0, 0, 0, 0, 0],
-                                                   "background": [0] * 7}]},
-                         separators=(",", ":"), sort_keys=True)
-    _seed_pre_hash_db(path, [payload])
+    _seed_pre_hash_db(path, [_v2_payload("demo", ["s:%1:1"])])
 
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: SimpleNamespace(free=0))
     deferred = History(path)
@@ -887,8 +764,8 @@ def test_deferred_history_adopts_concurrent_hash_upgrade(tmp_path, monkeypatch):
     traced = []
 
     @contextmanager
-    def tracing_connect(self):
-        with real_connect(self) as db:
+    def tracing_connect(self, **how):
+        with real_connect(self, **how) as db:
             db.set_trace_callback(traced.append)
             yield db
 
