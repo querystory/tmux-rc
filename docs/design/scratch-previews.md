@@ -90,11 +90,15 @@ viewer's own frame can't drive the app, and the daemon's CSP sandboxes it as it 
 scratch page. The bar keeps "Open in browser", a plain link, for a page that wants a whole
 window. A page linked from anywhere else in the app opens over that view, not over the
 gallery: the view stays as it was beneath, so closing the page is one step back to it, at
-the same scroll position, with nothing to remember or restore. The pane under it stops its
-terminal stream, activity and report requests meanwhile (the app's poll of every pane goes on), and
-a terminal app scrolled back returns to its live screen, as leaving the view does, so what
-the watcher reads is current. The browser's own Back does
-the same, after undoing any links followed inside the page.
+the same scroll position, with nothing to remember or restore. A view that ends meanwhile
+(its pane closes, a Restore offer is spent) gives way under the page to where the app would
+have gone, the list or the dashboard, and closing the page shows that. The browser's own
+Back does the same, after undoing any links followed inside the page.
+
+What the view beneath asks for itself (a pane's terminal stream, activity and report, pull
+request lookups and the board's refresh) pauses while the page covers it, as for a hidden tab,
+and starts again when it closes; the app's poll of every pane goes on. A terminal app scrolled
+back returns to its live screen, as leaving the view does, so what the watcher reads is current.
 
 A page opened in a tab of its own, as an agent's link usually is, is sent to the viewer
 rather than shown bare. The viewer is where the app's chrome lives, the message bar and the
