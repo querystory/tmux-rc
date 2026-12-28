@@ -254,16 +254,20 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
         pr_titles.fetch_pr("elsewhere/shed", 1)
 
 
-def test_a_number_far_past_a_buckets_newest_is_missing(bucket, monkeypatch):
+def test_a_number_far_past_a_buckets_newest_is_missing(bucket, monkeypatch, tmp_path):
     """A link to a number that is no PR (a commit hash read as one) goes: one far past the
     newest a bucket's export lists. One just past it may be too new for it, and stays; and a
     folder's export may be half written, so it proves nothing."""
-    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
+    export = bucket.export
+    monkeypatch.setattr(pr_export, "shared", lambda: export)
     assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
     assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) == {
         "title": None, "state": "MISSING"}
     assert pr_titles.fetch_pr("example-org/garden", 1 + pr_export.AHEAD) is None
-    bucket.export.source = "~/export"
+    (tmp_path / "github_prs.csv").write_text(ROW)
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path))
+    export = Export(tmp_path / "copy")
+    assert pr_titles.fetch_pr("example-org/garden", 1)["state"] == "OPEN"
     assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) is None
 
 
