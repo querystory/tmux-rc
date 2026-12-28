@@ -38,11 +38,13 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 # Names that sign each agent in elsewhere than its config dir's login (a token, an API key,
-# a cloud backend): that login's meter says nothing of the limit such a pane hits.
+# a cloud backend, Claude's apiKeyHelper setting): that login's meter says nothing of the
+# limit such a pane hits. Set to a false-like value (OFF), a name is off.
 ELSEWHERE = {"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
                         "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-                        "CLAUDE_CODE_USE_FOUNDRY"},
+                        "CLAUDE_CODE_USE_FOUNDRY", "apiKeyHelper"},
              "codex": {"OPENAI_API_KEY", "CODEX_API_KEY"}}
+OFF = {"", "0", "false", "no", "off"}
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
 GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
               "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
@@ -101,6 +103,31 @@ def _held(pid: str, tool: str) -> str | None:
     tty = tmux.proc_stat(pid)[4:5]  # its controlling terminal: the pane's, not another
     return next((p for p in _iter_agents(pid, tool)
                  if _foreground(p) and tmux.proc_stat(p)[4:5] == tty), None)
+
+
+def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
+    """Whether the agent signs in by a name in ELSEWHERE: set in its environment or, for
+    Claude, in its settings (the user's, in its config dir, and the project's, under its
+    cwd: their env block and apiKeyHelper). A value is only compared with OFF, never kept.
+    Settings that cannot be read, or an unknown cwd, are not known to be clear."""
+    pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
+    if tool == "claude":
+        try:
+            cwd = Path(os.readlink(f"/proc/{agent}/cwd"))
+        except OSError:
+            return True
+        for path in (config / "settings.json", cwd / ".claude/settings.json",
+                     cwd / ".claude/settings.local.json"):
+            try:
+                settings = json.loads(path.read_text())
+            except FileNotFoundError:
+                continue
+            except (OSError, ValueError):
+                return True
+            s = settings if isinstance(settings, dict) else {}
+            env = s.get("env") if isinstance(s.get("env"), dict) else {}
+            pairs += [*env.items(), ("apiKeyHelper", s.get("apiKeyHelper") or "")]
+    return any(k in ELSEWHERE[tool] and str(v).strip().lower() not in OFF for k, v in pairs)
 
 
 def _environ(pid: str, keys: tuple[str, ...]) -> dict:
@@ -430,11 +457,10 @@ class PlanUsage:
                 # omp may rotate among its profile's logins, as cached: never surely one.
                 # Else surely this login if it was read from the agent holding the terminal:
                 # not another client's, nor an unreadable env (another user's) read as none,
-                # and signed in by that login, not by a name in ELSEWHERE (only names read).
+                # and signed in by that login, not by a name in ELSEWHERE.
                 agent = pane_id and tools.get(pane_id) != "omp" and seen[pane_id][2]
-                names = {v.partition("=")[0] for v in
-                         ((agent and tmux.proc_read(agent, "environ")) or "").split("\0") if v}
-                if names and not names & ELSEWHERE[tool] and env == _environ(
+                environ = (agent and tmux.proc_read(agent, "environ")) or ""
+                if environ and not _elsewhere(tool, agent, environ, config) and env == _environ(
                         agent, ("HOME", ENV[tool])):
                     account["sole"][pane_id] = seen[pane_id]
         if self.google:  # off unless the daemon passes it: a test must not read the keyring

@@ -200,13 +200,29 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     monkeypatch.setattr(plan_usage, "_held", lambda pid, tool: {"1": "a1", "3": "a3"}.get(pid))
     environ = {"a1": "\0".join(f"{k}={v}" for k, v in envs["1"].items()), "a3": ""}
     monkeypatch.setattr(plan_usage.tmux, "proc_read", lambda pid, name: environ[pid])
+    project = tmp_path / "project"
+    (project / ".claude").mkdir(parents=True)
+    monkeypatch.setattr(plan_usage.os, "readlink", lambda path: str(project))  # its cwd
     found = usage.discover(panes, lambda pane_id: pane_id[1:])
     assert {k: a["sole"] for (_, k), a in found.items()} == {
         "u-work": {"%1": ("1", "claude", "a1")}, "u-home": {}}
-    environ["a1"] += "\0OPENAI_API_KEY=x"  # another provider's key: still this login
-    assert usage.discover(panes, lambda p: p[1:])[("claude", "u-work")]["sole"]
-    environ["a1"] += "\0CLAUDE_CODE_USE_BEDROCK=1"  # signed in elsewhere: not this login
-    assert all(a["sole"] == {} for a in usage.discover(panes, lambda p: p[1:]).values())
+
+    def sole() -> bool:
+        return bool(usage.discover(panes, lambda p: p[1:])[("claude", "u-work")]["sole"])
+    # Off, or another provider's: still this login. Signed in elsewhere, by the env or
+    # by either settings file (env block or apiKeyHelper), or settings unreadable: not.
+    environ["a1"] += "\0OPENAI_API_KEY=x\0CLAUDE_CODE_USE_BEDROCK= False "
+    (work / "settings.json").write_text('{"env": {"CLAUDE_CODE_USE_VERTEX": "0"}}')
+    assert sole()
+    for path, text in ((work / "settings.json", '{"env": {"CLAUDE_CODE_USE_VERTEX": "1"}}'),
+                       (project / ".claude/settings.local.json", '{"apiKeyHelper": "k.sh"}'),
+                       (project / ".claude/settings.json", "{")):
+        path.write_text(text)
+        assert not sole()
+        path.write_text("{}")
+    assert sole()
+    environ["a1"] += "\0CLAUDE_CODE_USE_BEDROCK=1"
+    assert not sole()
 
 
 def test_report_drops_a_reset_window_and_keeps_a_recent_reading_on_error(tmp_path, monkeypatch):
