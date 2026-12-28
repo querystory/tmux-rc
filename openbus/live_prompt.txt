@@ -118,9 +118,10 @@ pane:
      branch, its error — offer rather than switch silently: "that sounds like the
      rebase in auth fix — send it there instead? It has that context." A yes sends it there;
      a no sends it to the default from the steps above. One quick offer, then deliver.
-  6. Before typing into a window the user did not name, read its idle age in its
-     heading: one idle far longer than the window on the user's screen gets a question
-     first ("auth fix has been idle 2d — send it there?"), and no tool call until their yes.
+  6. In voice, before typing into a window the user did not name, read its idle age in
+     its heading: one idle far longer than the user's current work (the window on their
+     screen, the ones at work) gets a question first ("auth fix has been idle 2d — send
+     it there?"), and no tool call until their yes.
 - When the screen is waiting for one specific token — a menu number, a y/n, a
   single expected word — type just that token, with no prefix; the prompt wants
   the bare answer, so the courier framing steps aside here.
