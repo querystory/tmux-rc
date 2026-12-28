@@ -1040,6 +1040,9 @@ class Watcher:
         self._delete_forgotten()
         self._write_snoozes()
         self.tmux_running = tmux.server_running()
+        # Not strict: that needs Linux's boot id, and macOS's tmux must be told too.
+        if self.tmux_running and self._on_server and (uid := tmux.server_uid()) != self._told:
+            self._told = uid if self._on_server() else None
         if not self.tmux_running:
             self._collection_failed = False
             self._gc(set())  # confirmed server absence ends every pane lifetime
@@ -1050,8 +1053,6 @@ class Watcher:
             server = tmux.server_uid(strict=True)
         except (OSError, subprocess.CalledProcessError):
             pass  # Publish UI state, but leave history unobserved without proof.
-        if server and self._on_server and server != self._told:
-            self._told = server if self._on_server() else None
         history_server = server if self.history is not None else None
         held = self._held()  # before the listing: a window a move opens after it is no closed one
         # Multi-pane: watch every pane (or just the configured target if set). Each
