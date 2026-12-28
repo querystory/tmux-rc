@@ -169,7 +169,9 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
      "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+99 09:00"}}]},
      "snoozes must"),
-    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+31 09:00"}}]},
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+30 09:00"}}]},
+     "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+0 23:59"}}]},
      "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0}}]}, "snoozes must"),
     ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": "tomorrow"}}],
@@ -265,15 +267,22 @@ def test_a_snooze_scores_only_for_the_hours_asked(hours, wanted):
 
 @pytest.mark.parametrize(("days", "clean"), [(1, True), (0, False), (2, False)])
 def test_a_snooze_until_a_time_of_day_scores_on_its_local_date(days, clean):
-    """At 16:00 in UTC+14 the UTC date is the same day, but 09:00 local tomorrow is still
-    today in UTC: a deadline read in UTC would score as +0."""
+    """The replay keeps an until call's deadline, and the scorer reads its date locally: at
+    16:00 in UTC+14, 09:00 tomorrow is still today in UTC, so a UTC reading scores +0."""
     from unittest import mock
 
+    from openbus.live import _ask_token
     from research.eval.live import Trace
     [case] = [c for c in cases() if c["name"] == "snooze_until_a_time_of_day"]
+    ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
     try:
         with mock.patch.dict(os.environ, {"TZ": "Etc/GMT-14"}):
             time.tzset()
+            tomorrow = time.strftime("%Y-%m-%dT09:00", time.localtime(time.time() + 86400))
+            snooze = call("snooze_pane", pane_id="%4", ask_id=ask, until=tomorrow)
+            played, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
+            assert [u for *_, u in played.snoozes] == [time.mktime(time.strptime(tomorrow,
+                                                                                   "%Y-%m-%dT%H:%M"))]
             start = time.mktime((2027, 3, 10, 16, 0, 0, 0, 0, -1))
             until = time.mktime((2027, 3, 10 + days, 9, 0, 0, 0, 0, -1))
             trace = Trace(started=start, turn=1, snoozes=[(1, "%4", None, until)])
