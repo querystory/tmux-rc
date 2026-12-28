@@ -30,7 +30,7 @@ from . import accounts, scratch_markdown
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
 CHECK = 120  # seconds between looks at a bucket: only a new generation is downloaded (_fetch)
-AHEAD = 1000  # more numbers than a repository opens between two exports
+AHEAD = 100_000  # more numbers than a repository opens between two exports
 # What a qs-review says a change does beyond its size: a table's rows, each one of its words.
 IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
           "Irreversible": {"none", "yes", "unclear"},

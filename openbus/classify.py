@@ -20,6 +20,7 @@ import logging
 import re
 import subprocess
 import textwrap
+import unicodedata
 from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
@@ -1133,10 +1134,7 @@ def _alone(text: str, number: int) -> bool:
     n = str(number)
     at = text.find(n)
     while at >= 0:
-        start = at
-        while start and text[start - 1] == "0":  # #0057
-            start -= 1
-        start -= 2 if text[max(start - 2, 0):start].lower() == "pr" else 0
+        start = at - 2 if text[max(at - 2, 0):at].lower() == "pr" else at
         end = at + len(n)
         before = text[max(start - 1, 0):start]
         if not any(c.isascii() and (c.isalnum() or c == "_") for c in (before, text[end:end + 1])):
@@ -1159,7 +1157,7 @@ def _working_prs(value, repository: str | None, text: str,
         return []
     out = []
     seen = set()
-    text = _without_gh_hint(text)
+    text = unicodedata.normalize("NFKC", _without_gh_hint(text))  # ５７ is 57
     cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(text)}
     local = {r.lower() for r in (repository, *known) if r}
     for item in value:
