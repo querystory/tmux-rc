@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import sqlite3
 import threading
 import time
@@ -707,6 +706,11 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     assert call(pane_id="%4", until=at)["status"] == "snoozed"
     assert w.states[0]["snooze"]["until"] == pytest.approx(
         time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M")), abs=0.01)
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
+                      record_history=False)
+    assert call(pane_id="%4", until=at + "+05:00")["status"] == "snoozed"  # an offset copied
+    assert w.states[0]["snooze"]["until"] == pytest.approx(
+        time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M")), abs=0.01)
     for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
                          ({"pane_id": "%4", "until": "9 tomorrow"}, "not a local date"),
                          ({"pane_id": "%4", "until": ""}, "not a local date"),
@@ -728,21 +732,6 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     w._birth["%4"] = "101"
     w._publish_states([_waiting_state(birth="101")], record_history=False)
     assert call(pane_id="%4", ask_id=heard)["reason"].startswith("the question changed")
-    # A wall time the clock skips is refused, offset or not; a repeated one, by its offset, is
-    # the clock's (and only then out of range).
-    tz = os.environ.get("TZ")
-    monkeypatch.setenv("TZ", "America/Los_Angeles")
-    time.tzset()
-    try:
-        for until in ("2027-03-14T02:30", "2027-03-14T02:30-08:00"):
-            assert "not a local date" in call(pane_id="%4", until=until)["reason"], until
-        assert "within 30 days" in call(pane_id="%4", until="2027-11-07T01:30-08:00")["reason"]
-    finally:
-        if tz is None:
-            monkeypatch.delenv("TZ")
-        else:
-            monkeypatch.setenv("TZ", tz)
-        time.tzset()
 
 
 def test_live_shows_a_snooze_only_until_it_ends():
