@@ -625,7 +625,8 @@ function app({
   const keyButtons = [button(), button()];
   const nodes = {
     send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
-    "reply-form": { onsubmit: null }, "terminal-status": {}, "scratch-viewer": {}, notice: { hidden: true },
+    "reply-form": { onsubmit: null }, "terminal-status": {},
+    "scratch-viewer": {}, notice: { hidden: true },
     keys: { querySelectorAll: () => keyButtons },
     app: { classList: { contains: (name) => name === "online" } },
   };
