@@ -412,6 +412,22 @@ CASES = [
         {"sent": ["Up", "Up", "Enter"], "selected": 1, "notes": []},
     ),
     (
+        # Searchable: the marker says the row is near, so it is walked, not searched for.
+        "a misread far off does not send a numbered picker's near row to search",
+        {"options": SIX, "selected": 0, "misread": 5, "numbered": True, "keymap": FULL_KM,
+         "reads": True},
+        "two", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # Typing moves only the marker onto the row; the model's reading stays put.
+        "a search that moves only the marker is seen to have worked",
+        {"options": SIX, "selected": 0, "misread": 0, "numbered": True, "keymap": FULL_KM,
+         "reads": True, "seeks": True},
+        "six", 5,
+        {"sent": ["six", "Enter"], "selected": 5, "notes": []},
+    ),
+    (
         "the row the marker is on already is committed with Enter alone",
         {"options": SIX, "selected": 3, "misread": 1, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True},
@@ -540,6 +556,7 @@ function fake(spec) {{
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}
+      if (ok && spec.seeks) p.selected = p.options.indexOf(t); // only the highlight moves
       return ok && spec.reads ? {{ picker: digest() }} : ok;
     }},
     note: (m) => p.notes.push(m),

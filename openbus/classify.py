@@ -931,10 +931,11 @@ def _numbered_options(shown: list[tuple[bool, str]]) -> list[tuple[bool, str, st
     return found
 
 
-def _opens(text: str, label, num: str) -> bool:
-    """Whether an option's `text` opens on the model's whole `label` (its own number, if
+def _opens(option: tuple[bool, str, str], label) -> bool:
+    """Whether a `_numbered_options` text opens on the model's whole `label` (its number, if
     quoted, dropped): a row break may fall inside a word or stand for a space, and the label
-    ends at a space, a mark or the text's end, never where a break leaves it unclear."""
+    ends at the text's end or a column gap, never where a break or a mark leaves it unclear."""
+    _, num, text = option
     label = isinstance(label, str) and label.removeprefix(f"{num}. ").strip()
     rest = "\n".join(row.strip() for row in text.split("\n"))
     for char in label or "\n":
@@ -945,7 +946,7 @@ def _opens(text: str, label, num: str) -> bool:
         if rest[:1] != char:
             return False
         rest = rest[1:]
-    return not rest or rest[0] == " " or not (rest[0].isalnum() or rest[0] == "\n")
+    return not rest or rest.startswith("  ")
 
 
 def _words(text: str) -> list[str]:
@@ -1595,19 +1596,20 @@ def classify(  # noqa: PLR0913
         # it) shows where its highlight is: the ❯/› row (`pointed`), read off the screen,
         # anchors the walk in place of `selected`, which a Codex row tagged "(current)" pulls
         # off the real highlight. One marker on screen, or none is read.
+        # Rows the model's labels cannot be checked against (a description under each)
+        # still show the marker's row: a reading it contradicts binds nothing.
         shown = [_drawn_row(r) for r in tail.split("\n")]
         drawn = _numbered_options(shown)
         marks = [i for i, o in enumerate(drawn) if o[0]]
-        if (isinstance(rows, list) and rows and len(marks) == sum(m for m, _ in shown) == 1
-                and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]
-                and all(_opens(o[2], r, o[1]) for o, r in zip(drawn, rows, strict=True))):
-            question["pointed"] = pointed = marks[0]
-        else:
-            pointed = None
-        if (asked and (pointed is not None or (
+        mark = marks[0] if (
+            isinstance(rows, list) and rows and len(marks) == sum(m for m, _ in shown) == 1
+            and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]) else None
+        if mark is not None and all(map(_opens, drawn, rows)):
+            question["pointed"] = mark
+        if (asked and ("pointed" in question or (
                 isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(rows[selected], visible)
-                and (pointer is None or rows[selected] in pointer)))
+                and (pointer is None or rows[selected] in pointer) and mark in (None, selected)))
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):

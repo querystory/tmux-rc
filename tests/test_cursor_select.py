@@ -241,6 +241,13 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     assert pointed(wrap, rows) == 2
     assert pointed(wrap, [*rows[:2], "Extra da"]) is None  # cut short where it wraps
     assert pointed(ROAST.replace("  1. Light", "› 1. Light"), rows) is None  # two markers
+    allow = ROAST.replace("Light (default)", "Allow, and keep")
+    assert pointed(allow, ["Allow", *rows[1:]]) is None  # a mark is no end of a label
+    # Descriptions under the titles: no label is checked, and a misread binds nothing.
+    described = ROAST.replace("Extra dark", "Extra dark\n     Nearly charcoal")
+    assert pointed(described, rows) is None
+    assert "picker" not in _cursor(described, asked, rows, 1, CODEX_PANE)
+    assert "picker" in _cursor(described, asked, rows, 2, CODEX_PANE)
     assert pointed(ROAST.replace("3. ", "3.  "), rows) == 2  # padded after the number
     roasts = ROAST.replace("Extra dark", "Extra dark  for espresso, roasted\n  42 minutes")
     assert pointed(roasts, rows) == 2  # "42 minutes" goes on row 3: no "42." row
