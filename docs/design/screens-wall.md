@@ -44,6 +44,9 @@ the tunnel the bandwidth is the risk. The wall makes one batched read instead:
 - **Only what a tile shows.** The client measures how many rows its tallest tile holds and
   asks for that many from the bottom; each row is cut at 100 columns, wider than any tile. A
   shorter tile shows the last rows it holds, and a short screen starts at the tile's top.
+  A tile ends at the input, as the open terminal does: the status rows the pane read counts
+  under it (the card's `input_below`, docs/design/live-view.md) are left out, since they are
+  the same chrome on every agent and would fill a small tile.
 - **Only what moved.** The request carries the snapshot id it already shows for each pane, and
   a pane still on that snapshot is left out. Ids rather than a timestamp, because a snapshot is
   stamped at capture and appended after, so a `since` time could miss one. A POST, since the

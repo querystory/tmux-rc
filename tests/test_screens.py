@@ -15,7 +15,9 @@ def test_the_wall_gets_each_panes_screen_and_only_what_moved(monkeypatch):
         watcher._append_snapshot(w.snapshots.setdefault("%1", []), snap,
                                  f"scrollback\n{tmux.VISIBLE_SCREEN}\n{rows}", 1.0)
     asked = []
-    stub = SimpleNamespace(screen=lambda pane_id: asked.append(pane_id) or w.screen(pane_id))
+    cards = []
+    stub = SimpleNamespace(screen=lambda pane_id: asked.append(pane_id) or w.screen(pane_id),
+                           states=cards)
     monkeypatch.setattr(server.app.state, "watcher", stub, raising=False)
     client = TestClient(server.app)
 
@@ -28,3 +30,9 @@ def test_the_wall_gets_each_panes_screen_and_only_what_moved(monkeypatch):
     assert read(rows=9, have={"%1": "6"}).json() == newest
     assert read(have={"%1": "7"}).json() == {}
     assert read(rows=server.SCREEN_ROWS_MAX + 1).status_code == 422
+    # A tile ends at the input, as the open terminal does: the card's status rows are cut, and
+    # a new count is a new screen.
+    watcher._append_snapshot(w.snapshots["%1"], "8",
+                             f"{tmux.VISIBLE_SCREEN}\nout\n❯\n~/src on main\n● main\n", 1.0)
+    cards.append({"pane_id": "%1", "input_below": 2})
+    assert read(have={"%1": "8"}).json() == {"%1": {"id": "8-2", "text": "out\n❯"}}
