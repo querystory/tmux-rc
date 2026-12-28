@@ -636,13 +636,42 @@ def test_what_became_of_a_dives_request_goes_to_the_backend_and_the_voice():
     async def go():
         end = asyncio.get_running_loop().create_future()
         made.late.add(end)
-        await made.ended(end, "Done: send for docs")
+        await made.ended(end, "Done: send for docs", 1, settles=True)
     asyncio.run(go())
     told, spoken = s.ws.sent
     assert told["session"]["delegation"]["responses"]["instructions"].endswith(
         "Done: send for docs")
     assert spoken == {"type": "session.commentary.append", "delegation_id": None,
                       "content": "Done: send for docs"}
+
+
+def test_a_dives_backend_has_what_was_said_and_done_in_order():
+    """GPT-Live's own version can end on old words, which had a cancelled press made again."""
+    made, meter = dive.Dive(None), L._Meter("test", "test", G.ENTRY)
+    meter.usage = G.Usage(G.BACKEND)
+
+    def said(who, words, start):
+        return {"type": f"session.{who}_transcript.delta", "delta": words,
+                "start_ms": start, "end_ms": start + 300}
+
+    async def go():
+        s = G.Session(Wire(), Browser(), Watcher(), meter, made)
+
+        async def hear(*events):
+            s.ws.events = [*events, {"type": "session.closed"}]
+            await drain(s)
+        await hear(said("input", "Press the", 0), said("output", "Pressing", 200),
+                   said("input", " merge button", 400))
+        made.past.append(["", "Not done: cancelled"])
+        await hear(said("input", " there", 800), said("input", "No, go on", 9000))
+        await asyncio.sleep(0.3)
+        return s.ws.sent[-1]["session"]["delegation"]["responses"]["instructions"]
+    assert asyncio.run(go()).endswith("""
+User: Press the merge button
+You, aloud: Pressing
+Not done: cancelled
+User: there
+User: No, go on""")
 
 
 def test_a_page_coming_back_to_an_ended_dive_does_not_start_another(monkeypatch, app):

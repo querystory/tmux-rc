@@ -72,7 +72,8 @@ async def main():
             await d._run(d.ui, 'document.getElementById("dash-nav").ariaLabel = "Delete all"')
     async with server.app.router.lifespan_context(server.app), D.surface(server.app, tell) as d:
         async def refused(*words):  # and nothing after a Cancel
-            ended = await d.run([{"do": "click", "ref": await at(d, *words)},
+            d.heard("User", "do it", new=True)
+            ended = await d.run([{"do": "click", "ref": await at(d, *words), "again": "do it"},
                                  {"do": "key", "key": "Escape"}])
             assert "tapped Cancel" in ended.get("reason", ""), [words, ended]
             assert ended["steps_done"] == 1
@@ -89,7 +90,11 @@ async def main():
         # Home again by the logo, a new page, no agent is open: the list's answers ask.
         await click(d, "link", "tmux-rc sessions")
         row = await at(d, 'button "ship it" in the row of "preview deploy')
-        assert "tapped Cancel" in (await d.run([{"do": "click", "ref": row}]))["reason"]
+        d.heard("User", "ship it", new=True)
+        home = await d.run([{"do": "click", "ref": row, "again": "Ship it."}])
+        assert "tapped Cancel" in home["reason"]
+        again = await d.run([{"do": "click", "ref": row}])
+        assert "the same was settled" in again["reason"], again  # not asked for since
         # A button's message is not the box's, even one Dive has typed there word for word.
         await click(d, "link", "refunds")
         for _ in range(2):

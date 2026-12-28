@@ -74,6 +74,13 @@ One function decides each request:
   beside that page holds other agents' answers, two agents often ask alike, and a tired user
   allows what looks right. The model is told to open that agent first. The user's own tap there
   asks like any other.
+- **Does not run until asked for again:** the very request that was already made, or that the user
+  cancelled. GPT-Live splits one spoken order over several handoffs and repeats old speech at the
+  end of new, and each time the model acted on it anew: an "okay" after a Cancel brought the card
+  back. A repeat therefore has to quote the user's words from after the first one ended that ask
+  for it. That there are such words, and that they are the user's, is checked here; whether they
+  ask for it is the model's to judge. For the same reason its prompt ends on what was said and
+  done, in order. A message put in other words is another request, which only the prompt covers.
 - **Waits for Allow on the user's device:** all the rest, key presses into a pane included,
   whether or not anyone thought of it. No answer, no device or an ended Dive means no.
 

@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import email
+import itertools
 import json
 import logging
 import os
@@ -139,9 +140,11 @@ class Gate:
         # What became of it, for the step that made it: None once done, or why it was not.
         end = asyncio.get_running_loop().create_future()
         (dive.asked if verdict == "read" else dive.held).append(end)
-        to, _, stale = dive.who(pane, fields)
+        to, question, stale = dive.who(pane, fields)
         to = to or asks
-        status, reply, began = 500, b"", time.monotonic()
+        same = hash((asks, question, *fields))
+        settled = verdict != "read" and dive.already(same)
+        status, reply, began, over = 500, b"", time.monotonic(), None
 
         async def noted(message):
             nonlocal status, reply
@@ -157,9 +160,15 @@ class Gate:
             if stale:
                 end.set_result(f"nothing was sent: {to} no longer asks that")
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
+            if settled:
+                end.set_result(f"nothing was sent: {settled}")
+                return await answer({"detail": settled}, 409)
+            if verdict != "read":
+                dive.settled[same] = None
             if verdict == "ask" and not (ok := await dive.allowed(
                     scope["method"], path, fields, receive, end)):
                 no = "the page stopped waiting" if ok is None else "the user tapped Cancel"
+                over = ok
                 end.set_result(f"{no}, so nothing went to {to}")
                 return await answer(
                     {"detail": "Not allowed: you tapped Cancel, or the Dive ended"}, 403)
@@ -176,9 +185,13 @@ class Gate:
             if verdict != "read":
                 dive.rec.event("request", **kept, to=to, result=end.result() or "done",
                                ms=round((time.monotonic() - began) * 1000))
-                dive._soon(dive.ended(end, (  # noqa: SLF001
-                    f"Not done: {end.result()}" if end.result() else
-                    f"Done: {_on_pane(path)[1] or asks} for {to}: {json.dumps(_words(fields))}")))
+                if not settled:
+                    became = f"Not done ({end.result()})" if end.result() else "Done"
+                    news = (f"{became}: {_on_pane(path)[1] or asks} for {to}: "
+                            + json.dumps(_words(fields)))
+                    # One order may press the same key twice, but not say the same thing twice.
+                    settles = over is False or not (end.result() or ("literal", "False") in fields)
+                    dive._soon(dive.ended(end, news, same, settles=settles))  # noqa: SLF001
 
 
 def _ignored(reply: bytes) -> bool:
@@ -404,8 +417,11 @@ class Dive:
         self.state, self.panes = b"", {}  # every pane as its page has it, from /api/state
         self.name = lambda pane: pane["pane_id"]  # to the user
         self.running: dict[asyncio.Future, str] = {}  # allowed, and not over yet
-        # What became of its last requests, for the model; and those a step stopped waiting for.
-        self.news: deque[str] = deque(maxlen=6)
+        # The last of what was said and done, by whom ("" for a request's end), for the model; its
+        # requests' ends there, none yet while one waits; and those a step stopped waiting for.
+        self.past: deque[list[str]] = deque(maxlen=16)
+        self.settled: dict[int, list[str] | None] = {}
+        self.again = ""  # the user's words that ask for one of those again, as a step quotes them
         self.late: set[asyncio.Future] = set()
         self.say = None  # tells the voice what came late
         self.by_hand = False  # the user's own tap, not a step, is what asks now
@@ -502,11 +518,15 @@ class Dive:
         return (self.name(known or {"pane_id": pane}), asks.get("ask") or asks.get("prompt"),
                 bool(known and to and to != asks.get("fp")))
 
-    async def ended(self, end: asyncio.Future, news: str) -> None:
+    async def ended(self, end: asyncio.Future, news: str, same: int, *, settles: bool) -> None:
         """A request that changes something has ended: the model's prompt says so from now on,
         and the voice hears of one its step had stopped waiting for."""
         self.running.pop(end, None)
-        self.news.append(news)
+        self.past.append(line := ["", news])
+        if settles:
+            self.settled[same] = line
+        else:
+            self.settled.pop(same, None)
         if self.looked:
             await self.looked(self.screen)
         if end in self.late and self.say:
@@ -519,11 +539,42 @@ class Dive:
                        picture=self.rec.picture(self.jpeg))
         return self.rec.on()
 
+    def heard(self, who: str, words: str, new: bool) -> None:
+        """A caption, on the end of its speaker's line; both may be talking at once. What comes
+        after a request's end is a line below it, and asks for it anew."""
+        since = itertools.takewhile(lambda line: line[0], reversed(self.past))
+        line = None if new else next((line for line in since if line[0] == who), None)
+        if line:
+            line[1] += words
+        else:
+            self.past.append([who, words])
+
+    def already(self, same: int) -> str:
+        """Why not to make this very request again: it was made, or cancelled, and only the user's
+        words since, which the step has to quote, ask for it anew. Empty if it may go."""
+        if self.by_hand or same not in self.settled:
+            return ""
+        if not (end := self.settled[same]):
+            return "the same still waits for the user's Allow"
+        since = list(itertools.takewhile(lambda line: line is not end, reversed(self.past)))
+        if len(since) == len(self.past):  # long ago
+            return ""
+        said = " ".join(" ".join(words for who, words in reversed(since) if who == "User").split())
+        quoted, heard = ("".join(filter(str.isalnum, words.casefold()))
+                         for words in (self.again, said))
+        if quoted and quoted in heard:
+            return ""
+        return f"the same was settled before: {end[1]}. " + (
+            f'Since then the user said: "{said}". Only if that asks for it again, do it with '
+            "those words as the step's again" if said else
+            "The user has not spoken since, and it is theirs to ask for again")
+
     def standing(self) -> str:
-        """What waits for the user's Allow, and what became of the last requests."""
+        """What was said and done last, and what waits for the user's Allow."""
         waits = [f"Waiting for the user to tap Allow, for {_carried(card)}"
                  for card, *_ in self.cards.values()]
-        return "\n".join([*self.news, *self.running.values(), *waits])
+        past = [f"{who}: {' '.join(said.split())}" if who else said for who, said in self.past]
+        return "\n".join([*past, *self.running.values(), *waits])
 
     def _frame(self) -> dict:
         n = self.frames[-1][0] + 1 if self.frames else 1
@@ -700,6 +751,7 @@ class Dive:
                 if mine != self.turn:
                     raise StepError("the user took over")  # noqa: TRY301 - one way out
                 self.by_hand = False
+                self.again = str(step.get("again") or "")
                 self.doing = str(step.get("name") or step.get("key") or step.get("do"))[:90]
                 await self._do(step)
             did = True

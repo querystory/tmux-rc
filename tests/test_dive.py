@@ -1,6 +1,7 @@
 """What a Dive's browser may do (openbus/dive.py): the Gate, and the device it answers to."""
 
 import asyncio
+from functools import partial
 
 import httpx
 import pytest
@@ -45,6 +46,7 @@ def through(answer=None, typed="", at="/m/#pane=%251", app=APP):
                     dive.told("dive_answer", {"id": message["id"], "ok": answer})))
     dive = D.Dive(tell)
     dive.typed, dive.at = typed, at
+    through.dive = dive
 
     async def send(method, path, **body):
         async with D._door(app, dive) as base, httpx.AsyncClient(base_url=base) as client:
@@ -189,7 +191,10 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     assert b"Merge PR #7" in ran[0][2]  # whole, as sent
     assert not cards
     assert through.shown == ["Merge PR #7"]
-    # Once: the same words again, from a button, are the button's.
+    # Once: the same words again, from a button, are the button's, if the user has spoken since.
+    assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 409
+    through.dive.heard("User", "again", new=True)
+    through.dive.again = "again"
     assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 403
     for body in (message("Merge PR #8"), message("typed", secret=(None, "typed")),
                  message("typed", file=("a.sh", b"typed"))):
@@ -254,7 +259,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
             sent = await client.post("/api/panes/%1/send", json={"keys": "1", "question": "6"})
             assert (sent.status_code, sent.json()["detail"]) == (409, "docs no longer asks that")
             assert not dive.cards
-            dive.news.clear()
+            dive.past.clear()
             sending = []
 
             async def step(_):
@@ -265,7 +270,9 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                     await asyncio.sleep(0.01)
             dive._do = step
             for keys, ok in (("Yes, merge", True), ("Yes, merge", False), ("1", True)):
-                got = await dive.run([{"do": "click", "name": keys, "page": 1}])
+                dive.heard("User", " merge ", new=False)
+                dive.heard("User", "it", new=False)
+                got = await dive.run([{"do": "click", "name": keys, "again": "Merge it!"}])
                 assert next(iter(dive.cards.values()))[0]["asks"] == "Merge?"
                 assert "waiting for the user" in got["reason"]
                 assert dive.standing().endswith(
@@ -274,26 +281,40 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                 await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": ok})
                 assert (await sending[-1]).status_code == (200 if ok else 403)
                 await asyncio.sleep(0.05)
+                if keys != "1":  # done or cancelled, that is that until the user asks again
+                    again = partial(client.post, "/api/panes/%1/send",
+                                    json={"keys": keys, "question": "7"})
+                    assert "has not spoken since" in (await again()).json()["detail"]
+                    dive.heard("User", "Okay.", new=True)
+                    for dive.again in ("", "merge it"):  # words from before are no new order
+                        assert 'the user said: "Okay."' in (await again()).json()["detail"]
+                    assert not dive.cards
+                    dive.past.pop()
     asyncio.run(go())
+    no = "the user tapped Cancel, so nothing went to docs"
+    idle = "docs did not react to it: its question is still open"
     assert said == ['Done: send for docs: "Yes, merge"',
-                    "Not done: the user tapped Cancel, so nothing went to docs",
-                    "Not done: docs did not react to it: its question is still open"]
-    assert screens[-1] == "\n".join(said)
-    kept = [fields for kind, fields in events if kind == "request" and "to" in fields]
+                    f'Not done ({no}): send for docs: "Yes, merge"',
+                    f'Not done ({idle}): send for docs: "1"']
+    # In order, each after the words that asked for it.
+    assert screens[-1] == "\n".join(f"User: merge it\n{line}" for line in said)
+    kept = [fields for kind, fields in events if kind == "request"
+            and "to" in fields and "settled before" not in fields["result"]]
     assert [(r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
         ("dive", "docs", "1", "nothing was sent: docs no longer asks that"),
         ("dive", "docs", "Yes, merge", "done"),
-        ("dive", "docs", "Yes, merge", "the user tapped Cancel, so nothing went to docs"),
-        ("dive", "docs", "1", "docs did not react to it: its question is still open")]
+        ("dive", "docs", "Yes, merge", no),
+        ("dive", "docs", "1", idle)]
     of = dict(reversed(events))
-    assert of["step"]["step"] == {"do": "click", "name": "Yes, merge", "page": 1}
+    assert of["step"]["step"] == {"do": "click", "name": "Yes, merge", "again": "Merge it!"}
     assert (of["card"]["to"], of["card"]["asks"]) == ("docs", "Merge?")
     assert of["card_shown"]["id"] == of["card"]["id"]
     assert of["card_end"]["ok"] is True
     # At a password prompt, whatever is sent may be one.
     dive.state = b'{"panes": [{"pane_id": "%1", "secret": true}]}'
     assert dive.loggable("%1", "hunter2") == "(not kept)"
-    assert 'Allowed, not over yet, for docs: "Yes, merge"' in screens  # and no card is up
+    # And no card is up:
+    assert 'User: merge it\nAllowed, not over yet, for docs: "Yes, merge"' in screens
 
 
 def test_a_card_says_what_the_request_carries():
