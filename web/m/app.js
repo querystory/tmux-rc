@@ -1291,8 +1291,8 @@ $("send-cancel").onclick = () => $("send-dialog").close();
 // The page leaves the URL: Back to the view it was opened from when the viewer added the entry, else
 // replaced. Straight to that view's entry, over the page's own moves in its frame (each adds an entry, unseen from here);
 // without the Navigation API a Back may land on one, still naming the page, so it is replaced then.
-// Not a close queued before a reopen. Cleared in place, the pane under it resumes here (route() resumes it when history moves).
-const unview = () => viewer.open || !parseHash(location.hash).open || (writeHash(formatHash({ ...parseHash(location.hash), open: null })), restartDetail(), render());
+// Not a close queued before a reopen. Cleared in place, it is routed as a move would be: the view under it resumes.
+const unview = () => viewer.open || !parseHash(location.hash).open || (writeHash(formatHash({ ...parseHash(location.hash), open: null })), route());
 viewer.addEventListener("close", () => {
   if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); prs.refresh(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;

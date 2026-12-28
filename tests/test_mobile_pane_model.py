@@ -560,7 +560,9 @@ const paneBindings = Object.fromEntries(
     return [name, paneModel[name]];
   }),
 );
-const functionNames = ["updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane"];
+const functionNames = [
+  "updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane", "cursorIO",
+];
 const functions = functionNames.map((name) => {
   const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -632,7 +634,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    sending: false, block, sendBlock, draftForm,
+    sending: false, block, sendBlock, draftForm, viewerOpens: 0,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -738,13 +740,13 @@ test("A stalled watcher keeps a launched pane sendable", async () => {
   ]);
 });
 
-test("A walk's step given up while it waits (a page opened over it) is not sent", async () => {
+test("A walk's step waiting behind an input when a page opens over it is not sent", async () => {
   const { context, nodes, requests } = app({ panes: [{ pane_id: active }], launched: null });
-  let release, seen = true;
+  let release;
   context.paneInput.run(active, () => new Promise((done) => { release = done; })); // still out
-  const step = context.sendKeys(keys, active, () => seen);
+  const step = context.cursorIO(active, () => {}).sendKey("Down", { picker: "d1", prompt: "" });
   await setImmediate();
-  seen = false; release(); // the page opened while it waited
+  context.viewerOpens++; release(); // a page opened (and maybe shut) while it waited
   assert.equal(await step, false);
   assert.deepEqual(requests, []);
   assert.notEqual(nodes["draft-status"].textContent, "Sent");
