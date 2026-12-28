@@ -337,8 +337,17 @@ class PushSender:
         sent = self._webpush(subscription, {k: v for k, v in payload.items() if k != "alert"},
                              private)
         if apple and sent:
-            self._shown[shown] = alert
+            with self._state_lock:
+                self._shown[shown] = alert
         return sent
+
+    def retain(self, alerts: set) -> None:
+        """Keep the receipts of only `alerts` (the ones a re-send may still refresh), on
+        devices still subscribed."""
+        endpoints = {item["endpoint"] for item in self.store.subscriptions()}
+        with self._state_lock:
+            self._shown = {key: alert for key, alert in self._shown.items()
+                           if alert in alerts and key[0] in endpoints}
 
     def _webpush(self, subscription: dict, payload: dict, private: str) -> bool:
         try:
@@ -908,6 +917,7 @@ class PushManager:
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}
             self._alerts = {k: v for k, v in self._alerts.items() if k in self._held}
+            self.sender.retain(set(self._alerts.values()))
             for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()

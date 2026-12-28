@@ -87,6 +87,9 @@ class Sender:
     def close(self):
         pass
 
+    def retain(self, alerts):
+        pass
+
 
 def held(command="ls", **fields):
     """A held approval menu with its widget rows (read off box(command), as classify reads
@@ -299,7 +302,8 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     # relay missed the alert it refreshes (whatever it took before under the tag).
     quiet = [{**payload, "silent": True, "nonce": nonce} for nonce in "qr"]
     down, other = {**payload, "nonce": "d"}, {**payload, "tag": "block:%8", "nonce": "o"}
-    devices, sender = [*manager.store.subscriptions(), missed], push.PushSender(Store())
+    devices = [*manager.store.subscriptions(), missed]
+    sender = push.PushSender(Store(devices[0]))
     try:
         for body in (payload, *quiet):
             for item in devices:
@@ -311,6 +315,8 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
         for item in devices[:3]:
             sender._deliver(item, chat, "test-key")
         delivered = [len(sender.delivered(item["endpoint"])) for item in devices[:3]]
+        sender.retain({"o"})  # receipts last only while their alert and device do
+        assert sender._shown == {(devices[0]["endpoint"], "block:%8"): "o"}
     finally:
         sender.close()
     declarative = {"web_push": 8030, "notification": {
