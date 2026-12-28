@@ -11,6 +11,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import hashlib
 import io
 import itertools
@@ -609,8 +610,19 @@ def _audit(
     telemetry.audit(action, pane_id, telemetry.actor(request, via=True), detail, keys, outcome)
 
 
+def _cap_arenas() -> bool:
+    """Two malloc arenas, always: a fixed setting of the daemon, not a knob. glibc gives
+    threads their own arenas, up to 8 per core, and each keeps what its threads freed: with
+    the daemon's dozens of worker threads its memory crept up for hours. On a 236-pane fleet
+    over 15 minutes: 297 -> 308MB by default, 221 -> 226MB with two."""
+    with suppress(AttributeError):  # not glibc (macOS, musl): nothing to cap
+        return ctypes.CDLL(None).mallopt(-8, 2) == 1  # M_ARENA_MAX
+    return False
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    _cap_arenas()  # in the serving process (reload's is not main's), before its threads
     target = os.environ.get("TMUXRC_TARGET")
     use_llm = os.environ.get("TMUXRC_NO_LLM") != "1"
     try:
@@ -700,7 +712,7 @@ gzip.DEFAULT_EXCLUDED_CONTENT_TYPES += ("video/", "audio/", "application/gzip")
 
 # Live Mode (voice): one WebSocket per session — see openbus/live.py and
 # docs/design/live-mode.md.
-from . import live, live_providers  # noqa: E402
+from . import dive, gpt_live, live, live_providers  # noqa: E402
 from .live import router as live_router  # noqa: E402
 
 app.include_router(live_router)
@@ -819,6 +831,7 @@ def get_version():
                for m in live_providers.models() if not m.available()]
     return {"version": _web_version(), "live_enabled": live.enabled() and bool(offered or keyless),
             "live_models": offered + keyless, "docs": DOCS_MOUNTED,
+            "dive": gpt_live.ENTRY in live.offered() and {"unavailable": dive.unavailable()},
             "scratch": bool(_scratch_dir)}
 
 
@@ -1124,7 +1137,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
     immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
     icon: nobody is looking, so it does not count as a viewer."""
     w = app.state.watcher
-    if not bg:
+    if not bg and not dive.driving.get():
         w.note_deck_poll()
     push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
@@ -1403,7 +1416,9 @@ async def pane_history(pane_id: str, before: Annotated[int, Query(ge=0, le=2**31
 def _note_live_poll(pane_id: str) -> None:
     """Stamp live-viewer presence on the watcher, best-effort — the watcher may not be
     wired (e.g. the handler driven directly in a unit test), and presence must never
-    break the live stream."""
+    break the live stream. A Dive's browser is no one looking."""
+    if dive.driving.get():
+        return
     try:
         app.state.watcher.note_live_poll(pane_id)
     except Exception:  # presence must never break the stream
@@ -1421,6 +1436,8 @@ def _emit_live_round(
     """Best-effort telemetry for one completed live round. Off the request's critical
     path (the response is already decided) and fully swallowed, so it can never break
     or slow the live stream."""
+    if dive.driving.get():
+        return
     try:
         w = app.state.watcher
         telemetry.emit_live(
@@ -3706,8 +3723,9 @@ if _scratch_dir:
 
 
 def _visited(kind: str, key: str) -> None:
-    """Note what the user opened, for the ☰ drawer's Recent (History.visit)."""
-    if history := getattr(app.state, "history", None):
+    """Note what the user opened, for the ☰ drawer's Recent (History.visit).
+    Not what a Dive did."""
+    if (history := getattr(app.state, "history", None)) and not dive.driving.get():
         history.visit(kind, key)
 
 

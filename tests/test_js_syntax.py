@@ -26,5 +26,5 @@ for (const f of process.argv.slice(1)) {
 def test_modules_parse_as_esm():
     names = ["terminal.js", "push.js", "live-close.js", "live-chat.js", "sw.js", "m/app.js",
              "m/overscroll.js", "m/drag-dismiss.js", "m/keys.js", "m/composer.js", "m/live.js",
-             "m/resample.js", "m/pane-model.js"]
+             "m/resample.js", "m/dive.js", "m/pane-model.js"]
     node("--experimental-vm-modules", "--no-warnings", "-e", CHECK, *(WEB / n for n in names))

@@ -22,7 +22,7 @@ const viewport = {height: 873, offsetTop: 0, scale: 1};
 const document = {documentElement: root, activeElement: null};
 const navigator = {standalone: true};
 let displayModeStandalone = false;
-const sandbox = {document, navigator, window: {visualViewport: viewport},
+const sandbox = {DIVING: false, document, navigator, window: {visualViewport: viewport},
   matchMedia: () => ({matches: displayModeStandalone})};
 vm.createContext(sandbox);
 vm.runInContext(source.slice(start, end), sandbox);
