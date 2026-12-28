@@ -951,8 +951,7 @@ addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
   if (e.data?.hello && e.source === shown?.contentWindow) return tellScratch();
-  if (reload === "offer" && e.source === shown?.contentWindow) { viewerVersion = ""; return paintUpdate(true); } // an updating page; "": offered again by checkUpdate if a message is being written
-  if (reload && e.source === shown?.contentWindow) return viewerWriting() || reloadViewer(); // a placeholder (viewerFrame), which asks again
+  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadOrHold(); // an updating page or a placeholder (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
@@ -1009,21 +1008,21 @@ function viewerFrame(href, title) {
   if (hash) frame.name = hash; // read before its first draw (scripts/mock/harness.js); its src stays the page opened
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
   $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
-  viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
+  viewerVersion = null; viewerHeld = false; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
 }
 // Back at the page opened, whose composer a page navigated to had put away.
 const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe"); viewerFrame(src, title); if (!viewerTo) findMaker(src); };
 // Not on its own while a message is being written below it: the fresh frame takes the box's focus
-// (WebKit) and the next keystrokes are lost. The next ask (every few seconds) reloads it once the
-// box is left, empty.
-const viewerWriting = () => { const box = $("viewer-form").querySelector("#viewer-reply"); return !!box && !$("viewer-form").hidden && (box.contains(document.activeElement) || !!box.textContent); };
+// (WebKit) and the next keystrokes are lost. It is held, and checkUpdate reloads it once the box is
+// left, empty.
+const reloadOrHold = () => { const box = $("viewer-form").querySelector("#viewer-reply"); viewerHeld = !!box && !$("viewer-form").hidden && (box.contains(document.activeElement) || !!box.textContent); return viewerHeld || reloadViewer(); };
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once.
-let viewerVersion = null;
+let viewerVersion = null, viewerHeld = false;
 $("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
-  if (available && $("viewer-auto").checked) return viewerWriting() || reloadViewer(); // checkUpdate asks again
+  if (available && $("viewer-auto").checked) return reloadOrHold();
   $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
 }
 // Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
@@ -1041,6 +1040,7 @@ async function checkUpdate() {
   const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
+  if (viewerHeld) return reloadOrHold();
   const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
   if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
   if (turn < pollHeard) return; // one asked since was answered first
@@ -1050,7 +1050,7 @@ async function checkUpdate() {
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
   if (!version) return; // no answer
   paintPublish(answer);
-  if (!$("viewer-reload").hidden) return paintUpdate(true); // an update already shown, which Auto-reload takes once no message is being written
+  if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
 setInterval(checkUpdate, 5000);

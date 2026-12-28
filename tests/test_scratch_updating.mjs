@@ -8,17 +8,20 @@ import path from "node:path";
 import { test } from "node:test";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
-
-test("an open page says it is being updated until it is done, its agent stops or nothing answers", { skip: !demo && "no Playwright" }, async (t) => {
-  const api = await demo.startDemo();
-  t.after(() => api.close());
+const folders = (api) => { // the demo's scratch dir, written to as an agent does
   const run = path.resolve(tmpdir(), `tmux-rc-demo-${process.pid}-${new URL(api.base).port}`);
   const root = path.join(run, readdirSync(run).find((name) => name.startsWith("scratch-")));
   const write = (name, file, body) => { // whole, as an agent's json.dump nearly is
     mkdirSync(path.join(root, name), { recursive: true });
     writeFileSync(path.join(root, name, ".new"), body); renameSync(path.join(root, name, ".new"), path.join(root, name, file));
   };
-  const meta = (name, fields) => write(name, "meta.json", JSON.stringify({ title: "Garden plan", pane: "%5", ...fields }));
+  return { root, write, meta: (name, fields) => write(name, "meta.json", JSON.stringify({ title: "Garden plan", pane: "%5", ...fields })) };
+};
+
+test("an open page says it is being updated until it is done, its agent stops or nothing answers", { skip: !demo && "no Playwright" }, async (t) => {
+  const api = await demo.startDemo();
+  t.after(() => api.close());
+  const { root, write, meta } = folders(api);
   for (const [size, viewport] of [["desktop", demo.WIDE], ["phone", demo.PHONE]]) await t.test(size, async () => {
     write("garden", "index.html", "<p>Beds as of March"); meta("garden", { updating: "Adding the spring beds" });
     write("notes", "index.md", "# Notes"); meta("notes", { title: "Notes", updating: "More notes" });
@@ -114,33 +117,34 @@ test("an open page says it is being updated until it is done, its agent stops or
   });
 });
 
-// A reload the page asks for (a placeholder's, again and again; an updating page's offer, once) waits
-// while a message is being written in the viewer's box: a fresh frame took the box's focus mid-word.
-// Once the box is left empty, it reloads.
-for (const [kind, ask] of [["placeholder", "setInterval(() => parent.postMessage({ reload: true }, '*'), 500)"],
-  ["offer", "setTimeout(() => parent.postMessage({ reload: 'offer' }, '*'), 300)"]]) {
-  test(`a ${kind} reload waits for the message being written`, { skip: !demo && "no Playwright" }, async (t) => {
-    const api = await demo.startDemo();
-    t.after(() => api.close());
-    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/r.html", undefined, async (p) => {
-      await p.route("**/scratch/t/r.html", (route) => route.fulfill({ contentType: "text/html", body: `<script>${ask}</script>R`,
-        headers: { "content-security-policy": "sandbox allow-scripts; connect-src 'none'" } })); // as openbus/scratch.py serves it
-      await p.route("**/api/scratch/t/pane*", (route) => route.fulfill({ json: { pane: "%1", birth: null, about: "From t:" } })); // the demo fleet's first claude pane
-      await p.route("**/api/scratch/t/version*", (route) => route.fulfill({ json: { version: "same" } })); // its files unchanged
-    });
-    await page.evaluate(() => { const auto = document.getElementById("viewer-auto"); auto.checked = true; auto.dispatchEvent(new Event("change")); });
-    const box = page.locator("#viewer-reply");
-    await box.waitFor();
-    const frame = () => page.evaluate(() => { const f = document.querySelector("#scratch-viewer iframe"); return (f.tag ??= Math.random()); });
-    await box.click(); await page.keyboard.type("hel");
-    const typing = await frame();
-    await page.waitForTimeout(1500);
-    await page.keyboard.type("lo");
-    assert.equal(await frame(), typing);
-    assert.equal(await box.textContent(), "hello");
-    assert.equal(await page.evaluate(() => document.activeElement.id), "viewer-reply");
-    await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace");
-    await page.evaluate(() => document.activeElement.blur());
-    await page.waitForFunction((tag) => document.querySelector("#scratch-viewer iframe").tag !== tag, typing, { timeout: 15000 });
+// A page landing in place of its placeholder, or an updating page's edit offered once, waits while a
+// message is being written in the viewer's box (focused, or holding a draft): a fresh frame took the
+// box's focus mid-word. Once the box is left empty, it reloads.
+for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for the message being written`, { skip: !demo && "no Playwright" }, async (t) => {
+  const api = await demo.startDemo();
+  t.after(() => api.close());
+  const { write, meta } = folders(api), name = `held-${kind}`;
+  if (kind === "placeholder") meta(name, { title: "Seed list" }); // pending: no page yet
+  else write(name, "r.html", "<script>setTimeout(() => parent.postMessage({ reload: 'offer' }, '*'), 1000);</script>R"), meta(name, { title: "Seed list" }); // as scratch_ask.js offers an edit
+  const page = await api.open(demo.WIDE, "light", `#view=scratch&open=/scratch/${name}/${kind === "offer" ? "r.html" : ""}`, undefined, async (p) => {
+    await p.clock.install();
+    await p.route(`**/api/scratch/${name}/pane*`, (route) => route.fulfill({ json: { pane: "%1", birth: null, about: "From t:" } })); // the demo fleet's first claude pane
   });
-}
+  await page.evaluate(() => { const auto = document.getElementById("viewer-auto"); auto.checked = true; auto.dispatchEvent(new Event("change")); });
+  const box = page.locator("#viewer-reply"), tick = async () => { await page.clock.fastForward(5000); await page.waitForTimeout(400); };
+  const frame = () => page.evaluate(() => { const f = document.querySelector("#scratch-viewer iframe"); return (f.tag ??= Math.random()); });
+  await box.waitFor(); await box.click();
+  const shown = await frame(), landed = page.frameLocator("#scratch-viewer iframe").getByText("Landed");
+  if (kind === "placeholder") write(name, "index.html", "<p>Landed");
+  await tick(); await tick(); // focused, empty
+  assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
+  await page.keyboard.type("hello"); await page.evaluate(() => document.activeElement.blur());
+  await tick(); await tick(); // a draft, left
+  assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
+  assert.equal(await box.textContent(), "hello");
+  await box.click(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace");
+  await page.evaluate(() => document.activeElement.blur());
+  await tick();
+  assert.notEqual(await frame(), shown);
+  if (kind === "placeholder") await landed.waitFor();
+});
