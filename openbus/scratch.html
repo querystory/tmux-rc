@@ -32,7 +32,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 #cards.list .thumb img { object-position: left top; }
 /* A phone's grid (a touch screen: a narrow frame on a desk keeps full cards): a pinch (script) sets 1 across (the full card), 2 or 3 (thumbnail and title). minmax(0, ...): a card's
    content never widens its column, which pushed the gallery past the screen's right edge on an iPhone. */
-@media (max-width: 599px) and (pointer: coarse) { #cards:not(.list) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } #cards:not(.list) { touch-action: pan-x pan-y; }
+@media (max-width: 599px) and (pointer: coarse) { #cards:not(.list) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   #cards.c1:not(.list) { grid-template-columns: minmax(0, 1fr); gap: 12px; } #cards.c3:not(.list) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #cards:not(.list, .c1) article { padding: 8px 10px; gap: 2px; }
   #cards:not(.list, .c1) .thumb { margin: -8px -10px 4px; }
@@ -217,7 +217,7 @@ show(kept("view") || (hash.has("list") ? "list" : "grid")); // big thumbnails fi
 // pinch on this gallery in Grid is taken from it, the cards growing instead (1 across is the full card); List, the
 // rest of the app and every page opened still zoom natively.
 const cards = document.getElementById("cards"), back = document.querySelector(".find-back"), phone = matchMedia("(max-width: 599px) and (pointer: coarse)");
-let shown = 2, spread = 0;
+let shown = 2, spread = 0, later = false; // later: a reload asked for mid-pinch
 const across = (n) => { shown = n; cards.classList.toggle("c1", n === 1); cards.classList.toggle("c3", n === 3); };
 across(+kept("across") || 2);
 const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
@@ -227,11 +227,11 @@ const move = (e) => { if (e.touches.length !== 2) return;
   const steps = Math.trunc(Math.log(apart(e.touches) / spread) / Math.log(4 / 3)), n = Math.min(3, Math.max(1, shown - steps)); // every third crossed, however few events carried it
   if (steps) { if (n !== shown) { across(n); keep("across", n); } spread *= (4 / 3) ** steps; } }; // past the thresholds crossed, at the limit too, so a reversal counts
 cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && [...e.touches].every((t) => cards.contains(t.target)) && phone.matches && !cards.classList.contains("list") && apart(e.touches);
-  if (spread) document.addEventListener("touchmove", move, { passive: false }); }, { passive: true });
-for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) { spread = 0; document.removeEventListener("touchmove", move); } });
+  if (spread) document.addEventListener("touchmove", move, { passive: false }); else document.removeEventListener("touchmove", move); }, { passive: true }); // a third finger ends it
+for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) { spread = 0; document.removeEventListener("touchmove", move); if (later) location.reload(); } });
 back.onclick = () => parent.postMessage({ back: true }, "*");
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
-  if (e.data?.reload) location.reload();
+  if (e.data?.reload) spread ? later = true : location.reload();
   if (e.data?.idle) { busy = false; count(); } // nothing done (Delete not confirmed, or it failed): the bar again
   if (["grid", "list"].includes(e.data?.view)) show(e.data.view);
   if ([1, 2, 3].includes(e.data?.across)) across(e.data.across);
