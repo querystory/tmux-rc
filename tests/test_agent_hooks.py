@@ -189,8 +189,9 @@ def test_check_warns_while_an_account_animates(tmp_path, monkeypatch, capsys, st
     config.mkdir()
     (config / ".claude.json").write_text('{"oauthAccount": {"accountUuid": "u-side"}}')
     (config / "settings.json").write_text(json.dumps({"prefersReducedMotion": still}))
-    codex, filed = tmp_path / ".codex", tmp_path / ".codex-file"  # .codex: the OS keyring
-    for d in (codex, filed):
+    # .codex: the OS keyring; .codex-out: signed out, so never named
+    codex, filed, out_ = tmp_path / ".codex", tmp_path / ".codex-file", tmp_path / ".codex-out"
+    for d in (codex, filed, out_):
         d.mkdir()
         (d / "config.toml").write_text("[tui]\nanimations = false\nwhimsy = false\n" * still)
     (filed / "auth.json").write_text("{}")
@@ -201,7 +202,8 @@ def test_check_warns_while_an_account_animates(tmp_path, monkeypatch, capsys, st
     out = capsys.readouterr().out
     for config in (".claude-side", ".codex", ".codex-file"):
         assert (f"WARN     ~/{config} has animations on" in out) != still
-    assert asked == ([] if still else [codex])  # auth.json already says signed in
+    assert "~/.codex-out" not in out
+    assert sorted(asked) == ([] if still else [codex, out_])  # auth.json already says signed in
     assert not (tmp_path / "state").exists()  # it only looks
 
 

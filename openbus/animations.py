@@ -26,7 +26,7 @@ SETTINGS = {
 def _set(path: Path, table: str) -> dict:
     """The settings one file makes, {} for one that can't be read."""
     try:
-        data = (tomllib if table else json).loads(path.read_text())
+        data = (tomllib if table else json).loads(path.read_text(encoding="utf-8"))
         data = data.get(table) if table else data
     except (OSError, ValueError, AttributeError):
         return {}
