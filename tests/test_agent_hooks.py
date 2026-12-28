@@ -229,7 +229,18 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     gemini = json.loads((tmp_path / ".gemini/settings.json").read_text())
     assert gemini["context"]["fileName"] == ["GEMINI.md", "AGENTS.md"]
     check = agent_hooks("check", tmp_path).stdout
-    assert "make link-instructions)" not in check and "Gemini may save memories here" in check
+    assert "make link-instructions)" not in check and "Gemini may save memories into" in check
+    gemini_md = tmp_path / ".gemini/GEMINI.md"  # memories through a link yet to be made
+    gemini_md.unlink()
+    gemini_md.symlink_to(tmp_path / ".gemini/AGENTS.md")
+    assert "GEMINI.md: Gemini may save" in agent_hooks("check", tmp_path).stdout
+    gemini_md.unlink()
+    mine.unlink()  # opencode falls back to ~/.claude/CLAUDE.md, so its rules move first
+    assert "opencode reads" in agent_hooks("link", tmp_path).stdout
+    claude.write_text("@~/.config/agents/AGENTS.md\n")
+    agent_hooks("link", tmp_path)
+    for link in (".gemini/AGENTS.md", ".config/opencode/AGENTS.md"):
+        assert (tmp_path / link).resolve() == shared.resolve()
     shared.unlink()
     assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
 
@@ -253,4 +264,4 @@ def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
         (tmp_path / ".gemini/AGENTS.md").symlink_to(tmp_path / ".config/agents/AGENTS.md")
     check = agent_hooks("check", tmp_path).stdout
     assert ("settings.json: context.fileName" in check) == (not linked) and "MISSING" in check
-    assert ("Gemini may save memories here" in check) == (not linked)
+    assert ("Gemini may save memories into" in check) == (not linked)

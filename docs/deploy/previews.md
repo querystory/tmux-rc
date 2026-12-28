@@ -97,7 +97,9 @@ pasted, and kept in sync, for every tool. `make link-instructions` keeps it in o
 it: Codex, opencode, omp, Freehand, Gemini CLI and agy get a symlink, and Claude Code, which
 reads `CLAUDE.md`, gets one `@~/.config/agents/AGENTS.md` import line appended. It never
 replaces a file that is already there: it names it, and you move its contents into the
-shared file, delete it and rerun. `make doctor` lists each file not linked yet.
+shared file, delete it and rerun. opencode reads `~/.claude/CLAUDE.md` while it has no
+`AGENTS.md` of its own, so its link waits until that file holds only the import line.
+`make doctor` lists each file not linked yet.
 
 Gemini CLI saves what you ask it to remember into `~/.gemini/GEMINI.md` (agy's `/learn`
 writes to a rule file too), so the shared file is linked beside it as `~/.gemini/AGENTS.md`,

@@ -85,6 +85,10 @@ STARTER = ("# Instructions for every coding agent\n\nEvery agent CLI on this mac
            "file. Keep standing rules here, and durable lessons here or in the repo's AGENTS.md.\n")
 
 
+def read(path: Path) -> str:
+    return path.read_text() if path.is_file() else ""
+
+
 def append_import(path: Path) -> None:
     with path.open("a") as f:
         f.write(f"\n{IMPORT}\n")
@@ -114,6 +118,7 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
     """What `link` does for the CLIs installed here: (file, what, how); no how: in the way."""
     home, env = Path.home(), os.environ.get
     memory, agents = GEMINI / "GEMINI.md", GEMINI / "AGENTS.md"  # memories go to the first name
+    claude_md = home / ".claude/CLAUDE.md"
     paths = {"codex": Path(env("CODEX_HOME") or home / ".codex") / "AGENTS.md",
              "opencode": hook_dir("opencode") / "opencode/AGENTS.md",
              "omp": home / ".omp/agent/AGENTS.md", "freehand": hook_dir("freehand") / "AGENTS.md",
@@ -127,13 +132,17 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
         if path.is_symlink() or path.exists():
             if path.resolve() != SHARED.resolve():
                 todo.append((path, f"move what it says into {SHARED}, delete it, rerun", None))
+        elif path == paths["opencode"] and set(read(claude_md).split()) - {IMPORT}:
+            todo.append((path, (f"opencode reads {claude_md} now: move all but its import line "
+                                f"into {SHARED}"), None))
         elif path != agents or safe:
             todo.append((path, f"link to {SHARED}", lambda p: p.symlink_to(SHARED)))
     if shutil.which("claude"):
         todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
-                 if not (f.exists() and IMPORT in f.read_text().split())]
-    if (m := memory if default else agents).is_symlink() and m.resolve() == SHARED.resolve():
-        todo.append((m, "Gemini may save memories here, into every agent's rules: unlink", None))
+                 if IMPORT not in read(f).split()]
+    for m in [memory] if default else [memory, agents]:  # where Gemini may save memories
+        if (default and not safe) or (m.is_symlink() and m.resolve() == SHARED.resolve()):
+            todo.append((m, "Gemini may save memories into every agent's rules: unlink", None))
     if gemini and not (default and "AGENTS.md" in names):
         todo.append((GEMINI / "settings.json", "context.fileName: GEMINI.md, then AGENTS.md",
                      gemini_reads_agents if names == [] else None))
