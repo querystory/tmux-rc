@@ -230,7 +230,8 @@ class Session:
         self.last_context = None
         self.fleet = self.instructions = ""  # the backend's prompt; with the user's lines
         self.telling = None  # the update that puts their newest words in
-        self.saw = {}  # delegation -> how many of the user's lines its response was shown
+        self.saw = {}  # delegation -> the user's lines its response was shown (live._quoted)
+        self.handed = False  # a handoff since the user last spoke: their next words start a line
         self.context_lock = asyncio.Lock()
         self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
 
@@ -317,24 +318,25 @@ class Session:
             await self._hint(f"[tmux update] Pane {pane} is no longer present.")
         self.pane_hints = hints
 
-    def prompt(self) -> str:
-        """The backend's instructions: the fleet, then the user's lines by mark (live._quoted)."""
-        lines = self.meter.lines()
-        return self.fleet + (f"\n\n{SAID}{lines}" if lines else "")
+    def prompt(self) -> tuple[str, list[int]]:
+        """The backend's instructions: the fleet, then the user's lines by mark (live._quoted);
+        and those lines' numbers."""
+        lines, numbers = self.meter.lines()
+        return self.fleet + (f"\n\n{SAID}{lines}" if lines else ""), numbers
 
     async def _instruct(self):
-        said = len(self.meter.said)
-        if (text := self.prompt()) != self.instructions:
+        text, numbers = self.prompt()
+        if text != self.instructions:
             self.instructions = text
             await self.send({"type": "session.update", "session": {"delegation": {
                 "type": "responses", "responses": {"instructions": text}}}})
-        self.meter.shown = said  # once they went out
+        self.meter.seen.update(numbers)  # once they went out
 
     async def _tell(self):
         await asyncio.sleep(0.2)  # a few captions at a time
         async with self.context_lock:
             with contextlib.suppress(websockets.exceptions.ConnectionClosed):
-                while not self.closing and self.prompt() != self.instructions:
+                while not self.closing and self.prompt()[0] != self.instructions:
                     await self._instruct()  # and what was said while that went out
 
     def _hints(self):
@@ -351,6 +353,7 @@ class Session:
         """One quiet hint to the voice, recorded: GPT-Live has surfaced a hint's text as the
         user's own transcript, and only the recording can show which hint it was."""
         self.meter.rec.event("hint", text=content)
+        self.meter.echoes.append(content)
         await self.send({"type": "session.thinking.append", "delegation_id": None,
                          "content": content})
 
@@ -402,7 +405,8 @@ class Session:
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
                 if role == "user":
-                    self.meter.hear(event["delta"], new)
+                    self.meter.hear(event["delta"], new or self.handed)
+                    self.handed = False
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
@@ -419,13 +423,14 @@ class Session:
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
                 self.meter.rec.event("handoff", provider_event=event)
+                self.handed = True
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")
                 nk = nested.get("type")
                 if nk == "response.created":
                     self.calls[delegation] = []
-                    self.saw[delegation] = self.meter.shown
+                    self.saw[delegation] = frozenset(self.meter.seen)
                 elif nk == "response.output_text.delta":
                     self.replies[delegation] = self.replies.get(delegation, "") + nested.get(
                         "delta", "")
@@ -472,8 +477,7 @@ class Session:
     async def execute(self):
         while True:
             delegation, calls = await self.work.get()
-            # A mark goes only from lines this response saw (live._quoted).
-            self.meter.shown = self.saw.pop(delegation, self.meter.shown)
+            saw = self.saw.pop(delegation, None)
             for item in calls:
                 if self.closing:
                     return
@@ -486,10 +490,15 @@ class Session:
                 fc = live_providers.ToolCall(
                     cid, item.get("name"), live_providers._args(item.get("arguments")))  # noqa: SLF001 - shared Live adapter internals
                 self.meter.note(f"[typed] {fc.args}")
-                # One delegation is one user request, whatever the transcript does meanwhile.
-                await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
-                    self.browser, self, fc, self.watcher, self.meter, delegation
-                )
+                # One delegation is one user request, whatever the transcript does meanwhile,
+                # and its marks are those its response was shown (live._quoted).
+                self.meter.saw = saw
+                try:
+                    await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
+                        self.browser, self, fc, self.watcher, self.meter, delegation
+                    )
+                finally:
+                    self.meter.saw = None
             if not self.closing:
                 # All outputs must precede continuation, even if a backend emits
                 # several calls despite parallel_tool_calls=false.
@@ -536,7 +545,7 @@ async def run_session(browser, watcher, meter):
     async with _connect(key) as ws:
         session = Session(ws, browser, watcher, meter)
         session.fleet = fleet
-        session.instructions = instructions = session.prompt()  # a reconnect keeps the lines
+        session.instructions = instructions = session.prompt()[0]  # a reconnect keeps the lines
         await session.send(
             {
                 "type": "session.start",

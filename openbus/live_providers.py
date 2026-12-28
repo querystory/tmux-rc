@@ -427,7 +427,8 @@ class ToolCall:
 @dataclass(frozen=True)
 class Event:
     """One provider-neutral thing the model did. `kind` is one of: audio (24 kHz PCM16 in
-    `data`), transcript (`role` user|model + `text`), tool_call (`call`), turn_complete,
+    `data`), transcript (`role` user|model + `text`; `new`: the user's words start a line),
+    tool_call (`call`), turn_complete,
     interrupted (the user barged in — stop playback), usage (`usage`: a Split of token
     counts, CUMULATIVE for the connection; the *_in fields EXCLUDE the cached ones)."""
 
@@ -437,6 +438,7 @@ class Event:
     text: str | None = None
     call: ToolCall | None = None
     usage: Split | None = None
+    new: bool = True
 
 
 # Named for how it reads at the call site (`live_providers.Unreachable`), where the
@@ -560,6 +562,7 @@ class _GeminiSession:
         )
 
     async def events(self) -> AsyncIterator[Event]:
+        fresh = True
         while True:  # receive() ends at each turn boundary; the session outlives it
             async for r in self._s.receive():
                 if r.usage_metadata:
@@ -572,10 +575,11 @@ class _GeminiSession:
                     yield Event("audio", data=r.data)
                 sc = r.server_content
                 if sc:
-                    if sc.input_transcription and sc.input_transcription.text:
-                        yield Event(
-                            "transcript", role="user", text=sc.input_transcription.text
-                        )
+                    if heard := sc.input_transcription:  # words, each to the end of the user's turn
+                        if heard.text:
+                            yield Event("transcript", role="user", text=heard.text, new=fresh)
+                        fresh = bool(getattr(heard, "finished", False)) or (
+                            fresh and not heard.text)
                     if sc.output_transcription and sc.output_transcription.text:
                         yield Event(
                             "transcript",
@@ -585,6 +589,7 @@ class _GeminiSession:
                     if sc.interrupted:
                         yield Event("interrupted")
                     if sc.turn_complete:
+                        fresh = True  # in case no caption said it was finished
                         yield Event("turn_complete")
 
 

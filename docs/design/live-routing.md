@@ -70,7 +70,8 @@ where a send leaves the daemon:
   and turn a "maybe" into a "should" under the user's label, because most of the words
   were theirs. Now the user's caption lines are numbered (u1, u2, ...) in GPT-Live's
   backend instructions, and on typed turns; Gemini and OpenAI Realtime see spoken lines
-  only in a refusal, so a relay after new speech takes them two tries. The model names only the line to start from, and code sends everything
+  only in a refusal or before a typed turn, so a relay with spoken lines they have not seen
+  takes them two tries. The model names only the line to start from, and code sends everything
   from there to the newest line, quoted, with the windows and PRs it points at named
   from the app's own list. A start and an end were tried in Dive: the model picked an
   end that dropped a closing "not today". Text the model writes under the user's label
@@ -101,8 +102,9 @@ two that are about meaning (what a bare yes answers, when to relay a question) g
 prompt, where the model owns them. The only new UI is the note row, which the phone
 already draws.
 
-**Latency:** none added on the common path; a stale-window send waits for a spoken yes,
-which is the point. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
+**Latency:** a relay of the user's words waits for 1.5 s without a caption, so a closing
+limit still on its way goes along; a stale-window send waits for a spoken yes, which is the
+point. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
 model says why and the user names the pane. That is recoverable; a misplaced instruction
 in a live agent is not. **What it leaves open:** the backend can still pick the wrong
 fresh pane, and it still cannot run a multi-step dispatch (open a window, start an agent,

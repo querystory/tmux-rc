@@ -375,6 +375,16 @@ def test_the_backend_has_the_users_lines_by_mark_after_the_panes():
     assert said == f"{fleet}\n\n{G.SAID}u1: check the logs\nu2: then merge"
 
 
+def test_a_handoff_ends_the_users_line_however_soon_they_speak_again():
+    """A follow-up said right after a request is handed off is a request of its own, with a mark
+    of its own, though no 1.5 s caption gap set it apart."""
+    said = {"type": "session.input_transcript.delta", "start_ms": 0, "end_ms": 400}
+    s = session([{**said, "delta": "merge it"}, {"type": "session.delegation.created"},
+                 {**said, "delta": "and tag it", "start_ms": 600}])
+    asyncio.run(drain(s))
+    assert s.meter.said == ["merge it", "and tag it"]
+
+
 def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):
     """A scratch page or an inactive pane's screen is in the backend's prompt but not in
     the snapshot text, so a repeat of that text must still carry a change to either."""

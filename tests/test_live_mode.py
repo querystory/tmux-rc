@@ -1719,8 +1719,8 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
     meter.answered = True  # a composer turn's bookkeeping: no line ends on it
     meter.hear(" now")
     meter.hear("not today", new=True)
-    meter.shown = 4
-    assert meter.lines(2) == "u3: and push\nu4: not today"
+    meter.show()
+    assert meter.lines(2) == ("u3: and push\nu4: not today", [3, 4])
     assert meter.said == ["check the logs", "rebase onto main, then merge now", "and push",
                           "not today"]
     w = _Watcher()  # two windows the pane list tells apart only by number
@@ -1739,7 +1739,12 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
                                         watcher=w, meter=meter)
         assert (keys[0][1] if keys else None) == typed, args
     assert session.responses[0][1]["reason"].endswith("u4: not today")
-    meter.shown = 0  # a seam voice, which sees no lines until refused once
+    meter.saw = frozenset({1, 2})  # the reply making the call saw less than was shown since
+    _, _, session, keys = _dispatch(_FC(args={"pane_id": "%1", "said": "u2"}), monkeypatch,
+                                    meter=meter)
+    assert not keys
+    meter.saw = None
+    meter.seen.clear()  # a seam voice, which sees no lines until refused once
     _, _, session, keys = _dispatch(_FC(args={"pane_id": "%1", "said": "u1"}), monkeypatch,
                                     meter=meter)
     assert not keys and session.responses[0][1]["reason"].endswith("u4: not today")
@@ -1747,11 +1752,12 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
 
 def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     """Captions come late, and the last words are often the limit: the relay goes once the user
-    has paused, with what arrived after its call; one that never pauses is not cut short."""
+    has paused, with what arrived after its call, and without a hint the provider captioned
+    as theirs; one that never pauses is not cut short."""
     monkeypatch.setattr(L, "QUIET_SECONDS", 0.3)
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     meter.hear("publish the plan")
-    meter.shown = 1
+    meter.seen.add(1)
 
     async def run():
         async def late():
@@ -1762,6 +1768,12 @@ def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     call, refused = _run(run())
     assert refused is None and call.args == {
         "pane_id": "%1", "text": 'From the user (via voice): "publish the plan but not this week"'}
+    echo = "the build window finished all of its tests"  # a hint captioned as speech
+    meter.echoes.append(f"[tmux update] {echo}")
+    meter.hear(echo, new=True)
+    meter.seen.add(2)
+    call, _ = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
+    assert call.args["text"].endswith('this week"')
     monkeypatch.setattr(L, "TALK_SECONDS", 0)
     meter.spoke += 60  # still talking
     _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
