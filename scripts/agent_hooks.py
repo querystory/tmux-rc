@@ -106,7 +106,8 @@ def gemini_names() -> list | None:
     names = [names] if isinstance(names, str) else names
     if not isinstance(names, list):
         return None
-    return [os.path.normpath(n) for n in (str(n).replace("\ufeff", "").strip() for n in names) if n]
+    names = (str(n).strip().strip("\ufeff").strip() for n in names)
+    return [os.path.normpath(n) for n in names if n]
 
 
 def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
@@ -119,19 +120,19 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
     todo = [] if SHARED.is_file() else [(SHARED, "create", lambda p: p.write_text(STARTER))]
     gemini = shutil.which("gemini")
     names = gemini_names() if gemini else []
-    memory = None if names is None else GEMINI / (names or ["GEMINI.md"])[0]
+    safe = names is not None and names[:1] in ([], ["GEMINI.md"])  # memories go to the first
     for path in dict.fromkeys(p for cli, p in paths.items() if shutil.which(cli)):
         if path.is_symlink() or path.exists():
             if path.resolve() != SHARED.resolve():
                 todo.append((path, f"move what it says into {SHARED}, delete it, rerun", None))
-        elif path != GEMINI / "AGENTS.md" or (memory and memory.resolve() != path.resolve()):
+        elif path != GEMINI / "AGENTS.md" or safe:
             todo.append((path, f"link to {SHARED}", lambda p: p.symlink_to(SHARED)))
     if shutil.which("claude"):
         todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
                  if not (f.exists() and IMPORT in f.read_text().split())]
-    if memory and memory.resolve() == SHARED.resolve():
-        todo.append((memory, "Gemini saves memories here, into every agent's rules: unlink", None))
-    if gemini and not (names and names[0] != "AGENTS.md" and "AGENTS.md" in names[1:]):
+    if (old := GEMINI / "GEMINI.md").is_symlink() and old.resolve() == SHARED.resolve():
+        todo.append((old, "Gemini saves memories here, into every agent's rules: unlink", None))
+    if gemini and not (safe and "AGENTS.md" in names):
         todo.append((GEMINI / "settings.json", "context.fileName: GEMINI.md, then AGENTS.md",
                      gemini_reads_agents if names == [] else None))
     return todo

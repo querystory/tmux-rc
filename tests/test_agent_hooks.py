@@ -234,25 +234,20 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
 
 
-GEMINI_CASES = [  # context.fileName, then: setup links AGENTS.md, an existing link is reported
-    (None, True, False), (["GEMINI.md", "AGENTS.md"], True, False), (3, False, False),
-    ("unreadable", False, False), ("./AGENTS.md", False, True), ([" ", "AGENTS.md"], False, True),
-    (["\ufeffAGENTS.md", "AGENTS.md"], False, True), (["../.gemini/AGENTS.md"], False, True)]
-
-
-@pytest.mark.parametrize(("names", "linked", "warns"), GEMINI_CASES)
-def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked, warns):
+@pytest.mark.parametrize(("names", "linked"), [
+    (None, True), (["\ufeffGEMINI.md ", "AGENTS.md"], True), (3, False), ("unreadable", False),
+    ("./AGENTS.md", False), ([" ", "AGENTS.md"], False), (["/AGENTS.md", "AGENTS.md"], False),
+    (["../.gemini/AGENTS.md"], False)])
+def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
+    """Only a first context.fileName of GEMINI.md keeps Gemini's memories out of AGENTS.md."""
     executable(tmp_path / "bin/gemini", "#!/bin/sh\nexit 0\n")
-    settings, link = tmp_path / ".gemini/settings.json", tmp_path / ".gemini/AGENTS.md"
+    settings = tmp_path / ".gemini/settings.json"
     settings.parent.mkdir()
     settings.write_text(json.dumps({"context": names and {"fileName": names}}))
     if names == "unreadable":
         settings.chmod(0)
-    agent_hooks("link", tmp_path)
-    assert link.is_symlink() == linked
-    link.unlink(missing_ok=True)
-    link.symlink_to(tmp_path / ".config/agents/AGENTS.md")
-    check = agent_hooks("check", tmp_path)
-    assert "Traceback" not in check.stderr
-    assert ("settings.json: context.fileName" in check.stdout) == (not linked)
-    assert ("Gemini saves memories here" in check.stdout) == warns
+    setup = agent_hooks("link", tmp_path)
+    assert setup.returncode == 0 and (f"skipped  {settings}" in setup.stdout) == (not linked)
+    assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == linked
+    check = agent_hooks("check", tmp_path).stdout
+    assert ("settings.json: context.fileName" in check) == (not linked) and "MISSING" in check
