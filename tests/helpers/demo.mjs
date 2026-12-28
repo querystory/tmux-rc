@@ -3,7 +3,7 @@
 // through it: each page has a context of its own, which the close() of the shared() that opened
 // it shuts. A test that changes the server's own state (scratch's Archive, Compare these) starts
 // its own startDemo(). Outside tests/*.mjs, so node --test does not run it as a test file.
-import { after } from "node:test";
+import { after, test } from "node:test";
 
 export const demo = await import("../../scripts/demo_browser.mjs").catch(() => null);
 export const skip = !demo && "no Playwright";
@@ -23,3 +23,18 @@ export async function shared(env = {}) {
       await context.close();
     })) };
 }
+
+// A test of `run(api)`, on the shared server; `fresh`: on a server of its own. `timeout`: node's, in ms.
+export function demoTest(name, options, run = options) {
+  const { env, fresh, timeout } = options;
+  test(name, { skip, timeout }, async () => {
+    const api = await (fresh ? demo.startDemo(undefined, env) : shared(env));
+    try { await run(api); } finally { await api.close(); }
+  });
+}
+
+// `url`'s JSON as the demo answers it, changed by `change`: in place, or by what it returns.
+export const edit = (page, url, change) => page.route(url, async (route) => {
+  const response = await route.fetch(), data = await response.json();
+  await route.fulfill({ response, json: await change(data) ?? data });
+});

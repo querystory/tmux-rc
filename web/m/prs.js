@@ -3,7 +3,7 @@
 // from and the user's one move. The rest are under one folded line that counts them. It is kept
 // fresh only while it is on screen.
 import { esc } from "/m/pane-model.js";
-import { lastFetched, span, total } from "/m/pr-entry.js";
+import { issues, lastFetched, span, total } from "/m/pr-entry.js";
 
 const GROUPS = [["call", "Your call"], ["ready", "Ready"], ["more", "more"]];
 const POLL_MS = 30000, FIRST_MS = 2000; // the first look takes a few seconds
@@ -73,7 +73,7 @@ export const task = (p, reason, until) => until
   : `The user held ${p.url} (#${p.number}): ${oneLine(reason)}. Fix it, push, rerun qs-review. Then ${RULE}`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
-export function setupPrs({ licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
+export function setupPrs({ showMoves, licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
   const card = document.createElement("section"), nodes = new Map();
   card.className = "prs-view";
   card.innerHTML = `<div class="search" role="search">${licon("search", 16)}<input type="search" placeholder="Find by number, title or session" aria-label="Find a pull request" autocomplete="off" autocapitalize="off" spellcheck="false"><button class="search-clear" type="button" aria-label="Clear search" title="Clear search" hidden>${licon("x", 18)}</button></div><div class="pr-bar"><p class="pr-fresh" role="status"></p><select id="prs-sort" aria-label="Sort by">${Object.entries(SORTS).map(([key, [name]]) => `<option value="${key}">${name}</option>`).join("")}</select></div><p class="pr-late pr-behind" role="status"></p><div class="pr-head" aria-hidden="true"><span>State</span><span>Pull request</span><span>Code</span><span>Tests</span><span>Docs</span><span>Impact</span><span>Screen</span><span>Touched</span></div>${GROUPS.map(([g, title]) =>
@@ -108,11 +108,23 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
   // The export dates a review but names no commit, so the agent confirms the review was of it.
   const merge = (p) => p.head ? `merge ${p.url} with --match-head-commit ${p.head}, once you have checked the review that made it ready (an approval, a clean review round or a Copilot review) is of that commit, or of one it has since only merged its base into cleanly; if not, or its head has moved, stop and tell me` : `merge ${p.url} only once you have checked its head is the commit that was reviewed, or has since only merged its base in cleanly`;
-  const move = (p) => p.state === "ready" ? ["Merge", merge(p)] : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
-  const button = (p) => move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : "";
+  // With anything outstanding (pr-entry's list, drawn above the button) Merge becomes Merge anyway,
+  // which says what the user saw and overrides, so its session doesn't stop on it. It pins the head
+  // the user saw, so none is offered before the head is known; nor where GitHub can't merge as is.
+  const anyway = (p) => p.head && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
+  const override = (p) => `merge ${p.url} with --match-head-commit ${p.head} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
+  const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
+  // Not while the user holds it: nothing asks to merge a held PR until it is released (AGENTS.md).
+  const anywayButton = (p) => anyway(p) && !p.held ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : "";
+  const button = (p) => `${move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : ""}${anywayButton(p)}`;
   // `here`: that one, with no other to choose. Only a merge names its repository: the session that
-  // merges it may be a coordinator, where asking for a review goes to the PR's own.
-  const ask = (p, to, here) => send(to, move(p)[1], p.state === "ready" ? p.repo : "", here);
+  // merges it may be a coordinator, where asking for a review goes to the PR's own. Merge anyway on
+  // a shut line first opens it, on what is outstanding.
+  const ask = (p, to, here, act) => {
+    const over = act?.dataset.act === "anyway", entry = act?.closest(".pr-entry");
+    if (over && entry && !entry.querySelector(".pr-body")) return entry.querySelector("[data-pr-open]").click();
+    send(to, over ? override(p) : move(p)[1], p.state === "ready" || over ? p.repo : "", here);
+  };
   // A Ready line's Not yet and Later, with the hold that stands on it and the form that makes one.
   function holds(p) {
     if (p.state !== "ready") return "";
@@ -138,7 +150,7 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     finally {
       sending.delete(p.url);
       if (saved && holding.get(p.url) === draft) holding.delete(p.url); // not one opened anew meanwhile
-      render();
+      showMoves(render)();
     }
     if (!saved) return;
     refresh(); // held, shown now, whether or when its session takes the task
@@ -180,14 +192,14 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   function confirm() {
     const groups = bySession(picks(), to), going = groups.flatMap(([live, list]) => live ? list.map((p) => [live, p]) : []);
     text($("h2"), `Merge ${going.length} pull request${going.length === 1 ? "" : "s"}`);
-    $(".pr-sessions").innerHTML = groups.map(([live, list]) => `<section><h3>${live ? `<span class="pr-disc">${disc(live)}</span>${esc(paneName(live))}` : "No session open: resume it first"}</h3>${list.map((p) => `<p><span class="muted">#${p.number}</span> ${esc(p.title)}${p.held ? ` <b class="pr-held">· you held it${p.held.reason ? `: ${esc(p.held.reason)}` : ""}</b>` : ""}</p>`).join("")}</section>`).join("");
+    $(".pr-sessions").innerHTML = groups.map(([live, list]) => `<section><h3>${live ? `<span class="pr-disc">${disc(live)}</span>${esc(paneName(live))}` : "No session open: resume it first"}</h3>${list.map((p) => `<p><span class="muted">#${p.number}</span> ${esc(p.title)}${p.held ? ` <b class="pr-held">· you held it${p.held.reason ? `: ${esc(p.held.reason)}` : ""}</b>` : ""}${anyway(p) ? ` <b class="pr-held">· ${esc(issues(p).join("; "))}</b>` : ""}</p>`).join("")}</section>`).join("");
     $(".pr-sessions").querySelectorAll("img").forEach((img, i) => logo(img, groups[i][0]));
     const go = $("[data-pick=go]");
-    text(go, `Merge ${going.length}`);
+    text(go, `Merge ${going.length}${going.some(([, p]) => anyway(p)) ? " anyway" : ""}`);
     go.hidden = !going.length;
     go.onclick = async () => {
       $("dialog").close(); stop();
-      for (const [live, p] of going) await deliver(live, merge(p)); // to the pane shown, which deliver checks is still it; one at a time
+      for (const [live, p] of going) await deliver(live, anyway(p) ? override(p) : merge(p)); // to the pane shown, which deliver checks is still it; one at a time
     };
     $("dialog").showModal();
   }
@@ -238,15 +250,16 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     asking = true;
     const n = ++asks;
     try { data = keep(await request("/api/prs")); reads = n; entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
-    render();
+    showMoves(render)();
     if (again) { again = false; return refresh(); }
     timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS);
   }
   document.addEventListener("visibilitychange", refresh);
-  input.addEventListener("input", render);
-  sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} render(); };
-  $(".search-clear").onclick = () => { input.value = ""; render(); input.focus(); };
-  card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && render(), true); // it doesn't bubble
+  const redraw = () => { showMoves.forget(2); render(); }; // the reader's own search, sort or fold
+  input.addEventListener("input", redraw);
+  sort.onchange = () => { try { localStorage.setItem(SORT_KEY, sort.value); } catch {} redraw(); };
+  $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
+  card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
   const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
   card.addEventListener("pointerdown", (e) => {
@@ -268,9 +281,9 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
     if (act === "merge") { if (picks().length) confirm(); else notice("Pick at least one Ready pull request.", 4000); }
     if (act === "close") $("dialog").close();
     const button = e.target.closest("[data-act]"), p = button?.closest("article")._pr;
-    if (button?.dataset.act === "send") ask(p, pane(p.pane));
+    if (["send", "anyway"].includes(button?.dataset.act)) ask(p, pane(p.pane), false, button);
     if (button?.dataset.act === "release") {
-      try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head: p.head, reason: "", until: null })); keep(data, false); render(); refresh(); }
+      try { kept.set(p.url, await post("/api/prs/hold", { repo: p.repo, number: p.number, head: p.head, reason: "", until: null })); keep(data, false); showMoves(render)(); refresh(); }
       catch (error) { notice(`Couldn't unhold it: ${error.detail || error.message}`); }
     }
     if (["held", "later", "unhold"].includes(button?.dataset.act)) {
@@ -289,7 +302,11 @@ export function setupPrs({ licon, picker, entries, request, post, notice, text, 
   // bar back over the screen's foot, under the finger, and the release would land on it. The typing
   // ends once the tap has done its work (unfocus): a box taken away ends nothing in every browser.
   card.addEventListener("mousedown", (e) => { if (e.target.closest(".pr-hold button, [data-act=held], [data-act=later]")) e.preventDefault(); });
-  // `merge` is the button on a ready one wherever else it is shown, and `ask` what a tap on it does.
+  // Wherever else a line is shown: `merge` is its button atop (Merge on a ready one, else only Merge
+  // anyway, as asking for a review goes to its own session), `below` where Merge anyway moves once the
+  // line is open, under what is outstanding, and `ask` what a tap on either does.
   // `want`: the Needs-you item's tap, which lands on that PR's Not yet, its reason box open.
-  return { card, render, refresh, ask, want: (url) => { wanted = url; wantedAt = asks; refresh(); }, merge: (p) => p.state === "ready" ? button(p) : "" };
+  return { card, render, refresh, ask, want: (url) => { wanted = url; wantedAt = asks; refresh(); },
+    merge: (p) => p.state === "ready" ? button(p) : anywayButton(p),
+    below: (p) => anywayButton(p) && `<div class="pr-acts">${anywayButton(p)}</div>` };
 }

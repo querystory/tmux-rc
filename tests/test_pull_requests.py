@@ -16,6 +16,7 @@ from PIL import Image
 
 from openbus import agent_history, pr_export, pr_git, pr_lines, pull_requests, server, tmux
 from openbus.pull_requests import Board, facts, place, status
+from tests import helpers
 
 REPO = "example-org/garden"
 DAY = 86400
@@ -34,9 +35,10 @@ def row(reviews=(ROUND,), **over):
             **over}
 
 
-def clone(wrote_at=100.0, **over):
-    return {"head": "c1", "wrote_at": wrote_at, "size": {"code": [9, 2]}, "files": [],
-            "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False, **over}
+def clone(wrote_at=100.0, **over):  # one commit of its own
+    return {"head": "c1", "wrote_at": wrote_at, "own": [wrote_at], "size": {"code": [9, 2]},
+            "files": [], "areas": ["beds"], "flags": [], "conflicts": False, "stacked": False,
+            **over}
 
 
 REQUIRED = {"decision": "REVIEW_REQUIRED"}
@@ -52,12 +54,12 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(), "ready", "approved by ana"),
     (row(), clone(), "ready", "no approval needed"),
     # A round that found something, with no thread open on it: its count says so.
-    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review found something"),
+    (row(reviews=[{**ROUND, "fix": True}]), clone(), "fix", "latest review isn't clean"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0}]), clone(),
      "ready", "no approval needed"),
     (row(reviews=[{**ROUND, "fix": True}, {**ROUND, "at": 250.0, "fix": pr_export.to_fix(
         f"<sub>Codex review, round 2: P0 0</sub>\n{pr_export.QS_REVIEW}")}]), clone(),
-     "fix", "latest review found something"),  # nor does one whose count can't be read
+     "fix", "latest review isn't clean"),  # nor does one whose count can't be read
     # A review stands only for commits written before it, whatever GitHub still counts.
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
@@ -74,12 +76,27 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("COMMENTED")], **REQUIRED), clone(), "call", "ana reviewed an earlier"),
     (row(**REQUIRED), clone(), "wait", "not sent for human review"),
     (row(reviews=[]), clone(), "wait", "no review yet"),
+    # Where qs-review runs, a Copilot review of commits its last round never saw isn't clean.
+    (row(reviews=[ROUND, review("COMMENTED", pr_export.COPILOT, 400.0)]), clone(wrote_at=300.0),
+     "wait", "new commits have not been reviewed"),
     # Anyone can write the marker: a stranger's round is none.
     (row(reviews=[{**ROUND, "who": "ana"}]), clone(), "call", "ana reviewed an earlier"),
 ])
 def test_what_a_pr_waits_for(pr, git, state, why):
     got = status(facts(pr, git))
     assert got[0] == state and why in got[1]
+
+
+def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
+    found = {"who": "qs-review", "at": 202.0, "level": "P2", "title": "Keep the bed watered",
+             "text": "It dries out.", "path": "beds.py", "url": "https://example.org/r1"}
+    pr = row(reviews=[{**ROUND, "fix": True}, review("COMMENTED", pr_export.COPILOT, 270.0)],
+             findings=[found, {**found, "at": 100.0}, {**found, "who": "ana"}])
+    shown = {k: found[k] for k in ("level", "title", "text", "path", "url")}
+    assert facts(pr, clone(wrote_at=300.0, own=[300.0, 260.0, 150.0]))["review"] == {
+        "qs": {"behind": 2, "fix": True, "findings": [shown]}, "copilot": {"behind": 1}}
+    assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
+    assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
@@ -118,39 +135,34 @@ def event(number, actor="qs-review", text=ROUND_TEXT, at="2036-01-01T00:00:00Z",
             "text": text, **over}
 
 
-def _git(copy, *args):
-    return subprocess.run(["git", "-C", str(copy), "-c", "user.name=a", "-c", "user.email=a@b",
-                           *args], check=True, capture_output=True, text=True).stdout.strip()
-
-
 def _branch(copy, name, files, base="main"):
     """Push a branch: origin's copy of it is what the page reads."""
-    _git(copy, "checkout", "-q", "-B", name, base)
+    helpers.git(copy, "checkout", "-q", "-B", name, base)
     for path, text in files.items():
         (copy / path).parent.mkdir(parents=True, exist_ok=True)
         (copy / path).write_text(text)
-    _git(copy, "add", "-A")
-    _git(copy, "commit", "-q", "--allow-empty", "-m", name)
-    _git(copy, "update-ref", f"refs/remotes/origin/{name}", "HEAD")
+    helpers.git(copy, "add", "-A")
+    helpers.git(copy, "commit", "-q", "--allow-empty", "-m", name)
+    helpers.git(copy, "update-ref", f"refs/remotes/origin/{name}", "HEAD")
     if name.startswith("bed-"):  # bed-N is PR N's branch: GitHub's ref of it follows
-        _git(copy, "update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
-    return _git(copy, "rev-parse", "HEAD")
+        helpers.git(copy, "update-ref", f"{pr_lines.REFS}{name[4:]}/head", "HEAD")
+    return helpers.git(copy, "rev-parse", "HEAD")
 
 
 @pytest.fixture(scope="module")
 def template(tmp_path_factory):
     """The clone every world starts from, built once: each test works on its own copy."""
     copy = tmp_path_factory.mktemp("clone")
-    _git(copy, "init", "-q", "-b", "main")
-    _git(copy, "config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
-    _git(copy, "remote", "add", "origin", f"https://github.com/{REPO}.git")
-    _git(copy, "commit", "-q", "--allow-empty", "-m", "first")
+    helpers.git(copy, "init", "-q", "-b", "main")
+    helpers.git(copy, "config", "http.proxy", "http://127.0.0.1:9")  # no test reaches GitHub
+    helpers.git(copy, "remote", "add", "origin", f"https://github.com/{REPO}.git")
+    helpers.git(copy, "commit", "-q", "--allow-empty", "-m", "first")
     _branch(copy, "main", {"beds/plan.py": "a\nb\nc\n"}, base="HEAD")
-    _git(copy, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    helpers.git(copy, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
     for n in (1, 2, 3):
         _branch(copy, f"bed-{n}", {"beds/plan.py": "a\nb\nc\n" + "d\n" * n,
                                    "tests/test_plan.py": "t\n"})
-    _git(copy, "checkout", "-q", "main")
+    helpers.git(copy, "checkout", "-q", "main")
     return copy
 
 
@@ -167,7 +179,7 @@ def world(tmp_path, monkeypatch, template):
     monkeypatch.setattr(subprocess.Popen, "__init__", popen)
     copy = tmp_path / "src" / "garden"
     shutil.copytree(template, copy, symlinks=True)
-    git = partial(_git, copy)
+    git = partial(helpers.git, copy)
 
     class World:
         states, prs, events = [], [exported(n) for n in (1, 2, 3)], [event(n) for n in (1, 2, 3)]
@@ -254,6 +266,20 @@ def test_a_round_cut_short_takes_it_out_of_ready(world):
         + pr_export.QS_REVIEW)))
     world.write()
     assert world.look()[1]["state"] == "fix"
+
+
+def test_the_latest_rounds_findings_reach_the_page_with_their_threads(world):
+    world.pane(1)
+    world.events = [event(1, at="2036-01-01T00:00:00Z", text=(
+        "<sub>Codex review, round 1: P0 0, P1 0, P2 1</sub>\n" + pr_export.QS_REVIEW)),
+        event(1, at="2036-01-01T00:00:01Z", event_type="review_commented", detail="beds/plan.py",
+              url=f"{link(1)}#discussion_r7", text="**[P2] Water the bed**\r\n\r\nIt dries.")]
+    world.write()
+    card = world.look()[1]
+    assert card["state"] == "fix"
+    assert card["review"]["qs"] == {"behind": 0, "fix": True, "findings": [
+        {"level": "P2", "title": "Water the bed", "text": "It dries.", "path": "beds/plan.py",
+         "url": f"{link(1)}#discussion_r7"}]}
 
 
 def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
@@ -351,9 +377,8 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     shed, fetched = "example-org/shed", []
     clone = tmp_path / "src" / "shed"
     clone.mkdir()
-    subprocess.run(["git", "-C", str(clone), "init", "-q"], check=True)
-    subprocess.run(["git", "-C", str(clone), "remote", "add", "origin",
-                    f"https://github.com/{shed}.git"], check=True)
+    helpers.git(clone, "init", "-q")
+    helpers.git(clone, "remote", "add", "origin", f"https://github.com/{shed}.git")
     monkeypatch.setattr(pr_git, "fetch", lambda at, *refs: (fetched.append(at), True)[1])
     world.pane(8)
     world.states[0]["prs"].append({"repo": shed, "number": 1})
@@ -606,6 +631,15 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
     assert world.client.get("/api/prs/shot", params=asked).headers["content-type"] == "image/webp"
     for other in ({"number": 2}, {"repo": "else/where"}, {"side": "../x"}):
         assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404
+
+
+def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(world):
+    world.prs = [exported(1, pr_requested_reviewers='["ana"]')]
+    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet.")]
+    world.write()
+    world.pane(1)
+    card = world.look()[1]
+    assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):

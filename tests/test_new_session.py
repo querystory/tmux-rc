@@ -10,37 +10,24 @@ import json
 import os
 import shutil
 import subprocess
-import time
-import uuid
 
 import pytest
 from fastapi.testclient import TestClient
 
 import openbus.server as S
 import openbus.tmux as T
+from tests.helpers import executable, until
 
 pytestmark = pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
 
 
 @pytest.fixture
-def sock(monkeypatch):
-    name = f"newsess-test-{uuid.uuid4().hex[:8]}"
-    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", name)
-    monkeypatch.delenv("TMUX", raising=False)
-    monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
+def sock(fresh_socket, monkeypatch):
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([
         {"label": "Sleeper", "command": "sleep 30"},
         {"label": "Ghost", "command": "no-such-cmd-x"},
     ]))
-    yield name
-    # Close the exact panes this test made, on its own socket; the last one takes the
-    # server with it. (No kill-server, even here — see AGENTS.md.)
-    tmux = ["tmux", "-L", name]
-    panes = subprocess.run([*tmux, "list-panes", "-a", "-F", "#{pane_id}"],
-                           capture_output=True, text=True, check=False).stdout.split()
-    for pane in panes:
-        subprocess.run([*tmux, "kill-pane", "-t", pane], check=False,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return fresh_socket()
 
 
 @pytest.fixture
@@ -55,22 +42,23 @@ def _fmt(pane, fmt):
     return T._run(["display-message", "-p", "-t", pane, fmt]).strip()
 
 
+def _new(status=200, **body):
+    """What POST /api/sessions answers, held to `status`."""
+    r = TestClient(S.app).post("/api/sessions", json=body)
+    assert r.status_code == status, r.text
+    return r.json()
+
+
 def test_starts_the_server_when_none_is_running(sock, audits, tmp_path, monkeypatch):
     monkeypatch.setenv("VIRTUAL_ENV", "/opt/venv")
     monkeypatch.setenv("PATH", "/opt/venv/bin:" + os.environ["PATH"])
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
     assert not T.server_running()
-    r = TestClient(S.app).post("/api/sessions", json={"name": "work", "cwd": str(tmp_path)})
-    assert r.status_code == 200, r.text
-    pane = r.json()["pane_id"]
+    pane = _new(name="work", cwd=str(tmp_path))["pane_id"]
     # tmux 3.6 (Ubuntu 26.04) chdirs the pane only after its systemd scope setup, so
     # for a moment the path reads as the server's (tmux issue 4719, fixed in 3.7).
     where = "#{session_name} #{pane_current_path}"
-    for _ in range(50):
-        if _fmt(pane, where) == f"work {tmp_path}":
-            break
-        time.sleep(0.02)
-    assert _fmt(pane, where) == f"work {tmp_path}"
+    until(lambda: _fmt(pane, where) == f"work {tmp_path}", lambda: _fmt(pane, where))
     # The server it started carries a user's environment, not the daemon's.
     env = T._run(["show-environment", "-g"])
     assert "OPENAI_API_KEY" not in env and "VIRTUAL_ENV" not in env and "/opt/venv/bin" not in env
@@ -80,45 +68,34 @@ def test_starts_the_server_when_none_is_running(sock, audits, tmp_path, monkeypa
 def test_new_server_gets_the_login_shells_path(sock, audits, tmp_path, monkeypatch):
     """The daemon's unit PATH is minimal; the server it starts must carry the PATH a login
     shell builds (nvm, ~/bin), even when the profile prints something first."""
-    shell = tmp_path / "loginsh"
-    shell.write_text('#!/bin/sh\ncase $1 in -lc) echo "PATH=/printed/by/profile"\n'
-                     'export PATH="/login/bin:$PATH"; shift; set -- -c "$@";; esac\n'
-                     'exec /bin/sh "$@"\n')
-    shell.chmod(0o755)
+    shell = executable(tmp_path / "loginsh",
+                       '#!/bin/sh\ncase $1 in -lc) echo "PATH=/printed/by/profile"\n'
+                       'export PATH="/login/bin:$PATH"; shift; set -- -c "$@";; esac\n'
+                       'exec /bin/sh "$@"\n')
     monkeypatch.setenv("SHELL", str(shell))
     monkeypatch.setattr(T, "subprocess", subprocess)  # a real login invocation (conftest)
-    r = TestClient(S.app).post("/api/sessions", json={"name": "login", "cwd": str(tmp_path)})
-    assert r.status_code == 200, r.text
+    _new(name="login", cwd=str(tmp_path))
     assert T._run(["show-environment", "-g", "PATH"]).startswith("PATH=/login/bin:")
 
 
 def test_a_window_argv_ending_in_a_semicolon_stays_one_command(sock, audits, tmp_path):
     """tmux ends a command at an argument ending in ';', even after `--`."""
-    r = TestClient(S.app).post("/api/sessions", json={"name": "semi", "cwd": str(tmp_path)})
-    assert r.status_code == 200, r.text
+    _new(name="semi", cwd=str(tmp_path))
     out, hit = tmp_path / "argv", tmp_path / "injected"
     args = ["a;", ";", "b\\;", "run-shell", f"touch {hit}"]
     T.new_window("semi", "w", ["sh", "-c", f'printf "%s\\n" "$@" > {out}', "x", *args])
-    for _ in range(50):
-        if out.exists() and out.read_text():
-            break
-        time.sleep(0.1)
+    until(lambda: out.exists() and out.read_text())
     assert out.read_text().splitlines() == args and not hit.exists()
 
 
 def test_existing_name_is_a_conflict(sock, audits, tmp_path):
-    client, body = TestClient(S.app), {"name": "dup", "cwd": str(tmp_path)}
-    assert client.post("/api/sessions", json=body).status_code == 200
-    r = client.post("/api/sessions", json=body)
-    assert r.status_code == 409 and "already exists" in r.json()["detail"]
+    _new(name="dup", cwd=str(tmp_path))
+    assert "already exists" in _new(409, name="dup", cwd=str(tmp_path))["detail"]
     assert audits[-1][2].startswith("rejected")
 
 
 def test_launcher_runs_in_the_first_window(sock, audits, tmp_path):
-    r = TestClient(S.app).post("/api/sessions",
-                               json={"name": "agent", "cwd": str(tmp_path), "launcher": "Sleeper"})
-    assert r.status_code == 200, r.text
-    pane = r.json()["pane_id"]
+    pane = _new(name="agent", cwd=str(tmp_path), launcher="Sleeper")["pane_id"]
     assert _fmt(pane, "#{window_name} #{pane_start_command}").startswith("Sleeper ")
     assert "sleep 30" in _fmt(pane, "#{pane_start_command}")
 
@@ -133,8 +110,7 @@ def test_launcher_runs_in_the_first_window(sock, audits, tmp_path):
     ({"name": ""}, 422),
 ])
 def test_refusals_never_touch_tmux(sock, audits, body, status):
-    r = TestClient(S.app).post("/api/sessions", json=body)
-    assert r.status_code == status, r.text
+    _new(status, **body)
     assert not T.server_running()
     assert audits and audits[-1][2].startswith("rejected")
 
@@ -142,8 +118,7 @@ def test_refusals_never_touch_tmux(sock, audits, body, status):
 def test_single_pane_mode_refuses(sock, audits, tmp_path, monkeypatch):
     """The watcher publishes only TMUXRC_TARGET, so a new session could never be shown."""
     monkeypatch.setenv("TMUXRC_TARGET", "%3")
-    r = TestClient(S.app).post("/api/sessions", json={"name": "t", "cwd": str(tmp_path)})
-    assert r.status_code == 409, r.text
+    _new(409, name="t", cwd=str(tmp_path))
     assert not T.server_running()
     assert audits[-1][2].startswith("rejected")
 
@@ -152,16 +127,11 @@ def test_no_server_preflight_ignores_the_daemons_own_path(sock, audits, tmp_path
     """A command only the daemon can see (its virtualenv's bin) is not on the PATH the
     server it starts will get, so the window would die at once: refuse up front."""
     venv = tmp_path / "venv"
-    (venv / "bin").mkdir(parents=True)
-    tool = venv / "bin" / "only-in-venv"
-    tool.write_text("#!/bin/sh\n")
-    tool.chmod(0o755)
+    executable(venv / "bin/only-in-venv", "#!/bin/sh\n")
     monkeypatch.setenv("VIRTUAL_ENV", str(venv))
     monkeypatch.setenv("PATH", f"{venv}/bin:/usr/bin:/bin")
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([{"label": "V", "command": "only-in-venv"}]))
-    r = TestClient(S.app).post("/api/sessions", json={"name": "v", "launcher": "V"})
-    assert r.status_code == 400, r.text
-    assert "login shell" in r.json()["detail"]
+    assert "login shell" in _new(400, name="v", launcher="V")["detail"]
     assert not T.server_running()
 
 
@@ -190,6 +160,7 @@ def test_under_systemd_the_server_gets_its_own_scope(monkeypatch, which, scoped)
     the server and every session in it; a transient scope is what keeps it alive."""
     monkeypatch.setenv("INVOCATION_ID", "x")
     monkeypatch.setattr(T.shutil, "which", lambda _c: which)
+    monkeypatch.setattr(T, "_server_path", lambda: None)  # no server yet
     calls = []
     monkeypatch.setattr(T, "_run", lambda args, prefix=None, env=None: calls.append(prefix) or "%1")
     assert T.new_session("s", "/tmp", env={}) == "%1"

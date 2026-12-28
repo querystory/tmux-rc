@@ -22,7 +22,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
@@ -139,6 +139,7 @@ class PushStore:
         self.path = path or default_path()
         self._lock = threading.Lock()
         self._data: dict | None = None
+        self._unsaved = False  # memory holds a change the last save failed to write
 
     def _load(self) -> dict:
         if self._data is not None:
@@ -170,6 +171,7 @@ class PushStore:
 
     def _save(self) -> None:
         assert self._data is not None
+        self._unsaved = True
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.path.parent, 0o700)
         fd, name = tempfile.mkstemp(prefix=".push-", dir=self.path.parent)
@@ -179,14 +181,18 @@ class PushStore:
                 json.dump(self._data, out, separators=(",", ":"))
                 out.flush()
                 os.fsync(out.fileno())
-            os.replace(name, self.path)
-            os.chmod(self.path, 0o600)
+            os.replace(name, self.path)  # last: already 0600, so a raise means nothing landed
+            self._unsaved = False
         except Exception:
-            try:
-                os.unlink(name)
-            except FileNotFoundError:
-                pass
+            Path(name).unlink(missing_ok=True)
             raise
+
+    def _save_or_retry(self) -> None:
+        """Save, or leave it to keep()'s next pass: memory is right, so alerts go on."""
+        try:
+            self._save()
+        except OSError:
+            logger.debug("push store not saved", exc_info=True)
 
     def keys(self) -> tuple[str, str]:
         with self._lock:
@@ -233,23 +239,21 @@ class PushStore:
             turns = self._load()["turns"]
             if turn is not None and turns.get(pane) != turn:
                 turns[pane] = turn
-                self._save()
+                self._save_or_retry()
 
     def forget(self, pane: str) -> None:
         """Clear a pane's told-turn record so an expiring snooze can alert once more."""
         with self._lock:
-            turns = self._load()["turns"]
-            if pane in turns:
-                turns.pop(pane, None)
-                self._save()
+            if self._load()["turns"].pop(pane, None) is not None or self._unsaved:
+                self._save()  # if it fails, keep() retries it each pass
 
     def keep(self, panes: set[str]) -> None:
         """Forget the turns of panes gone (not in `panes`): what bounds the store."""
         with self._lock:
             data = self._load()
-            if not set(data["turns"]) <= panes:
+            if not set(data["turns"]) <= panes or self._unsaved:
                 data["turns"] = {k: v for k, v in data["turns"].items() if k in panes}
-                self._save()
+                self._save_or_retry()
 
     def revoke_all(self) -> int:
         with self._lock:
@@ -300,17 +304,10 @@ class PushSender:
             if self._closed:
                 return
             self._closed = True
-            try:
-                self._queue.put_nowait(None)
-            except queue.Full:
-                try:
+            if self._queue.full():  # room for the end: only this lock's holder ever adds
+                with suppress(queue.Empty):
                     self._queue.get_nowait()
-                except queue.Empty:
-                    pass
-                try:
-                    self._queue.put_nowait(None)
-                except queue.Full:
-                    return
+            self._queue.put_nowait(None)
         self._thread.join(timeout=2)
 
     def _run(self) -> None:
@@ -369,14 +366,10 @@ def renderable_options(question: dict) -> list[tuple[int, str]]:
     options = question.get("options")
     if not isinstance(options, list):
         return []
-    out = []
-    for index, option in enumerate(options):
-        # The row the model marks as opening the agent's own free-text field is left to
-        # the composer, which is always there.
-        if not isinstance(option, str) or not option.strip() or index == question.get("free_text"):
-            continue
-        out.append((index, option))
-    return out
+    # The row the model marks as opening the agent's own free-text field is left to the
+    # composer, which is always there.
+    return [(index, option) for index, option in enumerate(options)
+            if isinstance(option, str) and option.strip() and index != question.get("free_text")]
 
 
 def _same_ask(held: tuple, same: tuple, same_screen: bool) -> bool:
@@ -646,10 +639,8 @@ class PushManager:
         self._stopping.set()
         for task in self._tasks:
             task.cancel()
-            try:
+            with suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
         self.sender.close()
 
     def subscribe(self, subscription: dict, origin: str | None = None) -> None:
@@ -829,10 +820,10 @@ class PushManager:
     def forget_turn(self, pane_id: str, birth: str | None) -> None:
         """Forget any sent push for this pane's current turn (used on snooze)."""
         if birth:
-            self.store.forget(key := f"{pane_id}:{birth}")
-            self._held.pop(key, None)
+            self._held.pop(key := f"{pane_id}:{birth}", None)
             for asked in [k for k in self._asked if k[0] == key]:  # its cooldowns too
                 self._asked.pop(asked, None)
+            self.store.forget(key)  # last: a save it cannot make raises
 
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
