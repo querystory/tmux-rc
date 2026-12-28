@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import threading
 from functools import partial
 
 import httpx
@@ -281,11 +280,13 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
             for kind in ({"tool": "shell"}, {"tool": "unknown"}, {}):
                 send, cards = through(answer=False, typed=words)
                 through.dive.panes = {"%1": {"pane_id": "%1", **kind}}
-                through.dive.spoken = [["User", "tell docs"]]
+                through.dive.spoken = [["User", "tell docs"], ["User", "and shorter"]]
+                through.dive.upto = 1  # as they were when it was typed
                 assert send("POST", "/api/panes/%1/compose", **message).is_error
                 assert cards
                 # Asked for, if not sent: "tell docs" picks no one for what comes next.
                 assert through.dive.passed == (0, 1)
+                through.dive.spoken.pop()
                 through.dive.heard("User", ", and also", new=False)
                 assert len(through.dive.spoken) == 2
     # Nor is a button's message, allowed, shown as one Dive typed, though it reads the same.
@@ -309,13 +310,16 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
 
 
 def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
-    monkeypatch.setattr(D, "QUIET_SECONDS", 0.1)
     send, cards = through(answer=True)
     pane = {"pane_id": "%1", "question": {"fp": "7"}}
     through.dive.panes = {"%1": pane}
-    through.dive.heard("User", "yes", new=True)
-    through.dive.order = None, through.dive.said_at
-    threading.Timer(0.03, pane.update, [{"question": {"fp": "8"}}]).start()
+    waited = through.dive.unsaid
+
+    async def moved(*order):
+        said = await waited(*order)
+        pane["question"] = {"fp": "8"}
+        return said
+    monkeypatch.setattr(through.dive, "unsaid", moved)
     sent = send("POST", "/api/panes/%1/send", json={"keys": "1", "question": "7"})
     assert sent.status_code == 409
     assert not cards

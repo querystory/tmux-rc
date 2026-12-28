@@ -184,9 +184,10 @@ class Gate:
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
             if verdict != "read":
                 dive.settled[same] = None
+                upto = dive.upto if ours else len(dive.spoken)
                 if (ours or (not by_hand and path.endswith("/compose"))) and (
-                        dive.passed[1] < len(dive.spoken)):
-                    dive.passed = dive.passed[1], len(dive.spoken)
+                        dive.passed[1] < upto):
+                    dive.passed = dive.passed[1], upto
             if verdict == "ask" and not (ok := await dive.allowed(
                     scope["method"], path, fields, receive, end)):
                 no = "the page stopped waiting" if ok is None else "the user tapped Cancel"
@@ -516,8 +517,8 @@ class Dive:
         self.typed_for = ""  # the run of the agent whose page that was
         self.relayed = None  # the user's line those words start from, if they are theirs (relay)
         self.told_to = False  # and whether the step quotes them saying to tell this agent
-        # How much they had said when the last message was asked for, and when the one before was.
-        self.passed = 0, 0
+        # How much they had said when that was typed, and by the last message and the one before.
+        self.upto, self.passed = 0, (0, 0)
         # How each read and each write of the step under way ended (Gate).
         self.asked: list[asyncio.Future] = []
         self.held: list[asyncio.Future] = []
@@ -1018,7 +1019,7 @@ class Dive:
                 self.typed = str(step.get("text") or "") if said is None else self.relay(
                     said, step.get("sees"))
                 # To the newest line, it is to whatever that is once it goes.
-                self.relayed = said
+                self.relayed, self.upto = said, len(self.spoken)
                 # In this message, and since the last one: what picked an agent then does not now.
                 since = self.passed[self.passed[1] < len(self.spoken)]
                 self.told_to = bool(said) and all(
