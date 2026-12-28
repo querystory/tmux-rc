@@ -301,7 +301,8 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   daemon, which names its first pane for every session, named it; else the viewer asks you
   to choose a pane. An agent not identified yet gives way to the author. Otherwise the update follows its author's
   pane, as a link only unless that is the pane named: nothing else says the author is the
-  one revising. With neither, it runs
+  one revising. Another agent now in the pane of Codex's daemon is linked the same way,
+  and the update read from its activity. With none of these, it runs
   on by time while the pane named is Codex's (its daemon's, even closed or a shell, or a
   Codex pane), and has stopped once any other pane named closes or is a shell. The pane
   named in `meta.json` stands only until the session is found, or when nobody can say
