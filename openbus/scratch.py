@@ -480,21 +480,36 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
     working and quiet look the same. In no particular order, as the gallery sorts after
     listing."""
     panes = {s.get("pane_id"): s for s in states}
-
-    def stopped(i: dict) -> bool:  # as its card last read it (resolve), else by its meta.json
-        pane, birth, named = (_BASIS.get((i["name"], i["inode"]))
-                              or _basis(panes, _open(i, panes), i["pane"]))
-        now = panes.get(pane)  # that pane, not another under its recycled id
-        return progress(now if now and now.get("birth") == birth else None, named,
-                        i["since"]) == "stopped"
     return str(hash((*sorted((i["name"], i["href"], i["updated"], i["pending"], i["thumb"],
                               i["title"], i["description"], i["updating"], i["publish"],
                               i["publish_failed"], i["session_id"] or i["missed"])
                              for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
-                     *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
+                     *sorted((i["name"], i["named"], _coming(i, panes) == "stopped",
+                              bool(_open(i, panes)))
                              for i in listed if i["pending"] or i["updating"]))))
+
+
+def _coming(i: dict, panes: dict) -> str:
+    """A page in progress's progress: as its card last read it (resolve), else by meta.json."""
+    pane, birth, named = (_BASIS.get((i["name"], i["inode"]))
+                          or _basis(panes, _open(i, panes), i["pane"]))
+    now = panes.get(pane)  # that pane, not another under its recycled id
+    return progress(now if now and now.get("birth") == birth else None, named, i["since"])
+
+
+def drawn_from(listed: list[dict], states: list[dict], shown=()) -> int:
+    """What the kept gallery is drawn from, to draw it again only on a change: every card,
+    each page in progress's progress, the panes its cards link (`shown`), and the five
+    minutes within which what none of them says (a writer found, a failed shot) shows."""
+    panes = {s.get("pane_id"): s for s in states}
+    return hash((tag(listed, states), json.dumps(listed, sort_keys=True, default=str),
+                 int(time.time() // 300), *((i["name"], _coming(i, panes)) for i in listed
+                                            if i["pending"] or i["updating"]),
+                 *(tuple(map(s.get, ("pane_id", "birth", "tool", "session", "title", "label",
+                                     "window_name")))
+                   for s in states if s.get("pane_id") in shown)))
 
 
 def prepare(listed: list[dict]) -> list[dict]:
@@ -977,24 +992,30 @@ def thumbed(i: dict) -> dict:
     """A page as the app links it, with its thumbnail if one shows this page (a pending
     folder's is an earlier page's, as on its card), named by when it was shot so a new shot
     is fetched anew."""
-    return {**_link(i, i["updated"]), "thumb": f'{quote(i["name"])}/thumb.webp?v={int(i["thumb"])}'
-            if i["thumb"] and not i["pending"] else None}
+    return {**_link(i, i["updated"]),
+            "thumb": _thumb(i) if i["thumb"] and not i["pending"] else None}
 
 
-def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
+def _thumb(i: dict) -> str:
+    """Its thumbnail's URL, by the shot it is: kept for good (scratch_markdown.Files)."""
+    return f'{i.get("under", "")}{quote(i["name"])}/thumb.webp?v={i["thumb"]}'
+
+
+def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # noqa: PLR0913
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
          *, archived: bool = False, publishing: bool = False,
-         listed: list[dict] | None = None) -> str:
+         listed: list[dict] | None = None, seen: str | None = None) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
-    `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
+    `publishing`, with Publish and Unpublish (scratch_publish.configured); `seen`, the
+    open gallery's tag if not tag's."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
     resolve(listed, states, profiles, pane_of)
-    seen = tag(unresolved, states)  # by the panes resolve read each card from
+    seen = seen or tag(unresolved, states)  # by the panes resolve read each card from
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
@@ -1044,8 +1065,7 @@ def _card(i: dict) -> str:
     wait = label if i["pending"] else i.get("shot") == "pending" and "Making a preview…"
     # A pending folder's thumbnail is an earlier page's: its state shows instead, until the
     # page lands and is shot, which the open gallery sees (its tag) and reloads to show.
-    src = f'{i.get("under", "")}{quote(i["name"])}/thumb.webp'
-    thumb = (f'<img src="{src}" alt="" loading="lazy">'
+    thumb = (f'<img src="{_thumb(i)}" alt="" loading="lazy">'
              if i["thumb"] and not i["pending"]
              else f'<span class="{i["state"] if i["pending"] else ""}">{wait}</span>'
              if wait else "No preview") + (  # an update: the page so far, with a badge
@@ -1132,32 +1152,45 @@ def _at(root: Path, name: str) -> dict | None:
     return read(base, base / name)
 
 
-def version(root: Path, name: str) -> str | None:
+def viewed(root: Path, name: str) -> dict | None:
+    """The card of the folder the scratch viewer has open, archived as placeholder's: read once
+    for all its check answers. None for no folder, or one in progress, whose placeholder
+    reloads itself."""
+    i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
+    return i if i and not i["pending"] else None
+
+
+def version(i: dict) -> str:
     """What the scratch viewer compares, every few seconds, to see the page open changed on
     disk: its folder (a replacement is new), its page, how many files and the newest, never
-    a sidecar. Archived, as placeholder's. None for no folder, or one in progress, whose
-    placeholder reloads itself."""
-    i = folder_name(name.removeprefix(scratch_markdown.ARCHIVE + "/")) and _at(root, name)
-    if not i or i["pending"]:
-        return None
+    a sidecar."""
     return f'{i["inode"]}:{i["page"].name}:{i["files"]}:{i["updated"]}'
 
 
-def bar(root: Path, name: str, states: list[dict],
-        pane_of=lambda _entry: None) -> tuple[str, str] | None:
-    """An updating folder's notice on its rendered (Markdown) pages: the tab's label and a
-    thin bar, whose ask (as the placeholder's) reloads the page once the update is done or
-    its files change. None for any other folder. `states` and `pane_of` find its reviser as
-    the gallery does (no accounts: it is asked every few seconds). Archived, as
-    placeholder's. ("", "") while meta.json is unreadable (mid-write): no answer yet."""
-    i = _at(root, name)
+def update(i: dict | None, states: list[dict], pane_of=lambda _entry: None) -> dict | None:
+    """The update under way to the page of `i` (a card), for its Markdown bar and the app's
+    viewer: its `label` (status), `what` is changing, and whether it has `stopped`. None for
+    any other folder. `states` and `pane_of` find its reviser as the gallery does (no
+    accounts: it is asked every few seconds). Empty while meta.json is unreadable
+    (mid-write): no answer yet."""
     if i and not i["read"]:
-        return "", ""
+        return {}
     if not (i and i["updating"]):
         return None
     resolve([i], states, [], pane_of)
-    label, every = status(i), 60000 if i["state"] == "stopped" else 5000
-    return label, (f'<p class="updating {i["state"]}" role="status">{label}: '
-                   f'{escape(i["updating"])} · reloads when done'
+    return {"label": status(i), "what": str(i["updating"]), "stopped": i["state"] == "stopped",
+            "updated": i["updated"]}
+
+
+def bar(root: Path, name: str, *who) -> tuple[str, str] | None:
+    """An updating folder's notice on its rendered (Markdown) pages (`who`: update's): the
+    tab's label and a thin bar, whose ask (as the placeholder's) reloads the page once the
+    update is done or its files change. None for any other folder, ("", "") for no answer yet.
+    Archived, as placeholder's."""
+    if not (u := update(_at(root, name), *who)):
+        return u if u is None else ("", "")
+    label, what = u["label"], u["what"]
+    return label, (f'<p class="updating{" stopped" * u["stopped"]}" role="status">'
+                   f'{label}: {escape(what)} · reloads when done'
                    '<span id="offline" hidden> · Reconnecting…</span></p>'
-                   + _ask(hash((label, i["updating"], i["updated"])), every))
+                   + _ask(hash((label, what, u["updated"])), 60000 if u["stopped"] else 5000))
