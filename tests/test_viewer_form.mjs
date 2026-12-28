@@ -31,13 +31,14 @@ class Composer {
   replace(segments) { this.typed = segments.map((s) => s.text).join(""); this.changed(); }
   adopt(segments) { return segments; }
   type(typed) { this.typed = typed; this.changed(); }
+  insert(node) { this.typed += node.textContent; this.changed(); }
 }
 function harness(panes) {
   const els = {}; form = new Element("viewer-form");
   const $ = (id) => id === "viewer-form" ? form : els[id] ||= new Element(id);
   const h = { $, panes, server: null, posted: [] };
   h.delivery = new Promise((resolve, reject) => { h.deliver = resolve; h.fail = reject; });
-  const sandbox = { $, panes, Composer, viewer: $("scratch-viewer"), document: { documentElement: { classList: { contains: () => false } } },
+  const sandbox = { $, panes, Composer, viewer: $("scratch-viewer"), document: { documentElement: { classList: { contains: () => false } }, createTextNode: (t) => ({ textContent: t }) },
     html() {}, text: (el, t) => { el.textContent = t; }, esc: (s) => s, paintMove() {}, formatHash: () => "", paneWhere: (p) => p.title,
     AGENT_TOOLS: new Set(["claude"]), onPeer: () => false, inApp: (f) => f, viewerShot: () => false,
     viewerDrafts: new Map(), viewerTo: null, moving: null, sending: false, active: null, launched: null,
@@ -45,6 +46,7 @@ function harness(panes) {
     paneUrl: (id, path) => `${id}/${path}`, paneInput: { run: (id, f) => f() }, draftForm: async () => ({ append() {} }),
     request: async (url) => { if (url.startsWith("/api/scratch/")) return h.server; h.posted.push(url); return h.delivery; } };
   sandbox.render = () => sandbox.paintViewerForm();
+  $("scratch-viewer").querySelector = (sel) => sel === "iframe" ? h.frame : null;
   vm.runInNewContext(`${block}; this.useMaker = useMaker; this.paintViewerForm = paintViewerForm; this.pruneDrafts = pruneDrafts;`, sandbox);
   return Object.assign(h, { send: $("viewer-send"), useMaker: sandbox.useMaker, prune: sandbox.pruneDrafts,
     box: () => form.querySelector("#viewer-reply")?.composer,
@@ -52,7 +54,7 @@ function harness(panes) {
 }
 const agent = { pane_id: "%4", birth: "100", tool: "claude", title: "notes:draft" };
 const other = { ...agent, pane_id: "%5", title: "notes:review" };
-const to = (folder, pane, inode = 1) => ({ pane: pane?.pane_id ?? null, birth: pane?.birth ?? null, folder, inode, about: `Re scratch ${folder}: ` });
+const to = (folder, pane) => ({ pane: pane?.pane_id ?? null, birth: pane?.birth ?? null, folder, about: `Re scratch ${folder}: ` });
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("no open pane: the box stays, Send greyed until a pane is chosen", () => {
@@ -61,8 +63,13 @@ test("no open pane: the box stays, Send greyed until a pane is chosen", () => {
   assert.equal(h.box().editor.contentEditable, "true");
   assert.equal(h.send.attrs["aria-disabled"], "true");
   assert.equal(h.$("viewer-to").hidden, true); // no pane to open
+  h.frame = { quote: "the pear rows" }; h.useMaker(to("orchard-map", { pane_id: "%9", birth: "1" })); // a sentence selected
+  assert.equal(h.$("viewer-quote").hidden, false);
+  h.$("viewer-quote").onclick();
+  assert.equal(h.box().typed, "the pear rows");
   h.submit();
   assert.equal(h.$("viewer-status").textContent, "Choose the pane to send to.");
+  assert.deepEqual(h.posted, []);
 });
 
 test("a page's text stays in its box through a pick, a move and a close", () => {
@@ -78,23 +85,26 @@ test("a page's text stays in its box through a pick, a move and a close", () => 
   assert.equal(h.send.attrs["aria-disabled"], "true");
 });
 
-test("pages sharing a pane, or a folder's name, never show each other's text", () => {
+test("pages sharing a pane never show each other's text, whichever moves", () => {
   const h = harness([agent, other]);
   h.useMaker(to("orchard-map", agent)); h.useMaker(to("orchard-plan", agent));
   h.box().type("the walnut rows");
   h.useMaker(to("orchard-map", agent)); assert.equal(h.box().typed, "");
   h.useMaker(to("orchard-map", other)); assert.equal(h.box().typed, "");
   h.useMaker(to("orchard-plan", agent)); assert.equal(h.box().typed, "the walnut rows");
-  h.useMaker(to("orchard-plan", agent, 2)); assert.equal(h.box().typed, ""); // archived, and a new page took its name
 });
 
-test("a message stays in its box at a password prompt, and can't go meanwhile", () => {
+test("a message stays in its box at a password prompt, and can't go meanwhile", async () => {
   const asking = { ...agent, secret: true }, h = harness([asking]);
   h.useMaker(to("orchard-map")); h.box().type("prune the plums");
   h.useMaker(to("orchard-map", asking)); h.prune();
   assert.equal(h.box().typed, "prune the plums");
   assert.equal(h.box().editor.contentEditable, "false");
   assert.equal(h.send.attrs["aria-disabled"], "true");
+  await h.submit();
+  assert.equal(h.$("viewer-status").textContent, "This pane is asking for a password: open it to answer.");
+  assert.deepEqual(h.posted, []);
+  assert.equal(h.box().typed, "prune the plums");
   asking.secret = false; h.useMaker(to("orchard-map", asking));
   assert.equal(h.send.attrs["aria-disabled"], "false");
 });
@@ -106,7 +116,7 @@ for (const [name, change] of [
   test(`a send that fails after its pane ${name} comes back to the box on screen`, async () => {
     const h = harness([agent, other]);
     h.useMaker(to("orchard-map", agent)); h.box().type("and the quince");
-    h.server = { pane: "%4", birth: "100", inode: 1 };
+    h.server = { pane: "%4", birth: "100" };
     const sent = h.submit(); await settle();
     assert.deepEqual(h.posted, ["%4/compose"]);
     assert.equal(h.box().typed, ""); // on its way
@@ -116,13 +126,3 @@ for (const [name, change] of [
     assert.equal(h.$("viewer-status").textContent, "Not sent");
   });
 }
-
-test("a send after a new page took the folder's name sends nothing, and keeps the old text", async () => {
-  const h = harness([agent]);
-  h.useMaker(to("orchard-map", agent)); const old = h.box(); old.type("and the medlar");
-  h.server = { pane: "%4", birth: "100", inode: 2 }; // archived, and replaced, same pane
-  await h.submit();
-  assert.deepEqual(h.posted, []);
-  assert.equal(old.typed, "and the medlar");
-  assert.equal(h.box().typed, "");
-});
