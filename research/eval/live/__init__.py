@@ -290,10 +290,10 @@ def _tmux(fleet: Fleet, trace: Trace):
 
 
 async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
-                 model: LiveModel | None = None, seconds: float = 30) -> Trace:
-    """Play `steps` (see Phone) through live_mode against `fleet`, with `connect` as the
-    provider seam (Script.connect, or a real model's). Each RECONNECT opens a new socket
-    for the same chat, as a phone back from a lock does."""
+                 model: LiveModel | None = None, seconds: float = 30, phone=None) -> Trace:
+    """Play `steps` (see Phone, or `phone`, a class like it) through live_mode against
+    `fleet`, with `connect` as the provider seam (Script.connect, or a real model's). Each
+    RECONNECT opens a new socket for the same chat, as a phone back from a lock does."""
     trace, steps, chat = Trace(), list(steps), uuid.uuid4().hex
     model = model or LiveModel("replay", "replay", "vertex-chat" if text else "vertex")
     hold = live._hold  # the backoff's length is not under test
@@ -340,9 +340,9 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             async with asyncio.timeout(seconds):
                 query = {"mode": "text" if text else "voice", "session": chat}
                 while True:
-                    phone = Phone(steps, fleet, trace, query)
-                    await live.live_mode(phone)
-                    if not phone.dropped:
+                    socket = (phone or Phone)(steps, fleet, trace, query)
+                    await live.live_mode(socket)
+                    if not socket.dropped:
                         break
         finally:
             # A cancelled await leaves its worker thread running, one that may not have
