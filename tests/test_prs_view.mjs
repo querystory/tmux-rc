@@ -46,7 +46,14 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
   const demo = await shared();
   try {
     const sent = [];
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData(), r.headers()["content-type"]])));
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
+      p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData(), r.headers()["content-type"]]));
+      await p.route(/\/api\/prs(\?|$)/, async (route) => { // #413 Ready with a thread open: Merge anyway sends the same plain merge
+        const response = await route.fetch(), json = await response.json();
+        for (const pr of json.prs || []) if (pr.number === 413) pr.threads = 1;
+        await route.fulfill({ response, json });
+      });
+    });
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
@@ -64,6 +71,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     await bar.locator("[data-pick=merge]").click();
     const groups = await page.locator(".pr-confirm section").evaluateAll((all) => all.map((s) => [s.querySelector("h3").textContent, [...s.querySelectorAll("p")].map((p) => p.textContent.match(/#\d+/)[0]).sort()]));
     assert.deepEqual(groups.toSorted(), [["e2e triage", ["#412"]], ["refunds", ["#413", "#414"]]].toSorted()); // #413 and #414 are both refunds'
+    assert.equal(await page.textContent(".pr-confirm [data-pick=go]"), "Merge 3 anyway");
     await page.click(".pr-confirm [data-pick=go]");
     await page.waitForFunction(() => document.querySelectorAll(".pr-picked").length === 0);
     assert.ok(await bar.isHidden());
@@ -382,16 +390,16 @@ test("with anything outstanding, Merge anyway lists it above and sends a plain m
     assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
     await line.getByRole("button", { name: "Merge anyway" }).click();
     const link = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.find((p) => p.number === 409).url;
-    const text = async ([, body, type]) => (await new Response(body, { headers: { "content-type": type } }).formData()).get("text");
-    const preview = new RegExp(`^Send "merge ${link}" to [^"]+\\?$`); // just the merge, nothing after it
-    assert.match(await page.textContent("#send-what"), preview);
+    const text = async ([, body, type]) => (await new Response(body, { headers: { "content-type": type } }).formData()).getAll("text");
+    const preview = async () => (await page.textContent("#send-what")).split('" to ')[0]; // just the merge, nothing after it
+    assert.equal(await preview(), `Send "merge ${link}`);
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.deepEqual(sent, []); // nothing goes before the sheet's Send
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-go");
     for (let i = 0; i < 50 && !sent.length; i++) await page.waitForTimeout(100);
     assert.equal(sent.length, 1);
-    assert.equal(await text(sent[0]), `merge ${link}`); // what the daemon types into the pane
+    assert.deepEqual(await text(sent[0]), [`merge ${link}`]); // what the daemon types into the pane
     await page.evaluate(() => { location.hash = "#pane=%4"; }); // the pane that lists it offers it too
     const entry = page.locator("#pr-links .pr-entry", { hasText: "#409" });
     assert.equal(await entry.locator(".pr-body").count(), 0);
@@ -400,12 +408,12 @@ test("with anything outstanding, Merge anyway lists it above and sends a plain m
     assert.ok(!await page.isVisible("#send-go") && sent.length === 1); // and drafts nothing
     await entry.locator(".pr-body > .pr-checks.out + .pr-acts .pr-anyway").click(); // then the button is under it, not atop
     assert.equal(await entry.locator(".pr-from button").count(), 0);
-    assert.match(await page.textContent("#send-what"), preview);
+    assert.equal(await preview(), `Send "merge ${link}`);
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-go");
     for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(100);
     assert.ok(sent.length === 2 && sent[1][0].includes("/%4/compose"), sent[1][0]); // to the pane on screen, not its own (%9)
-    assert.equal(await text(sent[1]), `merge ${link}`);
+    assert.deepEqual(await text(sent[1]), [`merge ${link}`]);
   } finally { await demo.close(); }
 });
 
