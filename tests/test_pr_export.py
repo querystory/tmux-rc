@@ -279,11 +279,12 @@ def test_a_pr_the_export_still_lacks_once_it_lists_a_newer_one_is_missing(monkey
     prs.write_text(ROW + opened(2, "2026-02-01T00:01:00Z"))
     os.utime(prs, (now + 9999, now + 9999))
     assert pr_titles.fetch_pr("example-org/garden", 4210) is None
-    prs.write_text(ROW + opened(2, "2026-02-01T00:01:00Z") + opened(3, "2026-02-02T00:00:00Z"))
+    prs.write_text(ROW + opened(2, "2026-02-01T00:01:00Z") + opened(5, "2026-02-02T00:00:00Z"))
     os.utime(prs, (now + 99999, now + 99999))
     assert pr_titles.fetch_pr("example-org/garden", 4210) == {"title": None, "state": "MISSING"}
-    now += 2 * 86400  # after #3 opened
+    now += 2 * 86400  # after #5 opened
     assert pr_titles.fetch_pr("example-org/garden", 4211) is None  # first asked now
+    assert pr_titles.fetch_pr("example-org/garden", 4) == {"title": None, "state": "MISSING"}
     assert pr_titles.fetch_pr("example-org/garden", 2)["state"] == "OPEN"
 
 

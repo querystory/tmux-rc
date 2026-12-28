@@ -19,6 +19,7 @@ import os
 import threading
 import time
 from collections.abc import Iterator
+from contextlib import suppress
 from datetime import datetime
 from functools import cache, lru_cache
 from html.parser import HTMLParser
@@ -200,8 +201,10 @@ class Export:
             seen, listed, opened = self._titles
             if not seen or key in listed:
                 return False
-            return opened.get(key[0], 0) > asked + SKEW or any(
-                r == key[0] and n > number for r, n in listed)
+            if gone := opened.get(key[0], 0) > asked + SKEW or any(
+                    r == key[0] and n > number for r, n in listed):
+                del self._unlisted[key]  # its link goes; the same number later is asked afresh
+            return gone
 
     @property
     def failed(self) -> bool:
@@ -390,7 +393,8 @@ def _titles(folder: Path) -> tuple[dict[tuple[str, int], dict], dict[str, float]
             key = ("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"]))
             titles[key] = {"title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
                            "draft": r["pr_is_draft"] == "True"}
-            opened[key[0]] = max(opened.get(key[0], 0), when(r["pr_created_at"]))
+            with suppress(ValueError):  # a date it can't read is no evidence, not a broken file
+                opened[key[0]] = max(opened.get(key[0], 0), when(r["pr_created_at"]))
     return titles, opened
 
 

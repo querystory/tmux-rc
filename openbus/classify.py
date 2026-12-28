@@ -1139,7 +1139,7 @@ def _alone(text: str, number: int) -> bool:
         start -= 2 if text[max(start - 2, 0):start].lower() == "pr" else 0
         end = at + len(n)
         before = text[max(start - 1, 0):start]
-        if not any(c.isalnum() or c == "_" for c in (before, text[end:end + 1])):
+        if not any(c.isascii() and (c.isalnum() or c == "_") for c in (before, text[end:end + 1])):
             return True
         at = text.find(n, at + 1)
     return False
