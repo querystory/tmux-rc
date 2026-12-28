@@ -57,11 +57,10 @@ def test_advertise_scratch_only_when_opted_in(tmp_path, monkeypatch):
         run(["kill-pane", "-t", pane])
 
 
-def test_no_tmux_server_is_quiet_and_the_one_the_daemon_starts_has_it(tmp_path, monkeypatch,
-                                                                     caplog):
-    """After a reboot the daemon starts before any tmux server: nothing to tell, no
-    traceback. A server the daemon then starts has it in its first pane, which no later
-    set-environment could reach. A private socket nobody runs a server on."""
+def test_a_server_started_after_the_daemon_has_it(tmp_path, monkeypatch):
+    """After a reboot the daemon starts before any tmux server. One the daemon then starts
+    has it in its first pane, which no later set-environment could reach; one started by
+    hand is told on a tick. A private socket nobody runs a server on."""
     if not shutil.which("tmux"):
         pytest.skip("tmux is not installed")
     monkeypatch.setenv("TMUXRC_TMUX_SOCKET", f"tr-noserver-{uuid.uuid4().hex[:8]}")
@@ -84,8 +83,6 @@ def test_no_tmux_server_is_quiet_and_the_one_the_daemon_starts_has_it(tmp_path, 
     monkeypatch.setattr(server.Watcher, "stop", stop)
     monkeypatch.setattr(server.Watcher, "_pane_event", lambda *_a, **_k: None)  # no telemetry
     assert not tmux.server_running()
-    assert server._advertise_scratch() is False  # the watcher tells the next server
-    assert "Could not advertise" not in caplog.text
     out = tmp_path / "env"
 
     async def start():

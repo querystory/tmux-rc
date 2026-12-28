@@ -3668,9 +3668,8 @@ def _advertise_scratch() -> bool:
     try:
         for name, value in (_scratch_env() or {}).items():
             tmux.set_env(name, value)
-    except (subprocess.CalledProcessError, OSError) as error:  # OSError: no tmux binary
-        if not (isinstance(error, subprocess.CalledProcessError) and tmux.no_server(error)):
-            logger.warning("Could not advertise the scratch dir to tmux", exc_info=True)
+    except (subprocess.CalledProcessError, OSError):  # gone mid-tick, or no tmux binary
+        logger.warning("Could not advertise the scratch dir to tmux", exc_info=True)
         return False
     return True
 
