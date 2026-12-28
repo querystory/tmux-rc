@@ -71,6 +71,7 @@ test("answers drop their numbers only where that keeps them on one row, and get 
   try {
     const page = await demo.open(browser.PHONE, "light", "#pane=%2548");
     await page.locator("#options .ny-n").nth(1).waitFor();
+    await page.evaluate(() => addEventListener("error", (e) => (window.errors ??= []).push(e.message))); // a refit inside the observer is a resize loop
     const at = (width) => page.evaluate(async (width) => {
       const box = document.querySelector("#options"), frame = () => new Promise(requestAnimationFrame);
       box.style.width = width;
@@ -84,5 +85,6 @@ test("answers drop their numbers only where that keeps them on one row, and get 
       const { width: _, ...is } = await at(`${px}px`);
       assert.deepEqual(is, { numbers, oneRow }, `${px}px of ${width}`);
     }
+    assert.deepEqual(await page.evaluate(() => window.errors ?? []), []);
   } finally { await demo.close(); }
 });
