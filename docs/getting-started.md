@@ -21,9 +21,10 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 Open `http://127.0.0.1:18030/m` on that machine. The key powers the parse model (Gemini
 Flash Lite) behind pane summaries, Needs-you answers and copy blocks, and turns on chat and
-voice, with GPT-Realtime 2.1. The text of your panes then goes through OpenRouter to the models
-that read it: Google's, and in a voice call OpenAI's. For GPT-Live 1.2 instead, also set
-`OPENAI_API_KEY`: voice then goes straight to OpenAI, and the rest stays on OpenRouter.
+voice, with GPT-Live 1.2. The text of your panes then goes through OpenRouter to Google, and what
+a voice call says of them to OpenAI. If OpenRouter refuses the voice, attach an OpenAI key at
+[openrouter.ai/settings/integrations](https://openrouter.ai/settings/integrations), or set
+`OPENAI_API_KEY` as well: voice then goes straight to OpenAI, and the rest stays on OpenRouter.
 
 No key? This runs heuristics-only: basic activity and prompt detection, no summaries, answers,
 Chat or Voice.

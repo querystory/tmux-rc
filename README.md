@@ -30,13 +30,10 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 Then open <http://127.0.0.1:18030> in a browser on that machine. That one key turns on
 everything that needs a model: summaries, detected questions with answers you tap, chat, and
-voice with GPT-Realtime 2.1. The text of every pane on this tmux server then goes through
-OpenRouter to the model that reads it: Google's Gemini, and in a voice call GPT-Realtime.
-
-**Want GPT-Live 1.2 for voice?** Add a third line, before the last, with a key from
-[platform.openai.com](https://platform.openai.com/api-keys): `export OPENAI_API_KEY=your-key`.
-Voice then goes straight to OpenAI, and the rest stays on OpenRouter, which
-refuses GPT-Live on its own credits.
+voice with GPT-Live 1.2. The text of every pane on this tmux server then goes through
+OpenRouter to Google's Gemini, which reads it, and what a voice call says of them to OpenAI.
+If OpenRouter refuses the voice, attach an OpenAI key at
+[openrouter.ai/settings/integrations](https://openrouter.ai/settings/integrations).
 
 Nothing to watch yet? `tmux new -d -s work` starts a session. `uvx` comes with
 [`uv`](https://docs.astral.sh/uv/), and the [clone install](#install-it-from-a-clone) below
@@ -53,7 +50,7 @@ OpenRouter,** even if its key is set too.
 | --- | --- | --- |
 | `GEMINI_API_KEY` | summaries, answers, chat | a key from [aistudio.google.com](https://aistudio.google.com/apikey), no Google Cloud project. Google may use free-tier requests to improve its products: enable billing on the key for private work |
 | `GOOGLE_CLOUD_PROJECT` | the same, on Vertex AI, and Gemini voice | for an org that already bills AI through Google Cloud ([setup](#run)). It wins over a Gemini key |
-| `OPENAI_API_KEY` | voice with GPT-Live 1.2 | beside one of the two above, which it does not replace |
+| `OPENAI_API_KEY` | voice with GPT-Live 1.2, straight to OpenAI | beside one of the two above, or an OpenRouter key: it reads no panes itself |
 
 Chat and voice also want `TMUXRC_LIVE_MODE=1` here. `ANTHROPIC_API_KEY` or Azure OpenAI add
 more models to them, and any [compatible endpoint](#config-env), a local one included, can do
@@ -308,9 +305,9 @@ Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, checks and what m
 [Quick start](#quick-start) has the install commands; this section is the detail behind
 them. Prereqs: `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and a way to reach
 Gemini Flash Lite for the classification pass. The simplest is an **OpenRouter key**,
-`OPENROUTER_API_KEY`, used only while neither Google route nor a compatible endpoint is set. To reach Google directly
-instead, the simplest is a **Gemini API key**: get one
-at [aistudio.google.com](https://aistudio.google.com/apikey) and put `GEMINI_API_KEY=…` in
+`OPENROUTER_API_KEY`, used only while neither Google route nor a compatible endpoint is set.
+To reach Google directly instead, the simplest is a **Gemini API key**: get one at
+[aistudio.google.com](https://aistudio.google.com/apikey) and put `GEMINI_API_KEY=…` in
 `~/.config/tmux-rc/openai.env` (mode 600, outside every checkout; Quick start step 3 creates
 it), with no Google Cloud project needed. With no classifier configured at all, start the
 daemon with `TMUXRC_NO_LLM=1`: without it every classify attempt logs an error. The free tier works for trying it out, but Google may use free-tier requests to improve
@@ -323,10 +320,9 @@ key** rather than developer ADC (which expires and needs a browser reauth — se
 `GOOGLE_APPLICATION_CREDENTIALS` at the key file — an **absolute** path, since google-auth
 does not expand `~` (`.env.example` has the mint command).
 
-**Live Mode (voice) with GPT-Live:** set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1` (an
-OpenRouter key in use turns Live Mode on by itself, with GPT-Realtime 2.1), and
-voice uses `gpt-live-1.2` by default. Without the key it
-falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
+**Live Mode (voice) with GPT-Live:** set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1`, and
+voice uses `gpt-live-1.2` by default. An OpenRouter key in use needs neither: it turns Live
+Mode on and reaches the same voice. With no key for it, voice falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
 
 ```bash
 uv sync
