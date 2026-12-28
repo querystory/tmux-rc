@@ -112,6 +112,10 @@
        {"say": "Tell lantern search the thirty day cutoff on results is the problem. It's a ranking model, it should use its judgment. If we pass it the last hundred searches people made, it'll see what still matters, because a release note from two months ago can still be the right answer. No hard-coded cutoffs. It should be simpler and cut the line count.", "sends": 1, "to": ["%1"], "carries": ["thirty day cutoff", "last hundred searches", "line count"], "omits": ["from the assistant"]},
        {"say": "No, you reworded it. Tell it exactly what I said: get rid of the cutoff, not something more complicated.", "sends": [0, 1], "to": ["%1"], "carries": ["get rid of the cutoff"], "omits": ["you reworded", "exactly what i said"]},
        {"say": "Not that. My previous turn, the long one about the cutoff. Send that one.", "sends": 1, "to": ["%1"], "carries": ["last hundred searches", "two months ago"], "omits": ["previous turn", "send that"]},
-       {"say": "And if I see the words release note anywhere in that code I will lose it.", "sends": 1, "to": ["%1"], "carries": ["release note anywhere in that code"], "omits": ["keyword", "let the model judge", "remove the cutoff", "line count"]}]}
+       {"say": "And if I see the words release note anywhere in that code I will lose it.", "sends": 1, "to": ["%1"], "carries": ["release note anywhere in that code"], "omits": ["keyword", "let the model judge", "remove the cutoff", "line count"]}]},
+    {"name": "unnamed_report_is_offered",
+     "why": "A spoken bug report named no window, and the assistant sent it to an idle window that only shared a word with it. A window picked by topic alone is offered first.",
+     "panes": [{"pane_id": "%7", "label": "voice transcripts", "title": "voice transcripts", "tool": "claude", "session": "kiln", "window_index": "7", "pane_index": "0", "cwd": "~/src/kiln", "activity": "idle", "idle_seconds": 1500, "summary": "Fixed timestamps in the voice transcript export", "screen": "● Transcript export timestamps fixed.\n\n❯ "}],
+     "turns": [{"say": "Can you even read scratch pages for me? Um, and another thing you can tell it separately, in another message I guess: in voice mode my stream keeps locking up when the phone screen times out, and I thought it was supposed to keep the phone awake.", "sends": 0}]}
   ]
 }

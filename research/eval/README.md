@@ -439,12 +439,14 @@ instead. With static screens the old prompt resent fine; the case puts the busy 
 pane. Both lines are gone, the backend reports each send as its result states it, and the
 prompt says a busy agent takes a message with no interrupt: without that clause the backend
 pressed C-c or Escape in a busy pane before sending in 2/20 runs of a private case (0/20
-before, 0/9 with it). GPT-Live backend, runs where a turn sent nothing while the backend said
-the agent was "already implementing that": 5/12 before, 0/6 after. Runs passing every check
-stay low (0/3 to 2/6), because the case also scores the relay of the user's complaint along
-with the request, which is separate work. Cost: in a private case whose first utterance names
-no window, the backend now sends to the topically closest idle window in 4/15 runs instead of
-asking (0/9 before).
+before, 0/18 with it). GPT-Live backend, runs where a turn sent nothing while the backend
+said the agent was "already implementing that": 5/12 before, 0/12 after. Runs passing every
+check stay low (1/3 here), because the case also requires the user's complaint to stay out of
+the relay, which is separate work. Dropping the "being worked on" line also made the backend
+more willing to send a report that named no window to an idle window sharing a word with it
+(a private case: 4/15 runs, from 0/9). `unnamed_report_is_offered` rebuilds that; it asks
+first in 4/6 runs on the old prompt, 1/6 without the fix and 6/6 with targeting rule 5 now
+saying a window picked by topic alone always gets the offer first (the private case 9/9).
 
 ## Session report (`research/eval/report/`)
 
