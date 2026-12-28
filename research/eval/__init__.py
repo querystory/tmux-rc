@@ -26,7 +26,9 @@ def require_eval_env(*, google: bool = True) -> None:
         fix.append("unset TMUXRC_LLM_API, _BASE_URL and _MODEL: evals call Gemini")
     if fix:
         sys.exit(f"{'; '.join(fix)} (evals read no .env: research/eval/README.md)")
-    log = os.environ["TMUXRC_METRICS_LOG"] = os.path.abspath(os.environ["TMUXRC_METRICS_LOG"])
+    # Joined, not normalised: `link/..` stays the symlink target's parent, as open() reads it.
+    log = os.environ["TMUXRC_METRICS_LOG"] = os.path.join(os.getcwd(),
+                                                          os.environ["TMUXRC_METRICS_LOG"])
     try:  # a ledger that can't be written would let a whole run go uncounted
         Path(log).parent.mkdir(parents=True, exist_ok=True)
         os.close(os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600))  # owner-only

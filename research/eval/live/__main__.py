@@ -156,7 +156,7 @@ def main() -> int:
         load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
     rates, unpriced = _rates(args.model)
     model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
-    if why := model.unavailable:
+    if model.backend != "anthropic" and (why := model.unavailable):  # its SDK takes a token too
         ap.error(why)
     require_eval_env(google=model.backend == "vertex-chat")
     load = live._load_prompt

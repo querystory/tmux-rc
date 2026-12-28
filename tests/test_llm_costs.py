@@ -214,6 +214,7 @@ def test_an_empty_reply_is_still_billed(lines, monkeypatch, call):
 
 
 def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
+    monkeypatch.delenv("TMUXRC_LIVE_MODELS", raising=False)
     assert live_rates(gpt_live.BACKEND).text_out > live_rates(gpt_live.BACKEND).text_in > 0
     assert live_rates("gemini-3.1-flash-lite")[:2] == (0.25, 1.50)  # its list price, priced
     assert not any(live_rates("example-unlisted"))
