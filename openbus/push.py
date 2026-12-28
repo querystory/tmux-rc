@@ -273,10 +273,6 @@ class PushSender:
         # a tap brings forward without opening its address (/api/push/sent, app.js): as many
         # as a phone is likely to still be showing.
         self._delivered: deque[dict] = deque(maxlen=200)
-        # (endpoint, tag) -> the alert with buttons that Apple relay last took (_deliver),
-        # and the alerts a re-send may still refresh (retain)
-        self._shown: dict[tuple, str] = {}
-        self._live: set = set()
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -330,30 +326,10 @@ class PushSender:
 
     def _deliver(self, subscription: dict, payload: dict, private: str) -> bool:
         # A quiet re-send refreshes a held ask's buttons and wording. Safari shows no
-        # buttons, and iOS shows every push as a new banner, so an Apple device whose relay
-        # took the alert it refreshes keeps that alert's wording rather than get it again.
-        shown, alert = (subscription["endpoint"], payload.get("tag")), payload.get("alert")
-        apple = _apple(subscription) and alert
-        if apple and payload.get("silent") and (
-                self._shown.get(shown) == alert or alert not in self._live):
+        # buttons, and iOS shows every push as a new banner, so an Apple device keeps the
+        # first alert's wording (best effort: one whose relay refused it misses the update).
+        if payload.get("silent") and _apple(subscription):
             return False
-        sent = self._webpush(subscription, {k: v for k, v in payload.items() if k != "alert"},
-                             private)
-        if apple and sent:
-            with self._state_lock:
-                self._shown[shown] = alert
-        return sent
-
-    def retain(self, alerts: set) -> None:
-        """Keep the receipts of only `alerts` (the ones a re-send may still refresh), on
-        devices still subscribed."""
-        endpoints = {item["endpoint"] for item in self.store.subscriptions()}
-        with self._state_lock:
-            self._live = alerts  # a re-send still queued for an ended one is no news
-            self._shown = {key: alert for key, alert in self._shown.items()
-                           if alert in alerts and key[0] in endpoints}
-
-    def _webpush(self, subscription: dict, payload: dict, private: str) -> bool:
         try:
             # pywebpush mutates this dict with endpoint-specific aud/exp claims,
             # so every endpoint receives the independent copy returned by the store.
@@ -424,12 +400,11 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         "subject": question.get("subject") if question else None,
         # The body is the restatement: one that arrives late (a retried call) re-notifies.
         # An ask that only repeats the prompt is the same body, and the model drops and
-        # restores such an ask between reads: hashed as itself, each read was a new ask
-        # (whose quiet re-send also happened to re-mint buttons for a screen moved on;
-        # like any unchanged ask's, they now open the app once output moves under them).
+        # restores such an ask between reads: hashed as itself, each read was a new ask.
+        # (A prompt quoted off the terminal keeps its wrapping, so words are compared.)
         # A menu approval's ask is what verifies it (evaluate): it always counts.
         "ask": question.get("ask") if question and (
-            _words(question.get("ask")) != _words(question.get("prompt"))
+            str(question.get("ask")).split() != str(question.get("prompt")).split()
             or (question.get("answer_style") == "menu" and is_approval(question))) else None,
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
@@ -610,11 +585,6 @@ def _mtime(path: Path) -> int | None:
         return None
 
 
-def _words(value) -> str:
-    """Text as one line: a prompt quoted off the terminal keeps its padding and wrapping."""
-    return " ".join(str(value).split())
-
-
 def _push_text(value, limit: int) -> str:
     """Bound encrypted payload size while keeping the full question in the deep link."""
     text = str(value or "").strip()
@@ -643,7 +613,6 @@ class PushManager:
         # pane key -> the prompt, command and input generation its shown buttons answer,
         # their fp, nonce and its expiry, whether no other question was read since, and screen
         self._held: dict[str, tuple] = {}
-        self._alerts: dict[str, str] = {}  # the held ask's first push, which its re-sends refresh
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -925,10 +894,6 @@ class PushManager:
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}
-            self._alerts = {k: v for k, v in self._alerts.items() if k in self._held}
-            # an alert another question has interrupted is never refreshed again
-            self.sender.retain({alert for key, alert in self._alerts.items()
-                                if self._held[key][4]})
             for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
@@ -961,8 +926,8 @@ class PushManager:
             items = (question or {}).get("items") or []
             # str(): raw model fields are unvalidated, and one bad headline must not stall
             # every pane's notifications.
-            lines = [_words((question or {}).get("ask") or (question or {}).get(
-                "prompt") or pane.get("headline") or "Needs your attention"), *items]
+            lines = [(question or {}).get("ask") or (question or {}).get(
+                "prompt") or pane.get("headline") or "Needs your attention", *items]
             if (subject := (question or {}).get("subject")) and (
                     len("\n".join(map(str, lines))) + len(str(subject)) < PUSH_BODY_MAX):
                 lines.insert(1, subject)
@@ -1031,7 +996,6 @@ class PushManager:
                 "tag": f"block:{pane_id}",
                 "url": url,
                 "nonce": nonce,
-                "alert": self._alerts.get(key) if quiet else nonce,
                 "silent": quiet,
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
@@ -1056,7 +1020,6 @@ class PushManager:
                 self.store.tell(key, turn)
                 self._asked[asked] = now
                 if offered:
-                    self._alerts[key] = payload["alert"]
                     # a quiet refresh keeps the heading the held ask was last read with
                     self._held[key] = ((*same[:4], same[4] or shown[0][4]) if quiet else same,
                                        fp, nonce, now + NONCE_SECONDS, True,

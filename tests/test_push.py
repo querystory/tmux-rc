@@ -87,9 +87,6 @@ class Sender:
     def close(self):
         pass
 
-    def retain(self, alerts):
-        self.live = alerts
-
 
 def held(command="ls", **fields):
     """A held approval menu with its widget rows (read off box(command), as classify reads
@@ -272,67 +269,37 @@ def test_sender_vapid_contact_default_and_override(monkeypatch, override):
     sent = []
     monkeypatch.setattr(push, "webpush", lambda **kwargs: sent.append(kwargs))
     sender = object.__new__(push.PushSender)
-    sender._webpush(subscription(), {"title": "Question"}, "test-key")
+    sender._deliver(subscription(), {"title": "Question"}, "test-key")
     assert len(sent) == 1
     assert sent[0]["vapid_claims"]["sub"] == (override or "mailto:tmux-rc@openbus.io")
 
 
 def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, monkeypatch):
-    sent, missed = [], subscription("https://web.push.apple.com/Q3/missed")
-    bare = "https://web.push.apple.com/Q2/no-origin"
-
-    def webpush(**kwargs):
-        endpoint, data = kwargs["subscription_info"]["endpoint"], json.loads(kwargs["data"])
-        if (endpoint, data.get("nonce")) in {(missed["endpoint"], "n"), (bare, "d")}:
-            raise push.WebPushException("relay down")
-        sent.append((endpoint, data))
-
-    monkeypatch.setattr(push, "webpush", webpush)
+    sent = []
+    monkeypatch.setattr(push, "webpush", lambda **kwargs: sent.append(
+        (kwargs["subscription_info"]["endpoint"], json.loads(kwargs["data"]))))
     manager = push.PushManager.__new__(push.PushManager)
     manager.store = push.PushStore(tmp_path / "push.json")
     manager.subscribe(subscription(), "https://app.example.org")
     manager.subscribe(subscription("https://fcm.googleapis.com/fcm/send/x"), "https://app.example.org")
-    manager.subscribe(subscription(bare))
+    manager.subscribe(subscription("https://web.push.apple.com/Q2/no-origin"))
     payload = {"title": "Question", "body": "Ship it?", "tag": "block:%7", "url": "/m#pane=%257",
                "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
-    chat = {"title": "Question", "body": "Ship it?", "tag": "chat", "url": "/m", "chat": "card",
-            "actions": []}
-    # A quiet re-send refreshes an alert's buttons: Safari shows none and an iPhone banners
-    # every push, so it reaches only the devices that show buttons, or an iPhone whose
-    # relay missed the alert it refreshes (whatever it took before under the tag).
-    quiet = [{**payload, "silent": True, "nonce": nonce} for nonce in "qr"]
-    down, other = {**payload, "nonce": "d"}, {**payload, "tag": "block:%8", "nonce": "o"}
-    devices = [*manager.store.subscriptions(), missed]
-    sender = push.PushSender(Store(devices[0]))
-    sender.retain({"n", "d", "o"})  # the alerts a re-send may still refresh
-    try:
-        for body in (payload, *quiet):
-            for item in devices:
-                sender._deliver(item, {**body, "alert": "n"}, "test-key")
-            if body is payload:  # and another pane's alert, to the first iPhone
-                sender._deliver(devices[0], {**other, "alert": "o"}, "test-key")
-        for body in (down, {**quiet[0], "nonce": "s"}):
-            sender._deliver(devices[2], {**body, "alert": "d"}, "test-key")
-        for item in devices[:3]:
-            sender._deliver(item, chat, "test-key")
-        delivered = [len(sender.delivered(item["endpoint"])) for item in devices[:3]]
-        sender.retain({"n", "o"})  # receipts last only while their alert and device do
-        assert sender._shown == {(devices[0]["endpoint"], "block:%7"): "n",
-                                 (devices[0]["endpoint"], "block:%8"): "o"}
-        sender.retain({"o"})  # and a re-send queued for an ended alert reaches no iPhone
-        assert not sender._deliver(missed, {**quiet[0], "alert": "n"}, "test-key")
-    finally:
-        sender.close()
+    sender = object.__new__(push.PushSender)
+    for item in manager.store.subscriptions():
+        sender._deliver(item, payload, "test-key")
+        sender._deliver(item, {**payload, "chat": "card"}, "test-key")
+        # a quiet button refresh: Safari shows no buttons and iOS banners every push
+        sender._deliver(item, {**payload, "silent": True}, "test-key")
     declarative = {"web_push": 8030, "notification": {
         "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
-    apple, fcm = subscription()["endpoint"], "https://fcm.googleapis.com/fcm/send/x"
-    elsewhere = (apple, {"web_push": 8030, "notification": {
-        **declarative["notification"], "tag": "block:%8"}})
-    assert sent == [(apple, declarative), (fcm, payload), (bare, payload), elsewhere,
-                    (fcm, quiet[0]), (missed["endpoint"], quiet[0]), (fcm, quiet[1]),
-                    (bare, {**quiet[0], "nonce": "s"}), (apple, chat), (fcm, chat), (bare, chat)]
-    assert delivered == [2, 3, 2]  # each push a tap may come back from is recorded
+    assert sent == [(subscription()["endpoint"], declarative),
+                    (subscription()["endpoint"], {**payload, "chat": "card"})] + [
+        ("https://fcm.googleapis.com/fcm/send/x", body)
+        for body in (payload, {**payload, "chat": "card"}, {**payload, "silent": True})] + [
+        ("https://web.push.apple.com/Q2/no-origin", body)
+        for body in (payload, {**payload, "chat": "card"})]
 
 
 def test_option_mapping_matches_card_semantics():
@@ -1353,10 +1320,6 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
     settle("ferns anew", "t7")  # the same words, other choices: a new question
     assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 5 + [False] * 5
-    alert = None
-    for payload in rig.payloads:  # each quiet re-send names the alert it refreshes
-        alert = alert if payload["silent"] else payload["nonce"]
-        assert payload["alert"] == alert
 
 
 @pytest.mark.parametrize("tapped", ["ls", "pwd"])
@@ -1366,15 +1329,13 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
     ask out on the next, while a background agent's output keeps the screen moving. The
     phone shows the same words either way: one push, whose buttons answer only off the
     screen they were read from."""
-    prompt = "Shall I water the ferns?"
-    subject = "s" * (push.PUSH_BODY_MAX - len(prompt) - 2)  # fits only beside the bare prompt
+    prompt = "Shall I water\n  the ferns?"  # quoted off the terminal, wrapping and all
     for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
-        question = {"prompt": prompt.replace(" the ", "\n  the ") + "   ", "subject": subject,
-                    "answer_style": "text", "options": ["Yes", "No"],
-                    **({"ask": prompt} if read % 2 else {})}  # the prompt keeps its wrapping
+        question = {"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
+                    **({"ask": " ".join(prompt.split())} if read % 2 else {})}
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
-    assert [p["body"] for p in rig.payloads] == [f"{prompt}\n{subject}"]
+    assert [p["body"] for p in rig.payloads] == [prompt]
     _screen[0] = box(tapped)
     if tapped == "ls":  # the screen its buttons were read off
         assert rig.service.answer(rig.payloads[0]["nonce"], 0) == ("%1", "Yes")
@@ -1393,15 +1354,6 @@ def test_an_approval_restated_as_its_prompt_loses_its_buttons_with_the_restateme
     with pytest.raises(ValueError, match="expired"):
         rig.service.answer(rig.payloads[0]["nonce"], 0)
     assert sent == []
-
-
-def test_a_hold_another_question_interrupted_is_refreshed_no_more(rig):
-    """The sender drops a re-send still queued for it (PushSender.retain)."""
-    rig.settle(waiting(held("ls")))
-    rig.settle(scans=1)
-    assert rig.sender.live == {rig.payloads[0]["nonce"]}
-    rig.settle(waiting(held("du")), scans=1)
-    assert rig.sender.live == set()
 
 
 def test_another_command_between_two_alike_ends_the_button_hold(rig):
