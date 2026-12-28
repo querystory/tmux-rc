@@ -431,13 +431,15 @@ assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
 old code): when it misses, it asks which window was meant and sends nothing.
 
 `resend_my_words_not_yours` comes from a Dec 28 session: Live said it would pass an idea
-along, and later said it would resend the user's previous turn, and sent nothing either time.
-Each time the target agent was already at work on the topic, and the backend, told never to
-repeat a completed action, read that screen as the message having landed and reported the
-agent's plan instead. The case puts that screen on the pane. GPT-Live backend, three runs:
-turns that sent what they should, 0/3 to 3/3 (the backend now repeats a send only when asked,
-and says when it sent nothing); the remaining relay misses forward the user's complaint to the
-assistant along with the request.
+along, and later that it would resend the user's previous turn, and sent nothing either time.
+Each time the target agent was already at work on the topic, and the prompt told the backend
+to leave a message alone once it was "being worked on" and never to repeat a completed action,
+so it read the agent's plan as the message having landed and reported that plan instead. With
+static screens the old prompt resent fine; the case puts the busy screen on the pane. GPT-Live
+backend: runs where a turn sent nothing while the backend said the agent was "already
+implementing that", 5/12 to 0/9. The prompt now treats only a send's own result as delivery and
+sends again whenever asked. Runs passing every check, 1/12 to 5/9: the rest forward the user's
+complaint to the assistant along with the request, or send twice on the resend.
 
 ## Session report (`research/eval/report/`)
 
