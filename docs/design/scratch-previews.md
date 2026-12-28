@@ -96,8 +96,10 @@ leaves the list, and a spent Restore offer leaves the dashboard. Without a page 
 spent offer goes Back to where its button opened it from, if nothing has happened since.
 Anything else (Restore returned to by Back or Forward, opened by itself, or by a link) turns
 it into the dashboard in place: what is ahead of such an entry can't be known, and a Back
-from it would leave Forward bouncing off the spent offer. The browser's own Back does the
-same as the page's, after undoing any links followed inside the page.
+from it would leave Forward bouncing off the spent offer. For a page opened from inside the
+app, the browser's own Back does the same as the page's, after undoing any links followed
+inside it; a page reached by a link from elsewhere has no entry of its own, so the browser's
+Back goes back to where that link was.
 
 What the view beneath asks for itself (a pane's terminal stream, activity and report, pull
 request lookups and the board's refresh) pauses while the page covers it, as for a hidden tab,

@@ -198,6 +198,16 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.goForward(); assert.equal(page.url(), "about:blank"); // and Forward still reaches the other page
       await page.context().close();
     });
+    await t.test("a page back from the back/forward cache asks Restore again at once", async () => {
+      let spent = false;
+      const page = await open("#view=dashboard", (p) => p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue()));
+      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      spent = true;
+      await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
+      await page.waitForFunction(() => location.hash === "#view=dashboard", null, { timeout: 5000 }); // not at the next minute's recheck
+      await page.context().close();
+    });
     await t.test("a page over the PR board pauses its refresh until it closes", async () => {
       let board = 0, loaded;
       const page = await open("#view=prs", async (p) => {
