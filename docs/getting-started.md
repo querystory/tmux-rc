@@ -24,8 +24,12 @@ Flash Lite) behind pane summaries, Needs-you answers and copy blocks, and turns 
 voice. The text of your panes then goes through OpenRouter to Google; in a voice call, what you
 say and what is said back goes to OpenAI too.
 
-No key? `TMUXRC_NO_LLM=1` in its place runs heuristics-only: basic
-activity and prompt detection, no summaries or answers.
+No key? This runs heuristics-only: basic activity and prompt detection, no summaries, answers,
+Chat or Voice.
+
+```bash
+TMUXRC_NO_LLM=1 TMUXRC_LIVE_MODE=0 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+```
 
 ## Use your own provider keys directly
 

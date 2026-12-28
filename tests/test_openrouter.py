@@ -308,43 +308,45 @@ def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(
     assert "Start a new call and say it again" in got[-1]["message"]
 
 
-def test_captions_join_as_said_and_a_stuck_phone_does_not_cut_them_short(monkeypatch):
+def test_captions_join_as_said_however_slow_the_phone(monkeypatch):
     """A line breaks only at a pause the clock shows (half a path is not a line of its own),
-    whatever the voice says in between; and quiet while the phone holds up reading isn't quiet."""
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 1.5)
-    s = relayed(Client(), [{**heard(words, at=at), "end_ms": end} for words, at, end in (
-        ("Read /tmp/pro", 0, 1700), ("ject/", 1700, None), ("report", 3700, 4000),
-        ("Then stop", 9000, 9500))])
-    s.ws.events.insert(3, {
-        **heard("Sure.", at=9900), "type": "session.output_transcript.delta"})
-    free, last, show = asyncio.Event(), asyncio.Event(), s.browser.send_json
+    whatever the voice says in between. The phone takes nothing here, and past what is held for
+    it the call ends and says so."""
+    late = asyncio.Event()
 
     class Trailing(Wire):
         async def __aiter__(self):
             async for raw in super().__aiter__():
                 if "Then stop" in raw:
-                    await last.wait()
+                    await late.wait()
                 yield raw
-    s.ws = Trailing(s.ws.events)
+            await asyncio.Event().wait()
+    s = relayed(Client())
+    s.ws = Trailing([{**heard(words, at=at), "end_ms": end} for words, at, end in (
+        ("Read /tmp/pro", 0, 1700), ("ject/", 1700, None), ("report", 3700, 4000),
+        ("Then stop", 9000, 9500))])
+    s.ws.events.insert(3, {
+        **heard("Sure.", at=9900), "type": "session.output_transcript.delta"})
+
+    async def stuck(_message):
+        await asyncio.Event().wait()
+    s.browser.send_json = stuck
 
     async def go():
-
-        async def stuck(message):
-            await free.wait()
-            await show(message)
-        s.browser.send_json = stuck
         receiver = asyncio.create_task(s.receive())
-        await asyncio.sleep(0.05)
         request = asyncio.create_task(s._request(9800))
-        await asyncio.sleep(0.6)
-        free.set()
         await asyncio.sleep(0.2)
-        assert not request.done()  # its last words may still be behind the phone, and are
-        last.set()
-        with pytest.raises(G.ProviderError, match="connection_closed"):
-            await receiver
-        return await request
+        late.set()
+        text = await request
+        receiver.cancel()
+        await asyncio.gather(receiver, return_exceptions=True)
+        return text
     assert asyncio.run(go()) == s.REQUEST + "\nUser: Read /tmp/project/report\nThen stop"
+
+    s = relayed(Client(), [heard("a"), heard("b")])
+    monkeypatch.setattr(s, "INBOX_MAX", 1)
+    with pytest.raises(G.ProviderError, match="phone_too_slow"):
+        asyncio.run(s.receive())
 
 
 def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):

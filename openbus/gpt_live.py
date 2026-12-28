@@ -52,6 +52,7 @@ OPENROUTER_SAYS = {
     "credit_balance_exhausted": "Voice is out of credits at OpenAI, which serves it. If your "
                                 "OpenRouter account has your own OpenAI key attached, top that "
                                 "key up or remove it",
+    "phone_too_slow": "The phone's connection could not keep up with the call. Start a new one",
     "voice_time_missing": "The voice service lost its place, so your last request may not have "
                           "been done. Start a new call and say it again",
 }
@@ -418,7 +419,6 @@ class Session:
                 "session.output_transcript.delta",
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
-                self.said(role, event)  # before the phone's copy, which can be slow to send
                 start = clock(event, "start_ms") or 0
                 # Display grouping only: never use transcript timing to trigger tools.
                 new = start - self.caption_end.get(role, start) > 1500
@@ -487,9 +487,6 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
-    def said(self, role, event):
-        """Words of the conversation: the managed backend is given them by GPT-Live itself."""
-
     def handed_off(self, event):
         """A delegation: the managed backend has already begun on it."""
 
@@ -553,15 +550,14 @@ class Relayed(Session):
                "asks for in it.]")
     UNHEARD = ("This request was not heard clearly, so nothing was done. If the one before it "
                "doesn't cover it, ask the user to say it again.")
+    INBOX_MAX = 1000
     APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
 
     def __init__(self, ws, browser, watcher, meter, chat):
         super().__init__(ws, browser, watcher, meter)
         self.chat = chat
         self.dialog = []  # captions no request has taken: (start, role, words, landed, end)
-        # Silence counts only while captions are read: since when they have been, without being
-        # held up by a slow phone. Infinity while one is being passed on.
-        self.reading_since = 0.0
+        self.inbox = asyncio.Queue()  # what the voice service sent, for receive to pass on
         self.taken = 0  # the clock up to which requests have been taken
 
     async def send_text(self, text, images=()):
@@ -589,12 +585,34 @@ class Relayed(Session):
             self.dialog.append(
                 (start, role, event["delta"], time.monotonic(), clock(event, "end_ms")))
 
+    async def _read(self):
+        """Read the voice service on its own, so a slow phone never delays a caption: silence
+        is then the user's."""
+        try:
+            async for raw in self.ws:
+                event = json.loads(raw)
+                if event.get("type") == "session.input_transcript.delta":
+                    self.said("user", event)
+                elif event.get("type") == "session.output_transcript.delta":
+                    self.said("model", event)
+                if self.inbox.qsize() >= self.INBOX_MAX:
+                    raise ProviderError({"code": "phone_too_slow"})
+                self.inbox.put_nowait(raw)
+        finally:
+            self.inbox.put_nowait(None)
+
     async def _incoming(self):
-        async for raw in self.ws:
-            since, began, self.reading_since = self.reading_since, time.monotonic(), math.inf
+        while (raw := await self.inbox.get()) is not None:
             yield raw
-            now = time.monotonic()
-            self.reading_since = now if now - began > 0.1 else since
+        await self.reader  # raises what stopped it
+
+    async def receive(self):
+        self.reader = asyncio.create_task(self._read())
+        try:
+            await super().receive()
+        finally:  # close() reads the rest itself
+            self.reader.cancel()
+            await asyncio.gather(self.reader, return_exceptions=True)
 
     def handed_off(self, event):
         # Without its place, whose words are whose can't be told from here on, so the call ends
@@ -612,8 +630,7 @@ class Relayed(Session):
         def settled():
             landed = [when for start, role, words, when, _ in self.dialog
                       if role == "user" and start < at and words.strip()]
-            return landed and (min(time.monotonic(), deadline)
-                               - max(landed[-1], self.reading_since)) >= self.SETTLED_SECONDS
+            return landed and min(time.monotonic(), deadline) - landed[-1] >= self.SETTLED_SECONDS
 
         deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
         while not (whole := settled()):
