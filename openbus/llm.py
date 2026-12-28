@@ -168,9 +168,10 @@ def destination(endpoint) -> str:
     if endpoint is not None:
         return f"{endpoint.api}:{hashed(endpoint.base_url.geturl())}"
     if provider() == "vertex":
-        # Blank, the SDK falls back to GOOGLE_CLOUD_LOCATION.
+        # Blank, the SDK falls back to GOOGLE_CLOUD_LOCATION, and routes a gateway differently
+        # than for a region given: "~" keeps the two apart.
         region = (os.environ.get("VERTEX_AI_REGION_GEMINI", "global")
-                  or os.environ.get("GOOGLE_CLOUD_LOCATION", ""))
+                  or "~" + os.environ.get("GOOGLE_CLOUD_LOCATION", ""))
         return (f"vertex:{os.environ['GOOGLE_CLOUD_PROJECT']}:{region}:"
                 f"{hashed(os.environ.get('GOOGLE_VERTEX_BASE_URL', ''))}")
     # The SDK's own overrides, both.

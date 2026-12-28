@@ -58,8 +58,8 @@ def load(path: str, kind: str) -> tuple[list[dict], float | None, int]:
             for line in f:
                 try:
                     rec = json.loads(line)
-                except ValueError:
-                    continue  # cut off by a crash mid-write
+                except (ValueError, RecursionError):
+                    continue  # cut off by a crash mid-write, or damaged
                 if isinstance(rec, dict) and "system" in rec:
                     if isinstance(rec["system"], str) and isinstance(rec.get("prompt"), str):
                         prompts[rec["prompt"]] = rec["system"]
@@ -91,8 +91,8 @@ def lines(output) -> list[str]:
 def home(model: str, dest: str) -> str:
     """The Vertex project and region a call on `model` goes to, from `dest`'s
     ("vertex:P:R:...") unless the name carries its own ("projects/P/locations/R/...")."""
-    if model.startswith("projects/"):
-        return model.partition("/publishers/")[0]
+    if model.startswith("projects/"):  # a publisher model or a tuned endpoint alike
+        return "/".join(model.split("/")[:4])
     project, region = dest.split(":")[1:3]
     return f"projects/{project}/locations/{region}"
 

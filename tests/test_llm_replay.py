@@ -32,7 +32,7 @@ def capture(tmp_path):
     rows.append({**_call(0, None), "kind": "summary", "output": "x"})
     rows += [None, {"kind": "parse"}]  # valid JSON, not capture lines
     path.write_bytes(("".join(json.dumps(r) + "\n" for r in rows) + '{"cut off\n').encode()
-                     + b'{"damaged": "\xff"}')
+                     + b'{"damaged": "\xff"}\n' + b"[" * 100_000)
     return path
 
 
@@ -120,6 +120,7 @@ def test_calls_from_elsewhere_or_without_their_prompt_never_go_out(tmp_path, ask
     ("m", "projects/garden/locations/global/publishers/google/models/n", True),  # same place
     ("m", "projects/b/locations/global/publishers/google/models/n", False),  # project b's
     ("projects/b/locations/global/publishers/google/models/m", "m", False),
+    ("projects/garden/locations/global/endpoints/42", "m", True),  # a tuned model, same place
 ])
 def test_a_vertex_model_change_stays_in_its_project(tmp_path, ask, captured, candidate, sent):
     path = tmp_path / "capture.jsonl"
@@ -270,3 +271,14 @@ def test_a_billed_failure_counts_toward_the_cost(tmp_path, ask, monkeypatch, cap
     assert "1 replayed" in out and "2 failed" in out
     assert "total $0.0040 -> $0.0030" in out  # two billed calls, and not the one never answered
     assert "left out of the costs" not in out
+
+
+def test_a_blank_region_is_not_the_region_it_falls_back_to(monkeypatch):
+    """The SDK routes a gateway differently for the two, so a replay must not mix them."""
+    monkeypatch.setattr(llm, "provider", lambda: "vertex")
+    monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "garden")
+    monkeypatch.setenv("GOOGLE_CLOUD_LOCATION", "r1")
+    monkeypatch.setenv("VERTEX_AI_REGION_GEMINI", "")
+    blank = llm.destination(None)
+    monkeypatch.setenv("VERTEX_AI_REGION_GEMINI", "r1")
+    assert blank != llm.destination(None)
