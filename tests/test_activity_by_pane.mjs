@@ -74,7 +74,7 @@ demoTest("a resize past the phone breakpoint redraws the time axis for it", asyn
   await page.waitForFunction(() => document.querySelector("#dash-page .af-axis span").textContent === "00:00");
 });
 
-demoTest("a tap on a chart control's caption stays on the dashboard; one on the card's title opens By pane", async (api) => {
+demoTest("a tap on a chart control's caption or padding stays on the dashboard; one on the card's title opens By pane", async (api) => {
   const page = await api.open({ width: 1440, height: 900 }, "light", "#view=dashboard");
   await page.waitForSelector("#activity-card");
   await page.locator("#activity-card").scrollIntoViewIfNeeded();
@@ -84,6 +84,7 @@ demoTest("a tap on a chart control's caption stays on the dashboard; one on the 
   await page.locator("#activity-card .fleet-line-key", { hasText: "Avg" }).click();
   await page.locator("#activity-card .fleet-goal").click();
   await page.locator("#activity-card .fleet-goal.editing > span").click();
+  await page.locator('#activity-card .fleet-seg[aria-label="History range"]').click({ position: { x: 1, y: 12 } }); // its left padding, beside the first button
   assert.doesNotMatch(await hash(), /view=panes/);
   await page.locator("#activity-card h3").click();
   await page.waitForFunction(() => location.hash.includes("view=panes"));
