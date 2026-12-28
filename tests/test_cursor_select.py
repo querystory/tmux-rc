@@ -239,22 +239,29 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
                    rows) is None  # the marker is on an input, not a numbered row
     wrap = ROAST.replace("Extra dark", "Extra da\n     rk")
     assert pointed(wrap, rows) == 2
-    assert pointed(wrap, [*rows[:2], "Extra da"]) is None  # cut short where it wraps
+    assert pointed(wrap + "\n     nearly charcoal", rows) == 2  # and a description under it
     assert pointed(ROAST.replace("  1. Light", "› 1. Light"), rows) is None  # two markers
     allow = ROAST.replace("Light (default)", "Allow, and keep")
     assert pointed(allow, ["Allow", *rows[1:]]) is None  # a mark is no end of a label
-    # Descriptions under the titles: no label is checked, and a misread binds nothing.
-    described = ROAST.replace("Extra dark", "Extra dark\n     Nearly charcoal")
-    assert pointed(described, rows) is None
-    assert "picker" not in _cursor(described, asked, rows, 1, CODEX_PANE)
-    assert "picker" in _cursor(described, asked, rows, 2, CODEX_PANE)
-    # A row the model left out: the marker cannot be mapped onto its list, so none binds.
+    # A row the model left out: its list cannot be mapped onto the rows, and a reading
+    # binds only with its whole label on the marked row.
     assert "picker" not in _cursor(ROAST, asked, rows[:2], 1, CODEX_PANE)
+    assert "picker" in _cursor(ROAST, asked, rows[1:], 1, CODEX_PANE)
+    assert "picker" not in _cursor(ROAST.replace("Extra dark", "Dark roast"), asked,
+                                   ["Dark", "Light (default)"], 0, CODEX_PANE)
+    # The marker on an unnumbered row under numbered ones still has to hold the label.
+    cancel_marked = ROAST.replace("› 3.", "  3.") + "\n› Cancel"
+    assert "picker" not in _cursor(cancel_marked, asked, rows, 1, CODEX_PANE)
     # A gap is a description column only where another row's description lines up.
     run = "  Pick one\n\n› 1. Run  without limits\n  2. Preview\n\n  ↑↓ move · enter choose"
     assert "pointed" not in _cursor(run, "Pick one", ["Run", "Preview"], 0, CODEX_PANE)
     table = run.replace("Run  ", "Run    ").replace("2. Preview", "2. Show   what it does")
     assert _cursor(table, "Pick one", ["Run", "Show"], 0, CODEX_PANE)["pointed"] == 0
+    # Rows 9 and 10 line their descriptions up on screen, though their numbers differ.
+    nine = "  Pick one\n\n" + "".join(f"  {i}. Plain\n" for i in range(1, 9)) + (
+        "  9. Pale    first roast\n› 10. Peak   second roast\n\n  ↑↓ move · enter choose")
+    peaks = ["Plain"] * 8 + ["Pale", "Peak"]
+    assert _cursor(nine, "Pick one", peaks, 8, CODEX_PANE)["pointed"] == 9
     # Mixed widths line up by screen cells; a labelled row the model reordered binds nothing.
     wide = table.replace("Run    without", "深煎り  without").replace("w   what", "w    what")
     assert _cursor(wide, "Pick one", ["深煎り", "Show"], 0, CODEX_PANE)["pointed"] == 0
