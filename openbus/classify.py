@@ -222,18 +222,20 @@ _OMP_NOT_ASKING_RE = re.compile(
 # or beside a foreground `python3 server.py`, has a group of its own and proves nothing.
 # A shell without job control keeps its background jobs in its group but points their
 # stdin at /dev/null, so a shell's walk also counts only processes reading the pane's
-# terminal. An interpreter in front is itself the foreground job, so its walk keeps an
-# agent reading a pipe (`printf task | node …/claude -p`).
+# terminal or a pipe in front (`claude -p … | codex exec -` shows codex, so that pipeline
+# names two agents and proves neither). An interpreter in front is itself the foreground
+# job, so its walk keeps any agent in it (`printf task | node …/claude -p`).
 # The outermost agent wins: omp running `codex exec` is still omp. Different agents side by
 # side (a wrapper running `claude` and `codex` both) prove neither, so the model decides. omp's
 # title outlives omp, so it proves omp only with a live omp process under the pane.
 def _members(pid: str, group: str | None = None, *, tty: str | None = None) -> list[str]:
     """`pid` and its descendants, each before its own; given the terminal's foreground
     `group`, only those running in it, and its `tty`, only those reading it (by its own
-    name or as /dev/tty, which in that group is the same terminal)."""
+    name or as /dev/tty, which in that group is the same terminal) or a pipe."""
     return [p for p in processes(pid) if group is None or (
         (st := proc_stat(p))[2:3] == [group] and st[0] not in "TtZ"  # stopped or dead
-        and (tty is None or proc_stdin(p) in {tty, "/dev/tty"}))]
+        and (tty is None or (fd0 := proc_stdin(p)) in {tty, "/dev/tty"}
+             or fd0.startswith("pipe:")))]
 
 
 def _programs(pid: str) -> list[str]:
