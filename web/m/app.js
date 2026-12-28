@@ -1013,7 +1013,7 @@ function viewerFrame(href, title) {
   viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
 }
 // Back at the page opened, whose composer a page navigated to had put away.
-const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe"); viewerFrame(src, title); if (!viewerTo) findMaker(src); };
+const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe"); viewerFrame(src, title); if (!viewerTo?.about) findMaker(src, viewerTo); }; // a draft shown before its page's pane was found asks again
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once.
@@ -1079,13 +1079,13 @@ $("viewer-auto").onchange = () => {
   store("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : "");
   paintUpdate(!$("viewer-reload").hidden);
 };
-function viewScratch(href, title) {
+function viewScratch(href, title, keep) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
   $("viewer-out").href = out; paintUpdating({ version: true }); paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
-  viewer.showModal(); viewer.focus(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
+  viewer.showModal(); viewer.focus(); paintPins(pins); loadPins(); findMaker(href, keep); // cached now, then as stored: a slot freed meanwhile
   const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
   // The URL bar names the page; Back is the gallery. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
@@ -1118,7 +1118,7 @@ const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
 // anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent); };
+const viewLink = (a, keep) => { openPage("scratch"); viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent, keep); };
 const scratchLink = (a) => !!scratchUrl(a?.href, location.href);
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.
@@ -1144,26 +1144,32 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
 // Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
-async function findMaker(href) {
+// keep: the pane whose draft Reload's sheet opened the page for. It shows at once and stays, wherever the page
+// goes now; Send checks that before it sends, as always.
+async function findMaker(href, keep) {
   viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const frame = viewer.querySelector("iframe");
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
-  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
+  const at = folder && { folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash }, own = keep && { pane: keep.pane, birth: keep.birth };
+  if (at && own) useMaker({ ...at, ...own });
+  const to = at ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), ...at } : {};
   if (!viewer.open || viewer.querySelector("iframe") !== frame) return; // another visit meanwhile, even to the same page
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   viewerIcon = to.icon; paintTab();
   if (frame.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
-  shotChip(true); useMaker(to);
+  shotChip(true); useMaker({ ...to, ...own });
 }
-// An edit clears a failed send's warning; on screen, it also marks the page Reload's sheet opens the draft on.
-function viewerEdited(own) {
+// An edit clears a failed send's warning; the user's own, on screen, also marks the page Reload's sheet opens the draft on.
+function viewerEdited(own, typed, { pane, birth }) {
   own.failed = "";
-  if ($("viewer-form").contains(own.editor)) { text($("viewer-status"), ""); own.page = { href: viewer.querySelector("iframe").src, title: $("viewer-title").textContent }; }
+  if (!$("viewer-form").contains(own.editor)) return paintViewerForm();
+  text($("viewer-status"), "");
+  if (typed) own.page = { href: viewer.querySelector("iframe").src, title: $("viewer-title").textContent, pane, birth };
   paintViewerForm();
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => viewerEdited(viewerDrafts.get(key)), (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer((typed) => viewerEdited(viewerDrafts.get(key), typed, to), (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
   text($("viewer-status"), viewerDrafts.get(key)?.failed || ""); // back from checking the pane
 }
@@ -3620,7 +3626,7 @@ document.documentElement.classList.add("booted"); // icons in, chrome placed: un
 let assetVersion = loadedAssetVersion(import.meta.url);
 // What a reload would lose, each in the user's words with the way to it. Not a closed pane's
 // draft, which nothing can open any more; a pane missing while its machine's list is still
-// unknown may only be late. A scratch page's draft is its pane's, opened on the page last showing it.
+// unknown may only be late. A scratch page's draft is its pane's, opened on the page it was last typed on.
 function unsaved() {
   const known = (id) => loaded && (machineOf(id) ? machines.slice(1).find((m) => m.name === machineOf(id)).booted : booted);
   const to = (p) => p ? ` for “${paneName(p)}”` : "";
@@ -3630,7 +3636,7 @@ function unsaved() {
       const p = panes.find((q) => q.pane_id === id);
       return [(p || !known(id) || id === active || id === launched?.id) && value.unsent(to(p)), () => { leaveChatFull(); navigate(id); }];
     }),
-    ...[...viewerDrafts].map(([key, value]) => [(panes.some((q) => viewerKey(q) === key) || !known(key.split("@")[0])) && value.page && value.unsent(` on the scratch page “${value.page.title}”`), () => viewLink(value.page)]),
+    ...[...viewerDrafts].map(([key, value]) => [(panes.some((q) => viewerKey(q) === key) || !known(key.split("@")[0])) && value.page && value.unsent(` on the scratch page “${value.page.title}”`), () => viewLink(value.page, value.page)]),
     ...live.unsaved()].filter(([label]) => label);
 }
 function observeVersion(version) {

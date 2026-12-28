@@ -193,19 +193,30 @@ test("a draft under a scratch page: its page by title, opened with the draft in 
     await page.waitForFunction(() => document.getElementById("viewer-title").textContent === "Checkout flow, two variants");
     assert.ok(page.url().includes(`open=${VARIANTS}`));
   }
+  let found, asked = 0;
+  const held = new Promise((r) => { found = r; });
+  await page.route("**/api/scratch/checkout-variants/pane", async (route) => { asked++; await held; await route.fallback().catch(() => {}); });
+  await closeViewer(page); await reload(page); await tap(page, DRAFT);
+  await says(page, "#viewer-reply", "use the second"); // shown while the server is still asked where it goes
+  await page.evaluate(() => document.getElementById("viewer-reload").click()); // an update's reload drops that answer, so it asks again
+  await says(page, "#viewer-reply", "use the second");
+  found();
+  await page.locator("#viewer-send[aria-disabled=false]").waitFor();
+  assert.equal(asked, 2);
+  await page.unroute("**/api/scratch/checkout-variants/pane");
   await page.locator("#viewer-reply").fill("");
   await closeViewer(page);
   assert.equal(await reload(page), "");
 });
 
 test("a scratch draft is its pane's: named by the page it was last typed on, gone with the pane", opts, async () => {
-  let closed = false, seq = 0, variants;
+  let closed = false, seq = 0, variants, moved;
   const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: async (p) => {
     await answer("**/api/state*", async ({ panes }) => {
       if (seq) await new Promise((r) => setTimeout(r, 300));
       return { version: ++seq, panes: panes.filter((q) => !closed || q.pane_id !== variants.pane) };
     })(p);
-    await answer("**/api/scratch/checkout-variants/pane", ({ pane, birth }) => { variants = { pane, birth }; return {}; })(p);
+    await answer("**/api/scratch/checkout-variants/pane", ({ pane, birth }) => { variants ||= { pane, birth }; return moved || {}; })(p);
     await answer("**/api/scratch/cost-breakdown/pane", () => variants)(p);
   } });
   await typeUnder(page, "use the second");
@@ -214,6 +225,26 @@ test("a scratch draft is its pane's: named by the page it was last typed on, gon
   await closeViewer(page);
   assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`); // still the page it was typed on
   await page.click("#expunge-cancel");
+  await page.evaluate((h) => { location.hash = h; }, `view=scratch&open=${VARIANTS}`);
+  let failed;
+  await page.route("**/compose", async (route) => { await new Promise((r) => { failed = r; }); await route.fulfill({ status: 500, json: {} }); });
+  await page.click("#viewer-send"); // slow, and then fails
+  await page.waitForFunction(() => !document.getElementById("viewer-reply").textContent.replace(/\u200B/g, ""));
+  await page.evaluate((h) => { location.hash = h; }, "view=scratch&open=/scratch/cost-breakdown/");
+  while (!failed) await page.waitForTimeout(50);
+  failed(); await says(page, "#viewer-reply", "use the second"); // put back while page B shows it
+  await page.unroute("**/compose");
+  await closeViewer(page);
+  assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`); // still page A's
+  const { panes } = await (await page.request.get(`${api.base}/api/state`)).json(), other = panes.find((q) => ["%1", "%9"].includes(q.pane_id) && q.pane_id !== variants.pane);
+  moved = { pane: other.pane_id, birth: other.birth }; // the page went to another pane meanwhile
+  const asked = page.waitForResponse("**/api/scratch/checkout-variants/pane");
+  await tap(page, DRAFT);
+  await asked; await page.waitForTimeout(300);
+  await page.waitForFunction((key) => document.getElementById("viewer-move").value === key, `${variants.pane}@${variants.birth}`); // still for its pane
+  await says(page, "#viewer-reply", "use the second");
+  moved = null;
+  await closeViewer(page);
   await page.evaluate((h) => { location.hash = h; }, "view=scratch&open=/scratch/cost-breakdown/");
   await says(page, "#viewer-reply", "use the second");
   await page.locator("#viewer-reply").click(); await page.keyboard.press("End"); await page.keyboard.type(" too"); // typed over there, it is that page's
@@ -227,6 +258,25 @@ test("a scratch draft is its pane's: named by the page it was last typed on, gon
   closed = true;
   for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*");
   assert.equal(await reload(page), ""); // nothing can open it now
+});
+
+test("a page reopened while its first lookup is out: only the new answer counts", opts, async () => {
+  let release, asked = 0, key;
+  const held = new Promise((r) => { release = r; });
+  const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: (p) => p.route("**/api/scratch/checkout-variants/pane", async (route) => {
+    if (!asked++) { await held; return route.fallback().catch(() => {}); }
+    const body = await (await route.fetch()).json(), { panes } = await (await route.fetch({ url: `${api.base}/api/state` })).json();
+    const other = panes.find((q) => ["%1", "%9"].includes(q.pane_id) && q.pane_id !== body.pane);
+    key = `${other.pane_id}@${other.birth}`;
+    await route.fulfill({ json: { ...body, pane: other.pane_id, birth: other.birth } });
+  }) });
+  await page.locator("#scratch-viewer iframe").waitFor();
+  await closeViewer(page);
+  await page.evaluate((h) => { location.hash = h; }, `view=scratch&open=${VARIANTS}`); // the same page again
+  await page.waitForFunction(() => document.getElementById("viewer-move").value && !document.getElementById("viewer-form").hidden);
+  assert.equal(await page.locator("#viewer-move").inputValue(), key);
+  release(); await page.waitForTimeout(500); // the first visit's answer, last
+  assert.equal(await page.locator("#viewer-move").inputValue(), key);
 });
 
 test("a sidebar Reply: its pane opens with the draft", opts, async () => {
