@@ -441,6 +441,9 @@ test("wide: the dashboard's live screens ask for every tile on the card, each sh
     assert.equal(tall, rows.slice(-tallFits).join("\n"));
     assert.ok(lowFits < tallFits);
     assert.equal(low, rows.slice(-lowFits).join("\n"), "a shorter tile shows its last rows");
+    await page.setViewportSize({ width: 1100, height: 900 }); // a wide sidebar and docked Chat can squeeze the card below a tile's width
+    const fits = await page.evaluate(() => { const g = document.querySelector("#screens-card .sw-grid"); g.style.width = "200px"; return [g.scrollWidth, g.clientWidth]; });
+    assert.equal(fits[0], fits[1], "a narrow card's tiles shrink to fit it");
   } finally { await api.close(); }
 });
 
