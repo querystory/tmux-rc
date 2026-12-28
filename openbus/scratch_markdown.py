@@ -217,9 +217,12 @@ class Files(StaticFiles):
     def lookup_path(self, path):
         if not os.path.isdir(self.directory):
             return "", None
-        top = Path(path).parts[:1]
-        if top and self.archive and top != (ARCHIVE,) \
-                and not os.path.lexists(Path(self.directory, top[0])):
+        parts = Path(path).parts
+        archived = self.archive and parts[:1] == (ARCHIVE,)
+        if any(part.startswith(".") for part in parts[archived:]):  # a .. too: the CSP goes
+            return "", None  # by the URL's normalized path, which a .. could take elsewhere
+        if parts and self.archive and not archived \
+                and not os.path.lexists(Path(self.directory, parts[0])):
             path = f"{ARCHIVE}/{path}"  # archived, or nothing: its old link still serves
         full, st = super().lookup_path(path)
         if st is None and Path(path).name == "index.html":

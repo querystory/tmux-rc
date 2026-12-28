@@ -1001,7 +1001,7 @@ inbox.onsubmit = async (e) => {
   if (button.disabled) return; // one at a time: two copies of a mention would start two agents
   button.disabled = true;
   try {
-    const { file } = await post("/api/notes/inbox", { text: sent });
+    const { file } = await post("/api/notes/inbox", { text: sent }, NO_TIMEOUT); // a slow answer may still be a save
     if (!file) return notice("Not saved.", 4000); // the demo saves nothing: the draft stays
     if (line.value === sent) line.value = ""; // not a line typed meanwhile
     notesFrame.src = `/notes/${file.split("/").map(encodeURIComponent).join("/")}`; // the inbox, the line on it
@@ -1009,6 +1009,7 @@ inbox.onsubmit = async (e) => {
 };
 function notesPage() { // at its index each time it is opened
   if (!$("dash-page").contains(notesFrame)) notesFrame.src = "/notes/";
+  inbox.hidden = $("notes-nav").hidden; // a link kept from when Notes was on
   return cardView("Notes", notesFrame, inbox);
 }
 // A gallery page, full screen over the app in a frame of its own (sandboxed by the daemon's CSP

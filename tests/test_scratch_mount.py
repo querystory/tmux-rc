@@ -302,7 +302,8 @@ print(int(c.get("/api/version").json()["notes"] is not False), page.status_code,
       int("<h1" in page.text and "Garden" in page.text),
       int(page.headers.get("content-security-policy") == server.scratch.SANDBOX),
       c.get("/notes/.private/config").status_code, c.get("/notes/%2e%2e/secret.txt").status_code,
-      c.get("/notes/hidden.md").status_code, add("   ").status_code,
+      c.get("/notes/hidden.md").status_code + c.get("/notes/%2e%2e/notes/index.md").status_code,
+      add("   ").status_code,
       saved.status_code, int(saved.json().get("file") == "inbox.md"))
 root = server.Path(server._notes_dir or ".")
 if server._notes_dir and not root.is_dir():  # a folder that appears is served at once
@@ -325,7 +326,7 @@ def test_notes_are_read_only_but_for_the_inbox_and_absent_unless_set(tmp_path):
         return _probe({"TMUXRC_MENTIONS_DIR": folder, "TMUXRC_NOTES_INBOX": "",
                        "TMUXRC_TARGET": "", **env}, tmp_path, NOTES)
 
-    assert probe(str(notes)) == [1, 200, 1, 1, 404, 404, 404, 400, 200, 1, 200]
+    assert probe(str(notes)) == [1, 200, 1, 1, 404, 404, 808, 400, 200, 1, 200]
     assert (notes / "inbox.md").read_text() == "@claude which beds get sun\n"
     # off, in single-pane mode, and served once a folder not there yet appears
     off, single = probe(""), probe(str(notes), TMUXRC_TARGET="work:0")
