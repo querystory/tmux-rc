@@ -68,8 +68,10 @@ as one the line read as an action. The question keeps its own answers: a second 
 one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
 message typed there would go. A question is about the pull request it links and any of the pane's it names by number.
 
-Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
-after, then its files, each opening on its changed lines. Those come out of local git one file at
+Opened, an entry reads in the order a change is judged: lines, impact, what its agent decided
+without asking (the bullets under that heading in its description, where the shared agent rules
+put them, so those choices are read where the merge is decided; none, nothing shown), the screen
+before and after, then its files, each opening on its changed lines. Those come out of local git one file at
 a time, on the tap, and only for a file the pull request changes; a long one is cut, and says by
 how much. One that is merged stays the link it was. In a pane's overview an open one the export
 hasn't got, or any with no export set, is the same entry with what its clone alone can say: its
@@ -131,6 +133,17 @@ knows it, at once, less what the export was asked for, lacks and rules out (a nu
 below the newest it lists for that repository: an issue, or a bare "#N" of another repository
 filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
 
+## New work waits
+
+Agents opened PRs faster than the user merged them. So the merge nudge also writes the whole Ready
+list, less what the user held and however new, to work-cap.json beside its store: the count, the
+cap (TMUXRC_WORK_CAP, 10), each PR's pane, and when the export it read was written, so a stalled
+export ages out. Over the cap, on a list under an hour old, its title adds "new work waits", and
+with none waiting long enough to be told, the item says just that, with no push. Agents
+run in a vacuum, so tmux-rc cannot stop one opening a PR, and holding sends would block what the
+user asked for; a rule in the machine's own AGENTS.md has agents read the file and land or fix
+instead. A missing file, or one over an hour old, means no cap.
+
 ## After a merge
 
 A merge used to linger as Ready, with its button, long after it landed: the page learnt of it only
@@ -164,6 +177,29 @@ no commit here, Merge also asks its agent to confirm, from GitHub, that the revi
 head: a commit dated before the review but pushed after it would otherwise pass for reviewed.
 Exporting each review's commit would let the page itself tell. A round that
 counts something to fix keeps a pull request out of Ready even with no thread left open.
+
+Where qs-review runs on a pull request, only its latest round makes it clean. Fixes for review
+comments bring bugs of their own, and the one automatic Copilot review often predates the last of
+them, so a Copilot review of commits the round never saw doesn't pass for clean.
+
+## What is outstanding, above Merge
+
+An opened line lists, right above its moves, everything that stands between it and a clean
+merge: its state and why, the open threads, what the latest qs-review round found (each finding
+by level, opening on its text and a link to its thread), and how many of the branch's own
+commits qs-review and Copilot have not seen. With anything outstanding, Merge becomes an amber
+**Merge anyway**: on a shut line it first opens the line, where it then stands under the list
+(in a pane's list too, so the warnings are read before the tap that drafts it), and its message
+to the session names what the user saw, so the agent merges rather than stopping on it. It stays tappable rather than
+disabled: the user decides, and sometimes an open finding is one they accept. Lines that are
+not Ready get it too, as that is where an override is needed. There is none for a draft or a
+pull request with conflicts, which GitHub can't merge as they are, nor before its head is known
+here, as the override pins the head the user saw, nor while a hold of the user's stands on it.
+
+What the export can't say, the list says it doesn't know. It counts open threads but not which
+ones, so the findings listed are the latest round's, matched to its review by time; it has no CI
+state at all. Adding check runs to github-etl would fill that line; asking GitHub when a line
+opens would not, as nothing here reads GitHub directly.
 
 A pull request into a branch that is no main one waits for that one: GitHub asks for no approval
 to merge there, so it would otherwise look ready. Where the daemon runs an integration branch

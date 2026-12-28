@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { noteMachines, hasPeers, machineNames, peerOf, bareSession, onMachines, accountOnMachines, dirsOnMachines, machineChip, machineColor } from "../web/m/machines.js";
-import { meterAccount } from "../web/m/accounts.js";
 import { noteSessions, sessionOf } from "../web/m/pane-model.js";
 import { formatHash, parseHash } from "../web/m/url-state.js";
 
@@ -65,17 +64,12 @@ test("the machine filter composes: none is all, the hub by name", () => {
   assert.ok(accountOnMachines(both, ["desk"]) && accountOnMachines(both, ["lab"]));
   assert.ok(!accountOnMachines(labOnly, ["desk"]));
   assert.ok(accountOnMachines(labOnly, []));
-  // A meter on one login with two dirs here, lab sharing the second: filtered to lab it
-  // takes that account rather than dropping with the first, the account filter still first.
-  const first = { on: { "": "/h/.claude" } }, fits = (p) => accountOnMachines(p, ["lab"]);
-  assert.equal(meterAccount([first, both], [], fits), both);
-  assert.equal(meterAccount([first, both], [first], fits), both);
-  assert.equal(meterAccount([first], [], fits), undefined);
-  assert.equal(meterAccount([first, both], [both]), both);
-  assert.equal(meterAccount([first, both], []), first);
-  // A Google meter, which no profile names, is on the machines its own dirs are.
-  assert.ok(dirsOnMachines(["lab:/h/.gemini"], ["lab"]) && !dirsOnMachines(["/h/.gemini"], ["lab"]));
-  assert.ok(dirsOnMachines(["/h/.gemini", "lab:/h/.gemini"], ["desk"]));
+  // A meter with no profile (a Google login) goes by its dirs: a peer's prefixed, the hub's bare.
+  const gem = ["/h/.gemini"], gemLab = ["lab:/h/.gemini"], shared = ["/h/.gemini", "lab:/h/.gemini"];
+  assert.ok(dirsOnMachines(gem, ["desk"]) && !dirsOnMachines(gem, ["lab"]));
+  assert.ok(dirsOnMachines(gemLab, ["lab"]) && !dirsOnMachines(gemLab, ["desk"]));
+  assert.ok(dirsOnMachines(shared, ["lab"]) && dirsOnMachines(shared, ["desk"]));
+  assert.ok(dirsOnMachines(gem, []) && dirsOnMachines([], ["lab"]));
 });
 
 test("the machine filter rides in the URL with the others", () => {

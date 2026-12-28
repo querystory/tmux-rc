@@ -23,7 +23,8 @@ machine.
   first six never share one. The whole look is the `.mach-chip` rules, so another style is
   a swap there.
 - **Offline:** grey, a dashed outline, the server icon struck through and "· offline",
-  titled with the error. A machine that does not answer has no panes in the list
+  titled with the error. Through a short drop the machine keeps its panes and its chip
+  looks online; once its inventory is dropped it has no panes in the list
   (multi-machine.md), so this shows where the machine itself is named: the filter menu.
 - **Filter:** tapping a chip filters to that machine; the pill names it, and its x
   clears it. The filter menu has a Machine section just before Account, multi-select,

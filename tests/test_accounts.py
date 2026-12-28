@@ -1,6 +1,7 @@
 """Agent accounts: discovery and naming from non-secret files, the profile store, the
 add flow's dir and links, and launching a pane on an account. Every config dir here is a
-fictional one under tmp_path; no credentials file is ever written or read."""
+fictional one under tmp_path; the only Codex logins are invented ones built here."""
+import base64
 import contextlib
 import json
 import os
@@ -21,6 +22,7 @@ import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, antigravity, expunge, google_quota, plan_usage
 from openbus.watcher import Watcher
+from tests.helpers import executable
 
 STARTED = S._started  # before the moving fixture stubs it
 CODEX_STATUS = accounts._codex_status  # before the home fixture stubs it
@@ -50,7 +52,7 @@ def home(tmp_path, monkeypatch):
     (home / ".codex2").mkdir()
     (home / ".codex2" / "auth.json").touch()
     (home / ".codex" / "sessions").mkdir(parents=True)
-    (home / ".codex" / "auth.json").touch()  # present, never read
+    (home / ".codex" / "auth.json").touch()  # present, but names no login
     return home
 
 
@@ -193,16 +195,53 @@ def test_a_codex_login_in_the_keyring_is_signed_in(home, monkeypatch):
     assert _by_dir(home)["~/.codex-kr"]["signed_in"]
 
 
+def _codex_login(path, user="user-ex1", account="acct-ex1", *, in_tokens=True):
+    """A Codex dir signed in as an invented ChatGPT login: an unsigned id_token whose
+    claims name the user and workspace, and the workspace again beside it, as Codex does."""
+    claims = {"sub": "auth0|ex1", "email": "codex-user@example.org",
+              "https://api.openai.com/auth": {"chatgpt_user_id": user,
+                                              "chatgpt_account_id": account}}
+    part = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=").decode()  # noqa: E731
+    tokens = {"id_token": f"{part({'alg': 'none'})}.{part(claims)}.sig",
+              "access_token": "example-access", "refresh_token": "example-refresh"}
+    if in_tokens:
+        tokens["account_id"] = account
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "auth.json").write_text(json.dumps({"OPENAI_API_KEY": None, "tokens": tokens}))
+
+
+def test_a_codex_login_is_named_by_a_digest_of_its_user_and_workspace(home):
+    _codex_login(home / ".codex")
+    _codex_login(home / ".codex-b", in_tokens=False)  # the workspace from the id_token alone
+    _codex_login(home / ".codex-team", user="user-ex2")  # a teammate in that workspace
+    _codex_login(home / ".codex-other", account="acct-ex2")  # the same person elsewhere
+    (home / ".codex2" / "auth.json").write_text('{"OPENAI_API_KEY": "sk-example"}')  # a key
+    _codex_login(home / ".codex-odd", user=7)  # a malformed id names no login
+    found = _by_dir(home)
+    assert found["~/.codex-odd"]["identity"] is None and found["~/.codex-odd"]["signed_in"]
+    one = found["~/.codex"]["identity"]
+    assert one and len(one) == 16 and found["~/.codex-b"]["identity"] == one
+    assert found["~/.codex"]["same_as"] == [str(home / ".codex-b")]
+    assert len({one, found["~/.codex-team"]["identity"], found["~/.codex-other"]["identity"]}) == 3
+    assert found["~/.codex2"]["identity"] is None and found["~/.codex2"]["signed_in"]
+    # Nothing from the file leaves or stays but the digest: no token, no id, no email.
+    shown = json.dumps(list(found.values())) + repr(accounts._CODEX_KEYS)
+    for secret in ("example-access", "example-refresh", "acct-ex1", "user-ex1",
+                   "codex-user@example.org"):
+        assert secret not in shown
+    # Read again only when the file changes: a new login is a new identity.
+    _codex_login(home / ".codex", account="acct-ex3-longer")
+    assert _by_dir(home)["~/.codex"]["identity"] not in (one, None)
+
+
 def test_codex_is_asked_about_that_dir_alone(tmp_path, monkeypatch):
     # A stand-in codex, found on the tmux server's PATH: signed in only for `login status`
     # run on the dir it was asked about, whatever CODEX_HOME the daemon itself has, and
     # never handed the daemon's secrets.
     bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "codex").write_text(
-        f'#!/bin/sh\n[ -z "$OPENAI_API_KEY" ] && [ "$*" = "login status" ] '
+    executable(
+        bin_dir / "codex", f'#!/bin/sh\n[ -z "$OPENAI_API_KEY" ] && [ "$*" = "login status" ] '
         f'&& [ "$CODEX_HOME" = "{tmp_path / "in"}" ]\n')
-    (bin_dir / "codex").chmod(0o755)
     monkeypatch.setattr(T, "server_path", lambda: str(bin_dir))
     monkeypatch.setattr(accounts, "_CODEX_SEEN", {})
     monkeypatch.setattr(accounts, "_codex_status", CODEX_STATUS)
@@ -465,7 +504,6 @@ def test_only_codex_s_own_callback_is_replayed(url, ok):
 
 def test_a_pasted_callback_reaches_the_waiting_login(client, home, monkeypatch):
     import http.server
-    import threading
     got, replies, location, page = [], [(302, "")], ["http://example.com/"], [200]
 
     class Login(http.server.BaseHTTPRequestHandler):
@@ -792,8 +830,9 @@ def test_a_link_inside_the_session_refuses_the_move(home, moving, tmp_path):
 
 
 def test_a_move_whose_agent_cannot_start_copies_nothing(home, moving, monkeypatch):
-    # On the daemon's PATH, not tmux's: the window would still fail to start it.
-    monkeypatch.setattr(S.shutil, "which", lambda c, path=None: c if path == "/s" else None)
+    # Nowhere on the PATH the window would get, which the install folders follow.
+    monkeypatch.setattr(S.shutil, "which",
+                        lambda c, path=None: c if (path or "").split(":")[0] == "/s" else None)
     assert moving(".claude-personal").status_code == 400
     assert not (home / ".claude-personal/projects").exists()
     # A session's own PATH, which the window inherits, wins over the server's.
@@ -918,9 +957,7 @@ def test_an_antigravity_account_is_a_dir_its_flag_runs_on(client, home):
         "antigravity", "kay@example.org")
     assert "~/.gemini" not in found and "~/.gemini-notes" not in found
     bin_dir = home / "bin"  # an agy that says what it was given
-    bin_dir.mkdir()
-    (bin_dir / "agy").write_text('#!/bin/sh\necho "$SSH_TTY $*"\n')
-    (bin_dir / "agy").chmod(0o755)
+    executable(bin_dir / "agy", '#!/bin/sh\necho "$SSH_TTY $*"\n')
     path = {**os.environ, "PATH": f"{bin_dir}:/usr/bin:/bin"}
     out = subprocess.run(accounts.command("antigravity", work, "agy --model m"), check=True,
                          text=True, capture_output=True, env=path).stdout
@@ -1007,8 +1044,10 @@ def test_an_antigravity_conversation_moves_with_what_its_database_has_not_saved(
     with contextlib.closing(sqlite3.connect(data / f"conversations/{SID}.db")) as held:
         held.execute("CREATE TABLE steps (said TEXT)")
         held.execute("BEGIN EXCLUSIVE")
+        began = time.monotonic()
         with pytest.raises(TimeoutError):
             accounts.copy_session(session, dst, replace=True)
+        assert time.monotonic() - began < 4  # by SNAPSHOT_S, not sqlite's 5s busy timeout
         held.rollback()
     (data / f"conversations/{SID}.db").write_bytes(b"not a database, but not empty either")
     with pytest.raises(OSError, match="database"):

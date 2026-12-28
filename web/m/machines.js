@@ -35,19 +35,20 @@ export const onMachines = (pane, on) => !hasPeers() || !on.length || on.includes
 // An account (accounts.js profile) is on the machines whose dir it has (`on`, "" the hub).
 export const accountOnMachines = (profile, on) => !hasPeers() || !on.length || !profile?.on
   || Object.keys(profile.on).some((m) => on.includes(m || hub));
-// A meter no profile names (a Google login's) is on the machines its dirs are: "lab:/…" is lab's.
-export const dirsOnMachines = (dirs, on) => accountOnMachines({ on: Object.fromEntries((dirs || [])
-  .map((d) => [[...peers.keys()].find((m) => d.startsWith(`${m}:`)) || "", d])) }, on);
+// A meter with no profile (a Google login) is on the machines its dirs name: a peer's come
+// prefixed "<peer>:", the hub's bare. One with no dirs stays, as one with no profile `on` does.
+export const dirsOnMachines = (dirs, on) => !hasPeers() || !on.length || !dirs?.length
+  || dirs.some((d) => { const m = d.split(":")[0]; return on.includes(peers.has(m) ? m : hub); });
 
 // The chip: square corners, an outline and a server icon, in the machine's colour, so it never
 // reads as the round, tinted account chip beside it. A machine not answering goes grey and
 // dashed, its server struck through, and says "offline". Its look is style.css's `.mach-chip` rules alone, so another style
 // (a filled tint, a monospace tag) is a swap there. A tap on one filters to its machine
-// (app.js); `tap: false` draws it inert, inside a control that does its own thing.
+// (app.js), and so do Enter and Space on it, focused; `tap: false` draws it inert, inside a control that does its own thing.
 export function machineChip(name, icon, { tap = true } = {}) {
   const m = peers.get(name);
   if (!m) return "";
   const title = !m.online ? `${name} is offline${m.error ? `: ${m.error}` : ""}` : tap ? `Machine ${name}: tap to show only its panes` : `Machine ${name}`;
-  return `<span class="mach-chip${m.online ? "" : " off"}"${tap ? ` data-machine="${esc(name)}"` : ""} style="--m:${machineColor(name)}" title="${esc(title)}">${icon(m.online ? "server" : "serverOff", 11)}<span>${esc(name)}</span>${m.online ? "" : "<em>· offline</em>"}</span>`;
+  return `<span class="mach-chip${m.online ? "" : " off"}"${tap ? ` data-machine="${esc(name)}" role="button" tabindex="0"` : ""} style="--m:${machineColor(name)}" title="${esc(title)}">${icon(m.online ? "server" : "serverOff", 11)}<span>${esc(name)}</span>${m.online ? "" : "<em>· offline</em>"}</span>`;
 }
 export const paneMachineChip = (pane, icon) => machineChip(peerOf(pane), icon);
