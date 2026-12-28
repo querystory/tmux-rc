@@ -415,7 +415,8 @@ itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is
 assistant the user talks to and the panes are not it, and a send carries only the user's
 words (in code at the time, at least 80% of a user-labelled relay had to be what they said,
 in order, and nothing under another label or in a note went; that word-match has since been
-removed, see `a_reference_carries_what_it_points_at`, and only the label is checked). Three runs of the whole suite as it stood at
+removed, see `a_reference_carries_what_it_points_at`; what code still refuses is a label
+other than the user's, an "(assistant's note" in the relay, and the label with nothing after it). Three runs of the whole suite as it stood at
 b5f19a967 (18 cases), main against the change: 43/54 to 50/54. On main, `question_relay`,
 `about_a_pane_to_live` and `not_on_screen_is_offered` failed nearly every run, sending the
 model's own "From the assistant" question or a rewording. The change's misses were

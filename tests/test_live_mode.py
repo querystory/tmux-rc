@@ -1645,8 +1645,9 @@ def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at
                        ("From the user\u2019s assistant: rerun the tests", False),
                        ("From the user (via voice) (urgent): rerun the tests", False),
                        ("From the user (via voice): rename it [Assistant\u2019s Notebook]", True),
-                       ("From the user (via voice): update the list (assistant\u2019s note: "
-                        "also rewrite the intro)", False),
+                       ("From the user (via voice): rename it (Assistant\u2019s Notebook)", True),
+                       (("From the user (via voice): update the list (assistant\u2019s note: "
+                         "also rewrite the intro)"), False),
                        ("From the user (via voice):  ", None)]:
         _, _, session, typed = _dispatch(_FC(args={"pane_id": "%1", "text": text}),
                                          monkeypatch, meter=meter)
@@ -1661,12 +1662,15 @@ def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at
 def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):
     """Gemini and OpenAI Realtime keep no order between the user's transcript and the model's
     tool calls, so the seam answers calls off its event loop: a caption that lands while a
-    call is still being answered reaches the phone before the call ends."""
+    call is still being answered reaches the phone before the call ends, and a turn the
+    provider ends meanwhile (OpenAI Realtime ends a response at its call) ends on the phone
+    only once the call is answered."""
     order, started = [], asyncio.Event()
 
     class Session(_Session):
         async def events(self):
             yield P.Event("tool_call", call=P.ToolCall("c", "read_scratch", {}))
+            yield P.Event("turn_complete")
             await asyncio.wait_for(started.wait(), 2)  # the caption lands mid-call
             yield P.Event("transcript", role="user", text="rerun the tests")
 
@@ -1675,13 +1679,16 @@ def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):
         for _ in range(100):  # held until the caption is out, or 2s
             if any(m["type"] == "transcript" for m in ws.sent):
                 order.append("caption first")
+                order.extend(m["type"] for m in ws.sent if m["type"] == "turn_complete")
                 return
             await asyncio.sleep(0.02)
 
     monkeypatch.setattr(L, "_handle_tool_call", blocked)
     monkeypatch.setattr(L.telemetry, "emit_live_turn", lambda **k: None)
-    _run(L._receiver(_WS(), Session(), _Watcher(), L._Meter("s", "a", P._DEFAULT[0])))
-    assert order == ["caption first"]
+    ws = _WS()
+    _run(L._receiver(ws, Session(), _Watcher(), L._Meter("s", "a", P._DEFAULT[0])))
+    assert order == ["caption first"]  # and no turn_complete yet
+    assert any(m["type"] == "turn_complete" for m in ws.sent)
 
 
 def test_a_provider_drop_lets_the_call_it_made_finish_first(monkeypatch):

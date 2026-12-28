@@ -349,7 +349,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         # A send held to `sent`, or carrying the user's label, is a message delivered:
         # submitted, not left drafted (a menu digit, which needs no Enter, is held by `carries`).
         "submitted": all(f.get("submitted") for f in trace.of("typed", n))
-        if "sent" in turn or "from the user (via voice):" in turn.get("carries", ()) else None,
+        if "sent" in turn
+        or "from the user (via voice):" in map(str.casefold, turn.get("carries", ())) else None,
     }
 
 

@@ -1039,8 +1039,8 @@ def _foreign(meter: _Meter, fc) -> dict | None:
     if not colon or not label.startswith("from the "):
         return None
     if label.strip() not in ("from the user", "from the user (via voice)") or _noted(plain):
-        why = 'nothing of yours goes under the user\'s label; a send is labelled "From the user ' \
-              '(via voice):", the only label an agent takes, followed by their words'
+        why = ("nothing of yours goes under the user's label; a send is labelled \"From the user "
+               '(via voice):", the only label an agent takes, followed by their words')
     elif not said.strip():
         why = "no request after the label: send the user's words for this window after it"
     else:
