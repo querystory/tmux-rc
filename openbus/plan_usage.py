@@ -128,15 +128,18 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     settings. Claude's: managed, the user's (in its config dir) and the project's (under
     its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
     openai in its config.toml, any profile's included. A value is only compared with OFF,
-    never kept. Settings that cannot be known (passed at launch, unreadable), and an
-    unknown cwd, are not known to be clear."""
+    never kept. Settings that cannot be known (passed at launch, a Codex profile, which may
+    load its own file, unreadable), and an unknown cwd, are not known to be clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
     argv = tmux.proc_read(agent, "cmdline").split("\0")
     if tool == "codex":
         conf = _read(config / "config.toml", tomllib.loads)
-        if conf is None or any(a == "--oss" or "model_provider" in a for a in argv):
+        profiles = conf and conf.get("profiles", {})
+        if not isinstance(profiles, dict) or any(
+                a.partition("=")[0] in ("--oss", "--profile", "-p") or "model_provider" in a
+                for a in argv):
             return True
-        tables = [conf, *(conf.get("profiles") or {}).values()]
+        tables = [conf, *profiles.values()]
         pairs += [("model_provider", "on" if t.get("model_provider", "openai") != "openai" else "")
                   for t in tables if isinstance(t, dict)]
     else:

@@ -248,11 +248,13 @@ def test_a_codex_custom_provider_signs_in_elsewhere(tmp_path, monkeypatch):
     assert not elsewhere()  # no config.toml
     for text, out in (('model_provider = "openai"', False), ('[profiles.x]\nmodel = "m"', False),
                       ('model_provider = "custom"', True),
-                      ('[profiles.x]\nmodel_provider = "custom"', True), ("[", True)):
+                      ('[profiles.x]\nmodel_provider = "custom"', True), ("[", True),
+                      ('profiles = "x"', True)):
         (tmp_path / "config.toml").write_text(text)
         assert elsewhere() is out
     (tmp_path / "config.toml").write_text("")
-    for flags in ("codex\0--oss\0", "codex\0-c\0model_provider=custom\0"):
+    for flags in ("codex\0--oss\0", "codex\0-c\0model_provider=custom\0",
+                  "codex\0--profile=x\0"):
         argv[0] = flags
         assert elsewhere()
 
