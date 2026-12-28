@@ -77,7 +77,6 @@ demoTest("a resize past the phone breakpoint redraws the time axis for it", asyn
 demoTest("a tap on a chart control's caption or padding stays on the dashboard; one on the card's title opens By pane", async (api) => {
   const page = await api.open({ width: 1440, height: 900 }, "light", "#view=dashboard");
   await page.waitForSelector("#activity-card");
-  await page.locator("#activity-card").scrollIntoViewIfNeeded();
   if (await page.locator("#activity-card.compact").count()) await page.locator("#activity-card").click({ position: { x: 5, y: 5 } });
   await page.waitForSelector("#activity-card:not(.compact)");
   const hash = () => page.evaluate(() => location.hash);
@@ -85,6 +84,8 @@ demoTest("a tap on a chart control's caption or padding stays on the dashboard; 
   await page.locator("#activity-card .fleet-goal").click();
   await page.locator("#activity-card .fleet-goal.editing > span").click();
   await page.locator('#activity-card .fleet-seg[aria-label="History range"]').click({ position: { x: 1, y: 12 } }); // its left padding, beside the first button
+  const legend = page.locator("#activity-card .atlas-state-legend"); // and between two of its toggles
+  await legend.click({ position: await legend.evaluate((l) => { const [a, b] = l.children, box = l.getBoundingClientRect(); return { x: (a.getBoundingClientRect().right + b.getBoundingClientRect().left) / 2 - box.left, y: a.getBoundingClientRect().top + 4 - box.top }; }) });
   assert.doesNotMatch(await hash(), /view=panes/);
   await page.locator("#activity-card h3").click();
   await page.waitForFunction(() => location.hash.includes("view=panes"));
