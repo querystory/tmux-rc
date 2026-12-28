@@ -100,6 +100,9 @@ A silent but connected Dive falls back to the provider's cheaper standby.
   web page, and this has to work from a phone.
 - **Feature tools beside the video.** They would answer some questions sooner, and bring back the
   list of things voice does not know about.
-- **Pictures alone, with clicks by coordinate.** Less code, but see the pull request for how much
-  less often it finished the same tasks.
+- **Pictures alone, with clicks by coordinate.** Less code, and it was the first choice if good
+  enough. On twelve requests to the demo fleet it finished five where the outline finished nine, with
+  the same backend and one run of each; with a model at five times the price, eight.
+- **A larger backend model.** The smallest one finished every request that did something, and
+  missed only parts of what it was asked to read out. A larger one took about as long.
 - **Telling the browser's requests apart by User-Agent.** It fails open, as above.

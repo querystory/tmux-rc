@@ -36,6 +36,8 @@ ENTRY = live_providers.LiveModel(
     flags={"hint": "OpenAI · $0.05/min + backend"},
 )
 BACKEND = "gpt-5.6-luna"
+DIVE_MODEL = "gpt-6-luna"  # did more of the same requests, at half the price
+RATES = {BACKEND: ("0.2", "0.02", "1.2"), DIVE_MODEL: ("0.1", "0.01", "0.5")}  # USD per 1M
 URL = "wss://api.openai.com/v1/live/sessions"
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
@@ -256,8 +258,8 @@ class Usage:
         self.final = False
         self.seen = set()
         self.long_context_pricing = backend == BACKEND
-        # A backend override must carry its own rates, rather than silently use Luna's.
-        defaults = ("0.2", "0.02", "1.2") if backend == BACKEND else (None,) * 3
+        # Any other backend must carry its own rates, rather than silently use one of these.
+        defaults = RATES.get(backend, (None,) * 3)
         self.rates = []
         for name, default in zip(("INPUT", "CACHED", "OUTPUT"), defaults, strict=True):
             value = os.environ.get(f"TMUXRC_GPT_LIVE_{name}_PER_M", default)
@@ -618,7 +620,7 @@ async def run_session(browser, watcher, meter, *, dive=None):
     if not key:  # an error, not a stop: the user's parked cards outlive it
         raise live_providers.Unreachable(
             "Set OPENAI_API_KEY in ~/.config/tmux-rc/openai.env and restart.")
-    backend = os.environ.get("TMUXRC_GPT_LIVE_BACKEND", BACKEND)
+    backend = os.environ.get("TMUXRC_GPT_LIVE_BACKEND", DIVE_MODEL if dive else BACKEND)
     # meter.model is already the picked entry (live.live_mode built the meter from it), and the
     # provider it names is what the shared emit path reports — passing "provider" here
     # too would collide with that keyword argument.
