@@ -218,7 +218,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       for (const provider in picks) if (!byDir(picks[provider])?.signed_in) delete picks[provider];
       if (step && !several(step.provider)) step = null;
       choices.hidden = !!step; box.hidden = !step;
-      box.innerHTML = PROFILED.filter(several).map((provider) => {
+      draw(box, PROFILED.filter(several).map((provider) => {
         if (provider !== step?.provider) return "";
         // The account shown: the one tapped, else the session's default (what would start today).
         const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
@@ -233,7 +233,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
             : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${set(session, provider) && pick === def ? "checked" : ""}> Use <b>${esc(pick.name)}</b> for every new window in <b>${esc(session)}</b></label>`
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
-      }).join("");
+      }).join("")); // unchanged, it keeps its buttons (and keyboard focus) through a refresh
     };
     const back = () => { step = null; paint(); };
     box.onclick = (e) => {
@@ -246,8 +246,10 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.onchange = async (e) => {
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
+      e.target.disabled = true; openPicker = null; // the box holds what was sent until the save lands
       try { await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? step.pick : "", provider }); } catch { notice("The session default could not be set.", 6000); }
-      await refresh(); if (!done.signal.aborted) paint(); // unless the sheet moved on meanwhile
+      await refresh(); // then redraw the box whatever the save did, unless the sheet moved on meanwhile
+      if (!done.signal.aborted) { openPicker = paint; box._markup = null; paint(); }
     };
     // Another session keeps the step and the account tapped; its default line is redrawn.
     select.addEventListener("change", paint, { signal: done.signal });
