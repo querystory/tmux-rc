@@ -274,7 +274,7 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
 def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypatch):
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
-    s.said("user", heard("run the check"))
+    s.said("user", heard("run the check"), new=True)
 
     async def late(_seconds, sleep=asyncio.sleep):
         await sleep(0.5)  # a busy loop wakes past both the deadline and the settling time
@@ -282,8 +282,8 @@ def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypat
 
     async def go():
         assert await s._request(900) is None  # not settled by the deadline
-        s.said("user", heard(" in staging", at=500))  # late, and not the next one's
-        s.said("user", heard("what changed?", at=1000))
+        s.said("user", heard(" in staging", at=500), new=False)  # late, and not the next one's
+        s.said("user", heard("what changed?", at=1000), new=True)
         s.SETTLED_SECONDS = 0
         return await s._request(1900)
     assert asyncio.run(go()) == s.REQUEST + "\nUser: what changed?"
@@ -295,7 +295,8 @@ def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(
         monkeypatch, app, event):  # noqa: F811
     """As the caller gets it. The voice's own caption without one is only left out."""
     wire = Connection()
-    wire.events = [{"type": "session.output_transcript.delta", "delta": "Sure."}, event]
+    wire.events = [{"type": "session.output_transcript.delta", "delta": "Sure.",
+                    "start_ms": "0", "end_ms": None}, event]
     monkeypatch.setattr(G.websockets, "connect", lambda *_a, **_kw: wire)
     got = []
     with app.websocket_connect("/api/live-mode") as ws, pytest.raises(WebSocketDisconnect):

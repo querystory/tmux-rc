@@ -166,6 +166,12 @@ def tool_definitions():
     return [{"type": "function", "strict": False, **tool} for tool in live_providers.tools()]
 
 
+def clock(event, key):
+    """Where an event sits on the session's audio clock, in ms, or None if it doesn't say."""
+    at = event.get(key)
+    return at if type(at) in (int, float) and 0 <= at < math.inf else None
+
+
 class Usage:
     """Voice duration snapshots + backend usage per response; never price seconds as tokens."""
 
@@ -410,14 +416,14 @@ class Session:
                 "session.output_transcript.delta",
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
-                self.said(role, event)
-                start = event.get("start_ms") or 0
+                start = clock(event, "start_ms") or 0
                 # Display grouping only: never use transcript timing to trigger tools.
                 new = start - self.caption_end.get(role, start) > 1500
-                self.caption_end[role] = event.get("end_ms", start)
+                self.caption_end[role] = clock(event, "end_ms") or start
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
+                self.said(role, event, new=new)
                 # The user speaking: the phone drops the voice it has queued beyond what it
                 # is playing now. GPT-Live stops its own speech when talked over but sends no
                 # event for it, and its docs leave the queue to the client, which played out
@@ -479,7 +485,7 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
-    def said(self, role, event):
+    def said(self, role, event, *, new):
         """Words of the conversation: the managed backend is given them by GPT-Live itself."""
 
     def handed_off(self, event):
@@ -570,25 +576,19 @@ class Relayed(Session):
         """None here: a hint can come back transcribed as the user's words (Session._hint), and
         those words are what the chat model acts on. It has the panes itself."""
 
-    def _at(self, event, key):
-        """Where an event sits on the audio clock. Without it, whose words are whose can't be
-        told from here on, so the call ends rather than act on a guess."""
-        at = event.get(key)
-        if type(at) not in (int, float) or not 0 <= at < math.inf:
+    def said(self, role, event, *, new):
+        start = clock(event, "start_ms")
+        if start is None and role == "user":
             raise ProviderError({"code": "voice_time_missing"})
-        return at
-
-    def said(self, role, event):
-        if role == "model" and event.get("start_ms") is None:
-            return  # the voice's own words are only context
-        start = self._at(event, "start_ms")
-        if start >= self.taken:  # else a straggler: its request has gone without it
-            pause = self.dialog and start - self.dialog[-1][0] > 1500
+        if start is not None and start >= self.taken:  # else a straggler: its request has gone
             self.dialog.append(
-                (start, role, "\n" * bool(pause) + event["delta"], time.monotonic()))
+                (start, role, "\n" * new + event["delta"], time.monotonic()))
 
     def handed_off(self, event):
-        at = self._at(event, "offset_ms")
+        # Without its place, whose words are whose can't be told from here on, so the call ends
+        # rather than act on a guess; likewise for the user's words (said).
+        if (at := clock(event, "offset_ms")) is None:
+            raise ProviderError({"code": "voice_time_missing"})
         try:
             self.work.put_nowait((event["delegation"]["id"], at, ()))
         except asyncio.QueueFull:
