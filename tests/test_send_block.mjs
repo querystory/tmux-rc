@@ -36,6 +36,14 @@ test("an answer that would open its pane waits for another pane's pick", async (
   }
 });
 
+test("a password Reply waits for another pane's row pick before it opens its pane", () => {
+  const navigated = [], noticed = [];
+  const ctx = { wide: () => true, active: () => "%1", picking: () => "busy", notice: (said) => noticed.push(said), navigate: (id) => navigated.push(id) };
+  const openReply = vm.runInNewContext(`(${cut(read("m/sidebar.js"), "function openReply(", "\n  }\n", { through: true })})`, { ctx });
+  openReply("%2", true);
+  assert.deepEqual([navigated, noticed], [[], ["busy"]]);
+});
+
 // The wide layout's case: a sidebar card's Reply goes while the open pane's message is still out.
 // That first message failing after the user has moved on and sent from another pane leaves its Sent alone.
 demoTest("a sidebar Reply goes while another pane is still sending", { timeout: 60000 }, async (api) => {

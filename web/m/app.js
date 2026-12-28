@@ -334,7 +334,7 @@ const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-d
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
-let shared = null, warnedTo = null; // warnedTo: the pane whose send warning is on show (warn())
+let shared = null, warnedTo = null; // warnedTo: the id of the pane whose send warning is on show (warn())
 // Over a scratch page in the viewer (a modal, so the app's own bar is hidden), the viewer's bar.
 function notice(message = "", ms = 0, action = null) {
   shared = null; warnedTo = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
@@ -2198,18 +2198,18 @@ document.addEventListener("click", (event) => {
 // Sends to several panes overlap, so a send's warning names the pane it went to, taken as it began
 // (its session and id too where another pane has its name), and another pane's send leaves it be.
 const sentTo = (id) => { const p = panes.find((q) => q.pane_id === id), name = p ? paneName(p) : id; return p && panes.some((q) => q !== p && paneName(q) === name) ? `${name} (${p.session}, ${id})` : name; };
-const warn = (to, message, ...rest) => { notice(`${to}: ${message}`, ...rest); warnedTo = to; };
+const warn = (id, to, message, ...rest) => { notice(`${to}: ${message}`, ...rest); warnedTo = id; };
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
   const to = sentTo(id);
   inFlight(id, 1);
   try {
-    if (!warnedTo || warnedTo === to) notice();
+    if (!warnedTo || warnedTo === id) notice();
     render(); // inside the try: a render that throws must not keep `sending` held
     const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
-    if (sent?.took === false) warn(to, UNTAKEN);
+    if (sent?.took === false) warn(id, to, UNTAKEN);
     else delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made
     if (delivered && active === id) text($("draft-status"), "Sent");
     startState();
@@ -2218,8 +2218,8 @@ async function sendKeys(body, id = active) {
     // 409 on a cursor walk's step: nothing was sent, and the walk rereads and goes again.
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
-    else if (body.question && error.status === 409) { warn(to, "This question changed — check the pane"); startState(); }
-    else warn(to, "Delivery could not be confirmed. Check the terminal before retrying.");
+    else if (body.question && error.status === 409) { warn(id, to, "This question changed — check the pane"); startState(); }
+    else warn(id, to, "Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { inFlight(id, -1); render(); }
   return delivered;
 }
@@ -2389,7 +2389,7 @@ async function compose(id, value, birth, fields = {}) {
   const to = sentTo(id);
   inFlight(id, 1);
   try {
-    if (!warnedTo || warnedTo === to) notice();
+    if (!warnedTo || warnedTo === id) notice();
     render(); // inside the try, as sendKeys
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
     // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
@@ -2418,13 +2418,13 @@ async function compose(id, value, birth, fields = {}) {
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
     // The server answers 4xx before it types, or a 409 with `typed`; anything else (an older
     // machine's bare 409 too) can't tell.
-    if (!error?.held) warn(to, value.failed = secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
+    if (!error?.held) warn(id, to, value.failed = secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
       : error?.typed ? `At least part of this message was typed in the pane. Check there, and clear it, before sending again. ${error.detail}`
         : !asked || error?.typed === false || error?.status < 500 && error.status !== 409 ? `Nothing was sent: ${error?.detail || "the request failed."}` : KEPT);
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
-      warn(to, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
+      warn(id, to, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { inFlight(id, -1); render(); }
