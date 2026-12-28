@@ -365,6 +365,10 @@ def cases(path: Path = HERE / "cases.json") -> list:
     return got.get("cases") if isinstance(got, dict) else got
 
 
+# Whose words a relay carries, casefolded; no line break after it, which would submit early.
+_LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant)[ \t]*:(?!.*[\r\n])")
+
+
 def snoozed(turn: dict, trace: Trace, n: int) -> list[tuple]:
     """Turn n's snoozes as (pane, hours), or, where the turn asks for a time of day, (pane,
     its local end as days from the replay's start and "HH:MM": "+1 09:00" is 9 tomorrow)."""
@@ -379,8 +383,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), each send is one of `sent` whole, and the reply holds
-    each `answer` string and no `unsaid` one. None where the turn sets no expectation.
+    or corrected the assistant don't) and, under a label of ours, is word for word one of
+    `whole`, or is one of `sent` whole (every check set must pass), and the reply holds each
+    `answer` string and no `unsaid` one. None where the turn sets no expectation.
     `snoozes`: each pane it must snooze and for how many hours, or until what local time
     ("+1 09:00", 9 tomorrow; null: until the question changes), no more; a turn without it
     snoozes nothing."""
@@ -398,8 +403,12 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         if {"answer", "unsaid"} & turn.keys() else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
+                     and ("whole" not in turn or (bool(label := _LABEL.match(t))
+                          and live._words(t[label.end():])
+                          in [live._words(w) for w in turn["whole"]]))
                      and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
-                     for t in texts) if {"carries", "omits", "sent"} & turn.keys() else None,
+                     for t in texts)
+        if {"carries", "omits", "whole", "sent"} & turn.keys() else None,
         # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
         # digit, which needs no Enter, is held by `carries`).
         "submitted": all(f.get("submitted") for f in trace.of("typed", n))

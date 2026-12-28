@@ -79,10 +79,13 @@ class _Session:
 
 class _WS:
     def __init__(self):
-        self.sent = []
+        self.sent, self.tools = [], []  # tool lines apart: the phone keeps them unseen
 
     async def send_json(self, obj):
-        self.sent.append(obj)
+        if obj.get("type") == "tool":
+            self.tools.append(obj["text"])
+        else:
+            self.sent.append(obj)
 
 
 _METER = L._Meter("s1", "tester", P._DEFAULT[0])  # a tool call only reads it
@@ -378,6 +381,50 @@ def test_open_pane_offers_a_button_and_never_touches_the_pane(monkeypatch, text)
         "status": "button_shown", "pane": "work · claude in dev",
         "reason": "the user taps it to open; nothing is open yet"}
     assert typed == [] and w.reparsed == []
+    assert ws.tools == ["open_pane work · claude in dev: button_shown"]  # for a reconnect
+
+
+def test_a_tool_line_survives_a_name_that_is_not_utf8():
+    """A model-made page name with a lone surrogate cannot go out as JSON: replaced, so the
+    call still gets its result."""
+    ws = _WS()
+    _run(L._history(ws, _Watcher(), _FC("read_scratch", {}), {"detail": "plan\ud800"},
+                    {"status": "no_match"}))
+    assert ws.tools == ["read_scratch plan?: no_match"]
+
+
+def test_a_tool_line_names_a_window_given_as_a_name_or_by_its_name():
+    """read_scratch gives its page's window as {name, pane_id}: joining that whole once
+    raised TypeError and ended the call. The page stays in the line, so two pages of one
+    window stay apart."""
+    ws = _WS()  # no window (today's read_scratch), a name, and #1111's {name, pane_id}
+    for page, window in (("plan", None), ("plan", "plan writer"),
+                         ("review", {"name": "plan writer", "pane_id": "%42"})):
+        _run(L._history(ws, _Watcher(), _FC("read_scratch", {}), {"detail": page},
+                        {"status": "ok", "window": window}))
+    assert ws.tools == ["read_scratch plan: ok", "read_scratch plan plan writer: ok",
+                        "read_scratch review plan writer: ok"]
+
+
+def test_a_send_to_a_window_that_closed_names_it_by_id(monkeypatch):
+    """A window that closes under a send is gone from the list when its tool line goes out:
+    named by its id for a reconnect, not by the error."""
+    class Closing(_Watcher):
+        gone = False
+
+        def digest(self):
+            return [d for d in super().digest() if not (self.gone and d["pane_id"] == "%1")]
+
+    def close(*_a, **_k):
+        w.gone = True
+        raise subprocess.CalledProcessError(1, "tmux")
+
+    w, ws = Closing(), _WS()
+    monkeypatch.setattr(L.tmux, "send_keys", close)
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    _run(L._handle_tool_call(ws, _Session(), _FC(args={"pane_id": "%1", "text": "ls"}), w,
+                             L._Meter("s1", "tester", P._DEFAULT[0])))
+    assert ws.tools == ["type_in_pane %1: error"]
 
 
 def test_open_pane_finds_a_window_opened_before_the_watcher_saw_it(monkeypatch):
@@ -391,6 +438,7 @@ def test_open_pane_finds_a_window_opened_before_the_watcher_saw_it(monkeypatch):
     assert ws.sent == [
         {"type": "open_pane", "pane_id": "%40", "label": "auth fix · claude in work",
          "auto": False}]
+    assert ws.tools == ["open_pane auth fix · claude in work: button_shown"]  # for a reconnect
 
 
 @pytest.mark.parametrize(
@@ -456,6 +504,7 @@ def test_open_pane_by_name_offers_candidates_rather_than_guess(
     assert result["status"] == status  # and a button for each candidate
     assert [c["pane_id"] for c in result.get("candidates", [])] == candidates
     assert [m["pane_id"] for m in ws.sent] == candidates
+    assert ws.tools == [f"open_pane {name}: {status}"]  # what it asked for, for a reconnect
 
 
 class _Taps(_WS):
@@ -654,6 +703,7 @@ def test_a_card_survives_its_connection_dropping(monkeypatch, ok, drop, cards):
     # The new session's next turn is on the pane the send reached; a Cancel moves nothing.
     assert (focus is not None and "(id=%1)" in focus) is ok
     assert ws.sent[0] == ws.sent[-1] == {"type": "decided", "id": proposal, "ok": ok}
+    assert len(ws.tools) == 1 and ws.tools[0].startswith("type_in_pane work")  # for a reconnect
     assert typed == ([(("%1", "rebase", True, True), {"expected_pid": "4242"})] if ok else [])
     assert audits[-1]["consent"] == ("approved" if ok else "declined")
     assert L._parked == {}  # answered once
@@ -1676,7 +1726,8 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     _run(L._receiver(_WS(), Session(), _Watcher(), meter))
     assert typed[3][0] == "%1"
     refused = session.responses[1][1]
-    assert refused["status"] == "rejected" and "its own request" in refused["reason"]
+    assert refused["status"] == "rejected"
+    assert "if they asked for this send, end your reply with one yes-or-no" in refused["reason"]
     assert {"type": "transcript", "role": "note",
             "text": "Not sent to shell: one window per request"} in ws.sent
     resume = _FC("resume_session", {"session_id": "s-1"})  # opens a window, typing nothing
@@ -1719,6 +1770,9 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     assert refused["reason"].startswith("idle 2h; confirm with the user first")
     assert sent["status"] == "sent" and typed == [("%2", "ls", True, True)]
     assert not any(m["type"] == "propose" for m in ws.sent)
+    # A reconnect still knows which window refused, and that the send pressed Enter.
+    assert ws.tools[0].startswith("type_in_pane shell") and ws.tools[0].endswith(": rejected")
+    assert ws.tools[-1] == "type_in_pane shell · shell: sent"
 
 
 def test_a_bare_yes_answers_only_this_conversations_question_in_both_modes():

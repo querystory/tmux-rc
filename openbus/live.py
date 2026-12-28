@@ -612,7 +612,28 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         # The phone shows what the voice did not do too: the voice may not say so (GPT-Live's
         # stays quiet while its backend retries).
         await _not_sent(websocket, watcher, call, result)
+    if known:
+        await _history(websocket, watcher, call, rec, result)
     await session.send_tool_result(fc, result)
+
+
+async def _history(websocket, watcher, call, rec: dict, result: dict) -> None:
+    """A line the phone keeps, unseen, for a reconnect to hand back (live_chat.restored):
+    the tool, the pane as the prompt names it (two "tests" windows stay apart; a refused
+    call by the pane it named), the outcome. A window the watcher does not hold goes by the
+    name the call gave or asked for, else its id. Whether Enter went is on the delivery's
+    own row."""
+    digest, pane = watcher.digest(), rec.get("pane_id") or _pane_arg(call)
+    d = next((d for d in digest if d["pane_id"] == pane), None)
+    asked = (call.args if isinstance(call.args, dict) else {}).get("name")
+    window = result.get("window")  # a name, or read_scratch's page window {name, pane_id}
+    window = window.get("name") if isinstance(window, dict) else window
+    page = " ".join(filter(None, (rec.get("detail"), window))) if window else ""  # page, its window
+    where = _pane_name(d, digest) if d else (result.get("pane") or page or pane
+                                             or str(asked or "") or rec.get("detail") or "")
+    text = " ".join(filter(None, (call.name, where))) + f": {result['status']}"
+    await websocket.send_json({"type": "tool",  # a model-made name may not encode as UTF-8
+                               "text": text.encode(errors="replace").decode()})
 
 
 async def _not_sent(websocket, watcher, call, result: dict) -> None:
@@ -637,8 +658,9 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         return None
     return {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
-        "it: tell the user it goes to one window per request and ask them to say the next one "
-        "as its own request")}
+        "it: tell the user it goes to one window per request; if they asked for this send, end "
+        "your reply with one yes-or-no question naming what it would send where, and send it "
+        "on their yes")}
 
 
 STALE_SECONDS = 3600
@@ -861,6 +883,7 @@ async def _resume(websocket: WebSocket, proposal: str, parked: tuple, ok: bool,
                                  _act(websocket, None, call, watcher, meter, rec, ok, pid))
         if ok:  # the model that could explain a refusal went with the old connection
             await _not_sent(websocket, watcher, call, result)
+        await _history(websocket, watcher, call, rec, result)
     finally:
         _audit_call(meter, call.name, result, started, rec)
 
@@ -1897,9 +1920,12 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                     await _tell(websocket, meter, proposal)
                 await _transcript(websocket, meter, "user", text, new_segment=True,
                                   images=len(images))
-        elif action == "resume" and hasattr(session, "restore"):  # a chat's reconnect
-            logger.info("[live] chat context restored: %d rows",
-                        session.restore(data.get("transcript")))
+        elif action == "resume" and hasattr(session, "restore"):  # a reconnect
+            # Awaited before the next action is read: the turn after it has the history.
+            kept = await session.restore(data.get("transcript"))
+            logger.info("[live] context restored: %d rows", kept)
+            if kept:  # the phone says so only now: a session without restore() keeps quiet
+                await websocket.send_json({"type": "restored"})
         elif action == "approve":  # the user's Send / Cancel on a proposed action
             proposal, ok = str(data.get("id")), data.get("ok") is True
             answer = meter.approvals.get(proposal)
