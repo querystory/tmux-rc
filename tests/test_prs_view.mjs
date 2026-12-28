@@ -193,16 +193,23 @@ test("a question's pull request opens where it is asked, and reads a file's chan
   const demo = await shared();
   try {
     const asked = [], diffs = [];
+    let answered;
+    const exported = new Promise((done) => { answered = done; });
     const page = await demo.open(browser.PHONE, "light", "#pane=%2548", undefined, async (p) => {
       await p.route("**/api/prs?**", async (route) => { // the export doesn't know #414
         asked.push(route.request().url());
         const response = await route.fetch(), data = await response.json();
         await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
+        if (route.request().url().includes("pull%2F414")) answered();
       });
       p.on("request", (r) => r.url().includes("/api/prs/diff") && diffs.push(r.url()));
     });
     const entry = page.locator("#ask-link .pr-entry").first(), bare = page.locator("#ask-link .pr-entry").nth(1);
+    await exported; // still a row once the export has said it doesn't know #414
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
     await bare.waitFor();
+    assert.equal(await bare.locator("[data-pr-open]").count(), 0); // nothing to open: its title is GitHub's link
+    assert.equal(await bare.locator(".pr-name > a:not(.pr-ref)").getAttribute("href"), "https://github.com/example-org/shop-api/pull/414");
     assert.equal(await page.locator("#ask-link > a").count(), 0); // nothing to open is a plain PR row too, never a box
     assert.match((await bare.innerText()).replace(/\s+/g, " "), /^#414 Refund button on the order page Open$/);
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
@@ -253,10 +260,10 @@ test("on a list card a question's PR the export doesn't know is a plain PR row, 
         const response = await route.fetch(), data = await response.json();
         await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
       });
-      await p.route("**/api/state*", async (route) => { // the preview question now links a scratch page
+      await p.route("**/api/state*", async (route) => { // the refunds question now links a scratch page; the preview's keeps its own link
         try {
           const response = await route.fetch({ timeout: 0 }), data = await response.json(), href = new URL("/scratch/catalog-demo/", route.request().url()).href;
-          for (const pane of data.panes || []) if (pane.question?.link?.endsWith("/deployments/preview")) Object.assign(pane, { question: { ...pane.question, link: href }, links: [{ href, text: "Catalog page" }] });
+          for (const pane of data.panes || []) if (pane.question && pane.prs?.some((pr) => pr.number === 413)) Object.assign(pane, { question: { ...pane.question, link: href }, links: [...pane.links || [], { href, text: "Catalog page" }] });
           await route.fulfill({ json: data });
         } catch (e) { if (!/closed|disposed/.test(e.message)) throw e; }
       });
@@ -264,11 +271,12 @@ test("on a list card a question's PR the export doesn't know is a plain PR row, 
     const card = page.locator(".sb-prs", { hasText: "#413" });
     await card.locator(".pr-entry", { hasText: "#414" }).waitFor();
     assert.match(await card.innerText(), /Refund button on the order page/);
-    assert.equal(await card.locator("xpath=..").locator(".link-pair").count(), 0);
-    const scratch = page.locator(".sb-replies .link-pair a", { hasText: "Catalog page" });
+    assert.equal(await card.locator("xpath=..").locator(".link-pair a[href*='/pull/']").count(), 0);
+    const scratch = page.locator(".sb-replies .link-pair a", { hasText: "Catalog page" }), other = page.locator(".sb-replies .link-pair a", { hasText: "Preview link" });
     await scratch.waitFor();
+    await other.waitFor();
     assert.equal(await scratch.locator("svg").count(), 1);
-    assert.equal(await page.locator(".sb-replies .link-pair a:not([href*='/scratch/']) svg").count(), 0); // any other link: words only
+    assert.equal(await other.locator("svg").count(), 0); // any other link: words only
   } finally { await demo.close(); }
 });
 

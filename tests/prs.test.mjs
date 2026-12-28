@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
-const { span, footprint, chips, diffLines, total, setupPrEntries, outstanding, issues } = await import(entry);
+const { span, footprint, chips, diffLines, total, setupPrEntries, outstanding, issues, plainPr } = await import(entry);
 const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
 const { sendIntent } = await import("../web/m/pane-model.js");
@@ -76,6 +76,10 @@ test("a question is about the PR it links and those it names by number", () => {
   assert.deepEqual(about({ prompt: "Merge it?", link: href(41) }, [{ href: href(41), text: "PR" }]), [href(41)]);
   assert.deepEqual(about({ prompt: "Approve #41 and #413, then merge #414", link: href(414) }, [{ href: href(414), text: "PR" }]), [href(414), href(41), href(413)]); // the linked one first
   assert.deepEqual(about({ prompt: "Which colour?" }), []);
+  const upstream = "https://github.com/example-org/other/pull/7", elsewhere = "https://git.example.com/example-org/shop-api/pull/7";
+  assert.deepEqual(about({ prompt: "Review this?", link: upstream }, [{ href: upstream, text: "PR" }]), [upstream]); // linked, though the pane never worked on it
+  assert.deepEqual(about({ prompt: "Review this?", link: elsewhere }, [{ href: elsewhere, text: "PR" }]), []); // not GitHub: it stays the question's link
+  assert.equal(plainPr({ href: elsewhere, text: "PR" }, {}), null);
 });
 
 test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", async () => {

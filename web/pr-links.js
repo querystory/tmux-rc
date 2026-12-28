@@ -54,11 +54,13 @@ function groups(pane, pages) {
   return { prs, kept, transient };
 }
 
-// The pull requests a question is about: the one it links, then each of the pane's it names.
+// The pull requests a question is about: the one it links (a GitHub PR the pane never worked on
+// too), then each of the pane's it names.
 export function askPrs(pane) {
-  const q = pane?.question || {}, link = askLink(pane)?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
+  const q = pane?.question || {}, named = askLink(pane), link = named?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
   const linked = (pr) => pr.href.toLowerCase() === link;
-  return groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a)).slice(0, 8);
+  const own = groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a));
+  return [...named && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(named.href) && !own.some(linked) ? [named] : [], ...own].slice(0, 8);
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen
