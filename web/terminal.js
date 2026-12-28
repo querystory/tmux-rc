@@ -169,13 +169,19 @@ const blankRow = (markup) => /^(?:<[^>]*>)*$/.test(markup)
   || (/^(?:<\/?span[^>]*>| )*$/.test(markup) && !/(?:background:|underline)[^<>]*> /.test(markup));
 export const keptRows = (lines) => lines.flatMap((line, i) => blankRow(line) && i && blankRow(lines[i - 1]) ? [] : [i]);
 
-// What a tap says was under the finger, which tmux.click compares with the screen's row:
-// `text`, the frame's raw row with escapes gone (openbus.tmux._ANSI, the same pattern), links
-// still Markdown; and `shown`, the painted line as it reads, links as their label.
-export const tappedRow = (raw, line) => ({
-  text: raw.replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, ""),
-  shown: line.textContent.replace(/\n$/, ""),
-});
+// What a tap on painted line `row` says was under the finger, which tmux.click compares with
+// the screen's row. `frame` is the painted frame's rows: `raw`, all `count` of them, and
+// `kept`, which one each line is (keptRows). The row is counted up from the frame's last;
+// `text` is its raw row with escapes gone (openbus.tmux._ANSI, the same pattern), links still
+// Markdown; `shown`, the painted line (`lines[row]`) as it reads, links as their label.
+export function tappedRow(frame, lines, row) {
+  const i = frame.kept[row];
+  return {
+    from_bottom: frame.count - 1 - i,
+    text: frame.raw[i].replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, ""),
+    shown: lines[row].textContent.replace(/\n$/, ""),
+  };
+}
 
 // Linkify PROSE (card text: events, headlines, summaries). Same anchor treatment the
 // terminal gets — markdown [label](url) and bare URLs — but with wrap-joining OFF, because

@@ -246,7 +246,7 @@ def test_endpoint_refuses_an_older_apps_tap_and_an_overlong_row(monkeypatch, bod
     """A tab opened before this daemon names only its frame, which cannot say where its
     columns fell; it and a row longer than any screen's answer sent:false (no 422, which
     would drop keys queued behind it) and send nothing."""
-    sent = fake_tmux(monkeypatch, "menu\nitem\n")
+    sent = fake_tmux(monkeypatch, "\n\n")  # a blank row would match a row taken as ""
     assert post_tap(monkeypatch, body) == {"sent": False}
     assert sent == []
 
