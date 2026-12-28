@@ -264,6 +264,10 @@ def test_a_number_far_past_a_buckets_newest_is_missing(bucket, monkeypatch, tmp_
     assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) == {
         "title": None, "state": "MISSING"}
     assert pr_titles.fetch_pr("example-org/garden", 1 + pr_export.AHEAD) is None
+    export._failed["activity.csv"] = "refused"  # the board's file alone
+    assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD)["state"] == "MISSING"
+    export._failed["github_prs.csv"] = "refused"  # the titles are from before
+    assert pr_titles.fetch_pr("example-org/garden", 2 + pr_export.AHEAD) is None
     (tmp_path / "github_prs.csv").write_text(ROW)
     monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path))
     export = Export(tmp_path / "copy")
