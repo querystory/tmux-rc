@@ -148,8 +148,8 @@ UI_TOOL = {
             "type": "object",
             "properties": {
                 "do": {"type": "string", "enum": ["click", "type", "scroll", "key", "back"]},
-                "ref": {"type": "string", "description": "The control's ref on screen, e.g. e12 "
-                        "or s.e3; for scroll, the area (omit for the main one)"},
+                "ref": {"type": "string", "description": "The control's ref on screen, e.g. 4.e12; "
+                        "for scroll, the area (omit for the main one)"},
                 "name": {"type": "string", "description": "That control's name, as listed"},
                 "text": {"type": "string", "description": "type: the field's whole new text, "
                                                           "or the option to select"},

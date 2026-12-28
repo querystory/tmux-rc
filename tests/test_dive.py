@@ -18,26 +18,28 @@ ran = []
 
 async def _app(request: Request):
     ran.append((request.method, request.url.path, await request.body(), D.driving.get()))
-    return JSONResponse({"real": True})
+    return JSONResponse({"real": True}, 409 if "%9" in request.url.path else 200)
 
 
 APP = Starlette(routes=[Route("/{path:path}", _app, methods=["GET", "POST", "DELETE"])])
 
 
-def through(answer=None, typed="", app=APP):
+def through(answer=None, typed="", at="/m/#pane=%251", app=APP):
     """Send requests in at a Dive's own door; `answer` is the user's to every card, None for a
     device that never answers. Returns (send, cards)."""
     ran.clear()
-    cards = []
+    cards, through.shown = [], []
 
     async def tell(message):
+        if message["type"] == "typed":
+            through.shown.append(message["text"])
         if message["type"] == "dive_ask":
             cards.append(message)
             if answer is not None:
                 asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(
                     dive.told("dive_answer", {"id": message["id"], "ok": answer})))
     dive = D.Dive(tell)
-    dive.typed = typed
+    dive.typed, dive.at = typed, at
 
     async def send(method, path, **body):
         async with D._door(app, dive) as base, httpx.AsyncClient(base_url=base) as client:
@@ -64,31 +66,31 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
         "status": "stopped", "steps_done": 0, "reason": "the app did not answer in time"}
 
 
-@pytest.mark.parametrize(("ok", "ends"), [
-    (True, {"status": "ok", "steps_done": 2}),  # and the second step goes ahead
-    (False, {"status": "stopped", "steps_done": 1,
-             "reason": "the user tapped Cancel, so that was not done"}),
-    (None, {"status": "stopped", "steps_done": 1,
-            "reason": "waiting for the user to tap Allow or Cancel; nothing has changed yet"})])
-def test_a_tap_on_the_card_lets_the_rest_go_on(monkeypatch, ok, ends):
-    monkeypatch.setattr(D, "TAP_SECONDS", 0.1)
+@pytest.mark.parametrize(("ended", "does"), [
+    (None, {"status": "ok", "steps_done": 2}),  # and the second step goes ahead
+    ("the user did not allow it, so it was not done", {"status": "stopped", "steps_done": 1}),
+    ("tmux-rc refused it (409)", {"status": "stopped", "steps_done": 1}),
+    ("", {"status": "stopped", "steps_done": 1})])  # no one has answered yet
+def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does):
+    monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
 
     async def go():
-        dive, asked = D.Dive(None), []
+        dive = D.Dive(None)
 
         async def step(_):
-            if not asked:
-                asked.append(asyncio.get_running_loop().create_future())
-                dive.asking["a"] = asked[0]
-                if ok is not None:
-                    asyncio.get_running_loop().call_later(0.01, lambda: (
-                        asked[0].set_result(ok), dive.asking.clear()))
+            if not dive.held:
+                dive.held.append(end := asyncio.get_running_loop().create_future())
+                if ended != "":  # the answer may be in before the step has settled, or after
+                    end.set_result(ended)
 
         async def nothing(*_):
             pass
         dive._do, dive._settle, dive.look = step, nothing, nothing
         return await dive.run([{"do": "click"}, {"do": "click"}])
-    assert asyncio.run(go()) == ends
+    got = asyncio.run(go())
+    why = got.pop("reason", None)
+    assert got == does
+    assert why == ended or (ended == "" and why.startswith("waiting for the user"))
 
 
 ACTS = [  # merge, send, close, delete, and what no one has thought of
@@ -140,6 +142,7 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 200
     assert b"Merge PR #7" in ran[0][2]  # whole, as sent
     assert not cards
+    assert through.shown == ["Merge PR #7"]
     # Once: the same words again, from a button, are the button's.
     assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 403
     for body in (message("Merge PR #8"), message("typed", secret=(None, "typed")),
@@ -147,12 +150,28 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
         send, cards = through(answer=False, typed="typed")
         assert send("POST", "/api/panes/%1/compose", **body).status_code == 403
         assert cards
+    # To another agent than the one on screen, they are not what the user saw typed.
+    send, cards = through(answer=False, typed="typed")
+    assert send("POST", "/api/panes/%2/compose", **message("typed")).status_code == 403
+    assert cards
+    # And a message its agent never got is not shown as sent.
+    send, cards = through(typed="a\nb", at="/m/#pane=%259")
+    assert send("POST", "/api/panes/%9/compose", **message("a\r\nb")).status_code == 409
+    assert not cards
+    assert not through.shown
 
 
 def test_a_card_says_what_the_request_carries():
     send, cards = through(answer=False)
     send("POST", "/api/panes/%3/send", json={"keys": "Merge both", "enter": True, "question": "9f"})
     assert (cards[0]["pane_id"], cards[0]["words"]) == ("%3", "Merge both")
+    for body, words in (({"json": {"keys": "C-c", "literal": False}}, "the key C-c"),
+                        ({"files": {"secret": (None, "hunter2")}}, "a password"),
+                        ({"json": {"text": "x" * 510}}, "x" * 500 + "… (10 more characters)"),
+                        ({"content": b"--", "headers": {"content-type": "multipart/x"}}, "")):
+        send, cards = through(answer=False)
+        assert send("POST", "/api/panes/%3/send", **body).status_code == 403
+        assert cards[0]["words"] == words
 
 
 def test_it_opens_no_socket_of_its_own():
@@ -172,6 +191,9 @@ class Phone:
 
     async def send_json(self, message):
         self.got.append(message)
+
+    async def close(self, code, reason):
+        self.closed = (code, reason)
 
     async def receive_json(self):
         message = await self.inbox.get()
@@ -195,8 +217,10 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
         back = asyncio.ensure_future(D.Line.rejoined(second, "mine"))
         second.inbox.put_nowait({"action": "stop"})
         assert await asyncio.wait_for(reading, 1) == {"action": "stop"}
-        assert [m["type"] for m in second.got] == ["status", "dive_frame", "dive_ask"]
-        line.end()
+        assert [m["type"] for m in second.got] == ["status", "dive_back", "dive_frame",
+                                                   "dive_ask"]
+        await line.end("Another Dive started")
+        assert second.closed == (1008, "Another Dive started")  # or it would try to rejoin
         assert await asyncio.wait_for(back, 1)
         with pytest.raises(WebSocketDisconnect):
             await line.receive_json()

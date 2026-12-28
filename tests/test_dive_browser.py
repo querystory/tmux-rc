@@ -23,7 +23,7 @@ async def at(d, *words):
     # The ref of the control named so, once it shows.
     for _ in range(50):
         for line in (await d.look()).splitlines():
-            if re.match(r"(s\\.)?e\\d+ ", line) and "disabled" not in line and all(
+            if re.match(r"\\d+\\.e\\d+ ", line) and "disabled" not in line and all(
                     w in line for w in words):
                 return line.split()[0]
         await asyncio.sleep(0.2)
@@ -63,10 +63,12 @@ async def main():
         await click(d, "link", "Pull requests")
         await click(d, 'button "Drop the old search box')
         await click(d, 'button "Merge"')
-        await click(d, 'button "Send"')  # the app's own sheet, whose words Dive did not type
+        # The app's own sheet, whose words Dive did not type; and nothing after a Cancel.
+        out["refused"] = await d.run([{"do": "click", "ref": await at(d, 'button "Send"')},
+                                      {"do": "key", "key": "Escape"}])
         await click(d, "link", "refunds")
         await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
-                      "text": "Hold until Friday"}])
+                      "text": "Hold until Friday\\nthen ask"}])
         out["send"] = await click(d, 'button "Send message"')
         out["after"] = d.screen[-1500:]
         await asyncio.sleep(0.5)
@@ -88,7 +90,9 @@ print(json.dumps(out))
     assert "pricing" in got["cards"][0][0] or "compose" in got["cards"][0][0], got
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]
-    assert got["typed"] == ["Hold until Friday"], got
+    assert got["typed"] == ["Hold until Friday\nthen ask"], got
+    assert got["refused"]["steps_done"] == 1
+    assert "did not allow" in got["refused"]["reason"]
     assert got["at"] == "/m/"
 
 

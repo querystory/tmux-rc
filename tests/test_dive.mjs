@@ -1,20 +1,19 @@
 // Where Dive's picture sits, and which desktop point a finger on it means (web/m/dive.js).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { desktopPoint, fitted } from "../web/m/dive.js";
+import { fitted } from "../web/m/dive.js";
 import { demo, demoTest, edit } from "./helpers/demo.mjs";
 
 const DESK = { w: 1120, h: 700 }, PHONE = { w: 390, h: 390 };
 
 test("following a point near an edge never shows past the desktop's own edge", () => {
   const view = fitted({ scale: 390 / 440, x: 10, y: 690 }, PHONE, DESK);
-  assert.deepEqual([desktopPoint(view, PHONE, 0, 0).x, desktopPoint(view, PHONE, 0, 390).y], [0, 700]);
+  assert.deepEqual([view.x, view.y], [220, 480]); // half a view in from each edge it is near
 });
 
 test("zoomed all the way out, the whole desktop shows, centered", () => {
   const view = fitted({ scale: 0, x: 0, y: 0 }, PHONE, DESK);
   assert.deepEqual(view, { scale: 390 / 1120, x: 560, y: 350 });
-  assert.ok(desktopPoint(view, PHONE, 195, 0).y < 0); // the band above it is no part of the app
 });
 
 // A phone's Dive on a stubbed socket: `sent` is what it told the daemon, `daemon` speaks to it.
@@ -27,6 +26,7 @@ async function dived(api) {
     await edit(p, "**/api/version", (v) => { Object.assign(v, { live_enabled: true, live_models: [{ label: "GPT-Live 1.2", hint: "" }], dive: { unavailable: null } }); });
   });
   await demo.start(page, "voice");
+  assert.ok(await page.locator("#voice-dialog #launch-kind").isVisible());
   await page.getByText("Dive", { exact: true }).click();
   await page.waitForFunction(() => /Listening/.test(document.querySelector("#voice-status").textContent));
   const say = (message) => daemon.send(JSON.stringify(message));
@@ -42,7 +42,7 @@ async function dived(api) {
 demoTest("a phone sees where Dive acts, answers its card, takes over with a finger, and stops it", async (api) => {
   const { page, say, told } = await dived(api);
   assert.equal((await told("dive_seen")).length, 1); // so the next picture may come
-  assert.ok(await page.locator("#launch-kind").isHidden()); // the picture gets its room
+  assert.ok(await page.locator("#voice-dialog #launch-kind").isHidden()); // the picture gets its room
   say({ type: "dive_at", x: 1000, y: 600, press: true });
   const stage = page.locator("#dive"), box = await stage.boundingBox();
   const seen = async () => { const p = await page.locator(".dive-pointer").boundingBox(); return p.x >= box.x && p.x + p.width <= box.x + box.width && p.y >= box.y && p.y + p.height <= box.y + box.height; };

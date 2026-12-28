@@ -2025,11 +2025,12 @@ async def live_mode(websocket: WebSocket) -> None:
     # to its screen watch-time (emit_live). Accept the client's if it passes one, else mint one.
     session_id = websocket.query_params.get("session") or uuid.uuid4().hex
     if dive:
-        if not websocket.query_params.get("fresh") and await dives.Line.rejoined(
-                websocket, session_id):
+        if not websocket.query_params.get("fresh"):  # a page coming back never starts one
+            if not await dives.Line.rejoined(websocket, session_id):
+                await websocket.close(code=1008, reason="That Dive has ended")
             return
         if dives.Line.current:
-            dives.Line.current.end()
+            await dives.Line.current.end("Another Dive started")
         line = dives.Line.current = dives.Line(websocket, session_id)
     meter = _Meter(session_id, telemetry.actor(websocket), model, text=text)
     meter.push = getattr(websocket.app.state, "push", None)
@@ -2074,7 +2075,7 @@ async def live_mode(websocket: WebSocket) -> None:
             )
     finally:
         if dive:
-            line.end()
+            await line.end()
         if reason == "stop":  # the user ended the chat, and its cards with it
             _unpark(meter)
         _disconnect(meter)

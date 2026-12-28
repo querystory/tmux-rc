@@ -18,6 +18,7 @@ import time
 from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
+from urllib.parse import unquote
 
 import uvicorn
 from starlette.responses import JSONResponse
@@ -32,6 +33,7 @@ FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
 UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
+CARD = 500  # characters of a request shown on its card
 STEPS = 8  # one call's, at most: then the model looks again
 VIEW_SECONDS = 1.0  # between looks for a change the user or the app made
 _PAGE, _PEER = (Path(__file__).with_name(n).read_text() for n in ("dive_page.js", "dive_peer.js"))
@@ -53,9 +55,10 @@ driving: ContextVar[bool] = ContextVar("driving", default=False)  # this request
 # its window's size, its app's scroll) or speak for a real device.
 _VIEWS = {"select", "fit", "wheel", "click"}
 _DEVICE = ("/api/client-error", "/api/push/")
-_READS = {"/api/launchers/models", "/api/side-by-side/source"}  # POSTs that only ask
-_INNER = {"birth", "ask_id", "question", "picker", "prompt", "enter", "literal",
-          "prefix"}  # not for people
+MARK = b"x-tmuxrc-dive"  # goes with a request the hub passes to another machine (peers.py)
+# Said on no card: which screen a request was made on, and how a key press is sent as usual.
+_INNER = {"birth", "ask_id", "question", "picker", "prompt"}
+_USUAL = {("enter", "True"), ("literal", "True"), ("literal", "False"), ("prefix", "False")}
 _TAKES = {"/api/export"}  # a GET that hands over everything
 
 
@@ -75,7 +78,7 @@ class Gate:
         # Its own app's writes name this door, which the daemon's origin check does not know; a
         # scratch page's name another, and ask nothing of the user.
         own = (b"origin", self.dive.base.encode())
-        scope = {**scope, "headers": [h for h in scope["headers"] if h != own]}
+        scope = {**scope, "headers": [*(h for h in scope["headers"] if h != own), (MARK, b"1")]}
         if scope["method"] not in ("GET", "HEAD") and dict(scope["headers"]).get(b"origin"):
             return await JSONResponse({"detail": "Only tmux-rc itself may"}, 403)(
                 scope, receive, send)
@@ -90,15 +93,33 @@ class Gate:
         if verdict == "pretend":
             return await JSONResponse({"ok": True, "sent": False, "attached": False})(
                 scope, receive, send)
-        if verdict == "ask" and not await self.dive.allowed(
-                scope["method"], path, fields, receive):
-            return await JSONResponse({"detail": "Not allowed: you tapped Cancel, or the Dive "
-                                                 "ended"}, 403)(scope, receive, send)
         whole = iter([{"type": "http.request", "body": body, "more_body": False}])
 
         async def replay():
             return next(whole, None) or await receive()
-        return await self.app(scope, replay, send)
+        if verdict == "read":
+            return await self.app(scope, replay, send)
+        # What became of it, for the step that made it: None once done, or why it was not.
+        end = asyncio.get_running_loop().create_future()
+        self.dive.held.append(end)
+        status = 500
+
+        async def noted(message):
+            nonlocal status
+            status = message.get("status", status)
+            await send(message)
+        try:
+            if verdict == "ask" and not await self.dive.allowed(
+                    scope["method"], path, fields, receive):
+                end.set_result("the user did not allow it, so it was not done")
+                return await JSONResponse({"detail": "Not allowed: you tapped Cancel, or the "
+                                                     "Dive ended"}, 403)(scope, receive, send)
+            await self.app(scope, replay, noted)
+            if status < 300 and verdict == "typed":
+                await self.dive.sent(path, fields)
+        finally:
+            if not end.done():
+                end.set_result(None if status < 300 else f"tmux-rc refused it ({status})")
 
 
 def _on_pane(path: str) -> tuple[str, str]:
@@ -113,12 +134,27 @@ def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
     if kind.startswith(b"multipart/"):
         form = email.message_from_bytes(b"Content-Type: " + kind + b"\r\n\r\n" + body)
         return [(str(part.get_param("name", header="content-disposition")), part.get_filename()
-                 or part.get_payload(decode=True).decode(errors="replace"))
-                for part in form.get_payload()]
+                 or (part.get_payload(decode=True) or b"").decode(errors="replace"))
+                for part in (form.get_payload() if form.is_multipart() else ())]
     try:
         return [(k, str(v)) for k, v in json.loads(body).items()]
     except (ValueError, AttributeError):
         return [("body", body.decode(errors="replace"))] if body else []
+
+
+def _said(fields: list[tuple[str, str]]) -> str:
+    """A message's words, with a form's newlines as the page had them."""
+    return "".join(v for k, v in fields if k == "text").replace("\r\n", "\n").strip()
+
+
+def _words(fields: list[tuple[str, str]]) -> str:
+    """What a card says a request carries."""
+    key = ("literal", "False") in fields
+    words = "\n".join(
+        "a password" if k == "secret" else f"the key {v}" if k == "keys" and key
+        else v if k in ("keys", "text") else f"{k}: {v}" for k, v in fields
+        if k not in _INNER and (k, v) not in _USUAL and v not in ("", "None"))
+    return words if len(words) <= CARD else f"{words[:CARD]}… ({len(words) - CARD} more characters)"
 
 
 # --- The user's device. ---
@@ -156,9 +192,13 @@ class Line:
         self.changed.set()
         self.changed = asyncio.Event()
 
-    def end(self) -> None:
-        self.over = True
+    async def end(self, why: str = "") -> None:
+        """No more of this Dive; with `why`, its page is told so, or it would try to rejoin."""
+        self.over, ws = True, self.ws
         self._to(None)
+        if ws and why:
+            with suppress(Exception):
+                await ws.close(1008, why)
 
     async def send_json(self, message: dict) -> None:
         ws = self.ws
@@ -209,10 +249,13 @@ class _Cdp:
         answer = self.waiting[self.count] = asyncio.get_running_loop().create_future()
         self.writer.write(json.dumps({"id": self.count, "method": method, "params": params, **(
             {"sessionId": session} if session else {})}).encode() + b"\0")
+        mine = self.count
         try:
             return await asyncio.wait_for(answer, ANSWER_SECONDS)
         except TimeoutError:  # one stuck page is a step to retry, not the end of the call
             raise StepError("the app did not answer in time") from None
+        finally:
+            self.waiting.pop(mine, None)
 
     async def listen(self) -> None:
         with suppress(asyncio.IncompleteReadError):
@@ -234,7 +277,8 @@ class Dive:
 
     def __init__(self, tell, zone: str | None = None):
         self.base, self.tell, self.zone, self.looked = "", tell, zone, None
-        self.typed = ""  # the last words it typed (verdict)
+        self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
+        self.held: list[asyncio.Future] = []  # how each write of the step under way ended (Gate)
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
@@ -243,7 +287,8 @@ class Dive:
         self.picture, self.seen = asyncio.Event(), asyncio.Event()
         self.jpeg = ""
         self.tasks: set[asyncio.Task] = set()
-        self.lock = asyncio.Lock()  # one hand on the mouse at a time
+        self.lock = asyncio.Lock()  # one ui call at a time
+        self.hands = asyncio.Lock()  # and one step, or one tap of the user's, within it
 
     # The requests it makes (Gate).
 
@@ -254,19 +299,25 @@ class Dive:
         pane, what = _on_pane(path)
         if what in _VIEWS or path.startswith(_DEVICE):
             return "pretend"
-        if (method in ("GET", "HEAD") and path not in _TAKES) or path in _READS:
-            return "run"
+        if method in ("GET", "HEAD") and path not in _TAKES:
+            return "read"
         # A message in the very words this Dive just typed into the box (_do), which the user
         # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
         # and is asked about, as are a password, a file, and any key press.
-        said = "".join(v for k, v in fields if k == "text").split()  # a form's newlines differ
-        if what == "compose" and said and said == self.typed.split() and (
+        # A page naming a pane sends to that pane alone; leaving the page forgets the words.
+        said = _said(fields)
+        if what == "compose" and said and said == _said([("text", self.typed)]) and (
+                "pane=" not in self.at or f"pane={pane}" in unquote(self.at)) and (
                 {k for k, _ in fields} <= {"text", "birth", "scratch", "view", "shot"}):
-            self._soon(self.tell({"type": "typed", "pane_id": pane, "label": pane,
-                                  "text": self.typed, "payload": self.typed, "submitted": True}))
             self.typed = ""
-            return "run"
+            return "typed"
         return "ask"
+
+    async def sent(self, path: str, fields: list) -> None:
+        """Show the user a message that reached its agent."""
+        pane, said = _on_pane(path)[0], _said(fields)
+        await self.tell({"type": "typed", "pane_id": pane, "label": pane, "text": said,
+                         "payload": said, "submitted": True})
 
     async def allowed(self, method: str, path: str, fields: list, receive) -> bool:
         """The user's answer to one held request; False if the page gave up on it."""
@@ -277,9 +328,7 @@ class Dive:
             card = self.cards[ask] = {
                 "type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
                 "pane_id": _on_pane(path)[0],
-                "words": "\n".join(v if k in ("keys", "text") else f"{k}: {v}"
-                                   for k, v in fields
-                                   if k not in _INNER and v not in ("", "None"))[:500]}
+                "words": _words(fields)}
             await self.tell(card)
             await asyncio.wait({answer, gone}, return_when=asyncio.FIRST_COMPLETED)
             return answer.done() and answer.result() is True
@@ -294,8 +343,9 @@ class Dive:
                                  "ok": answer.done() and answer.result() is True})
 
     def showing(self) -> list[dict]:
-        """What a device that comes back has missed: the picture, and what waits on it."""
-        return [{"type": "dive_frame", "jpeg": self.jpeg}, *self.cards.values()]
+        """What a device that comes back has missed: the picture, and all that waits on it now."""
+        return [{"type": "dive_back"}, {"type": "dive_frame", "jpeg": self.jpeg},
+                *self.cards.values()]
 
     async def told(self, action: str, data: dict) -> None:
         """What the user did on their device: answered a held request, or touched the picture."""
@@ -315,6 +365,8 @@ class Dive:
             context = params["context"]
             if context["name"] == "dive":
                 self.worlds[context["auxData"]["frameId"]] = context["id"]
+        elif method == "Page.navigatedWithinDocument":  # as the app does from page to page
+            self.at, self.typed = params["url"], ""
         elif method == "Page.screencastFrame":
             self.jpeg = params["data"]
             self.picture.set()
@@ -394,17 +446,21 @@ class Dive:
                     return main, {"id": frame["id"], "x": x, "y": y, "url": frame["url"]}
         return main, None
 
+    async def _outline(self, frame: str) -> str:
+        """Its refs carry the document they are of, so an old one can't name a new page's row."""
+        return await self._on(frame, f"outline('{self.worlds.get(frame)}.')")
+
     async def look(self) -> str:
         """The outline of all that shows, sent on when it is news."""
         main, inner = await self._frames()
-        screen = await self._on(main, "outline()")
+        screen = await self._outline(main)
         if inner:
             try:
-                page = await self._on(inner["id"], "outline('s.')")
+                page = await self._outline(inner["id"])
             except StepError as e:
                 page = f"({e})"
-            screen += (f"\n\nInside the scratch page {inner['url'].removeprefix(self.base)} "
-                       f"(refs s.*):\n{page}")
+            screen += (f"\n\nInside the scratch page {inner['url'].removeprefix(self.base)}:"
+                       f"\n{page}")
         if screen != self.screen:
             self.screen = screen
             if self.looked:
@@ -418,24 +474,24 @@ class Dive:
         async with self.lock:
             mine, done, why = self.turn, 0, None
             for step in steps[:STEPS]:
+                self.held = held = []
                 try:
-                    if mine != self.turn:
-                        raise StepError("the user took over")  # noqa: TRY301 - one way out
-                    self.doing = str(step.get("name") or step.get("key") or step.get("do"))[:90]
-                    await self._do(step)
+                    async with self.hands:
+                        if mine != self.turn:
+                            raise StepError("the user took over")  # noqa: TRY301 - one way out
+                        self.doing = str(step.get("name") or step.get("key")
+                                         or step.get("do"))[:90]
+                        await self._do(step)
                     done += 1
                     await self._settle()
                 except StepError as e:
                     why = str(e)[:300]
                     break
-                if self.asking:
-                    answers = list(self.asking.values())
-                    _, unanswered = await asyncio.wait(answers, timeout=TAP_SECONDS)
-                    if unanswered:
-                        why = "waiting for the user to tap Allow or Cancel; nothing has changed yet"
-                        break
-                    if not all(a.result() for a in answers):
-                        why = "the user tapped Cancel, so that was not done"
+                if held:  # what the step asked of the daemon, before anything that builds on it
+                    _, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
+                    if why := ("waiting for the user to tap Allow or Cancel; nothing has changed "
+                               "yet" if waiting else next(filter(None, (
+                                   e.result() for e in held)), None)):
                         break
                     await self._settle()
             with suppress(StepError):
@@ -461,13 +517,15 @@ class Dive:
                     return
 
     async def _do(self, step: dict) -> None:
-        what, ref = step.get("do"), str(step.get("ref") or "")
+        what, whole = step.get("do"), str(step.get("ref") or "")
+        document, _, ref = whole.rpartition(".")
         main, inner = await self._frames()
-        in_page = ref.startswith("s.") or (not ref and what == "scroll" and inner)
-        if in_page and not inner:
-            raise StepError("no scratch page is open")
+        in_page = inner and (what == "scroll" if not whole
+                             else document == str(self.worlds.get(inner["id"])))
+        if whole and not in_page and document != str(self.worlds.get(main)):
+            raise StepError(f"{whole} is not on this page now")
         frame, x0, y0 = (inner["id"], inner["x"], inner["y"]) if in_page else (main, 0, 0)
-        ref = json.dumps(ref.removeprefix("s."))
+        ref = json.dumps(ref)
         if what in ("click", "type"):
             name = json.dumps(step["name"]) if isinstance(step.get("name"), str) else "undefined"
             typing = json.dumps(what == "type")
@@ -524,8 +582,10 @@ class Dive:
         if not (0 <= x <= WIDTH and 0 <= y <= HEIGHT):
             return
         self.doing = "your own tap"
+        # Between two steps, never inside one: a tap while a message is typed would move it.
         with suppress(StepError):  # a page still loading misses a tap; the call goes on
-            await (self.scroll(x, y, by) if data.get("by") else self.click(x, y))
+            async with self.hands:
+                await (self.scroll(x, y, by) if data.get("by") else self.click(x, y))
 
     # Its call (gpt_live).
 
@@ -557,7 +617,8 @@ class Dive:
             await self.picture.wait()
             self.picture.clear()
             with suppress(StepError):  # one picture lost, not the call
-                await self._run(self.peer, f'divePeer.see("{self.jpeg}")')
+                if await self._run(self.peer, f'divePeer.see("{self.jpeg}")') == "failed":
+                    raise ConnectionError("the call's sound and picture were cut off")
 
     async def _watch(self) -> None:
         while True:

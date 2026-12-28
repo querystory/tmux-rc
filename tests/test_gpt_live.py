@@ -594,6 +594,16 @@ def test_unavailable_model_never_connects(monkeypatch, app, selection, key):
     assert refused.value.code == 1008
 
 
+def test_a_page_coming_back_to_an_ended_dive_does_not_start_another(monkeypatch, app):
+    """Two phones would otherwise end each other's for as long as both kept trying."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+    monkeypatch.setattr(G, "run_session", None)  # nothing may get that far
+    url = "/api/live-mode?mode=dive&session=gone&model=GPT-Live%201.2"
+    with pytest.raises(WebSocketDisconnect) as ended, app.websocket_connect(url) as ws:
+        ws.receive_json()
+    assert (ended.value.code, ended.value.reason) == (1008, "That Dive has ended")
+
+
 def test_provider_diagnostic_reaches_browser(monkeypatch, app):
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
 

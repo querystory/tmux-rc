@@ -14,7 +14,7 @@ export function fitted({ scale, x, y }, box, size) {
   const middle = (at, reach, whole) => (reach * 2 >= whole ? whole / 2 : clamp(at, reach, whole - reach));
   return { scale, x: middle(x, half.x, size.w), y: middle(y, half.y, size.h) };
 }
-export const desktopPoint = (view, box, px, py) => ({ x: view.x + (px - box.w / 2) / view.scale, y: view.y + (py - box.h / 2) / view.scale });
+const desktopPoint = (view, box, px, py) => ({ x: view.x + (px - box.w / 2) / view.scale, y: view.y + (py - box.h / 2) / view.scale });
 
 export function setupDive({ stage, licon, send, nameOf, stop }) {
   const canvas = stage.querySelector("canvas"), pen = canvas.getContext("2d"), pointer = stage.querySelector(".dive-pointer"), follow = stage.querySelector(".dive-follow"), full = stage.querySelector(".dive-full"), card = stage.querySelector(".dive-ask");
@@ -55,7 +55,7 @@ export function setupDive({ stage, licon, send, nameOf, stop }) {
     if (!ask) return;
     card.querySelector("strong").textContent = `Allow "${ask.did}"?`;
     // What the daemon is holding, in the request's own words: the name above is Dive's.
-    card.querySelector("small").textContent = `${ask.pane_id ? `${nameOf(ask.pane_id)}: ` : ""}${ask.words || ask.request}`;
+    card.querySelector("small").textContent = [ask.pane_id && `To ${nameOf(ask.pane_id)}`, ask.words, ask.request].filter(Boolean).join("\n");
     card.querySelectorAll("button").forEach((b) => { b.onclick = () => { asks.delete(id); send({ action: "dive_answer", id, ok: b.className === "primary" }); paintAsk(); }; });
   }
   // One finger: a tap clicks there, up and down scrolls the app, sideways looks along it.
@@ -63,12 +63,14 @@ export function setupDive({ stage, licon, send, nameOf, stop }) {
   const fingers = new Map();
   let start, gap, owed = 0, timer;
   const local = (e) => { const r = stage.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  // The desktop point drawn at a screen point now, also while the picture is still gliding there.
+  const under = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * size.w / r.width, y: (e.clientY - r.top) * size.h / r.height }; };
   const spread = () => { const [a, b] = [...fingers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
   const scroll = (p, by) => { owed += by; timer ||= setTimeout(() => { timer = 0; send({ action: "dive_hand", ...p, by: owed }); owed = 0; }, SEND_MS); };
   stage.addEventListener("pointerdown", (e) => {
     if (!size || e.target.closest("button, .dive-ask")) return;
     stage.setPointerCapture(e.pointerId); fingers.set(e.pointerId, local(e));
-    start = fingers.size === 1 ? { ...local(e), way: null } : null; gap = fingers.size === 2 && spread();
+    start = fingers.size === 1 ? { ...local(e), on: under(e), way: null } : null; gap = fingers.size === 2 && spread();
   });
   stage.addEventListener("pointermove", (e) => {
     const was = fingers.get(e.pointerId), now = local(e), b = box();
@@ -81,16 +83,16 @@ export function setupDive({ stage, licon, send, nameOf, stop }) {
       const dx = now.x - start.x, dy = now.y - start.y;
       if (!start.way && Math.hypot(dx, dy) > TAP_PX) start.way = Math.abs(dx) > Math.abs(dy) ? "across" : "down";
       if (start.way === "across") look({ ...view, x: view.x - (now.x - was.x) / view.scale });
-      else if (start.way) scroll(desktopPoint(view, b, start.x, start.y), (was.y - now.y) / view.scale);
+      else if (start.way) scroll(start.on, (was.y - now.y) / view.scale);
     }
   });
   const lift = (e) => {
     if (!fingers.delete(e.pointerId)) return;
-    if (start && !start.way && e.type === "pointerup") send({ action: "dive_hand", ...desktopPoint(view, box(), start.x, start.y) });
+    if (start && !start.way && e.type === "pointerup") send({ action: "dive_hand", ...start.on });
     start = null; gap = false;
   };
   stage.addEventListener("pointerup", lift); stage.addEventListener("pointercancel", lift);
-  stage.addEventListener("wheel", (e) => { if (size) { e.preventDefault(); scroll(desktopPoint(view, box(), local(e).x, local(e).y), e.deltaY); } }, { passive: false });
+  stage.addEventListener("wheel", (e) => { if (size) { e.preventDefault(); scroll(under(e), e.deltaY); } }, { passive: false });
   const end = stage.querySelector(".dive-stop"); end.innerHTML = licon("x"); end.onclick = () => stop();
   follow.onclick = () => { following = true; draw(); };
   function fill(on) {
@@ -109,6 +111,7 @@ export function setupDive({ stage, licon, send, nameOf, stop }) {
     heard(message) {
       if (message.type === "dive_frame") show(message.jpeg);
       else if (message.type === "dive_at") { at = { x: message.x, y: message.y }; pointer.hidden = false; pointer.classList.toggle("press", !!message.press); draw(); }
+      else if (message.type === "dive_back") { asks.clear(); paintAsk(); } // what still waits comes next
       else if (message.type === "dive_ask") { asks.set(message.id, message); paintAsk(); }
       else if (message.type === "dive_asked") { asks.delete(message.id); paintAsk(); }
       else return false;

@@ -14,7 +14,7 @@ globalThis.divePeer = (() => {
   setInterval(() => track.requestFrame(), 200); // a still screen is still being watched
   return {
     async offer() {
-      call.addTrack(out.stream.getAudioTracks()[0]); 
+      call.addTrack(out.stream.getAudioTracks()[0]);
       const { sender } = call.addTransceiver(track, { direction: "sendonly" }), how = sender.getParameters();
       how.degradationPreference = "maintain-resolution";
       for (const e of how.encodings) Object.assign(e, { maxBitrate: 4e6, scaleResolutionDownBy: 1 });
@@ -24,7 +24,15 @@ globalThis.divePeer = (() => {
       await new Promise((done) => { call.onicegatheringstatechange = () => call.iceGatheringState === "complete" && done(); setTimeout(done, 1000); });
       return call.localDescription.sdp;
     },
-    answer: (sdp) => call.setRemoteDescription({ type: "answer", sdp }),
+    // Once sound and picture really flow: a network can pass the offer and still block them.
+    async answer(sdp) {
+      await call.setRemoteDescription({ type: "answer", sdp });
+      await new Promise((done, failed) => {
+        const look = () => { if (call.connectionState === "connected") done(); else if (call.connectionState === "failed") failed(Error("this machine's network blocks the call's sound and picture (WebRTC)")); };
+        call.onconnectionstatechange = look; look();
+        setTimeout(() => failed(Error("the call's sound and picture did not connect (WebRTC)")), 10000);
+      });
+    },
     hear(data) {
       const pcm = new Int16Array(bytes(data).buffer), now = audio.currentTime;
       if (at - now > MOST) return; // a flushed backlog: late speech is stale speech
@@ -34,7 +42,7 @@ globalThis.divePeer = (() => {
       if (at < now) at = now + LAG;
       source.start(at); at += buffer.duration;
     },
-    async see(data) { const image = await createImageBitmap(new Blob([bytes(data)])); pen.drawImage(image, 0, 0, canvas.width, canvas.height); image.close(); track.requestFrame(); },
+    async see(data) { const image = await createImageBitmap(new Blob([bytes(data)])); pen.drawImage(image, 0, 0, canvas.width, canvas.height); image.close(); track.requestFrame(); return call.connectionState; },
     async sent() { const all = []; (await call.getStats()).forEach((s) => s.type === "outbound-rtp" && all.push([s.kind, s.bytesSent, s.framesSent, s.frameWidth, s.qualityLimitationReason])); return all; },
   };
 })();
