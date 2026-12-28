@@ -1662,13 +1662,22 @@ def test_a_voice_relay_with_a_reference_waits_for_the_users_yes(monkeypatch):
     is refused once, to be read to them, and the same text goes once they have spoken."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     text = "From the user (via voice): merge those [the snooze and talk-over fixes]"
-    call = _FC(args={"pane_id": "%1", "text": text})
-    _, ws, session, typed = _dispatch(call, monkeypatch, meter=meter)
-    assert not typed and "waits for a yes" in session.responses[0][1]["reason"]
+    asked, yes = (_FC(args={"pane_id": "%1", "text": text, **c})
+                  for c in ({}, {"confirmed": True}))
+
+    def send(call):
+        _, ws, session, typed = _dispatch(call, monkeypatch, meter=meter)
+        return typed, session.responses[0][1], ws
+
+    typed, result, ws = send(asked)
+    assert not typed and "waits for a yes" in result["reason"]
     assert any("Not sent" in m.get("text", "") for m in ws.sent)  # the phone says so
+    assert not send(yes)[0]  # confirmed before the user said anything: still held
     _run(L._transcript(_WS(), meter, "user", "yes"))
-    _, _, _, typed = _dispatch(call, monkeypatch, meter=meter)
-    assert typed
+    meter.answered = True  # the model's turn ended: the yes is a later request
+    assert not send(asked)[0]  # their words, but not marked confirmed by the model
+    assert send(yes)[0]
+    assert not send(yes)[0]  # one send per yes
 
 
 def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):

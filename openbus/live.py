@@ -167,8 +167,10 @@ class _Meter:
         self.request = 0
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
-        self.used: set[str] = set()  # panes an action reached, relays confirmed (_stale, _foreign)
-        self.asked: dict[str, dict] = {}  # panes and relays refused until the user speaks
+        self.used: set[str] = set()  # panes an action reached this session (_stale)
+        self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
+        self.relays: dict[tuple, tuple] = {}  # (text, pane) -> (request, spoken) held (_foreign)
+        self.spoken = 0  # the user's caption fragments so far: a yes comes after its question
         self.started = time.monotonic()
         self._lines: list[str] = []
         # Extra OTel fields a provider adapter wants folded into each record (GPT-Live
@@ -540,7 +542,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     try:
         if known and (refused := _other_pane(meter, request, call)
                                 or _stale(meter, call, watcher)
-                                or _foreign(meter, call)):
+                                or _foreign(meter, call, request)):
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
@@ -1023,7 +1025,7 @@ async def _dispatch(
     return _sent(label, submitted=submitted)
 
 
-def _foreign(meter: _Meter, fc) -> dict | None:
+def _foreign(meter: _Meter, fc, request=None) -> dict | None:
     """Refuse a voice relay that passes something of the model's own for the user's: a label
     other than theirs ("From the assistant", which the voice once used for its own requests)
     or an "(assistant's note" in it, which it once used to add requests of its own. Agents
@@ -1031,8 +1033,10 @@ def _foreign(meter: _Meter, fc) -> dict | None:
     words and what they point at, is the model's judgement. An unlabelled send, a literal
     command or a menu digit, is never read. The user's label with nothing after it is
     refused too: it would reach the agent as a sent request with none in it. A relay that
-    adds a [...] reference of the model's is the user's to confirm aloud, as a long-idle
-    window is (_stale): refused once, and the same text goes once they have spoken."""
+    adds a [...] reference of the model's waits for the user's yes: refused, then the same
+    text to the same window goes once, marked confirmed, in a later request the user has
+    spoken in since (a late caption of the first is no answer). Whether they said yes is
+    the model's judgement, as confirmed says."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
@@ -1045,10 +1049,18 @@ def _foreign(meter: _Meter, fc) -> dict | None:
                '(via voice):", the only label an agent takes, followed by their words')
     elif not said.strip():
         why = "no request after the label: send the user's words for this window after it"
-    elif "]" in said.partition("[")[2] and plain not in meter.used:  # texts, beside panes
-        return meter.asked.setdefault(plain, {"status": "rejected", "reason": (
-            "it adds words in brackets, so it waits for a yes; read the user the whole "
-            "message, ask whether to send it, and once they say yes send it again unchanged")})
+    elif "]" in said.partition("[")[2]:
+        pane = fc.args.get("pane_id")
+        key = plain, pane if isinstance(pane, str) else None
+        held = meter.relays.get(key)
+        if (held and fc.args.get("confirmed") is True and request != held[0]
+                and held[1] < meter.spoken):
+            del meter.relays[key]  # one send
+            return None
+        meter.relays.setdefault(key, (request, meter.spoken))
+        why = ("it adds words in brackets, so it waits for a yes; read the user the whole "
+               "message, the bracketed words too (paths and numbers included), ask whether to "
+               "send it, and once they say yes send it again unchanged with confirmed true")
     else:
         return None
     return {"status": "rejected", "reason": why}
@@ -1083,7 +1095,8 @@ def _typed(args: dict) -> tuple[str, bool] | None:
     bool("false") is True and would submit an unsent command, so a non-bool is malformed."""
     text, enter = args.get("text"), args.get("press_enter", True)
     ok = (isinstance(args.get("pane_id"), str) and isinstance(text, str) and text.strip()
-          and isinstance(enter, bool) and not set(args) - {"pane_id", "text", "press_enter"})
+          and isinstance(enter, bool)
+          and not set(args) - {"pane_id", "text", "press_enter", "confirmed"})
     return (text, enter) if ok else None
 
 
@@ -1552,6 +1565,7 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
         meter.asking()
+        meter.spoken += 1
         meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
         meter.asked.clear()
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
