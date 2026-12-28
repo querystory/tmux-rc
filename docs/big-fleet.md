@@ -96,14 +96,17 @@ left, then wait for you, or do what you typed under "What should it do next?". T
 turn on the account it moved to.
 
 The move is a copy. The old pane keeps running until you exit it, unless you ticked "Close
-this window after it starts", which closes it, every split with it, once the new agent is
-running; one still starting after a few seconds leaves it for you to close. The original
+this window after it starts", which closes it, every split with it, once the new window
+shows the conversation. It stays open for you to close if that takes more than a few seconds
+(Codex shows it by the session id in its status bar, or a thread name no other thread
+shares), or if the old window took a new
+turn or changed meanwhile. The original
 conversation stays readable where it was. What a move copies:
 [the design note](design/agent-accounts.md#moving-a-session-to-another-agent).
 
 ## Old sessions: get the memory back
 
-Nothing ever closes an agent. Each open Claude Code session holds a few hundred megabytes
+Nothing closes an agent unless you ask. Each open Claude Code session holds a few hundred megabytes
 whether or not anyone has typed into it this month, and one day the dashboard says
 **Memory is tight**. You have forty idle sessions and no idea which ones still matter.
 

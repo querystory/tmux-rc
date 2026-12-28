@@ -759,6 +759,10 @@ def test_a_move_closes_only_on_the_window_showing_its_session(monkeypatch):
     monkeypatch.setattr(S, "_pane_session", shows)
     assert S._resumed("%42", "thread-1") and not S._resumed("%42", "thread-2")
     assert seen == [("%42", "7", "thread-1"), ("%42", "7", "thread-2")]
+    monkeypatch.setattr(S, "_pane_session", lambda *_: T._run(["display-message", "-t", "%0"]))
+    monkeypatch.setattr(T, "_run", lambda *_: (_ for _ in ()).throw(
+        subprocess.CalledProcessError(1, "tmux")))
+    assert not S._resumed("%42", "thread-1")  # tmux gone: not shown, never an error
 
 
 def test_a_bind_mounted_alias_of_its_own_dir_is_refused(home, moving, monkeypatch):

@@ -149,7 +149,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
     const old = r.closed ? "This window is closed." : S.close && S.mode === "native" ? "This window was not closed: check it before you close it." : "Close this window once it has picked up the work.";
     title(started ? `Sent to ${t.label}` : `Starting ${t.label}`);
     choices(started ? `${t.label} is open${on} in a new window. It may first ask whether to trust this folder. ${old}`
-      : `${t.label} was opened${on} in a new window but has not finished starting, so this window is still open. Check it before closing this one.`,
+      : `${t.label} was opened${on} in a new window, but it has not yet shown that it picked up the work, so this window is still open. Check it before closing this one.`,
     [["Go to the new window", "", () => { dlg.close(); openLaunched(r.pane_id); }]]);
   }
 

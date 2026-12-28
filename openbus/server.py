@@ -2689,8 +2689,8 @@ def _resumed(pane_id: str, session_id: str) -> bool:
     Expunge reads a pane (_pane_session): the proof a move's close waits for, as a command line,
     a registration or an open file can all come before a refused resume."""
     deadline = time.monotonic() + MOVE_START_S
-    while True:
-        with suppress(HTTPException):
+    while True:  # a tmux hiccup only means not shown: the send already stands
+        with suppress(HTTPException, subprocess.CalledProcessError, OSError):
             return bool(_pane_session(pane_id, tmux.pane_pid(pane_id) or "", session_id))
         if time.monotonic() >= deadline:
             return False
@@ -2788,27 +2788,34 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
-    # Closed only once it shows the session, and if the source took no turn since it was sent.
-    # Not shown yet (or exited): reported as not started, so the sheet asks to check first.
+    # Closed only while the new window shows the session and the source took no turn since it
+    # was sent, checked again last before the kill. Not shown: reported as not started, so the
+    # sheet asks to check first.
     opened = body.close and _resumed(new, moved.session_id)
-    closed = opened and _sizes(logs) == sent and _close_source(request, pane.id, body)
+    closed = opened and _close_source(request, pane.id, body, lambda: _sizes(logs) == sent
+                                      and _resumed(new, moved.session_id))
     return {**_opened(new), "copied": copied, "closed": closed,
             **({"started": opened} if body.close else {})}
 
 
 def _sizes(logs: list[Path]) -> list[int]:
     """Each transcript's size, -1 if unreadable: whether the conversation went on."""
-    return [p.stat().st_size if p.is_file() else -1 for p in logs]
+    def size(p: Path) -> int:
+        try:
+            return p.stat().st_size
+        except OSError:
+            return -1
+    return [size(p) for p in logs]
 
 
-def _close_source(request: Request, pane_id: str, body: MoveBody) -> bool:
-    """Close the window the work was sent from, if asked, once its successor has started: by
-    exact id and birth (_kill_window's guard and audit), while it still holds the agent,
-    conversation and account it was sent from. Whether it closed; a pane changed since leaves
+def _close_source(request: Request, pane_id: str, body: MoveBody, ready) -> bool:
+    """Close the window the work was sent from by exact id and birth (_kill_window's guard and
+    audit), while it still holds the agent, conversation and account it was sent from and
+    `ready()` holds, checked last before the kill. Whether it closed; anything changed leaves
     it open and the send standing."""
-    if body.close:
-        with suppress(HTTPException, subprocess.CalledProcessError, OSError):
-            _handoff_source(pane_id, body.birth, body)
+    with suppress(HTTPException, subprocess.CalledProcessError, OSError):
+        _handoff_source(pane_id, body.birth, body)
+        if ready():
             _kill_window(request, pane_id, "kill_window", "after a send", pid=body.birth)
             _audit(request, "kill_window", pane_id, "after a send")
             return True

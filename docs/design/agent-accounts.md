@@ -271,13 +271,15 @@ the menu was drawn for, and it is audited with the session id and the target dir
 
 ## Moving a session to another agent
 
-Pane "…" → **Send to another agent…** offers two methods. **AI Handoff**, the default, starts
-any agent on a short brief the person edits first; it has its own endpoints and
-[design](cross-harness-handoff.md). **Full transcript**, described here, carries a Claude Code
+Pane "…" → **Send to another agent…** offers three methods. **AI Handoff**, the default when a
+model is set up to write briefs, starts any agent on a short brief the person edits first, and
+**Paste** (the default otherwise) on the conversation word for word; both have their own
+endpoints and [design](cross-harness-handoff.md). **Full transcript**, described here and
+offered only between Claude Code and Codex, carries a Claude Code
 conversation to Codex, or a Codex one to Claude Code, on one of the other agent's signed-in
 accounts. It uses the account move's endpoint and guarantees (one request bound to the
 incarnation and session, one move at a time, the PATH check, a new window in the same session
-and cwd, the audit); only what lands on the target differs. After either method the old window is
+and cwd, the audit); only what lands on the target differs. After any method the old window is
 closed by hand, or, after Full transcript, by the server once the new agent has the session open,
 if the person ticked "Close this window after it starts" (see
 [the handoff's safety notes](cross-harness-handoff.md#safety)).
