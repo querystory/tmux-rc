@@ -3699,8 +3699,8 @@ if _scratch_dir:
 
 # The notes folder mentions.py watches, read on the phone at /notes/ with scratch's Markdown
 # pages (sandboxed as theirs are), and written only by a line added to its inbox file
-# (TMUXRC_NOTES_INBOX, under the folder). Unset, there is no Notes at all.
-# Not in single-pane mode, where no mention starts. A folder not there yet is served once it is.
+# (TMUXRC_NOTES_INBOX, under the folder). Unset, or in single-pane mode (where no mention
+# starts), there is no Notes. A folder not there yet is served once it is.
 _notes_dir = not os.environ.get("TMUXRC_TARGET") and os.environ.get("TMUXRC_MENTIONS_DIR")
 if _notes_dir:
     _mount_static("/notes", _notes_dir, partial(scratch_markdown.Files, web=WEB_DIR,

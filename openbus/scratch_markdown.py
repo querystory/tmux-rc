@@ -215,23 +215,19 @@ class Files(StaticFiles):
         until it is one."""
 
     def lookup_path(self, path):
-        parts = Path(path).parts
         if not os.path.isdir(self.directory):
             return "", None
-        archived = self.archive and parts[:1] == (ARCHIVE,)
-        if any(part.startswith(".") for part in parts[archived:]):
-            return "", None
-        if parts and self.archive and not archived \
-                and not os.path.lexists(Path(self.directory, parts[0])):
+        top = Path(path).parts[:1]
+        if top and self.archive and top != (ARCHIVE,) \
+                and not os.path.lexists(Path(self.directory, top[0])):
             path = f"{ARCHIVE}/{path}"  # archived, or nothing: its old link still serves
         full, st = super().lookup_path(path)
         if st is None and Path(path).name == "index.html":
             full, st = super().lookup_path(path.removesuffix("html") + "md")
+        # Hidden is judged where the file is (StaticFiles resolves links), so no link reaches one.
         inside = Path(os.path.relpath(full, os.path.realpath(self.directory))).parts if st else ()
         skip = self.archive and inside[:1] == (ARCHIVE,)
-        if any(part.startswith(".") for part in inside[skip:]):  # reached through a link
-            return "", None
-        return full, st
+        return ("", None) if any(p.startswith(".") for p in inside[skip:]) else (full, st)
 
     async def get_response(self, path, scope):
         response = await self._response(path, scope)
