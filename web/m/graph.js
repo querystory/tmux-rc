@@ -305,6 +305,7 @@ export function fleetGraph(box, mini, ctx) {
     dc.drawImage(ground(dpr), 0, 0);
     dc.setTransform(dpr * k, 0, 0, dpr * k, dpr * view.x, dpr * view.y);
     const lit = near(hover || sel), dim = (...ids) => lit && !ids.every(i => lit.has(i)) ? 0.12 : 1;
+    const glow = (color, n, size, a) => { dc.globalCompositeOperation = add; stamp(sprite(color, false), n.x, n.y, size, a); dc.globalCompositeOperation = 'source-over'; };
     const font = (size, weight, track, mono) => { dc.font = `${weight} ${size / k}px ${mono ? C.mono : C.font}`; if (spacing) dc.letterSpacing = `${track / k}px`; };
     const label = (text, x, y, align, color, size, weight = 400, base = 'middle', track = 0, mono = false) => { // mono: a machine's words, as in the HUD
       font(size, weight, track, mono); dc.textAlign = align; dc.textBaseline = base;
@@ -410,7 +411,7 @@ export function fleetGraph(box, mini, ctx) {
           [`${panes.length} panes · ${panes.filter(p => busy(paneState(p))).length} running`, C.muted, 10, 400, 1, true]], n.x, n.y + R * 1.5 + 9 / k, 'center', 'top'); // small: the HUD says it too
       } else if (n.kind === 'group') { // a hub ring, the share of its panes at work as an arc on it; folded, it grows and counts
         const fold = collapsed.has(n.id), r = (fold ? 1.35 : 1) * Math.max(n.r, (n.depth === 1 ? 9 : 6) / k), { busy: bn, need: nd } = n, tot = n.panes.length, col = nd ? C.s[0] : bn ? C.s[1] : C.muted;
-        if (bn || nd) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 6, A * (C.dark ? 0.5 : 0.3)); dc.globalCompositeOperation = 'source-over'; }
+        if (bn || nd) glow(col, n, r * 6, A * (C.dark ? 0.5 : 0.3));
         if (n.warn) { dc.globalAlpha = A; dc.strokeStyle = C.amber; dc.lineWidth = 1.5 / k; dc.setLineDash([4 / k, 3 / k]); disc(n.x, n.y, r + 7 / k); dc.stroke(); dc.setLineDash([]); }
         dc.globalAlpha = A; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill();
         dc.globalAlpha = A * (bn || nd ? 0.9 : 0.6); dc.strokeStyle = col; dc.lineWidth = 1.2 / k; dc.stroke();
@@ -427,7 +428,7 @@ export function fleetGraph(box, mini, ctx) {
         } else if (!mini) tag(n.warn ? 1 : 3, A, [[n.label + (n.warn ? ' · 2 agents busy' : ''), n.warn ? C.amber : C.muted, 10, 400, 0.5, true]], n.x, n.y + r + (n.warn ? 9 : 6) / k, 'center', 'top');
       } else if (n.kind === 'pane') {
         const r = rad(n), col = ring(C, s), on = busy(s) || s === 0, p = n.p;
-        if (on) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 5, A * (C.dark ? 0.75 : 0.45)); dc.globalCompositeOperation = 'source-over'; }
+        if (on) glow(col, n, r * 5, A * (C.dark ? 0.75 : 0.45));
         if (s === 0) { pulsing = moving; const q = moving ? frac(now / 1600) : 0.35; dc.globalAlpha = A * (1 - q) * 0.8; dc.strokeStyle = col; dc.lineWidth = 1.2 / k; disc(n.x, n.y, r + (3 + q * 12) / k); dc.stroke(); }
         dc.globalAlpha = A; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill();
         dc.globalAlpha = A * (on ? 1 : 0.75); dc.strokeStyle = col; dc.lineWidth = (on ? 1.6 : 1) / k; dc.stroke();
@@ -440,7 +441,7 @@ export function fleetGraph(box, mini, ctx) {
         if (!mini) paneWords(n, r, s, on, A, marks(n, r, s, on, A), outward);
       } else { // a sub-agent: a small pane of its own, lit while it works, its job and time beside it where they fit
         const r = rad(n), col = ring(C, s), on = busy(s), fa = A * (on ? 1 : 0.6);
-        if (on) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 5, fa * (C.dark ? 0.7 : 0.4)); dc.globalCompositeOperation = 'source-over'; }
+        if (on) glow(col, n, r * 5, fa * (C.dark ? 0.7 : 0.4));
         dc.globalAlpha = fa; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill(); dc.strokeStyle = col; dc.lineWidth = 1.3 / k; dc.stroke();
         dc.fillStyle = col; disc(n.x, n.y, r * 0.42); dc.fill();
         const close = n === hover || n === sel;
@@ -536,12 +537,13 @@ export function fleetGraph(box, mini, ctx) {
     const fromOf = n => { if (old.has(n.id)) return [n.x, n.y, false];
       const u = n.up && old.has(n.up.id) ? n.up : null; return u ? [u.x, u.y, true] : [n.tx, n.ty, true]; };
     model.nodes.forEach(n => { const [fx, fy, fresh] = fromOf(n); Object.assign(n, { fx, fy, fresh }); });
-    if (first || !motion()) { model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); Object.assign(view, v1); anim = null; draw(); return animate(); }
+    if (first || !motion()) { settle(); Object.assign(view, v1); draw(); return animate(); }
     anim = { t0: performance.now(), dur: 650, v0: { ...view }, v1 };
     animate();
   }
   // The user (or a resize) takes the camera mid-glide: the nodes land where they were going, the view stays put.
-  function land() { if (!anim) return; anim = null; model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); }
+  const settle = () => { anim = null; model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); };
+  const land = () => { if (anim) settle(); };
   function size() {
     const b = box.getBoundingClientRect();
     if (b.width < 20 || b.height < 60) return;
@@ -553,7 +555,7 @@ export function fleetGraph(box, mini, ctx) {
     land(); // a glide's endpoints were for the old size
     refreshPop(true); // placed, and sheet or not, for the new size
     // A view the user framed keeps its pan and zoom, recentred; an untouched one refits.
-    layout(model); model.nodes.forEach(n => { n.x = n.tx; n.y = n.ty; });
+    layout(model); settle();
     Object.assign(view, touched ? { x: view.x + dx, y: view.y + dy } : fitView()); draw(); animate();
   }
   new ResizeObserver(size).observe(box);

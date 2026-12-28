@@ -3,7 +3,7 @@
 // no-op and the app looks as it always did. The one exception is Settings' Accounts,
 // since adding a second account has to start somewhere. See docs/design/agent-accounts.md.
 import { esc } from "./pane-model.js"; // relative, so node's tests can load this module
-import { bareChip } from "./usage.js";
+import { bareChip, NAMES } from "./usage.js";
 const ENV = { claude: "CLAUDE_CONFIG_DIR", codex: "CODEX_HOME" };
 // Providers with accounts: ENV's, and Antigravity's, whose account is a flag on its command
 // line (openbus/antigravity.py), so no session default, add flow or side-by-side pick.
@@ -55,8 +55,7 @@ const setCmd = (p, v) => { v = withWay(v, false); cmds[p] = v; try { v === LOGIN
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "new";
 // A dir in one spelling, as the server folds it (os.path.normpath): no "//", ".", ".." or trailing "/".
 const norm = (d) => (d.startsWith("/") ? "/" : "") + d.split("/").reduce((o, s) => (s === ".." ? o.pop() : s && s !== "." && o.push(s), o), []).join("/");
-// Markup's text, for a tooltip that says what the markup does.
-const title = (provider) => ({ codex: "Codex", antigravity: "Antigravity" })[provider] || "Claude";
+const title = (provider) => NAMES[provider];
 
 // " on <account>" for a sentence about an agent, unless the account is only named after its agent:
 // the default one with no label or login (openbus/accounts.py names it so).
@@ -72,7 +71,7 @@ export function bareNames(list) {
 // A row of one login's model family (an Antigravity login's Gemini or Claude & GPT pool) is
 // its profile named with the family, as usage.js's series names it, so its chips differ.
 export const familied = (p, family) => family ? { ...p, name: `${p.name} · ${family}` } : p;
-const dot = (p) => `<i class="acct-dot" style="--a:var(--acct-${p.color})"></i>`;
+const dot = (p, says = "") => `<i class="acct-dot" style="--a:var(--acct-${p.color})"${says && ` role="img" aria-label="${esc(says)}" title="${esc(says)}"`}></i>`;
 // An account's chip: its colour and name, after `lead` (Plan usage's provider logo), before `after`.
 export const badge = (p, after = "", lead = "") => `<span class="acct-badge" style="--a:var(--acct-${p.color})" title="${esc(`${p.name}: ${p.tilde}`)}">${lead}${dot(p)}<span>${esc(p.name)}</span>${after}</span>`;
 export function setupAccounts({ request, post, licon, notice, repaint, navigate, sessions, paneAlive, openPane, query, clearQuery, chips, clearChip, clearAll }) {
@@ -114,7 +113,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     if (mine !== asked) return newest; // whether this one failed or not
     if (!data) return false;
     ({ profiles, sessions: defaults, shared } = data);
-    paintFilter(); repaint();
+    repaint(paintFilter);
     if (dlg.open && F.step === "list" && !F.renaming) render();
     return true;
   }
@@ -141,10 +140,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // Redrawn only when changed: the refresh every 20s would otherwise drop a focused button's focus.
   const draw = (el, markup) => { if (el._markup !== markup) el.innerHTML = el._markup = markup; };
   function paintFilter() {
+    // The rows' dots, explained: one alone in its provider has none there, so its dot here is clear.
     const on = active(), opts = [[null], ...signedIn().map((p) => [p, p.name])];
     filterGroup.hidden = !any();
     draw(filterGroup, any() ? '<hr><div class="menu-sec">Account</div>' + opts.map(([p, name]) =>
-      `<button type="button" class="acct-opt" data-acct="${esc(p ? key(p) : "")}" aria-pressed="${p ? on.includes(p) : !on.length}">${p ? dot(p) : '<i class="acct-dot none"></i>'}<span>${p ? esc(name) : 'All<span class="acct-all"> accounts</span>'}</span></button>`).join("") : "");
+      `<button type="button" class="acct-opt" data-acct="${esc(p ? key(p) : "")}" aria-pressed="${p ? on.includes(p) : !on.length}">${!p ? '<i class="acct-dot none"></i>' : dot(several(p.provider) ? p : { color: "none" })}<span>${p ? esc(name) : 'All<span class="acct-all"> accounts</span>'}</span></button>`).join("") : "");
     const q = query(), more = chips(), clear = (what, attr = "") => `<button type="button" ${attr} aria-label="Clear the ${esc(what)}" title="Clear">${licon("x", 11)}</button>`;
     const chip = (attr, label, what, dot = "") => `<span class="acct-badge" ${attr}>${dot}<span>${esc(label)}</span>${clear(what)}</span>`;
     // Each kind's chips after its dim label, named as the menu names them; the label holds on
@@ -193,10 +193,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   function groups(el, list, render) {
     el.className = "usage-groups"; el.hidden = !list.length; // a board drawn before the accounts came may have hidden it
     const markup = list.map((a, i) => {
-      const p = a.acct;
-      if (!p) return `<div class="ug" data-i="${i}" style="--n:${a.windows?.length || 1}"><div class="ug-label">${bareChip(a)}</div><div class="ug-cells"></div></div>`; // a Google login: no profile
-      const tip = [p.name, p.who, p.plan, p.tilde, `${p.panes.length} pane${p.panes.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
-      return `<div class="ug" data-i="${i}" style="--n:${a.windows?.length || 1}"><div class="ug-label" title="${esc(tip)}">${badge(familied(a.acct, a.family))}</div><div class="ug-cells"></div></div>`;
+      const p = a.acct; // none for a Google login
+      const tip = p && [p.name, p.who, p.plan, p.tilde, `${p.panes.length} pane${p.panes.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
+      return `<div class="ug" data-i="${i}" style="--n:${a.windows?.length || 1}"><div class="ug-label"${p ? ` title="${esc(tip)}"` : ""}>${p ? badge(familied(p, a.family)) : bareChip(a)}</div><div class="ug-cells"></div></div>`;
     }).join("");
     if (el._groups !== markup) { el.innerHTML = markup; el._groups = markup; }
     el.querySelectorAll(".ug").forEach((g) => render(g.lastChild, [{ ...list[g.dataset.i], label: null, chip: null }]));
@@ -264,6 +263,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   let F = {}, poll = 0;
   const head = (text, step) => `<div class="sheet-handle"></div><div class="dialog-heading"><h2 id="acct-title">${esc(text)}</h2><button type="button" class="icon-button" data-x aria-label="Close" title="Close">${licon("x")}</button></div>`
     + (step ? `<div class="acct-steps" aria-label="Step ${step} of 4">${[1, 2, 3, 4].map((i) => `<i class="${i <= step ? "on" : ""}"></i>`).join("")}</div>` : "");
+  const change = (body) => request("/api/accounts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   const btns = (...b) => `<div class="acct-btns">${b.join("")}</div>`;
   const who = (p) => [esc(p.signed_in ? p.who || "signed in" : "not signed in"), esc(login(p)), esc(p.plan), `<code>${esc(p.tilde)}</code>`, `${p.panes.length} pane${p.panes.length === 1 ? "" : "s"}`].filter(Boolean).join(" · ");
   function render() {
@@ -434,13 +434,13 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     }
     t.disabled = true;
     try {
-      if ("renameSave" in d) { await request("/api/accounts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dir: F.renaming, label: dlg.querySelector("#acct-rename").value }) }); await refresh(); return go("list"); }
+      if ("renameSave" in d) { await change({ dir: F.renaming, label: dlg.querySelector("#acct-rename").value }); await refresh(); return go("list"); }
       // Leaving an unfinished sign-in: close the window it opened, if asked (that pane only).
       if (F.step === "abandoned" && dlg.querySelector("#acct-close")?.checked) {
         await post("/api/accounts/login/close", { pane_id: F.pane, pid: F.pid }); // a failed close stops the removal
         F.pane = null;
       }
-      if ("removeOk" in d) { await request("/api/accounts", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ dir: F.removing || F.dir, forget: true }) }); const gone = byDir(F.removing || F.dir); if (active().includes(gone)) setFilter(key(gone)); await refresh(); return go("list"); }
+      if ("removeOk" in d) { await change({ dir: F.removing || F.dir, forget: true }); const gone = byDir(F.removing || F.dir); if (active().includes(gone)) setFilter(key(gone)); await refresh(); return go("list"); }
       if ("create" in d) {
         const link = d.create ? [...dlg.querySelectorAll("[data-link]:checked")].map((i) => i.dataset.link) : [];
         const added = await post("/api/accounts", { provider: F.provider, dir: F.dir, label: F.name, link });
@@ -479,6 +479,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     key: () => filter, follow: (k) => { if (JSON.stringify(k) === JSON.stringify(filter)) return false; filter = k; paintFilter(); return true; },
     matches, dirs: () => active().map((p) => p.dir), profiled: (provider) => PROFILED.includes(provider),
     badge: (paneId) => { const p = ofPane(paneId); return p ? badge(p) : ""; },
+    // A phone row's: the filter menu's own dot, or the named chip once two accounts of its agent share a colour (there are six).
+    dot: (paneId) => {
+      const p = ofPane(paneId), shared = p && signedIn().some((o) => o !== p && o.provider === p.provider && o.color === p.color);
+      return !p?.signed_in ? "" : shared ? badge(p) : dot(p, `${p.name} account`);
+    },
     // A session's own default, per provider with several: where its dir differs from the
     // global environment's (under "", which the server folds into every session).
     sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[""]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
