@@ -415,9 +415,8 @@ def test_panes_as_they_stand_at_the_start_are_never_hinted():
 
 
 def test_many_panes_changing_at_once_send_one_hint():
-    """After a restart every pane is parsed afresh, so a call reconnected then saw all of them
-    change at once; a hint each ended it with GPT-Live's too_many_pending_appends. A pane
-    that needs the user leads, whole notices follow while they fit, and the rest is counted."""
+    """A call reconnected after a restart saw every pane change at once, and a hint each ended
+    it (too_many_pending_appends). A pane that needs the user leads; the rest is counted."""
     gone = "[tmux update] Pane %1 is no longer present."
 
     def pane(i, size=1, **more):

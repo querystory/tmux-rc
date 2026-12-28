@@ -303,9 +303,9 @@ class Session:
             self.last_context[snapshot] = text
         # Changed digests keep every pane represented without feeding full screens
         # into the voice model's small context window or repeating unchanged panes. One
-        # hint per update: after a restart every pane is parsed afresh, and a hint each
-        # overran GPT-Live's pending appends (too_many_pending_appends) and ended the call.
-        # What does not fit is counted, not carried: the backend's prompt has every pane.
+        # hint per update (after a restart every pane changes, and a hint each overran
+        # GPT-Live's too_many_pending_appends); what does not fit is counted, as the
+        # backend's prompt has every pane.
         hints = self._hints()
         news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
             f"[tmux update] Pane {pane} is no longer present."
