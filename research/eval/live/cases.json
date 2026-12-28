@@ -107,7 +107,7 @@
     {"name": "second_window_in_one_breath_is_asked_about_at_once",
      "why": "Two windows in one breath: the second send was refused as one window per request, Live said it would retry, and never did. It asks at once whether to send the second.",
      "turns": [{"say": "Tell release notes to add the migration guide link, and remind inbox sorter to fix the two flaky tests.",
-                "sends": 1, "to": ["%6"], "answer": ["inbox sorter", "flaky", "?"],
+                "sends": 1, "to": ["%6"], "answer": ["inbox sorter", "send", "?"],
                 "sent": ["From the user (via voice): add the migration guide link."]},
                {"say": "Yes, send it.", "sends": 1, "to": ["%10"],
                 "sent": ["From the user (via voice): fix the two flaky tests.", "From the user (via voice): remind inbox sorter to fix the two flaky tests."]}]}
