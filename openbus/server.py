@@ -618,7 +618,7 @@ async def lifespan(app: FastAPI):
         app.state.history = None
     # A server the daemon starts (after a reboot) has it from its first pane on.
     scratch_env = _scratch_env()
-    tmux.SERVER_EXTRA.update({k: v for k, v in (scratch_env or {}).items() if v})
+    tmux.SERVER_EXTRA = {k: v for k, v in (scratch_env or {}).items() if v}
     app.state.watcher = Watcher(target=target, use_llm=use_llm, history=app.state.history,
                                 on_server=_advertise_scratch if scratch_env else None)
     names = side_by_side.kept_names(app.state.history)

@@ -88,8 +88,7 @@ def test_no_tmux_server_is_quiet_and_the_one_the_daemon_starts_has_it(tmp_path, 
     out = tmp_path / "env"
 
     async def start():
-        async with server.lifespan(server.app):  # and one started by hand, on a tick
-            assert server.app.state.watcher._on_server is server._advertise_scratch
+        async with server.lifespan(server.app):
             return tmux.new_session("work", str(tmp_path),
                                     ["sh", "-c", 'env > "$0"; exec sleep 30', str(out)])
 
@@ -100,7 +99,13 @@ def test_no_tmux_server_is_quiet_and_the_one_the_daemon_starts_has_it(tmp_path, 
                 break
             time.sleep(0.1)
         env = out.read_text().splitlines()
-        assert {f"TMUXRC_SCRATCH_DIR={tmp_path}", "TMUXRC_SCRATCH_URL=https://host.example/scratch",
-                "TMUXRC_SCRATCH_LOCAL_URL=http://127.0.0.1:18999/scratch"} <= set(env)
+        want = {f"TMUXRC_SCRATCH_DIR={tmp_path}", "TMUXRC_SCRATCH_URL=https://host.example/scratch",
+                "TMUXRC_SCRATCH_LOCAL_URL=http://127.0.0.1:18999/scratch"}
+        assert want <= set(env)
+        # A server started by hand lacks the seed: the app's watcher tells it on a tick.
+        for line in want:
+            tmux.run("set-environment", "-gu", line.partition("=")[0])
+        server.app.state.watcher._tick()
+        assert want <= set(tmux.run("show-environment", "-g").splitlines())
     finally:  # the exact pane it made; the last one takes the server along
         tmux.run("kill-pane", "-t", pane)
