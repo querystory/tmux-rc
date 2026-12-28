@@ -264,7 +264,9 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
         transcript._named.clear()
         path.write_text(_line(text))
         assert transcript.mentions(pane, SID, 418, GARDEN) is True, text
+    transcript._named.clear()
     path.write_text(_line("plan the beds"))  # the work went to a background subagent
+    assert transcript.mentions(pane, SID, 418, GARDEN) is False
     (sub := path.with_suffix("") / "subagents/workflows/w/agent-1.jsonl").parent.mkdir(parents=True)
     sub.write_text(_line("opened PR 418"))  # a workflow's worker, a level down
     assert transcript.mentions(pane, SID, 418, GARDEN) is True
@@ -280,6 +282,7 @@ def test_a_number_another_repository_is_named_with_is_that_ones(homes):
             (["review the seed-swap PR #4", "https://github.com/example-org/seed-swap/pull/4"],
              False),
             (["merged example-org/seed-swap#4", "now fix #4"], False),
+            (["review #4", "branch example-org/seed-swap#4-backup"], True),
             (["review #4 next", "opened PR #4"], True),
             (["seed-swap PR #4 is in", "example-org/garden#4 too"], True),
             (["see\nhttps://github.com/example-org/seed-swap/pull/4", "and #4"], False),
@@ -325,7 +328,7 @@ def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeyp
 def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     path.parent.mkdir(parents=True)
-    path.write_text(_line("fix PR 418") + _line("iVBO+418/" + "A" * 300) + _line("and PR 7"))
+    path.write_text(_line("fix PR 418") + _line("iVBO+418/" + "A" * 300) + _line(f"and {GARDEN}#7"))
     monkeypatch.setattr(transcript, "_RECORDS", 2)  # a screenshot is one, and no words
     assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is False  # long ago
     assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
@@ -333,6 +336,7 @@ def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     monkeypatch.setattr(transcript, "_CAP", 200)  # the screenshot alone is past the cap
     transcript._named.clear()
     assert [transcript.mentions(_pane("7"), SID, 418, GARDEN) for _ in "ab"] == [None, None]
+    assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True  # whole past the cut
     monkeypatch.setattr(transcript, "_CAP", cap)
     transcript._named.clear()
     old = path.with_suffix("") / "subagents/agent-a.jsonl"

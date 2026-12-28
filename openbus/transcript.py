@@ -439,20 +439,18 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
     ended, so each record is read once. None when it can't tell: unreadable, a record with the
     number not yet whole, records out of reach, or ones skipped for good ("?": broken, or
     over _CAP alone)."""
-    want, esc = str(number).encode(), b"\\u001b"  # a colour can split the number
+    want, esc, short = str(number).encode(), b"\\u001b", False  # a colour can split a number
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
             seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
             if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
-                pos, data, short = _tail(f, size, cap)
-                if short:  # not to be remembered: the next look starts afresh
-                    return None, len(data)
-                names, unsure = frozenset(), False
+                pos, data, short, used = _tail(f, size, cap)
+                names, unsure = frozenset(), short  # cut short: only this repo's link decides
             else:
                 f.seek(pos)
-                data = f.read(max(cap, 0))
-                unsure = pos + len(data) < size  # the rest waits for the next look
+                used = len(data := f.read(max(cap, 0)))
+                unsure = pos + used < size  # the rest waits for the next look
     except OSError:
         return None, 0
     *lines, rest = data.split(b"\n")
@@ -466,7 +464,7 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
                 continue
             if _alone(text, want.decode()):
                 names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
-                                if int(m[3]) == number)}
+                                if int(m[3]) == number and text[m.end():m.end() + 1] not in _WORD)}
                 if repo in names:
                     break
     else:
@@ -477,26 +475,30 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
         _named.pop((path, number), None)  # to the end: the one looked for longest ago goes first
         if len(_named) >= 1024:
             del _named[next(iter(_named))]
-        _named[path, number] = ino, pos, names
-    return None if (unsure or "?" in names) and repo not in names else names, len(data)
+        if not short:  # the next look after a cut-short one starts afresh
+            _named[path, number] = ino, pos, names
+    return None if (unsure or "?" in names) and repo not in names else names, used
 
 
-def _tail(f, size: int, cap: int) -> tuple[int, bytes, bool]:
+def _tail(f, size: int, cap: int) -> tuple[int, bytes, bool, int]:
     """Where the file's last _RECORDS records start, and their bytes, read from the end but no
-    more than `cap`; and whether they were cut short (by the cap, or the file shrinking)."""
+    more than `cap`; whether they were cut short (by the cap, or the file shrinking), keeping
+    the whole records read; and the bytes read."""
     buf, lines = b"", 0
     while len(buf) < min(size, cap) and lines <= _RECORDS:
         step = min(min(size, cap) - len(buf), 1 << 20)
         f.seek(size - len(buf) - step)
         if len(block := f.read(step)) < step:
-            return 0, buf, True
+            return 0, b"", True, len(buf) + len(block)
         buf, lines = block + buf, lines + block.count(b"\n")
     end = len(buf) - 1  # before the last record's own line break
     for _ in range(_RECORDS):
         if (end := buf.rfind(b"\n", 0, end)) < 0:
             break
-    short = end < 0 and len(buf) < size
-    return (size - len(buf) + end + 1 if end >= 0 else 0), buf[end + 1:], short
+    if end < 0 and len(buf) < size:
+        end = buf.find(b"\n")  # cut short: from the first whole record
+        return size - len(buf) + end + 1, buf[end + 1:] if end >= 0 else b"", True, len(buf)
+    return (size - len(buf) + end + 1 if end >= 0 else 0), buf[end + 1:], False, len(buf)
 
 
 def _strings(value) -> list[str]:
