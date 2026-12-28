@@ -158,7 +158,6 @@ def test_key_row_can_page_a_tui():
     for pair in ('["Ctrl-T", "C-t"]', '["Ctrl-K", "C-k"]', '"BTab", null, "Shift+Tab"]'):
         assert pair in text, f"{pair} missing from the key row"
     assert '["Ctrl-B", "C-b"]' in _web("m/app.js"), "phone has no literal Ctrl-B"
-    # Ctrl-O (Claude Code's transcript) right after Esc: shown on a 390px phone unscrolled.
     assert '["Esc", "Escape"], ["Ctrl-O", "C-o"]' in text, "Ctrl-O must follow Esc"
 
 
