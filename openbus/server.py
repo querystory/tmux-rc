@@ -3630,10 +3630,10 @@ if _scratch_dir:
                 if is_archived else _drawn()[1])
             return Response(None, 204) if seen == scratch.merged(now, tags) else Response(
                 _PIXEL, media_type="image/gif")
-        tags, others = await fleet.scratch() if fleet else ([], [])
-        if others:  # their accounts as the hub names and colours them (peers.rename_accounts)
-            mine, theirs = await asyncio.gather(asyncio.to_thread(_local_accounts),
-                                                fleet.fetch("/api/accounts"))
+        tags, others = [], []
+        if fleet:  # their accounts, asked alongside, as the hub names and colours them
+            (tags, others), mine, theirs = await asyncio.gather(
+                fleet.scratch(), asyncio.to_thread(_local_accounts), fleet.fetch("/api/accounts"))
             others = rename_accounts(others, merge_accounts(mine, theirs), theirs)
         def draw() -> str:
             if not (is_archived or tags):
