@@ -100,7 +100,8 @@ def test_edit_elsewhere_passes(tmp_path):
 def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None):
     moved = {"FREEHAND_HOME": freehand_home, "XDG_CONFIG_HOME": xdg_config_home}
     env = {k: v for k, v in os.environ.items()
-           if k not in {"CLAUDE_CONFIG_DIR", "CODEX_HOME", *moved}}
+           if k not in {"CLAUDE_CONFIG_DIR", "CODEX_HOME", *moved}
+           and not k.startswith("OPENCODE_DISABLE")}
     env.update({k: str(v) for k, v in moved.items() if v is not None})
     path = str(home / "bin") if path is None else path
     return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
@@ -248,7 +249,7 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
 @pytest.mark.parametrize(("names", "linked"), [
     (None, True), (["\ufeffGEMINI.md ", "AGENTS.md"], True), (3, False), ("unreadable", False),
     ("./AGENTS.md", False), ([" ", "AGENTS.md"], False), (["/AGENTS.md", "AGENTS.md"], False),
-    (["../.gemini/AGENTS.md"], False)])
+    (["../.gemini/AGENTS.md"], False), (["/GEMINI.md"], False)])
 def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
     """Only a first context.fileName of GEMINI.md keeps Gemini's memories out of AGENTS.md."""
     executable(tmp_path / "bin/gemini", "#!/bin/sh\nexit 0\n")
@@ -260,8 +261,10 @@ def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
     setup = agent_hooks("link", tmp_path)
     assert setup.returncode == 0 and (f"skipped  {settings}" in setup.stdout) == (not linked)
     assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == linked
-    if not linked:  # a link made by hand is reported
-        (tmp_path / ".gemini/AGENTS.md").symlink_to(tmp_path / ".config/agents/AGENTS.md")
+    if not linked:  # links made by hand are reported
+        for name in ("AGENTS.md", "GEMINI.md"):
+            (tmp_path / ".gemini" / name).symlink_to(tmp_path / ".config/agents/AGENTS.md")
     check = agent_hooks("check", tmp_path).stdout
     assert ("settings.json: context.fileName" in check) == (not linked) and "MISSING" in check
-    assert ("Gemini may save memories into" in check) == (not linked)
+    for name in ("AGENTS.md", "GEMINI.md"):
+        assert (f"{name}: Gemini may save" in check) == (not linked)

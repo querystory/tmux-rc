@@ -118,7 +118,8 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
     """What `link` does for the CLIs installed here: (file, what, how); no how: in the way."""
     home, env = Path.home(), os.environ.get
     memory, agents = GEMINI / "GEMINI.md", GEMINI / "AGENTS.md"  # memories go to the first name
-    claude_md = home / ".claude/CLAUDE.md"
+    claude_md = home / ".claude/CLAUDE.md"  # opencode's fallback unless these switch it off
+    fallback = not any(env(f"OPENCODE_DISABLE_CLAUDE_CODE{s}") for s in ("", "_PROMPT"))
     paths = {"codex": Path(env("CODEX_HOME") or home / ".codex") / "AGENTS.md",
              "opencode": hook_dir("opencode") / "opencode/AGENTS.md",
              "omp": home / ".omp/agent/AGENTS.md", "freehand": hook_dir("freehand") / "AGENTS.md",
@@ -132,7 +133,7 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
         if path.is_symlink() or path.exists():
             if path.resolve() != SHARED.resolve():
                 todo.append((path, f"move what it says into {SHARED}, delete it, rerun", None))
-        elif path == paths["opencode"] and set(read(claude_md).split()) - {IMPORT}:
+        elif path == paths["opencode"] and fallback and set(read(claude_md).split()) - {IMPORT}:
             todo.append((path, (f"opencode reads {claude_md} now: move all but its import line "
                                 f"into {SHARED}"), None))
         elif path != agents or safe:
@@ -141,7 +142,7 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
         todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
                  if IMPORT not in read(f).split()]
     for m in [memory] if default else [memory, agents]:  # where Gemini may save memories
-        if (default and not safe) or (m.is_symlink() and m.resolve() == SHARED.resolve()):
+        if m.is_symlink() and (not safe or m.resolve() == SHARED.resolve()):
             todo.append((m, "Gemini may save memories into every agent's rules: unlink", None))
     if gemini and not (default and "AGENTS.md" in names):
         todo.append((GEMINI / "settings.json", "context.fileName: GEMINI.md, then AGENTS.md",
