@@ -107,8 +107,8 @@ test("a decision whose panes all moved on reads as answered", { skip: !demo && "
     // A button sends to a pane; a waiting pane with none (a picker, say) is named as a session.
     const send = (pane, i) => `<a class="${i ? "ses" : "send"}" data-pane="${pane}" data-asked="Merge?" data-birth="">Go</a>`;
     const dec = (id, ...panes) => `<article class="dec" id="d-${id}"><span class="wt">Waiting 2h</span>${panes.map(send).join("")}</article><div id="n-${id}"></div>`;
-    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/", undefined, async (page) => {
-      await page.route("**/scratch/t/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
+    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/help/", undefined, async (page) => {
+      await page.route("**/scratch/help/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
         body: `${dec("one", "%1")}${dec("two", "%1", "%2")}<script>${readFileSync(new URL("../openbus/help_page.js", import.meta.url), "utf8")}</script>` }));
       await page.route("**/api/state*", async (route) => {
         const { panes, ...state } = await (await fetch(`${new URL(route.request().url()).origin}/api/state`)).json();
@@ -143,8 +143,8 @@ test("a decision is snoozed only while all its waiting sessions are", { skip: !d
     const link = (cls, pane) => `<a class="${cls}" href="/m/#pane=${encodeURIComponent(pane)}" data-pane="${pane}" data-asked="Merge?" data-birth="" data-ask="ask-${pane}">Go</a>`;
     // the page notes each snooze status it hears, so the test knows which one it has shown
     const heard = "<script>addEventListener('message', ({ data }) => { if (data?.snoozed) document.body.dataset.heard = data.snoozed.join(); });</script>";
-    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/", undefined, async (page) => {
-      await page.route("**/scratch/t/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
+    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/help/", undefined, async (page) => {
+      await page.route("**/scratch/help/*", (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
         body: `<article class="dec" id="d-one"><span class="wt">Waiting 2h</span>${link("btn alt snz", "%1")}${link("send", "%2")}</article><div id="n-one"></div>${heard}<script>${readFileSync(new URL("../openbus/help_page.js", import.meta.url), "utf8")}</script>` }));
       await page.route("**/api/state*", async (route) => {
         const { panes, ...state } = await (await fetch(`${new URL(route.request().url()).origin}/api/state`)).json();
@@ -167,5 +167,23 @@ test("a decision is snoozed only while all its waiting sessions are", { skip: !d
     assert.equal(await label(), "Waiting 2h"); // %2, named only by a button, still asks
     snoozed["%2"] = true; await becomes("Snoozed");
     snoozed["%1"] = false; await becomes("Waiting 2h"); // one woke
+  } finally { await api.close(); }
+});
+
+test("only Catch up's page hears which panes moved on", { skip: !demo && "no Playwright" }, async () => {
+  const api = await demo.startDemo();
+  try {
+    const heard = async (folder) => {
+      const page = await api.open(demo.WIDE, "light", `#view=scratch&open=/scratch/${folder}/`, undefined, async (page) => {
+        await page.route(`**/scratch/${folder}/*`, (route) => route.fulfill({ contentType: "text/html", headers: { "content-security-policy": SANDBOX },
+          body: `<p>-</p><script>addEventListener("message", (e) => { if (e.data?.moved) document.querySelector("p").textContent = "heard"; });
+            setInterval(() => parent.postMessage({ watch: [{ pane: "%1", asked: "a guess" }] }, "*"), 200);</script>` }));
+      });
+      const said = page.frameLocator("#scratch-viewer iframe").locator("p");
+      await said.waitFor();
+      await page.waitForTimeout(3000);
+      return said.textContent();
+    };
+    assert.deepEqual([await heard("help"), await heard("t")], ["heard", "-"]);
   } finally { await api.close(); }
 });

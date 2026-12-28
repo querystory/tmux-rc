@@ -2,8 +2,10 @@
 one renderer draws it (docs/design/help.md). The lending library here is invented."""
 
 import copy
+import fcntl
 import io
 import json
+import os
 import re
 import time
 from datetime import datetime
@@ -283,9 +285,9 @@ def run(tmp_path, monkeypatch, sample):
     listed = {"configured": True, "complete": True, "failed": "", "prs": []}
     state = json.dumps({"panes": [*PANES.values(), pane(9, tool="shell")]})
 
-    def go(data=sample):
+    def go(data=sample, *more):
         source.write_text(json.dumps(data))
-        return help_page.main([str(source), str(folder)])
+        return help_page.main([str(source), str(folder), *more])
     go.listed = listed
     return folder, go
 
@@ -302,6 +304,69 @@ def test_a_run_writes_the_page_and_ends_the_update(run, sample):
     assert "One approval frees two releases" in (folder / "index.html").read_text()
     assert json.loads((folder.parent / "data-last.json").read_text()) == {"asked": [
         "Merge the due date fix?", "Finish the covers?", "example-org/lending#15"]}
+
+
+def test_the_page_is_saved_under_its_folders_lock_and_through_an_archive(run, monkeypatch):
+    # Archive moves a folder only under its lock: both files land while it is held, and a
+    # folder archived just before the lock is made afresh.
+    folder, go = run
+    folder.mkdir()
+    help_page.note(folder, "%6", made_by="help", created="2026-12-01T09:00:00.000001+00:00")
+    replace, held = help_page.scratch.replace, []
+
+    def tried(path, root, write):
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            held.append(path.name)
+        finally:
+            os.close(fd)
+        return replace(path, root, write)
+    monkeypatch.setattr(help_page.scratch, "replace", tried)
+    locked, moves = help_page.scratch.locked, [folder.parent / "archived"]
+
+    def archived_first(path):
+        if moves:
+            path.rename(moves.pop())  # Archive wins the race for the lock
+        return locked(path)
+    monkeypatch.setattr(help_page.scratch, "locked", archived_first)
+    assert go() is None
+    assert held == ["meta.json", "index.html", "meta.json"]
+    assert (folder / "index.html").exists()
+    meta = json.loads((folder / "meta.json").read_text())  # the same run, by the same pane
+    assert (meta["pane"], meta["created"]) == ("%6", "2026-12-01T09:00:00.000001+00:00")
+
+
+def test_a_page_drawn_for_an_earlier_run_is_not_saved_over_a_new_one(run, sample, monkeypatch):
+    folder, go = run
+    folder.mkdir()
+    help_page.note(folder, "%6", made_by="help", created="2026-12-01T09:00:00+00:00")
+
+    def tapped(_panes):  # while the old page's facts are looked up
+        help_page.note(folder, "%6", updating="Reading", created="2026-12-01T09:05:00+00:00")
+        return {}
+    monkeypatch.setattr(help_page, "said", tapped)
+    assert "new Catch up run began" in go()
+    assert not (folder / "index.html").exists()
+    assert json.loads((folder / "meta.json").read_text())["updating"] == "Reading"
+    # Begun before this render even started: the run it names is the one that launched it.
+    monkeypatch.setattr(help_page, "said", lambda _panes: {})
+    assert "new Catch up run began" in go(sample, "http://app", "2026-12-01T09:00:00+00:00")
+    assert go(sample, "http://app", "2026-12-01T09:05:00+00:00") is None
+
+
+def test_a_folder_made_again_for_a_new_run_is_not_taken_over(run, sample, monkeypatch):
+    # Archived from under this render, made again by it, and a new run first to the lock.
+    folder, go = run
+    locked = help_page.scratch.locked
+
+    def tapped(path):
+        help_page.note(folder, "%7", held=True, made_by="help", created="2026-12-01T09:05:00+00:00")
+        return locked(path)
+    monkeypatch.setattr(help_page.scratch, "locked", tapped)
+    assert "new Catch up run began" in go(sample, "http://app", "2026-12-01T09:00:00+00:00")
+    assert not (folder / "index.html").exists()
 
 
 def test_bad_data_writes_nothing_and_says_where(run, sample):
@@ -352,6 +417,11 @@ def test_a_pull_request_the_app_has_waiting_is_placed_or_left_out_by_name(run, s
     assert 'why they are not here</h3><p class="cap">Held with the poster. ' in page
     assert 'href="https://github.com/example-org/lending/pull/20">lending #20</a>' in page
     assert "has no list of them" not in page
+    go.listed.update(failed="the export could not be read")  # holds stand all the same
+    for i, ref in ((1, "example-org/lending#15"), (0, "example-org/lending#12")):  # ready, decision
+        go.listed["prs"][i]["held"] = {"kind": "held", "reason": "after the poster"}
+        assert go() == f"{ref} is held (after the poster): put it in left_out with that reason"
+        del go.listed["prs"][i]["held"]
 
 
 def test_without_a_list_to_compare_with_the_page_says_so(run):
@@ -390,8 +460,8 @@ def test_an_app_without_the_list_is_no_error(monkeypatch):
             raise help_page.urllib.request.HTTPError(url, got.status_code, "", {}, None)
         return io.BytesIO(got.content)
     monkeypatch.setattr(help_page.urllib.request, "urlopen", get)
-    listed, unsure = help_page.deciding("app")
-    assert listed == {}
+    listed, held, unsure = help_page.deciding("app")
+    assert listed == held == {}
     assert "has no list of them now" in unsure
 
 

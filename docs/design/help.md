@@ -164,7 +164,8 @@ answer. Moved on is a new process, another question (by the watcher's id for it,
 words asking something new count), or none. Nothing records the tap, because a question is as often
 answered in the terminal or from another page, and the pane's own state already says so. The
 page names what it was made for and the app answers only which of those moved on or are snoozed, so a page
-learns nothing about panes it did not name. The wording caveat above makes this a hint, not a
+learns nothing about panes it did not name. Only the page in Catch up's folder is answered: any
+other could guess at a pane's question until the answer said it was right. The wording caveat above makes this a hint, not a
 verdict: a reworded question reads as answered, which is why the decision is dimmed rather than
 hidden.
 

@@ -43,30 +43,45 @@ CASES = [  # (utterance, expected pane, substring expected in keys, expect_tool)
     ("What is pane ten working on?", None, None, False),
     ("Type ls in the shell pane.", "%4", "ls", True),
 ]
-TOOL = types.Tool(
-    function_declarations=[
-        types.FunctionDeclaration(
-            name="type_in_pane",
-            description="Type keys into a tmux pane, optionally pressing Enter.",
-            parameters=types.Schema(
-                type="OBJECT",
-                properties={
-                    "pane_id": types.Schema(type="STRING"),
-                    "keys": types.Schema(type="STRING"),
-                    "enter": types.Schema(type="BOOLEAN"),
-                },
-                required=["pane_id", "keys"],
-            ),
+TOOL = {
+    "name": "type_in_pane",
+    "description": "Type keys into a tmux pane, optionally pressing Enter.",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "pane_id": {"type": "string"},
+            "keys": {"type": "string"},
+            "enter": {"type": "boolean"},
+        },
+        "required": ["pane_id", "keys"],
+    },
+}
+
+
+def report(case, args: dict | None, t_call: float | None, said: str) -> bool:
+    """Judge and print one case: `args` are the tool call the model made, None for none."""
+    utt, pane, sub, expect_tool = case
+    if expect_tool:
+        ok = (
+            args is not None
+            and args.get("pane_id") == pane
+            and sub.lower() in str(args.get("keys", "")).lower()
         )
-    ]
-)
+    else:
+        ok = args is None
+    print(
+        f"{'PASS' if ok else 'FAIL'} {(t_call and f'{t_call:.2f}s') or '  -  ':>6} "
+        f"{utt[:52]:52s} -> {json.dumps(args)}  said={said.strip()[:60]!r}"
+    )
+    return ok
 
 
-async def run_case(client, utt, pane, sub, expect_tool):
+async def run_case(client, case):
+    utt, _, _, expect_tool = case
     cfg = types.LiveConnectConfig(
         response_modalities=["AUDIO"],
         system_instruction=SNAPSHOT,
-        tools=[TOOL],
+        tools=[types.Tool(function_declarations=[types.FunctionDeclaration(**TOOL)])],
         output_audio_transcription=types.AudioTranscriptionConfig(),
     )
     async with client.aio.live.connect(model=MODEL, config=cfg) as s:
@@ -93,20 +108,7 @@ async def run_case(client, utt, pane, sub, expect_tool):
                 break
             if time.monotonic() - t0 > 20:
                 break
-    if expect_tool:
-        ok = (
-            call is not None
-            and call.args.get("pane_id") == pane
-            and sub.lower() in str(call.args.get("keys", "")).lower()
-        )
-    else:
-        ok = call is None
-    args = dict(call.args) if call else None
-    print(
-        f"{'PASS' if ok else 'FAIL'} {(t_call and f'{t_call:.2f}s') or '  -  ':>6} "
-        f"{utt[:52]:52s} -> {json.dumps(args)}  said={said.strip()[:60]!r}"
-    )
-    return ok
+    return report(case, dict(call.args) if call else None, t_call, said)
 
 
 async def main():
@@ -117,7 +119,7 @@ async def main():
         if MODE == "vertex"
         else genai.Client(api_key=os.environ["GEMINI_API_KEY"])
     )
-    res = [await run_case(client, *c) for c in CASES]
+    res = [await run_case(client, c) for c in CASES]
     print(f"{MODEL}: {sum(res)}/{len(res)} passed")
 
 

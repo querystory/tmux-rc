@@ -45,7 +45,7 @@ def account(launcher: dict, cwd: str, usage: list[dict]) -> str | None:
     until = {d: max(ends) / 1000 for a in usage if a["provider"] == provider for d in a["dirs"]
              if (ends := [w["resets_at"] for w in a["windows"]  # "7d Fable" limits one model
                           if w["pct"] >= 100 and " " not in w["window"]])}
-    env = {**tmux.show_env(), **tmux.show_env(live.INTERNAL)}  # {} while it is missing
+    env = {**tmux.show_env(fresh=True), **tmux.show_env(live.INTERNAL, fresh=True)}  # {}: missing
     if side_by_side.starts_on(cwd, env).get(provider) not in until:
         return None
     names = {p["dir"]: p["name"] for p in accounts.profiles()
@@ -73,9 +73,10 @@ def _still_idle(pane: str, state: dict) -> bool:
     return float(drawn or 0) <= (state.get("parsed_at") or 0)
 
 
-def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
+def _anew(folder: Path, data: Path, pane: str | None = None) -> str:
     """Before a run is asked for: clear the last one's data and page (under the folder's lock,
-    which a publisher holds while it exports), so the link waits for this run's (help.md)."""
+    which a publisher holds while it exports), so the link waits for this run's (help.md).
+    Returns the run's `created`."""
     data.unlink(missing_ok=True)
     folder.mkdir(exist_ok=True)
     with scratch.locked(folder) as fd:
@@ -88,13 +89,14 @@ def _anew(folder: Path, data: Path, pane: str | None = None) -> None:
             drawn = True
         except FileNotFoundError:
             drawn = False
-        # Dated from this run, which scratch times its placeholder from; an update all the same
+        # Dated from this run, which scratch times its placeholder from; an update all the same.
+        # To the microsecond: a page announced a moment before is the last run's.
+        created = datetime.now().astimezone().isoformat("T")
         help_page.note(folder, pane, held=True, made_by="help",
-                       updating="Reading every session" if drawn else "",
-                       created=datetime.now().astimezone().isoformat("T"),  # to the
-                       # microsecond: a page announced a moment before is the last run's
+                       updating="Reading every session" if drawn else "", created=created,
                        description="What to decide, what is stuck behind it and what you get. "
                                    "Reading every session now.")
+    return created
 
 
 def tap(launcher: dict, root: Path, states: list[dict], app: str, usage: list[dict]) -> dict:
@@ -147,20 +149,24 @@ def start(launcher: dict, root: Path, states: list[dict], app: str,
             homes = Counter(s["cwd"] for s in states if s.get("tool") == launcher["icon"]
                             and os.path.isdir(s.get("cwd") or ""))
             cwd = homes.most_common(1)[0][0] if homes else os.path.expanduser("~")
-            # -P: never an openbus of the folder it runs in.
+            config = account(launcher, cwd, usage)
+            created = _anew(folder, data, found and found[0])
+            # -P: never an openbus of the folder it runs in. Its run, so a page drawn after
+            # another run began is refused (help_page.main).
             prompt = PROMPT.format(
                 brief=Path(__file__).with_name("help_prompt.txt"), app=app, data=data,
                 draw=shlex.join([sys.executable, "-P", "-m", "openbus.help_page", str(data),
-                                 str(folder), app]))
+                                 str(folder), app, created]))
             command = mentions.argv(launcher["command"],
                                     *AGENTS[launcher["icon"]]["prompt"], prompt)
-            if config := account(launcher, cwd, usage):
+            if config:
                 command = accounts.command(launcher["provider"], config, command)
-            _anew(folder, data, found and found[0])
             if found:  # a fresh conversation: the last one's history is only cost (help.md)
                 pane, how = found[0], "again"
-                if not tmux.respawn(found[0], command, cwd, found[1]):
-                    raise tmux.PaneChangedError(f"{found[0]} no longer runs {found[1]}")
+                # Still Catch up's: _anew may have waited while the user took the pane for theirs.
+                ours = f"#{{&&:#{{{MARK}}},#{{==:#{{session_name}},{live.INTERNAL}}}}}"
+                if not tmux.respawn(found[0], command, cwd, found[1], ours):
+                    raise tmux.PaneChangedError(f"{found[0]} is no longer Catch up's {found[1]}")
             else:
                 pane, _ = live.open_window(WINDOW, command, cwd, home=live.INTERNAL, outright=True)
                 tmux.run("set-option", "-p", "-t", pane, MARK, "1")

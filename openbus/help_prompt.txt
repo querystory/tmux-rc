@@ -14,6 +14,7 @@ or close anything, so leave every session, branch and pull request as you found 
 - Save `<app>/api/prs` too, where the app has it: the pull requests these sessions brought, each
   with its `state` and `why`. Every one whose `group` is not "more" waits on the person, so it
   belongs on the page: in `ready`, as a decision's `pr`, or in `left_out` with the reason.
+  One with `held` set is held by the person: it goes in `left_out`, with that reason.
   A list that says it `failed`, or a row marked `stale`, may be behind: look such a one up
   first, and leave it off if it is settled.
 - Read the screen behind every question: `tmux capture-pane -p -J -S -200 -t %N`. An id with a

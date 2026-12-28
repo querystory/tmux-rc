@@ -72,7 +72,8 @@ def test_a_tap_starts_one_session_where_its_kind_works_and_announces_the_page(ta
     assert meta(tap)["pane"] == pane
     assert "updating" not in meta(tap)  # no page yet: a placeholder, not an update
     command = tmux.run("display-message", "-p", "-t", pane, "#{pane_start_command}")
-    for word in ("help_prompt.txt", "openbus.help_page", str(tap.page), "http://127.0.0.1:1"):
+    for word in ("help_prompt.txt", "openbus.help_page", str(tap.page), "http://127.0.0.1:1",
+                 meta(tap)["created"]):  # the run it draws for
         assert word in command
 
 
@@ -128,6 +129,21 @@ def test_it_restarts_only_the_process_it_found(tap):
     pane, _ = tap()
     assert not tmux.respawn(pane, ["sleep", "30"], str(tap.work), "1")
     assert help_session.session()[1] == tmux.pane_pid(pane)
+
+
+@pytest.mark.parametrize("take", [
+    lambda pane: tmux.run("set-option", "-p", "-u", "-t", pane, help_session.MARK),
+    lambda pane: tmux.run("move-pane", "-d", "-s", pane, "-t", "library:"),
+], ids=["unmarked", "moved"])
+def test_a_pane_taken_while_the_tap_waits_is_not_restarted(tap, monkeypatch, take):
+    pane, _ = tap()
+    pid = tmux.pane_pid(pane)
+    help_session._asked = 0.0
+    anew = help_session._anew
+    monkeypatch.setattr(help_session, "_anew", lambda *a: (anew(*a), take(pane))[0])
+    with pytest.raises(tmux.PaneChangedError):
+        tap(activity="idle")
+    assert tmux.pane_pid(pane) == pid
 
 
 def old_page(tap):
@@ -362,6 +378,45 @@ def test_a_pane_joins_no_page_without_its_mark(tmp_path):
     with pytest.raises(ValueError, match="did not make"):
         help_session.help_page.note(tmp_path, "%1", made_by="help")
     assert not (tmp_path / "meta.json").exists()
+
+
+def test_a_new_run_in_the_same_pane_has_a_writer_of_its_own(tmp_path):
+    """The conversation a restart closed is not the new page's author, on disk or remembered."""
+    folder = tmp_path / help_session.PAGE
+    folder.mkdir()
+    help_session.help_page.note(folder, "%1", made_by="help")
+    (folder / "index.html").write_text("the last run's")
+    first = scratch.named(tmp_path, help_session.PAGE)
+    scratch.annotate(folder / "meta.json", tmp_path, "agent_session", "closed")
+    help_session._anew(folder, tmp_path / "help.json", "%1")
+    help_session.help_page.note(folder, updating="")
+    (folder / "index.html").write_text("this run's")
+    again = scratch.named(tmp_path, help_session.PAGE)
+    assert (again["pane"], again["session_id"]) == ("%1", None)
+    assert again["inode"] == first["inode"]
+    assert scratch._key(again) != scratch._key(first)
+
+
+def test_a_search_outlived_by_its_run_names_no_writer_for_the_next(tmp_path, monkeypatch):
+    folder = tmp_path / help_session.PAGE
+    folder.mkdir()
+    help_session.help_page.note(folder, "%1", made_by="help", created="2030-01-01T09:00:00+00:00")
+    (folder / "index.html").write_text("the last run's")
+    found = ["closed", "current"]
+
+    def writers(_pattern, due):
+        if len(found) == 2:  # tapped again while the first search reads the transcripts
+            help_session.help_page.note(folder, created="2030-01-01T10:00:00+00:00")
+        return {name: {"session_id": found.pop(0)} for name in due}
+
+    monkeypatch.setattr(scratch, "_found", {})
+    monkeypatch.setattr(scratch, "_missed", {})
+    monkeypatch.setattr(scratch.agent_history, "reconcile", lambda: None)
+    monkeypatch.setattr(scratch.agent_history, "writers", writers)
+    scratch._search([scratch.named(tmp_path, help_session.PAGE)])
+    assert scratch.named(tmp_path, help_session.PAGE)["session_id"] is None
+    scratch._search([scratch.named(tmp_path, help_session.PAGE)])
+    assert scratch.named(tmp_path, help_session.PAGE)["session_id"] == "current"
 
 
 def test_a_runs_page_is_told_once_and_not_again_after_a_restart(tmp_path):

@@ -1,3 +1,4 @@
+import asyncio
 import json
 import os
 import queue
@@ -71,15 +72,11 @@ class Watcher:
     def consume_answer(self, pane_id, _screen, _frame):
         self.invalidate_input_actions(pane_id)
 
-    def note_input(self, pane_id):
-        self.invalidate_input_actions(pane_id)
-        self.request_reparse(pane_id)
-
 
 class Sender:
-    def __init__(self, available=True):
+    def __init__(self):
         self.payloads = []
-        self.available = available
+        self.available = True
 
     def send(self, payload):
         if not self.available:
@@ -119,6 +116,76 @@ def manager(tmp_path, watcher, clock):
     return value, sender
 
 
+class Rig:
+    """A push service over a fake watcher, clock and sender."""
+
+    def __init__(self, tmp_path):
+        self.tmp_path, self.clock, self.watcher = tmp_path, [100.0], Watcher()
+        self.restart()
+
+    def restart(self):
+        """The daemon again, over the same store."""
+        self.service, self.sender = manager(self.tmp_path, self.watcher, self.clock)
+
+    @property
+    def payloads(self):
+        return self.sender.payloads
+
+    def settle(self, *states, scans=2, **fields):
+        """Scan the panes, now showing `states` (each with `fields`) if any are given, `scans`
+        times a settle apart: the second scan is the one a wait goes out on."""
+        if states:
+            self.watcher.states = [{**state, **fields} for state in states]
+        for _ in range(scans):
+            self.service.evaluate()
+            self.clock[0] += push.SETTLE_SECONDS
+
+
+@pytest.fixture
+def rig(tmp_path):
+    return Rig(tmp_path)
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    """The keys sent to panes, as (pane, keys, other arguments), once their guard let them."""
+    keys_sent = []
+
+    def send(pane, keys, *, guard, **kwargs):
+        guard()
+        keys_sent.append((pane, keys, kwargs))
+
+    monkeypatch.setattr(push.tmux, "send_keys", send)
+    return keys_sent
+
+
+@pytest.fixture
+def gallery(rig):
+    """The rig over an empty scratch folder, `root`, with a device subscribed. `shot` lists the
+    pages thumbnailed."""
+    rig.root, rig.shot = rig.tmp_path / "scratch", []
+    rig.root.mkdir()
+    rig.service.scratch, rig.service.shoot = rig.root, rig.shot.append
+    rig.service.store.upsert(subscription())
+    return rig
+
+
+class Store:
+    """The subscriptions a PushSender delivers to."""
+
+    def __init__(self, *subscriptions):
+        self.saved = list(subscriptions)
+
+    def subscriptions(self):
+        return self.saved
+
+    def keys(self):
+        return push._new_keys()[0], "unused"
+
+    def remove(self, _endpoint):
+        return False
+
+
 def subscription(endpoint="https://web.push.apple.com/Q1/example"):
     return {"endpoint": endpoint, "keys": {
         "p256dh": push._b64(b"\x04" + b"p" * 64),
@@ -153,24 +220,14 @@ def test_store_prunes_malformed_persisted_subscriptions(tmp_path: Path):
 
 
 def test_sender_rejects_work_after_shutdown():
-    class Store:
-        @staticmethod
-        def subscriptions():
-            return [{"endpoint": "https://web.push.apple.com/example"}]
-
-    sender = push.PushSender(Store())
+    sender = push.PushSender(Store({"endpoint": "https://web.push.apple.com/example"}))
     sender.close()
     assert not sender.send({"title": "late"})
 
 
 def test_sender_does_not_evict_already_accepted_work_when_full():
-    class Store:
-        @staticmethod
-        def subscriptions():
-            return [subscription()]
-
     sender = push.PushSender.__new__(push.PushSender)
-    sender.store = Store()
+    sender.store = Store(subscription())
     sender._queue = queue.Queue(maxsize=1)
     sender._state_lock = threading.Lock()
     sender._closed = False
@@ -186,19 +243,6 @@ def test_sender_delivers_to_devices_in_parallel(monkeypatch):
         subscription("https://web.push.apple.com/Q1/two"),
     ]
 
-    class Store:
-        @staticmethod
-        def subscriptions():
-            return subscriptions
-
-        @staticmethod
-        def keys():
-            return push._new_keys()[0], "unused"
-
-        @staticmethod
-        def remove(_endpoint):
-            return False
-
     barrier = threading.Barrier(2)
     delivered = []
     done = threading.Event()
@@ -210,7 +254,7 @@ def test_sender_delivers_to_devices_in_parallel(monkeypatch):
             done.set()
 
     monkeypatch.setattr(push, "webpush", webpush)
-    sender = push.PushSender(Store())
+    sender = push.PushSender(Store(*subscriptions))
     assert sender.send({"title": "parallel"})
     assert done.wait(3)
     sender.close()
@@ -246,7 +290,7 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
         sender._deliver(item, payload, "test-key")
         sender._deliver(item, {**payload, "chat": "card"}, "test-key")
     declarative = {"web_push": 8030, "notification": {
-        "title": "Question", "body": "Ship it?", "tag": "block:%7",
+        "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
     assert sent == [(subscription()["endpoint"], declarative),
                     (subscription()["endpoint"], {**payload, "chat": "card"})] + [
@@ -328,110 +372,76 @@ def test_contract_includes_nonrendered_options_that_change_menu_mapping():
     assert push.contract(key, "123")[0] != before
 
 
-def test_body_shows_the_rows_a_question_names(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting({"prompt": "Do 1 now?", "answer_style": "text",
-                               "options": ["Yes", "No"], "items": ["1. Prune old images."],
-                               "subject": "Ways to free disk:"})]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert sender.payloads[0]["body"] == "Do 1 now?\nWays to free disk:\n1. Prune old images."
-    assert [a["title"] for a in sender.payloads[0]["actions"]] == ["Yes", "No"]
+def test_body_shows_the_rows_a_question_names(rig):
+    def ask(prompt, **fields):
+        rig.settle(waiting({"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
+                            **fields}))
+        return rig.payloads[-1]
+
+    def rows(n):
+        return [f"{i}. " + "x" * 115 for i in range(1, n + 1)]
+
+    first = ask("Do 1 now?", items=["1. Prune old images."], subject="Ways to free disk:")
+    assert first["body"] == "Do 1 now?\nWays to free disk:\n1. Prune old images."
+    assert [a["title"] for a in first["actions"]] == ["Yes", "No"]
     # A subject the body cannot fit is left out; the rows still fit, so the buttons stay.
-    watcher.states = [waiting({"prompt": "Do 1-3 now?", "answer_style": "text",
-                               "options": ["Yes", "No"], "subject": "y" * 60,
-                               "items": [f"{n}. " + "x" * 115 for n in range(1, 4)]})]
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert "y" not in sender.payloads[1]["body"] and sender.payloads[1]["nonce"]
+    second = ask("Do 1-3 now?", items=rows(3), subject="y" * 60)
+    assert "y" not in second["body"] and second["nonce"]
     # Rows the body cannot fit would be approved unseen: the notification only opens the app.
-    watcher.states = [waiting({"prompt": "Do 1-4 now?", "answer_style": "text",
-                               "options": ["Yes", "No"],
-                               "items": [f"{n}. " + "x" * 115 for n in range(1, 5)]})]
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert sender.payloads[2]["actions"] == [] and sender.payloads[2]["nonce"] is None
+    third = ask("Do 1-4 now?", items=rows(4))
+    assert third["actions"] == [] and third["nonce"] is None
     # Raw model fields are unvalidated: a numeric headline still notifies, as text.
-    watcher.states = [{**waiting(), "headline": 42}]
-    clock[0] += push.RATE_WINDOW_SECONDS  # past the per-pane cap
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert sender.payloads[3]["body"] == "42"
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # past the per-pane cap
+    rig.settle(waiting(), headline=42)
+    assert len(rig.payloads) == 4 and rig.payloads[3]["body"] == "42"
 
 
-def test_subscription_only_accepts_known_push_relays(tmp_path):
-    watcher = Watcher()
-    service, _ = manager(tmp_path, watcher, [100.0])
+def test_subscription_only_accepts_known_push_relays(rig):
     value = subscription("https://127.0.0.1/internal")
     with pytest.raises(ValueError, match="invalid"):
-        service.subscribe(value)
+        rig.service.subscribe(value)
     value["endpoint"] = "https://web.push.apple.com/Q1/example"
-    service.subscribe(value)
-    assert service.store.subscriptions() == [value]
+    rig.service.subscribe(value)
+    assert rig.service.store.subscriptions() == [value]
     value["keys"]["auth"] = "not-base64!"
     with pytest.raises(ValueError, match="invalid"):
-        service.subscribe(value)
+        rig.service.subscribe(value)
 
 
-def test_subscription_store_is_bounded(tmp_path):
-    watcher = Watcher()
-    service, _ = manager(tmp_path, watcher, [100.0])
+def test_subscription_store_is_bounded(rig):
     for index in range(push.MAX_SUBSCRIPTIONS + 3):
-        service.subscribe(subscription(f"https://web.push.apple.com/Q1/{index}"))
-    saved = service.store.subscriptions()
+        rig.service.subscribe(subscription(f"https://web.push.apple.com/Q1/{index}"))
+    saved = rig.service.store.subscriptions()
     assert len(saved) == push.MAX_SUBSCRIPTIONS
     assert saved[0]["endpoint"].endswith("/3")
 
 
-def test_wait_settles_then_notifies_once_and_can_notify_after_clear(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]
-    service, sender = manager(tmp_path, watcher, clock)
+def test_wait_settles_then_notifies_once_and_can_notify_after_clear(rig):
+    rig.settle(waiting(held()), scans=3)
+    (payload,) = rig.payloads
+    assert payload["body"] == "List the files?"
+    assert payload["url"] == "/m#pane=%251&from=push"
+    assert [a["title"] for a in payload["actions"]] == ["Yes", "No"]
 
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    service.evaluate()
-    assert len(sender.payloads) == 1
-    assert sender.payloads[0]["body"] == "List the files?"
-    assert sender.payloads[0]["url"] == "/m#pane=%251&from=push"
-    assert [a["title"] for a in sender.payloads[0]["actions"]] == ["Yes", "No"]
-
-    watcher.states = []
-    service.evaluate()
+    rig.watcher.states = []
+    rig.service.evaluate()
     # No widget rows: nothing tells this ask from the next identical one, so no actions.
-    watcher.states = [waiting({"prompt": "Proceed?", "answer_style": "menu",
-                               "options": ["Yes", "No"]})]
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert len(sender.payloads) == 2
-    assert sender.payloads[1]["actions"] == [] and sender.payloads[1]["nonce"] is None
+    rig.settle(waiting({"prompt": "Proceed?", "answer_style": "menu", "options": ["Yes", "No"]}))
+    assert len(rig.payloads) == 2
+    assert rig.payloads[1]["actions"] == [] and rig.payloads[1]["nonce"] is None
     # Nor for an approval whose restatement failed (retried later): it would be approved
     # blind. A numbered choice that is no approval needs none and keeps its actions.
     for question, titles in ((held(ask=None), []), (held(
             ask=None, prompt="Deploy to?", options=["Staging", "Prod"]), ["Staging", "Prod"])):
-        watcher.states = []
-        clock[0] += push.RATE_WINDOW_SECONDS
-        service.evaluate()
-        watcher.states = [waiting(question)]
-        service.evaluate()
-        clock[0] += push.SETTLE_SECONDS
-        service.evaluate()
-        assert len(sender.payloads) == 3 + (titles != [])
-        assert [a["title"] for a in sender.payloads[-1]["actions"]] == titles
+        rig.watcher.states = []
+        rig.clock[0] += push.RATE_WINDOW_SECONDS
+        rig.service.evaluate()
+        rig.settle(waiting(question))
+        assert len(rig.payloads) == 3 + (titles != [])
+        assert [a["title"] for a in rig.payloads[-1]["actions"]] == titles
 
 
 def test_input_generation_updates_are_atomic():
-    from openbus.watcher import Watcher as RealWatcher
-
     watcher = RealWatcher(None, use_llm=False)
     start = watcher.pane_input_generation("%1")  # this run's base, not 0
     def increment():
@@ -446,61 +456,42 @@ def test_input_generation_updates_are_atomic():
     assert watcher.pane_input_generation("%1") == start + 4000
 
 
-def test_stale_watcher_suppresses_until_live_state_resumes(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting()]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    watcher.stale = True
-    service.evaluate()
-    assert sender.payloads == []
-    watcher.stale = False
-    service.evaluate()
-    assert len(sender.payloads) == 1
+def test_stale_watcher_suppresses_until_live_state_resumes(rig):
+    rig.settle(waiting(), scans=1)
+    rig.watcher.stale = True
+    rig.service.evaluate()
+    assert rig.payloads == []
+    rig.watcher.stale = False
+    rig.service.evaluate()
+    assert len(rig.payloads) == 1
 
 
-def test_failed_pane_parse_suppresses_retained_question(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting()]
-    watcher.parse_valid = False
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert sender.payloads == []
-    watcher.parse_valid = True
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert len(sender.payloads) == 1
+def test_failed_pane_parse_suppresses_retained_question(rig):
+    rig.watcher.parse_valid = False
+    rig.settle(waiting())
+    assert rig.payloads == []
+    rig.watcher.parse_valid = True
+    rig.settle()
+    assert len(rig.payloads) == 1
 
 
-def test_missing_waiting_on_defaults_to_an_actionable_user_wait(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
+def test_missing_waiting_on_defaults_to_an_actionable_user_wait(rig):
     pane = waiting()
     pane.pop("waiting_on")
-    watcher.states = [pane]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert len(sender.payloads) == 1
-    assert "compose" not in sender.payloads[0]["url"]
+    rig.settle(pane)
+    (payload,) = rig.payloads
+    assert "compose" not in payload["url"]
 
 
-def test_free_text_question_deep_links_to_the_composer(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting({"prompt": "What should I do?", "answer_style": "text"})]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert sender.payloads[0]["url"].endswith("&compose=1")
+@pytest.mark.parametrize(("question", "composes"), [
+    pytest.param({"prompt": "What should I do?", "answer_style": "text"}, True, id="free text"),
+    pytest.param({"prompt": "Choose a row", "answer_style": "cursor", "options": []}, False,
+                 id="cursor"),
+])
+def test_only_a_free_text_question_deep_links_to_the_composer(rig, question, composes):
+    rig.settle(waiting(question))
+    url = rig.payloads[0]["url"]
+    assert url.endswith("&compose=1") if composes else "compose" not in url
 
 
 def test_each_push_a_relay_took_is_logged_for_its_device(monkeypatch):
@@ -515,25 +506,12 @@ def test_each_push_a_relay_took_is_logged_for_its_device(monkeypatch):
 
     one, two = (subscription(f"https://web.push.apple.com/Q1/{n}") for n in ("one", "two"))
 
-    class Store:
-        @staticmethod
-        def subscriptions():
-            return [one, two]
-
-        @staticmethod
-        def keys():
-            return push._new_keys()[0], "unused"
-
-        @staticmethod
-        def remove(_endpoint):
-            return False
-
     def webpush(**kwargs):
         if kwargs["subscription_info"] is two:
             raise push.WebPushException("relay down")
 
     monkeypatch.setattr(push, "webpush", webpush)
-    sender = push.PushSender(Store())
+    sender = push.PushSender(Store(one, two))
     for payload in ({"title": "Q", "tag": "block:%1", "url": "/m#pane=%251&from=push"},
                     {"title": "Chat needs you", "tag": "chat", "url": "/m", "chat": "card"}):
         assert sender.send(payload)
@@ -548,192 +526,91 @@ def test_each_push_a_relay_took_is_logged_for_its_device(monkeypatch):
     assert ask(two["endpoint"])["sent"] == []  # its relay never took it
 
 
-def test_cursor_question_never_focuses_the_text_composer(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting({"prompt": "Choose a row", "answer_style": "cursor",
-                               "options": []})]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert "compose" not in sender.payloads[0]["url"]
+def test_a_wait_is_not_marked_notified_before_any_device_is_subscribed(rig):
+    rig.sender.available = False
+    rig.settle(waiting())
+    assert rig.payloads == []
+    rig.sender.available = True
+    rig.service.evaluate()
+    assert len(rig.payloads) == 1
 
 
-def test_a_wait_is_not_marked_notified_before_any_device_is_subscribed(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting()]
-    sender = Sender(available=False)
-    service = push.PushManager(
-        watcher, push.PushStore(tmp_path / "push.json"),
-        clock=lambda: clock[0], sender=sender,
-    )
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert sender.payloads == []
-
-    sender.available = True
-    service.evaluate()
-    assert len(sender.payloads) == 1
+def test_expired_rate_buckets_are_pruned(rig):
+    rig.service._rates[("%old", "1")].append(rig.clock[0])
+    rig.clock[0] += push.RATE_WINDOW_SECONDS
+    rig.service.evaluate()
+    assert rig.service._rates == {}
 
 
-def test_expired_rate_buckets_are_pruned(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    service, _ = manager(tmp_path, watcher, clock)
-    service._rates[("%old", "1")].append(clock[0])
-    clock[0] += push.RATE_WINDOW_SECONDS
-    service.evaluate()
-    assert service._rates == {}
+def test_action_nonce_is_one_shot_and_bound_to_live_contract(rig, sent):
+    rig.settle(waiting(held()))
+    nonce = rig.payloads[0]["nonce"]
 
-
-def test_action_nonce_is_one_shot_and_bound_to_live_contract(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]
-    service, sender = manager(tmp_path, watcher, clock)
-    sent = []
-    def send(pane, keys, **kwargs):
-        kwargs.pop("guard")()
-        sent.append((pane, keys, kwargs))
-
-    monkeypatch.setattr(push.tmux, "send_keys", send)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    nonce = sender.payloads[0]["nonce"]
-
-    assert service.answer(nonce, 0) == ("%1", "1")
+    assert rig.service.answer(nonce, 0) == ("%1", "1")
     # No Enter: the menu commits on "1", so an Enter would answer whatever comes next.
     assert sent == [("%1", "1", {
         "enter": False, "literal": True, "expected_pid": "123",
     })]
-    assert watcher.reparsed == ["%1"]
+    assert rig.watcher.reparsed == ["%1"]
     with pytest.raises(ValueError, match="already used"):
-        service.answer(nonce, 0)
+        rig.service.answer(nonce, 0)
 
 
-def test_key_notice_action_sends_its_own_key_without_enter(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting({"prompt": "Close it there and press R to continue here.",
-                               "answer_style": "key", "options": ["Retry", "Fork"],
-                               "keys": ["r", "f"]})]
-    service, sender = manager(tmp_path, watcher, clock)
-    sent = []
-    def send(pane, keys, **kwargs):
-        kwargs.pop("guard")()
-        sent.append((pane, keys, kwargs))
-
-    monkeypatch.setattr(push.tmux, "send_keys", send)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    assert service.answer(sender.payloads[0]["nonce"], 1) == ("%1", "f")
+def test_key_notice_action_sends_its_own_key_without_enter(rig, sent):
+    rig.settle(waiting({"prompt": "Close it there and press R to continue here.",
+                        "answer_style": "key", "options": ["Retry", "Fork"],
+                        "keys": ["r", "f"]}))
+    assert rig.service.answer(rig.payloads[0]["nonce"], 1) == ("%1", "f")
     assert sent == [("%1", "f", {"enter": False, "literal": True, "expected_pid": "123"})]
 
 
-def test_action_refuses_a_screen_advanced_from_the_keyboard(tmp_path, monkeypatch, _screen):
+def test_action_refuses_a_screen_advanced_from_the_keyboard(rig, sent, _screen):
     """Keyboard input never reaches the input generation: until the new frame's parse is
     published, only a fresh capture shows the notification's question is gone."""
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]
-    service, sender = manager(tmp_path, watcher, clock)
-    sent = []
-    def send(_pane, keys, **kwargs):
-        kwargs["guard"]()
-        sent.append(keys)
-
-    monkeypatch.setattr(push.tmux, "send_keys", send)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
+    rig.settle(waiting(held()))
     _screen[0] = box("rm -rf build")
     with pytest.raises(ValueError, match="changed"):
-        service.answer(sender.payloads[0]["nonce"], 0)
+        rig.service.answer(rig.payloads[0]["nonce"], 0)
     assert sent == []
-    assert watcher.reparsed == ["%1"]  # refused, but the card still gets a fresh read
+    assert rig.watcher.reparsed == ["%1"]  # refused, but the card still gets a fresh read
 
 
-def test_nonce_takes_its_generation_from_the_question_s_snapshot(tmp_path, monkeypatch):
+def test_nonce_takes_its_generation_from_the_question_s_snapshot(rig, sent):
     """Input landing after the question was parsed but before its reparse is published
     must not mint a nonce that vouches for the stale question."""
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]  # parsed at input generation 0
-    service, sender = manager(tmp_path, watcher, clock)
-    monkeypatch.setattr(push.tmux, "send_keys", lambda *_a, **kw: kw["guard"]())
-    watcher.invalidate_input_actions("%1")
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
+    state = waiting(held())  # parsed at input generation 0
+    rig.watcher.invalidate_input_actions("%1")
+    rig.settle(state)
     with pytest.raises(ValueError, match="newer input"):
-        service.answer(sender.payloads[0]["nonce"], 0)
+        rig.service.answer(rig.payloads[0]["nonce"], 0)
+    assert sent == []
 
 
-def test_action_rejects_stale_watcher_state_and_consumes_nonce(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    nonce = sender.payloads[0]["nonce"]
-    watcher.stale = True
-
-    with pytest.raises(ValueError, match="temporarily unavailable"):
-        service.answer(nonce, 0)
+@pytest.mark.parametrize(("question", "since", "error"), [
+    pytest.param(held(), lambda w: setattr(w, "stale", True), "temporarily unavailable",
+                 id="a stale watcher"),
+    pytest.param(held(), lambda w: setattr(w, "parse_valid", False), "temporarily unavailable",
+                 id="a question retained after a failed parse"),
+    pytest.param(held(), lambda w: w.invalidate_input_actions("%1"), "newer input",
+                 id="other input"),
+    pytest.param({"prompt": "Choose", "answer_style": "text", "options": ["Alpha", "Beta"]},
+                 lambda w: w.states[0]["question"]["options"].reverse(), "changed",
+                 id="reordered options"),
+])
+def test_a_refused_action_spends_its_nonce(rig, sent, question, since, error):
+    rig.settle(waiting(question))
+    nonce = rig.payloads[0]["nonce"]
+    since(rig.watcher)
+    with pytest.raises(ValueError, match=error):
+        rig.service.answer(nonce, 0)
     with pytest.raises(ValueError, match="already used"):
-        service.answer(nonce, 0)
+        rig.service.answer(nonce, 0)
+    assert sent == []
 
 
-def test_action_rejects_a_retained_question_after_parse_failure(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    nonce = sender.payloads[0]["nonce"]
-    watcher.parse_valid = False
-
-    with pytest.raises(ValueError, match="temporarily unavailable"):
-        service.answer(nonce, 0)
-    with pytest.raises(ValueError, match="already used"):
-        service.answer(nonce, 0)
-
-
-def test_other_pane_input_invalidates_an_outstanding_action(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    nonce = sender.payloads[0]["nonce"]
-    watcher.note_input("%1")
-
-    with pytest.raises(ValueError, match="newer input"):
-        service.answer(nonce, 0)
-    with pytest.raises(ValueError, match="already used"):
-        service.answer(nonce, 0)
-
-
-def test_concurrent_valid_nonces_cannot_both_submit(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]
-    service, sender = manager(tmp_path, watcher, clock)
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    nonce = sender.payloads[0]["nonce"]
+def test_concurrent_valid_nonces_cannot_both_submit(rig, monkeypatch):
+    rig.settle(waiting(held()))
+    service, nonce = rig.service, rig.payloads[0]["nonce"]
     duplicate = "duplicate-notification-nonce"
     service._nonces[duplicate] = dict(service._nonces[nonce])
     send_lock = threading.Lock()
@@ -764,25 +641,6 @@ def test_concurrent_valid_nonces_cannot_both_submit(tmp_path, monkeypatch):
     assert any("newer input" in str(result) for result in results)
 
 
-def test_action_rejects_a_reordered_question_and_consumes_nonce(tmp_path, monkeypatch):
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting({"prompt": "Choose", "answer_style": "text",
-                               "options": ["Alpha", "Beta"]})]
-    service, sender = manager(tmp_path, watcher, clock)
-    monkeypatch.setattr(push.tmux, "pane_pid", lambda _pane: "123")
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
-    nonce = sender.payloads[0]["nonce"]
-    watcher.states[0]["question"]["options"].reverse()
-
-    with pytest.raises(ValueError, match="changed"):
-        service.answer(nonce, 0)
-    with pytest.raises(ValueError, match="already used"):
-        service.answer(nonce, 0)
-
-
 def _send_app(monkeypatch, watcher):
     """/send and /api/state over `watcher`'s pane %1: (tap(token), token(), sent keys)."""
     from fastapi.testclient import TestClient
@@ -796,6 +654,7 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "list_panes", lambda: [
         Pane("work", "0", "Build", "0", "%1", "node", "t", "/x")])
     monkeypatch.setattr(server.tmux, "prefix_key", lambda: "C-b")
+    monkeypatch.setattr(server, "PICKER_SETTLE_S", 0)  # these screens redraw only when told to
     sent = []
     def send(_pane, keys, **kwargs):
         assert kwargs["expected_pid"] == "123"  # bound to the incarnation the token names
@@ -1041,45 +900,83 @@ def test_a_typed_message_is_checked_under_the_send_lock_its_keys_go_in_under(mon
     assert order == []
 
 
-def test_chat_card_notifies_without_answer_actions(tmp_path: Path):
+def test_chat_card_notifies_without_answer_actions(rig):
     """A chat proposal is approved in the app, never from the notification: no nonce, no
     actions, and the chat flag tells sw.js to bring the chat back rather than navigate."""
-    value, sender = manager(tmp_path, Watcher(), [0.0])
-    assert value.chat("p1", "Send to window 3: " + "x" * 500)
-    (payload,) = sender.payloads
+    assert rig.service.chat("p1", "Send to window 3: " + "x" * 500)
+    (payload,) = rig.payloads
     assert payload["title"] == "Chat needs you" and payload["chat"] == "p1"  # its card
     assert payload["body"].startswith("Send to window 3: ") and len(payload["body"]) == 400
     assert payload["actions"] == [] and "nonce" not in payload
 
 
-def test_a_pane_gone_at_the_claim_refuses_it_as_changed(tmp_path, monkeypatch):
+def test_a_pane_gone_at_the_claim_refuses_it_as_changed(rig, sent, monkeypatch):
     """The claim's own capture failing (the pane closed, tmux timed out) is a refusal like
     any other, a 409 at /send, not a 500 after nothing was sent."""
-    clock = [100.0]
-    watcher = Watcher()
-    watcher.states = [waiting(held())]
-    service, sender = manager(tmp_path, watcher, clock)
-    monkeypatch.setattr(push.tmux, "send_keys", lambda *_a, **kw: kw["guard"]())
-    service.evaluate()
-    clock[0] += push.SETTLE_SECONDS
-    service.evaluate()
+    rig.settle(waiting(held()))
 
     def gone(*_a, **_kw):
         raise subprocess.CalledProcessError(1, "tmux")
     monkeypatch.setattr(push.tmux, "capture_pane", gone)
     with pytest.raises(ValueError, match="pane has changed"):
-        service.answer(sender.payloads[0]["nonce"], 0)
+        rig.service.answer(rig.payloads[0]["nonce"], 0)
+    assert sent == []
 
 
-def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
-    clock, watcher, root = [100.0], Watcher(), tmp_path / "scratch"
+def test_a_change_in_recent_scratch_wakes_every_open_app_once(tmp_path):
+    watcher, listed = Watcher(), [{"href": "old/", "updating": ""}]
+    service, _sender = manager(tmp_path, watcher, [100.0])
+    service.scratch, service.recent = tmp_path, lambda: listed
+    service.reread()  # the first scan: a version for the apps to compare with, no wake
+    first = service.recent_rev
+    service.reread()
+    assert service.recent_rev == first
+    assert not hasattr(watcher, "nudged")  # unchanged: no wake
+    listed[0]["updating"] = "adding costs"  # marked updating, or edited, or its agent stopped
+    service.reread()
+    assert service.recent_rev not in ("", first)
+    assert watcher.nudged == 1
+
+
+def test_a_recent_read_held_up_delays_no_alert(tmp_path, monkeypatch):
+    monkeypatch.setattr(push, "TICK_SECONDS", 0.01)
+    held, started, ran = threading.Event(), threading.Event(), []
+
+    def recent():  # held up on a folder's lock, say
+        ran.append("held")
+        started.set()
+        held.wait(10)
+        ran.append("recent")
+        return []
+    service, _sender = manager(tmp_path, Watcher(), [100.0])
+    service.scratch, service.recent = tmp_path, recent
+    service.evaluate = lambda: ran.append("evaluate")
+    service.landed = lambda: ran.append("landed")
+
+    def ran_while_held():  # alerts and the Ready scan, counted from the read's start
+        since = ran[ran.index("held"):] if started.is_set() else []
+        return since.count("evaluate") >= 2 and "landed" in since and "recent" not in since
+
+    async def run():
+        service.start()
+        try:
+            for _ in range(500):
+                if ran_while_held():
+                    break
+                await asyncio.sleep(0.01)
+            assert ran_while_held()
+        finally:
+            held.set()
+            await service.stop()
+    asyncio.run(run())
+
+
+def test_a_page_being_made_notifies_once_as_it_lands(gallery, monkeypatch):
+    service, sender, root = gallery.service, gallery.sender, gallery.root
+    clock, watcher = gallery.clock, gallery.watcher
     (root / "wip").mkdir(parents=True)
     (root / "wip" / "meta.json").write_text('{"title": "Mock", "pane": "%1"}')
     (root / "once").mkdir()  # published in one go: never promised, never notified
-    service, sender = manager(tmp_path, watcher, clock)
-    service.scratch, shot = root, []
-    service.shoot = shot.append  # its thumbnail, for the gallery's spinner to turn into
-    service.store.upsert(subscription())
     monkeypatch.setattr(push.scratch, "made_in", lambda *_: True)
     watcher.states = [{**waiting(), "activity": "running", "tool": "claude", "session": "dev",
                        "window_name": "ui"}]
@@ -1102,23 +999,17 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     assert [(p["title"], p["body"], p["tag"], p["url"]) for p in sender.payloads] == [(
         "Ready: Mock", "claude finished it in dev:Build", "scratch:wip",  # its heading, not tmux's
         "/m#view=scratch&open=%2Fscratch%2Fwip%2F")]
-    assert [i["name"] for i in shot] == ["wip"]
+    assert [i["name"] for i in gallery.shot] == ["wip"]  # for the gallery's spinner to turn into
     # Every open app is told the same, once, waking its long-poll (/api/state's news)
     told = [{k: v for k, v in n.items() if k not in ("at", "created")} for n in service.news]
     assert told == sender.payloads
     assert watcher.nudged == 1
     # The turn ends and the pane waits on the user: its plain Needs-you is the same news...
-    watcher.states = [waiting()]
-    for _ in range(2):
-        service.evaluate()
-        clock[0] += push.SETTLE_SECONDS
+    gallery.settle(waiting())
     assert len(sender.payloads) == 1
     # ...but any question still gets through, free text or with answers, under its own tag.
     for question in ({"prompt": "Which name?"}, held()):
-        watcher.states = [waiting(question)]
-        for _ in range(2):
-            service.evaluate()
-            clock[0] += push.SETTLE_SECONDS
+        gallery.settle(waiting(question))
     assert [p["tag"] for p in sender.payloads[1:]] == ["block:%1"] * 2
     # A page landing while that question's buttons are out keeps out of their way.
     # Its assets were already landing as the scan first saw it (a restart mid-build).
@@ -1133,10 +1024,7 @@ def test_a_page_being_made_notifies_once_as_it_lands(tmp_path, monkeypatch):
     service._ready = {("%1", "an earlier pane"): clock[0]}
     watcher.states = []
     service.evaluate()
-    watcher.states = [waiting()]
-    for _ in range(2):
-        service.evaluate()
-        clock[0] += push.SETTLE_SECONDS
+    gallery.settle(waiting())
     assert sender.payloads[-1]["tag"] == "block:%1" and sender.payloads[-1]["actions"] == []
 
 
@@ -1176,19 +1064,15 @@ def test_every_folder_seen_whole_after_a_change_is_settled(tmp_path):
     assert settled == ["page"] * 8
 
 
-def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypatch):
+def test_a_page_being_updated_notifies_once_its_mark_is_gone(gallery):
     """An agent revising a published page marks meta.json `updating`, then removes the mark:
     that sends "Updated", under the page's own tag, whichever pane did the revising."""
-    root = tmp_path / "scratch"
+    service, sender, root = gallery.service, gallery.sender, gallery.root
     (root / "page").mkdir(parents=True)
     (root / "page" / "report.html").write_text("page")
     meta = root / "page" / "meta.json"
     meta.write_text('{"title": "Mock", "pane": "%1"}')
     os.utime(root / "page" / "report.html", (0, 0))  # published long ago
-    service, sender = manager(tmp_path, Watcher(), [100.0])
-    service.scratch, shot = root, []
-    service.shoot = shot.append
-    service.store.upsert(subscription())
     service.landed()  # published, not updating: nothing to say
     meta.write_text('{"updating": "new chart"}')
     os.utime(meta, ns=(1, 1))
@@ -1206,7 +1090,7 @@ def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypat
     service.landed()
     assert [(p["title"], p["tag"], p["url"]) for p in sender.payloads] == [(
         "Updated: page", "scratch:page", "/m#view=scratch&open=%2Fscratch%2Fpage%2Freport.html")]
-    assert [i["name"] for i in shot] == ["page"]
+    assert [i["name"] for i in gallery.shot] == ["page"]
     # A PDF rewritten in a revision reads as pending for a minute, its mark already gone:
     # nothing on disk changes when that minute ends, and the scan still sees it.
     (root / "page" / "report.html").unlink()  # first seen mid-rewrite, pending
@@ -1250,23 +1134,16 @@ def test_a_page_being_updated_notifies_once_its_mark_is_gone(tmp_path, monkeypat
     assert service._waiting == {} and len(sender.payloads) == 3
 
 
-def test_a_page_made_between_two_scans_still_notifies(tmp_path, monkeypatch):
+def test_a_page_made_between_two_scans_still_notifies(gallery, monkeypatch):
     """A meta.json and its page landing inside one scan were never seen pending, but were
     promised all the same: one Ready, under its own tag, so it buzzes beside the pane's
     Needs-you instead of silently replacing it. Folders there at startup, stale ones and
     pages published without a meta.json stay quiet, as does a later rewrite or a restart."""
-    clock, watcher, root = [100.0], Watcher(), tmp_path / "scratch"
+    service, sender, root = gallery.service, gallery.sender, gallery.root
     (root / "old").mkdir(parents=True)  # landed before startup
     (root / "old" / "meta.json").write_text('{"title": "Old", "pane": "%1"}')
     (root / "old" / "index.html").write_text("page")
-    service, sender = manager(tmp_path, watcher, clock)
-    service.scratch, shot = root, []
-    service.shoot = shot.append
-    service.store.upsert(subscription())
-    watcher.states = [waiting()]
-    for _ in range(2):
-        service.evaluate()
-        clock[0] += push.SETTLE_SECONDS
+    gallery.settle(waiting())
     service.landed()
     made = datetime.now(UTC).isoformat()
     for name, meta in (("fast", '{"title": "Fast", "pane": "%1", "created": "'),
@@ -1297,19 +1174,16 @@ def test_a_page_made_between_two_scans_still_notifies(tmp_path, monkeypatch):
     assert [(p["title"], p["tag"]) for p in sender.payloads] == [
         (sender.payloads[0]["title"], "block:%1"),
         ("Ready: Fast", "scratch:fast")]
-    assert [i["name"] for i in shot] == ["fast"]
+    assert [i["name"] for i in gallery.shot] == ["fast"]
 
 
-def test_a_meta_json_caught_half_written_is_read_again(tmp_path, monkeypatch):
+def test_a_meta_json_caught_half_written_is_read_again(gallery):
     """Finishing meta.json in place leaves its folder's mtime alone: the scan retries, with
     an asset already there (a loose file then, not a page in progress) or not."""
-    root = tmp_path / "scratch"
+    service, sender, root = gallery.service, gallery.sender, gallery.root
     (root / "wip").mkdir(parents=True)
     (root / "wip" / "app.css").write_text("")
     (root / "wip" / "meta.json").write_text('{"title": "Mo')
-    service, sender = manager(tmp_path, Watcher(), [100.0])
-    service.scratch, service.shoot = root, lambda _item: None
-    service.store.upsert(subscription())
     service.landed()
     (root / "wip" / "meta.json").write_text('{"title": "Mock", "pane": "%1"}')
     service.landed()
@@ -1326,99 +1200,201 @@ def test_a_meta_json_caught_half_written_is_read_again(tmp_path, monkeypatch):
     assert service._waiting == {}
 
 
-    assert service._waiting == {}
-
-
-def test_a_turn_already_told_about_never_buzzes_again(tmp_path, monkeypatch):
+def test_a_turn_already_told_about_never_buzzes_again(rig):
     """An ask notifies once per turn of its pane, not once per reading of it: a restart, a
     new parser (CARD_VERSION) or a resize reads the same turn again, often in other words,
     and the phone must not buzz for it. Only the conversation moving on is news."""
-    clock, watcher = [100.0], Watcher()
-    service, sender = manager(tmp_path, watcher, clock)
-
     def settle(question, turn, activity="waiting"):
-        watcher.states = [{**waiting(question), "turn": turn, "activity": activity}]
-        for _ in range(2):
-            service.evaluate()
-            clock[0] += push.SETTLE_SECONDS
+        rig.settle(waiting(question), turn=turn, activity=activity)
 
     settle(held(), "t0")
-    watcher.states = [{**waiting(held()), "turn": "t1"}]  # a new turn, the same words:
-    service.evaluate()  # it settles afresh
-    assert len(sender.payloads) == 1
+    rig.watcher.states = [{**waiting(held()), "turn": "t1"}]  # a new turn, the same words:
+    rig.service.evaluate()  # it settles afresh
+    assert len(rig.payloads) == 1
     settle(held(), "t1")  # the same ask under a new turn: news only after the cooldown
-    assert len(sender.payloads) == 1
-    clock[0] += push.ASK_COOLDOWN_SECONDS
+    assert len(rig.payloads) == 1
+    rig.clock[0] += push.ASK_COOLDOWN_SECONDS
     settle(held(), "t1")
-    assert len(sender.payloads) == 2
-    settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: the same ask
-    assert len(sender.payloads) == 2
+    settle(held(ask="Show the files?"), "t1")  # re-read in-run, reworded: its buttons anew
+    assert [p["silent"] for p in rig.payloads] == [False, False, True]
     for reworded in (held(), held(ask="Show the files?")):  # a restart, or a version bump
-        service, sender = manager(tmp_path, watcher, clock)
+        rig.restart()
         settle(reworded, "t1")
-        assert sender.payloads == []
+        assert rig.payloads == []
     settle(held(), "t9")  # the conversation moved on
-    assert len(sender.payloads) == 1
+    assert len(rig.payloads) == 1
     # A turn that ended asking nothing, read again after a restart as an ask: no news.
     settle(None, "t3", activity="idle")
-    service, sender = manager(tmp_path, watcher, clock)
+    rig.restart()
     settle(held(), "t3")
-    assert sender.payloads == []
+    assert rig.payloads == []
     # Any number of idle panes keeps it so; a pane gone is forgotten.
     idle = [{**waiting(None), "pane_id": f"%{n}", "activity": "idle", "turn": "i"}
             for n in range(2, 300)]
-    watcher.states = [*idle, {**waiting(held()), "turn": "t3"}]
-    for _ in range(2):
-        service.evaluate()
-        clock[0] += push.SETTLE_SECONDS
-    assert sender.payloads == []
-    watcher.states = idle[:1]
+    rig.settle(*idle, {**waiting(held()), "turn": "t3"})
+    assert rig.payloads == []
+    rig.watcher.states = idle[:1]
+    rig.service.evaluate()
+    assert json.loads(rig.service.store.path.read_text())["turns"] == {"%2:123": "i"}
+
+
+def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
+    """Each re-read may render a long question's prompt anew (a link spelled out, a first
+    line scrolled away) while the restatement the push shows stays put: the same push.
+    One with choices still goes again, since an answer is minted against those exact rows."""
+    def settle(question, turn):
+        rig.settle(waiting(question), turn=turn)
+
+    def text(prompt, ask="Which shelf gets the new atlas?"):
+        return {"prompt": prompt, "answer_style": "text", "ask": ask}
+
+    settle(text("I sorted the maps. Which shelf gets the new atlas?"), "t0")
+    settle(text("I sorted the [maps](https://example.org/maps). Which shelf?"), "t1")
+    settle(text("Which shelf gets the new atlas?"), "t2")
+    assert [p["body"] for p in rig.payloads] == ["Which shelf gets the new atlas?"]
+    settle(text("Which shelf?", ask="Which shelf gets the old globe?"), "t3")
+    assert len(rig.payloads) == 2
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # past the rate cap
+    settle(held(prompt="Proceed now?"), "t4")
+    settle(held(prompt="Proceed, then?"), "t5")
+    assert [len(p["actions"]) for p in rig.payloads[2:]] == [2, 2]
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # two asks the phone cuts off at the same word
+    for tail in ("atlas", "globe"):
+        settle(text("Which shelf?", ask="Which shelf? " + "x" * push.PUSH_BODY_MAX + tail), tail)
+    assert len(rig.payloads) == 5
+    # a picker shows no buttons, yet its rows count
+    for rows in (["north", "south"], ["east", "west"]):
+        settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, rows[0])
+    assert [p["body"] for p in rig.payloads[5:]] == ["Pick a wing", "Pick a wing"]
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # rows with no buttons, under a reworded prompt
+    for turn, prompt in (("m0", "Proceed?"), ("m1", "Proceed now?")):
+        settle(held(prompt=prompt, context=None), turn)
+    assert len(rig.payloads) == 8
+    for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
+        settle(held(command, ask=None), command)
+    assert [p["actions"] for p in rig.payloads[8:]] == [[], []]
+
+
+def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
+        rig, sent, _screen):
+    """The model rewords a held question's ask and labels on almost every read while its
+    prompt stays put: while the pane holds it unanswered, each change re-sends quietly
+    buttons that answer the ask as it reads now, past the rate cap, cooldown and told turn.
+    Asked again after an answer, a stretch of work or another push, it buzzes."""
+    clock, watcher, service = rig.clock, rig.watcher, rig.service
+
+    def settle(ask, turn, prompt="Shall I water the ferns?", scans=2, screen=box("ls"),
+               question=None):
+        question = question or {"prompt": prompt, "answer_style": "text", "ask": ask,
+                                "options": ["Yes", f"No, not {ask}"]}
+        rig.settle(waiting(question, screen), scans=scans, turn=turn,
+                   screen=Watcher().frame_fp(screen))
+
+    for plant in ("moss", "ivy", "ferns"):  # three buzzes: the rate cap is reached
+        settle(plant, plant, prompt=f"Shall I water the {plant}?")
+    settle("the ferns", "t1")  # reworded: new turn
+    settle("all ferns", "t1")  # reworded: same turn
+    settle("the ferns", "t1")  # and back
+    settle("a fern", "t1", scans=1)  # a reading too brief to settle voids its buttons,
+    settle("the ferns", "t1")  # so they go again once it settles back
+    settle("the ferns", "t2", screen=box("du"))  # output scrolls by: nothing new
+    settle("", "t2", scans=1, screen=box("du"), question=held("du"))  # a brief misread of
+    settle("some ferns", "t2", screen=box("du"))  # the same screen, then new words
+    _screen[0] = box("du")
+    assert service.answer(rig.payloads[-1]["nonce"], 1) == ("%1", "No, not some ferns")
+    assert len(sent) == 1
+    service.evaluate()  # sees the answer
+    clock[0] += push.RATE_WINDOW_SECONDS
+    settle("ferns again", "t2b")  # asked again once answered
+    watcher.states = [{**watcher.states[0], "activity": "working"}]
     service.evaluate()
-    assert json.loads(service.store.path.read_text())["turns"] == {"%2:123": "i"}
+    settle("ferns once more", "t3")  # and after a stretch of work
+    clock[0] += push.RATE_WINDOW_SECONDS
+    rig.settle(waiting(), turn="t4")  # a push without buttons replaces it
+    settle("ferns at last", "t5")
+    clock[0] += push.ASK_COOLDOWN_SECONDS
+    settle("ferns at last", "t5")  # unchanged on its turn: nothing to refresh
+    # answered at the keys before the transcript caught up
+    settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
+    settle("ferns anew", "t7")  # the same words, other choices: a new question
+    assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 5 + [False] * 5
 
 
-def test_the_same_ask_under_a_churning_turn_buzzes_once(tmp_path):
+def test_another_command_between_two_alike_ends_the_button_hold(rig):
+    """The normalized screen cannot tell "sleep 10s" from "sleep 20s"; the command can. One
+    answered at the keyboard in between makes the next "sleep 10s" a new ask."""
+    for command, turn, scans, ask in (("sleep 10s", "t0", 2, "Wait?"), ("sleep 20s", "t0", 1,
+                                      "Wait?"), ("sleep 10s", "t1", 2, "Wait ten seconds?")):
+        rig.settle(waiting(held(command, ask=ask), box(command)), scans=scans, turn=turn,
+                   screen=Watcher().frame_fp(box(command)))
+    assert [p["silent"] for p in rig.payloads] == [False, False]
+
+
+def test_other_rows_under_a_generic_prompt_end_the_button_hold(rig):
+    """"Do 1 now?" means what its row and heading say. Another row 1 is another question,
+    and so is a new screen whose heading differs from the held one, read or not. On one
+    screen a heading omitted or quoted at another length is still the held ask, and the
+    hold keeps the heading it knew."""
+    for row, subject, ask, turn, screen in (
+            ("Paint the fence", None, "Do 1?", "t0", "front"),
+            ("Mow the lawn", "Front", "Do 1?", "t1", "front"),
+            ("Mow the lawn", None, "1 now?", "t1", "front"),
+            ("Mow the lawn", "Front garden", "Do 1 now?", "t1", "front"),
+            ("Mow the lawn", "Back", "Do 1 now?", "t2", "back"),
+            (None, None, None, "t3", None),  # past the rate cap
+            ("Mow the lawn", None, "Do 1 now?", "t3", "side"),
+            ("Mow the lawn", "Side", "1 now?", "t3", "side"),
+            ("Mow the lawn", None, "Do 1?", "t3", "side"),  # keeps the heading it knew
+            ("Mow the lawn", "Side", "1?", "t3", "side, scrolled")):
+        if row is None:
+            rig.clock[0] += push.RATE_WINDOW_SECONDS
+            continue
+        question = {"prompt": "Do 1 now?", "answer_style": "text", "ask": ask,
+                    "items": ["1. " + row], "subject": subject, "options": ["Yes", "No"]}
+        rig.settle(waiting(question, box(row + screen)), turn=turn,
+                   screen=Watcher().frame_fp(box(row + screen)))
+    assert [p["silent"] for p in rig.payloads] == [False, False, True, True, False,
+                                                      False, True, True, True]
+
+
+def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     """A turn moves with every line the agent writes, and on a pane with no transcript
     with every capture, the user's own answer included. Neither is a new ask."""
-    clock, watcher = [100.0], Watcher()
-    service, sender = manager(tmp_path, watcher, clock)
+    clock, watcher, service = rig.clock, rig.watcher, rig.service
 
     def settle(question, turn):
-        watcher.states = [{**waiting(question), "turn": turn}]
-        for _ in range(2):
-            service.evaluate()
-            clock[0] += push.SETTLE_SECONDS
+        rig.settle(waiting(question), turn=turn)
 
     for turn in ("t0", "t1", "t2"):  # the agent keeps writing under the same ask
         settle(held(), turn)
-    assert len(sender.payloads) == 1
+    assert len(rig.payloads) == 1
     settle(held("rm"), "t3")  # a different ask is news at once
-    assert len(sender.payloads) == 2
+    assert len(rig.payloads) == 2
     settle(held(), "t3b")  # and the first one back is still within its cooldown
-    assert len(sender.payloads) == 2
+    assert len(rig.payloads) == 2
     watcher.invalidate_input_actions("%1")  # answered from the app: its echo is no news
     settle(held("cat"), "t4")
-    assert len(sender.payloads) == 2
+    assert len(rig.payloads) == 2
     clock[0] += push.ANSWERED_QUIET_SECONDS
     clock[0] += push.ANSWERED_QUIET_SECONDS
     # Answered from the app after the scan sampled the pane, just before its push went out.
     watcher.is_snoozed = lambda pane, _now: watcher.invalidate_input_actions(pane)
     settle(held("cat"), "t5")
-    assert len(sender.payloads) == 2
+    assert len(rig.payloads) == 2
     del watcher.is_snoozed
     service.evaluate()  # the next scan sees that answer and starts its quiet window
     clock[0] += push.ANSWERED_QUIET_SECONDS
     settle(held("cat"), "t5")  # still asking once the answer has had its time: news
-    assert len(sender.payloads) == 3
+    assert len(rig.payloads) == 3
     # A plain wait whose turn a "Ready" covered stays told after both quiet windows end.
     clock[0] += push.RATE_WINDOW_SECONDS  # past the rate cap
     settle(None, "t6")
-    assert len(sender.payloads) == 4
+    assert len(rig.payloads) == 4
     service._ready[("%1", "123")] = clock[0]  # a page landed: its "Ready" went out
     settle(None, "t7")
     clock[0] += push.ASK_COOLDOWN_SECONDS + push.READY_QUIET_SECONDS
     settle(None, "t7")
-    assert len(sender.payloads) == 4
+    assert len(rig.payloads) == 4
 
 
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):

@@ -3,7 +3,7 @@ decision and what they get. An agent supplies the judgement as JSON; everything 
 know (states, quiet times, pull requests and their diffs) is gathered here, and one renderer
 draws every page.
 
-    python -P -m openbus.help_page DATA.json FOLDER [APP_URL]
+    python -P -m openbus.help_page DATA.json FOLDER [APP_URL [RUN]]
 
 Anything wrong with the data is listed for the agent to fix, and nothing is written."""
 from __future__ import annotations
@@ -244,9 +244,10 @@ def problems(data: Help, panes: dict[str, dict], own: str | None = None) -> list
     return out
 
 
-def deciding(url: str) -> tuple[dict[str, str], str | None]:
+def deciding(url: str) -> tuple[dict[str, str], dict[str, str], str | None]:
     """Each pull request the app's own list has waiting on the person, with why and on which
-    pane: out of its export and local git, so GitHub is not asked. And what the page could not
+    pane: out of its export and local git, so GitHub is not asked. Those the person held there
+    (Not yet, Later), with the reason, by lowercase ref: never to merge. And what the page could not
     be held to: all of it where the app has no such list or could not refresh it just now, as
     old rows would hold the page to what has merged since, else the repositories it names."""
     none = "Whether every pull request that can merge is here: the app has no list of them now."
@@ -254,14 +255,17 @@ def deciding(url: str) -> tuple[dict[str, str], str | None]:
         with urllib.request.urlopen(f"{url}/api/prs", timeout=30) as reply:
             got = json.load(reply)
     except (OSError, ValueError):
-        return {}, none
+        return {}, {}, none
+    # Every hold stands, from a list behind or not: the person's word, not GitHub's.
+    held = {f"{p['repo']}#{p['number']}".lower(): h.get("reason") or "for later"
+            for p in got.get("prs", []) if (h := p.get("held"))}
     if not (got["configured"] and got["complete"]) or got["failed"]:
-        return {}, none
+        return {}, held, none
     old = sorted({p["repo"] for p in got["prs"] if p.get("stale") is not None})
     return {f"{p['repo']}#{p['number']}": f"{p['why']}, {p['pane'] or 'its session is closed'}"
             for p in got["prs"] if p["group"] != "more" and p.get("stale") is None
-            }, f"Pull requests in {', '.join(old)}: the app could not fetch them lately." if old \
-        else None
+            }, held, f"Pull requests in {', '.join(old)}: the app could not fetch them lately." \
+        if old else None
 
 
 def unplaced(data: Help, listed: dict[str, str]) -> list[str]:
@@ -707,7 +711,8 @@ def note(folder: Path, pane: str | None = None, *, held: bool = False, **fields:
         meta = scratch.load(folder / "meta.json", {})  # a pane joins only a page it marked
         if meta.get("made_by") != "help" and (meta or (pane and any(folder.iterdir()))):
             raise ValueError(f"{folder} holds a page that Catch up did not make")
-        if pane and pane != meta.get("pane"):  # what scratch worked out of the last writer
+        # A new writer, or a new run in the same pane: drop what scratch worked out of the last.
+        if "created" in fields or (pane and pane != meta.get("pane")):
             meta = {k: v for k, v in meta.items()
                     if k not in ("server", "generated", "agent_session", "agent_pane")}
         meta = {"title": TITLE, "created": datetime.now().astimezone().isoformat("T", "seconds"),
@@ -718,9 +723,12 @@ def note(folder: Path, pane: str | None = None, *, held: bool = False, **fields:
 
 def main(args: list[str]) -> str | None:
     """Render the page; what is wrong, when something is."""
-    if len(args) not in (2, 3):
+    if len(args) not in (2, 3, 4):
         return __doc__
     source, folder = Path(args[0]), Path(args[1]).absolute()
+    # Whose page: its pane, and when it began: the run that launched it (RUN, its `created`),
+    # else read before the data, so a tap meanwhile shows.
+    run = scratch.load(folder / "meta.json", {}) | ({"created": args[3]} if args[3:] else {})
     try:
         data = Help.model_validate_json(source.read_text())
     except ValidationError as e:
@@ -729,9 +737,10 @@ def main(args: list[str]) -> str | None:
     with urllib.request.urlopen(f"{url}/api/state", timeout=30) as reply:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENTS}
-    own = scratch.load(folder / "meta.json", {}).get("pane")
-    listed, unsure = deciding(url)
-    if wrong := problems(data, panes, own) + unplaced(data, listed):
+    listed, held, unsure = deciding(url)
+    if wrong := problems(data, panes, run.get("pane")) + unplaced(data, listed) + [
+            f"{p.ref} is held ({held[p.ref.lower()]}): put it in left_out with that reason"
+            for p in pulls(data) if p.ref.lower() in held]:
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
     if wrong := [f"{ref} is {p['state'].lower()} now: check what still needs the person"
@@ -743,9 +752,32 @@ def main(args: list[str]) -> str | None:
     page = Page(data, panes, said(panes), prs, time.time()).html()
     if not made_here(folder):
         return f"{folder} holds a page that Catch up did not make"
-    folder.mkdir(exist_ok=True)
-    scratch.replace(folder / "index.html", folder.parent, lambda tmp: tmp.write_text(page))
-    note(folder, description=data.headline, updating="", made_by="help")
+    for _ in range(3):  # again while Archive moves the folder away under it
+        try:
+            folder.mkdir()
+            fresh = True
+        except FileExistsError:
+            fresh = False
+        try:
+            with scratch.locked(folder) as fd:  # checked and written as one
+                if folder.stat().st_ino != os.fstat(fd).st_ino:
+                    continue
+                if not (made_here(folder) or (fresh and not any(folder.iterdir()))):
+                    return f"{folder} holds a page that Catch up did not make"
+                now = scratch.load(folder / "meta.json", {})
+                if (now or not fresh) and now.get("created") != run.get("created"):
+                    return "A new Catch up run began while this page was drawn: not saved"
+                if fresh:  # made here (Archive took the last one): it carries on that run
+                    note(folder, run.get("pane"), held=True, made_by="help",
+                         **({"created": run["created"]} if run.get("created") else {}))
+                scratch.replace(folder / "index.html", folder.parent,
+                                lambda tmp: tmp.write_text(page))
+                note(folder, held=True, description=data.headline, updating="", made_by="help")
+                break
+        except FileNotFoundError:
+            continue
+    else:
+        return f"{folder} kept moving while the page was saved: run this again"
     scratch.save(source.with_name(f"{source.stem}-last.json"), {"asked": [
         *(d.question for d in data.decisions), *(r.pr.ref for r in data.ready)]})
     sys.stdout.writelines(f"{ref} could not be read from GitHub, and its row says so\n"

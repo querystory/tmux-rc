@@ -17,6 +17,9 @@ the default branch instead would count the other PR's lines too. GitHub makes no
 while a PR conflicts with its base: it withdraws the last one or leaves it on older commits, and
 the row then shows no numbers rather than wrong ones.
 
+**It is the [pull request view](pull-requests.md)'s entry, less what only an export knows.** One
+the view has more on is drawn with that instead, and these numbers aren't asked for.
+
 **A row that can't know stays a link.** With no clone here, a failed fetch, or a conflict, it is
 the link it always was. The link to GitHub is the first thing inside a row that opens.
 
