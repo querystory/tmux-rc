@@ -41,10 +41,11 @@ _PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:
 def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | None:
     """The PR's title and state; state MISSING only when GitHub itself answers that the
     repository has no such PR (a bare #N about another repo lands on the pane's own), with
-    `at`, when it did: a number may be a PR's later.
-    None for every failure that proves nothing: network, auth, rate limit, a repository
-    this login cannot see. With an export of GitHub configured (pr_export.py) it is read
-    there instead, at no API cost, for each repository the export covers."""
+    `at`, when it was asked: a number may be a PR's later, so it disproves only what was named
+    before. None for every failure that proves nothing: network, auth, rate limit, a
+    repository this login cannot see. With an export of GitHub configured (pr_export.py) it
+    is read there instead, at no API cost, for each repository the export covers; an
+    export's MISSING (a number it has passed) has no `at`: it is no PR, whenever named."""
     if pr_export.configured() and ((found := pr_export.shared().title(repo, number))
                                    or pr_export.shared().covers(repo)):
         return found

@@ -2,6 +2,7 @@
 forced reparse — never on a timer. An unchanged screen must cost zero classify/parse
 calls no matter how long it sits, and a slowly-drifting screen must still re-parse on content
 alone (the parse-cadence note atop openbus/watcher.py; the ~58%-duplicate finding)."""
+from unittest.mock import ANY
 
 import pytest
 
@@ -814,6 +815,7 @@ def test_accumulate_prs_sees_claude_session_started_mid_tick(monkeypatch, tmp_pa
             w._accumulate_prs(pane.id, [{"repo": "example-org/app", "number": 42}], pane, "")
             # The outer tick scan stays intact for subsequent lookups.
             assert W.transcript.claude_session(pane) is None
-        assert w._prs[pane.id] == [{"repo": "example-org/app", "number": 42, "session": sid}]
+        assert w._prs[pane.id] == [{"repo": "example-org/app", "number": 42, "session": sid,
+                                    "seen": ANY}]
     finally:
         w._pool.shutdown(wait=True)

@@ -1,12 +1,12 @@
 import json
 import subprocess
 import sys
-import time
 from concurrent.futures import Future
 from threading import Event
 
 import pytest
 
+from openbus import pr_titles
 from openbus.pr_titles import PRTitles, fetch_pr, shown
 from openbus.watcher import Watcher
 
@@ -181,10 +181,15 @@ def test_only_githubs_not_found_marks_a_pr_missing(monkeypatch):
 
 def test_githubs_missing_holds_for_what_was_named_before_it_was_asked(cache, monkeypatch):
     """A number may open as a PR later: one named since GitHub was asked still shows."""
-    _gh(monkeypatch, _reply(None, {"type": "NOT_FOUND", "path": ["repository", "pullRequest"]}))
+    now = [10.0]
+    def gh(*_a):  # asked at 10, answered at 20
+        now[0] = 20.0
+        return _reply(None, {"type": "NOT_FOUND", "path": ["repository", "pullRequest"]})
+    monkeypatch.setattr(pr_titles.time, "time", lambda: now[0])
+    monkeypatch.setattr(pr_titles, "run_gh", gh)
     cache._pending[("o/r", 7)] = _found(fetch_pr("o/r", 7))
-    named = [{"repo": "o/r", "number": 7, "seen": seen} for seen in (1.0, time.time() + 60)]
-    assert cache.enrich(named) == named[1:]
+    named = [{"repo": "o/r", "number": 7, "seen": seen} for seen in (9.0, 15.0)]
+    assert cache.enrich(named) == named[1:]  # one named while it was asked shows
 
 
 def test_a_missing_pr_is_dropped_and_a_failed_lookup_keeps_the_link(cache):
