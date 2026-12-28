@@ -283,7 +283,7 @@ def test_host_tool_from_the_process_tree(monkeypatch, command, title, child, too
             ("10", "stat"): "10 (bash) S 1 10 10 0 10",
             ("11", "stat"): "11 (x) S 10 10 10 0 10", ("11", "cmdline"): child}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
-    monkeypatch.setattr(classify_mod, "proc_stdin", lambda _pid: "/dev/pts/1")
+    monkeypatch.setattr(classify_mod, "proc_fd", lambda _pid, _fd: "/dev/pts/1")
     pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10",
                 tty="/dev/pts/1")
     sent = []
@@ -327,11 +327,16 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
     # ...as do two omps, one of them running codex
     ("sh", "x", "10", {"11": ("omp", "10", TTY, "10"), "12": ("omp", "10", TTY, "10"),
                        "13": ("codex exec x", "10", TTY, "12")}, "omp"),
-    # a pipe-fed agent may be a background pipeline (`printf x | codex exec - &`): no claim
-    ("sh", "x", "10", {"11": ("codex exec -", "10", "pipe:[7]", "10")}, "opencode"),
-    # ...but it vetoes another agent: a pipeline whose last agent draws the pane names neither
-    ("sh", "x", "10", {"11": ("claude -p x", "10", TTY, "10"),
-                       "12": ("codex exec -", "10", "pipe:[7]", "10")}, "opencode"),
+    # the agent writing to the terminal draws the pane: a pipeline's last agent, no pager's
+    # feeder, and no background pipeline writing elsewhere
+    ("sh", "x", "10", {"11": ("claude -p x", "10", TTY, "10", "S", "pipe:[7]"),
+                       "12": ("codex exec -", "10", "pipe:[7]", "10")}, "codex"),
+    ("sh", "x", "10", {"11": ("claude -p x", "10", TTY, "10", "S", "pipe:[7]"),
+                       "12": ("less", "10", "pipe:[7]", "10")}, "opencode"),
+    ("sh", "x", "10", {"11": ("codex exec -", "10", "pipe:[7]", "10", "S", NULL)}, "opencode"),
+    # ...and of two writing to it, the one reading the terminal outranks a pipe-fed job
+    ("sh", "x", "10", {"11": ("codex exec -", "10", "pipe:[7]", "10"),
+                       "12": ("omp", "10", TTY, "10")}, "omp"),
     # different agents side by side under one wrapper prove neither: the model decides
     ("sh", "x", "10", {"11": ("claude", "10", TTY, "10"),
                        "12": ("codex", "10", TTY, "10")}, "opencode"),
@@ -346,7 +351,9 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, 
         kids = parent, f"task/{parent}/children"
         proc[kids] = f"{proc.get(kids, '')} {pid}"
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
-    monkeypatch.setattr(classify_mod, "proc_stdin", lambda pid: tree[pid][2])
+    # each entry: argv, group, stdin, parent, then optionally its state and stdout
+    monkeypatch.setattr(classify_mod, "proc_fd",
+                        lambda pid, fd: tree[pid][2] if fd == 0 else (*tree[pid], "S", TTY)[5])
     pane = Pane("work", "0", "bash", "0", "%0", command, title, "/x", pid="10", tty=TTY)
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == tool
@@ -358,7 +365,7 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch, command, title, 
 ])
 def test_host_tool_needs_foreground_evidence(monkeypatch, command, stat, tty):
     monkeypatch.setattr(classify_mod, "processes", lambda _pid: ["10"])
-    monkeypatch.setattr(classify_mod, "proc_stdin", lambda _pid: "")
+    monkeypatch.setattr(classify_mod, "proc_fd", lambda _pid, _fd: "")
     monkeypatch.setattr(tmux, "proc_read",
                         lambda _pid, name: "codex\0" if name == "cmdline" else stat)
     pane = Pane("work", "0", "bash", "0", "%0", command, "x", "/x", pid="10", tty=tty)

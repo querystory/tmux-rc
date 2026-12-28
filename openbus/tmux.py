@@ -1679,10 +1679,10 @@ def proc_read(pid: int | str, name: str) -> str:
         return ""
 
 
-def proc_stdin(pid: int | str) -> str:
-    """What `pid`'s stdin is (a terminal, a pipe, /dev/null), or "" if it can't be read."""
+def proc_fd(pid: int | str, fd: int) -> str:
+    """What `pid`'s descriptor `fd` is (a terminal, a pipe, /dev/null), or "" if unreadable."""
     try:
-        return os.readlink(f"/proc/{pid}/fd/0")
+        return os.readlink(f"/proc/{pid}/fd/{fd}")
     except OSError:
         return ""
 

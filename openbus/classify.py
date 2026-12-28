@@ -40,8 +40,8 @@ from .tmux import (
     Pane,
     executable,
     is_interpreter,
+    proc_fd,
     proc_stat,
-    proc_stdin,
     processes,
     program,
     strip_dim,
@@ -220,12 +220,12 @@ _OMP_NOT_ASKING_RE = re.compile(
 # agent it runs sits in the shell's own process group, the terminal's foreground one. So
 # both walks count only that group: a job suspended or backgrounded under an idle shell,
 # or beside a foreground `python3 server.py`, has a group of its own and proves nothing.
-# A shell without job control keeps its background jobs in its group but points their
-# stdin at /dev/null, so behind a shell only an agent reading the pane's terminal claims
-# it. One reading a pipe may be a background pipeline too, so it claims nothing, but it
-# vetoes a different agent: `claude -p … | codex exec -` shows codex. An interpreter in
-# front is itself the foreground job, so every agent in it counts
-# (`printf task | node …/claude -p`).
+# Behind a shell, the agent drawing the pane is the one writing to its terminal, fed by
+# the terminal or a pipe: `claude -p … | less` shows less, `claude -p … | codex exec -`
+# shows codex. A shell without job control keeps its background jobs in its group with
+# stdin at /dev/null, or a pipe (`printf x | codex exec - &`), so one reading the terminal
+# outranks one fed by a pipe. An interpreter in front is itself the foreground job, so
+# every agent in it counts (`printf task | node …/claude -p`).
 # The outermost agent wins: omp running `codex exec` is still omp. Different agents side by
 # side (a wrapper running `claude` and `codex` both) prove neither, so the model decides. omp's
 # title outlives omp, so it proves omp only with a live omp process under the pane.
@@ -277,13 +277,15 @@ def _host_tool(pane: Pane) -> str | None:
               if (name := program(p)) in (PROCESS_TOOLS if hosted else {"omp"})}
     inner = {c for p in agents for c in processes(p) if c != p}  # the outermost wins
     outer = {p: tool for p, tool in agents.items() if p not in inner}
-    vetoes = set()
     if tty:  # the terminal by its own name or as /dev/tty (the same one in that group)
-        reads = {p: proc_stdin(p) for p in outer}
-        vetoes = {tool for p, tool in outer.items() if reads[p].startswith("pipe:")}
-        outer = {p: tool for p, tool in outer.items() if reads[p] in {tty, "/dev/tty"}}
+        term = {tty, "/dev/tty"}
+        fds = {p: (proc_fd(p, 0), proc_fd(p, 1)) for p in outer}
+        outer = {p: tool for p, tool in outer.items()
+                 if fds[p][1] in term and (fds[p][0] in term or fds[p][0].startswith("pipe:"))}
+        if reading := {p: tool for p, tool in outer.items() if fds[p][0] in term}:
+            outer = reading
     tools = set(outer.values())  # different agents side by side prove none
-    return tools.pop() if len(tools) == 1 and vetoes <= tools else None
+    return tools.pop() if len(tools) == 1 else None
 
 
 # omp's status row is fixed-format chrome (status-line/metrics.ts), read here rather than
