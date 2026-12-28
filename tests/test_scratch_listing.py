@@ -448,6 +448,8 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
     scratch.opened(tmp_path, [("wip", 0)], 1, writer)  # Recent: by meta.json's pane alone
     assert tag(writer) == tag([{**writer[0], "activity": "idle"}]) != tag([])
     assert tag(writer) != tag([{**writer[0], "birth": "another"}])  # its id, recycled
+    drawn = lambda states: scratch.drawn_from(scratch.items(tmp_path), states)  # noqa: E731
+    assert drawn(writer) != drawn([{**writer[0], "activity": "idle"}])  # kept gallery: drawn again
 
 
 def test_a_folder_with_only_its_meta_json_is_a_page_being_made(tmp_path, monkeypatch):
@@ -537,7 +539,8 @@ def test_an_updating_page_keeps_its_thumbnail_and_says_so(tmp_path, monkeypatch)
     assert not items["done"]["updating"]
     assert items["done"]["pane"] == "%1"  # an update just finished: its reviser still named
     card = scratch._card(items["rev"])
-    assert 'thumb.webp" alt="" loading="lazy"><span class="badge working">Updating</span>' in card
+    assert (f'rev/thumb.webp?v={items["rev"]["thumb"]}" alt="" loading="lazy">'
+            '<span class="badge working">Updating</span>') in card
     assert 'aria-label="rev: Updating">rev</a>' in card
     assert '<span class="badge stopped">Update stopped</span>' in scratch._card(items["gone"])
     assert "badge" not in scratch._card(items["done"]) and "aria-label" not in scratch._card(
@@ -805,10 +808,11 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
         (tmp_path / name / "thumb.webp").write_bytes(b"RIFF")
         os.utime(tmp_path / name / "thumb.webp", (now, now))
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={int(now)}", None]
-    os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
+    shot = (tmp_path / "status" / "thumb.webp").stat
+    assert [m["thumb"] for m in made] == [f"status/thumb.webp?v={shot().st_mtime}", None]
+    os.utime(tmp_path / "status" / "thumb.webp", (now + .5, now + .5))  # shot again: a new URL
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+    assert made[0]["thumb"] == f"status/thumb.webp?v={shot().st_mtime}"
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
