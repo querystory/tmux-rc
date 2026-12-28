@@ -298,12 +298,14 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     # every push, so it reaches only the devices that show buttons, or an iPhone whose
     # relay missed the alert it refreshes (whatever it took before under the tag).
     quiet = [{**payload, "silent": True, "nonce": nonce} for nonce in "qr"]
-    down = {**payload, "nonce": "d"}
+    down, other = {**payload, "nonce": "d"}, {**payload, "tag": "block:%8", "nonce": "o"}
     devices, sender = [*manager.store.subscriptions(), missed], push.PushSender(Store())
     try:
         for body in (payload, *quiet):
             for item in devices:
                 sender._deliver(item, {**body, "alert": "n"}, "test-key")
+            if body is payload:  # and another pane's alert, to the first iPhone
+                sender._deliver(devices[0], {**other, "alert": "o"}, "test-key")
         for body in (down, {**quiet[0], "nonce": "s"}):
             sender._deliver(devices[2], {**body, "alert": "d"}, "test-key")
         for item in devices[:3]:
@@ -315,10 +317,12 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
         "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
     apple, fcm = subscription()["endpoint"], "https://fcm.googleapis.com/fcm/send/x"
-    assert sent == [(apple, declarative), (fcm, payload), (bare, payload), (fcm, quiet[0]),
-                    (missed["endpoint"], quiet[0]), (fcm, quiet[1]),
+    elsewhere = (apple, {"web_push": 8030, "notification": {
+        **declarative["notification"], "tag": "block:%8"}})
+    assert sent == [(apple, declarative), (fcm, payload), (bare, payload), elsewhere,
+                    (fcm, quiet[0]), (missed["endpoint"], quiet[0]), (fcm, quiet[1]),
                     (bare, {**quiet[0], "nonce": "s"}), (apple, chat), (fcm, chat), (bare, chat)]
-    assert delivered == [1, 3, 2]  # each push a tap may come back from is recorded
+    assert delivered == [2, 3, 2]  # each push a tap may come back from is recorded
 
 
 def test_option_mapping_matches_card_semantics():
@@ -1352,8 +1356,8 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(rig, sent, 
     they were read from."""
     prompt = "Shall I water the ferns?"
     for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
-        question = {"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
-                    **({"ask": prompt} if read % 2 else {})}
+        question = {"prompt": f"{prompt}   ", "answer_style": "text", "options": ["Yes", "No"],
+                    **({"ask": prompt} if read % 2 else {})}  # the prompt keeps its padding
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
     assert [p["body"] for p in rig.payloads] == [prompt]

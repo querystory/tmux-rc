@@ -414,8 +414,8 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         # restores such an ask between reads: hashed as itself, each read was a new ask
         # (whose quiet re-send also happened to re-mint buttons for a screen moved on;
         # like any unchanged ask's, they now open the app once output moves under them).
-        "ask": question.get("ask") if question and question.get("ask") != question.get(
-            "prompt") else None,
+        "ask": question.get("ask") if question and str(question.get("ask")).strip() != str(
+            question.get("prompt")).strip() else None,
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
     # other question's digest moves.
