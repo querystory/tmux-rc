@@ -1045,8 +1045,8 @@ def _foreign(meter: _Meter, fc) -> dict | None:
                '(via voice):", the only label an agent takes, followed by their words')
     elif not said.strip():
         why = "no request after the label: send the user's words for this window after it"
-    elif "]" in said.partition("[")[2] and plain not in meter.used:  # texts, beside panes
-        return meter.asked.setdefault(plain, {"status": "rejected", "reason": (
+    elif "]" in said.partition("[")[2] and text not in meter.used:  # texts, beside panes
+        return meter.asked.setdefault(text, {"status": "rejected", "reason": (
             "it adds words in brackets, so it waits for a yes; read the user the whole "
             "message, ask whether to send it, and once they say yes send it again unchanged")})
     else:

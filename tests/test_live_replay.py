@@ -230,7 +230,7 @@ def test_a_bracketed_reference_holds_its_words_and_the_rest_is_the_users_whole()
     asked = case["turns"][1]["say"]  # refused once (a reference waits for a yes), then sent
     for text, ok in [("[orchard PRs 319 and #317] under 2.4.0.", True),
                      ("[Orchard pull requests 317 and 319] under 2.4.0", True),
-                     ("[#3171 and #3191] under 2.4.0.", False),
+                     ("[orchard #3171 and #3191] under 2.4.0.", False),
                      ("[orchard #319] under 2.4.0, see #317.", False),
                      ("[the usual ones] under 2.4.0. See [orchard #317 and #319].", False),
                      ("[orchard #317 and #319 under 2.4.0.", False),
