@@ -716,9 +716,12 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
     monkeypatch.setattr(L, "_pane_context", lambda *_, **__: "ordinary Live's")
 
     async def call(*_):
-        made.screen = "as it is now"
         return "wss://example.org"
     monkeypatch.setattr(G, "_call", call)
+
+    async def look():
+        made.screen = "as it is now"
+    made.look = look
 
     async def go():
         made.work = [asyncio.ensure_future(asyncio.Event().wait())]

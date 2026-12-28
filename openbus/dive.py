@@ -812,8 +812,9 @@ class Dive:
                     break
             with suppress(StepError):
                 await self.look()
-                if any(step.get("do") != "zoom" for step in steps):
-                    await self._shoot()  # the call's own video reaches the model once an order
+            if any(step.get("do") != "zoom" for step in steps):
+                with suppress(StepError):  # the call's own video reaches the model once an order
+                    await self._shoot()
             return {"status": "stopped" if why else "ok", "steps_done": done,
                     # Let through and done by tmux-rc: 0 after a send means it did not go.
                     "requests_done": saved,
@@ -955,10 +956,8 @@ class Dive:
     async def _zoom(self, area) -> None:
         """A sharp picture of one area, given in pixels as the model saw it, and a little round
         it. The live picture stops for it: Chromium draws the page that way for both."""
-        try:
-            left, top, right, bottom = map(float, area)
-        except (TypeError, ValueError):
-            left = right = 0
+        left, top, right, bottom = area if isinstance(area, list) and len(area) == 4 and all(
+            type(edge) in (int, float) for edge in area) else (0, 0, 0, 0)
         if not (0 <= left < right <= WIDTH and 0 <= top < bottom <= HEIGHT):
             raise StepError("area is four numbers: left, top, right and bottom, in pixels of the "
                             f"{WIDTH} by {HEIGHT} picture")

@@ -323,6 +323,20 @@ def test_an_answer_for_another_agent_than_the_one_open_is_never_even_asked():
         assert cards
 
 
+def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet():
+    dive, shot = D.Dive(None), []
+
+    async def loading():
+        raise D.StepError("still loading")
+
+    async def nothing(*_):
+        shot.append(1)
+    dive._do = dive._settle = lambda *_: asyncio.sleep(0)
+    dive.look, dive._shoot = loading, nothing
+    assert asyncio.run(dive.run([{"do": "click"}]))["status"] == "ok"
+    assert shot == [1]
+
+
 def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
     said, screens, events = [], [], []

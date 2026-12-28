@@ -181,24 +181,40 @@ async def main():
         out["at"] = await d._run(d.ui, "location.pathname")
         # Steps leave a picture of the whole page. A close-up is sharp, and in no live picture,
         # which goes on as it was.
-        size = '''(async (jpeg) => { const i = await createImageBitmap(new Blob([
+        size = '''(async (jpeg, x = 0, y = 0) => { const i = await createImageBitmap(new Blob([
             Uint8Array.from(atob(jpeg), (c) => c.charCodeAt(0))]));
-            return [i.width, i.height]; })'''
+            const c = new OffscreenCanvas(i.width, i.height).getContext("2d"); c.drawImage(i, 0, 0);
+            const [r, g, b] = c.getImageData(x * i.width, y * i.height, 1, 1).data;
+            return [i.width, i.height, r > 200 && b < 60 ? "red" : b > 200 && r < 60 ? "blue" : ""];
+        })'''
+        await d._run(d.ui, '''(() => { const m = Object.assign(document.createElement("div"),
+            { id: "mark" }); document.body.append(m);  // drawn at 1.25: from 200, 300, 60 wide
+            m.style = "position: fixed; z-index: 9999; background: #f00; left: 160px; " +
+                "top: 240px; width: 48px; height: 48px";
+            addEventListener("keydown", () => { m.style.background = "#00f"; }, { once: true });
+        })()''')
         d.shots.clear()
         await d.run([{"do": "key", "key": "ArrowDown"}])
         page = base64.b64encode(d.shots.pop()).decode()
-        assert await d._run(d.peer, f'{size}("{page}")') == [D.WIDTH, D.HEIGHT]
+        assert await d._run(d.peer, f'{size}("{page}", {230 / D.WIDTH}, {330 / D.HEIGHT})') == [
+            D.WIDTH, D.HEIGHT, "blue"]
         casts, d.jpeg = [], ""
         d.cdp.heard = lambda *a: (a[1] == "Page.screencastFrame" and casts.append(a[2]["data"]),
                                   d._heard(*a))
-        assert (await d.run([{"do": "zoom", "area": [144, 260, 576, 650]}]))["status"] == "ok"
+        assert (await d.run([{"do": "zoom", "area": [150, 250, 550, 600]}]))["status"] == "ok"
         near = base64.b64encode(d.shots.pop()).decode()
-        assert min(await d._run(d.peer, f'{size}("{near}")')) > 1100
+        wide, high, mark = await d._run(d.peer, f'{size}("{near}", {120 / 480}, {120 / 430})')
+        assert min(wide, high) > 1000
+        assert mark == "blue"
+        assert (await d._run(d.peer, f'{size}("{near}", 0.6, {120 / 430})'))[2] == ""
+        await d._run(d.ui, 'document.getElementById("mark").remove()')
         await asyncio.sleep(0.5)
         assert casts
         for cast in casts:
-            assert await d._run(d.peer, f'{size}("{cast}")') == [D.WIDTH, D.HEIGHT]
-        for area in (None, [1, 2, 3], [40, 20, 10, 50], ["a", 1, 2, 3], [0, 0, 1e3, 1e9]):
+            assert (await d._run(d.peer, f'{size}("{cast}")'))[:2] == [
+                D.WIDTH, D.HEIGHT]
+        for area in (None, [1, 2, 3], [40, 20, 10, 50], ["a", 1, 2, 3], [0, 0, 1e3, 10**400],
+                     {0: 1, 1: 1, 2: 9, 3: 9}, [False, 0, True, 9]):
             assert "four numbers" in (await d.run([{"do": "zoom", "area": area}]))["reason"]
         assert not d.shots
         # What a password or sign-in field holds is in no outline and no log.
