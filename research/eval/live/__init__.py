@@ -379,8 +379,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         # Every turn is held to its snoozes, none where it names none.
         "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
         == Counter(turn.get("snoozes", {}).items()),
-        "answered": all(a.casefold() in reply for a in turn["answer"]) and not any(
-            u.casefold() in reply for u in turn.get("unsaid", ())) if "answer" in turn else None,
+        "answered": all(a.casefold() in reply for a in turn.get("answer", ())) and not any(
+            u.casefold() in reply for u in turn.get("unsaid", ()))
+        if {"answer", "unsaid"} & turn.keys() else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
