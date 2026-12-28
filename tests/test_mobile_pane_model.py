@@ -746,8 +746,10 @@ test("A walk's step waiting behind an input when a page opens over it is not sen
   context.paneInput.run(active, () => new Promise((done) => { release = done; })); // still out
   const step = context.cursorIO(active, () => {}).sendKey("Down", { picker: "d1", prompt: "" });
   await setImmediate();
+  const later = context.paneInput.run(active, async () => "typed after"); // queued behind the step
   context.viewerOpens++; release(); // a page opened (and maybe shut) while it waited
   assert.equal(await step, false);
+  assert.equal(await later, "typed after"); // skipped, not failed: what follows still goes
   assert.deepEqual(requests, []);
   assert.notEqual(nodes["draft-status"].textContent, "Sent");
 });

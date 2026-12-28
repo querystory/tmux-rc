@@ -229,6 +229,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await pin(page); await frame(page).waitFor();
       release(); await refresh(page); await page.waitForTimeout(5000); // a walk left going reads its step's frame and sends the next well within this
       assert.equal(sends, 1);
+      assert.doesNotMatch(await page.evaluate(() => document.getElementById("viewer-notice").textContent + document.getElementById("notice").textContent), /keyboard/); // ended, not stuck: nothing said over the page
       await page.context().close();
     });
     await t.test("a page over the PR board pauses its refresh until it closes", async () => {

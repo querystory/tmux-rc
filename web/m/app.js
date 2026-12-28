@@ -2362,7 +2362,7 @@ function cursorIO(id, committed) {
     parsedAt: () => pane()?.parsed_at || 0,
     sendKey: (k, q) => send({ keys: k, literal: false }, q),
     sendText: (t, q) => send({ keys: t, literal: true }, q),
-    note: notice,
+    note: (...said) => pane() && notice(...said), // a walk ended out of sight says nothing over what covers it
     committed,
   };
 }
