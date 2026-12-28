@@ -877,16 +877,15 @@ class Dive:
                 await self._on(inner["id"], "settled()")
 
     async def drawn(self) -> None:
-        """Once the app has started and held still, so the first request needs no look."""
-        before = None
-        while True:
+        """Once the app has started and held still, so the first request needs no look, or has
+        been read a few times all the same: a busy fleet never does."""
+        reads = []
+        while len(reads) < 8 and (len(reads) < 2 or reads[-1] != reads[-2]):
             await asyncio.sleep(0.25)
             with suppress(StepError):
                 now = await self._run(self.ui, "document.documentElement.matches("
                                       "'.booted:not(.unstyled)')") and await self.look()
-                if now and now == before:
-                    return
-                before = now
+                reads = [*reads, now] if now else []
 
     async def _meant(self, step: dict, frames: list[str]) -> tuple[tuple[int, str], str]:
         """The control a step is for, what it is called, and its frame: the one with its number,
@@ -979,7 +978,7 @@ class Dive:
         x, y = max(left - 40, 0), max(top - 40, 0)
         wide, high = min(right + 40, WIDTH) - x, min(bottom + 40, HEIGHT) - y
         if abs(wide / high - WIDTH / HEIGHT) < 0.02:
-            high *= 0.95
+            high *= 1.05  # blank, past the page's end
         near = await self._shoot(clip={
             "x": x, "y": y, "width": wide, "height": high,
             "scale": min(ZOOM, WIDTH / wide, HEIGHT / high)})

@@ -2,6 +2,7 @@
 real pane of a throwaway tmux server. Each runs in a process of its own, as both set up a whole
 daemon."""
 
+import asyncio
 import json
 import os
 import shutil
@@ -11,6 +12,7 @@ from pathlib import Path
 
 import pytest
 
+from openbus import dive as D
 from openbus.scratch_sidecars import browser
 
 SHELL = browser()  # here, since conftest hides it from tests
@@ -213,6 +215,20 @@ async def main():
         for live in shown:
             assert await d._run(d.peer, f'{size}("{live}", {230 / D.WIDTH}, {330 / D.HEIGHT})'
                                 ) == [D.WIDTH, D.HEIGHT, "blue"]
+        await d._run(d.ui, 'document.getElementById("mark").style.background = "#f00"')
+        await asyncio.sleep(1)  # and goes on
+        assert (await d._run(d.peer, f'{size}("{d.jpeg}", {230 / D.WIDTH}, {330 / D.HEIGHT})')
+                )[2] == "red"
+        await d._run(d.ui, 'document.getElementById("mark").style.top = "970px"')
+        await d.run([{"do": "zoom", "area": [20, 40, 1400, 1280]}])  # all of it, the end too
+        d.shots, near = [], base64.b64encode(d.shots[-1]).decode()
+        assert (await d._run(d.peer, f'{size}("{near}", {230 / 1440}, {1240 / 1365})'))[2] == "red"
+        # A page whose styles failed is not ready.
+        await d._run(d.ui, 'document.documentElement.classList.add("unstyled")')
+        ready = asyncio.ensure_future(d.drawn())
+        assert not (await asyncio.wait([ready], timeout=1.5))[0]
+        await d._run(d.ui, 'document.documentElement.classList.remove("unstyled")')
+        await asyncio.wait_for(ready, 5)
         for area in (None, [1, 2, 3], [40, 20, 10, 50], ["a", 1, 2, 3], [0, 0, 1e3, 10**400],
                      {0: 1, 1: 1, 2: 9, 3: 9}, [False, 0, True, 9]):
             assert "four numbers" in (await d.run([{"do": "zoom", "area": area}]))["reason"]
@@ -325,6 +341,20 @@ print(json.dumps(out))
     assert "just changed" in got["changed"]
     assert "more than one area" in got["scroll"]["reason"]
     assert 'scroll area from "Dashboard" to "' in got["scroll"]["screen"]
+
+
+def test_a_browser_that_never_shows_the_app_is_a_failed_start(monkeypatch):
+    async def stuck(*_):
+        await asyncio.Event().wait()
+
+    async def go():
+        async with D.surface(None, None):
+            pytest.fail("a Dive with no app")
+    monkeypatch.setattr(D, "browser", lambda: SHELL)
+    monkeypatch.setattr(D, "LOAD_SECONDS", 0.5)
+    monkeypatch.setattr(D.Dive, "_page", stuck)
+    with pytest.raises(D.live_providers.Unreachable, match="could not load"):
+        asyncio.run(go())
 
 
 def test_no_phone_is_told_it_listens_before_sound_and_picture_connect(tmp_path):

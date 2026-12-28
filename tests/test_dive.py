@@ -337,19 +337,20 @@ def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet()
     assert shot == [1]
 
 
-def test_a_dive_is_ready_once_the_app_has_started_and_reads_the_same_twice():
-    dive, reads = D.Dive(None), []
-    started, screens = iter([False, True, False, True, True, True]), iter("aabb")
+@pytest.mark.parametrize("screens", ["aabb", "abcdefghi"])  # the second never holds still
+def test_a_dive_is_ready_once_the_app_has_started_and_been_read(screens):
+    dive, reads, says = D.Dive(None), [], iter(screens)
+    started = iter([False, True, False, *[True] * 9])
 
     async def run(*_):
         return next(started)
 
     async def look():
-        reads.append(next(screens))
+        reads.append(next(says))
         return reads[-1]
     dive.ui, dive._run, dive.look = "ui", run, look
     asyncio.run(asyncio.wait_for(dive.drawn(), 5))
-    assert reads == ["a", "a", "b", "b"]  # a reload between two reads starts it over
+    assert "".join(reads) == screens  # a reload between two reads starts it over
 
 
 def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
