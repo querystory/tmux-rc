@@ -82,7 +82,7 @@ export const chatThumb = (src) => Object.assign(document.createElement("img"), {
 // said while it was down and a count of consent cards still waiting on Send or Cancel. A
 // voice session minimizes to the same button under its own name and the mic.
 // It pulses while a reply is being worked on.
-// Returns paint({shown, voice, unread, pending, working}), with paint.focus() for handing focus over.
+// Returns paint({shown, voice, unread, pending, working}).
 export function chatBubble({ licon, open }) {
   const bubble = document.createElement("button"), glyph = document.createElement("span");
   bubble.type = "button"; bubble.className = "chat-bubble"; bubble.hidden = true;
@@ -90,7 +90,7 @@ export function chatBubble({ licon, open }) {
   bubble.append(glyph, badge);
   bubble.onclick = open;
   document.body.append(bubble);
-  return Object.assign(({ shown, voice, unread, pending, working }) => {
+  return ({ shown, voice, unread, pending, working }) => {
     bubble.hidden = !shown;
     if (glyph.dataset.voice !== String(!!voice)) { glyph.dataset.voice = !!voice; glyph.innerHTML = licon(voice ? "mic" : "message"); }
     bubble.classList.toggle("unread", !!unread);
@@ -99,5 +99,5 @@ export function chatBubble({ licon, open }) {
     const name = voice ? "Live Mode" : "Chat";
     const states = [pending && `${pending} waiting for you`, unread && "new messages", working && "responding"].filter(Boolean);
     bubble.title = bubble.ariaLabel = `Open ${name}${states.length ? `: ${states.join(", ")}` : ""}`;
-  }, { focus: () => bubble.focus() });
+  };
 }

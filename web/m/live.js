@@ -11,6 +11,7 @@ import { downsampler } from "/m/resample.js";
 // what the server expects (see docs/design/live-mode.md).
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
 const PLAYBACK_RATE = 24000; // Rate of the PCM the server streams back.
+const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's speech drops.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
 const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
@@ -163,12 +164,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     $("voice-switch").replaceChildren(...chatModels().map((model) => Object.assign(document.createElement("option"), { value: model.label, textContent: model.label })));
     $("voice-models").replaceChildren(...models.map((model) => {
       const button = document.createElement("button");
-      const image = document.createElement("img"); image.alt = "";
-      image.src = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
-      const label = document.createElement("span"), title = document.createElement("strong"), hint = document.createElement("small");
-      title.textContent = model.label; hint.textContent = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
-      label.append(title, hint); button.append(image, label);
-      button.insertAdjacentHTML("beforeend", mic);
+      const logo = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
+      const hint = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
+      button.innerHTML = `<img alt="" src="${logo}"><span><strong>${esc(model.label)}</strong><small>${esc(hint)}</small></span>${mic}`;
       button.disabled = !!model.unavailable;
       button.onclick = () => { $("voice-model").value = model.value ?? model.label; start(); };
       return button;
@@ -362,6 +360,18 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     current.queued.forEach((source) => { try { source.stop(); } catch {} });
     current.queued.clear(); current.playAt = 0;
   }
+  // The user is speaking (a provider with no interruption event of its own): drop the voice
+  // queued beyond what is playing, the backlog a stall leaves. What is playing, and audio
+  // that keeps pace, plays on; while muted, nothing the user says reaches the model.
+  function catchUp(current) {
+    if (current.muted || !current.play) return;
+    const keep = current.play.currentTime + CATCH_UP_S;
+    current.queued.forEach((source) => {
+      if (source.at > keep) { try { source.stop(); } catch {} current.queued.delete(source); }
+    });
+    current.playAt = Math.max(current.play.currentTime,
+      ...[...current.queued].map((source) => source.at + source.buffer.duration));
+  }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||
         (current.wakeLock && !current.wakeLock.released)) return;
@@ -433,14 +443,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       try {
         if (current.audioSession?.type === "play-and-record") current.audioSession.type = current.previousAudioType;
       } catch { /* Audio Session is optional. */ }
-      current.stream?.getTracks().forEach((track) => {
-        track.onmute = track.onunmute = track.onended = null; track.stop();
-      });
-      if (current.capture) current.capture.onstatechange = null;
-      if (current.output) {
-        current.output.onpause = current.output.onplaying = null;
-        current.output.pause(); current.output.srcObject = null;
-      }
+      // The handlers watchAudio() set on these do nothing once `run` has moved on.
+      current.stream?.getTracks().forEach((track) => track.stop());
+      if (current.output) { current.output.pause(); current.output.srcObject = null; }
       current.destination?.stream.getTracks().forEach((track) => track.stop());
       current.destination?.disconnect();
       current.nodes.forEach((node) => { try { node.disconnect(); } catch {} });
@@ -459,7 +464,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     source.connect(current.destination); current.queued.add(source);
     source.onended = () => current.queued.delete(source);
     current.playAt = Math.max(current.playAt, current.play.currentTime);
-    source.start(current.playAt); current.playAt += buffer.duration;
+    source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
   }
   async function capture(current) {
     // See lm-tap.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.
@@ -560,6 +565,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       else if (message.type === "expired") settle(current, message.id, "Expired");
       else if (message.type === "decided") settle(current, message.id, message.ok ? "Approved" : message.ok === null ? "Cancelled — you sent a new message" : "Declined");
       else if (message.type === "interrupted") silence(current);
+      else if (message.type === "user_speaking") catchUp(current);
       else if (message.type === "audio") { try { playAudio(current, message.data, message.sample_rate); } catch { add("error", "Could not play this audio chunk."); } }
     };
     ws.onclose = (event) => {
