@@ -262,7 +262,7 @@ cache. What the daemon holds once it has listed the panes is left out of later c
 
 What is left is the watcher. What it reads from a screen it captures (a side panel, the
 viewport, the fingerprint) is kept for the last few hundred screens, so one that has not
-changed costs little past the capture; a screen over 64 KB is read afresh.
+changed costs little past the capture; a reading's input over 64 KB is read afresh.
 
 ## Rejected alternatives
 

@@ -59,7 +59,7 @@ def test_a_path_listed_now_is_not_also_kept_from_a_failed_listing(monkeypatch, t
 
 def test_holding_names_the_innermost_worktree():
     app, fix = ({"path": p} for p in ("/w/app", "/w/app/.worktrees/fix"))
-    places = by_path([app, fix])
+    places = by_path([app, fix, {"path": "/w/app"}])  # of two at one path, the first
     assert holding(places, "/w/app/src") is app
     assert holding(places, "/w/app/.worktrees/fix/a") is fix
     assert holding(places, "/w/apple") is None
