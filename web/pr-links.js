@@ -80,7 +80,7 @@ export function prUrl(href) {
 // in Links: neither their order nor their shape says which one the question is about.
 export function askLink(pane) {
   const href = pane?.question?.link; // looked for among all the screen's links, not only the newest few
-  return (href && paneLinks({ links: (pane?.links || []).filter((link) => link?.href === href) })[0]) || null;
+  return (href && paneLinks({ links: (Array.isArray(pane?.links) ? pane.links : []).filter((link) => link?.href === href) })[0]) || null;
 }
 // Whether `link` is the PR at `url`, by the PR's own URL (case aside).
 export const samePr = (link, url) => (prUrl(link.href) || link.href).toLowerCase() === url.toLowerCase();

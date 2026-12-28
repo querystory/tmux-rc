@@ -113,6 +113,7 @@ test("a question leads with the screen link the parser names as its own, and no 
   assert.equal(askLink(ask("https://elsewhere.example/")), null);  // not among the screen's links
   const newer = [1, 2, 3].map((n) => ({ href: `https://docs.example/${n}`, seen: 2 }));
   assert.deepEqual(askLink({ ...ask(pr.href), links: [pr, ...newer] }), pr);  // though three newer ones fill Links
+  assert.equal(askLink({ ...ask(pr.href), links: pr }), null);  // links not a list: none
 });
 
 test("a row falls back to the headline until a summary exists", () => {

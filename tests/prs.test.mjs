@@ -89,7 +89,8 @@ test("a question is about the PR it links and those it names by number", () => {
   assert.deepEqual(about({ prompt: "See this?", link: `${href(41)}?notification_referrer_id=1` }, [{ href: `${href(41)}?notification_referrer_id=1`, text: "PR" }]), [href(41)]); // the pane's own, by its own URL
   assert.deepEqual(about({ prompt: "See this?", link: search }, [{ href: search, text: "PR" }]), []);
   for (const href of [elsewhere, search, "https://github.com/example-org/shop-api/tree/main/pull/7"]) assert.equal(plainPr({ href, text: "PR" }, {}), null);
-  for (const text of [undefined, 7, " "]) assert.equal(plainPr({ href: upstream, text }, {}).title, "example-org/other#7"); // no words: its ref
+  assert.equal(plainPr({ href: upstream, open: comment }, {}).open, comment); // its title opens the comment linked
+  for (const text of [undefined, 7, " ", "\u202E"]) assert.equal(plainPr({ href: upstream, text }, {}).title, "example-org/other#7"); // no words: its ref
 });
 
 test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", async () => {

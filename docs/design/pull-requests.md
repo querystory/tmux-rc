@@ -79,7 +79,7 @@ lines, files and their changes ([pr-lines](pr-lines.md)), and no word for what i
 A PR a Needs-you question asks about is an entry at once, merged or unknown to the export too,
 then only its row, whose title opens it on GitHub: a box on that card would read as an answer.
 
-A pane waits for none of this: it shows the link, asks for its own few, and draws the entry when
+A pane waits for none of this: its PR list shows the link, asks for its own few, and draws the entry when
 they come, at most once a minute for each. Such an ask has everything looked up again only every
 five minutes, where the page itself does so every half.
 
