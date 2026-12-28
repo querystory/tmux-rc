@@ -37,13 +37,13 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
-    _cell_width,
     executable,
     is_interpreter,
     proc_stat,
     processes,
     program,
     strip_dim,
+    text_width,
 )
 
 logger = logging.getLogger(__name__)
@@ -917,17 +917,19 @@ def _drawn_row(line: str) -> tuple[bool, str, int]:
     return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip(), start
 
 
-def _numbered_options(shown: list[tuple[bool, str, int]]) -> list[tuple[bool, str, str, int]]:
-    """The `_drawn_row`s opening on a number ("3. Dark"): (marked, the number, its text
-    after the number and the rows indented past the number it wraps onto, up to a blank
-    row, a marker or a number, and the screen column that text starts at)."""
+def _options(shown: list[tuple[bool, str, int]]) -> list[tuple[bool, str, str, int]]:
+    """The `_drawn_row`s opening on a number ("3. Dark") or on the marker: (marked, the
+    number or "", its text after the number with the rows indented past its start it wraps
+    onto, up to a blank row, a marker or a number, and the screen column that text starts at)."""
     found, joined, start = [], False, 0
     for marked, row, col in shown:
         num, dot, rest = row.partition(". ")
-        if dot and len(num) <= 2 and num.isascii() and num.isdigit():  # rows 1 to 99
+        if not (dot and len(num) <= 2 and num.isascii() and num.isdigit()):  # rows 1 to 99
+            num, rest = "", row
+        if num or marked:
             found.append((marked, num, rest.lstrip(), col + len(row) - len(rest.lstrip())))
             joined, start = True, col
-        elif row and joined and not marked and col > start:
+        elif row and joined and col > start:
             last = found[-1]
             found[-1] = (*last[:2], f"{last[2]}\n{row}", last[3])
         else:
@@ -935,20 +937,22 @@ def _numbered_options(shown: list[tuple[bool, str, int]]) -> list[tuple[bool, st
     return found
 
 
-def _column(option: tuple[bool, str, str, int], at: int = 0) -> int | None:
-    """The screen column at which an option's first row resumes after a run of spaces from
-    `at` on (a description column)."""
-    first = option[2].split("\n", 1)[0]
-    gap = first.find("  ", at)
-    resumes = len(first) - len(first[gap:].lstrip())
-    return None if gap < 0 else option[3] + sum(map(_cell_width, first[:resumes]))
+def _columns(option: tuple[bool, str, str, int]) -> set[int]:
+    """The screen columns at which an option's first row resumes after a run of spaces."""
+    first, found = option[2].split("\n", 1)[0], set()
+    gap = first.find("  ")
+    while gap >= 0:
+        resumes = len(first) - len(first[gap:].lstrip())
+        found.add(option[3] + text_width(first[:resumes]))
+        gap = first.find("  ", resumes)
+    return found
 
 
 def _opens(option: tuple[bool, str, str, int], label, columns: set[int]) -> bool:
-    """Whether a `_numbered_options` text opens on the model's whole `label` (as quoted,
-    or with the row's number it copied dropped): a row break may fall inside a word or
-    stand for a space, and the label ends at a row's end or at a description column
-    another row shares, never at a mark or a lone gap."""
+    """Whether an `_options` text opens on the model's whole `label` (as quoted, or with
+    the row's number it copied dropped): a row break may fall inside a word or stand for a
+    space, and the label ends at the text's end or, on its first row, at a description
+    column another row shares; never at a mark, a lone gap or a break more text follows."""
     num, text = option[1], "\n".join(row.strip() for row in option[2].split("\n"))
     for quote in {label, label.removeprefix(f"{num}. ")} if isinstance(label, str) else ():
         rest = text
@@ -961,9 +965,9 @@ def _opens(option: tuple[bool, str, str, int], label, columns: set[int]) -> bool
                 break
             rest = rest[1:]
         else:
-            ended = len(text) - len(rest)
-            if rest[:1] in ("", "\n") or (rest.startswith("  ") and "\n" not in text[:ended]
-                                           and _column(option, ended) in columns):
+            resumes = len(text) - len(rest.lstrip(" "))
+            if not rest or (rest.startswith("  ") and "\n" not in text[:resumes]
+                            and option[3] + text_width(text[:resumes]) in columns):
                 return True
     return False
 
@@ -1619,21 +1623,21 @@ def classify(  # noqa: PLR0913
         # unnumbered Cancel, a description under each), the marker still shows the
         # highlight: only a reading whose whole label is on the marked row binds.
         shown = [_drawn_row(r) for r in tail.split("\n")]
-        drawn = _numbered_options(shown)
-        marks, markers = [i for i, o in enumerate(drawn) if o[0]], [s for m, s, _ in shown if m]
-        mark = marks[0] if len(marks) == len(markers) == 1 and [
+        options = _options(shown)
+        drawn = [o for o in options if o[1]]
+        one = next((o for o in options if o[0]), None) if sum(m for m, _, _ in shown) == 1 else None
+        mark = next((i for i, o in enumerate(drawn) if o is one), None) if [
             o[1] for o in drawn] == [str(i) for i in range(1, len(drawn) + 1)] else None
-        listed = isinstance(rows, list) and len(rows) == len(drawn)
-        columns = [_column(o) for o in drawn]
-        shared = {c for c in columns if columns.count(c) > 1}
-        if mark is not None and listed and all(map(_opens, drawn, rows, [shared] * len(rows))):
+        columns = [_columns(o) for o in drawn]
+        shared = {c for c in set().union(*columns) if sum(c in cs for cs in columns) > 1}
+        if (mark is not None and isinstance(rows, list) and len(rows) == len(drawn)
+                and all(map(_opens, drawn, rows, [shared] * len(rows)))):
             question["pointed"] = mark
         if (asked and ("pointed" in question or (
                 isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(label := rows[selected], visible)
                 and (pointer is None or label in pointer)
-                and (_opens(drawn[mark], label, shared) if mark is not None
-                     else not drawn or len(markers) != 1 or label in markers[0])))
+                and (not drawn or one is None or _opens(one, label, shared))))
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):

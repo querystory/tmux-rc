@@ -239,7 +239,10 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
                    rows) is None  # the marker is on an input, not a numbered row
     wrap = ROAST.replace("Extra dark", "Extra da\n     rk")
     assert pointed(wrap, rows) == 2
-    assert pointed(wrap + "\n     nearly charcoal", rows) == 2  # and a description under it
+    # More text under a label's row may wrap it on or describe it: unclear, so none binds.
+    described = ROAST.replace("Extra dark", "Extra da\n     rk\n     nearly charcoal")
+    assert pointed(described, rows) is None
+    assert "picker" not in _cursor(described, asked, rows, 2, CODEX_PANE)
     assert pointed(ROAST.replace("  1. Light", "› 1. Light"), rows) is None  # two markers
     allow = ROAST.replace("Light (default)", "Allow, and keep")
     assert pointed(allow, ["Allow", *rows[1:]]) is None  # a mark is no end of a label
@@ -249,9 +252,14 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     assert "picker" in _cursor(ROAST, asked, rows[1:], 1, CODEX_PANE)
     assert "picker" not in _cursor(ROAST.replace("Extra dark", "Dark roast"), asked,
                                    ["Dark", "Light (default)"], 0, CODEX_PANE)
-    # The marker on an unnumbered row under numbered ones still has to hold the label.
-    cancel_marked = ROAST.replace("› 3.", "  3.") + "\n› Cancel"
+    # The marker on an unnumbered row under numbered ones holds the whole label, wrapped.
+    cancel_marked = ROAST.replace("› 3.", "  3.") + "\n› Cancel this\n    operation"
     assert "picker" not in _cursor(cancel_marked, asked, rows, 1, CODEX_PANE)
+    assert "picker" in _cursor(cancel_marked, asked, [*rows, "Cancel this operation"], 3,
+                               CODEX_PANE)
+    # A scrolled list numbered from 2: the marked row is still checked whole.
+    scrolled = "  Pick one\n\n  2. Dark\n› 3. Extra Dark\n\n  ↑↓ move · enter choose"
+    assert "picker" not in _cursor(scrolled, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)
     # A gap is a description column only where another row's description lines up.
     run = "  Pick one\n\n› 1. Run  without limits\n  2. Preview\n\n  ↑↓ move · enter choose"
     assert "pointed" not in _cursor(run, "Pick one", ["Run", "Preview"], 0, CODEX_PANE)
@@ -262,8 +270,13 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
         "  9. Pale    first roast\n› 10. Peak   second roast\n\n  ↑↓ move · enter choose")
     peaks = ["Plain"] * 8 + ["Pale", "Peak"]
     assert _cursor(nine, "Pick one", peaks, 8, CODEX_PANE)["pointed"] == 9
+    # A gap inside a label is no description column; the one after it lines up.
+    spaced = table.replace("Run    without", "Run  (x)  without").replace("w   what", "w (y)  what")
+    assert _cursor(spaced, "Pick one", ["Run  (x)", "Show (y)"], 0, CODEX_PANE)["pointed"] == 0
     # Mixed widths line up by screen cells; a labelled row the model reordered binds nothing.
     wide = table.replace("Run    without", "深煎り  without").replace("w   what", "w    what")
+    assert _cursor(wide.replace("深煎り", "✈\ufe0f Fly"), "Pick one", ["✈\ufe0f Fly", "Show"], 0,
+                   CODEX_PANE)["pointed"] == 0  # VS16 draws ✈ two cells wide
     assert _cursor(wide, "Pick one", ["深煎り", "Show"], 0, CODEX_PANE)["pointed"] == 0
     assert "picker" not in _cursor(table, "Pick one", ["Show", "Run"], 0, CODEX_PANE)
     # An unnumbered Cancel under the numbered rows: the marked row's label binds.
