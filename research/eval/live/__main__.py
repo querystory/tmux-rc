@@ -17,6 +17,7 @@ import contextlib
 import json
 import os
 import sys
+import time
 from pathlib import Path
 from unittest import mock
 
@@ -139,8 +140,11 @@ def _pane(p) -> bool:
     """A case's own window: an id, and a snooze the watcher can read (a deadline or null)."""
     if not (isinstance(p, dict) and isinstance(p.get("pane_id"), str) and p["pane_id"].strip()):
         return False
-    snooze = p.get("snooze") or {}
-    return isinstance(snooze, dict) and (snooze.get("until") is None or _num(snooze["until"]))
+    until = (p.get("snooze") or {}).get("until") if isinstance(p.get("snooze") or {}, dict) else ""
+    try:  # Live renders the deadline as a local time
+        return until is None or (_num(until) and bool(time.localtime(until)))
+    except (OverflowError, OSError, ValueError):
+        return False
 
 
 def _invalid(every: list) -> str | None:
