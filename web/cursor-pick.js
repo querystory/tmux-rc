@@ -292,48 +292,48 @@ export async function pickCursorRow(io, targetText, targetIndex) {
 // A picker that draws every row behind its number (classify's `numbered`): the row's digit
 // moves the highlight straight onto it in Codex, and Enter commits, so no move is counted
 // from `selected`, the model's reading of where the highlight is, which a row tagged
-// "(current)" has pulled off the real one. Each key goes only to the screen the last one
-// made, as /send read it back. A digit that changes nothing was dropped (Antigravity
-// ignores them) or found the highlight on its row already; unless `selected` says the
-// latter, a neighbour's digit tells them apart: dropped too, and the arrow walk takes over.
+// "(current)" pulls off the real one. Enter goes only to a screen whose ›/❯ marker is on
+// the row (`pointed`, read off it by classify), so a redraw that is not the digit's work
+// (Antigravity ignores digits) never commits; any other screen goes to the arrow walk.
 const WALK = "walk";
-async function jump(io, text, row) {
-  const q = picker(io), select = bindings(q).select;
-  if (!q || !select || q.options[row] !== text || q.options.length < 2) return false;
-  // One digit; a refusal (the card lagged the screen) is ridden out on the next frame.
-  const press = async (digit, screen) => {
-    for (let stale = 0; stale <= STALE_RETRIES; stale++) {
-      const before = io.parsedAt(), live = picker(io);
-      if (!live) return false;
-      const sent = await io.sendText(String(digit), { ...live, picker: screen ?? live.picker });
-      if (sent !== STALE) return sent;
-      screen = null;
-      if (!(await waitForFrame(io, before, () => true))) return false;
+const marked = (q) => q.pointed ?? q.selected;
+async function jump(io, text, index) {
+  let rows = null;
+  for (let stale = 0; stale <= STALE_RETRIES; stale++) {
+    let q = picker(io);
+    if (!q) return false;
+    // A refusal's reparse can reorder the rows: the tapped one is found again by its text.
+    const row = (rows === null || sameRows(rows, q.options)) && q.options[index] === text
+      ? index : soleIndex(q.options, text);
+    rows = q.options;
+    const select = bindings(q).select;
+    if (q.numbered !== true || !select || row < 0 || row > 8) return WALK;
+    let before = io.parsedAt(), sent;
+    if (marked(q) !== row) {
+      sent = await io.sendText(String(row + 1), q);
+      if (sent === STALE) { if (await waitForFrame(io, before, () => true)) continue; return false; }
+      if (sent?.picker === null) return true; // the digit itself took the row: the picker left
+      const made = (f) => !sent.picker || f.picker === sent.picker; // no read-back: any frame
+      if (!sent || !(await waitForFrame(io, before, made))) return false;
+      if (marked(q = picker(io)) !== row) return WALK;
+      await sleep(ARM_MS);
+      before = io.parsedAt();
     }
-    return false;
-  };
-  const sent = await press(row + 1, q.picker);
-  if (sent?.picker === null) return true; // the digit itself took the row: the picker left
-  let screen = sent?.picker;
-  if (!screen) return false;
-  if (screen === q.picker && q.selected !== row) {
-    const probe = (await press(row || 2, screen))?.picker; // row-1's digit, or row 2's
-    if (!probe) return false;
-    if (probe === screen) return WALK;
-    if ((screen = (await press(row + 1, probe))?.picker) === probe || !screen) return false;
+    if (!picker(io)) return false;
+    sent = await io.sendKey(select, q);
+    if (sent !== STALE) return took(sent, q.picker);
+    if (!(await waitForFrame(io, before, () => true))) return false;
   }
-  await sleep(ARM_MS);
-  return picker(io) ? took(await io.sendKey(select, { ...q, picker: screen }), screen) : false;
+  return false;
 }
 
 async function pick(io, targetText, targetIndex) {
-  const first = picker(io), sole = first ? soleIndex(first.options, targetText) : -1;
-  const row = first?.options[targetIndex] === targetText ? targetIndex : sole;
-  const jumped = first?.numbered === true && row >= 0 && row < 9 ? await jump(io, targetText, row) : WALK;
+  const jumped = picker(io)?.numbered === true ? await jump(io, targetText, targetIndex) : WALK;
   if (jumped !== WALK) {
     if (jumped === false) io.note(STUCK);
     return jumped;
   }
+  const first = picker(io), sole = first ? soleIndex(first.options, targetText) : -1;
   const far = sole >= 0 && bindings(first).search && typable(targetText)
     && !(Math.abs(sole - first.selected) <= NEAR);
   // Each walk's answer stands unless it is false: null, an ignored select, is final too.

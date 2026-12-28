@@ -405,37 +405,44 @@ CASES = [
         {"sent": ["2", "Enter"], "selected": 1, "notes": []},
     ),
     (
-        # The digit leaves the screen as it was: the highlight is on the row already.
-        "a digit on the row already highlighted commits it",
+        # classify read the marker onto the tapped row: Enter alone commits it.
+        "the row the marker is on already is committed with Enter alone",
         {"options": SIX, "selected": 3, "numbered": True, "keymap": NO_SEARCH_KM, "reads": True},
         "four", 3,
-        {"sent": ["4", "Enter"], "selected": 3, "notes": []},
+        {"sent": ["Enter"], "selected": 3, "notes": []},
     ),
     (
-        # Antigravity drops a digit, and its neighbour's too: the arrows take over from the
-        # same screen.
+        "a one-row numbered picker commits its row",
+        {"options": ["only"], "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True},
+        "only", 0,
+        {"sent": ["Enter"], "selected": 0, "notes": []},
+    ),
+    (
+        # Antigravity drops a digit: the marker stays put, so no Enter goes to that screen,
+        # and the arrows take over from it.
         "a dropped digit hands the row to the arrow walk",
         {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True, "dead_digits": True},
         "three", 2,
-        {"sent": ["3", "2", "Down", "Down", "Enter"], "selected": 2, "notes": []},
+        {"sent": ["3", "Down", "Down", "Enter"], "selected": 2, "notes": []},
     ),
     (
-        # No anchor (classify drops a reading the marker contradicts) and a digit that
-        # changed nothing: a neighbour's digit moves the highlight, so digits work and the
-        # highlight was on the row already. Back to it, then Enter.
-        "an unchanged screen with no anchor is told apart by a neighbour's digit",
-        {"options": SIX, "selected": 3, "misread": None, "numbered": True,
-         "keymap": NO_SEARCH_KM, "reads": True},
-        "four", 3,
-        {"sent": ["4", "3", "4", "Enter"], "selected": 3, "notes": []},
+        # The refusal's reparse lists the rows in a new order: the digit is the tapped
+        # row's on that list, not its old index's.
+        "a refused digit finds the tapped row again in the reordered list",
+        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True, "refuse_text": True, "reorder_on_refuse": True},
+        "two", 1,
+        {"sent": ["5", "Enter"], "selected": 4, "notes": []},
     ),
     (
-        "the top row's neighbour is the second row",
-        {"options": SIX, "selected": 0, "misread": None, "numbered": True,
-         "keymap": NO_SEARCH_KM, "reads": True},
-        "one", 0,
-        {"sent": ["1", "2", "1", "Enter"], "selected": 0, "notes": []},
+        # Enter refused (the screen moved on): sent again once the reparse confirms the row.
+        "a refused Enter is retried, never reported as sent",
+        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True, "refuse_first": True},
+        "three", 2,
+        {"sent": ["3", "Enter"], "selected": 2, "notes": []},
     ),
     (
         # Unnumbered: a misread first frame sends one wrong move, and the next parse's
@@ -518,6 +525,7 @@ function fake(spec) {{
       return p.open
       ? {{
         answer_style: p.style, keymap: p.keymap, numbered: spec.numbered,
+        pointed: spec.numbered ? p.selected : undefined, // classify reads it off the marker
         // The model's reading: `misread` until `misread_frames` sends have gone, if set.
         selected: "misread" in spec && !(p.sends >= spec.misread_frames)
           ? spec.misread : p.selected,
@@ -553,7 +561,11 @@ function fake(spec) {{
       return spec.reads ? {{ picker: k === km.select ? null : digest() }} : true;
     }},
     sendText: async (t) => {{
-      if (spec.refuse_text && !p.refused) {{ p.refused = true; p.parsed_at += 1; return STALE; }}
+      if (spec.refuse_text && !p.refused) {{
+        p.refused = true; p.parsed_at += 1;
+        if (spec.reorder_on_refuse) p.options.reverse();
+        return STALE;
+      }}
       const ok = deliver(t);
       // A numbered picker: the row's digit moves the highlight onto it.
       if (ok && spec.numbered && !spec.dead_digits) p.selected = Number(t) - 1;

@@ -1,7 +1,7 @@
 {
-  "description": "Invented Codex picker shaped like its /model reasoning menu: numbered rows, one tagged \"(current)\" and one \"(default)\", while the › highlight sits on a different row. `selected` is the marked row, not the one tagged current; the marker check in classify() publishes a picker only for the marked row's label.",
+  "description": "Invented Codex picker with numbered rows, one tagged \"(current)\" and one \"(default)\", the › highlight on a different row, and a footer naming arrows to move and Enter to choose (so a digit is no commit here, as in sample 240). classify() reads every row's digit at the start of its row and marks the picker `numbered`, so a tap presses the row's digit, checks the › marker reached it, then sends Enter: it needs no `selected` anchor, and the picker is published whichever row the model reads as highlighted.",
   "current_command": "codex",
-  "capture": "\u001e[visible screen]\u001f\n\n\n\n\n\n\n\n\n  Select Roast Level for harbor-blend\n\n  1. Light (default)    Bright and quick, keeps the fruit\n  2. Medium             Balanced body for every day\n  3. Dark (current)     Deep and slow, a bitter finish\n› 4. Extra dark         Nearly charcoal, for espresso\n  5. Double roast       Twice through the drum\n\n  enter select · esc back\n",
+  "capture": "\u001e[visible screen]\u001f\n\n\n\n\n\n\n\n\n  Select Roast Level for harbor-blend\n\n  1. Light (default)    Bright and quick, keeps the fruit\n  2. Medium             Balanced body for every day\n  3. Dark (current)     Deep and slow, a bitter finish\n› 4. Extra dark         Nearly charcoal, for espresso\n  5. Double roast       Twice through the drum\n\n  ↑↓ move · enter choose · esc go back\n",
   "expected": {
     "tool": "codex",
     "activity": "waiting",
@@ -9,14 +9,14 @@
     "question": {
       "present": true,
       "answer_style": "cursor",
-      "selected": 3,
       "picker": true,
       "keymap": {
         "next": "Down",
         "prev": "Up",
         "select": "Enter",
         "search": false
-      }
+      },
+      "numbered": true
     },
     "headline": "Asking which roast level to use for harbor-blend"
   }

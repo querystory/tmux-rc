@@ -228,9 +228,16 @@ def test_a_codex_marker_binds_only_the_row_it_marks_unless_every_row_is_numbered
     # Numbered, the walk presses the row's digit, so a misread binds without its anchor.
     misread = _cursor(ROAST, asked, rows, 1, CODEX_PANE)
     assert misread["numbered"] and misread["picker"] == _seen(ROAST, asked)
-    assert misread["selected"] is None
+    assert misread["selected"] is None and misread["pointed"] == 2  # the › row, read off it
     assert _cursor(ROAST, asked, rows, 2, CODEX_PANE)["selected"] == 2
     assert "numbered" not in _cursor(ROAST, asked, [*rows, "Charcoal"], 1, CODEX_PANE)
+    # A number only counts where it opens its row: "11. Light" is no row 1.
+    eleven = ROAST.replace("1. ", "11. ").replace("2. ", "12. ").replace("3. ", "13. ")
+    assert "numbered" not in _cursor(eleven, asked, rows, 2, CODEX_PANE)
+    # The highlighted label wraps onto the next row: the › row holds its start.
+    wrapped = plain.replace("Extra dark", "Extra dark, nearly\n  charcoal")
+    long_rows = [*rows[:2], "Extra dark, nearly charcoal"]
+    assert _cursor(wrapped, asked, long_rows, 2, CODEX_PANE)["picker"] == _seen(wrapped, asked)
 
 
 @pytest.mark.usefixtures("sent")
