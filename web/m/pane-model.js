@@ -113,7 +113,7 @@ export const since = (p, nowMs = Date.now()) => {
 };
 // A Recent scratch row (GET /api/recent): a page still being made, or being updated, spins
 // in place of its glyph, and its update's words are its tooltip.
-export const scratchRow = (s, glyph) => `<a href="/scratch/${esc(s.href)}" title="${esc(s.updating ? `${s.title}: ${s.updating}` : s.title)}">${s.pending || s.updating ? '<span class="pane-icon pending"></span>' : glyph}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`;
+export const scratchRow = (s, glyph) => `<a href="/scratch/${esc(s.href)}" data-title="${esc(s.title)}" title="${esc(s.updating ? `${s.title}: ${s.updating}` : s.title)}">${s.pending || s.updating ? '<span class="pane-icon pending"></span>' : glyph}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`;
 // Keeps Recent scratch up with the version /api/state names (push.py recent_rev): `seen`
 // reads it again each time the state names one not yet read whole, one read per version at
 // a time, so a failed read goes again on the next state. Only the latest read paints: an

@@ -402,7 +402,7 @@ async def test_single_folder_reads_and_mutations_use_active_index_without_find(
         assert scratch.named(tmp_path, "harbor")["title"] == "Harbor"
         assert scratch.named(tmp_path, "missing") is None
         assert _names(scratch.items(tmp_path)) == ["meadow", "harbor"]
-        assert scratch.version(tmp_path, "harbor") is not None
+        assert scratch.viewed(tmp_path, "harbor") is not None
         assert find_calls == []
 
         # rewrite() / annotate() eagerly refreshes just that folder so named() sees it at once.
