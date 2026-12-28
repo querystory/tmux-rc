@@ -1488,6 +1488,15 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     clock[0] += 120
     settle(held(), "back-stale")
     assert len(rig.payloads) == 8
+    settle(held(), "turn-before-stale")  # and a stale stretch ending a breath before the
+    rig.watcher.stale = True  # cooldown runs out, on the turn it had, is no news
+    service.evaluate()
+    clock[0] += push.ASK_COOLDOWN_SECONDS - 6
+    rig.watcher.stale = False
+    for _ in range(8):  # scanned each second, as the daemon does
+        service.evaluate()
+        clock[0] += 1
+    assert len(rig.payloads) == 8
 
 
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):

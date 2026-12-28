@@ -974,7 +974,8 @@ class PushManager:
             quiet = bool(offered and shown) and _same_ask(
                 shown[0], same, shown[5] == pane.get("screen")) and (
                 void if shown[1] == fp else shown[4])
-            if not quiet and now - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS:
+            back = read[pane_id][1]  # since when the ask is up: a return in time stays quiet
+            if not quiet and back - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS:
                 continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
