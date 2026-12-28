@@ -1505,8 +1505,6 @@ def send(pane_id: str, body: SendBody, request: Request):
 
     def free() -> None:
         session.append(s := _pane_session(pane.id, body.birth, body.session)[1])
-        if asking():  # nothing typed yet: the phone sends it again once the question ends
-            raise _QuestionHeldError
         if box() != "":
             msg = "Its input box has unsent text or a menu open, so nothing was sent."
             raise tmux.PaneChangedError(msg)
@@ -1545,29 +1543,35 @@ def send(pane_id: str, body: SendBody, request: Request):
     guard = claim if fp else None if body.picker is None else same_picker
     audit_key = "prefix" if is_prefix else body.keys
     try:
-        with _pane_input(pane.id, invalidate=not fp,  # a menu answer's claim bumps it
-                         reply=_is_reply(w, pane.id, body)):
-            if body.session:
-                with tmux.send_transaction(pane.id):
-                    tmux.send_keys(pane.id, body.keys, enter=False, expected_pid=birth, guard=free)
-                    tmux.send_keys(pane.id, "", expected_pid=birth, guard=typed)
-            elif is_prefix:
-                tmux.send_prefix(pane.id, expected_pid=birth, guard=guard)
-            else:
-                tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
-                               expected_pid=birth, guard=guard)
+        # A title held for a question is checked under the send lock, ahead of pane_input: a
+        # hold sends nothing, so that question's answer buttons stay good.
+        with tmux._pane_lock(pane.id):  # noqa: SLF001 - reentrant; the delivery retakes it
+            if body.session and asking():  # the phone sends it again once the question ends
+                raise _QuestionHeldError  # noqa: TRY301 - the one handler below answers it
+            with _pane_input(pane.id, invalidate=not fp,  # a menu answer's claim bumps it
+                             reply=_is_reply(w, pane.id, body)):
+                if body.session:
+                    with tmux.send_transaction(pane.id):
+                        tmux.send_keys(pane.id, body.keys, enter=False, expected_pid=birth,
+                                       guard=free)
+                        tmux.send_keys(pane.id, "", expected_pid=birth, guard=typed)
+                elif is_prefix:
+                    tmux.send_prefix(pane.id, expected_pid=birth, guard=guard)
+                else:
+                    tmux.send_keys(pane.id, body.keys, enter=body.enter, literal=body.literal,
+                                   expected_pid=birth, guard=guard)
     except Exception as e:
         # Keys refused at a password prompt are probably the password: never recorded.
         audit_keys = None if isinstance(e, tmux.PasswordPromptError) else audit_key
         _audit(request, "send_keys", pane_id, detail, audit_keys, outcome=f"error: {e}"[:80])
+        if isinstance(e, _QuestionHeldError):  # the phone queues the title again
+            raise HTTPException(409, {"message": str(e), "held": "question"}) from e
         if isinstance(e, (tmux.PaneChangedError, ValueError)):
             # The watcher reuses a card while its fingerprint holds, and that ignores
             # repaints (a timer, a cost) the picker digest counts: reread, so a refused
             # walk can go again on the next parse instead of staying refused.
             app.state.watcher.request_reparse(pane.id)
-            held = isinstance(e, _QuestionHeldError)  # the phone queues the title again
-            raise HTTPException(409, {"message": str(e), "held": "question"} if held
-                                else str(e)) from e
+            raise HTTPException(409, str(e)) from e
         raise
     _audit(request, "send_keys", pane_id, detail, audit_key)
     # A walk's step forces a second reparse once /send has read the redraw back: the one

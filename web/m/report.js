@@ -23,18 +23,18 @@ function became(prs, licon, all) {
 // The suggested title, and the button that sends it as the agent's own /rename. `names`: what
 // the pane is called now. `byHand`: the user's own name for it, which the list keeps showing.
 // `why`: what greys the button; a tap then says it (app.js). `waiting`: accepted under a question.
-function retitle(title, { licon, names = [], byHand = "", sent = "", why = "", waiting = false }) {
+function retitle(title, { licon, session, names = [], byHand = "", sent = "", why = "", waiting = false }) {
   const done = waiting ? "Sent when the question is answered" : names.includes(title) ? "Already its name" : sent === title ? "Sent" : "";
   if (done && byHand && byHand !== title) return `<b>${esc(title)}</b><p class="muted">${done}. The list still shows the name you set by hand.</p>`;
   return `<div class="report-title"><b>${esc(title)}</b>${done ? `<span class="muted">${done}</span>`
-    : `<button type="button" data-retitle data-key="title ${esc(title)}" aria-disabled="${!!why}" data-why="${esc(why)}">${licon("check", 16)}Use this title</button>`}</div>`;
+    : `<button type="button" data-retitle data-key="title ${esc(session)} ${esc(title)}" aria-disabled="${!!why}" data-why="${esc(why)}">${licon("check", 16)}Use this title</button>`}</div>`;
 }
 
 export function reportHtml(r, { licon, working = false, all = false, title = r.left?.title, ...naming }) {
   const { left } = r, why = "the model didn't answer. Open this again to retry.";
   const since = r.started ? ` since ${new Date(r.started).toLocaleDateString([], { month: "short", day: "numeric" })}` : "";
   return `<div class="stale-over">
-    ${title ? cell("Suggested title", retitle(title, { licon, ...naming })) : ""}
+    ${title ? cell("Suggested title", retitle(title, { licon, session: r.session_id, ...naming })) : ""}
     ${cell("Asked", left ? esc(left.asked) : unknown(why))}
     ${working ? cell("Where it is", "Still working.") : cell("Where it ended", left ? `${chip(left.state, licon)}${esc(left.left)}` : unknown(why))}
     ${cell("What became of it", became(r.prs, licon, all))}
@@ -87,8 +87,14 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     rename(pane, title, session).then((ok) => {
       if (ok === "held") queued.set(at, { title, session, read }); // a question there: it waits again
       else if (ok && key === at) sent = { title, session }; // shown only on that conversation's report
-      if (key === at) render();
+      if (key === at && !retry()) render(); // a reading that came meanwhile may have cleared it
     });
+  }
+  // A queued title goes once the pane on screen is free by a reading newer than its hold.
+  function retry() {
+    const q = queued.get(key), go = q && !asking(pane) && !blocked(pane) && (pane.parsed_at ?? 0) > q.read;
+    if (go) send(key, q.title, q.session);
+    return go;
   }
   button.onclick = () => { open = !open; sent = null; if (open) load(); else asked = ""; render(); };
   body.addEventListener("click", (e) => {
@@ -106,8 +112,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
     if (key !== was || mount.hidden) { open = all = false; got = sent = null; error = asked = ""; }
-    const q = queued.get(key);
-    if (q && !asking(pane) && !blocked(pane) && (pane.parsed_at ?? 0) > q.read) send(key, q.title, q.session);
+    retry();
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
     render();

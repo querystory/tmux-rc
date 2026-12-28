@@ -37,8 +37,8 @@ test("a working session is not given an ending", () => {
 const titled = (more) => report({ left: { asked: "Plan the beds.", left: "Planted.", state: "done", title: "Garden bed plan" }, ...more });
 
 test("a suggested title has a button, unless it is missing or already the name", () => {
-  const html = (names) => reportHtml(titled(), { licon, names });
-  assert.match(html(["misc"]), /Garden bed plan<\/b><button[^>]*data-retitle data-key="title Garden bed plan" aria-disabled="false"/); // a tap meant for it never sends a newer one (live-lists.js)
+  const html = (names) => reportHtml(titled({ session_id: "s1" }), { licon, names });
+  assert.match(html(["misc"]), /Garden bed plan<\/b><button[^>]*data-retitle data-key="title s1 Garden bed plan" aria-disabled="false"/); // a tap meant for it never sends a newer one, nor for another conversation (live-lists.js)
   assert.match(html(["misc", "Garden bed plan"]), /Already its name/); // the tmux title, or the agent's own
   assert.doesNotMatch(html(["misc", "Garden bed plan"]), /data-retitle/);
   assert.doesNotMatch(said(report()), /Suggested title/);
@@ -174,6 +174,12 @@ test("only the daemon's question hold queues a refused title again, whatever pan
   assert.equal(sends, 1);
   counted.update(pane({ parsed_at: 6 })); await settle(); // a newer reading says it is free
   assert.equal(sends, 2);
+  let held; // the next hold answers only after a free reading came in
+  const late = view([titled({ session_id: "s1" })], { rename: () => (++sends, new Promise((r) => { held = r; })) });
+  late.update(pane({ parsed_at: 5 })); late.open(); await settle();
+  await late.tap("[data-retitle]");
+  late.update(pane({ parsed_at: 7 })); held("held"); await settle();
+  assert.equal(sends, 4); // sent again on that reading, with no other update
 });
 
 const spins = (v) => /acct-spin/.test(v.head());
