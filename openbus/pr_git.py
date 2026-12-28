@@ -66,13 +66,15 @@ def _own_merge(at: str, tree: str, *parents: str) -> bool:
 def running(root: Path) -> tuple[str, dict[str, float]] | None:
     """The repository the daemon runs from and the commits its checkout holds beyond main, each
     with when it came, where that is an integration branch (open work merged together for
-    testing); None on plain main or an installed package, where no pull request is live before it
-    lands. Integration is built anew for each change, but a pull request's own commits stay the
-    same: one came with the oldest checkout of an unbroken run that held it (HEAD's reflog), and
-    one the reflog doesn't show came by now."""
+    testing, checked out detached as a deploy is); None on a branch (main, or a feature branch a
+    developer runs from) or an installed package, where no pull request is live before it lands.
+    Integration is built anew for each change, but a pull request's own commits stay the same:
+    one came with the oldest checkout of an unbroken run that held it (HEAD's reflog), and one
+    the reflog doesn't show came by now."""
     repo, at = github_repository(str(root)), str(root / ".git")
-    listed = (git(at, "rev-list", "origin/main..HEAD") or "").split() if repo else None
-    if not listed:
+    if not repo or git(at, "symbolic-ref", "-q", "HEAD"):  # a branch, not a detached deploy
+        return None
+    if not (listed := (git(at, "rev-list", "origin/main..HEAD") or "").split()):
         return None
     held, since = set(listed), dict.fromkeys(listed, time.time())
     log = git(at, "reflog", "--no-show-signature", "--date=unix", "--format=%H %gd")

@@ -149,6 +149,7 @@ def test_what_runs_and_since_when_is_known_only_on_an_integration_branch(clone):
     clone("checkout", "-q", "-b", "bed")
     clone.commit("bed", {"b.py": "b\n"})
     bed = clone("rev-parse", "HEAD")
+    assert pr_git.running(clone.copy) is None  # a feature branch checked out: no deploy
     clone("checkout", "-q", "main")
 
     def runs(at, *parents):  # integration built anew elsewhere, and checked out here

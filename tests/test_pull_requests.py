@@ -484,6 +484,7 @@ def test_ready_waits_to_be_live_only_where_open_work_is_merged_together(world):
     assert world.look()[1]["state"] == "ready"  # a checkout of plain main says nothing
     world.git("checkout", "-q", "-B", "integration", "main")
     world.git("merge", "-q", "--no-ff", "-m", "both", "bed-1")
+    world.git("checkout", "-q", "--detach")  # as the deploy runs it
     world.start()
     got = world.look()
     assert (got[1]["state"], got[2]["state"], got[2]["group"]) == ("ready", "notlive", "more")
