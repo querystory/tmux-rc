@@ -9,6 +9,13 @@ import pytest
 from openbus import scratch
 
 
+@pytest.fixture(autouse=True)
+def _no_author_search(monkeypatch):
+    """No background search of this machine's agent-history: it holds scratch's search lock
+    for seconds, into whichever test waits on it next."""
+    monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())
+
+
 def _folder(root, name):
     (root / name).mkdir(parents=True)
     (root / name / "index.html").write_text(f"<title>{name}</title>")

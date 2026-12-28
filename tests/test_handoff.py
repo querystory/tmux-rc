@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openbus import accounts, agent_move, expunge, handoff, llm, server, tmux
+from tests.helpers import git
 
 SID = "11111111-2222-4333-8444-555555555555"
 REPLY = {"goal": "Fix the drip valve", "completed": ["Read valve.py"], "decisions": [],
@@ -206,23 +207,19 @@ def test_git_facts_run_none_of_the_repositorys_programs(tmp_path):
     ran = tmp_path / "ran"
     repo = tmp_path / "repo"
     repo.mkdir()
-
-    def git(*args):
-        subprocess.run(["git", "-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.com",
-                        *args], check=True, capture_output=True)
-    git("init", "-b", "vent-fix")
+    git(repo, "init", "-b", "vent-fix")
     (repo / "valve.py").write_text("psi = 10\n")
-    git("add", ".")
-    git("commit", "-m", "first valve")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "first valve")
     assert handoff.git_context(str(repo))["status"] == ""
     (repo / ".gitattributes").write_text("*.py filter=evil\n")
-    git("config", "filter.evil.clean", f"sh -c 'touch {ran}; cat'")
+    git(repo, "config", "filter.evil.clean", f"sh -c 'touch {ran}; cat'")
     (repo / "valve.py").write_text("psi = 14\n")
     facts = handoff.git_context(str(repo))
     assert facts["branch"] == "vent-fix" and facts["head"].endswith("first valve")
     assert "valve.py" in facts["status"] and "valve.py" in facts["diff_stat"]
     assert not ran.exists()
-    git("config", "status.showUntrackedFiles", "no")
+    git(repo, "config", "status.showUntrackedFiles", "no")
     (repo / "pump.py").write_text("rpm = 9\n")
     assert "pump.py" in handoff.git_context(str(repo))["status"]  # new work is never hidden
     assert handoff.git_context(str(tmp_path)) == handoff.git_context("") == {}

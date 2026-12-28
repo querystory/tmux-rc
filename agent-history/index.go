@@ -15,12 +15,15 @@ import (
 )
 
 // Root is where the index lives; harness directories are only ever read.
-func Root() string {
-	if dir := os.Getenv("AGENT_HISTORY_DIR"); dir != "" {
+func Root() string { return configured("AGENT_HISTORY_DIR", "agent-history") }
+
+// configured is the directory the env variable names, else the one at path in HOME.
+func configured(env, path string) string {
+	if dir := os.Getenv(env); dir != "" {
 		return dir
 	}
 	home, _ := os.UserHomeDir()
-	return filepath.Join(home, "agent-history")
+	return filepath.Join(home, path)
 }
 
 func indexPath(harness, parent, id string) string {
