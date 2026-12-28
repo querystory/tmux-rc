@@ -64,10 +64,10 @@ export function askPrs(pane) {
   return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href } : p).slice(0, 8);
 }
 
-// The pull request `href` opens on GitHub (one of its tabs, a query or a #comment too), as its own URL; else null.
+// The pull request `href` opens on GitHub (one of its tabs or commits, a query or a #comment too), as its own URL; else null.
 export function prUrl(href) {
   try {
-    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/) || [];
+    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|commits|checks)(?:\/[^/]+)?)?\/?$/) || [];
     return url.host === "github.com" && repo ? `https://github.com/${repo}/pull/${number}` : null;
   } catch { return null; }
 }

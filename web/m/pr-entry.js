@@ -34,7 +34,7 @@ export function footprint({ files, areas }) {
 // list, `diffs` where its files are read.
 export const plain = (said) => Array.from(String(said).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join("");
 export function plainPr({ href, open, text, state }, change, diffs) {
-  const [, repo, number] = href.match(/^https:\/\/github\.com\/([^/]+\/[^/]+)\/pull\/(\d+)$/) || [];
+  const [, repo, number] = href.match(/^https:\/\/github\.com\/([^/?#]+\/[^/?#]+)\/pull\/(\d+)$/) || [];
   if (!change || !repo) return null; // another host's /pull/N stays a link
   const { at, files = [] } = change;
   return { repo, number: +number, url: href, open, title: plain(typeof text === "string" && text.trim() || `${repo}#${number}`), label: state, at, diffs, changed: files, files: files.length, areas: [], flags: [], shots: [],
