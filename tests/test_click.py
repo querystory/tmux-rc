@@ -192,8 +192,9 @@ def test_changed_row_under_the_tap_never_receives_click(monkeypatch, seen):
 def test_repaint_elsewhere_does_not_stop_the_click(monkeypatch):
     # A working agent's spinner and timer repaint other rows between the paint and the tap.
     sent = fake_tmux(monkeypatch, "\x1b[33m* Working (12s)\x1b[0m\n+--- x +\n| note |")
+    stale = T.frame_id("* Working (11s)\n+--- x +\n| note |", 0, "x")  # as the phone also sends
     assert T.click("%1", from_bottom=1, col=6, expected_pid="1234", expected_text="+--- x +",
-                   expected_shown="+--- x +")
+                   expected_shown="+--- x +", expected_frame=stale)
     assert report(sent[0]) == "\x1b[<0;6;2M\x1b[<0;6;2m"
 
 
@@ -283,6 +284,7 @@ def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, row, shown):
     ("menu\nitem\n", "", True),
     ("\n\n", "old output\n", False),  # history above a blank screen is no screen row
     ("menu\nx \x1b]8;;https://example.org/a(1)\x07Guide\x1b]8;;\x07 [A][B]", "", False),
+    ("menu\nx [Guide]\x1b[34m(https://example.org) [A][B]", "", False),  # a styled literal one
 ])
 def test_an_older_tab_clicks_only_its_unchanged_frame(monkeypatch, screen, history, fresh):
     # A tab opened before this daemon names only its frame. It cannot say how it showed a
