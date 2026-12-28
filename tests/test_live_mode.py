@@ -1781,6 +1781,31 @@ def test_a_slow_older_request_does_not_reopen_a_finished_one(monkeypatch):
     assert typed == ["date", "pwd"]
 
 
+def test_a_yes_told_to_retry_still_goes_after_another_held_text_does(monkeypatch):
+    """A confirmed call told to come again (ahead of its caption) still goes on its retry
+    after a newer request sends a different held text there: only what was sent is done."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, text, **args):
+        _run(L._handle_tool_call(ws, session, _FC("type_in_pane", {
+            "pane_id": "%2", "text": text, **args}), _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    for request in ("first", "date", "ls"):  # the order of their handoffs
+        meter.nth(request)
+    meter.reached["first"] = "%1"
+    assert send("first", "date") == send("first", "ls") == "rejected"
+    assert send("date", "date", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "yes, both"))
+    assert send("ls", "ls", confirmed=True) == "sent"
+    assert send("date", "date", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["ls", "date"]
+
+
 def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
     """A confirmed Enter from between two refusals answers the first only: the second, made
     after it, still holds the window's keys."""
