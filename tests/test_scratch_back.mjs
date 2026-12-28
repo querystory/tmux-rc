@@ -92,9 +92,10 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       if (way !== "its Back") { await page.evaluate(() => history.forward()); await reading(page); } // past the spent offer's entry
       await page.context().close();
     });
-    await t.test("a Restore offer spent after its page was left for another view closes back to where Restore was opened", async () => {
+    for (const nav of ["", ", without the Navigation API"]) await t.test(`a Restore offer spent after its page was left for another view closes back to where Restore was opened${nav}`, async () => {
       let spent = false;
       const page = await open(PANE, async (p) => {
+        if (nav) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
         await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
         await p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
@@ -111,11 +112,10 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     });
     await t.test("a page over a pane pauses its activity until it closes", async () => {
       let seq = 0, asked = 0;
-      const page = await open(PANE, edited((state) => ({ ...state, panes: state.panes.map((p) => p.pane_id === "%5" ? { ...p, events_seq: seq } : p) })));
+      const page = await open(PANE, edited((state) => ({ ...state, panes: state.panes.map((p) => p.pane_id === "%5" ? { ...p, events_seq: seq, headline: `Step ${seq}` } : p) })));
       await tap(page);
       page.on("request", (r) => { if (r.url().includes("/events")) asked++; });
-      seq = 1; const polled = page.waitForResponse((r) => r.url().includes("/api/state")); await refresh(page); await polled;
-      await page.evaluate(() => new Promise(requestAnimationFrame));
+      seq = 1; await refresh(page); await page.waitForFunction(() => document.body.textContent.includes("Step 1")); // the new sequence, drawn under the page
       assert.equal(asked, 0);
       const resumed = page.waitForRequest((r) => r.url().includes("/events"));
       await page.tap("#close-viewer"); await resumed;

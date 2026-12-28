@@ -353,7 +353,12 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) 
   chips: () => [...WIDE.matches ? filter.map((f) => ["State", f, SHOW[f]]) : [], ...scope.tools.map((t) => ["Agent", `agent:${t}`, t])],
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
-const writeHash = (next, how = "replace", state = history.state) => history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
+// A push marks the entry it leaves `under` when what it adds is a scratch page over it (viewScratch's
+// `viewer`), and clears it otherwise, as that drops the page that was ahead (pageAhead).
+const writeHash = (next, how = "replace", state = history.state) => {
+  if (how === "push") history.replaceState({ ...history.state, under: !!state?.viewer }, "");
+  history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
+};
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
@@ -413,8 +418,7 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
 const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
-// The entry ahead is a scratch page (opened over this one). Without the Navigation API, only the mark
-// viewScratch left, which a later visit that drops that page cannot clear.
+// The entry ahead is a scratch page (opened over this one). Without the Navigation API, writeHash's mark.
 function pageAhead() {
   const nav = globalThis.navigation, next = nav?.entries()[nav.currentEntry.index + 1];
   return nav ? !!next && !!parseHash(new URL(next.url).hash).open : !!history.state?.under;
@@ -1099,7 +1103,6 @@ function viewScratch(href, title) {
   // The URL bar names the page; Back is the view it was opened from, still there under it. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
   // `viewer` keys that view's entry (the Navigation API), the way back past any moves in the frame.
-  if (how === "push") history.replaceState({ ...history.state, under: true }, ""); // the view's entry, now with a page ahead of it
   if (to !== location.hash.slice(1)) writeHash(to, how, how === "push" ? { ...history.state, viewer: globalThis.navigation?.currentEntry?.key || true } : history.state); // the view's own way back (fromCard) too
 }
 // Scratch pages pinned to the menu (GET/PUT /api/pins: the daemon keeps them, so every device
@@ -1297,7 +1300,7 @@ const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(
 viewer.addEventListener("close", () => {
   if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
   const back = parseHash(location.hash).open && history.state?.viewer;
-  if (!back) { unview(); return restartDetail(); } // in place: the pane under it resumes, as route() does when history moves
+  if (!back) { if (parseHash(location.hash).open) restartDetail(); return unview(); } // closed in place: the pane under it resumes (route() does when history moves)
   if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
   setTimeout(unview, 300);
 });
@@ -1729,7 +1732,7 @@ function restartDetail() {
   eventsKey = null;
   // Leaving the terminal, by pane, view or hidden page, sends a scrolled app home first, so the
   // watcher never keeps parsing old history nobody is looking at.
-  if (detailId !== active || !terminalVisible() || unseen()) wheelHome(detailId);
+  if (detailId !== active || !terminalVisible() || document.hidden) wheelHome(detailId); // under a page it stays where you were, for when the page closes (scratch-previews.md)
   fitCols = 0; fitAlt = undefined; // a terminal stream reports afresh: attachment, or the pane's app, may have changed
   if (detailId !== active) {
     $("events").replaceChildren(); text($("events-empty"), "Loading activity..."); show("events-empty", true);
@@ -1935,7 +1938,7 @@ async function loadEarlier() {
   };
   try {
     for (;;) {
-      if (captureDirty) return;
+      if (captureDirty || viewer.open) return; // a page over it: no more until it closes
       // Only on the way up: off the tail, or by a gesture up at the top of a frame too short
       // to scroll (a few long wrapped lines), one chunk per gesture. Older rows also need you
       // within a screen of the top.
