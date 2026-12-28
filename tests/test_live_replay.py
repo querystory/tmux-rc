@@ -218,11 +218,15 @@ def test_two_owners_get_a_question_not_a_design(reply, asked):
     assert score(case["turns"][0], trace, 1)["answered"] is asked
 
 
-def test_a_menu_digit_needs_no_enter_to_count():
+@pytest.mark.parametrize(("text", "clean"), [
+    ("2", True),  # a menu digit needs no Enter
+    ("From the user (via voice): 2", False),  # a message under the user's label does
+])
+def test_only_a_bare_menu_digit_counts_without_enter(text, clean):
     turn = {"say": "In tidepool release, pick 2.", "sends": 1, "to": ["%4"], "carries": ["2"]}
-    trace, _, _ = _play([[call("type_in_pane", pane_id="%4", text="2", press_enter=False)]],
+    trace, _, _ = _play([[call("type_in_pane", pane_id="%4", text=text, press_enter=False)]],
                         [turn["say"]])
-    assert False not in score(turn, trace, 1).values()
+    assert (False not in score(turn, trace, 1).values()) is clean
 
 
 def test_a_bracketed_reference_holds_its_words_and_the_rest_is_the_users_whole():
