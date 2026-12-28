@@ -1,4 +1,4 @@
-from openbus.classify import _with_prior, classify, parser_prompt
+from openbus.classify import classify, parser_prompt
 from openbus.tmux import Pane
 
 
@@ -44,14 +44,3 @@ def test_codex_notes_come_before_the_screen_in_a_labelled_block():
     assert notes.startswith("[notes on reading this pane, not on its screen:\nCodex can hand")
     assert screen == "› "
 
-
-def test_with_prior_drops_only_a_frame_identical_to_the_next():
-    screen = "line 1\nline 2"
-    assert _with_prior(screen, []) == screen
-    assert _with_prior(screen, [screen, screen]) == screen
-    # Scrolled back twice: the live frame still goes whole, the repeated one does not.
-    live = "\x1e[visible screen]\x1f\nShould I go ahead?\n❯ "
-    back = "Should I go ahead?\n\x1e[visible screen]\x1f\nolder text"
-    assert _with_prior(back, [live, back]) == (
-        f"[earlier frame -2]\n{live}\n\n[current frame — report state for THIS one]\n{back}"
-    )

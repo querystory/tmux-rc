@@ -1040,14 +1040,10 @@ def _with_prior(text: str, prior: list[str]) -> str:
     sees the trajectory. This keeps classification STABLE when content trickles in one
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
     material to describe what JUST happened. Prompt tokens are cheap, so this is nearly
-    free. The LAST block is the current screen — the one to report state for. A frame
-    identical to the one after it adds nothing and is left out; any other goes whole, so a
-    scrolled-back pane keeps what was live."""
-    frames = [*prior, text]
-    blocks = [f"[earlier frame -{len(prior) - i}]\n{p}"
-              for i, p in enumerate(prior) if p != frames[i + 1]]
-    if not blocks:
+    free. The LAST block is the current screen — the one to report state for."""
+    if not prior:
         return text
+    blocks = [f"[earlier frame -{len(prior) - i}]\n{p}" for i, p in enumerate(prior)]
     blocks.append(f"[current frame — report state for THIS one]\n{text}")
     return "\n\n".join(blocks)
 
