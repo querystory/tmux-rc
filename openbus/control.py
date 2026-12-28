@@ -53,48 +53,37 @@ class Control:
         return any(c.live for c in list(self._clients.values()))
 
     def watch(self, panes: list[tmux.Pane]) -> None:
-        """Keep one client on each session `panes` are filed under, and none on any other.
+        """Keep one client on every session, or on none; forget printed panes not in `panes`.
 
-        tmux counts an attach as use of the session, and with no terminal attached its idea
-        of the focused pane is the most recently used session's, so new clients attach least
+        None while any session would notice one leaving: with destroy-unattached, our client
+        leaving last would kill it; with detach-on-destroy other than on, tmux would move our
+        client into another session when it ends. Watching only some would reorder the
+        sessions tmux picks from: it counts an attach as use, and with no terminal attached
+        its focused pane is the most recently used session's. So clients attach least
         recently used first and tmux's own pick last (session activity has whole-second
-        resolution): the order tmux had stays the order it has. While that pick has no card
-        (another member of its group has, or one pane is watched) nothing attaches, since
-        that would put a session ahead of it. Nor to a session with destroy-unattached:
-        our client leaving would be its last client leaving, and tmux would kill it."""
-        sessions = list(dict.fromkeys(p.session for p in panes))
-        with self._lock:  # brief: close() never waits on tmux
-            if self._closed:  # a tick still running as the watcher stops
-                return
-            wanted = self._prune(sessions, {p.id for p in panes})
-        if not wanted:
-            return
-        fmt = "#{session_activity}\t#{destroy-unattached}\t#{session_name}"
+        resolution), and the order tmux had stays."""
+        fmt = "#{session_activity}\t#{destroy-unattached} #{detach-on-destroy}\t#{session_name}"
         try:
             *rows, picked = tmux.run("list-sessions", "-F", fmt, ";",
                                      "display-message", "-p", "#{session_name}").split("\n")
         except subprocess.CalledProcessError:
             return
-        used = {name: int(at) for at, _, name in (r.split("\t", 2) for r in rows)}
-        kept = {name for _, kill, name in (r.split("\t", 2) for r in rows) if kill in ("0", "off")}
-        later = time.time() + RETRY_SECONDS
-        if picked not in sessions or picked not in kept:
-            self._retry.update(dict.fromkeys(wanted, later))
-            return
-        for name in sorted(wanted, key=lambda n: (n == picked, used.get(n, 0))):
-            if name not in kept:
-                self._retry[name] = later  # until it changes, or the session goes
-                continue
-            try:
-                c = _Client(name)
-            except OSError:
-                logger.warning("could not start a tmux control client", exc_info=True)
+        listed = [r.split("\t", 2) for r in rows]
+        used = {name: int(at) for at, _, name in listed}
+        safe = all(ends in ("off on", "0 1") for _, ends, _ in listed)
+        with self._lock:  # brief: close() never waits on tmux
+            if self._closed:  # a tick still running as the watcher stops
                 return
-            with self._lock:
+            wanted = self._prune(list(used) if safe else [], {p.id for p in panes})
+        for name in sorted(wanted, key=lambda n: (n == picked, used[n])):
+            with self._lock:  # never one started after close()
                 if self._closed:
-                    self._detach(c)
                     return
-                self._clients[name] = c
+                try:
+                    c = self._clients[name] = _Client(name)
+                except OSError:
+                    logger.warning("could not start a tmux control client", exc_info=True)
+                    return
             threading.Thread(target=self._read, args=(c,), daemon=True, name="control").start()
             c.settled.wait(ATTACH_SECONDS)  # two attaching at once land in either order
 

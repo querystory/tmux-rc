@@ -5,6 +5,9 @@ import os
 import subprocess
 import threading
 import time
+from types import SimpleNamespace
+
+import pytest
 
 import openbus.watcher as W
 from openbus import control, fit, tmux
@@ -46,10 +49,6 @@ def test_reports_output_and_focus_and_is_no_terminal(private_tmux, monkeypatch):
         moved.clear()
         tmux.run("select-pane", "-t", sibling)
         until(moved.is_set, lambda: "no focus move reported")
-
-        c.watch([p for p in tmux.list_panes() if p.session == "old"])  # "new" is let go
-        assert c.silent_since("new", new, time.time()) is None
-        assert c.silent_since("old", old, at)
     finally:
         c.close()
     until(lambda: tmux.run("list-clients") == "", lambda: "a control client outlived close()")
@@ -69,27 +68,48 @@ def test_a_publish_marks_the_latest_focus_read(monkeypatch):
     assert [s["tmux_active"] for s in w.states] == [False, True]
 
 
-def test_never_attaches_where_leaving_would_kill_or_reorder(private_tmux):
-    """While tmux's own pick has no card, attaching anything would put a session ahead of it;
-    and a destroy-unattached session would die when our client, its last, leaves."""
+@pytest.mark.parametrize("option", [("destroy-unattached", "on"), ("detach-on-destroy", "off")])
+def test_watches_no_session_while_one_would_notice_it_leave(private_tmux, option):
+    """A session that dies with its last client, or sends its clients elsewhere when it ends,
+    keeps every session unwatched, its own (not tmux's pick here) included."""
     private_tmux("-s", "old", "cat")
-    private_tmux("-s", "new", "cat")  # tmux's pick
+    private_tmux("-s", "new", "cat")
+    terminal = subprocess.Popen(  # someone at a terminal on "old", who sets it so
+        ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "-C", "attach", "-t", "old"],
+        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
     c = control.Control(lambda: None)
-    terminal = None
     try:
-        c.watch([p for p in tmux.list_panes() if p.session == "old"])
-        assert tmux.run("list-clients") == ""
-        terminal = subprocess.Popen(  # someone at a terminal on "new", which they set to go
-            ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "-C", "attach", "-t", "new"],
-            stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
         until(lambda: tmux.run("list-clients") != "")
-        tmux.run("set-option", "-t", "new", "destroy-unattached", "on")
-        c._retry.clear()
+        tmux.run("set-option", "-t", "old", *option)
         c.watch(tmux.list_panes())
         assert len(tmux.run("list-clients").splitlines()) == 1
+        tmux.run("set-option", "-u", "-t", "old", option[0])  # and back: both watched
+        c.watch(tmux.list_panes())
+        assert len(tmux.run("list-clients").splitlines()) == 3
+        tmux.run("set-option", "-t", "old", *option)
+        c.watch(tmux.list_panes())  # one turns: all are let go
+        until(lambda: len(tmux.run("list-clients").splitlines()) == 1)
     finally:
         c.close()
-        if terminal:
-            terminal.terminate()
-            terminal.wait()
-    until(lambda: tmux.run("list-sessions", "-F", "#{session_name}") == "old")  # theirs went
+        terminal.terminate()
+        terminal.wait()
+
+
+@pytest.mark.parametrize("target", [None, "%0"])
+def test_terminals_on_two_sessions_keep_focus_polled(monkeypatch, target):
+    """Whoever typed last takes focus, which nothing reports: still polled with control mode,
+    also when the deck shows one of the two (a group member it dedupes, or one pane watched)."""
+    rows = [tmux.Pane(session=s, window_index="0", window_name="w", pane_index="0", id="%0",
+                      current_command="node", title="t", cwd="/x", pid="1",
+                      session_attached="1") for s in ("gtm-0", "gtm-1")]
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: rows)
+    monkeypatch.setattr(W.tmux, "find_pane", lambda _t: rows[0])
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%0")
+    w = Watcher(target, use_llm=False)
+    monkeypatch.setattr(w, "_pane_event", lambda *a, **k: None)
+    monkeypatch.setattr(w, "_publish_states", lambda states, **_kw: None)
+    w._control = SimpleNamespace(watch=lambda rows: None, live=True,
+                                 silent_since=lambda *a: None)
+    w._tick()
+    assert w._competing

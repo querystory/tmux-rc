@@ -25,8 +25,9 @@ every focus move as they happen.
   pane and the tty checks still guard the skip; the 30s reconciliation stays because a
   terminal reset (`send-keys -R`) changes the screen without printing.
 - **No control mode, no change.** A session without a live client (tmux older than 3.2,
-  which lacks `-f`, a client that died, a session just created) falls back to the activity
-  clock for its panes, and a failed attach is retried after a minute. Nothing is rechecked
+  which lacks `-f`, a client that died, a session just created, or none watched, below)
+  falls back to the activity clock for its panes, and a failed attach is retried after a
+  minute. Nothing is rechecked
   at startup beyond attaching.
 
 ## Measured
@@ -38,15 +39,17 @@ CPU taken in a second run without it.
 
 | | before | after |
 |---|---|---|
-| tmux processes per second | 20.0 | 9.5 |
-| daemon + children CPU | 9.5% | 7.7% |
-| tmux server CPU | 2.8% | 3.6% |
-| focus move to `/api/state`, median (max) | 109 ms (123) | 38 ms (92) |
-| captures of the idle pane beside a spinner, per minute | 47 | 3 |
+| tmux processes per second | 20.2 | 11.2 |
+| daemon + children CPU | 7.9% | 5.3% |
+| tmux server CPU | 1.7% | 1.6% |
+| focus move to `/api/state`, median (max) | 31 ms (113) | 15 ms (18) |
+| captures of the idle pane beside a spinner, per minute | 48 | 3 |
 
-What remains is one capture per busy pane per tick: those panes really did change. The
-server spends a little more sending output to the two clients. The focus figure includes
-the benchmark's own 5ms polling of `/api/state`.
+What remains is one capture per busy pane per tick (those panes really did change), and
+one `list-sessions` a tick for the watchers. CPU varies with the machine's load (an
+earlier pair of runs read 9.5% and 7.7%); the two columns are back-to-back runs. The focus
+figure includes the benchmark's own 5ms polling of `/api/state`, and is up to `FAST_POLL`
+plus that before.
 
 ## The clients are nobody at a terminal
 
@@ -76,12 +79,17 @@ keeps. A client that reattaches alone later (after its session was
 renamed, say) does move that session to the front; a command run outside tmux with no
 target would then land there.
 
-Each client also counts toward `#{session_attached}` in a user's own status line and fires
-`client-attached` hooks. A session with `destroy-unattached` is never watched: our client
-leaving would be its last client leaving, and tmux would kill it. Nothing attaches while
-tmux's own pick has no card (one pane watched with `TMUXRC_TARGET`, or another member of its
-group on the deck), since attaching would put a session ahead of it; those fall back to
-polling. These are the price of push; none of them changes what a terminal shows.
+Every session gets a client, or none does (group members and sessions outside a
+`TMUXRC_TARGET` watch included): watching only some would reorder the sessions tmux picks
+from. None does while any session has `destroy-unattached` (our client leaving last would
+kill it) or a `detach-on-destroy` other than `on` (tmux would move our client into another
+session when it ends). That is read every tick (one `list-sessions`), so a session set so
+later lets all clients go, and the watcher polls.
+
+Some effects of being attached remain, and are the price of push: each client counts
+toward `#{session_attached}` in a user's own status line and fires `client-attached`
+hooks, and a plain `tmux attach`, which prefers a session nobody is attached to, finds none
+and opens the most recently used one. None of them changes what a terminal shows.
 
 ## Alternatives rejected
 
