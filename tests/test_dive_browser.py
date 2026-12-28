@@ -166,6 +166,8 @@ async def main():
             bad = await d.run([{"do": "click", "name": "Dashboard", "ref": ref}])
             assert "number on the screen" in bad["reason"]  # and the call goes on
         assert "keys are" in (await d.run([{"do": "key", "key": []}]))["reason"]
+        # Scrolling says which of the areas, by what each holds.
+        out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
         # A name also on what the outline had no room for is still one name.
         await d._run(d.ui, '''(() => { const more = document.createElement("div"); more.id = "more";
             more.style = "position: fixed; right: 0; bottom: 0; width: 99px; font-size: 3px";
@@ -180,8 +182,6 @@ async def main():
         out["changed"] = (await d.run([
             {"do": "type", "ref": await at(d, "field", "Find a session"), "text": "x"},
             {"do": "click", "ref": await at(d, 'link "Dashboard"')}]))["reason"]
-        # Scrolling says which of the areas, by what each holds.
-        out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
 logging.disable()
 asyncio.run(main())
 print(json.dumps(out))
