@@ -754,6 +754,14 @@ test("A walk's step waiting behind an input when a page opens over it is not sen
   assert.notEqual(nodes["draft-status"].textContent, "Sent");
 });
 
+test("A walk's step failing after a page opened over it says nothing over the page", async () => {
+  const { context, notices } = app({ panes: [{ pane_id: active }], launched: null, status: 504 });
+  const step = context.cursorIO(active, () => {}).sendKey("Down", { picker: "d1", prompt: "" });
+  context.viewerOpens++; // opened while the step was out
+  assert.equal(await step, false);
+  assert.ok(!notices.some((n) => /Delivery/.test(n)));
+});
+
 test("Terminal passthrough 404 clears the launch grace", async () => {
   const { context, navigations } = app({ status: 404 });
   context.paneInput({ pane: active, keys: "Tab", literal: false });

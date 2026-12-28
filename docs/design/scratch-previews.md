@@ -103,7 +103,7 @@ Back goes back to where that link was.
 
 While the page covers it, a pane's terminal stream, activity, report and scratch links pause,
 and so do the lookups of pull request links and the board's periodic refresh: these are the costly asks, made
-for a reader looking at them (a diff already being read may still finish). They start again when it closes. The rest goes on as before, the poll of every pane and
+for a reader looking at them. A page opening starts no new ones; one already on its way may finish. They start again when it closes. The rest goes on as before, the poll of every pane and
 the dashboard's own refreshes (usage, history) among it, so the view is current underneath. A terminal app scrolled
 back returns to its live screen, as leaving the view does, so what the watcher reads is current.
 
