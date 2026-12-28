@@ -67,7 +67,10 @@ def test_an_open_pane_the_gallery_is_unsure_made_a_page_is_named_nowhere(root, m
     """Codex's shared daemon's pane is in every meta.json it writes: the viewer asks where
     to send, so Live gets no window to send to either."""
     _folder(root, "flaky-report", "index.md", "# Flaky", {"title": "Flaky", "pane": "%1"})
+    maker = scratch.maker
+    monkeypatch.setattr(scratch, "maker", lambda *_a, **_k: pytest.fail("a summary looked up"))
     assert "window" not in _read({"folder": "flaky-report"})  # a summary looks up no one
+    monkeypatch.setattr(scratch, "maker", maker)
     assert _read({"folder": "flaky-report", "to_send": True})["window"] == {  # where it goes
         "name": "work · claude in dev", "pane_id": "%1"}
     monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%1"})
