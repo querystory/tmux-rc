@@ -738,6 +738,13 @@ test("A stalled watcher keeps a launched pane sendable", async () => {
   ]);
 });
 
+test("A walk's step given up at its turn in the queue (a page opened over it) is neither sent nor said sent", async () => {
+  const { context, nodes, requests } = app({ panes: [{ pane_id: active }], launched: null });
+  assert.equal(await context.sendKeys(keys, active, () => null), false);
+  assert.deepEqual(requests, []);
+  assert.notEqual(nodes["draft-status"].textContent, "Sent");
+});
+
 test("Terminal passthrough 404 clears the launch grace", async () => {
   const { context, navigations } = app({ status: 404 });
   context.paneInput({ pane: active, keys: "Tab", literal: false });

@@ -3587,7 +3587,7 @@ function scratchNews(news = []) {
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
-window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
+window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); restore.refresh(); } fitViewport(); }); // a first load has already started both
 window.addEventListener("pagehide", () => { restoreFresh = false; stateController?.abort(); detailController?.abort(); }); // fresh no more: a page kept for Back comes back by history
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
