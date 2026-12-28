@@ -1001,7 +1001,7 @@ function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; viewerHeld = false; viewerVersion = null; paintUpdating({ version: true }); paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; if (viewerHeld) viewerHeld = false, viewerVersion = null; paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled, hash });
