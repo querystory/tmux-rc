@@ -125,6 +125,8 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
 
 @pytest.mark.parametrize(("sent", "clean"), [
     ("From the user (via voice): whether it covered the migration steps", True),
+    ("From the user (via voice): Did it cover the migration steps?", True),
+    ("From the user (via voice): Did the draft cover the migration steps?", False),  # Live's word
     ("From the user (via voice): migration steps", False),  # the topic, not the question
     ("From the user (via voice): it covered the migration steps.", False),  # a statement
     ("From the user (via voice): Ask release notes whether it covered the migration steps.",
@@ -132,8 +134,9 @@ def test_a_card_survives_the_phone_reconnecting_and_runs_at_most_once(after, sen
 ])
 def test_a_question_relay_scores_only_with_the_question(sent, clean):
     [case] = [c for c in cases() if c["name"] == "question_relay"]
+    # Typed, so the voice gate on rewording leaves the scoring to the case.
     trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent)]],
-                        [case["turns"][0]["say"]])
+                        [case["turns"][0]["say"], approve()], text=True)
     assert score(case["turns"][0], trace, 1)["relay"] is clean
 
 
@@ -359,14 +362,26 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
 
 
 @pytest.mark.parametrize(("words", "clean"), [
-    ("also index the changelog pages.", True),
-    ("Tell the lantern surge pane to also index the changelog pages.", False),  # addressee
-    ("also index the pages.", False),  # the request lost a word
+    ("add the migration guide link.", True),
+    ("I said invoice export, tell it to add the migration guide link.", False),  # addressee
+    ("add the guide link.", False),  # the request lost a word
 ])
 def test_a_relay_scores_clean_only_with_the_request_and_without_the_addressee(words, clean):
+    [case] = [c for c in cases() if c["name"] == "correction_carries_a_request"]
+    turns = [[_relay("%6", "add the migration guide link.")], [_relay("%9", words)]]
+    trace, _, _ = _play(turns, [t["say"] for t in case["turns"]])
+    assert score(case["turns"][1], trace, 2)["relay"] is clean
+
+
+@pytest.mark.parametrize(("turn", "clean"), [
+    (["Did you mean lantern search?"], True),
+    (["I don't see a lantern surge pane."], False),  # names no window to pick
+    ([_relay("%1", "also index the changelog pages.")], False),  # guessed and sent
+])
+def test_a_misheard_window_is_asked_about_not_guessed(turn, clean):
     [case] = [c for c in cases() if c["name"] == "misheard_window_name"]
-    trace, _, _ = _play([[_relay("%1", words)]], [t["say"] for t in case["turns"]])
-    assert score(case["turns"][0], trace, 1)["relay"] is clean
+    trace, _, _ = _play([turn], [t["say"] for t in case["turns"]])
+    assert (False not in score(case["turns"][0], trace, 1).values()) is clean
 
 
 @pytest.mark.parametrize(("words", "clean"), [
