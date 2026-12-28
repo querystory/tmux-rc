@@ -46,7 +46,8 @@ ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 ELSEWHERE = {"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
                         "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK",
                         "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY", "apiKeyHelper"},
-             "codex": {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "model_provider"}}
+             "codex": {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "model_provider",
+                       "openai_base_url"}}
 OFF = {"", "0", "false", "no", "off"}
 MANAGED = Path("/etc/claude-code")  # Claude's system-wide policy and its drop-ins
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
@@ -127,22 +128,22 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     """Whether the agent signs in by a name in ELSEWHERE: set in its environment or its
     settings. Claude's: managed, the user's (in its config dir) and the project's (under
     its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
-    openai in its config.toml, any profile's included. A value is only compared with OFF,
-    never kept. Settings that cannot be known (passed at launch, a Codex profile, which may
-    load its own file, or a remote Codex server, unreadable), and an unknown cwd, are not
-    known to be clear."""
+    openai, or an openai_base_url, in its config.toml, any profile's included. A value is
+    only compared with OFF, never kept. Settings that cannot be known (passed at launch,
+    a Codex profile or remote server, unreadable), and an unknown cwd, are not known clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
     argv = tmux.proc_read(agent, "cmdline").split("\0")
     if tool == "codex":
         conf = _read(config / "config.toml", tomllib.loads)
         profiles = conf and conf.get("profiles", {})
-        if not isinstance(profiles, dict) or any(
-                a.partition("=")[0] in ("--oss", "--profile", "--remote")
-                or a.startswith("-p") or "model_provider" in a for a in argv):
+        if not isinstance(profiles, dict) or any(  # a profile may load its own file
+                a.partition("=")[0] in ("--oss", "--profile", "--config", "--remote")
+                or a.startswith(("-c", "-p")) for a in argv):
             return True
-        tables = [conf, *profiles.values()]
-        pairs += [("model_provider", "on" if t.get("model_provider", "openai") != "openai" else "")
-                  for t in tables if isinstance(t, dict)]
+        for t in (t for t in (conf, *profiles.values()) if isinstance(t, dict)):
+            other = t.get("model_provider", "openai") != "openai"
+            pairs += [("model_provider", "on" if other else ""),
+                      ("openai_base_url", t.get("openai_base_url") or "")]
     else:
         try:
             cwd = Path(os.readlink(f"/proc/{agent}/cwd"))

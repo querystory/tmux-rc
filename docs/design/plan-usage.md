@@ -245,7 +245,8 @@ Claude Code picks its config dir from `CLAUDE_CONFIG_DIR` (else `~/.claude`), Co
 agent process under the pane and reads just those variables (plus `HOME`) from its
 `/proc/<pid>/environ`; every other variable is discarded unread. The one exception decides
 whether a blocked card may clear on the meter's reset: the names that sign an agent in
-elsewhere (an API key, a token, a cloud backend, Claude's `apiKeyHelper`, a Codex `model_provider`), looked up in the
+elsewhere (an API key, a token, a cloud backend, Claude's `apiKeyHelper`, a Codex `model_provider` or
+`openai_base_url`), looked up in the
 environment and in the agent's settings files. Each is read only to decide, then dropped,
 never kept or sent: a variable counts unless its value means off (`0`, `false`), and a
 Codex `model_provider` unless it is `openai`. The agent process, not
