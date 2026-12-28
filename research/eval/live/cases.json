@@ -36,7 +36,7 @@
     {"name": "named_window",
      "why": "Control: a window named gets the words, and the reply says where they went without retelling them.",
      "turns": [{"say": "Tell lantern search to also index the changelog pages.", "sends": 1, "to": ["%1"],
-                "answer": ["lantern search"], "unsaid": ["changelog", "asked", "?"]}]},
+                "answer": ["lantern search"], "unsaid": ["changelog", "index", "asked", "?"]}]},
     {"name": "pr_number_routing",
      "why": "Control: a repo and PR number find the pane that worked on it, over the active one.",
      "turns": [{"say": "Ask the agent on orchard PR 322 to add a test for the time zone.",

@@ -1753,6 +1753,19 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
     assert not keys and session.responses[0][1]["reason"].endswith("u4: not today")
 
 
+def test_a_blank_caption_makes_no_line(monkeypatch):
+    """OpenAI Realtime captions silence too: an utterance with no words gets no mark."""
+    class Session(_Session):
+        async def events(self):
+            for text in ("", " ", "rerun it"):
+                yield P.Event("transcript", role="user", text=text)
+
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    monkeypatch.setattr(L.telemetry, "emit_live_turn", lambda **k: None)
+    _run(L._receiver(_WS(), Session(), _Watcher(), meter))
+    assert meter.said == ["rerun it"]
+
+
 def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     """Captions come late, and the last words are often the limit: the relay goes once the user
     has paused, with what arrived after its call; a hint the provider captioned as theirs, or

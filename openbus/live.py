@@ -1933,7 +1933,7 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                 await websocket.send_json(
                     {"type": "audio", "data": base64.b64encode(ev.data).decode()})
             elif ev.kind == "transcript":
-                if ev.role == "user" and ev.text:  # Realtime captions silence as ""
+                if ev.role == "user" and ev.text.strip():  # Realtime captions silence too
                     meter.hear(ev.text, ev.new)
                 await _transcript(websocket, meter, ev.role, ev.text)
             elif ev.kind == "turn_complete":  # sent once its calls are answered
