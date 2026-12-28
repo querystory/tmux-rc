@@ -535,7 +535,7 @@ export class Composer {
       clearTimeout(timer);
       const { owner } = lastJob;
       let over = 0;
-      for (const job of waiting) if (job.owner.pending.has(job.placeholder)) { over++; job.owner.drop(job.placeholder); }
+      for (const job of waiting) if (job.owner.pending.has(job.placeholder)) { over++; leave(job.owner, job); }
       const count = (n, one, many) => n === 1 ? one : many.replace("#", n);
       const why = [
         over && limitMessage(owner.max, owner.images),
