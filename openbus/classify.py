@@ -200,14 +200,14 @@ def _input_end(visible: str, box: re.Match, ruled: bool) -> int:
     draft begun on a blank first row goes on to, blank rows included, up to the box's edge.
     A ruled box's (Claude Code's) edge is the first rule as wide as the one atop the box, so a
     shorter typed rule-like row is draft and the rules of the panels under it are not; with
-    no such rule, the last on screen. Any other box's (Codex's) is the last row on screen,
-    its footer."""
+    no such rule, the last on screen, and with none at all the screen's end, so every row
+    below counts as draft. Any other box's (Codex's) is the last row on screen, its footer."""
     rows = visible[box.end() + 1:].split("\n")
     shown = [i for i, r in enumerate(rows) if r.strip(" \t\xa0│")]
     rules = [i for i in shown if not rows[i].strip(" \t\xa0│╰╯─━")] if ruled else []
     top = len(["", *visible[:box.start()].split("\n")][-2].strip(" \t\xa0"))
     edge = next((i for i in rules if len(rows[i].strip(" \t\xa0")) == top),
-                (rules or shown or [0])[-1])
+                rules[-1] if rules else len(rows) if ruled else (shown or [0])[-1])
     end = stop = box.end()
     for i, row in enumerate(rows[:edge]):
         stop += len(row) + 1
@@ -1519,7 +1519,7 @@ def classify(  # noqa: PLR0913
             question["items"] = quoted
         if not _quoted(question.get("subject"), view):
             question.pop("subject", None)
-        # A question with no style is answered as text (models.py).
+        # A question with no style is answered as text.
         style, asked = question.get("answer_style", "text"), _question_prompt(question)
         # A menu answer is its row's digit, so a menu shows its prompt above its last option
         # row. A prompt only on that row ("1. Continue? [y/N]"), below it (a bare [y/N]
