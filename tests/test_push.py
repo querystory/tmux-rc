@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import os
 import queue
@@ -7,6 +8,7 @@ import subprocess
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 from py_vapid import Vapid
@@ -1334,11 +1336,18 @@ def test_two_panes_showing_one_agent_notify_once(rig):
     assert len(rig.payloads) == 1
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["saved", "save failed"])
 @pytest.mark.parametrize("snoozed", ["%1", "%2"])
-def test_a_snooze_on_either_pane_showing_one_agent_alerts_once_as_it_ends(rig, snoozed):
+def test_a_snooze_on_either_pane_showing_one_agent_alerts_once_as_it_ends(rig, snoozed, fails,
+                                                                          monkeypatch):
     both = showing_one_agent(rig)
     rig.settle(*both, scans=3)
-    rig.service.forget_turn(snoozed, rig.watcher.births[snoozed])
+    store, save = rig.service.store, rig.service.store._save
+    if fails:  # the snooze's save fails once: memory still forgets, keep() saves it later
+        monkeypatch.setattr(store, "_save", MagicMock(side_effect=OSError("full")))
+    with pytest.raises(OSError) if fails else contextlib.nullcontext():
+        rig.service.forget_turn(snoozed, rig.watcher.births[snoozed])
+    monkeypatch.setattr(store, "_save", save)
     # the other stays quiet meanwhile
     rig.settle(*(s for s in both if s["pane_id"] != snoozed), scans=3)
     assert len(rig.payloads) == 1

@@ -378,10 +378,10 @@ def _shown(pane: Pane) -> Pane:
     try:
         shows = {client: rest for client, *rest in (row.split("\t") for row in tmux.run(
             "list-clients", "-F", "#{client_pid}\t#{pane_pid}\t#{pane_title}\t"
-            "#{pane_current_command}").splitlines())}
+            "#{pane_current_command}").split("\n"))}
     except (OSError, ValueError, subprocess.SubprocessError):  # tmux gone or slow: no viewer
         return pane
-    if not (shown := next((shows[c] for c in clients if c in shows), None)):
+    if len(shown := next((shows[c] for c in clients if c in shows), ())) != 3:
         return pane
     pid, title, command = shown  # what codex_session tells Codex and its thread by
     return replace(pane, pid=pid, current_command=command, title=title)

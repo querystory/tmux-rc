@@ -241,14 +241,11 @@ class PushStore:
                 turns[pane] = turn
                 self._save_or_retry()
 
-    def forget(self, pane: str) -> str | None:
-        """Clear a pane's told-turn record so an expiring snooze can alert once more.
-        The turn it held."""
+    def forget(self, pane: str) -> None:
+        """Clear a pane's told-turn record so an expiring snooze can alert once more."""
         with self._lock:
-            turn = self._load()["turns"].pop(pane, None)
-            if turn is not None or self._unsaved:
+            if self._load()["turns"].pop(pane, None) is not None or self._unsaved:
                 self._save()  # if it fails, keep() retries it each pass
-            return turn
 
     def keep(self, panes: set[str]) -> None:
         """Forget the turns of panes gone (not in `panes`): what bounds the store."""
@@ -837,8 +834,9 @@ class PushManager:
             self._held.pop(key := f"{pane_id}:{birth}", None)
             for asked in [k for k in self._asked if k[0] == key]:  # its cooldowns too
                 self._asked.pop(asked, None)
-            if (turn := self.store.forget(key)) in self._sent:  # last: a save it cannot make raises
+            for turn in [t for t in self._sent if self.store.told(key, t)]:
                 self._sent.remove(turn)  # another pane showing it was told in its own name
+            self.store.forget(key)  # last: a save it cannot make raises
 
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
@@ -922,8 +920,7 @@ class PushManager:
         for pane, fp, question, same in candidates:
             pane_id, key, turn = pane["pane_id"], _pane_key(pane), pane.get("turn")
             if not question and (pane_id, pane.get("birth")) in self._ready:
-                with self.snooze_lock:
-                    self._told(key, turn)  # a plain turn ended: "Ready" was the news
+                self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
             if now - inputs[key][1] < ANSWERED_QUIET_SECONDS:  # the user has just answered
                 continue
