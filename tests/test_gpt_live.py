@@ -333,7 +333,7 @@ def test_duplicate_tool_call_stops_without_typing():
     async def run():
         s = session()
         s.seen_calls.add("call-1")
-        s.work.put_nowait(("delegation-1", [call()]))
+        s.work.put_nowait(("delegation-1", [call()], None))
         with pytest.raises(RuntimeError, match="duplicate input"):
             await s.execute()
         assert not s.ws.sent
@@ -357,6 +357,39 @@ def test_a_fleet_snapshot_replaces_the_backends_pane_state_instead_of_piling_up(
                for e in sent if e["type"] == "session.update"]
     assert len(prompts) == 2 and all(p.endswith(G.BACKEND_PROMPT) for p in prompts)
     assert '"quarry"' in prompts[1] and '"orchard"' not in prompts[1]
+
+
+def test_the_backend_has_the_users_lines_by_mark_after_the_panes():
+    """The backend passes the user's words on by a line's mark (live._quoted): a moment after
+    they speak, their lines follow the panes in its instructions, which a snapshot keeps."""
+    async def run():
+        s = session()
+        await s.send_context("[tmux update] current pane state: x")
+        s.meter.said[:] = ["check the logs", "then merge"]
+        await s._tell()
+        await s.send_context("[tmux update] current pane state: x")  # unchanged: not re-sent
+        return [e["session"]["delegation"]["responses"]["instructions"]
+                for e in s.ws.sent if e["type"] == "session.update"]
+
+    fleet, said = asyncio.run(run())
+    assert said == f"{fleet}\n\n{G.SAID}u1: check the logs\nu2: then merge"
+
+
+def test_a_handoff_ends_the_users_line_however_soon_they_speak_again():
+    """A follow-up said right after a request is handed off is a request of its own, with a mark
+    of its own, though no 1.5 s caption gap set it apart; the late rest of a word is not."""
+    said = {"type": "session.input_transcript.delta", "start_ms": 0, "end_ms": 400}
+    handoff = {"type": "session.delegation.created"}
+    for start, lines in [(600, ["merge it", "and tag it"]), (400, ["merge itand tag it"])]:
+        s = session([{**said, "delta": "merge it"}, handoff,
+                     {**said, "delta": "and tag it", "start_ms": start}])  # late: no gap
+        asyncio.run(drain(s))
+        assert s.meter.said == lines
+    s = session([{**said, "delta": "merge the chan"}, handoff,  # a late rest, then a request
+                 {**said, "delta": "ge.", "start_ms": 400, "end_ms": 500},
+                 {**said, "delta": "Ask docs", "start_ms": 950, "end_ms": 1200}])
+    asyncio.run(drain(s))
+    assert s.meter.said == ["merge the change.", "Ask docs"]
 
 
 def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):
@@ -466,7 +499,7 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
     assert said[2]["new_segment"]
     assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
-    assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
+    assert s.meter.said == ["hello", "again"]  # the lines a relay starts from, by mark
 
 
 def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
@@ -641,7 +674,7 @@ def test_full_tool_queue_reports_overload_without_running_more_actions():
         response("response.completed", response={"id": "r1", "output": []}),
     ])
     for _ in range(s.work.maxsize):
-        s.work.put_nowait(("delegation-1", [call()]))
+        s.work.put_nowait(("delegation-1", [call()], None))
     with pytest.raises(G.ProviderError, match=r"^GPT-Live: terminal_queue_full$"):
         asyncio.run(s.receive())
     assert not s.ws.sent
@@ -740,7 +773,7 @@ def test_one_delegation_types_into_one_pane(monkeypatch, typed):
                       ("delegation-1", [call("c1", {"pane_id": "%1", "text": "w"})]),
                       ("delegation-2", [call("c2", {"pane_id": "%2", "text": "x"})]),
                       ("delegation-1", [call("c3", {"pane_id": "%2", "text": "y"})])]:
-            s.work.put_nowait(batch)
+            s.work.put_nowait((*batch, None))
             await asyncio.wait_for(s.ws.continued.wait(), 1)  # the batch's continuation
             s.ws.continued.clear()
         await stop(worker)

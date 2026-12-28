@@ -5,7 +5,9 @@ keyless entry is never offered), the rate card riding on the entry, and — the 
 property shared with launchers — the WebSocket refusing any label the server did not
 offer, so the client can never pick a model id or backend of its own."""
 
+import asyncio
 import json
+from types import SimpleNamespace
 
 import pytest
 import starlette.websockets
@@ -258,3 +260,31 @@ def test_nothing_offered_greys_every_row_and_names_the_cause(monkeypatch):
     flash = next(m for m in v["live_models"] if m["label"] == "Gemini 3 Flash")
     assert flash["hint"].endswith("GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY")
     assert "key" in _refused(c, "/api/live-mode").reason
+
+
+def test_gemini_starts_the_users_line_only_at_a_finished_caption():
+    """Gemini captions a few words at a time, with nothing but its finished flag to say where
+    the user's words end: a split word or number stays whole however late its rest comes, and
+    words with no end marked share a line (the user's own, quoted together)."""
+    def heard(text, finished=None, *, turn=False):
+        said = SimpleNamespace(input_transcription=SimpleNamespace(text=text, finished=finished),
+                               output_transcription=None, interrupted=False, turn_complete=turn)
+        return SimpleNamespace(usage_metadata=None, tool_call=None, data=None, server_content=said)
+
+    replies = [heard("Turn off the U", turn=True), heard("SB drive", finished=True),
+               heard("Deploy 2."), heard("10 today")]
+
+    class Live:
+        async def receive(self):
+            for r in replies:
+                yield r
+            raise RuntimeError  # ends the test's read
+
+    async def read():
+        out = []
+        with pytest.raises(RuntimeError):
+            async for ev in P._GeminiSession(Live(), images=False).events():
+                out += [(ev.text, ev.new)] if ev.kind == "transcript" else []
+        return out
+    assert asyncio.run(read()) == [("Turn off the U", True), ("SB drive", False),
+                                   ("Deploy 2.", True), ("10 today", False)]

@@ -182,7 +182,7 @@ def test_a_new_message_supersedes_an_unanswered_card(monkeypatch):
     assert [f["ok"] for f in ws.sent if f["type"] == "decided"] == [None, None]
     assert answers == [{"status": "declined", "reason": L._DECLINED["superseded"]}] * 2
     assert typed == [] and meter.approvals == {} and not meter.superseded
-    assert ("user", "test") in s.history  # delivered, and answered as its own turn
+    assert ("user", "u1: test") in s.history  # delivered, and answered as its own turn
     assert _said(ws.sent) == ["Left it.", "Got it."]
 
 

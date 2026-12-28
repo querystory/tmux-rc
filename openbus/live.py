@@ -41,6 +41,7 @@ from . import (
     llm,
     plan_usage,
     push,
+    relay,
     scratch,
     scratch_sidecars,
     telemetry,
@@ -175,7 +176,12 @@ class _Meter:
         self.reached: dict = {}
         self.used: set[str] = set()  # panes an action reached this session (_stale)
         self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
-        self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
+        self.said: list[str] = []  # the user's caption lines this call, oldest first (relay)
+        self.seen: set[int] = set()  # the numbers of those the model was shown with their marks
+        self.saw: frozenset[int] | None = None  # those the reply making a call was shown
+        self.typed: set[int] = set()  # the numbers of lines they typed rather than said
+        self.speaking: int | None = None  # the index of their spoken line still captioning
+        self.spoke = 0.0  # when the user last said something (monotonic)
         self.started = time.monotonic()
         self._lines: list[str] = []
         # Extra OTel fields a provider adapter wants folded into each record (GPT-Live
@@ -189,6 +195,35 @@ class _Meter:
         if self.answered:
             self.request, self.answered = self.request + 1, False
         return self.request
+
+    def hear(self, words: str, new: bool = False, *, typed: bool = False) -> None:
+        """Keep the user's words as lines: a typed turn is one, and speech starts one where its
+        provider marks a new one (`new`), else goes on its own line, past any typed since."""
+        if typed or new or self.speaking is None:
+            self.said.append(words)
+            if typed:
+                self.typed.add(len(self.said))
+            self.speaking = self.speaking if typed else len(self.said) - 1
+        else:
+            self.said[self.speaking] += words
+        self.spoke = time.monotonic()
+
+    def lines(self, start: int = 0) -> tuple[str, list[int]]:
+        """The user's latest lines from index `start`, each after its mark, for a model to pick
+        `said` from, and their numbers: whoever shows them adds those to `seen`."""
+        marked, size = [], 0
+        for n in range(len(self.said), start, -1):
+            line = f"{relay.mark(n)}: {_flat(self.said[n - 1])}"
+            size += len(line) + bool(marked)  # and the line break between
+            if marked and size > SAID_CHARS:  # the newest goes, whatever its length
+                break
+            marked.insert(0, (n, line))
+        return "\n".join(line for _, line in marked), [n for n, _ in marked]
+
+    def show(self, start: int = 0) -> str:
+        text, numbers = self.lines(start)
+        self.seen.update(numbers)
+        return text
 
     def keep_images(self, images: list[tuple[str, bytes]]) -> None:
         """Number a delivered turn's images (a turn without any still ages the older ones)."""
@@ -480,7 +515,7 @@ _TEXT_NOTE = (
     "Keep them short and plain. Actions that change "
     "a pane (type_in_pane, press_key, resume_session, send_image_to_pane) are shown to the "
     "user to approve first; a declined one did not happen, so don't retry it unless the user "
-    "asks. Act first, then say briefly what you sent and where; don't narrate what you're "
+    "asks. Act first, then say briefly where it went; don't narrate what you're "
     "about to do before calling a tool, and never say what a pane did unless an update "
     "shows it. A [Current pane] line names the pane "
     "this conversation is on; only the one at the very end of a turn counts. A PENDING "
@@ -578,7 +613,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     request = meter.asking() if request is None else request
     # Pin an omitted image_number to the latest image NOW: the user approves the thumbnail
     # on the card, and a turn pasted while it waits must not change which image is sent.
-    call = fc
+    call, quoted = fc, None
     if fc.name == "send_image_to_pane" and isinstance(fc.args, dict):
         pinned = meter.image(fc.args.get("image_number"))
         if pinned:  # a bad or aged-out number stays as asked, and is refused at dispatch
@@ -589,8 +624,10 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
-        if known and (refused := _other_pane(meter, request, call)
-                                or _stale(meter, call, watcher) or await _honest(meter, call)):
+        if fc.name == "type_in_pane" and isinstance(fc.args, dict):
+            call, quoted = await _quoted(meter, fc, watcher)
+        if known and (refused := quoted or _other_pane(meter, request, call)
+                                or _stale(meter, call, watcher)):
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
@@ -1077,60 +1114,60 @@ async def _dispatch(
     return _sent(label, submitted=submitted)
 
 
-# How much of a relay labelled as the user's must be words they said: speech noise may drop out
-# and a misheard word may be fixed, but a brief the model wrote is not theirs. Words not heard
-# yet get HEARD_WAIT_SECONDS to arrive: the seam's providers (Gemini, OpenAI Realtime) keep
-# no order between the user's transcript and the model's tool calls.
-HEARD_SHARE = 0.8
-HEARD_WAIT_SECONDS = 1.5
-
-
-async def _honest(meter: _Meter, fc) -> dict | None:
-    """Refuse a voice relay labelled as the user's that does not carry their words, before
-    any card, with what they did say, so a retry has their words to send."""
-    text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
-    if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
-        return None
-    deadline = time.monotonic() + HEARD_WAIT_SECONDS
-    while _not_theirs(meter, text):
-        if time.monotonic() >= deadline:
-            said = " ".join("".join(meter.heard).split())[-300:]
-            return {"status": "rejected", "reason": (
-                "not the user's words as transcribed; what they said ends "
-                f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
-                "them yourself. Otherwise send their words after the label, and if that isn't "
-                "what they asked, ask them to say it again")}
+async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
+    """A type_in_pane with the user's words typed in by code from its `said` mark
+    (relay.message), or why it can't go. Asked to quote, a model tidies, shortens and adds its
+    own sentences under the user's label, so that label is code's alone. Spoken words go once
+    they pause, as a closing "but not today" can still be on its way; then a mark the model was
+    not shown, or any line it was not shown by then, is refused with the lines. Our own
+    "[tmux update]" among their spoken words is a provider captioning a hint: not theirs."""
+    args = dict(fc.args)
+    said, sees = args.pop("said", None), args.pop("sees", ())
+    text = args.get("text")
+    if said is None and not (isinstance(text, str) and text.lstrip().startswith("From the user")):
+        return fc, None
+    seen = frozenset(meter.seen if meter.saw is None else meter.saw)  # what the call went by
+    by = time.monotonic() + TALK_SECONDS
+    while not (text or meter.text) and time.monotonic() < meter.spoke + QUIET_SECONDS:  # no event
+        if time.monotonic() > by:
+            return fc, {"status": "rejected", "reason": "the user is still talking; send later"}
         await asyncio.sleep(0.1)
-    return None
+    if text or not _whole(seen, said, len(meter.said)):  # a new line may say where it goes
+        lines, newest = meter.show(), len(meter.said)
+        lost = said in [relay.mark(n) for n in range(1, newest + 1)] and not _whole(
+            meter.seen, said, newest)  # past what an excerpt holds
+        return fc, {"status": "rejected", "reason": (
+            "the model's own words under the user's label" if text else
+            "said names no line you were shown, or they said more since") + "; give said alone, "
+            f"the mark of their line to start from, and tmux-rc types theirs:\n{lines}" + (
+                "\nFrom that mark it is too long to show: ask them to say it again" * lost)}
+    digest = watcher.digest()
+    names = [name for d in digest for name in (
+        _pane_name(d, digest), d.get("label"), d.get("title"), d.get("window_name"),
+        *(f"{pr['repo']}#{pr['number']}" for pr in d.get("prs") or ()))]
+    if any("[tmux update]" in meter.said[n - 1] for n in range(int(said[1:]), len(meter.said) + 1)
+           if n not in meter.typed):
+        return fc, {"status": "rejected", "reason": "an update of ours was captioned among the "
+                    "user's words; ask them to say it again"}
+    try:
+        text = relay.message(meter.said, said, sees, [name for name in names if name])
+    except relay.RelayError as e:
+        return fc, {"status": "rejected", "reason": str(e)}
+    # On one line: send-keys types a line break as Enter, which would send a part early.
+    text = " ".join(filter(None, text.split("\n")))
+    if meter.text:  # typed in the chat; relay.message's label is for speech
+        text = text.replace("(via voice)", "(via text)", 1)
+    return ToolCall(fc.id, fc.name, {**args, "text": text}), None
 
 
-def _not_theirs(meter: _Meter, text: str) -> bool:
-    """Whether a voice relay labelled "From the user" carries words the user didn't say. Agents
-    take that label as the user's authority, and a voice backend that sees only a handoff
-    once sent its own briefs under it. An "(assistant's note: ...)" that ends the relay is the
-    model's by its own label, and a relay with no words of the user's before it is not theirs.
-    Whether the words keep the user's meaning is the model's
-    judgement; this only checks whose words they are. Fragments are joined both ways, since
-    some providers stream words split."""
-    label, colon, said = text.strip().partition(":")
-    if not colon or not label.startswith("From the user"):
-        return False
-    own, _, note = said.partition("(assistant's note")
-    if not _closes_last(note):  # a note ends the relay; anything after it is checked
-        own = said
-    words = _words(own)
-    heard = {*_words("".join(meter.heard)), *_words(" ".join(meter.heard))}
-    return not words or sum(w in heard for w in words) < HEARD_SHARE * len(words)
+def _whole(seen, said, newest: int) -> bool:
+    """Whether every line a quote from `said` would carry is among those `seen`."""
+    return said in [relay.mark(n) for n in seen] and seen.issuperset(
+        range(int(said[1:]), newest + 1))
 
 
-def _closes_last(text: str) -> bool:
-    """Whether the parenthesis already open before `text` closes at its very end."""
-    depth = 1
-    for i, ch in enumerate(text):
-        depth += (ch == "(") - (ch == ")")
-        if depth == 0:
-            return not text[i + 1:].strip()
-    return False
+SAID_CHARS = 6000  # of the latest lines a model is shown; a relay can start further back
+QUIET_SECONDS, TALK_SECONDS = 1.5, 10.0  # a pause that ends their words, and the longest wait
 
 
 def _held(held: push.Held) -> dict:
@@ -1163,11 +1200,13 @@ def _sent(label: str, *, submitted: bool = False) -> dict:
     """A delivered send. Not "done": the model read that as the work being done, and told the
     user what the pane was "now" doing before it had seen the pane react at all. A submitted
     one says so: told only "sent", Flash once asked to press Enter after a type_in_pane that
-    had already pressed it."""
+    had already pressed it. Told to say what it sent, the voice retold the user's words and
+    turned a "maybe" into a "should": it says only where they went."""
     return {"status": "sent", "pane": label, **({"submitted": True} if submitted else {}),
             "note": ("delivered and submitted with Enter, so don't press Enter again; "
                      if submitted else "delivered; ")
-            + "you haven't seen the pane react, so say only what you sent"}
+            + "you haven't seen the pane react, so say only that it went to this window, "
+            "without retelling what was typed"}
 
 
 def _send_failed(e: Exception, rec: dict, reason: str) -> dict:
@@ -1732,7 +1771,6 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.note(f"{role}: {text}")
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
-        meter.heard.append(text)
         meter.asking()
         meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
         meter.asked.clear()
@@ -1794,12 +1832,20 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
             elif text or images:
                 # The model reads each image's number off its turn, and names it in a tool call.
                 numbers = range(meter.image_total + 1, meter.image_total + len(images) + 1)
+                said = text
+                if text:  # with its mark, after any lines not shown (relay)
+                    earlier = meter.show(max(meter.seen, default=0))
+                    meter.hear(text, typed=True)
+                    meter.seen.add(n := len(meter.said))
+                    said = "\n".join(filter(None, [earlier, f"{relay.mark(n)}: {text}"]))
                 labelled = "\n".join(
-                    filter(None, [text, *(f"(image {n} attached)" for n in numbers)]))
+                    filter(None, [said, *(f"(image {n} attached)" for n in numbers)]))
                 try:  # handed over first: a chat session with a full queue refuses the turn
                     await (session.send_text(labelled, images) if images
-                           else session.send_text(text))
-                except asyncio.QueueFull:
+                           else session.send_text(labelled))
+                except asyncio.QueueFull:  # only a chat's, where no caption comes between
+                    if text:
+                        meter.said.pop()
                     busy = "Still answering earlier turns; not sent"
                     await websocket.send_json({"type": "error", "refused": True, "message": busy})
                     continue
@@ -1849,9 +1895,10 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
     """Model → client: voice audio, both transcripts, tool calls, barge-in. Also meters
     the session — takes each usage event into `meter` and emits a per-turn OTel record
     at every turn boundary. In voice a turn's calls and its end run in order off this loop,
-    so audio and the transcript a relay is checked against (_honest) keep arriving
+    so audio and the user's lines a relay quotes (_quoted) keep arriving
     meanwhile; a typed turn's words are in before its calls, and its frames keep order."""
     meter.superseded = False  # a reconnect drops the turn it belonged to
+    meter.seen.clear()  # and the new connection has been shown none of the user's lines
     meter.answered = True
     me, turn, failed = asyncio.current_task(), None, []  # turn: its latest step, run in order
     steps: set[asyncio.Task] = set()  # every step not yet done: one not started can't pass on
@@ -1890,6 +1937,8 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                 await websocket.send_json(
                     {"type": "audio", "data": base64.b64encode(ev.data).decode()})
             elif ev.kind == "transcript":
+                if ev.role == "user" and ev.text.strip():  # Realtime captions silence too
+                    meter.hear(ev.text, ev.new)
                 await _transcript(websocket, meter, ev.role, ev.text)
             elif ev.kind == "turn_complete":  # sent once its calls are answered
                 meter.answered = True

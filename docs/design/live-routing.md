@@ -65,14 +65,18 @@ where a send leaves the daemon:
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
   complete account of the user's PRs); no relay asks an agent to contact other panes;
-- a relay labelled as the user's must carry the user's words: at least 80% of the words
-  before any closing "(assistant's note: ...)" must be in what they said, and a relay
-  with none of their words, a note alone, counts as not theirs. Words not transcribed yet
-  get a moment to arrive. The refusal hands back the end of what the user said, so a
-  retry has their words to send, or asks them to say it again. A question the assistant
-  puts to an agent in its own words goes under its own label ("From the assistant").
-  The check runs before anything is shown or sent. Relabelling alone is not enough: a
-  paraphrase can drop a condition the user stated, whatever its label says;
+- the user's words reach an agent typed by code, never retyped by the model. An 80% word
+  check against the transcript came first; it still let the model add its own sentences
+  and turn a "maybe" into a "should" under the user's label, because most of the words
+  were theirs. Now the user's caption lines are numbered (u1, u2, ...) in GPT-Live's
+  backend instructions, and on typed turns; Gemini and OpenAI Realtime see spoken lines
+  only in a refusal or before a typed turn, so a relay with spoken lines they have not seen
+  takes them two tries, or more while the captions lag. The model names only the line to start from, and code sends everything
+  from there to the newest line, quoted, with the windows and PRs it points at named
+  from the app's own list. A start and an end were tried in Dive: the model picked an
+  end that dropped a closing "not today". Text the model writes under the user's label
+  is refused. A question the assistant puts to an agent in its own words goes under its
+  own label ("From the assistant");
 - every refusal, hold or cancel puts a one-line note on the phone ("Not sent to docs:
   one window per request"), because the voice may not say so: GPT-Live's stays quiet
   while its backend retries.
@@ -98,8 +102,9 @@ two that are about meaning (what a bare yes answers, when to relay a question) g
 prompt, where the model owns them. The only new UI is the note row, which the phone
 already draws.
 
-**Latency:** none added on the common path; a stale-window send waits for a spoken yes,
-which is the point. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
+**Latency:** a relay of the user's words waits for 1.5 s without a caption, so a closing
+limit still on its way goes along; a stale-window send waits for a spoken yes, which is the
+point. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
 model says why and the user names the pane. That is recoverable; a misplaced instruction
 in a live agent is not. **What it leaves open:** the backend can still pick the wrong
 fresh pane, and it still cannot run a multi-step dispatch (open a window, start an agent,
