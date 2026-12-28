@@ -100,21 +100,18 @@ OpenRouter has refused GPT-Live to accounts with no OpenAI key of their own atta
 does not check for one: it always offers the voice, connects, and explains a refusal if one
 comes, so it works unchanged the day OpenRouter stops refusing. No other voice model stands in.
 
-The voice's backend differs from the direct one. OpenAI's managed backend is refused to accounts
-that attach their own key, is capped at 16,384 characters of instructions, about our prompt
-before any pane, and cannot be given newer panes once the session starts. So the voice hands work
-to tmux-rc (client delegation), and the chat model does it: same prompt, same tools, same
-guarded dispatcher and audit. A handoff carries no task text, so the request is the transcript
-since the last one, up to the handoff's own time on the audio clock that captions carry too,
-so two quick requests keep their own words. In about half the handoffs measured that time is
-where the last word starts, so a word starting on it is in. A handoff with nothing new behind it
-is the voice repeating itself, and does nothing. Captions can trail the voice, so it is
-taken 0.4 s after the handoff or the last caption of it, whichever is later; if they are still
-landing 1.5 s after its turn comes, the user is asked to say it again, since half a request can
-be the opposite of the whole. The words go as they were heard, each caption with its times:
-whether one the voice talked over goes on in the next, or answers a question, is the model's to
-judge, which it does better than a rule about gaps. Requests are worked one at a time, in order,
-and each answer goes back for the voice to say. The voice gets no pane hints here:
+The voice's backend differs from the direct one. OpenRouter refuses OpenAI's managed backend to
+accounts that attach their own key, caps it at 16,384 characters of instructions (about our
+prompt before any pane), and gives it no newer panes once a call starts. So the voice hands work
+to tmux-rc (client delegation), and the chat model does it: same prompt, tools, guarded
+dispatcher and audit.
+
+A handoff says only that something was asked. The request is everything said since the last one,
+taken 0.4 s after the user's words stop coming, since the last of them trail the handoff. With
+nothing new said, nothing is done. Slicing the transcript by the handoff's time on the audio
+clock was tried instead: it kept two overlapping requests apart, but could cut the last word
+off, and needed a rule for every caption that came late or untimed. The cost of this one is that
+someone who talks on without a pause waits until they do. The voice gets no pane hints here:
 GPT-Live has captioned one as the user's words, and those are what this backend acts on.
 
 The cost is $0.05/min plus the price OpenRouter reports for each backend call. What it gives

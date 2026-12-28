@@ -77,9 +77,9 @@ def openrouter_endpoint(model: str) -> ClassifierEndpoint | None:
                               model if "/" in model else f"google/{model}", key)
 
 
-def openrouter_system(text: str) -> dict:
-    """The system message, marked for caching: Gemini there caches nothing unasked, and the
-    parser's prompt is most of what a pane read costs."""
+def cached_system(text: str) -> dict:
+    """OpenRouter's system message, marked for caching: Gemini there caches nothing unasked, and
+    the parser's prompt is most of what a pane read costs."""
     return {"role": "system", "content": [
         {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]}
 
@@ -149,16 +149,24 @@ def _count(data, key: str) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
-def openrouter_failed(result: dict) -> None:
-    """Raise what OpenRouter put in a 200: an upstream failure, once it had begun to answer."""
-    if error := result.get("error"):
-        code = error.get("code") if isinstance(error, dict) else None
-        raise ClassifierHTTPError(code if type(code) is int else 502)
-
-
-def openrouter_cost(result: dict) -> float:
-    cost = (result.get("usage") or {}).get("cost")
-    return float(cost) if type(cost) in (int, float) else 0.0
+def chat(endpoint: ClassifierEndpoint, payload: dict, timeout: float) -> tuple[dict, tuple]:
+    """One Chat Completions request: the reply's message, and its usage as in complete()."""
+    headers = {"Authorization": f"Bearer {endpoint.key}"} if endpoint.key else {}
+    result = _post(endpoint, "/chat/completions", {"model": endpoint.model, **payload},
+                   headers, timeout)
+    routed = endpoint.api == "openrouter"
+    if routed and (error := result.get("error")):  # in a 200: it failed once it had begun
+        raise ClassifierHTTPError(_count(error, "code") or 502)
+    try:
+        message = result["choices"][0]["message"]
+    except (KeyError, TypeError, IndexError):
+        message = None
+    usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    prompt = _count(usage, "prompt_tokens")
+    cached = min(prompt, _count(usage.get("prompt_tokens_details"), "cached_tokens"))
+    cost = (usage.get("cost") or 0.0,) if routed else ()
+    return message if isinstance(message, dict) else {}, (
+        prompt, cached, _count(usage, "completion_tokens"), *cost)
 
 
 def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
@@ -167,12 +175,11 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
     """The answer and its usage: tokens in, cached and out, then OpenRouter's own price in USD
     where it is the endpoint. `thinking` is an effort level, for OpenRouter alone."""
     image = b64encode(image_png).decode("ascii") if image_png is not None else None
-    messages, cost = [], ()
+    messages = []
     payload = {"model": endpoint.model, "messages": messages, "temperature": 0}
-    routed = endpoint.api == "openrouter"
     if endpoint.api != "anthropic":
         if system is not None:
-            messages.append(openrouter_system(system) if routed
+            messages.append(cached_system(system) if endpoint.api == "openrouter"
                             else {"role": "system", "content": system})
             payload["response_format"] = {"type": "json_object"}
         content = text if image is None else [
@@ -180,23 +187,10 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image}"}},
         ]
         messages.append({"role": "user", "content": content})
-        if routed and thinking:
+        if thinking:
             payload["reasoning"] = {"effort": thinking}
-        headers = {"Authorization": f"Bearer {endpoint.key}"} if endpoint.key else {}
-        result = _post(endpoint, "/chat/completions", payload, headers, timeout)
-        if routed:
-            openrouter_failed(result)
-        try:
-            answer = result["choices"][0]["message"]["content"]
-        except (KeyError, TypeError, IndexError):
-            answer = None
-        usage = result.get("usage")
-        prompt = _count(usage, "prompt_tokens")
-        details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
-        cached = min(prompt, _count(details, "cached_tokens"))
-        output = _count(usage, "completion_tokens")
-        if routed:
-            cost = (openrouter_cost(result),)
+        message, usage = chat(endpoint, payload, timeout)
+        answer = message.get("content")
     else:
         if system is not None:
             payload["system"] = system
@@ -220,8 +214,7 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         prompt = (
             _count(usage, "input_tokens") + _count(usage, "cache_creation_input_tokens") + cached
         )
-        output = _count(usage, "output_tokens")
-    usage = prompt, cached, output, *cost
+        usage = prompt, cached, _count(usage, "output_tokens")
     if not isinstance(answer, str) or not answer.strip():
         e = InvalidCompletionError()
         e.usage = usage

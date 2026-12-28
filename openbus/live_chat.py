@@ -20,8 +20,6 @@ import logging
 from asyncio import Queue
 from collections import deque
 
-import httpx
-
 from . import llm, llm_compatible
 from .live_providers import Event, LiveModel, Split, ToolCall, Unreachable, _args, tools
 
@@ -153,8 +151,8 @@ class _Chat:
                 except Unreachable:
                     raise
                 except Exception as e:
-                    code = next((c for k in ("status_code", "code", "status")
-                                 if (c := getattr(e, k, None))), None)
+                    code = (getattr(e, "status_code", None) or getattr(e, "code", None)
+                            or getattr(e, "status", None))
                     if code in _FATAL:
                         raise Unreachable(
                             f"{self.model.label}: {self.model.model} refused (HTTP {code})"
@@ -306,9 +304,8 @@ class _OpenRouter(_Chat):
     """A chat model over OpenRouter's Chat Completions. Also what works for the voice when
     GPT-Live is reached there (gpt_live.Relayed)."""
 
-    def __init__(self, model: LiveModel, system: str, client) -> None:
+    def __init__(self, model: LiveModel, system: str) -> None:
         super().__init__(model, system)
-        self._client = client
         self._tools = [{"type": "function", "function": d} for d in tools()]
         self.cost = 0.0
 
@@ -323,28 +320,23 @@ class _OpenRouter(_Chat):
         self.history.append({"role": "assistant", "content": text})
 
     async def _complete(self, *, tools: bool = True):
-        r = await self._client.post("/chat/completions", json={
-            "model": self.model.model, "tools": self._tools,
-            "tool_choice": "auto" if tools else "none",
-            "messages": [llm_compatible.openrouter_system(self.system), *self.history]})
-        if said := llm_compatible.OPENROUTER_SAYS.get(r.status_code):
-            raise Unreachable(said)
-        if not r.is_success:
-            raise llm_compatible.ClassifierHTTPError(r.status_code)
-        result = r.json()
-        llm_compatible.openrouter_failed(result)
-        message = result["choices"][0]["message"]
+        try:
+            message, (prompt, cached, out, cost) = await asyncio.to_thread(
+                llm_compatible.chat, llm_compatible.openrouter_endpoint(self.model.model), {
+                    "tools": self._tools, "tool_choice": "auto" if tools else "none",
+                    "messages": [llm_compatible.cached_system(self.system), *self.history]}, 60)
+        except llm_compatible.ClassifierHTTPError as e:
+            if said := llm_compatible.OPENROUTER_SAYS.get(e.status):
+                raise Unreachable(said) from None
+            raise
         reply = message.get("content") or ""
         calls = [ToolCall(c["id"], c["function"]["name"],
                           _args(c["function"].get("arguments") or "{}"))
                  for c in message.get("tool_calls") or []]
         if reply or calls:
             self.history.append(message)  # whole, so its reasoning rides back
-        self.cost += llm_compatible.openrouter_cost(result)
-        u = result.get("usage") or {}
-        cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
-        return reply, calls, Split(u.get("prompt_tokens", 0) - cached,
-                                   u.get("completion_tokens", 0), 0, 0, cached, 0)
+        self.cost += cost
+        return reply, calls, Split(prompt - cached, out, 0, 0, cached, 0)
 
     def _results(self, answers) -> None:
         self.history += [{"role": "tool", "tool_call_id": c.id, "content": json.dumps(p)}
@@ -359,10 +351,6 @@ async def open_session(model: LiveModel, system_prompt: str):
         async with anthropic.AsyncAnthropic() as client:
             yield _Claude(model, system_prompt, client)
     elif model.backend == "openrouter-chat":
-        async with httpx.AsyncClient(
-            base_url=llm_compatible.OPENROUTER_URL, timeout=60,
-            headers={"Authorization": f"Bearer {llm_compatible.openrouter_key()}"},
-        ) as client:
-            yield _OpenRouter(model, system_prompt, client)
+        yield _OpenRouter(model, system_prompt)
     else:
         yield _Gemini(model, system_prompt)

@@ -111,17 +111,11 @@ class _LiveUsage:
         self.rates = rates
         self.split = live_providers.Split(*[0] * len(rates))
         self.billed: float | None = None
-        self.before = 0.0  # billed on connections since replaced
 
     def set(self, split: live_providers.Split, billed: float | None = None) -> None:
         """Take the provider's latest CUMULATIVE Split, and its own price where it says one:
         overwrite, don't sum: the last event of a connection carries its totals."""
         self.split, self.billed = live_providers.Split(*split), billed
-
-    def reconnected(self) -> None:
-        """A new connection's price starts from nothing: keep what the last one came to."""
-        if self.billed is not None:
-            self.before, self.billed = self.cost(), 0.0
 
     @property
     def cached(self) -> int:
@@ -141,7 +135,7 @@ class _LiveUsage:
 
     def cost(self) -> float:
         if self.billed is not None:
-            return self.before + self.billed
+            return self.billed
         return sum(n / 1e6 * rate for n, rate in zip(self.split, self.rates, strict=True))
 
 
@@ -1879,7 +1873,6 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # reconnected session answering/acting on minutes-old screen state.
             prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
             async with live_providers.connect(model, prompt) as session:
-                meter.usage.reconnected()
                 logger.info(
                     "[live] session up (model=%s via %s, actor=%s)",
                     model.model, model.backend, meter.actor,

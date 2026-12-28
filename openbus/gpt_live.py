@@ -17,7 +17,7 @@ import os
 import re
 import textwrap
 import time
-from contextlib import asynccontextmanager, nullcontext
+from contextlib import asynccontextmanager
 
 import websockets
 
@@ -54,9 +54,6 @@ OPENROUTER_SAYS = {
                   "~/.config/tmux-rc/openai.env and restart to go direct",
     "credit_balance_exhausted": "The OpenAI key attached to your OpenRouter account has no credit "
                                 "left. Top it up at platform.openai.com",
-    "phone_too_slow": "The phone's connection could not keep up with the call. Start a new one",
-    "voice_time_missing": "The voice service lost its place, so your last request may not have "
-                          "been done. Start a new call and say it again",
 }
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
@@ -170,12 +167,6 @@ def tool_definitions():
     return [{"type": "function", "strict": False, **tool} for tool in live_providers.tools()]
 
 
-def clock(event, key):
-    """Where an event sits on the session's audio clock, in ms, or None if it doesn't say."""
-    at = event.get(key)
-    return at if type(at) in (int, float) and 0 <= at < math.inf else None
-
-
 class Usage:
     """Voice duration snapshots + backend usage per response; never price seconds as tokens."""
 
@@ -194,8 +185,6 @@ class Usage:
         self.final = False
         self.seen = set()
         self.long_context_pricing = backend == BACKEND
-        if backend is None:  # priced by who serves it (relayed), so by no rates of ours
-            return
         # A backend override must carry its own rates, rather than silently use Luna's.
         defaults = ("0.2", "0.02", "1.2") if backend == BACKEND else (None,) * 3
         self.rates = []
@@ -421,11 +410,11 @@ class Session:
                 "session.output_transcript.delta",
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
-                self.said(role, event)
-                start = clock(event, "start_ms") or 0
+                self.said(role, event["delta"])
+                start = event.get("start_ms", 0)
                 # Display grouping only: never use transcript timing to trigger tools.
                 new = start - self.caption_end.get(role, start) > 1500
-                self.caption_end[role] = clock(event, "end_ms") or start
+                self.caption_end[role] = event.get("end_ms", start)
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
@@ -440,7 +429,7 @@ class Session:
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
                 self.meter.rec.event("handoff", provider_event=event)
-                self.handed_off(event)
+                self.handed_off(event["delegation"]["id"])
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")
@@ -490,10 +479,10 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
-    def said(self, role, event):
+    def said(self, role, words):
         """Words of the conversation: the managed backend is given them by GPT-Live itself."""
 
-    def handed_off(self, event):
+    def handed_off(self, delegation):
         """A delegation: the managed backend has already begun on it."""
 
     async def execute(self):
@@ -542,21 +531,14 @@ class Session:
 
 
 class Phone:
-    """The browser, its messages queued: a slow one then never holds up reading the voice
-    service, whose silence is what says a request is whole (Relayed)."""
-
-    MAX = 1000
+    """The browser, sent to in order but never waited for: a slow one would hold up the user's
+    next words, and a request would look whole without them (Relayed)."""
 
     def __init__(self, browser):
         self.browser, self.queue = browser, asyncio.Queue()
 
     async def send_json(self, message):
-        if self.queue.qsize() >= self.MAX:
-            raise ProviderError({"code": "phone_too_slow"})
         self.queue.put_nowait(message)
-
-    async def receive_json(self):
-        return await self.browser.receive_json()
 
     async def deliver(self):
         while True:
@@ -564,33 +546,27 @@ class Phone:
 
 
 class Relayed(Session):
-    """GPT-Live with the work done here (client delegation), by a chat model (live_chat): how
-    it runs through OpenRouter, whose managed backend holds 16,384 characters of instructions,
-    less than the prompt and one screen, and keeps the panes as they stood at the start.
+    """GPT-Live with the work done here (client delegation), by a chat model: how it runs through
+    OpenRouter, which gives its managed backend too little room for our prompt, and no news of
+    the panes once a call has begun (docs/design/live-mode.md).
 
-    A handoff carries no task text, so its request is what was said since the one before it, up
-    to its own place on the audio clock, which the captions are stamped with too: as often as
-    not that is where the last word it covers starts. The chat model keeps the rest as its own
-    history."""
+    A handoff says only that something was asked. The request is everything said since the last
+    one, taken once the user's words have stopped coming: the last of them trail the handoff."""
 
-    # Captions trail the voice: a request's are in once none has landed for this long since
-    # its handoff.
     SETTLED_SECONDS = 0.4
-    REQUEST = ("[Voice conversation since the last request, as transcribed: a caption a line, "
-               "with the milliseconds it was spoken at. Do what the user asks for in it. A "
-               "sentence, a word or a path often runs over into the same speaker's next line, "
-               "also when the other talks over it: read those as one, joined exactly as quoted.]")
-    UNHEARD = ("This request was not heard clearly, so nothing was done. If the one before it "
-               "doesn't cover it, ask the user to say it again.")
-    REPEATED = ("Nothing new was said since the last request, so this did nothing more: that "
-                "request's result covers it. Don't bring this up with the user.")
+    REQUEST = ("[Voice conversation since the last request, as transcribed. Do what the user asks "
+               "for in it. A sentence, a word or a path often runs over into the same speaker's "
+               "next line when the other talks over it: read those as one, joined exactly as "
+               "quoted.]")
+    UNHEARD = ("Nothing more was heard, so nothing was done. If the request before this one covers "
+               "it, say nothing about it; if not, ask the user to say it again.")
     APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
 
-    def __init__(self, ws, browser, watcher, meter, chat):
-        super().__init__(ws, browser, watcher, meter)
-        self.chat = chat
-        self.dialog = []  # captions no request has taken: (start, role, words, landed, end)
-        self.taken = -1  # the clock up to which requests have been taken
+    def __init__(self, ws, browser, watcher, meter, instructions):
+        super().__init__(ws, Phone(browser), watcher, meter)
+        self.chat = live_chat._OpenRouter(live_providers.OPENROUTER_CHAT, instructions)  # noqa: SLF001 - its other user
+        self.dialog = []  # [role, words] no request has taken yet
+        self.quiet = 0.0  # seconds since the user's last words landed
 
     async def send_text(self, text, images=()):
         if not self.closing:
@@ -609,58 +585,32 @@ class Relayed(Session):
         """None here: a hint can come back transcribed as the user's words (Session._hint), and
         those words are what the chat model acts on. It has the panes itself."""
 
-    def said(self, role, event):
-        start = clock(event, "start_ms")
-        if start is None and role == "user":
-            raise ProviderError({"code": "voice_time_missing"})
-        if start is not None and start > self.taken:  # else a straggler: its request has gone
-            self.dialog.append(
-                (start, role, event["delta"], time.monotonic(), clock(event, "end_ms")))
+    def said(self, role, words):
+        if self.dialog and self.dialog[-1][0] == role:
+            self.dialog[-1][1] += words
+        else:
+            self.dialog.append([role, words])
+        if role == "user":
+            self.quiet = 0.0
 
-    async def receive(self):
-        try:
-            await super().receive()
-        finally:
-            self.closing = True  # whatever stopped it, no request is begun after
+    def handed_off(self, delegation):
+        self.work.put_nowait((delegation, None, ()))
 
-    def handed_off(self, event):
-        # As in said: without its place, whose words are whose can't be told from here on, so
-        # the call ends rather than act on a guess.
-        if (at := clock(event, "offset_ms")) is None:
-            raise ProviderError({"code": "voice_time_missing"})
-        try:
-            self.work.put_nowait((event["delegation"]["id"], (at, time.monotonic()), ()))
-        except asyncio.QueueFull:
-            raise ProviderError({"code": "terminal_queue_full"}) from None
+    async def _request(self):
+        """What was asked, whole, or None if the user said nothing."""
+        def asked():
+            return any(role == "user" and words.strip() for role, words in self.dialog)
 
-    async def _request(self, at, received):
-        """What was said by `at`, and whether it can be acted on. Not if the user is not in it, or
-        their words were still coming in at the deadline: half a request may be the opposite of
-        the whole. The text is then what to answer."""
-        def settled():
-            landed = [when for start, role, words, when, _ in self.dialog
-                      if role == "user" and start <= at and words.strip()]
-            return landed and (min(time.monotonic(), deadline) - max(landed[-1], received)
-                               >= self.SETTLED_SECONDS)
-
-        deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
-        while not (whole := settled()):
-            if time.monotonic() >= deadline:
-                break
+        self.quiet = 0.0
+        while self.quiet < (self.SETTLED_SECONDS if asked() else live.HEARD_WAIT_SECONDS):
             await asyncio.sleep(0.05)
-        if whole == [] and self.taken >= 0:  # the voice handed the last one over twice
-            return self.REPEATED, False  # words still to come stay for the next request
-        mine = [line for line in self.dialog if line[0] <= at]
-        self.dialog = [line for line in self.dialog if line[0] > at]
-        self.taken = max(self.taken, at)
-        if not whole:
-            return self.UNHEARD, False
-        # Which captions belong together, after a pause or a talk-over, is the model's to judge.
+            self.quiet += 0.05  # not the clock's: a stalled loop has not heard what is waiting
+        if not asked():
+            return None
+        lines, self.dialog = self.dialog, []
         return self.REQUEST + "".join(
-            f"\n[{start}-{'?' if end is None else end}] "
-            f"{'User' if role == 'user' else 'Voice assistant'}: "
-            f"{json.dumps(words, ensure_ascii=False)}"
-            for start, role, words, _, end in sorted(mine, key=lambda line: line[0])), True
+            f"\n{'User' if role == 'user' else 'Voice assistant'}: "
+            f"{json.dumps(words, ensure_ascii=False)}" for role, words in lines)
 
     async def _say(self, delegation, text):
         for part in textwrap.wrap(text, self.APPEND_CHARS):
@@ -673,29 +623,24 @@ class Relayed(Session):
             delegation, text, images = await self.work.get()
             if delegation is None:  # typed: a request of its own (live._Meter.asking)
                 self.meter.answered = True
-            else:  # until now, its place on the clock
-                text, whole = await self._request(*text)
-                if not whole:
-                    await self._say(delegation, text)
-                    continue
-            if self.closing:
-                return
+            elif not (text := await self._request()):
+                await self._say(delegation, self.UNHEARD)
+                continue
             await self.chat.send_text(text, images)
-            reply = []
+            reply = ""
             async for event in events:
                 if event.kind == "tool_call":
                     self.meter.note(f"[typed] {event.call.args}")
                     await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
                         self.browser, self, event.call, self.watcher, self.meter, delegation)
                 elif event.kind == "transcript":
-                    reply.append(event.text)
+                    reply += event.text
                 elif event.kind == "usage":
                     self.meter.usage.relayed(event.usage, event.cost)
                 elif event.kind == "turn_complete":
                     break
-            said = "".join(reply)
-            self.meter.rec.event("backend", delegation_id=delegation, text=said)
-            await self._say(delegation, said)
+            self.meter.rec.event("backend", delegation_id=delegation, text=reply)
+            await self._say(delegation, reply)
             self.meter.end_turn()
 
 
@@ -716,22 +661,17 @@ async def _run(browser, watcher, meter):
     if not key:  # an error, not a stop: the user's parked cards outlive it
         raise live_providers.Unreachable(
             "Set OPENAI_API_KEY in ~/.config/tmux-rc/openai.env and restart.")
-    worker = live_providers.OPENROUTER_CHAT
-    backend = worker.model if relayed else os.environ.get("TMUXRC_GPT_LIVE_BACKEND", BACKEND)
+    backend = (live_providers.OPENROUTER_CHAT.model if relayed
+               else os.environ.get("TMUXRC_GPT_LIVE_BACKEND", BACKEND))
     # meter.model is already the picked entry (live.live_mode built the meter from it), and the
     # provider it names is what the shared emit path reports — passing "provider" here
     # too would collide with that keyword argument.
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
-    meter.usage = Usage(None if relayed else backend)
+    meter.usage = Usage(BACKEND if relayed else backend)
     await browser.send_json({"type": "status", "status": "connecting"})
     instructions = await asyncio.to_thread(backend_instructions, watcher)
-    async with (
-        live_chat.open_session(worker, instructions) if relayed else nullcontext() as chat,
-        _connect(key, OPENROUTER_URL if relayed else URL) as ws,
-    ):
-        if relayed:
-            browser = Phone(browser)
-        session = (Relayed(ws, browser, watcher, meter, chat) if relayed
+    async with _connect(key, OPENROUTER_URL if relayed else URL) as ws:
+        session = (Relayed(ws, browser, watcher, meter, instructions) if relayed
                    else Session(ws, browser, watcher, meter))
         await session.send(
             {
@@ -778,7 +718,7 @@ async def _run(browser, watcher, meter):
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
             ]
             if relayed:
-                tasks.append(asyncio.create_task(browser.deliver()))
+                tasks.append(asyncio.create_task(session.browser.deliver()))
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()

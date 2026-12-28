@@ -1095,23 +1095,6 @@ def test_run_session_reconnects_when_the_provider_stream_ends(monkeypatch):
     assert _statuses(ws).count("reconnecting") == 1
 
 
-def test_a_providers_own_price_adds_up_over_reconnects(monkeypatch):
-    """Each connection's price starts from nothing, and may pass the last one's."""
-    class Billed(_Session):
-        def __init__(self, cost):
-            super().__init__()
-            self.cost = cost
-
-        async def events(self):
-            yield P.Event("usage", usage=P.Split(*[0] * 6), cost=self.cost)
-
-    meter = L._Meter("s", "a", P.OPENROUTER_CHAT, text=True)
-    _run_session(monkeypatch, _ScriptedWS([_SILENT] * 4 + [{"action": "stop"}]),
-                 *(_Connect(Billed(cost)) for cost in (0.25, 0.5)), _Connect(_Session()),
-                 meter=meter, receiver=lambda *a, real=L._receiver: real(*a))
-    assert meter.usage.cost() == 0.75
-
-
 @pytest.mark.parametrize(("code", "level"), [(1005, logging.INFO), (1012, logging.INFO),
                                              (1006, logging.WARNING)])
 def test_run_session_websocket_disconnect_does_not_reconnect(monkeypatch, caplog, code, level):
