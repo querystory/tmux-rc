@@ -262,6 +262,20 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
         ("d1", "Done."), ("d2", "Done."), (None, "Done."), ("d3", s.UNHEARD)]
 
 
+def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypatch):
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
+    s = relayed(Client())
+    s.said("user", "run the check", 0, new=True)
+
+    async def go():
+        assert await s._request(900) is None  # still inside the settling time at the deadline
+        s.said("user", " in staging", 500, new=False)  # its own late words, not the next one's
+        s.said("user", "what changed?", 1000, new=True)
+        s.SETTLED_SECONDS = 0
+        return await s._request(1900)
+    assert asyncio.run(go()) == s.REQUEST + "\nUser: what changed?"
+
+
 def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):
     s = relayed(Client())
     monkeypatch.setattr(G, "backend_instructions", lambda _watcher: "the panes now")

@@ -101,7 +101,8 @@ to tmux-rc (client delegation), and the chat model does it: same prompt, same to
 guarded dispatcher and audit. A handoff carries no task text, so the request is the transcript
 since the last one, up to the handoff's own time on the audio clock, which every caption
 carries too: two quick requests keep their own words. It is taken once no caption has landed
-for 0.4 s, since captions trail the voice.
+for 0.4 s, since captions trail the voice; words still coming in after 1.5 s mean the user is
+asked to say it again, since half a request can be the opposite of the whole.
 The answer goes back for the voice to say. Requests are worked one at a time, in order. The
 voice gets no pane hints here: GPT-Live has captioned one as the user's words, and here those
 words are what the backend acts on.

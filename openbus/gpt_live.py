@@ -541,14 +541,15 @@ class Relayed(Session):
     SETTLED_SECONDS = 0.4
     REQUEST = ("[Voice conversation since the last request, as transcribed. Do what the user "
                "asks for in it.]")
-    UNHEARD = ("Nothing new was heard with this request. If the one before it doesn't cover it, "
-               "ask the user to say it again.")
+    UNHEARD = ("This request was not heard clearly, so nothing was done. If the one before it "
+               "doesn't cover it, ask the user to say it again.")
     APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
 
     def __init__(self, ws, browser, watcher, meter, chat):
         super().__init__(ws, browser, watcher, meter)
         self.chat = chat
-        self.dialog, self.said_at = [], 0.0  # captions no request has taken: (start, role, words)
+        self.dialog = []  # captions no request has taken: (start, role, words, when it landed)
+        self.taken = 0  # the clock up to which requests have been taken
 
     async def send_text(self, text, images=()):
         if not self.closing:
@@ -568,35 +569,36 @@ class Relayed(Session):
         those words are what the chat model acts on. It has the panes itself."""
 
     def said(self, role, words, start, *, new):
-        self.dialog.append((start, role, f"\n{words}" if new else words))
-        self.said_at = time.monotonic()
+        if start >= self.taken:  # else a straggler: its request has gone without it
+            self.dialog.append((start, role, f"\n{words}" if new else words, time.monotonic()))
 
     def handed_off(self, event):
-        # With no place given, all that was said by now is its own.
-        at = event.get("offset_ms", max((start for start, *_ in self.dialog), default=0) + 1)
         try:
-            self.work.put_nowait((event["delegation"]["id"], at, ()))
+            self.work.put_nowait((event["delegation"]["id"], event.get("offset_ms", 0), ()))
         except asyncio.QueueFull:
             raise ProviderError({"code": "terminal_queue_full"}) from None
 
     async def _request(self, at):
-        """What was said before `at`, or None if the user is not in it."""
-        def heard():
-            return any(role == "user" and start < at and words.strip()
-                       for start, role, words in self.dialog)
+        """What was said before `at`, or None if the user is not in it, or their words were
+        still coming in at the deadline: half a request may be the opposite of the whole."""
+        def settled():
+            landed = [when for start, role, words, when in self.dialog
+                      if role == "user" and start < at and words.strip()]
+            return landed and time.monotonic() - landed[-1] >= self.SETTLED_SECONDS
+
         deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
-        while not heard() or time.monotonic() - self.said_at < self.SETTLED_SECONDS:
+        while not (whole := settled()):
             if time.monotonic() >= deadline:
                 break
             await asyncio.sleep(0.05)
-        if not heard():
-            return None
         mine = [line for line in self.dialog if line[0] < at]
         self.dialog = [line for line in self.dialog if line[0] >= at]
+        self.taken = max(self.taken, at)
         return self.REQUEST + "".join(
             f"\n{'User' if role == 'user' else 'Voice assistant'}: "
-            + "".join(words for *_, words in lines).strip()
-            for role, lines in itertools.groupby(mine, key=lambda line: line[1]))
+            + "".join(line[2] for line in lines).strip()
+            for role, lines in itertools.groupby(mine, key=lambda line: line[1])
+        ) if whole else None
 
     async def _say(self, delegation, text):
         for part in textwrap.wrap(text, self.APPEND_CHARS):
