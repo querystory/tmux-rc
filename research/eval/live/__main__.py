@@ -156,7 +156,7 @@ def _clock(h: str) -> bool:
         canonical = time.strftime("%H:%M", time.strptime(at, "%H:%M")) == at
     except ValueError:
         return False
-    return canonical and day[:1] == "+" and day[1:].isdigit() and day[1:] == str(int(day[1:]))
+    return canonical and day in {f"+{d}" for d in range(server.MAX_SNOOZE_SECONDS // 86400)}
 
 
 def _invalid(every: list) -> str | None:

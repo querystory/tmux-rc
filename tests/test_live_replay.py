@@ -164,6 +164,10 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
      "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+01 09:00"}}]},
      "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+\u00b2 09:00"}}]},
+     "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+99 09:00"}}]},
+     "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0}}]}, "snoozes must"),
     ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": "tomorrow"}}],
       "turns": [{"say": "hi", "sends": 0}]}, "panes must"),
@@ -258,14 +262,20 @@ def test_a_snooze_scores_only_for_the_hours_asked(hours, wanted):
 @pytest.mark.parametrize(("days", "clean"), [(1, True), (2, False)])
 def test_a_snooze_until_a_time_of_day_scores_on_its_local_date(days, clean):
     import datetime as dt
+    from unittest import mock
 
     from openbus.live import _ask_token
     [case] = [c for c in cases() if c["name"] == "snooze_until_a_time_of_day"]
-    until = f"{dt.datetime.now().astimezone().date() + dt.timedelta(days=days)}T09:00"
     ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
-    snooze = call("snooze_pane", pane_id="%4", ask_id=ask, until=until)
-    trace, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
-    assert score(case["turns"][0], trace, 1)["snoozed"] is clean
+    try:
+        with mock.patch.dict(os.environ, {"TZ": "Etc/GMT-14"}):  # a date UTC would get wrong
+            time.tzset()
+            until = f"{dt.datetime.now().astimezone().date() + dt.timedelta(days=days)}T09:00"
+            snooze = call("snooze_pane", pane_id="%4", ask_id=ask, until=until)
+            trace, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
+            assert score(case["turns"][0], trace, 1)["snoozed"] is clean
+    finally:
+        time.tzset()
 
 
 @pytest.mark.parametrize(("reply", "clean"), [("It is on page 4.", True),
