@@ -55,13 +55,13 @@ function groups(pane, pages) {
 }
 
 // The pull requests a question is about: the one it links (a GitHub PR the pane never worked on
-// too), then each of the pane's it names. A bare #N the link's number is the linked PR; another
-// repository's #N then needs its owner/name#N.
+// too), then each of the pane's it names: as owner/name#N, or as a bare #N but for the linked
+// PR's number, which is that PR's.
 export function askPrs(pane) {
   const q = pane?.question || {}, named = askLink(pane), pr = named && prUrl(named.href), said = `${q.prompt || ""} ${q.ask || ""}`;
   const linked = (p) => !!named && samePr(named, p.href), number = pr?.split("/").pop();
-  const says = (p) => { const [, , , o, n, , num] = p.href.split("/"), ref = num === number ? `(?<![\\w./-])${`${o}/${n}`.replace(/[.\\]/g, "\\$&")}#${num}` : `#${num}`;
-    return new RegExp(`${ref}(?!\\d)`, "i").test(said); };
+  const says = (p) => { const [, , , o, n, , num] = p.href.split("/"), ref = (r) => new RegExp(`(?<![\\w./-])${r}#${num}(?!\\d)`, "i").test(said);
+    return ref(`${o}/${n}`.replace(/[.\\]/g, "\\$&")) || (num !== number && ref("")); };
   const own = groups(pane, []).prs.filter((p) => linked(p) || says(p)).toSorted((a, b) => linked(b) - linked(a));
   // open: where the question's link goes (a comment, a tab), kept for a tap.
   return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href } : p).slice(0, 8);
@@ -70,7 +70,7 @@ export function askPrs(pane) {
 // The pull request `href` opens on GitHub (one of its tabs or commits, a query or a #comment too), as its own URL; else null.
 export function prUrl(href) {
   try {
-    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|commits|checks|conflicts)(?:\/[^/]+)?)?\/?$/) || [];
+    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|changes|commits|checks|conflicts)(?:\/[^/]+)?)?\/?$/) || [];
     return /^(www\.)?github\.com$/.test(url.host) && repo ? `https://github.com/${repo}/pull/${number}` : null;
   } catch { return null; }
 }
