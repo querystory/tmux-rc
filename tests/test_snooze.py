@@ -606,14 +606,14 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     show(60, options=["Yes", "No", "Later"])  # still up after the restart: carried on
     w.drop_question("%4", "Approve deploy?")  # the dashboard took the answer off the card
     send("", enter=True)  # so a terminal Enter now answers nothing
-    show(60, options=["Yes", "No", "Later"])
-    assert rows()[3:] == [(40, None, 0, None)]
+    show(61, options=["Yes", "No", "Later"])  # and asked again: a showing of its own
+    assert rows()[3:] == [(40, 60, 0, None), (61, None, 0, None)]
     send("1", answer=True)
-    show(60, options=["Yes", "No", "Later"])
-    assert rows()[3:] == [(40, None, 1, "1")]
+    show(62, options=["Yes", "No", "Later"])
+    assert rows()[3:] == [(40, 60, 0, None), (61, None, 1, "1")]
     w._forget("%4")  # the pane closed
     w._publish_states([], record_history=False)
-    assert rows()[3] == (40, 60, 1, "1")
+    assert rows()[4] == (61, 62, 1, "1")
     text = json.dumps(h.asks(0, 2e9))
     assert "Approve deploy?" not in text and "tell me" not in text
 
@@ -622,15 +622,15 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     h.record([{"pane_id": "%4", "activity": "waiting"}], "srv-1", 85, births={"%4": "100"})
     w = start([])
     w._publish_states([], record_history=False)
-    assert rows()[4] == (80, 85, 0, None)  # its pane's last sight
+    assert rows()[5] == (80, 85, 0, None)  # its pane's last sight
     show(90)  # one more left open, whose pane then closes before any read of it
     asyncio.run(w.stop())
     w = start([pane])
     w._forget("%4")
     w._publish_states([], record_history=False)
-    assert rows()[5][:2] == (90, 90)
+    assert rows()[6][:2] == (90, 90)
     w = start([pane])
     w.target = "%4"  # one pane watched: no log, its view cannot tell closed from unwatched
     show(95)
     asyncio.run(w.stop())
-    assert len(rows()) == 6
+    assert len(rows()) == 7

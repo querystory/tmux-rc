@@ -666,13 +666,12 @@ def test_a_disk_too_full_for_the_ask_log_leaves_out_only_it(tmp_path):
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(History, "connect", full)
         h = History(path)
-    with pytest.raises(sqlite3.OperationalError):
-        h.asks(0, 1)
+        with pytest.raises(sqlite3.OperationalError):
+            h.asks(0, 1)
     h.record([pane(activity="idle")], "s", 600)
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
-    assert h.open_asks("s", lambda _s: True) == {}  # nothing was left
-    h.record_asks([])  # space came back: so does the log
-    assert h.asks(0, 1) == []
+    assert h.open_asks("s", lambda _s: True, set()) == ({}, [])  # nothing was left
+    assert h.asks(0, 1) == []  # space came back: so does the log
 
 
 def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):

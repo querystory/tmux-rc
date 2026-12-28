@@ -576,21 +576,26 @@ class History:
             db.executemany("INSERT INTO pane_snoozes VALUES (?, ?, ?, ?)",
                            [(u, *row) for u, row in rows.items() if row])
 
-    def open_asks(self, server: str, alive_server) -> dict[str, dict]:
-        """{uid: {ask_id, asked, seen}} of the open asks of this server, and of any server
-        not `alive_server`: `seen`, when pane history last saw the pane (else when it was
-        asked), as near to when it went as is known. Only reads, so a database too busy or
-        full to write still says what the last run left."""
+    def open_asks(self, server: str, alive_server, alive: set[str]
+                  ) -> tuple[dict[str, tuple[str, float]], list[dict]]:
+        """The open asks the last run left: ({uid: (ask_id, asked)} of this server's panes in
+        `alive`, [{uid, asked, at}] of those whose pane or server (not `alive_server`) is
+        gone), `at` when pane history last saw the pane, else when it was asked: as near to
+        when it went as is known. Only reads, so a database too busy or full to write still
+        answers."""
+        seen = ("SELECT max(?2, coalesce(max(i.last_seen), ?2)) FROM snapshot_intervals i "
+                "JOIN inventory_payloads p ON p.id=i.payload_id WHERE i.last_seen >= ?2 "
+                "AND instr(p.panes, '\"' || ?1 || '\"')")
         with self.connect() as db:
             if not db.execute("SELECT 1 FROM sqlite_master WHERE name='asks'").fetchone():
-                return {}  # never created: nothing was left
-            rows = db.execute(
-                "SELECT uid, server, ask_id, asked, max(asked, coalesce((SELECT max(i.last_seen) "
-                "FROM snapshot_intervals i JOIN inventory_payloads p ON p.id=i.payload_id WHERE "
-                "i.last_seen >= asks.asked AND instr(p.panes, '\"' || asks.uid || '\"')), "
-                "asked)) FROM asks WHERE ended IS NULL").fetchall()
-        return {uid: {"ask_id": a, "asked": t, "seen": seen} for uid, srv, a, t, seen in rows
-                if srv == server or not alive_server(srv)}
+                return {}, []  # never created: nothing was left
+            rows = db.execute("SELECT uid, server, ask_id, asked FROM asks "
+                              "WHERE ended IS NULL").fetchall()
+            gone = [{"uid": u, "asked": t, "at": db.execute(seen, (u, t)).fetchone()[0]}
+                    for u, srv, _, t in rows
+                    if (srv == server and u not in alive)
+                    or (srv != server and not alive_server(srv))]
+        return {u: (a, t) for u, srv, a, t in rows if srv == server and u in alive}, gone
 
     def record_asks(self, events: list[tuple[str, dict]]) -> None:
         """The watcher's ask-log events, in order and in one transaction: a showing that
@@ -610,6 +615,7 @@ class History:
     def asks(self, since: float, until: float) -> list[dict]:
         """Asks open at any time in this span, oldest first; an open one has no `ended`."""
         with self.connect() as db:
+            _add_asks(db)  # a start too short of disk for it: space may have come back
             db.row_factory = sqlite3.Row
             rows = db.execute("SELECT * FROM asks WHERE asked <= ? AND coalesce(ended, ?) >= ? "
                               "ORDER BY asked", (until, until, since)).fetchall()

@@ -67,7 +67,7 @@ can move between panes, so every ending it recorded would be a guess.
 ## Why the table sits outside the migrations
 
 Unlike the rest of the history schema, the table is not a numbered migration step. It is
-created whenever it is missing, at start and on every write. A disk too full to create it
+created whenever it is missing, at start, on every write and on every read. A disk too full to create it
 leaves out only the ask log (its events wait, the newest thousand, and retry a minute
 on), the rest of history runs on, and the log returns once space does. An older tmux-rc
 still opens the database after a revert.
@@ -90,7 +90,9 @@ check, which those paths deliberately do not make, so an ask they answer counts 
 answered elsewhere.
 
 A reply from here marks the showing but does not end it: it ends when the card leaves
-Needs you, so a reply the agent ignores still counts as waiting.
+Needs you, so a reply the agent ignores still counts as waiting. An answer the dashboard
+sees land (a cursor walk's picker gone) ends it at once, so the same question asked again
+is a showing of its own.
 
 ## Why no branch column
 

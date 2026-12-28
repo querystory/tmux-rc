@@ -860,6 +860,7 @@ class Watcher:
             self._dropped[pane_id] = asked, now
             dropped = [s for s in cards if self._drop_question(s, asked)]
             if dropped:  # the clock in the new state starts at the answer, not the next parse
+                self._end_ask_locked(pane_id, now)  # answered: a return is a showing of its own
                 since = self._state_since_for(pane_id, dropped[0], now)
                 for s in dropped:
                     s["state_since"] = since
@@ -1400,11 +1401,12 @@ class Watcher:
         if self.history is None or self.target or (now < self._asks_retry and not final):
             return
         with self._asks_writing:
-            with self._publish_lock:
-                events, self._ask_events = self._ask_events, []
+            events = []
             try:
                 if self._resumed is None and self._server:
-                    self._load_asks(self._server, tmux.list_panes())
+                    self._load_asks(self._server, tmux.list_panes() if self.tmux_running else [])
+                with self._publish_lock:
+                    events, self._ask_events = self._ask_events, []
                 if events:
                     self.history.record_asks(events)
             except (OSError, sqlite3.Error, subprocess.CalledProcessError):
@@ -1416,12 +1418,12 @@ class Watcher:
 
     def shown_ask(self, pane_id: str) -> dict | None:
         """The showing the pane's card is of, for note_reply once the keys are out: none
-        unless the card still asks it (an unread or answered card keeps the showing)."""
+        unless a good read still asks it (an unread card keeps the showing, unoffered)."""
         with self._publish_lock:
             card = next((s for s in self.states if s.get("pane_id") == pane_id), {})
             was = self._showing.get(pane_id)
-            return was if was and self._is_needs_you(card) and was["ask_id"] == card.get(
-                "ask_id") else None
+            return was if was and self._is_needs_you(card) and self.pane_parse_valid(
+                pane_id) and was["ask_id"] == card.get("ask_id") else None
 
     def _load_asks(self, server: str, panes) -> None:
         """Take up the open rows the last run left (History.open_asks, read only): a pane
@@ -1430,12 +1432,12 @@ class Watcher:
         (docs/design/ask-log.md)."""
         if self.target:
             return
-        alive = {pane_key(server, p.id, p.pid) for p in panes}
-        rows = self.history.open_asks(server, partial(_server_alive, current=server))
+        resumed, gone = self.history.open_asks(
+            server, partial(_server_alive, current=server),
+            {pane_key(server, p.id, p.pid) for p in panes})
         with self._publish_lock:
-            self._ask_events += [("end", {"uid": u, "asked": r["asked"], "at": r["seen"]})
-                                 for u, r in rows.items() if u not in alive]
-            self._resumed = {u: (r["ask_id"], r["asked"]) for u, r in rows.items() if u in alive}
+            self._ask_events += [("end", g) for g in gone]
+            self._resumed = resumed
 
     def note_reply(self, asked: dict, option: str | None) -> None:
         """A reply from tmux-rc reached the showing shown_ask read as it went out."""
