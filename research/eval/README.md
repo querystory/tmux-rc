@@ -92,8 +92,8 @@ strictness is correct:
   from the dialog's edge above the prompt the model quotes down to its last option; for a
   chord notice, from its prompt's row down to its key hint row) must hold it: the command
   an approval asks about.
-- `question.keys` — opt-in map of each action to its key (`{"retry": "r"}`): every button
-  drawn must send its own action's key. With `keys_all`, every action must be drawn.
+- `question.keys` — opt-in map of each action to its key (`{"retry": "r"}`): each parsed
+  option must carry its own action's key. With `keys_all`, no action may be missing.
 - `copyable_texts` — opt-in exact list of copyable texts, for payloads lifted from the
   agent's transcript (`reply`), which are deterministic.
 - `copyables_include` — opt-in list of texts that must each be a copyable, compared with

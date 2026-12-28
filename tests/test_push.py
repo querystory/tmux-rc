@@ -595,13 +595,16 @@ def test_each_command_a_chord_notice_asks_about_is_news(tmp_path, retry):
         return [{**waiting(q, screen), "turn": turn}]
     clock, watcher = [100.0], Watcher()
     service, sender = manager(tmp_path, watcher, clock)
-    # The model may reword the labels as it reads the next command: still a new ask.
-    for state in (notice("git log -5", "1"), notice("rm -rf build", "2", str.lower)):
+    # The next command is news, its labels reworded or not; the same command, reworded on a
+    # new turn (a swarm row moved), is not.
+    for state in (notice("git log -5", "1"), notice("rm -rf build", "2"),
+                  notice("ls", "3", str.lower), notice("ls", "4")):
         watcher.states = state
         service.evaluate()
         clock[0] += push.SETTLE_SECONDS
         service.evaluate()
-    assert [p["silent"] for p in sender.payloads] == [False, False]
+    assert [p["silent"] for p in sender.payloads][:3] == [False, False, False]
+    assert all(p["silent"] for p in sender.payloads[3:])
 
 
 def test_action_refuses_a_screen_advanced_from_the_keyboard(rig, sent, _screen):
