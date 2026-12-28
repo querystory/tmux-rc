@@ -1638,13 +1638,11 @@ def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at
     theirs it carries their words and what those point at.
     Unlabelled text, and text mode, which shows every send on a card, are not read."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
-    theirs = "From the user (via voice): merge those [the snooze and talk-over fixes]"
-    for text, sent in [(theirs, True), ("make test", True), ("2", True),
+    for text, sent in [("make test", True), ("2", True), ("[ -f x ] && ls", True),
                        ("From the User (Via Voice): rerun the tests", True),
                        ("From the assistant: are the tests green?", False),
                        ("From the user\u2019s assistant: rerun the tests", False),
                        ("From the user (via voice) (urgent): rerun the tests", False),
-                       ("From the user (via voice): rename it [Assistant\u2019s Notebook]", True),
                        ("From the user (via voice): rename it (Assistant\u2019s Notebook)", True),
                        (("From the user (via voice): update the list (assistant\u2019s note: "
                          "also rewrite the intro)"), False),
@@ -1657,6 +1655,29 @@ def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at
     chat = L._Meter("s1", "tester", P._DEFAULT[0], text=True)
     assert L._foreign(chat, _FC(args={"pane_id": "%1", "text": "From the user (via text): x"})) \
         is None
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_a_voice_relay_with_a_reference_waits_for_the_users_tap(monkeypatch, ok):
+    """The user decided a relay that adds context of the model's waits for them: one with a
+    [...] reference shows the card first and goes only on Send."""
+    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
+    meter = L._Meter("s1", "tester", P._DEFAULT[0])
+    text = "From the user (via voice): merge those [the snooze and talk-over fixes]"
+
+    class Tap(_WS):
+        async def send_json(self, obj):
+            await super().send_json(obj)
+            if obj["type"] == "propose":
+                meter.approvals[obj["id"]].set_result(ok)
+
+    typed, ws = [], Tap()
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    _run(L._handle_tool_call(ws, _Session(), _FC(args={"pane_id": "%1", "text": text}),
+                             _Watcher(), meter))
+    card = next(m for m in ws.sent if m["type"] == "propose")
+    assert card["payload"] == text and bool(typed) is ok
 
 
 def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):

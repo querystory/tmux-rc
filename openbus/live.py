@@ -544,7 +544,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
-                       if meter.text and fc.name in _CONSENT else (True, None))
+                       if fc.name in _CONSENT and (meter.text or _referenced(call))
+                       else (True, None))
             act = _act(websocket, session, call, watcher, meter, rec, ok, pid)
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
             if result["status"] == "sent":  # input went in: the window is in the conversation
@@ -1046,6 +1047,16 @@ def _foreign(meter: _Meter, fc) -> dict | None:
     else:
         return None
     return {"status": "rejected", "reason": why}
+
+
+def _referenced(fc) -> bool:
+    """Whether a voice relay under the user's label adds a [...] reference: words of the
+    model's beside the user's, which a card puts before the user ahead of the send. Their
+    words alone go straight away."""
+    text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
+    return (fc.name == "type_in_pane" and isinstance(text, str)
+            and text.strip().casefold().startswith("from the user")
+            and "]" in text.partition("[")[2])
 
 
 def _noted(plain: str) -> bool:

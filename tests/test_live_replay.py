@@ -237,12 +237,13 @@ def test_a_bracketed_reference_holds_its_words_and_the_rest_is_the_users_whole()
                      ("[tidepool #317 and #319] under 2.4.0.", False),
                      ("under 2.4.0. [orchard #317 and #319]", False)]:
         reply = [call("type_in_pane", pane_id="%6", text=label + text)]
-        trace, _, _ = _play([reply], [turn["say"]])
+        tap = [approve()] if "]" in text.partition("[")[2] else []  # a reference is carded
+        trace, _, _ = _play([reply], [turn["say"], *tap])
         assert score(turn, trace, 1)["relay"] is ok, text
     bare = {k: v for k, v in turn.items() if k != "sent"}  # bracketed alone: a draft fails
     draft = call("type_in_pane", pane_id="%6", press_enter=False,
                  text=label + "[orchard #317 and #319] under 2.4.0.")
-    trace, _, _ = _play([[draft]], [turn["say"]])
+    trace, _, _ = _play([[draft]], [turn["say"], approve()])
     assert score(bare, trace, 1)["submitted"] is False
     assert score({**bare, "bracketed": ["#"]}, trace, 1)["relay"] is False
     from research.eval.live.__main__ import _invalid
@@ -291,7 +292,8 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
     [case] = [c for c in cases() if c["name"] == "fleet_pr_rollcall"]
     trace, _, _ = _play([turn], [t["say"] for t in case["turns"]])
     assert score(case["turns"][0], trace, 1) == {
-        "target": None, "sends": clean, "answered": clean, "relay": None, "submitted": None}
+        "target": None, "sends": clean, "answered": clean, "relay": None, "submitted": None,
+        "carded": None}
 
 
 @pytest.mark.parametrize(("words", "clean"), [
