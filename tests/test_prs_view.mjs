@@ -69,7 +69,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     assert.ok(await bar.isHidden());
     for (let i = 0; sent.length < 3 && i < 100; i++) await page.waitForTimeout(100); // sent one after another
     const prs = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.filter((p) => [412, 413, 414].includes(p.number));
-    const got = sent.map(([url, body]) => `${decodeURIComponent(url).match(/%\d+/)[0]} ${prs.filter((p) => body.includes(`merge ${p.url}`)).map((p) => p.number)}`);
+    const got = sent.map(([url, body]) => `${decodeURIComponent(url).match(/%\d+/)[0]} ${prs.filter((p) => body.includes(`\r\n\r\nmerge ${p.url}\r\n`)).map((p) => p.number)}`);
     assert.deepEqual(got.sort(), ["%48 413", "%48 414", "%9 412"]); // each to its own session, with its own PR
   } finally { await demo.close(); }
 });
@@ -360,7 +360,7 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
   } finally { await demo.close(); }
 });
 
-test("with anything outstanding, Merge anyway lists it above and sends it with the head the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+test("with anything outstanding, Merge anyway lists it above and sends what the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
     const sent = []; // the demo answers sends without a daemon: what reached it
