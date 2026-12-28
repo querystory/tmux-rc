@@ -7,7 +7,6 @@ import asyncio
 import logging
 import os
 import stat
-import subprocess
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -47,14 +46,12 @@ def mentions(text: str) -> list[str]:
     return out
 
 
-def add_to_inbox(root: str, line: str, file: str) -> bool | None:
+def add_to_inbox(root: str, line: str, file: str) -> None:
     """Append `line` (one line, its indent kept) to the folder's inbox `file`, a visible .md
     made if missing, as a paragraph of its own, so a line starting @claude is a mention like
-    any other; then commit that file alone where the folder is in a git work tree. None:
-    no work tree; False: saved, but git refused the commit, which leaves nothing staged
-    but a new file's intent to add. Only that file is written: each folder on its way is
-    opened beside the last without following a link, and the file must be a plain one
-    with no other name."""
+    any other. Not committed: whoever works the inbox commits it with what they make of it.
+    Only that file is written: each folder on its way is opened beside the last without
+    following a link, and the file must be a plain one with no other name."""
     text, rel = " ".join(line.splitlines()).rstrip(), Path(file)
     if not text.strip() or "\0" in text or rel.is_absolute() or rel.suffix != ".md" \
             or any(p.startswith(".") for p in rel.parts):
@@ -74,16 +71,6 @@ def add_to_inbox(root: str, line: str, file: str) -> bool | None:
             raise ValueError("the inbox is not a plain file")
         f.write(("" if not st.st_size else "\n" if os.pread(fd, 1, st.st_size - 1) == b"\n"
                  else "\n\n") + text + "\n")
-    def git(*args: str) -> bool:
-        try:
-            return not subprocess.run(["git", "--literal-pathspecs", "-C", root, *args],
-                                      capture_output=True, timeout=30, check=False).returncode
-        except (OSError, subprocess.SubprocessError):
-            return False
-    if not git("rev-parse", "--is-inside-work-tree"):
-        return None
-    return git("add", "-N", "--", str(rel)) and git(
-        "commit", "-q", "-m", f"Inbox: {text.strip()[:60]}", "--", str(rel))
 
 
 def windows() -> int:

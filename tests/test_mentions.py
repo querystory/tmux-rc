@@ -4,7 +4,6 @@
 import asyncio
 import os
 import shutil
-import subprocess
 import time
 
 import pytest
@@ -229,36 +228,18 @@ def test_the_window_runs_the_configured_agent_on_the_request_unparsed(sock, tmp_
     assert watcher.poll() == []
 
 
-def test_a_line_added_to_the_inbox_is_a_mention_and_nothing_else_is_written(tmp_path, monkeypatch):
-    for who in ("AUTHOR", "COMMITTER"):
-        monkeypatch.setenv(f"GIT_{who}_NAME", "Test")
-        monkeypatch.setenv(f"GIT_{who}_EMAIL", "test@example.com")
+def test_a_line_added_to_the_inbox_is_a_mention_and_nothing_else_is_written(tmp_path):
     folder, outside = tmp_path / "notes", tmp_path / "elsewhere"
-    note(folder, "inbox/ideas[1].md", "# Ideas")  # no newline at its end; a glob, literally
+    note(folder, "inbox/ideas.md", "# Ideas")  # no newline at its end
     outside.mkdir()
     (folder / "out").symlink_to(outside, target_is_directory=True)
     (folder / "inbox" / "linked.md").symlink_to(outside / "x.md")
-    subprocess.run(["git", "init", "-q", str(folder)], check=True)
-    note(folder, "inbox/ideas1.md", "not submitted")  # what the glob would match
     for line in ("compost bins?", "  @claude an example, indented", "@claude which beds\nget sun"):
-        assert mentions.add_to_inbox(str(folder), line, "inbox/ideas[1].md")
-    text = (folder / "inbox" / "ideas[1].md").read_text()
+        mentions.add_to_inbox(str(folder), line, "inbox/ideas.md")
+    text = (folder / "inbox" / "ideas.md").read_text()
     assert text == ("# Ideas\n\ncompost bins?\n\n  @claude an example, indented\n\n"
                     "@claude which beds get sun\n")
     assert mentions.mentions(text) == ["claude which beds get sun"]
-    def git(*args):
-        return subprocess.run(["git", "-C", str(folder), *args], capture_output=True,
-                              text=True, check=False).stdout
-
-    assert git("log", "--format=%s").splitlines()[0] == "Inbox: @claude which beds get sun"
-    assert git("ls-files") == "inbox/ideas[1].md\n"
-    hook = folder / ".git" / "hooks" / "pre-commit"
-    hook.write_text("#!/bin/sh\nexit 1\n")
-    hook.chmod(0o755)
-    assert mentions.add_to_inbox(str(folder), "saved", "inbox/ideas[1].md") is False
-    assert git("diff", "--cached", "--name-only") == ""  # nothing left staged for the next commit
-    assert mentions.add_to_inbox(str(outside), "no repo", "x.md") is None
-    (outside / "x.md").unlink()
     for line, file in (("", "inbox.md"), ("a\0b", "inbox.md"), ("x", "../x.md"),
                        ("x", ".git/x.md"), ("x", "/tmp/x.md"), ("x", "inbox.txt")):
         with pytest.raises(ValueError):

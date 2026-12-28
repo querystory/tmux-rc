@@ -120,9 +120,12 @@ yet is waited for, and counted quietly when it appears.
 **Read on the phone, written by one line.** With the folder set, the menu gains Notes:
 its `index.md`, and every page it links, drawn by scratch's Markdown renderer and sandboxed
 as scratch's pages are. The one write is a box that appends a line to the inbox file
-(`TMUXRC_NOTES_INBOX`, `inbox.md` by default) and commits it, so a line starting `@claude`
-is a mention like any typed at the desk. A full editor, with saves that can collide with an
-agent's commit, was left out: a phone adds thoughts, the agents and the desk rewrite notes.
+(`TMUXRC_NOTES_INBOX`, `inbox.md` by default), so a line starting `@claude` is a mention
+like any typed at the desk. The line is not committed: git hooks, signing and a shared index
+made "saved but not committed" a third answer for the phone to explain, and whoever works
+the inbox commits the line with what they make of it. A full editor, with saves that can
+collide with an agent's commit, was left out: a phone adds thoughts, the agents and the desk
+rewrite notes.
 
 ## Left out
 
