@@ -17,16 +17,18 @@ ABOUT = 4000  # characters of the description
 
 def evidence(f: dict) -> tuple[str, list[str]] | None:
     """What the model reads of PR `f` (Board.found), and the files it reads in part or not
-    at all; None when git can't read one."""
+    at all; None when git can't read them. One git call: its files come in numstat's order."""
+    whole = git(f["clone"], "-c", LARGE, *_DIFF, f["at"]) or ""
+    sections = [f"diff --git {s}" for s in f"\n{whole}".split("\ndiff --git ")[1:]]
+    if not f["files"] or len(sections) != len(f["files"]):
+        return None
     parts, trimmed, used = [], [], 0
-    for path, added, removed, *old in sorted(f["files"], key=lambda x: (ORDER.index(kind(x[0])),
-                                                                        x[0])):
+    for (path, added, removed, *_), section in sorted(
+            zip(f["files"], sections, strict=True),
+            key=lambda x: (ORDER.index(kind(x[0][0])), x[0][0])):
         head = f"FILE {path} (+{added} -{removed})"
-        diff = "" if kind(path) == "unread" else git(f["clone"], "-c", LARGE, *_DIFF, f["at"],
-                                                     "--", path, *old)
-        if diff is None:
-            return None
-        diff = "" if "\nBinary files " in diff else diff  # its notice is no lines read
+        # A binary file's notice is no lines read.
+        diff = "" if kind(path) == "unread" or "\nBinary files " in section else section
         lines = diff.splitlines()
         cut = kind(path) == "tests" and len(lines) > FIXTURE
         if cut:
@@ -42,7 +44,8 @@ def evidence(f: dict) -> tuple[str, list[str]] | None:
 
 
 def build(f: dict) -> dict | None:
-    """The explanation of PR `f` at its diff range; None when git or the model doesn't answer."""
+    """The explanation of PR `f` at its diff range; None when git can't read it or the answer
+    lacks a part, a ValueError saying why when the model fails."""
     if (read := evidence(f)) is None:
         return None
     text, trimmed = read

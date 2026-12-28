@@ -719,8 +719,12 @@ def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monke
     world.look()
     asked, answers = [], [{"what": "Beds water themselves.", "how": "`water` runs daily.",
                            "risks": 3}]
-    monkeypatch.setattr(report.llm, "ask",
-                        lambda _s, text, **how: asked.append((text, how["kind"])) or answers[0])
+    def ask(_s, text, **how):
+        asked.append((text, how["kind"]))
+        if isinstance(answers[0], Exception):
+            raise answers[0]
+        return answers[0]
+    monkeypatch.setattr(report.llm, "ask", ask)
     def get(n=1, at=None):
         at = at or (world.board.found(REPO, n) or {"at": ""})["at"]
         return world.client.post("/api/prs/explain", params={"repo": REPO, "number": n, "at": at})
@@ -741,6 +745,8 @@ def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monke
     monkeypatch.setenv("TMUXRC_NO_LLM", "1")
     assert get(2).status_code == 503
     monkeypatch.delenv("TMUXRC_NO_LLM")
+    answers[0] = ValueError("the model's key has expired")
+    assert "key has expired" in get(2).json()["detail"]  # the model's own reason
     answers[0] = {"how": []}
     assert get(2).status_code == 502 and get(99).status_code == 404
     stale._judged.cache_clear()

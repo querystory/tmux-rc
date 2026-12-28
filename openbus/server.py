@@ -1081,8 +1081,13 @@ def explain_pr(repo: str, number: int, at: str):
         raise HTTPException(409, "it has changed since this page loaded. Tap Explain again.")
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         raise HTTPException(503, "no model is set up here (TMUXRC_NO_LLM)")
-    if (out := explain.build(f)) is None:
-        raise HTTPException(502, "git or the model didn't answer. Tap Explain to try again.")
+    try:
+        out = explain.build(f)
+    except ValueError as e:
+        raise HTTPException(502, f"{e}. Tap Explain to try again.") from e
+    if out is None:
+        raise HTTPException(502, "its changes or the model's answer were incomplete. Tap Explain "
+                                 "to try again.")
     return out
 
 
