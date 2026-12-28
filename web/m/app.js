@@ -2814,7 +2814,7 @@ for (const d of document.querySelectorAll("dialog:not(#drawer)")) { // the drawe
 }
 // Crossing the breakpoint changes which form a panel takes (sheet or docked): close it.
 WIDE.addEventListener?.("change", () => [$("settings"), $("launch-dialog"), $("drawer")].forEach((d) => d.close()));
-function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); holdView(() => $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`)); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
+function zoom(delta) { fontSize = Math.max(9, Math.min(22, fontSize + delta)); holdView(() => $("terminal-scroll").style.setProperty("--term-font", `${fontSize}px`), true); text($("font-size"), fontSize); $("zoom-out").disabled = fontSize === 9; $("zoom-in").disabled = fontSize === 22; refit(); }
 $("zoom-in").onclick = () => zoom(1); $("zoom-out").onclick = () => zoom(-1);
 $("tail").onclick = () => { toTail(); wheelHome(active); };
 // Overscroll past the top of the live view scrolls the pane's own app (overscroll.js). Only
