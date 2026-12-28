@@ -60,6 +60,14 @@ test("a stall once scrolling has stopped is not counted", () => {
   const { p, sent, frames, scroll, idle } = probe();
   p.scrolled(); scroll(16, 16); frames(140); idle(); // a refresh blocked the page in the quiet after the last scroll
   p.scrolled(); scroll(16); frames(...Array(15).fill(16)); scroll(140, 16); idle(); // or in a pause, though the scroll went on after it
+  p.scrolled(); scroll(16, 16); frames(120); frames(16); scroll(150, 16); idle(); // or in a short one
+  assert.deepEqual(sent, []);
+});
+
+test("timing starts with the scroll, though the frame's time came first", () => {
+  const { p, sent, frames, idle, at } = probe();
+  at(1025); p.scrolled(); frames(-25); // the first frame's time, read before its scroll event ran
+  at(1105); p.scrolled(); frames(0); idle(); // 80 ms after the scroll began: no hitch
   assert.deepEqual(sent, []);
 });
 
@@ -72,6 +80,18 @@ test("a long scroll keeps what the app did at its start, and a long task told of
   p.mark("state", now() - 5); // work since, which drops marks over five seconds old between episodes
   idle(() => p.mark("longtask", start + 5, "", start + 145)); // delivered after the last frame
   assert.deepEqual(sent[0].worst[0].did, ["render 140ms", "longtask 140ms"]);
+});
+
+test("a slow frame names the work that filled it most", () => {
+  const { p, sent, scroll, idle, now } = probe();
+  p.scrolled(); scroll(16);
+  const start = now();
+  scroll(160);
+  for (let i = 0; i < 7; i++) p.mark("parse", start + i, "", start + i + 1);
+  p.mark("render", start + 10, "", start + 145);
+  idle();
+  assert.deepEqual(sent[0].worst[0].did.slice(0, 2), ["render 135ms", "parse 1ms"]);
+  assert.equal(sent[0].worst[0].did.length, 6);
 });
 
 test("reports are spaced out and capped per page load", () => {

@@ -276,7 +276,12 @@ const jank = jankProbe({ send: (line) => reportError("jank", { message: line }),
     seen.observe(scrolledList = sessionList(), { childList: true, subtree: true, characterData: true, attributes: true });
     return () => { count(seen.takeRecords().length); seen.disconnect(); };
   } });
-addEventListener("scroll", (e) => { if (e.target.contains?.(sessionList())) jank.scrolled(); }, { capture: true, passive: true });
+addEventListener("scroll", (e) => {
+  const list = sessionList();
+  if (!e.target.contains?.(list)) return;
+  if (list !== scrolledList) jank.cancel(); // the layout changed: another list, another episode
+  jank.scrolled();
+}, { capture: true, passive: true });
 document.addEventListener("visibilitychange", () => jank.cancel());
 for (const type of ["touchstart", "touchend", "touchcancel"]) addEventListener(type, (e) => jank.touch(e.touches.length > 0), { passive: true });
 if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("longtask")) { // not in Safari: there the frames alone tell
@@ -316,8 +321,10 @@ const post = (url, body, timeout) => request(url, { method: "POST", headers: { "
 const reported = new Set();
 function reportError(kind, detail) {
   const message = String(detail?.message ?? detail ?? ""), key = `${kind}|${message}`;
-  if (reported.has(key) || reported.size >= 50) return;
-  reported.add(key);
+  if (kind !== "jank") { // jank.js keeps its own count
+    if (reported.has(key) || reported.size >= 50) return;
+    reported.add(key);
+  }
   fetch("/api/client-error", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ kind, name: detail?.name, message: message || undefined, session: liveSession || undefined }) }).catch(() => {});
 }

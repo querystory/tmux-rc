@@ -3,7 +3,8 @@
 // while it lasts, and the app marks what it did meanwhile (a render, a state arriving, a long task).
 // An episode that lost frames sends one line: its slowest frames, what overlapped each, and totals.
 // Nothing runs between scrolls but the marks, each one push onto a short list.
-export const SLOW_MS = 50; // a frame this late is a visible hitch, even at Low Power Mode's 30 fps
+export const SLOW_MS = 50; // a frame this late means the page's thread was busy (Low Power Mode's 30 fps is not); the
+// browser may have kept the scroll itself moving, so it is a lead to what stalls the list, not proof of a hitch
 export const IDLE_MS = 300; // this long with no scroll ends the episode
 export const REPORT_MS = 100; // an episode reports once its slow frames add up to this
 export const EVERY_MS = 30000, MOST = 10; // at most one report this often, and so many a page load
@@ -18,15 +19,17 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
 
   const tick = (e) => (t) => {
     if (episode !== e) return; // cancelled
-    const gap = t - e.prev, down = e.down, moving = e.seen >= e.prev - SLOW_MS; // a finger down at any time in the gap; scrolled as it began
-    e.prev = t; e.frames++; e.down = finger; e.seen = e.last;
+    // A finger down at any time in the gap; the list scrolling as it began and as it ended (this
+    // frame's scroll events come before its callbacks), so no stall in a pause counts.
+    const gap = t - e.prev, down = e.down, moving = e.seen >= e.prev - SLOW_MS && e.last >= t - SLOW_MS;
+    e.prev = Math.max(t, e.start); e.frames++; e.down = finger; e.seen = e.last; // a frame's time may be before its scroll event's
     if (gap > SLOW_MS && moving) e.slow.push([t - gap, gap, down]);
     if (t - e.last > IDLE_MS) finish(t); else frame(tick(e)); // a frame's scroll events come before its callbacks
   };
   const end = () => { const e = episode; episode = null; e?.stop(); return e; };
   const finish = (stop) => {
     const e = end();
-    const slow = e.slow.filter(([at, gap]) => e.last >= at + gap); // and still scrolling once it ended: a stall in a pause is none
+    const { slow } = e;
     const lost = slow.reduce((sum, [, gap]) => sum + gap, 0);
     if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
     sent++; sentAt = stop; pending = true;
@@ -39,7 +42,8 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
       for (const m of during) { const t = totals[m[0]] ||= [0, 0, 0]; t[0]++; t[1] += took(m); t[2] = Math.max(t[2], took(m)); }
       const worst = [...slow].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([at, gap, down]) => ({
         at: ms(at - e.start), ms: ms(gap), finger: down,
-        did: during.filter(([, start, until]) => until >= at && start <= at + gap).slice(0, 6).map((m) => `${m[0]} ${took(m)}ms${m[3] ? ` ${m[3]}` : ""}`),
+        did: during.map((m) => [m, Math.min(m[2], at + gap) - Math.max(m[1], at)]).filter(([, overlap]) => overlap >= 0)
+          .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([m]) => `${m[0]} ${took(m)}ms${m[3] ? ` ${m[3]}` : ""}`), // what filled the frame most
       }));
       send(JSON.stringify({ ms: ms(stop - e.start), frames: e.frames, slow: slow.length, lost: ms(lost), worst, totals,
         ...size, up: ms(stop / 1000) }));
