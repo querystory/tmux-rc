@@ -513,7 +513,8 @@ def test_a_page_never_made_stops_however_busy_its_pane(tmp_path, monkeypatch):
     _folder(tmp_path, "overview", now, {"title": "Overview", "pane": "%5", "created": old})
     _folder(tmp_path, "rev", now, {"pane": "%5", "updating": "the intro"})
     _folder(tmp_path, "other", now, {"title": "Other", "pane": "%8"})
-    os.utime(tmp_path / "rev" / "meta.json", (now - scratch.STUCK - 60,) * 2)  # marked long ago
+    for name in ("rev", "story"):  # marked long ago
+        os.utime(tmp_path / name / "meta.json", (now - scratch.STUCK - 60,) * 2)
     states = [{"pane_id": "%5", "activity": "running", "headline": "reshooting a screenshot"}]
     items, _ = _resolved(tmp_path, states)
     assert (items["story"]["state"], scratch.status(items["rev"])) == ("stopped", "Update stopped")
@@ -617,6 +618,7 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     _folder(tmp_path, "theirs", time.time(), {"pane": "%29", "agent_session": "b",
                                               "updating": "the middle"})
     _folder(tmp_path, "rebuilt", time.time(), {"pane": "%29", "agent_session": "b",
+                                               "created": "2020-01-01T00:00:00",
                                                "updating": "all"}).joinpath("index.html").unlink()
     states = [{"pane_id": "%29", "tool": "antigravity", "session": "s", "activity": "running"},
               {"pane_id": "%9", "tool": "codex", "session": "s"},
@@ -629,7 +631,8 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
         "%31", "working", True)  # the shell handoff: b, back in a pane, takes replies
     assert (items["shell"]["pane"], items["shell"]["sure"]) == (None, False)  # no author
     assert items["theirs"]["pane"] == items["rebuilt"]["pane"] == "%29"  # its reviser's,
-    # its author b in %31 or not, its index away or not
+    # its author b in %31 or not, its index away or not, timed from its mark
+    assert items["rebuilt"]["state"] == "working"
     left = [{**s, "tool": "shell"} if s["pane_id"] == "%29" else s for s in states]
     assert scratch.tag(scratch.items(tmp_path), states) != scratch.tag(  # its agent left
         scratch.items(tmp_path), left)
