@@ -692,7 +692,8 @@ def _search(todo: list[dict]) -> None:
                             hit["session_id"], i["inode"], unless="updating",
                             since=now) is None:  # an update under way, or rewritten during
                     # the search (one begun and over: the hit may be its reviser), or
-                    _refused[_key(i)] = now  # unreadable: asked again after a while
+                    _refused[_key(i)] = now  # unreadable: asked again after a while,
+                    _missed.pop(_key(i), None)  # however old (_due)
                     continue
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:

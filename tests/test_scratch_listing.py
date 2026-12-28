@@ -615,11 +615,14 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     _folder(tmp_path, "marked", time.time() - 60, {"pane": "%29"})
     monkeypatch.setattr(agent_history, "writers", writers)
     listed = scratch.items(tmp_path)  # then "marked" gets its mark, before the search
+    quick = scratch._key(next(i for i in listed if i["name"] == "quick"))
+    scratch._missed[quick] = time.time() - 2 * scratch._RETRY  # an earlier miss: a refused
     (tmp_path / "marked" / "meta.json").write_text(json.dumps({"pane": "%29", "updating": "y"}))
     os.utime(tmp_path / "marked" / "meta.json", (time.time() - 30,) * 2)
     scratch._writers(listed, wait=True)
     assert ("marked", (tmp_path / "marked").stat().st_ino) not in scratch._found
     assert "marked" not in asked  # its mark read again before the search
+    assert quick not in scratch._missed  # save is retried however old the page is by then
     for name in ("new", "quick", "marked"):
         assert "agent_session" not in json.loads((tmp_path / name / "meta.json").read_text())
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})
