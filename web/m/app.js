@@ -3084,7 +3084,7 @@ async function loadLaunch(switched = false) {
         button.disabled = !!launcher.unavailable;
         button.dataset.provider = launcher.provider || ""; button.dataset.label = launcher.label;
         if (launcher.solo) button.dataset.solo = launcher.solo; // greyed in compare mode; a tap says why
-        button.onclick = () => sideBySide.add(launcher) || withAccount(launcher.provider, () => launchWindow(launcher.label, button));
+        button.onclick = () => showMoves(sideBySide.add)(launcher) || withAccount(launcher.provider, () => launchWindow(launcher.label, button));
         return button;
       }));
       moreAgents(agentLists.get(machine).more || [], machine);
