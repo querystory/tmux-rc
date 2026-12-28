@@ -47,8 +47,11 @@ def _stubs(tmp_path_factory):
                    "XDG_CONFIG_HOME=/dev/null",  # where a personal ignore file is
             # A test with a home of its own keeps the tmux.conf it put there.
             "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"',
-            "node": ""}.items():
-        if real := shutil.which(name):
+            "node": "", "python3": ""}.items():
+        if real := sys.executable if name == "python3" else shutil.which(name):
+            if name == "node":  # a version manager's shim needs the PATH dropped below
+                real = subprocess.run([real, "-p", "process.execPath"], capture_output=True,
+                                      text=True, check=True).stdout.strip()
             executable(bin_dir / name, f'#!/bin/sh\n{first}\nexec {quote(real)} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", os.pathsep.join([str(bin_dir), "/usr/bin", "/bin"]))
