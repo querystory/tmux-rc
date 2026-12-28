@@ -267,7 +267,8 @@ request:
   `auth.json` (the token's `auth_time` was rejected as that bound: a browser that reuses
   its session signs a new workspace in under an old time). On upgrade, a home's readings
   since that write are copied to the login's meter, keeping the folder's rows for a
-  rollback; older ones stay unread rather than be pinned on a login that may not have made
+  rollback, unless a session log of another login was written there since (no saved row
+  says whose a reading is, so that home's chart starts over); older ones stay unread rather than be pinned on a login that may not have made
   them. A keyring login has no readable id, so its home still names it.
 
 **omp** can sign in to a Claude plan too, and its use counts against the same 5h and 7d as

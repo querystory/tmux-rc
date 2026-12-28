@@ -1,6 +1,7 @@
 """Plan-limit sources, account discovery, and the projection the trend line draws."""
 import io
 import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -67,8 +68,10 @@ def test_read_codex_counts_a_session_for_the_login_it_ran_on(tmp_path):
     assert [s["pct"] for s in read_codex(tmp_path, "someone-else", NOW - 7200)] == [50.0]
     assert read_codex(tmp_path, "someone-else", NOW) == []
     # Another login's busy sessions, touched since, do not crowd this login's reading out.
-    for i in range(plan_usage.CODEX_FILES + 1):
+    os.utime(day / "b.jsonl", (NOW, NOW))
+    for i in range(plan_usage.CODEX_FILES + 1):  # all touched after b.jsonl
         jsonl(day / f"x{i}.jsonl", [meta("user-a"), _event(week(1), "2026-10-08T12:06:00Z")])
+        os.utime(day / f"x{i}.jsonl", (NOW + 600 + i, NOW + 600 + i))
     assert [s["pct"] for s in read_codex(tmp_path, b, NOW)] == [19.0]
 
 
