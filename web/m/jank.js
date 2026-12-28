@@ -23,7 +23,7 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
     // SLOW_MS) and still by its end or the frame after (a browser may send one only every other
     // frame; a frame's come before its callbacks), so no stall in a pause counts.
     const gap = t - e.prev, down = e.down, fresh = e.last > e.seen, began = e.seen >= e.prev - SLOW_MS;
-    if (e.maybe && fresh) e.slow.push(e.maybe);
+    if (e.maybe && fresh && gap <= SLOW_MS) e.slow.push(e.maybe); // in the very next frame: no new gesture after a pause
     e.maybe = null;
     e.prev = Math.max(t, e.start); e.frames++; e.down = finger; e.seen = e.last; // a frame's time may be before its scroll event's
     if (fresh) e.moved = { t, frames: e.frames, mutations: e.mutations }; // the last frame that scrolled bounds the report: what follows is idle
@@ -39,12 +39,12 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
     if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
     sent++; sentAt = stop; flush?.(); // one still waiting goes first
     const size = { mutations, rowsAfter: rows(), nodesAfter: nodes() }; // taken now, not once the report has waited
-    flush = () => { // with the long tasks the browser tells of after the frame they delayed
+    const report = flush = () => { // with the long tasks the browser tells of after the frame they delayed
       flush = null; release();
       const ms = (v) => Math.round(v), took = ([, start, until]) => ms(until - start), within = ([, start, until]) => ms(Math.min(until, stop) - Math.max(start, e.start));
       const during = marks.filter(([, start, until]) => until > e.start && start < stop);
       const totals = {};
-      for (const m of during) { const t = totals[m[0]] ||= [0, 0, 0]; t[0]++; t[1] += within(m); t[2] = Math.max(t[2], within(m)); } // only the time it scrolled
+      for (const m of during) { const t = totals[m[0]] ||= [0, 0, 0]; t[0]++; t[1] += within(m); t[2] = Math.max(t[2], within(m)); } // the episode's, short pauses included
       const worst = [...slow].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([at, gap, down]) => ({
         at: ms(at - e.start), ms: ms(gap), finger: down,
         did: during.map((m) => [m, Math.min(m[2], at + gap) - Math.max(m[1], at)]).filter(([, overlap]) => overlap > 0)
@@ -53,7 +53,8 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
       send(JSON.stringify({ ms: ms(stop - e.start), frames, slow: slow.length, lost: ms(lost), worst, totals,
         ...size, up: ms(stop / 1000) }));
     };
-    if (now) flush(); else later(() => flush?.());
+    held = Math.min(held, e.start); // its marks stay until it is sent
+    if (now) report(); else later(() => { if (flush === report) report(); });
   };
 
   return {

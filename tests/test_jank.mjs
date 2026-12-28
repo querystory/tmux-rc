@@ -77,6 +77,7 @@ test("a stall once scrolling has stopped is not counted", () => {
   p.scrolled(); scroll(16); frames(...Array(15).fill(16)); scroll(140, 16); idle(); // or in a pause, though the scroll went on after it
   p.scrolled(); scroll(16, 16); frames(120); frames(16); scroll(150, 16); idle(); // or in a short one
   p.scrolled(); scroll(16); frames(16, 16, 16, 16); scroll(160, 16); idle(); // or one the scroll resumed out of
+  p.scrolled(); scroll(16, 16); frames(150); scroll(2000, 16); idle(); // or one a new gesture followed, seconds on
   at(now() + 1000); p.scrolled(); at(now() + 100); p.scrolled(); at(now() - 68); frames(0); // the last event ran late in its frame
   frames(116); idle(); // and none came since
   assert.deepEqual(sent, []);
