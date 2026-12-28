@@ -184,7 +184,7 @@ class Gate:
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
             if verdict != "read":
                 dive.settled[same] = None
-                upto = dive.upto if ours else len(dive.spoken)
+                upto = dive.upto if ours else len(dive.speech())
                 if (ours or (not by_hand and path.endswith("/compose"))) and (
                         dive.passed[1] < upto):
                     dive.passed = dive.passed[1], upto
@@ -517,7 +517,8 @@ class Dive:
         self.typed_for = ""  # the run of the agent whose page that was
         self.relayed = None  # the user's line those words start from, if they are theirs (relay)
         self.told_to = False  # and whether the step quotes them saying to tell this agent
-        # How much they had said when that was typed, and by the last message and the one before.
+        # How much they had said when that was typed, and by the last message and the one before:
+        # a length of speech().
         self.upto, self.passed = 0, (0, 0)
         # How each read and each write of the step under way ended (Gate).
         self.asked: list[asyncio.Future] = []
@@ -648,11 +649,9 @@ class Dive:
 
     def heard(self, who: str, words: str, new: bool, at: int | None = None) -> None:
         """A caption, on the end of its speaker's line; both may be talking at once. What comes
-        after a request's end is a line below it, and asks for it anew; so is what the user says
-        once a message is typed or asked for."""
+        after a request's end is a line below it, and asks for it anew."""
         if who == "User" and words.strip():
             self.said_at, self.spoke = at or self.said_at + 1, time.monotonic()
-        new = new or (who == "User" and len(self.spoken) in (self.upto, self.passed[1]))
         since = itertools.takewhile(lambda line: line[0], reversed(self.past))
         line = None if new else next((line for line in since if line[0] == who), None)
         if line:
@@ -680,10 +679,9 @@ class Dive:
             gone.cancel()
         if wait <= 0 and self.said_at > order[1]:
             self.more = self.said_at
-            new = [words for _, words in self.spoken[self.passed[1]:]]
             return ("the user said more after this order was handed over, and it goes only whole. "
                     "Do now what all of it asks for, typing it anew: "
-                    f'"{" ".join(" ".join(new).split())[-300:]}"')
+                    f'"{" ".join(self.speech()[self.passed[1]:].split())[-300:]}"')
         if words and words == self.draft[0] and self.relayed and not words.startswith(self.relay(
                 self.relayed)):  # captions come late
             return "more of the user's words have come in since that was typed: type it anew"
@@ -693,6 +691,9 @@ class Dive:
         if last[0] != order[0] and self.said_at <= last[1]:
             return "this agent has been sent a message for these same words, and that one stands"
         return self.already(same, again) or (None if wait > 0 else "")
+
+    def speech(self) -> str:
+        return "\n".join(words for _, words in self.spoken)
 
     def relay(self, said: object, sees: object = ()) -> str:
         """The user's lines from this one on, as a message to an agent (relay.py)."""
@@ -1020,12 +1021,12 @@ class Dive:
                 self.typed = str(step.get("text") or "") if said is None else self.relay(
                     said, step.get("sees"))
                 # To the newest line, it is to whatever that is once it goes.
-                self.relayed, self.upto = said, len(self.spoken)
+                self.relayed, self.upto = said, len(self.speech())
                 # In this message, and since the last one: what picked an agent then does not now.
-                since = self.passed[self.passed[1] < len(self.spoken)]
+                since = self.passed[self.passed[1] < self.upto]
                 self.told_to = bool(said) and all(
                     _quotes(str(step.get("told") or ""), words) for words in (
-                        self.relay(said), " ".join(words for _, words in self.spoken[since:])))
+                        self.relay(said), self.speech()[since:]))
                 self.draft = self.typed, self.order[1]
                 pane = self._pane((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")

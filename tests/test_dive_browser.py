@@ -183,15 +183,21 @@ async def main():
             "said": f"u{len(d.spoken) - 1}", "sees": ["#413", "do it now"]},
             {**send, "ref": await at(d, 'button "Send message"')}])
         assert told == {"status": "ok", "steps_done": 3, "requests_done": 1}, told
-        for words, said, picks in (("", 1, True), ("and shorter", 1, False),  # that request's
-                                   ("then ask, ok", 1, True), ("bye", 0, False)):  # nor another's
-            if words:
-                d.heard("User", words, new=True)
-            await d.run([{"do": "type", "ref": box, "told": "then ask",
-                          "said": f"u{1 if said else len(d.spoken)}"}])
-            assert d.told_to == picks, words
-        await d.run([{"do": "type", "ref": box, "text": ""}])
+        # What picked an agent for one message picks it for no other, be it in the same breath
+        # and there for context, and the user the one who sent the first.
         assert len(out["cards"]) == asked, out
+        d.heard("User", "tell refunds to see openbus/", new=True)
+        again = {"do": "type", "ref": box, "said": f"u{len(d.spoken)}", "told": "tell refunds"}
+        await d.run([again])
+        d.heard("User", "dive.py, and could it be shorter", new=False)
+        await tap(d, '''document.querySelector('#reply-form [aria-label="Send message"]')''')
+        await asyncio.sleep(0.5)
+        assert len(out["typed"]) == 2, out
+        d.spoke, d.order = 0, (None, d.said_at)
+        held = await d.run([again, {"do": "click", "name": "Send message"}])
+        assert "tapped Cancel" in held["reason"], held
+        assert "openbus/dive.py, and" in out["cards"].pop()
+        await d.run([{"do": "type", "ref": box, "text": ""}])
         # A Send that sends nothing, as when the app finds why not, is told.
         await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
             (e) => { document.title += " sent"; e.preventDefault(); e.stopImmediatePropagation(); },
@@ -350,7 +356,7 @@ print(json.dumps(out))
         assert words in card, got
     assert got["elsewhere"]["requests_done"] == 0
     assert "answers %5" in got["elsewhere"]["reason"], got["elsewhere"]
-    assert got["typed"] == [
+    assert got["typed"][:1] == [
         'From the user (via voice): "hold until Friday\nthen ask" [the assistant sees: #413]'], got
     assert got["at"] == "/m"
     assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}

@@ -281,17 +281,14 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
                 send, cards = through(answer=False, typed=words)
                 through.dive.panes = {"%1": {"pane_id": "%1", **kind}}
                 through.dive.heard("User", "tell docs", new=True)
-                through.dive.upto = 1  # as it was typed, and then they went on
+                through.dive.upto = 9  # as it was typed, and then they went on
                 through.dive.heard("User", ", and shorter", new=False)
                 through.dive.draft = words, through.dive.said_at
                 through.dive.order = None, through.dive.said_at
                 assert send("POST", "/api/panes/%1/compose", **message).is_error
                 assert cards
                 # Asked for, if not sent: "tell docs" picks no one for what comes next.
-                assert through.dive.passed == (0, 1)
-                through.dive.spoken.pop()
-                through.dive.heard("User", ", and also", new=False)
-                assert len(through.dive.spoken) == 2
+                assert through.dive.passed == (0, 9)
     # Nor is a button's message, allowed, shown as one Dive typed, though it reads the same.
     send, cards = through(answer=True)
     through.dive.draft = words, 0
