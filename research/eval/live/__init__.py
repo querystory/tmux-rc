@@ -33,7 +33,17 @@ from unittest import mock
 
 from fastapi import WebSocketDisconnect
 
-from openbus import agent_history, live, live_providers, llm, scratch, server, telemetry, tmux
+from openbus import (
+    accounts,
+    agent_history,
+    live,
+    live_providers,
+    llm,
+    scratch,
+    server,
+    telemetry,
+    tmux,
+)
 from openbus.live_providers import Event, LiveModel, ToolCall
 from openbus.watcher import Watcher
 
@@ -49,15 +59,24 @@ class Fleet:
 
     use_llm = False  # no model reads these panes, so push.typed_held holds no send
 
-    def __init__(self, panes: list[dict]) -> None:
+    def __init__(self, panes: list[dict], usage: list[dict] = (), pages: list[str] = ()) -> None:
         self.panes = {p["pane_id"]: dict(p) for p in panes}
         self.reparsed: list[str] = []
+        self.usage, self.pages = list(usage), "\n".join(pages)  # plan usage, scratch index
 
     @classmethod
     def load(cls, case: dict | None = None) -> Fleet:
         """fleet.json, with a case's own `panes` in place of those with the same id."""
-        panes = json.loads((HERE / "fleet.json").read_text())["panes"]
-        return cls([*panes, *(case or {}).get("panes", ())])
+        got = json.loads((HERE / "fleet.json").read_text())
+        return cls([*got["panes"], *(case or {}).get("panes", ())], got.get("usage", ()),
+                   got.get("pages", ()))
+
+    def report(self) -> list[dict]:
+        """The usage meter's accounts (plan_usage.PlanUsage.report), each window resetting
+        `resets_in` seconds from now, so a reading never outlives its window."""
+        return [{**a, "windows": [{"window": w["window"], "pct": w["pct"],
+                                   "resets_at": (time.time() + w["resets_in"]) * 1000}
+                                  for w in a["windows"]]} for a in self.usage]
 
     @property
     def snapshots(self) -> dict:
@@ -195,7 +214,7 @@ class Phone:
 
     def __init__(self, steps: list, fleet: Fleet, trace: Trace, query: dict) -> None:
         self.steps, self.fleet, self.trace, self.query_params = steps, fleet, trace, query
-        self.app = SimpleNamespace(state=SimpleNamespace(watcher=fleet, push=None))
+        self.app = SimpleNamespace(state=SimpleNamespace(watcher=fleet, push=None, usage=fleet))
         self.client, self.headers = None, {}
         self.changed = asyncio.Event()
         self.up = self.dropped = False
@@ -330,6 +349,8 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (llm, "record_live_usage", lambda **_k: None),
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
+            (live, "_scratch_index", lambda *_a, **_k: fleet.pages),  # listed, never read
+            (accounts, "load", dict),  # the fleet's accounts carry no label of the user's
             (server, "snooze", _snooze(fleet, trace)),
         ):
             stack.enter_context(mock.patch.object(target, name, value))

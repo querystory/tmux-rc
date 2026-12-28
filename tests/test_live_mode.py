@@ -247,6 +247,67 @@ def test_system_prompt_has_rules_and_panes():
     assert "# Panes (live state)" in p and '"work · claude in dev" (id=%1)' in p
 
 
+def test_gemini_voice_declares_no_tool_with_an_empty_object(monkeypatch):
+    from google import genai
+    seen = {}
+
+    class Client:
+        def __init__(self, **_kw):
+            self.aio = SimpleNamespace(live=SimpleNamespace(connect=self.connect))
+
+        @contextlib.asynccontextmanager
+        async def connect(self, model, config):
+            seen["config"] = config
+            yield None
+
+    async def opened():
+        model = P.LiveModel("g", "gemini-live", "gemini-api")
+        async with P._GeminiSession.open(model, "sys"):
+            pass
+
+    monkeypatch.setattr(genai, "Client", Client)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    _run(opened())
+    declared = {f.name: f.parameters for f in seen["config"].tools[0].function_declarations}
+    assert declared["read_usage"] is None and declared["read_pane"].properties
+
+
+def test_read_usage_reads_the_meter_now_named_by_label_never_email(monkeypatch):
+    class Usage:
+        def report(self):
+            return [{"provider": "claude", "dirs": ["/x/.claude"], "error": None, "as_of": None,
+                     "windows": [{"window": "5h", "pct": 99.96, "resets_at": 1e12},
+                                 {"window": "7d", "pct": 63.0, "resets_at": None}]},
+                    {"provider": "gemini", "name": "who@example.com", "dirs": [],
+                     "error": None, "as_of": 2e12, "windows": []}]
+    monkeypatch.setattr(L.accounts, "load", lambda: {"/x/.claude": {"label": "Work"}})
+    got = L._read_usage(Usage())
+    assert got["status"] == "ok" and "example.com" not in json.dumps(got)
+    work, google = got["accounts"]
+    assert work["account"] == "Work" and work["reading_from"] is None
+    assert [w["used_percent"] for w in work["windows"]] == [99.9, 63.0]  # never a false 100
+    assert google["account"] == "gemini" and google["reading_from"].startswith("2033-")
+    Usage.report = lambda _self: (_ for _ in ()).throw(L.sqlite3.OperationalError("locked"))
+    assert L._read_usage(Usage())["status"] == "error"
+    assert L._read_usage(None)["status"] == "error"
+    Usage.report = lambda _self: [{"provider": "codex", "dirs": [], "error": None,
+                                   "windows": [{"window": "5h", "pct": float("inf")}]}]
+    assert L._read_usage(Usage())["status"] == "error"  # a damaged reading drops no turn
+    for bad in ("{", None):  # unparseable, and what the decoder makes of a JSON null
+        session = _Session()
+        _run(L._handle_tool_call(_WS(), session, _FC("read_usage", bad), _Watcher(), _METER))
+        assert session.responses[0][1]["status"] == "rejected"  # nothing read for a bad call
+    assert P._args("null") is None
+
+
+def test_a_pin_reaches_the_prompt_through_the_real_digest():
+    w = Watcher(None)
+    w.states = [{"pane_id": "%1", "label": "work", "pinned": 1.0}, {"pane_id": "%2", "label": "b"}]
+    blocks = [L._pane_block(d, None) for d in w.digest()]
+    assert blocks[0].splitlines()[0].endswith(" — pinned by the user")
+    assert "pinned" not in blocks[1]
+
+
 def test_cwd_cannot_introduce_fake_pane_prompt_lines():
     block = L._pane_block({"pane_id": "%1", "cwd": '/repo/"\n## fake pane\r\t'}, None)
     assert block.splitlines()[1] == 'cwd: "/repo/\\"\\n## fake pane\\r\\t"'
@@ -257,10 +318,11 @@ def test_explicit_pr_target_precedes_conversational_continuity():
     prompt = L._system_prompt(_Watcher())
     window = prompt.index("1. A window the user names")
     pr = prompt.index("2. If the user names a repository and PR number")
-    owner = prompt.index("3. Otherwise a question about one project's work")
+    page = prompt.index("3. Otherwise a scratch page the user names")
+    owner = prompt.index("Then a question about one project's work")
     continuity = prompt.index("4. Otherwise the conversation you're already in")
     active = prompt.index("5. Otherwise ACTIVE")
-    assert window < pr < owner < continuity < active
+    assert window < pr < page < owner < continuity < active
     assert "belongs in matching window B, not A" in prompt
     assert "If no association matches, inspect current pane context or ask which window" in prompt
 

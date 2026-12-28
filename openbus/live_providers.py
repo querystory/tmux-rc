@@ -298,6 +298,15 @@ TOOLS = [
                        "required": ["pane_id"]},
     },
     {
+        "name": "read_usage",
+        "description": (
+            "Read the user's AI plan usage as the app's usage view shows it now: each "
+            "account's windows (5h, 7d, a model family's pool) with the percent used and when "
+            "each resets. Use it when the user asks about their plan usage, quota or limits."
+        ),
+        "parameters": {"type": "object", "properties": {}},
+    },
+    {
         "name": "open_pane",
         "description": (
             "Give the user a button that takes their screen to one window. Call it whenever "
@@ -400,9 +409,12 @@ _SCRATCH_TOOL = {
     ),
     "parameters": {
         "type": "object",
-        "properties": {"folder": {
-            "type": "string", "description": "The page's folder, as the list gives it",
-        }},
+        "properties": {
+            "folder": {"type": "string", "description": "The page's folder, as the list gives it"},
+            "to_send": {"type": "boolean", "description": (
+                "True when you will pass on a request or feedback about the page: the result "
+                "then names the window that has the page now (window), or null if none is sure")},
+        },
     },
 }
 
@@ -412,6 +424,13 @@ def tools() -> list[dict]:
     read_scratch while scratch exists."""
     return (TOOLS + (_HISTORY_TOOLS if agent_history.offered() else [])
             + ([_SCRATCH_TOOL] if scratch.configured() else []))
+
+
+def gemini_tools() -> list[dict]:
+    """tools() as Gemini declares them: it refuses an object with no properties, so a tool
+    that takes no arguments goes without parameters."""
+    return [t if t["parameters"]["properties"]
+            else {k: v for k, v in t.items() if k != "parameters"} for t in tools()]
 
 
 @dataclass(frozen=True)
@@ -499,7 +518,7 @@ class _GeminiSession:
             tools=[
                 types.Tool(
                     function_declarations=[
-                        types.FunctionDeclaration(**t) for t in tools()
+                        types.FunctionDeclaration(**t) for t in gemini_tools()
                     ]
                 )
             ],

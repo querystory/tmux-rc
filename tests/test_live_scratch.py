@@ -33,6 +33,7 @@ def root(monkeypatch, tmp_path):
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path))
     monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())  # no transcript search
     monkeypatch.setattr(L, "_audit", lambda *a, **k: None)
+    monkeypatch.setattr(scratch, "daemon_panes", set)  # no real daemon's panes leak in
     return tmp_path
 
 
@@ -61,6 +62,21 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root, utc):
     # A title's or name's newline can't forge a line of its own; no pane, no maker claimed.
     assert pages[1].startswith('- folder "old\\u2028mock": "Login mock - folder forged" — ')
     assert len(pages) == 2 and "made in" not in pages[1]
+
+
+def test_an_open_pane_the_gallery_is_unsure_made_a_page_is_named_nowhere(root, monkeypatch):
+    """Codex's shared daemon's pane is in every meta.json it writes: the viewer asks where
+    to send, so Live gets no window to send to either."""
+    _folder(root, "flaky-report", "index.md", "# Flaky", {"title": "Flaky", "pane": "%1"})
+    maker = scratch.maker
+    monkeypatch.setattr(scratch, "maker", lambda *_a, **_k: pytest.fail("a summary looked up"))
+    assert "window" not in _read({"folder": "flaky-report"})  # a summary looks up no one
+    monkeypatch.setattr(scratch, "maker", maker)
+    assert _read({"folder": "flaky-report", "to_send": True})["window"] == {  # where it goes
+        "name": "work · claude in dev", "pane_id": "%1"}
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%1"})
+    assert " made " not in _pages()[0] and "%1" not in _pages()[0]
+    assert _read({"folder": "flaky-report", "to_send": True})["window"] is None
 
 
 def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root, utc):
@@ -145,6 +161,7 @@ def test_read_scratch_refuses_what_is_not_one_folder(root, monkeypatch):
         "status": "no_match", "reason": "no scratch folder by that name", "folders": ["notes"]}
     assert _read({"folder": 3})["status"] == "rejected"
     assert _read({"folder": "notes", "extra": 1})["status"] == "rejected"
+    assert _read({"folder": "notes", "to_send": "yes"})["status"] == "rejected"
     _folder(root, "pic", "shot.png", "not text")
     assert _read({"folder": "pic"})["status"] == "empty"
     def unreadable(*_a, **_k):
