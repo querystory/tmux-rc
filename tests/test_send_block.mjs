@@ -4,6 +4,7 @@ import { sendBlock } from "../web/m/composer.js";
 import vm from "node:vm";
 import { demoTest, demo } from "./helpers/demo.mjs";
 import { cut, read } from "./helpers/web.mjs";
+import { answerBody } from "../web/cursor-pick.js";
 
 test("a draft that can go has no reason", () => {
   assert.equal(sendBlock({ empty: false }), "");
@@ -24,11 +25,11 @@ test("a send in flight blocks only its own pane", () => {
 });
 
 test("an answer that would open its pane waits for another pane's pick", async () => {
-  for (const answer_style of ["cursor", "numbered"]) { // a numbered option with no key opens its pane too
+  for (const answer_style of ["cursor", "menu"]) { // a menu's tenth option has no key, so it opens its pane too
     const navigated = [], noticed = [], pane = { pane_id: "%2", question: { prompt: "Pick", answer_style } };
     const sandbox = { panes: [pane], active: "%1", sending: new Map(), offersOf: () => [], rawNeedsYou: () => true,
       isAnswered: () => false, hold: () => () => {}, questionKey: (q) => q.prompt, navigate: (id) => navigated.push(id),
-      notice: (said) => noticed.push(said), picking: () => true, BUSY: "busy", answerBody: () => null, pickCursorRow() {} };
+      notice: (said) => noticed.push(said), picking: () => true, BUSY: "busy", answerBody, pickCursorRow() {} };
     vm.runInNewContext(`${cut(read("m/app.js"), "async function answer(", "// A brand-new session")} this.answer = answer;`, sandbox);
     await sandbox.answer("%2", "Option ten", 9);
     assert.deepEqual([navigated, noticed], [[], ["busy"]], answer_style);

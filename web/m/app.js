@@ -334,10 +334,10 @@ const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-d
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
-let shared = null;
+let shared = null, warnedTo = null; // warnedTo: the pane whose send warning is on show (warn())
 // Over a scratch page in the viewer (a modal, so the app's own bar is hidden), the viewer's bar.
 function notice(message = "", ms = 0, action = null) {
-  shared = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
+  shared = null; warnedTo = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
   const box = $($("scratch-viewer").open ? "viewer-notice" : "notice");
   text(box, message); box.hidden = !message;
   if (action) { const [label, go, href] = action, run = () => { notice(); go(); };
@@ -542,7 +542,7 @@ function updateRow(button, pane) {
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+  active: () => active, wide: () => WIDE.matches, sending, picking: () => picking() && BUSY, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
@@ -2195,17 +2195,18 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
-// A send's warning names the pane it went to, taken as it began, as sends to several panes overlap
-// (its session and id too where another pane has its name).
+// Sends to several panes overlap, so a send's warning names the pane it went to, taken as it began
+// (its session and id too where another pane has its name), and another pane's send leaves it be.
 const sentTo = (id) => { const p = panes.find((q) => q.pane_id === id), name = p ? paneName(p) : id; return p && panes.some((q) => q !== p && paneName(q) === name) ? `${name} (${p.session}, ${id})` : name; };
-const warn = (to, message, ...rest) => notice(`${to}: ${message}`, ...rest);
+const warn = (to, message, ...rest) => { notice(`${to}: ${message}`, ...rest); warnedTo = to; };
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
   const to = sentTo(id);
   inFlight(id, 1);
   try {
-    notice(); render(); // inside the try: a render that throws must not keep `sending` held
+    if (!warnedTo || warnedTo === to) notice();
+    render(); // inside the try: a render that throws must not keep `sending` held
     const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
     if (sent?.took === false) warn(to, UNTAKEN);
@@ -2388,7 +2389,8 @@ async function compose(id, value, birth, fields = {}) {
   const to = sentTo(id);
   inFlight(id, 1);
   try {
-    notice(); render(); // inside the try, as sendKeys
+    if (!warnedTo || warnedTo === to) notice();
+    render(); // inside the try, as sendKeys
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
     // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
     await paneInput.run(id, async () => {

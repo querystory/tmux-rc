@@ -296,7 +296,10 @@ export function setupSidebar(ctx) {
   // On a phone, or at a password prompt, Reply opens the pane: its composer sits above the
   // keyboard (and at a password prompt is the password field), scrolled to the question.
   function openReply(id, secret) {
-    if ((secret || !ctx.wide()) && id !== ctx.active()) ctx.navigate(id);
+    if ((secret || !ctx.wide()) && id !== ctx.active()) { // opening the pane would stop a row pick under way
+      if (ctx.picking()) return ctx.notice(ctx.picking());
+      ctx.navigate(id);
+    }
     if (id === ctx.active()) { // its own composer is on screen, once a full-screen chat steps aside
       ctx.leaveChatFull();
       const box = document.getElementById(secret ? "secret" : "reply");
