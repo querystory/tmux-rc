@@ -9,6 +9,9 @@ from shlex import quote
 
 import pytest
 
+# Before openbus.llm is imported: the suite's model calls never land in the dev's ledger.
+os.environ["TMUXRC_METRICS_LOG"] = os.devnull
+
 from openbus import google_quota, llm, push, server, session_pins, tmux, transcript, watcher
 from tests.helpers import close_panes, executable, listens, until
 

@@ -26,6 +26,8 @@ import time
 import wave
 from pathlib import Path
 
+from .config import state_dir
+
 logger = logging.getLogger(__name__)
 
 MIC_RATE = 16000  # what web/m/live.js resamples the mic to
@@ -37,8 +39,7 @@ _claiming = threading.Lock()  # a prune and a new folder's claim, one start at a
 
 
 def root() -> Path:
-    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
-    return state / "tmux-rc/live-audio"
+    return state_dir() / "live-audio"
 
 
 class Recorder:
