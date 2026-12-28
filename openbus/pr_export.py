@@ -193,11 +193,12 @@ class Export:
 
     @property
     def expired(self) -> bool:
-        """Whether it failed because the Google sign-in it is read with has lapsed."""
-        if not self._failed:
+        """Whether it failed because Google refused the sign-in it is read with (a lapsed login,
+        or one to sign in again); an outage of Google's own is retryable, and not that."""
+        if not (failed := list(self._failed.values())):  # a copy: another thread may clear one
             return False
         from google.auth.exceptions import RefreshError  # noqa: PLC0415 - only a bucket pays for it
-        return any(isinstance(e, RefreshError) for e in self._failed.values())
+        return any(isinstance(e, RefreshError) and not e.retryable for e in failed)
 
     def _files(self, *names: str) -> tuple[Path, list[tuple]]:
         """The folder these files are in and each one's (when written, version)."""

@@ -278,6 +278,12 @@ def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
     with pytest.raises(OSError, match="no route"):
         bucket.export.look_up(REFS)
     assert bucket.export.failed and not bucket.export.expired  # only a lapsed login says so
+    def busy(*_, **__): raise RefreshError("503 from the token endpoint", retryable=True)
+    monkeypatch.setattr(type(bucket), "get", busy)
+    bucket.now += 3600
+    with pytest.raises(OSError, match="503"):
+        bucket.export.look_up(REFS)
+    assert not bucket.export.expired  # nor does Google's own outage
 
 
 def test_a_daemon_with_no_login_shows_the_copy_there_is(bucket, monkeypatch, caplog, tmp_path):
