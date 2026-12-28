@@ -299,10 +299,18 @@ const PEERS = [
   ["machines-wide-list", WIDE, "light", "#pane=%2509"],
   ["machines-wide-filter", WIDE, "dark", "", (page) => page.click("#side-filter-picker summary")],
   ["machines-wide-filtered", WIDE, "light", "#mach=lab"],
-  ["machines-wide-graph", WIDE, "light", "#view=graph", (page) => page.click('.fg-lenses [data-lens="machine"]')],
+  ["machines-wide-graph", WIDE, "light", "#view=graph", machineLens],
   ["machines-mobile-list", PHONE, "light", ""],
   ["machines-mobile-list-dark", PHONE, "dark", ""],
 ];
+
+// The graph's Machine lens, pressed; a base without the lens shoots the graph as it is.
+async function machineLens(page) {
+  const lens = page.locator('.fg-lenses [data-lens="machine"]');
+  if (!await lens.count()) return;
+  await lens.click();
+  await loud(page.waitForSelector('.fg-lenses [data-lens="machine"][aria-pressed="true"]'), "the Machine lens did not press");
+}
 
 // Three agents missing (TMUXRC_DEMO_MISSING): New session's Try another agent, folded, then open on
 // one agent's install command.

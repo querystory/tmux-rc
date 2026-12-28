@@ -606,6 +606,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // arrives; a page that fits shows it full from the start. The sentinel marks the slot.
   const pulse = root._pulse = el('section', 'atlas-panel atlas-pulse');
   pulse.dataset.key = 'activity'; // a rebuild keeps focus on it
+  pulse.hidden = !own; // its history is this machine's alone: none of a peer-only page's panes
   const sentinel = root._sentinel ||= el('div');
   // The strip is one button to the chart, not the chart: its insides inert until it opens.
   const compact = root._fold ||= on => {

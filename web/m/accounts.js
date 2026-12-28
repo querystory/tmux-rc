@@ -87,6 +87,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // Its dir on machine `m` ("" the hub): what a call to that machine names. Without peers, `on`
   // is absent and every account is the hub's.
   const dirOn = (p, m = "") => p.on ? p.on[m] : m ? undefined : p.dir;
+  // A provider's signed-in accounts that this machine has, each by its dir here: what the
+  // hub-only flows (Compare, Move to another agent) may submit.
+  const hubs = (provider) => signedIn().filter((p) => p.provider === provider && dirOn(p)).map((p) => ({ ...p, dir: dirOn(p) }));
   const machineOfPane = (id) => String(id).includes(":") ? String(id).split(":")[0] : "";
   const owning = (id) => profiles.find((a) => a.panes.includes(id));
   // The account worth naming for a pane: only when its provider has several.
@@ -171,15 +174,15 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // ---- usage: named by profile, filtered, and with several, one strip (usage.js byUrgency) ----
   // A meter's account is the profile of its first listed dir; one no longer listed (removed)
   // drops out. Before the first answer the meters stand as they come.
-  function usage(list) {
+  // `keep`: a further filter on the profiles (the machine filter), met by the same one that names it.
+  function usage(list, keep = () => true) {
     list = bareNames(list);
     const named = list.filter((a) => !PROFILED.includes(a.provider));
     list = list.filter((a) => PROFILED.includes(a.provider));
     if (!profiles.length) return [...list, ...named];
     const on = active();
     // A row's dirs can be several profiles of one login: the filtered one, if it is among them.
-    // `accts` keeps them all, so the machine filter finds a meter shared with another dir.
-    return list.map((a) => { const mine = (a.dirs || []).map(byDir).filter((p) => p?.signed_in); return { ...a, acct: mine.find((p) => on.includes(p)) || mine[0], accts: mine }; })
+    return list.map((a) => { const mine = (a.dirs || []).map(byDir).filter((p) => p?.signed_in && keep(p)); return { ...a, acct: mine.find((p) => on.includes(p)) || mine[0] }; })
       .filter((a) => a.acct && (!on.length || on.includes(a.acct)))
       .map((a) => several(a.provider) ? { ...a, label: a.acct.name, chip: badge(familied(a.acct, a.family)) } : { ...a, label: null })
       .concat(on.length ? [] : named); // a pick of profiles is a pick away from these
@@ -219,16 +222,18 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     const box = document.createElement("div");
     box.className = "acct-picker";
     const picks = {}, done = new AbortController();
+    const sent = {}; // each painted pick's dir as its machine knows it, kept through a refresh that drops it
     let step = null; // { provider, start } while the account step shows
     const here = (provider) => signedIn().filter((p) => p.provider === provider && dirOn(p, machine()));
     const choose = (provider) => here(provider).length > 1;
+    const sole = (provider) => { const [p, ...more] = here(provider); return p && !more.length && p !== defaultOf(select.value, provider, machine()) ? dirOn(p, machine()) : undefined; };
     const paint = () => {
       const session = select.value;
       choices.hidden = !!step; box.hidden = !step;
       box.innerHTML = PROFILED.filter(choose).map((provider) => {
         const mine = here(provider), def = defaultOf(session, provider, machine());
         const pick = byDir(picks[provider]) || def || mine[0];
-        picks[provider] = pick.dir;
+        picks[provider] = pick.dir; sent[provider] = dirOn(pick, machine());
         if (provider !== step?.provider) return "";
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
@@ -254,14 +259,15 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
       try { await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? dirOn(byDir(picks[provider]), machine()) : "", provider }); } catch { notice("The session default could not be set.", 6000); }
-      delete picks[provider]; await refresh(); paint();
+      delete picks[provider]; delete sent[provider]; await refresh(); paint();
     };
     // Another session (or New session…) is a fresh choice: its default, and the agents again.
-    select.addEventListener("change", () => { for (const k of Object.keys(picks)) delete picks[k]; back(); }, { signal: done.signal });
+    select.addEventListener("change", () => { for (const o of [picks, sent]) for (const k of Object.keys(o)) delete o[k]; back(); }, { signal: done.signal });
     choices.before(box); paint();
     return {
-      // The dir as the machine it opens on knows it.
-      account: (provider) => choose(provider) ? dirOn(byDir(picks[provider]), machine()) : undefined,
+      // The dir as the machine it opens on knows it: the pick, else its one signed-in account
+      // where that is not what a window there starts on anyway.
+      account: (provider) => sent[provider] ?? sole(provider),
       // An agent picked: its account step when it has several accounts there, else straight to start.
       pick: (provider, start) => { if (!choose(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       back, // the agents again: the sheet changed what a tap on one does
@@ -502,11 +508,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     sessionBadge: (session) => Object.keys(ENV).filter((pr) => several(pr) && set(session, pr) && defaults[session][pr] !== defaults[machineOfPane(session) && `${machineOfPane(session)}:`]?.[pr]).map((pr) => defaultOf(session, pr)).filter(Boolean).map((p) => badge(p)).join(""),
     // The consent card: which account a chat action lands on.
     consent: (paneId) => { const p = ofPane(paneId); return p ? `<small class="voice-meta acct-on">on ${badge(p)}</small>` : ""; },
-    // A provider's accounts, to choose from.
-    offered: (provider) => provider in ENV ? signedIn().filter((p) => p.provider === provider) : [],
-    // Every signed-in account of a provider, with its line under the name (Move to another agent).
-    signedInTo: (provider) => signedIn().filter((p) => p.provider === provider).map((p) => ({ ...p, sub: sub(p) })),
-    profile: byDir, list: () => profiles, creditsOff: (id) => !!owning(id)?.credits_off, chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
+    // A provider's accounts on this machine, to choose from (Compare), each by its dir here.
+    offered: (provider) => provider in ENV ? hubs(provider) : [],
+    // Every signed-in account of a provider here, with its line under the name (Move to another agent).
+    signedInTo: (provider) => hubs(provider).map((p) => ({ ...p, sub: sub(p) })),
+    profile: byDir, list: () => profiles, creditsOff: (id) => { const p = owning(id); return p?.credits_off_on ? p.credits_off_on.includes(machineOfPane(id)) : !!p?.credits_off; }, // the pane's own machine's setting chip: (p, lead) => badge(p, "", lead), owner: owning, // the Fleet graph's Account lens
     // A browser Codex sign-in window's own card (one this daemon opened, by the server's
     // word): the same paste field as the sheet's waiting step. Drawn once per pane, so a
     // poll never wipes what is being typed.

@@ -246,12 +246,14 @@ function paintMachines() {
 const pickMachine = (m) => { machFilter = !m ? [] : machFilter.includes(m) ? machFilter.filter((x) => x !== m) : [...machFilter, m]; stayPut(); };
 machGroup.onclick = (e) => { const b = e.target.closest("[data-mach]"); if (b) pickMachine(b.dataset.mach); };
 // A chip tapped where it sits in a pane's row (a link) filters to its machine instead of opening
-// the pane; so do Enter and Space on a focused one, the keyboard's tap.
+// the pane; so do Enter and Space on a focused one, the keyboard's tap. On a phone, whose open
+// pane hides the list, it goes to that filtered list.
 const chipFilter = (e) => {
   const chip = e.target.closest?.(".mach-chip[data-machine]");
   if (!chip || e.type === "keydown" && (e.target !== chip || !["Enter", " "].includes(e.key))) return;
   e.preventDefault(); e.stopPropagation();
-  if (String(machFilter) !== chip.dataset.machine) { machFilter = [chip.dataset.machine]; stayPut(); } // only its panes
+  machFilter = [chip.dataset.machine]; // only its panes
+  if (active && !WIDE.matches) navigate(); else stayPut();
 };
 document.addEventListener("click", chipFilter, true);
 document.addEventListener("keydown", chipFilter, true);
@@ -942,7 +944,7 @@ function usageEnd(el, list, more = "") {
 const paintUsage = steady(() => {
   // Every meter, most urgent first; Auto folds the quiet ones into a "+N", the
   // strip's last card (usage.js).
-  const all = accounts.usage(usage).filter((a) => a.acct ? a.accts.some((p) => accountOnMachines(p, machFilter)) : dirsOnMachines(a.dirs, machFilter)), several = accounts.any();
+  const all = accounts.usage(usage, (p) => accountOnMachines(p, machFilter)).filter((a) => a.acct || dirsOnMachines(a.dirs, machFilter)), several = accounts.any();
   const focused = document.activeElement?.id === "usage-more"; // a redrawn strip takes it along
   const { shown, quiet } = shownUsage(byUrgency(all), WIDE.matches && usageMode !== "off" ? "on" : usageMode);
   renderStrip($("usage"), shown);

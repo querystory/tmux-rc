@@ -117,6 +117,15 @@ def _tag_reply(doc: dict, name: str) -> dict:
     return {**doc, **fix}
 
 
+def _well_formed(doc) -> bool:
+    """A peer's reply the merges can read: an object whose row lists (profiles, accounts) hold
+    objects and whose sessions is one. Any other is left out, as a peer that is down is, so it
+    cannot sink the hub's own answer."""
+    rows = [doc.get(k, []) for k in ("profiles", "accounts")] if isinstance(doc, dict) else [None]
+    return (all(isinstance(r, list) and all(isinstance(x, dict) for x in r) for r in rows)
+            and isinstance(doc.get("sessions", {}), dict))
+
+
 class Fleet:
     def __init__(self, peers: list[Peer]):
         self.peers = {p.name: p for p in peers}
@@ -225,7 +234,7 @@ class Fleet:
                 return None
         online = [p for p in self.peers.values() if p.state is not None]
         docs = await asyncio.gather(*(one(p) for p in online))
-        return {p.name: d for p, d in zip(online, docs, strict=True) if isinstance(d, dict)}
+        return {p.name: d for p, d in zip(online, docs, strict=True) if _well_formed(d)}
 
     def machines(self, host: str) -> list[dict]:
         # `booted`: its inventory is known, so a pane missing from it is gone, not pending.
@@ -290,7 +299,10 @@ class Fleet:
 def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
     """GET /api/accounts across the fleet: `local` is the hub's report, `remote` each
     answering peer's, by name. A peer's ids come back prefixed, as its panes do."""
-    out = [{**p, "on": {"": p["dir"]}, "also": [], "default_on": [""] if p["default"] else []}
+    # `default_on` and `credits_off_on`: the machines where it is the default, and where
+    # agy's credits are off (a per-dir setting), so each pane reads its own machine's.
+    out = [{**p, "on": {"": p["dir"]}, "also": [], "default_on": [""] if p["default"] else [],
+            "credits_off_on": [""] if p.get("credits_off") else []}
            for p in local.get("profiles", [])]
     by_identity = {p["identity"]: p for p in out if p.get("identity") and p["signed_in"]}
     sessions = dict(local.get("sessions", {}))
@@ -305,6 +317,7 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
                 same["on"] = {**same["on"], name: p["dir"]}
                 same["also"] = [*same["also"], dir_]
                 same["default_on"] = same["default_on"] + [name] * bool(p["default"])
+                same["credits_off_on"] += [name] * bool(p.get("credits_off"))
                 same["same_as"] = [*same.get("same_as", []),
                                    *(tag(d, name) for d in p.get("same_as", []))]
                 continue
@@ -316,6 +329,7 @@ def merge_accounts(local: dict, remote: dict[str, dict]) -> dict:
                     "name": f"{p['name']} · {name}", "color": free[0], "default": False,
                     "panes": [tag(x, name) for x in p["panes"]], "on": {name: p["dir"]},
                     "also": [], "default_on": [name] * bool(p["default"]),
+                    "credits_off_on": [name] * bool(p.get("credits_off")),
                     "same_as": [tag(d, name) for d in p.get("same_as", [])]}
             out.append(mine)
             if mine.get("identity") and mine["signed_in"]:
@@ -359,7 +373,9 @@ def merge_usage(accounts: dict, local: list[dict], remote: dict[str, list[dict]]
                 # so picking any of them finds this meter.
                 have = {owner.get(d, d) for d in kept["dirs"]}
                 every = kept["dirs"] + [d for d in dirs if owner.get(d, d) not in have]
-                if row.get("windows") and not kept.get("windows"):  # a reading beats none
+                # A reading beats none, and a fresh one a cached one (as_of: the read failed).
+                if row.get("windows") and (not kept.get("windows")
+                                           or (kept.get("as_of") and not row.get("as_of"))):
                     kept.clear()
                     kept.update(row)
                 kept["panes"], kept["dirs"] = both, every

@@ -11,7 +11,7 @@
      an account is not an error, and a red chip reads as one. */
   --acct-0: #5eead4; --acct-1: #c4b5fd; --acct-2: #a8b3c4; --acct-3: #fcd34d; --acct-4: #7dd3fc; --acct-5: #d9f99d;
   /* Machines (machines.js), by a peer's place in TMUXRC_PEERS: hues the accounts' do not use. */
-  --mach-0: #fb923c; --mach-1: #e879f9; --mach-2: #bef264; --mach-3: #86efac; --mach-4: #a5b4fc; --mach-5: #d6d3d1;
+  --mach-0: #fb923c; --mach-1: #e879f9; --mach-2: #67e8f9; --mach-3: #86efac; --mach-4: #a5b4fc; --mach-5: #d6d3d1;
 }
 :root.light {
   color-scheme: light;
@@ -20,7 +20,7 @@
   --amber: #815600; --amber-bg: #fff2d4; --red: #b52c36; --purple: #8250df;
   --chart-s0: #f2ad32; --chart-s1: #39b978; --chart-s2: #e3e8ed; --chart-s3: #d1d8e2; --chart-s4: #9363c4; --chart-s5: #729cc1; --chart-s6: #b52c36;
   --acct-0: #0f766e; --acct-1: #7c3aed; --acct-2: #64748b; --acct-3: #b45309; --acct-4: #0369a1; --acct-5: #4d7c0f;
-  --mach-0: #c2410c; --mach-1: #a21caf; --mach-2: #4d7c0f; --mach-3: #15803d; --mach-4: #4338ca; --mach-5: #57534e;
+  --mach-0: #c2410c; --mach-1: #a21caf; --mach-2: #0e7490; --mach-3: #15803d; --mach-4: #4338ca; --mach-5: #57534e;
 }
 * { box-sizing: border-box; letter-spacing: 0; -webkit-tap-highlight-color: transparent; }
 [hidden] { display: none !important; }

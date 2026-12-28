@@ -97,10 +97,15 @@ PEERS = os.environ.get("TMUXRC_DEMO_PEERS") == "1"
 
 def _peer_fleet():
     """A hub's Fleet that never dials out: lab's state as its long-poll would hold it, gpu
-    unreachable, and lab's accounts and usage as fetch() would bring them."""
+    unreachable, lab's accounts and usage as fetch() would bring them, and a request forwarded
+    to a peer pane answered here, as an unreachable machine's would be."""
+    import httpx
+
     from openbus import peers  # here: a base tree that predates peers has none
 
     fleet = peers.Fleet(peers.parse("lab=http://lab.invalid:18030 gpu=http://gpu.invalid:18030"))
+    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda _: httpx.Response(503, text="a demo machine")))
     fleet.peers["lab"].state = {"version": 1, "panes": demo.peer_panes()}
     fleet.peers["gpu"].error = "timed out"
 

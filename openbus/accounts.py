@@ -132,11 +132,11 @@ _CODEX_KEYS: dict[Path, tuple[tuple[int, int], list[str] | None]] = {}  # auth.j
 
 
 def _codex_key(config: Path) -> list[str] | None:
-    """The Codex login in this dir as ["codex", user, workspace], for the digest that names
-    it to a hub (_profiles); None for an API key, a keyring login or anything unreadable.
+    """The Codex login in this dir as a digest of its user and workspace ids, the key that
+    names it to a hub (_profiles); None for an API key, a keyring login or anything unreadable.
 
-    auth.json holds the tokens, so this reads it for these two ids alone and keeps nothing
-    else: no token, no email, nothing logged. The id_token's claims are decoded unverified,
+    auth.json holds the tokens, so this reads it for these two ids alone and keeps only their
+    digest: no token, no id, no email, nothing logged. The id_token's claims are decoded unverified,
     since they only name the login (a forged file fools nobody but its own machine). Like
     Claude's person plus organisation, it takes both ids: the ChatGPT account id is the
     workspace, which a whole team shares, and one person in two workspaces is two plans.
@@ -158,7 +158,8 @@ def _codex_key(config: Path) -> list[str] | None:
         login = claims.get("https://api.openai.com/auth") or {}
         user = login.get("chatgpt_user_id") or login.get("user_id") or claims.get("sub")
         account = tokens.get("account_id") or login.get("chatgpt_account_id")
-        key = ["codex", user, account] if user and account else None
+        if all(isinstance(x, str) and x for x in (user, account)):
+            key = [hashlib.sha256(f"codex:{user}:{account}".encode()).hexdigest()]
     _CODEX_KEYS[auth] = (stamp, key)
     return key
 

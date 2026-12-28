@@ -216,14 +216,16 @@ def test_a_codex_login_is_named_by_a_digest_of_its_user_and_workspace(home):
     _codex_login(home / ".codex-team", user="user-ex2")  # a teammate in that workspace
     _codex_login(home / ".codex-other", account="acct-ex2")  # the same person elsewhere
     (home / ".codex2" / "auth.json").write_text('{"OPENAI_API_KEY": "sk-example"}')  # a key
+    _codex_login(home / ".codex-odd", user=7)  # a malformed id names no login
     found = _by_dir(home)
+    assert found["~/.codex-odd"]["identity"] is None and found["~/.codex-odd"]["signed_in"]
     one = found["~/.codex"]["identity"]
     assert one and len(one) == 16 and found["~/.codex-b"]["identity"] == one
     assert found["~/.codex"]["same_as"] == [str(home / ".codex-b")]
     assert len({one, found["~/.codex-team"]["identity"], found["~/.codex-other"]["identity"]}) == 3
     assert found["~/.codex2"]["identity"] is None and found["~/.codex2"]["signed_in"]
-    # Nothing from the file leaves but the digest: no token, no id, no email.
-    shown = json.dumps(list(found.values()))
+    # Nothing from the file leaves or stays but the digest: no token, no id, no email.
+    shown = json.dumps(list(found.values())) + repr(accounts._CODEX_KEYS)
     for secret in ("example-access", "example-refresh", "acct-ex1", "user-ex1",
                    "codex-user@example.org"):
         assert secret not in shown

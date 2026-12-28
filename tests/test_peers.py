@@ -207,6 +207,9 @@ def test_same_login_on_two_machines_is_one_account():
     assert lab_only["on"] == {"lab": "/home/u/.claude"}
     # Each machine's standard dir, for a new window there that names no account.
     assert (work["default_on"], home["default_on"], lab_only["default_on"]) == ([""], [], ["lab"])
+    # agy's credits setting is per dir: a pane reads its own machine's.
+    lab_off = {"profiles": [{**LAB["profiles"][0], "credits_off": True}]}
+    assert peers.merge_accounts(HUB, {"lab": lab_off})["profiles"][0]["credits_off_on"] == ["lab"]
     # Sessions: lab's defaults as lab resolves them, prefixed; its global one under "lab:".
     assert merged["sessions"] == {"lab:": {"claude": "lab:/home/u/.claude"},
                                   "lab:main": {"claude": "lab:/home/u/.claude"},
@@ -261,9 +264,12 @@ def test_fetch_asks_each_online_peer_and_drops_a_failure():
     def peer(request):
         if request.url.host == "gpu.test":
             return httpx.Response(500)
+        if request.url.host == "odd.test":  # answers, but nothing the merges can read
+            return httpx.Response(200, json={"profiles": None})
         return httpx.Response(200, json={"profiles": [], "asked": request.url.path,
                                          "past": request.url.params.get("past")})
-    fleet = peers.Fleet(peers.parse("lab=http://lab.test:1 gpu=http://gpu.test:1"))
+    fleet = peers.Fleet(peers.parse("lab=http://lab.test:1 gpu=http://gpu.test:1 "
+                                    "odd=http://odd.test:1"))
     fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(peer))
     for p in fleet.peers.values():
         p.state = STATE
@@ -289,6 +295,10 @@ def test_usage_is_one_meter_per_login():
     (work,) = peers.merge_usage(merged, blank, {"lab": lab[:1]})
     assert (work["windows"], work["panes"]) == ([{"pct": 10}], ["%1", "lab:%3"])
     assert "error" not in work
+    # The hub's read failed and it kept its last windows (as_of): lab's fresh reading wins.
+    cached = [{**blank[0], "windows": [{"pct": 5}], "as_of": 1}]
+    (work,) = peers.merge_usage(merged, cached, {"lab": lab[:1]})
+    assert work["windows"] == [{"pct": 10}]
 
 
 def test_a_shared_meter_keeps_a_peers_second_dir_on_that_login():
