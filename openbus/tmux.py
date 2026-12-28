@@ -548,9 +548,11 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
          env: dict[str, str] | None = None, path: str | None = None) -> str:
     """Run a tmux command, returning stdout. Raises on non-zero exit.
 
-    Every tmux call goes through here, so TMUXRC_TMUX_SOCKET (a `tmux -L` socket name)
-    points the whole daemon at a server other than the default one: a dev daemon or test
-    can then create and kill sessions without touching the user's own server. `prefix`
+    Every one-shot tmux call goes through here; control_client's long-lived watchers do not,
+    so a test faking this must not start control mode. Both honour TMUXRC_TMUX_SOCKET (a
+    `tmux -L` socket name), which points the whole daemon at a server other than the default
+    one: a dev daemon or test can then create and kill sessions without touching the user's
+    own server. `prefix`
     and `env` exist for new_session alone — see there. `path` is the PATH a command it starts
     runs on: tmux takes that from the client that asks, over the server's and any `-e`, so
     without it an agent would run on the daemon's own, which may not have it.

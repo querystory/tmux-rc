@@ -1355,8 +1355,8 @@ class Watcher:
                            for s in states]
             for s in self.states:
                 self._apply_snooze_locked(s, now)
-                if self._focus is not None:  # the latest read (_read_focus), whoever made it
-                    s["tmux_active"] = s.get("pane_id") == self._focus
+                # The latest read (_read_focus), whoever made it; none yet marks none.
+                s["tmux_active"] = s.get("pane_id") == self._focus
             self._booted = True
             self._bump_state_if_changed(self.states)
         # Progressive UI publication mixes old and newly parsed pane states. Only

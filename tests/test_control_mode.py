@@ -123,7 +123,7 @@ def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tm
     real = tmux.control_client
     sid = tmux.run("display-message", "-p", "-t", refused[0], "#{session_id}")
     tries, hung = [], []
-    monkeypatch.setattr(control, "ATTACH_SECONDS", 0.3)
+    monkeypatch.setattr(control, "ATTACH_SECONDS", 1.0)
 
     def refuse_once(s):
         tries.append(s)
@@ -141,6 +141,7 @@ def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tm
         until(lambda: _clients() == 0)
         assert not c.live
         assert tmux.run("display-message", "-p", "#{session_name}") == "c"
+        assert tries.count(sid) == (1 if refused == "b" else 2)  # the pick: again, after
         assert all(h.wait(5) == 0 for h in hung)  # let go: its stdin closed
         monkeypatch.setattr(tmux, "control_client", real)
         c.watch(tmux.list_panes())  # tried again only after RETRY_SECONDS
