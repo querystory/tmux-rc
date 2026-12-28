@@ -62,18 +62,18 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
     assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("viewer-send")).opacity), "1"); // spinning, not greyed
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#viewer-send svg")).display), "none");
     await page.screenshot({ path: process.env.VIEWER_SHOT || "/dev/null", clip: await page.locator("#viewer-form").boundingBox() }).catch(() => {});
-    await until(() => sent, "send");
-    sent();
-    await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
-    const done = await look();
-    assert.equal(done.spin, false); assert.equal(done.label, "Send message");
-
-    // Moving on from a pane: the new one names the chip and the old one's box and link hide; a
-    // failed save brings the old one back.
+    // Moving on while that message is still sending: the new pane names the chip, and the old
+    // one's box, link and result hide; a failed save brings the old one back.
     const q = panes.find((x) => x.pane_id !== p.pane_id);
     const other = await pickPane(q);
     assert.notEqual(other, chip); assert.match(other, new RegExp(q.session));
-    assert.equal(await page.evaluate(() => [document.getElementById("viewer-to").hidden, !document.getElementById("viewer-reply"), document.getElementById("viewer-status").textContent]).then(JSON.stringify), JSON.stringify([true, true, ""]));
+    await until(() => sent, "send");
+    const delivered = page.waitForResponse("**/api/panes/*/compose");
+    sent(); await delivered;
+    await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
+    const done = await look();
+    assert.equal(done.spin, false); assert.equal(done.label, "Send message"); assert.equal(done.status, "");
+    assert.deepEqual(await page.evaluate(() => [document.getElementById("viewer-to").hidden, !document.getElementById("viewer-reply")]), [true, true]);
     await until(() => moved, "second save");
     moved(false);
     await page.waitForFunction(() => /Could not move/.test(document.getElementById("viewer-status").textContent));
