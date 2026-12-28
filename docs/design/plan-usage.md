@@ -313,12 +313,13 @@ it crowded the header, truncated the pane title, and a red percentage there read
 
 **Codex: its own session logs.** Every `token_count` event in
 `<home>/sessions/YYYY/MM/DD/*.jsonl` carries `rate_limits` with `used_percent`,
-`window_minutes` and `resets_at`. No credential, no network, and the numbers are exactly
-what Codex itself was told. Fragile, undocumented points: the slot names lie (a
+`window_minutes` and `resets_at`. No token, no network, and the numbers are exactly
+what Codex itself was told (which login they belong to is read locally from `auth.json`,
+under Accounts above). Fragile, undocumented points: the slot names lie (a
 weekly-only plan reports its week as `primary`, with no `secondary`), so windows are named
 by `window_minutes`; older builds sent `resets_in_seconds` instead of `resets_at`; and a
 `limit_id` other than `codex` is a different meter and is skipped. Logs reach hundreds of
-MB, so only the last MiB of a log is read. Concurrent sessions each write their own log,
+MB, so only a log's first line (the session's login) and its last MiB are read. Concurrent sessions each write their own log,
 so the most recently touched file need not hold the newest numbers: logs are scanned
 newest-touched first and the newest event wins, stopping at the first log last written
 before that event (it cannot hold a newer one). A sample is

@@ -465,6 +465,8 @@ class PlanUsage:
         for config in homes:
             try:
                 login, since = codex_login(config)
+                if (login or str(config)) != key:  # signed in again since discover()
+                    continue
                 reads.append(self.read(config, login, since))
                 if self.history and login == key and (config, key) not in self._adopted:
                     self.history.copy_usage("codex", str(config), key, since)

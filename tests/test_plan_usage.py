@@ -64,6 +64,7 @@ def test_read_codex_counts_a_session_for_the_login_it_ran_on(tmp_path):
     assert [s["pct"] for s in read_codex(tmp_path, a, NOW)] == [90.0]
     assert [s["pct"] for s in read_codex(tmp_path, b, NOW - 7200)] == [19.0]
     assert [s["pct"] for s in read_codex(tmp_path, "someone-else", NOW - 7200)] == [50.0]
+    assert read_codex(tmp_path, "someone-else", NOW) == []
 
 
 def test_claude_response_windows():
