@@ -258,17 +258,18 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
-  // A modified or middle click on a link opens it in a tab instead, as everywhere.
-  const line = (e) => !e.target.closest(".pr-body") && (plainClick(e) || !e.target.closest("a[href]")) && e.target.closest(".pr-group article");
+  // A modified or middle press on a link is left to the browser (a new tab, say), as everywhere.
+  const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
+  const mine = (e) => (plainClick(e) || !e.target.closest("a[href]")) && line(e);
   card.addEventListener("pointerdown", (e) => {
     held = false; clearTimeout(hold);
-    const node = line(e);
+    const node = mine(e);
     if (node) hold = setTimeout(() => { held = true; picking ||= node._pr.state === "ready"; pick(node._pr); navigator.vibrate?.(15); }, HOLD_MS);
   });
   for (const type of ["pointerup", "pointercancel"]) card.addEventListener(type, () => clearTimeout(hold)); // a scroll cancels it
   card.addEventListener("contextmenu", (e) => line(e) && e.preventDefault());
   card.addEventListener("click", (e) => {
-    const node = line(e);
+    const node = mine(e);
     if (!node || !(picking || held || e.target.closest(".pr-tick") || (e.shiftKey && node._pr.state === "ready"))) return;
     e.preventDefault(); e.stopPropagation();
     if (held) held = false; else { picking ||= node._pr.state === "ready"; pick(node._pr); }
