@@ -1186,6 +1186,7 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
     elif not said.strip():
         why = "no request after the label: send the user's words for this window after it"
     elif "]" in said.partition("[")[2] and _said(fc) not in meter.held:
+        meter.refused.add((request, _pane_arg(fc)))  # a gate, as _other_pane's (_over)
         return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
             "it adds words in brackets, so it waits for a yes; read the user the whole "
             "message, ask whether to send it, and once they say yes send it again unchanged "
