@@ -1224,6 +1224,18 @@ def test_a_reread_sent_for_another_reason_still_drops_a_superseded_ask():
     assert "question" not in result and result["parse_ok"] is False
 
 
+@pytest.mark.parametrize("newest, kept", [
+    ("Nothing new: the kiln is still firing.", []),  # written past: history
+    ("Paint it blue? Say if you'd rather have green.", ["green"]),  # still the last message
+])
+def test_an_offer_is_read_from_the_last_message(newest, kept):
+    ask = "Paint it blue? Say if you'd rather have green."
+    offering = {"tool": "claude", "activity": "idle", "offers": ["green"]}
+    result = classify(_pane("claude"), _kiln_screen(ask, newest), lambda *_: dict(offering),
+                      reply=newest)
+    assert result.get("offers", []) == kept
+
+
 def test_an_ask_matched_inside_a_longer_word_is_still_superseded():
     ask, newest = "Ship it?", "The ship itinerary is finalized."
     calls, result = _rereads(_kiln_screen(ask, newest), ask, newest)

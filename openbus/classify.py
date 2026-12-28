@@ -1010,7 +1010,7 @@ def _invited(reply: str, view: str) -> bool:
     return False
 
 
-def screen_offers(offers: object, text: str) -> list[str]:
+def screen_offers(offers: object, text: str, reply: str | None = None) -> list[str]:
     """The model's offers that hold up on `text`, three at most: each is on the screen
     (_quoted), and a `! command` is one bash reads whole and that does not end in a line
     continuation (which bash -n accepts). Classify's gate, and the watcher's on a screen it
@@ -1020,9 +1020,12 @@ def screen_offers(offers: object, text: str) -> list[str]:
     that `! ` even where the model's copy dropped it: it is what makes Send it run the
     command rather than say it to the agent. Any other sighting (an older turn, a reply to
     type) leaves it as is. A reply ("delete it" for "I'd delete this job, unless you want to
-    keep it") is the user's words, so it is on the screen word by word rather than whole."""
+    keep it") is the user's words, so it is on the screen word by word rather than whole.
+    Given Claude's last message (`reply`), an offer is read from the rows it begins on, as
+    a question is: one the agent has written past is history."""
     listed = offers if isinstance(offers, list) else ()
     visible = _ask_view(text)
+    own = ((reply and _reply_rows(text, reply)) or ("", visible))[1]
     # The final assistant message (from its bullet, or the top when the view begins inside
     # it), above any unsent draft; none once the user typed after it.
     above = _below_turn(visible, 0)
@@ -1035,9 +1038,9 @@ def screen_offers(offers: object, text: str) -> list[str]:
     # A reply is the user's own words for the final message's ask ("merge PR #5144" for
     # "Approvals to merge PR #5385 and PR #5144"), read off one paragraph (_invited). A
     # `! command` the agent wrote without its "!" is on the screen as the command alone.
-    shown = lambda o: _quoted(o, visible, whole=True) or (  # noqa: E731
-        o.startswith("! ") and _quoted(o[2:], visible, whole=True)) or (
-        not o.startswith("!") and _invited(o, visible))
+    shown = lambda o: _quoted(o, own, whole=True) or (  # noqa: E731
+        o.startswith("! ") and _quoted(o[2:], own, whole=True)) or (
+        not o.startswith("!") and _invited(o, own))
     kept = [o for o in dict.fromkeys(whole)
             if shown(o) and not (o.startswith("! ") and (o.endswith("\\") or not _parses(o[2:])))]
     return [o for o in kept if f"! {o}" not in kept][:3]  # the command, not its plain copy too
@@ -1579,7 +1582,8 @@ def classify(  # noqa: PLR0913
             and result.get("activity") in ("idle", "unknown", None)):
         result["activity"] = "running"
     blocked = result.get("activity") == "quota_blocked"  # its ask already dropped
-    offers = screen_offers(result.pop("offers", None), text)
+    offers = screen_offers(result.pop("offers", None), text,
+                           reply if result.get("tool") == "claude" else None)
     ran = _ran(offers, text) if result.get("tool") == "claude" else []
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them

@@ -610,8 +610,8 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
 
 
 def test_failed_parse_drops_a_kept_question_the_agent_wrote_past(monkeypatch):
-    """Claude asked, then wrote a newer message: a failed parse keeps the last card, but
-    not its question, whose words stay on screen above that message."""
+    """Claude asked, then wrote a newer message: a screen that failed every retry keeps the
+    last card, but not its question, whose words stay on screen above that message."""
     box = "\n" + "─" * 20 + "\n❯ \n" + "─" * 20 + "\n"
     frame = ["\x1e[visible screen]\x1f\n● Paint it blue?\n" + box]
     w, _calls = _harness(monkeypatch, frame)
@@ -620,13 +620,17 @@ def test_failed_parse_drops_a_kept_question_the_agent_wrote_past(monkeypatch):
     ask = {"answer_style": "text", "prompt": "Paint it blue?"}
     seq = [{"activity": "waiting", "waiting_on": "user", "tool": "claude", "events": [],
             "question": ask},
-           {"activity": "waiting", "tool": "unknown", "events": [], "parse_ok": False}]
+           *[{"activity": "waiting", "tool": "unknown", "events": [], "parse_ok": False}]
+           * W.PARSE_RETRIES]
     monkeypatch.setattr(W, "classify", lambda *_a, **_kw: dict(seq.pop(0)))
     pane = _Pane(current_command="node")
     w._forced_this_tick = set()
     assert w._tick_pane(pane)["question"] == ask
     said[0] = "Nothing new: the kiln is still firing."
     frame[0] = frame[0].replace("\n" + "─", f"\n● {said[0]}\n\n" + "─", 1)
+    for _ in range(W.PARSE_RETRIES - 1):  # a frame caught mid-repaint keeps it
+        w._forced_this_tick = set()
+        assert w._tick_pane(pane)["question"] == ask
     w._forced_this_tick = set()
     state = w._tick_pane(pane)
     assert state["question"] is None and state["waiting_on"] is None
@@ -634,10 +638,12 @@ def test_failed_parse_drops_a_kept_question_the_agent_wrote_past(monkeypatch):
 
 def test_failed_parse_keeps_a_question_missing_mid_repaint(monkeypatch):
     """A dialog under the agent's unchanged last message vanishes for a frame: no newer
-    message holds the ask's place, so a failed parse keeps it for the retired-screen check."""
+    message holds the ask's place, so a failed parse keeps it, even beside an older copy of
+    its words, for the retired-screen check."""
     box = "\n" + "─" * 20 + "\n❯ \n" + "─" * 20 + "\n"
     said = "I will run the kiln checks."
-    frame = [f"\x1e[visible screen]\x1f\n● {said}\n\n Allow the kiln to fire?\n" + box]
+    frame = ["\x1e[visible screen]\x1f\n● Allow the kiln to fire?\n\n"
+             f"● {said}\n\n Allow the kiln to fire?\n" + box]
     w, _calls = _harness(monkeypatch, frame)
     monkeypatch.setattr(W.transcript, "last_reply", lambda pane, text: said)
     ask = {"answer_style": "text", "prompt": "Allow the kiln to fire?"}

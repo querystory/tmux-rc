@@ -2510,8 +2510,8 @@ class Watcher:
             # ask it (not a frame caught mid-repaint): answered and replaced (a
             # multi-question dialog's next tab), so its buttons would answer the new ask.
             # Nor one the agent has written past, whose words stay above its last message.
-            if ((retired and prompt_gone(text, self._question_prompt(state) or ""))
-                    or superseded_ask(state, text, reply)):
+            if retired and (prompt_gone(text, self._question_prompt(state) or "")
+                            or superseded_ask(state, text, reply)):
                 state.update(question=None, activity="unknown", waiting_on=None)
                 self._state_key[pane.id] = self._pending_key(state)
                 self._state_since[pane.id] = now
