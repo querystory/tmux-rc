@@ -182,8 +182,8 @@ def test_a_card_says_what_the_request_carries():
         assert send("POST", "/api/panes/%3/send", **body).status_code == 403
         assert cards[0]["words"] == words
     send, cards = through(answer=False)
-    send("POST", "/api/sessions?machine=lab&code=s3cret", json={"name": "docs"})
-    assert cards[0]["words"] == "name: docs\non machine: lab"
+    send("POST", "/api/sessions?machine=lab&code=s3cret", json={"cwd": "/x" * 300})
+    assert cards[0]["words"].startswith("on machine: lab\ncwd: /x")
     send, cards = through(answer=True)
     part = b'--a\r\nContent-Disposition: form-data; name="text"\r\n'
     for kind, content in (("x", b"--"), ("form-data; boundary=a", part + b"\r\nhi"),  # cut short

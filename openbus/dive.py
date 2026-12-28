@@ -78,29 +78,30 @@ class Gate:
         path = scope["path"]
         if scope["type"] == "websocket":  # a Dive starts no Live or Chat of its own
             return await send({"type": "websocket.close", "code": 1008, "reason": "Not in a Dive"})
+
+        async def answer(content, status=200):
+            await JSONResponse(content, status)(scope, receive, send)
         # Its own app's writes name this door, which the daemon's origin check does not know; a
         # scratch page's name another, and ask nothing of the user.
         own = (b"origin", self.dive.base.encode())
         scope = {**scope, "headers": [*(h for h in scope["headers"] if h != own), (MARK, b"1")]}
         if scope["method"] not in ("GET", "HEAD") and dict(scope["headers"]).get(b"origin"):
-            return await JSONResponse({"detail": "Only tmux-rc itself may"}, 403)(
-                scope, receive, send)
+            return await answer({"detail": "Only tmux-rc itself may"}, 403)
         body, more = b"", True
         while more:
             message = await receive()
             if message["type"] == "http.disconnect":
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
-        try:  # and the one address part that says where it goes (peers.py)
-            fields = _fields(dict(scope["headers"]).get(b"content-type", b""), body) + [
-                ("on machine", v) for k, v in parse_qsl(scope["query_string"].decode())
-                if k == "machine"]
+        try:  # after the one address part that says where it goes (peers.py)
+            fields = [*(("on machine", v) for k, v in parse_qsl(scope["query_string"].decode())
+                        if k == "machine"),
+                      *_fields(dict(scope["headers"]).get(b"content-type", b""), body)]
         except ValueError as e:
-            return await JSONResponse({"detail": str(e)}, 400)(scope, receive, send)
+            return await answer({"detail": str(e)}, 400)
         verdict = self.dive.verdict(scope["method"], path, fields)
         if verdict == "pretend":
-            return await JSONResponse({"ok": True, "sent": False, "attached": False})(
-                scope, receive, send)
+            return await answer({"ok": True, "sent": False, "attached": False})
         whole = iter([{"type": "http.request", "body": body, "more_body": False}])
 
         async def replay():
@@ -120,8 +121,8 @@ class Gate:
             if verdict == "ask" and not await self.dive.allowed(
                     scope["method"], path, fields, receive):
                 end.set_result("the user did not allow it, so it was not done")
-                return await JSONResponse({"detail": "Not allowed: you tapped Cancel, or the "
-                                                     "Dive ended"}, 403)(scope, receive, send)
+                return await answer(
+                    {"detail": "Not allowed: you tapped Cancel, or the Dive ended"}, 403)
             await self.app(scope, replay, noted)
             if status < 300 and verdict == "typed":
                 await self.dive.sent(path, fields)
@@ -548,8 +549,8 @@ class Dive:
                 if held:  # what the step asked of the daemon, before anything that builds on it
                     ended, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
                     saved += sum(e.result() is None for e in ended)
-                    if why := ("waiting for the user to tap Allow or Cancel; nothing has changed "
-                               "yet" if waiting else next(filter(None, (
+                    if why := ("waiting for the user to tap Allow or Cancel; what is on the card "
+                               "is not done yet" if waiting else next(filter(None, (
                                    e.result() for e in held)), None)):
                         break
                     await self._settle()

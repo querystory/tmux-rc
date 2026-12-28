@@ -92,7 +92,7 @@ export function setupDive({ stage, licon, send, nameOf, stop }) {
     start = null; gap = false;
   };
   stage.addEventListener("pointerup", lift); stage.addEventListener("pointercancel", lift);
-  stage.addEventListener("wheel", (e) => { if (size) { e.preventDefault(); scroll(under(e), e.deltaY); } }, { passive: false });
+  stage.addEventListener("wheel", (e) => { if (size && !e.target.closest(".dive-ask")) { e.preventDefault(); scroll(under(e), e.deltaY); } }, { passive: false });
   const end = stage.querySelector(".dive-stop"); end.innerHTML = licon("x"); end.onclick = () => stop();
   follow.onclick = () => { following = true; draw(); };
   function fill(on) {
