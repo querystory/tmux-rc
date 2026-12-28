@@ -3581,8 +3581,6 @@ if _scratch_dir:
             # can't see it running: the page's only while it still shows this conversation
             elsewhere = live.showing(sid, watcher) != resumed[0]
             pane = {} if elsewhere else seen
-            if elsewhere and not live.resumed_at(sid):  # it left that process: Resume again
-                elsewhere, resumed = False, None
         offer = None  # with no pane, the conversation Resume would reopen: a live page's, where
         # a window can open (not while Resume's pane, showing another, would be all it found)
         if not pane and sid and not elsewhere and not os.environ.get("TMUXRC_TARGET"):

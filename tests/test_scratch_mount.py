@@ -234,12 +234,7 @@ for name, s in (("lost", "s2"), ("anon", ""), ("lost", "s1")):  # s1: not the on
 running.clear()
 server.live._resumed["s1"] = ("%40", "77", {}, "/acct")
 server.tmux.pane_pid, server.tmux.pane_dead = {"%40": "77"}.get, lambda _pane: False
-server.live.starting["s1"] = None  # still starting: registered nowhere yet
 print(to("made")["pane"], to("made")["session"])  # nor is Resume offered: it would find that pane
-# Settled, its account says it runs nowhere (/clear): Resume is offered again.
-del server.live.starting["s1"]
-print(to("made")["pane"], to("made")["session"])
-server.live._resumed["s1"] = ("%40", "77", {}, "/acct")
 showing["/acct"] = "%40"
 print(to("made")["pane"])
 # The watcher's snapshot is of an earlier occupant of that id: not Resume's pane yet.
@@ -333,8 +328,7 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
         "this-page-has-changed-since-it-was-opened:-open-it-again", "0",
         "True", "%40", "77", "None", "True", "1",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
-        "this-page-has-changed-since-it-was-opened:-open-it-again", "None", "None", "None", "s1",
-        "%40", "None",
+        "this-page-has-changed-since-it-was-opened:-open-it-again", "None", "None", "%40", "None",
         "True", "%40", "True", "None", "True", "True", "%40", "%40", "%40", "True", "%41"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     single = RESUME.partition('print(tap("made")')[0] + 'print(tap("made").status_code)'

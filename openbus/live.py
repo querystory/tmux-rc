@@ -1380,13 +1380,9 @@ def resumed_pane(sid: str) -> str | None:
 def showing(sid: str, watcher) -> str | None:
     """The pane `sid` runs in, asked of the account resume opened it on: agent-history's
     default scan may not look there, and that process may have moved on to another
-    conversation (/new, /clear) since: once its agent has settled (registered, so that
-    account's history saying it runs nowhere is news), resume's hold on that process is
-    dropped, and resume may open it again. Blocking."""
+    conversation (/new, /clear) since. Blocking."""
     account = _resumed[sid][3] if sid in _resumed else None
     entry = agent_history.get(sid, account)
-    if entry and sid not in starting and not (entry.get("running") or entry.get("running_unknown")):
-        _resumed.pop(sid, None)
     return running_pane(entry, watcher, account) if entry else None
 
 
