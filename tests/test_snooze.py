@@ -710,6 +710,7 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
                          ({"pane_id": "%4", "until": "9 tomorrow"}, "not a local date"),
                          ({"pane_id": "%4", "until": ""}, "not a local date"),
                          ({"pane_id": "%4", "until": at[:10]}, "not a local date"),
+                         ({"pane_id": "%4", "until": at + "+00:00"}, "not a local date"),
                          ({"pane_id": "%4", "until": "2001-01-01T09:00"}, "within 30 days"),
                          ({"pane_id": "%9"}, "pane not found"),
                          ({"pane_id": "%4", "hours": -1}, "within 30 days"),

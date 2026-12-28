@@ -1276,10 +1276,10 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
             or not (until is None or isinstance(until, str))):
         return {"status": "rejected", "reason": "malformed call"}
     if until is not None:  # a local clock time ("until 9 tomorrow"), kept exactly
-        try:  # with a time of day, and one the local clock shows (not lost to a DST jump)
+        try:  # a local time of day (no offset) the local clock shows (not lost to a DST jump)
             at = datetime.fromisoformat(until)
-            end = (at if at.tzinfo else at.astimezone()).timestamp()
-            shown = bool(at.tzinfo) or time.localtime(end)[:6] == at.timetuple()[:6]
+            end = at.astimezone().timestamp()
+            shown = not at.tzinfo and time.localtime(end)[:6] == at.timetuple()[:6]
         except (ValueError, OverflowError, OSError):
             shown = False
         if not shown or len(until.strip()) <= 10:
