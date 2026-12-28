@@ -214,9 +214,11 @@ def test_read_usage_reads_the_meter_now_named_by_label_never_email(monkeypatch):
     Usage.report = lambda _self: [{"provider": "codex", "dirs": [], "error": None,
                                    "windows": [{"window": "5h", "pct": float("inf")}]}]
     assert L._read_usage(Usage())["status"] == "error"  # a damaged reading drops no turn
-    session = _Session()
-    _run(L._handle_tool_call(_WS(), session, _FC("read_usage", "{"), _Watcher(), _METER))
-    assert session.responses[0][1]["status"] == "rejected"  # nothing read for a bad call
+    for bad in ("{", None):  # unparseable, and what the decoder makes of a JSON null
+        session = _Session()
+        _run(L._handle_tool_call(_WS(), session, _FC("read_usage", bad), _Watcher(), _METER))
+        assert session.responses[0][1]["status"] == "rejected"  # nothing read for a bad call
+    assert P._args("null") is None
 
 
 def test_a_pin_reaches_the_prompt_through_the_real_digest():

@@ -214,12 +214,16 @@ Deliberately **absent**: pane switching (the model doesn't need focus to act —
 `send_keys` targets any pane), pane creation ("open claude in a new pane in ~/src/x" is
 the obvious v0.2; `POST /api/windows` already opens configured launchers), and
 kill/destroy (destructive, needs the risk tiers in
-[the control plane](agentic-control-plane.md)). Pane state is pushed as summaries; three
+[the control plane](agentic-control-plane.md)). Pane state is pushed as summaries; four
 things are pulled on demand: a scratch page (below), the page list as it stands
-(read_scratch with no folder, newest made first), and one pane with read_pane: the end of
+(read_scratch with no folder, newest made first), one pane with read_pane: the end of
 its screen and, for a Claude or Codex agent, its last turns with each one's time, from its
-transcript, within 8,000 characters. That is for saying what a window did rather than
-guessing from its summary.
+transcript, within 8,000 characters, for saying what a window did rather than guessing
+from its summary; and plan usage with read_usage, the usage view's numbers as they stand.
+Usage is pulled rather than pushed because it changes between pane updates (a window
+resets with no pane moving), and because it is account data: it reaches the model only
+when the user asks about it, named by the app's account label or config dir, never a
+login email.
 
 ## Scratch pages: an index pushed, a page pulled
 
