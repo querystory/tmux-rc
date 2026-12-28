@@ -9,7 +9,7 @@ import { jankProbe, EVERY_MS, MOST } from "../web/m/jank.js";
 function probe() {
   let t = 1000, pending = null, observed = 0, stopped = 0, changed;
   const sent = [], queued = [];
-  const p = jankProbe({ send: (line) => sent.push(JSON.parse(line)), rows: () => 42, nodes: () => 900,
+  const p = jankProbe({ send: (line) => sent.push(JSON.parse(line)), during: () => ({ anims: { "spin img": 2 } }), after: () => ({ rowsAfter: 42 }),
     observe: (count) => { observed++; count(3); changed = count; return () => { stopped++; count(2); }; },
     now: () => t, frame: (f) => { pending = f; }, later: (f) => queued.push(f) });
   const run = (scrolled) => (...gaps) => { for (const g of gaps) { t += g; if (scrolled) p.scrolled(); const f = pending; pending = null; f?.(t); } };
@@ -46,7 +46,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
   ]);
   assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70], parse: [1, 1, 1] });
   assert.deepEqual([r.frames, r.mutations], [5, 3]); // up to the last frame that scrolled, none of the quiet after
-  assert.deepEqual([r.rowsAfter, r.nodesAfter], [42, 900]);
+  assert.deepEqual([r.scene, r.rowsAfter], [{ anims: { "spin img": 2 } }, 42]); // the page as it stuttered, and the list after
 });
 
 test("time away from the page is no stutter; a long stall in sight is one", () => {

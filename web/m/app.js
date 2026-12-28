@@ -267,12 +267,26 @@ function reconcile(parent, values, keyOf, build, update) {
 }
 
 // Scroll stutter on the session list goes to the journal as browser failures do (reportError, jank.js),
-// with what the app did meanwhile. The list is the sidebar's on a wide screen.
+// with what the app did meanwhile. The list is the sidebar's on a wide screen. A stutter with no app work
+// in it is the phone painting, so the report also tells what keeps it painting: what animates as it
+// stutters (and whether Reduce Motion is on, which stills all of it), which of the list's nodes changed,
+// and the layers the page asks the phone to composite. Safari tells nothing of Low Power Mode or heat,
+// but frames over ms gives the frame rate (30 fps in Low Power Mode).
 const sessionList = () => $(WIDE.matches ? "side-list" : "pane-list");
-let scrolledList; // the one an episode watches, though the layout changes under it
-const jank = jankProbe({ send: (line) => reportError("jank", { message: line }), rows: () => scrolledList.children.length, nodes: () => document.getElementsByTagName("*").length,
+let scrolledList, changed = []; // the one an episode watches, though the layout changes under it; what changed in it
+const named = (el) => el ? `${el.localName}${el.classList?.[0] ? `.${el.classList[0]}` : ""}` : "";
+const most = (keys) => Object.fromEntries(Object.entries(keys.reduce((n, k) => { n[k] = (n[k] || 0) + 1; return n; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 6));
+const layered = (s) => [s.position === "fixed" || s.position === "sticky" ? s.position : "", (s.backdropFilter || s.webkitBackdropFilter || "none") === "none" ? "" : "blur", s.willChange === "auto" ? "" : "will-change"].filter(Boolean);
+const jank = jankProbe({ send: (line) => reportError("jank", { message: line }),
+  during: () => { const running = document.getAnimations?.() || [];
+    return { shown: document.visibilityState, still: still.matches, animating: running.length,
+      anims: most(running.map((a) => `${a.animationName || a.transitionProperty || "script"} ${named(a.effect?.target)}${a.effect?.pseudoElement || ""}`)) }; },
+  after: () => { const all = [...document.getElementsByTagName("*")]; // once per report, after the scroll: a style read per element
+    return { rowsAfter: scrolledList.children.length, nodesAfter: all.length, changed: most(changed),
+      layers: most(all.flatMap((el) => { const kinds = layered(getComputedStyle(el)); return kinds.length && el.getClientRects().length ? kinds : []; })) }; },
   observe: (count) => {
-    const seen = new MutationObserver((records) => count(records.length));
+    changed = [];
+    const seen = new MutationObserver((records) => { count(records.length); for (const r of records) changed.push(`${r.attributeName || r.type} ${named(r.type === "characterData" ? r.target.parentElement : r.target)}`); });
     seen.observe(scrolledList = sessionList(), { childList: true, subtree: true, characterData: true, attributes: true });
     return () => { count(seen.takeRecords().length); seen.disconnect(); };
   } });
