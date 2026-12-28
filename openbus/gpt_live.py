@@ -496,6 +496,7 @@ async def run_session(browser, watcher, meter):
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
     meter.usage = Usage(backend)
     await browser.send_json({"type": "status", "status": "connecting"})
+    version = watcher.state_version()
     instructions = await asyncio.to_thread(backend_instructions, watcher)
     async with _connect(key) as ws:
         session = Session(ws, browser, watcher, meter)
@@ -534,6 +535,7 @@ async def run_session(browser, watcher, meter):
                 raise RuntimeError("GPT-Live session startup failed")
         tasks = []
         try:
+            version = await live._catch_up(session, watcher, version, tries=3)  # noqa: SLF001 - shared Live adapter internals
             await browser.send_json(
                 # talk_over: no interruption event comes, so the phone stops its own voice
                 {"type": "status", "status": "listening", "frame_ms": 40, "talk_over": "phone"}
@@ -542,7 +544,7 @@ async def run_session(browser, watcher, meter):
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
                 asyncio.create_task(session.execute()),
-                asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
+                asyncio.create_task(live._context_updater(session, watcher, version)),  # noqa: SLF001 - shared Live adapter internals
             ]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
