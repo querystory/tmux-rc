@@ -36,7 +36,7 @@ WIDTH, HEIGHT = 1440, 1300
 ZOOM = 2.5  # a close-up, at most
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
-LOAD_SECONDS = 15  # tmux-rc, in that browser
+LOAD_SECONDS = 15  # tmux-rc to show in that browser, before any paid call
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
 QUIET_SECONDS = 2.5  # with no word from the user, and they have finished: few pauses are longer
 TALK_SECONDS = 8  # for them to finish, before what waits for it is asked about instead
@@ -401,6 +401,12 @@ class RefusedError(StepError):
     """The page is there, and what the step names is not: another look can put that right."""
 
 
+def _size(jpeg: str) -> bytes:
+    """Its height and width, as the start of a JPEG (base64) says them."""
+    head = base64.b64decode(jpeg[:2000])
+    return head[(at := head.find(b"\xff\xc0") + 5):at + 4]
+
+
 class _Cdp:
     """Chrome DevTools Protocol over the browser's own pipe: no port for anything else to find."""
 
@@ -477,6 +483,7 @@ class Dive:
         self.turn = 0  # moves on when the user takes over, which drops the steps left
         # Held for the user: how it was put to them, their answer, and how it ends (Gate).
         self.cards: dict[str, tuple[dict, asyncio.Future, asyncio.Future]] = {}
+        self.size = b""  # of the live picture, as its frames have it
         self.shots: list[bytes] = []  # what the steps left to see, for the model alone (gpt_live)
         self.picture, self.seen = asyncio.Event(), asyncio.Event()
         self.jpeg = ""
@@ -690,8 +697,11 @@ class Dive:
             frame = params["frame"]
             self.at, self.typed = frame["url"] + frame.get("urlFragment", ""), ""
         elif method == "Page.screencastFrame":
-            self.jpeg = params["data"]
-            self.picture.set()
+            size = _size(params["data"])
+            self.size = self.size or size
+            if size == self.size:  # else a close-up (_zoom)
+                self.jpeg = params["data"]
+                self.picture.set()
             self._soon(self._again(params["sessionId"]))
         elif method == "Fetch.requestPaused":  # no page but this app's, whatever is clicked
             known = params["request"]["url"].startswith((f"{self.base}/", "about:"))
@@ -867,20 +877,16 @@ class Dive:
                 await self._on(inner["id"], "settled()")
 
     async def drawn(self) -> None:
-        """Once the app has started and held still, so the first request needs no look. One that
-        never starts is a failed call, before the provider's is opened."""
+        """Once the app has started and held still, so the first request needs no look."""
         before = None
-        with suppress(TimeoutError):
-            async with asyncio.timeout(LOAD_SECONDS):
-                while True:
-                    await asyncio.sleep(0.25)
-                    with suppress(StepError):
-                        if await self._run(self.ui, "document.documentElement.matches('.booted')"):
-                            if (now := await self.look()) == before:
-                                return
-                            before = now
-        if before is None:
-            raise live_providers.Unreachable("Dive's browser could not load tmux-rc. Try again.")
+        while True:
+            await asyncio.sleep(0.25)
+            with suppress(StepError):
+                now = await self._run(self.ui, "document.documentElement.matches("
+                                      "'.booted:not(.unstyled)')") and await self.look()
+                if now and now == before:
+                    return
+                before = now
 
     async def _meant(self, step: dict, frames: list[str]) -> tuple[tuple[int, str], str]:
         """The control a step is for, what it is called, and its frame: the one with its number,
@@ -963,7 +969,8 @@ class Dive:
 
     async def _zoom(self, area) -> None:
         """A sharp picture of one area, given in pixels as the model saw it, and a little round
-        it. The live picture stops for it: Chromium draws the page that way for both."""
+        it. Chromium draws the live picture that way too for a frame or two, fitted to the page's
+        size and labelled as it. _heard drops those by their shape, so it is never the page's."""
         left, top, right, bottom = area if isinstance(area, list) and len(area) == 4 and all(
             type(edge) in (int, float) for edge in area) else (0, 0, 0, 0)
         if not (0 <= left < right <= WIDTH and 0 <= top < bottom <= HEIGHT):
@@ -971,13 +978,11 @@ class Dive:
                             f"{WIDTH} by {HEIGHT} picture")
         x, y = max(left - 40, 0), max(top - 40, 0)
         wide, high = min(right + 40, WIDTH) - x, min(bottom + 40, HEIGHT) - y
-        await self.cdp.call("Page.stopScreencast", self.ui)
-        try:
-            near = await self._shoot(clip={
-                "x": x, "y": y, "width": wide, "height": high,
-                "scale": min(ZOOM, WIDTH / wide, HEIGHT / high)})
-        finally:
-            await self.cast()
+        if abs(wide / high - WIDTH / HEIGHT) < 0.02:
+            high *= 0.95
+        near = await self._shoot(clip={
+            "x": x, "y": y, "width": wide, "height": high,
+            "scale": min(ZOOM, WIDTH / wide, HEIGHT / high)})
         self.rec.event("zoom", picture=self.rec.picture(near))
 
     async def _shoot(self, **what) -> str:
@@ -985,11 +990,6 @@ class Dive:
                                     **what))["data"]
         self.shots.append(base64.b64decode(shot))
         return shot
-
-    async def cast(self) -> None:
-        """Its live picture, from now on."""
-        await self.cdp.call("Page.startScreencast", self.ui, format="jpeg", quality=60,
-                            maxWidth=WIDTH, maxHeight=HEIGHT)
 
     async def _mouse(self, kind: str, x: float, y: float, **more) -> None:
         await self.cdp.call("Input.dispatchMouseEvent", self.ui, type=kind, x=x, y=y, **more)
@@ -1148,15 +1148,21 @@ async def _browser(exe: str, dive: Dive):
             listen = asyncio.ensure_future(dive.cdp.listen())
             work = [listen]
             try:
-                await dive._page(f"{dive.base}/m/")  # noqa: SLF001
-                dive.peer = await dive._page("about:blank")  # noqa: SLF001
-                await dive._run(dive.peer, _PEER.replace(  # noqa: SLF001
-                    "WIDTH", str(WIDTH), 1).replace("HEIGHT", str(HEIGHT), 1))
-                await dive.cast()
-                work += [asyncio.ensure_future(dive._show()),  # noqa: SLF001
-                         asyncio.ensure_future(dive._watch())]  # noqa: SLF001
-                dive.work = work
-                await dive.drawn()
+                try:
+                    async with asyncio.timeout(LOAD_SECONDS):
+                        await dive._page(f"{dive.base}/m/")  # noqa: SLF001
+                        dive.peer = await dive._page("about:blank")  # noqa: SLF001
+                        await dive._run(dive.peer, _PEER.replace(  # noqa: SLF001
+                            "WIDTH", str(WIDTH), 1).replace("HEIGHT", str(HEIGHT), 1))
+                        await dive.cdp.call("Page.startScreencast", dive.ui, format="jpeg",
+                                            quality=60, maxWidth=WIDTH, maxHeight=HEIGHT)
+                        work += [asyncio.ensure_future(dive._show()),  # noqa: SLF001
+                                 asyncio.ensure_future(dive._watch())]  # noqa: SLF001
+                        dive.work = work
+                        await dive.drawn()
+                except TimeoutError:
+                    raise live_providers.Unreachable(
+                        "Dive's browser could not load tmux-rc. Try again.") from None
                 yield
             finally:
                 for _, answer, _ in dive.cards.values():

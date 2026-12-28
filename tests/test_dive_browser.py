@@ -198,25 +198,26 @@ async def main():
         page = base64.b64encode(d.shots.pop()).decode()
         assert await d._run(d.peer, f'{size}("{page}", {230 / D.WIDTH}, {330 / D.HEIGHT})') == [
             D.WIDTH, D.HEIGHT, "blue"]
-        casts, d.jpeg = [], ""
-        d.cdp.heard = lambda *a: (a[1] == "Page.screencastFrame" and casts.append(a[2]["data"]),
-                                  d._heard(*a))
+        await asyncio.sleep(0.5)  # the live picture has the mark by now
+        shown = set()
+        d.cdp.heard = lambda *a: (d._heard(*a), shown.add(d.jpeg))
+        await d.run([{"do": "zoom", "area": [40, 40, 720, 613]}])  # the page's shape
+        d.shots.clear()
         assert (await d.run([{"do": "zoom", "area": [150, 250, 550, 600]}]))["status"] == "ok"
         near = base64.b64encode(d.shots.pop()).decode()
         wide, high, mark = await d._run(d.peer, f'{size}("{near}", {120 / 480}, {120 / 430})')
         assert min(wide, high) > 1000
         assert mark == "blue"
         assert (await d._run(d.peer, f'{size}("{near}", 0.6, {120 / 430})'))[2] == ""
-        await d._run(d.ui, 'document.getElementById("mark").remove()')
         await asyncio.sleep(0.5)
-        assert casts
-        for cast in casts:
-            assert (await d._run(d.peer, f'{size}("{cast}")'))[:2] == [
-                D.WIDTH, D.HEIGHT]
+        for live in shown:
+            assert await d._run(d.peer, f'{size}("{live}", {230 / D.WIDTH}, {330 / D.HEIGHT})'
+                                ) == [D.WIDTH, D.HEIGHT, "blue"]
         for area in (None, [1, 2, 3], [40, 20, 10, 50], ["a", 1, 2, 3], [0, 0, 1e3, 10**400],
                      {0: 1, 1: 1, 2: 9, 3: 9}, [False, 0, True, 9]):
             assert "four numbers" in (await d.run([{"do": "zoom", "area": area}]))["reason"]
         assert not d.shots
+        await d._run(d.ui, 'document.getElementById("mark").remove()')
         # What a password or sign-in field holds is in no outline and no log.
         kept = []
         d.rec.event = lambda kind, /, **fields: kept.append([kind, fields])
