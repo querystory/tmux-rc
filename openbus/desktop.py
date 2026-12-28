@@ -93,8 +93,8 @@ def notify(title: str, body: str) -> str | None:
                 signal = bus.recv_until_filtered(queue, timeout=deadline - time.monotonic())
                 if time.monotonic() > deadline:  # jeepney hands over a queued one past it
                     raise TimeoutError
-                if signal.body[0] != ours or signal.header.fields.get(
-                        HeaderFields.sender) != server:
+                if signal.header.fields.get(HeaderFields.sender) != server or tuple(
+                        signal.body[:1]) != (ours,):
                     continue
                 member = signal.header.fields[HeaderFields.member]
                 if member == "ActivationToken":

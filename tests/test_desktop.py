@@ -170,6 +170,7 @@ def bus(monkeypatch):
 
 def test_a_click_answers_its_token_and_the_body_is_never_markup(bus):
     bus.signals = [(1, "NotificationClosed", 4, 2), (1, "ActionInvoked@:1.9", 5, "default"),
+                   (1, "NotificationClosed"),
                    (1, "ActivationToken", 5, "token-1"), (0, "ActionInvoked", 5, "default")]
     assert desktop.notify("api", 'Run <a href="http://example.com">a</a> && b?') == "token-1"
     assert bus.calls[-1][1][4] == 'Run &lt;a href="http://example.com"&gt;a&lt;/a&gt; &amp;&amp; b?'
@@ -181,6 +182,14 @@ def test_a_click_answers_its_token_and_the_body_is_never_markup(bus):
 def test_a_click_before_notify_answers_keeps_its_token(bus):
     bus.early = [("ActivationToken", 5, "token-1"), ("ActionInvoked", 5, "default")]
     assert desktop.notify("api", "Go?") == "token-1"
+
+
+def test_a_click_raises_the_ghostty_surface_with_its_token(bus):
+    desktop.present("0x20", "token-1")
+    desktop.present("0x20", "")
+    assert bus.calls == [("Activate", ("present-surface", [("t", 0x20)],
+                                       {"activation-token": ("s", "token-1")})),
+                         ("Activate", ("present-surface", [("t", 0x20)], {}))]
 
 
 def test_other_apps_notifications_do_not_extend_the_wait(bus):
