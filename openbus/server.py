@@ -2687,8 +2687,9 @@ def _started(s, target: Path, pane_id: str) -> bool:
 def _shows(pane_id: str, session_id: str) -> bool:
     """Whether the window shows `session_id` as its agent's own, as Expunge identifies a pane
     but without its deletion checks: the proof a move's close needs, as a command line or an
-    open file can come before a refused resume. A tmux hiccup only means not shown."""
-    with suppress(expunge.Refused, subprocess.CalledProcessError, OSError):
+    open file can come before a refused resume. Any failure (tmux, an odd config) only means
+    not shown: the send already stands."""
+    with suppress(Exception):
         pane = tmux.find_pane(pane_id)
         return bool(pane and pane.pid) and expunge.identify(
             pane.pid, tmux.capture_pane(pane.id), session_id, pane.title).session_id == session_id

@@ -764,6 +764,9 @@ def test_a_move_closes_only_on_the_window_showing_its_session(monkeypatch):
     monkeypatch.setattr(T, "capture_pane", lambda _id: "screen")
     monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=iter([0, 6]).__next__))
     assert not S._resumed("%42", "thread-1")  # shown, but only after the deadline
+    monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=lambda: 0))
+    monkeypatch.setattr(expunge, "identify", lambda *_: {}.tui)  # an odd config: not shown
+    assert not S._resumed("%42", "thread-1")
 
 
 def test_a_bind_mounted_alias_of_its_own_dir_is_refused(home, moving, monkeypatch):
