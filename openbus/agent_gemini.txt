@@ -1,0 +1,1 @@
+Signing in at startup ("Waiting for authentication", "Signed in with Google") is part of its welcome screen: with no turn yet and an empty input box, it is still "fresh".
