@@ -472,6 +472,36 @@ assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
 `misheard_window_name` varies from run to run with or without the change (3/10 on the
 old code): when it misses, it asks which window was meant and sends nothing.
 
+### Replaying a recorded call's sound (`research/eval/live/sound.py`)
+
+**Why.** The typed cases are one-liners, and people on a call are not: they pause, ramble,
+correct themselves and change their mind half way, and the failures they mind most only
+exist in sound. Live sent a request before the user had finished it, talked over them,
+turned their "maybe" into "should", or said it sent something that never went. A typed
+replay skips the voice front end, where all of that happens, so it cannot see any of it.
+
+**How.** `python -m research.eval.live.sound <recording> --out DIR` plays a call that
+`openbus/live_record.py` recorded back into GPT-Live: the phone sends each mic frame when it
+first arrived, through `live.live_mode` and `gpt_live.run_session` as a real call does, on the
+same replay as above (fleet, fake tmux, audit). The fleet is rebuilt from what the call
+recorded: the panes at its start, each `[tmux update]` hint at the time the updater sent it,
+and the screens Live read. Calls recorded before the start was kept have only the panes they
+mentioned. A voice call shows no cards, so nothing waits for a tap.
+
+It scores what the user's fixed words cannot change, in counts and words, no judge: a send
+Live said it made that was never delivered, words under the user's label they never said,
+"should" where they said "maybe", a send while they were still talking, Live starting to
+speak in the middle of their sentence, and a pane that came to need them that Live never
+named. Everything is printed with its time, to check against `voice.wav`, what Live said.
+
+The user still answers what Live said then, not what it says now: after a fix their
+"not should" may answer nothing. Read a score against the call, not as a pass mark. A
+replay sends the user's recorded voice, panes and screens to OpenAI's GPT-Live, whichever
+provider the call itself used. The
+recording, its replays and their scores are the user's own voice and work: they stay on
+their machine (`--out` may not be in the checkout), never in this repo or a test
+(`tests/test_live_sound.py` plays invented frames).
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases

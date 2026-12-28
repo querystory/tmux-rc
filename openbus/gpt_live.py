@@ -226,6 +226,7 @@ class Session:
         # hint per pane (125 on a big fleet) froze the voice's captions for 14 s, and with
         # that pile in its context it chatted instead of delegating a request it misheard.
         self.pane_hints = self._hints()
+        meter.rec.event("panes", digest=watcher.digest())  # for a replay to start from
         self.last_context = {}
         self.context_lock = asyncio.Lock()
         self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()

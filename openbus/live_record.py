@@ -161,3 +161,34 @@ def start(session: str, model) -> Recorder:
     rec.event("start", session=session, label=model.label, model=model.model,
               provider=model.backend, mic_rate=MIC_RATE)
     return rec
+
+
+def events(folder: Path) -> list[dict]:
+    """A recording's events.jsonl, in order; a line still being written is left out."""
+    out = []
+    for raw in (folder / "events.jsonl").read_text().splitlines():
+        try:
+            out.append(json.loads(raw))
+        except ValueError:
+            continue
+    return out
+
+
+def mic_frames(folder: Path) -> list[tuple[int, bytes]]:
+    """Each mic frame as the phone sent it: (its arrival in ms, its PCM from mic.wav). mic()
+    writes every frame, trimmed to whole samples, in arrival order, so the sizes in
+    frames.jsonl cut mic.wav back into them."""
+    with wave.open(str(folder / "mic.wav")) as w:
+        pcm = w.readframes(w.getnframes())
+    out, at = [], 0
+    for raw in (folder / "frames.jsonl").read_text().splitlines():
+        try:
+            f = json.loads(raw)
+        except ValueError:
+            continue
+        size = f["bytes"] & ~1
+        out.append((f["t_ms"], pcm[at:at + size]))
+        at += size
+    if at != len(pcm):  # the WAV header is written last, on close
+        raise ValueError(f"{folder}: {at} bytes of frames, {len(pcm)} in mic.wav; unfinished?")
+    return out
