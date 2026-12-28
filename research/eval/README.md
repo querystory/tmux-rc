@@ -436,14 +436,15 @@ Each time the target agent was already at work on the topic, and the prompt told
 to leave a message alone once it was "being worked on" and never to repeat a completed
 action, so it read the agent's plan as the message having landed and reported that plan
 instead. With static screens the old prompt resent fine; the case puts the busy screen on the
-pane. GPT-Live backend: runs where a turn sent nothing while the backend said the agent was
-"already implementing that", 5/12 to 0/6 (0/21 counting earlier drafts). The prompt now
-treats only a send's own result as delivery, sends again whenever asked, submits a draft left
-in the input with Enter, and says a busy agent takes a message with no interrupt: without
-that last clause the backend pressed C-c in a busy pane before sending in 2/20 runs of a
-private case (0/20 before; 0/8 with it). Runs passing every check, 1/12 to 2/6: the rest
-forward the user's complaint to the assistant along with the request, or send twice on the
-resend.
+pane. Both lines are gone, the backend reports each send as its result states it, and the
+prompt says a busy agent takes a message with no interrupt: without that clause the backend
+pressed C-c or Escape in a busy pane before sending in 2/20 runs of a private case (0/20
+before, 0/9 with it). GPT-Live backend, runs where a turn sent nothing while the backend said
+the agent was "already implementing that": 5/12 before, 0/6 after. Runs passing every check
+stay low (0/3 to 2/6), because the case also scores the relay of the user's complaint along
+with the request, which is separate work. Cost: in a private case whose first utterance names
+no window, the backend now sends to the topically closest idle window in 4/15 runs instead of
+asking (0/9 before).
 
 ## Session report (`research/eval/report/`)
 

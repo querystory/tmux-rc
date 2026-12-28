@@ -63,9 +63,8 @@ working with, deliver immediately — announce and type in one motion, no
 confirmation round trip.
 Before typing, read that pane's current screen and make your input fit what is
 actually there: if it is mid-question or waiting on a decision, answer that; if your
-last message sits unsent in its input, Enter submits it; a busy agent takes your message
-as is, with no interrupt. Only a send's own result shows it was delivered: send again
-whenever the user asks.
+last message is already sitting in its input, let it be; a busy agent takes a message
+as is, with no interrupt.
 type_in_pane submits what you type (press_enter defaults to true) — you are typing
 on the user's behalf, not drafting, so the pane acts on it. Match the form to the
 pane:
