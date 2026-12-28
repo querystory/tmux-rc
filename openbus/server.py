@@ -1494,6 +1494,12 @@ def send(pane_id: str, body: SendBody, request: Request):
 
     def free() -> None:
         session.append(s := _pane_session(pane.id, body.birth, body.session)[1])
+        # A text question leaves the box empty: the pane's card, as the phone's, says it asks.
+        card = _card(pane.id)
+        if (Watcher._is_needs_you(card) or card.get("unconfirmed")  # noqa: SLF001
+                or card.get("activity") == "unknown"):
+            msg = "It is asking something, so the title waits for the question to end."
+            raise tmux.PaneChangedError(msg)
         if box() != "":
             msg = "Its input box has unsent text or a menu open, so nothing was sent."
             raise tmux.PaneChangedError(msg)

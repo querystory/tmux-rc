@@ -2203,7 +2203,7 @@ async function sendKeys(body, id = active) {
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
     if (sent?.took === false) notice(UNTAKEN);
     else delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made
-    if (delivered && active === id) text($("draft-status"), "Sent");
+    if (delivered && active === id && !body.session) text($("draft-status"), "Sent"); // a title says so in its report
     startState();
   } catch (error) {
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);

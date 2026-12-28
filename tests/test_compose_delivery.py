@@ -17,7 +17,8 @@ def client(monkeypatch, tmp_path):
     monkeypatch.setattr(server, "_audit", lambda *a, **kw: None)
     monkeypatch.setattr(server, "IMG_DIR", tmp_path)
     monkeypatch.setattr(
-        server.app.state, "watcher", SimpleNamespace(request_reparse=lambda p: None), raising=False,
+        server.app.state, "watcher", SimpleNamespace(request_reparse=lambda p: None, states=[]),
+        raising=False,
     )
     return TestClient(server.app)
 
@@ -226,12 +227,19 @@ def test_an_agent_stopped_as_the_title_is_typed_gets_no_enter(client, monkeypatc
     assert (response.status_code, calls) == (409, ["/rename Garden beds"])
 
 
-@pytest.mark.parametrize(("group", "names", "why"), [
-    ("7", {"s2": "Garden beds"}, "Another Codex session"),
-    ("8", {}, "Its input box has uns"),  # stopped by ^Z: the old box is above a shell prompt
+ASKS = {"activity": "waiting", "waiting_on": "user"}
+
+
+@pytest.mark.parametrize(("group", "names", "card", "why"), [
+    ("7", {"s2": "Garden beds"}, {}, "Another Codex session"),
+    ("8", {}, {}, "Its input box has uns"),  # stopped by ^Z: the old box is above a shell prompt
+    # A text question, its box empty; one being confirmed; a pane not read since a restart.
+    *(("7", {}, card, "It is asking somethin") for card in (
+        ASKS, {"activity": "running", "unconfirmed": "Which bed?"}, {"activity": "unknown"})),
 ])
-def test_a_title_another_session_has_or_a_stopped_agent_is_refused(
-        client, monkeypatch, group, names, why):
+def test_a_title_another_session_has_or_a_stopped_or_asking_agent_is_refused(
+        client, monkeypatch, group, names, card, why):
+    monkeypatch.setattr(server, "_card", lambda _: card)
     session = SimpleNamespace(harness="codex", session_id="s1", root=None, pid=5)
     monkeypatch.setattr(tmux, "proc_stat", lambda p: ["S", "1", "7", "1", "1", group])
     monkeypatch.setattr(server, "_pane_session", lambda *a: (None, session, None))

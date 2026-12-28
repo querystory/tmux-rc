@@ -158,6 +158,13 @@ test("under a question the title waits for it to end, past a visit elsewhere, an
   assert.match(v.body(), /Watering rota<\/b><button[^>]*data-retitle/); // sent: the newer suggestion stands
 });
 
+test("a title refused because a new question came waits for that one to end", async () => {
+  const v = view([titled({ session_id: "s1" })], { rename: async () => { v.update(pane({ activity: "waiting", waiting_on: "user" })); return false; } });
+  v.update(pane()); v.open(); await settle();
+  await v.tap("[data-retitle]"); await settle();
+  assert.match(v.body(), /Garden bed plan.*Sent when the question is answered/s);
+});
+
 const spins = (v) => /acct-spin/.test(v.head());
 
 test("the arrow is a spinner while the report loads, and back when it came or failed", async () => {
