@@ -627,7 +627,8 @@ function app({
   };
   const requests = [], notices = [], navigations = [], holds = [], settlements = [], spins = [];
   const request = async (url, { method = "GET", body } = {}) => {
-    requests.push({ url, method, body }); spins.push(nodes.send["aria-busy"]); // Send's look while it is in flight
+    requests.push({ url, method, body });
+    spins.push(nodes.send["aria-busy"]); // Send's look while it is in flight
     if (status !== 200) throw Object.assign(new Error(`Request failed (${status})`), { status });
     return { ok: true };
   };
@@ -649,7 +650,9 @@ function app({
     startState: () => {},
   };
   runInNewContext(`${functions.join("\n")}\nObject.assign(globalThis, { paneInput });`, context);
-  return { context, draft, keyButtons, nodes, notices, requests, navigations, holds, settlements, spins };
+  return {
+    context, draft, keyButtons, nodes, notices, requests, navigations, holds, settlements, spins,
+  };
 }
 
 function assertComposeRequest(requests, url) {
@@ -705,7 +708,7 @@ test("Send spins for its own message in flight, not for a terminal key", async (
   const { context, draft, spins } = app();
   await context.sendKeys(keys);
   await context.compose(active, draft);
-  await context.compose(other, draft); // the draft sent to another pane leaves this one's Send quiet
+  await context.compose(other, draft); // sent to another pane: this one's Send stays quiet
   assert.deepEqual(spins, ["false", "true", "false"]);
 });
 
