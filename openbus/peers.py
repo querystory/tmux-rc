@@ -64,7 +64,9 @@ BOOTING = 1.0  # a peer whose watcher has not ticked answers at once: asked agai
 # Fields, in a body or a reply, that name a peer's object (`was`: the session a rename showed).
 ROUTED = ("pane_id", "pane", "session", "was")
 BODY_MAX = 1 << 20  # a JSON body larger than this is an upload, not an address: never parsed
-VISITS = 50  # a peer's pages opened here that its Recent weighs: the newest, to bound the URL
+# A peer's pages opened here that its Recent weighs: the newest, as many as fit this many
+# bytes of its URL, which a proxy in front of it may cap at 8 KB.
+VISITS = 4000
 LISTING_READ = 5.0  # a peer's scratch listing: a gallery waits on it, so a slow peer is left out
 # Paths whose next segment names a peer's object: a pane, or a folder of its scratch.
 PATHS = ("/api/panes/", "/api/scratch/", "/scratch/")
@@ -343,7 +345,9 @@ class Fleet:
         async def one(peer: Peer) -> list[dict]:
             mine = [("visit", f"{at}:{hit[1]}") for k, at in visits
                     if (hit := self.folder(k)) and hit[0] is peer]
-            doc = await self._ask(peer, "/api/scratch/recent", [("n", n), *mine[:VISITS]])
+            while len(urlencode(mine)) > VISITS:
+                mine.pop()
+            doc = await self._ask(peer, "/api/scratch/recent", [("n", n), *mine])
             return self.links(peer, doc.get("pages")) if isinstance(doc, dict) else []
         online = [p for p in self.peers.values() if p.state is not None]
         return [i for pages in await asyncio.gather(*map(one, online)) for i in pages]
@@ -644,7 +648,9 @@ class PeerProxy:
         if not fleet or not scope["path"].startswith(("/api/", "/scratch/")):
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
-        query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine"]
+        # `?machine=` addresses a daemon's API; a scratch page's own query is its author's.
+        api = scope["path"].startswith("/api/")
+        query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine" or not api]
         body, named = None, {}  # machine name -> its Peer; "" the hub
         try:
             path, hit = _by_path(fleet, scope["path"])
@@ -660,7 +666,7 @@ class PeerProxy:
         elif folder or (path.startswith("/api/panes/")
                         and path.removeprefix("/api/panes/").partition("/")[0]):
             named[""] = None
-        if machine := request.query_params.get("machine"):  # "" or none: the hub
+        if api and (machine := request.query_params.get("machine")):  # "" or none: the hub
             if machine not in fleet.peers:
                 return await PlainTextResponse(f"No machine {machine}",
                                                status_code=404)(scope, receive, send)

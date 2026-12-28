@@ -1117,7 +1117,7 @@ def _card(i: dict) -> str:
     words = " ".join([i["title"], i["description"], i["who"], i["where"],  # account: a
                       i.get("account") or "", i.get("machine") or ""]).lower()  # peer's, renamed
     return (f'<article data-q="{escape(words)}" data-name="{e["name"]}"'
-            f' data-machine="{e.get("machine", "")}" data-pane="{e.get("pane", "")}">'
+            f' data-pane="{e.get("pane", "")}" data-machine="{e.get("machine", "")}">'
             f'<a class="thumb" href="{e["href"]}" tabindex="-1" aria-hidden="true">{thumb}</a>'
             f'<h2><a href="{e["href"]}"'
             + (f' aria-label="{e["title"]}: {label}"' if label else "")  # the thumb's

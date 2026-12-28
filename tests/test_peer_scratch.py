@@ -131,6 +131,19 @@ def proxy(fleet):
     return TestClient(app, follow_redirects=False)
 
 
+def test_recent_asks_with_the_newest_visits_that_fit_a_short_url():
+    seen = []
+
+    def lab(request):
+        seen.append(request)
+        return peer(request)
+    visits = [(f"lab:{'界' * 20}{i}", float(i)) for i in range(50)]
+    asyncio.run(fleet_with(lab).recent(visits, 5))
+    sent = seen[-1].url.params.get_list("visit")
+    assert 0 < len(sent) < 50 and sent[0] == f"0.0:{'界' * 20}0"
+    assert len(str(seen[-1].url)) < peers.VISITS + 200
+
+
 def test_scratch_paths_go_to_their_machine():
     seen = []
 
@@ -146,6 +159,9 @@ def test_scratch_paths_go_to_their_machine():
     # A file name with a space, sent on escaped again.
     client.get("/scratch/lab:wip/a%20b.png")
     assert seen[-1].url.raw_path == b"/scratch/wip/a%20b.png"
+    # A page's own ?machine= is its author's, sent on, never read as a daemon's address.
+    client.get("/scratch/lab:wip/?machine=lathe")
+    assert seen[-1].url.params["machine"] == "lathe"
     # The hub's own pages, and a colon that names no machine, stay here.
     assert client.get("/scratch/wip/").json() == {"local": "wip/"}
     assert client.get("/scratch/x:wip/").json() == {"local": "x:wip/"}

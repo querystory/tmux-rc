@@ -52,3 +52,15 @@ export function machineChip(name, icon, { tap = true } = {}) {
   return `<span class="mach-chip${m.online ? "" : " off"}"${tap ? ` data-machine="${esc(name)}" role="button" tabindex="0"` : ""} style="--m:${machineColor(name)}" title="${esc(title)}">${icon(m.online ? "server" : "serverOff", 11)}<span>${esc(name)}</span>${m.online ? "" : "<em>· offline</em>"}</span>`;
 }
 export const paneMachineChip = (pane, icon) => machineChip(peerOf(pane), icon);
+// The scratch news (/api/state) newer than its machine's mark in `marks`. Each machine's news
+// is on its own clock, so each has its own mark ("" the hub), set as it is first seen online:
+// what a peer lists then is old too.
+export function freshNews(news, machines, marks) {
+  const fresh = [];
+  for (const m of ["", ...machines.slice(1).filter((x) => x.online).map((x) => x.name)]) {
+    const its = news.filter((n) => (n.machine || "") === m);
+    if (marks.has(m)) fresh.push(...its.filter((n) => n.at > marks.get(m)));
+    marks.set(m, Math.max(marks.get(m) ?? 0, ...its.map((n) => n.at)));
+  }
+  return fresh;
+}

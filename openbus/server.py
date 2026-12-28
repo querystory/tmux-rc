@@ -3544,8 +3544,8 @@ if _scratch_dir:
     def scratch_recent(visit: Annotated[list[str], Query()] = (),
                        n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
         """The pages here last changed, or opened on the hub that asks (`visit`, each
-        `<when>:<folder>`), for that hub's Recent (peers.Fleet.recent). Only read: no preview
-        or description is made for them, as the gallery's are."""
+        `<when>:<folder>`), for that hub's Recent (peers.Fleet.recent), as this machine's own
+        Recent reads them: no preview or description is made for them, as the gallery's are."""
         try:
             visits = [(name, float(at)) for at, _, name in (v.partition(":") for v in visit)]
         except ValueError:

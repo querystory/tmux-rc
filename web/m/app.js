@@ -27,7 +27,7 @@ import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
 import { setupPrEntries, plainPr, plain } from "/m/pr-entry.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
-import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines, dirsOnMachines } from "/m/machines.js";
+import { noteMachines, hasPeers, hubName, machineNames, machineChip, peerOf, onMachines, accountOnMachines, dirsOnMachines, freshNews } from "/m/machines.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
 
@@ -1115,13 +1115,15 @@ function paintPublish(pub = viewerPub) {
   link.classList.toggle("failed", !!failed);
   html(link, licon(failed ? "alert" : "copy"));
 }
-async function viewerPublish(action, folder = viewedFolder()) {
+// `machine`: whose page it is (findMaker), so a hub folder named lab:wip since is never taken for lab's.
+async function viewerPublish(action, folder = viewedFolder(), machine = viewerMachine) {
+  if (machine === null && hasPeers()) return notice("Still checking whose page this is: try again in a moment.", 4000);
   publishing = `${action}ing`; paintPublish();
-  try { await scratchAct(action, [folder], viewerMachine === null ? {} : { [folder]: viewerMachine }); } finally { publishing = ""; paintPublish(); checkUpdate(); }
+  try { await scratchAct(action, [folder], machine === null ? {} : { [folder]: machine }); } finally { publishing = ""; paintPublish(); checkUpdate(); }
 }
 $("viewer-publish").onclick = () => viewerPublish(viewerPub.publish ? "unpublish" : "publish");
 $("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown now, not one opened before the tap
-  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", viewerPublish.bind(null, "publish", viewedFolder())])
+  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", viewerPublish.bind(null, "publish", viewedFolder(), viewerMachine)])
   : copyHere($("viewer-link"), viewerPub.publish, "copy");
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {
@@ -3621,16 +3623,9 @@ checkTaps();
 // to the page itself, or to the gallery for several) and the Recent pages read again. A
 // notification is the push's alone, so a device that turned them off gets none, and two tabs
 // never show one twice. A first state's news is old.
-// Each machine's news is on its own clock, so each has its own mark ("" the hub), set as it is
-// first seen online: what a peer lists then is old too.
-const newsAt = new Map();
+const newsAt = new Map(); // freshNews's marks
 function scratchNews(news = [], machines = []) {
-  const fresh = [];
-  for (const m of ["", ...machines.slice(1).filter((m) => m.online).map((m) => m.name)]) {
-    const its = news.filter((n) => (n.machine || "") === m);
-    if (newsAt.has(m)) fresh.push(...its.filter((n) => n.at > newsAt.get(m)));
-    newsAt.set(m, Math.max(newsAt.get(m) ?? 0, ...its.map((n) => n.at)));
-  }
+  const fresh = freshNews(news, machines, newsAt);
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
   const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
   const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
