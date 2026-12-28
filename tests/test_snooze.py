@@ -534,43 +534,56 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
 
 
 
+
 def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """docs/design/ask-log.md: one row per ask, no words; a restart, an unread screen or an
     unwatched pane neither repeats nor ends an ask; a reply from here marks the ask shown as
-    it went out, keeping only a key that is one of its choices on a current card."""
+    it went out, keeping only a guarded answer's key."""
     w, h = _watcher(tmp_path)
-    monkeypatch.setitem(server.app.state._state, "watcher", w)
+    screen = "Approve deploy?\n1. Yes\n2. No"
     monkeypatch.setitem(server.app.state._state, "history", h)
     monkeypatch.setattr(tmux, "find_pane", lambda _pid: SimpleNamespace(id="%4", pid="100"))
-    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: None)
+    monkeypatch.setattr(tmux, "capture_pane", lambda *_a, **_kw: screen)
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, guard=None, **_kw: guard and guard())
     monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "srv-1")
-    monkeypatch.setattr(server, "claim_question", lambda *_a: None)
     client = TestClient(server.app)
 
-    def latest(keys: str, enter: bool = False, **token) -> tuple:
-        assert client.post("/api/panes/%254/send", json={
-            "keys": keys, "enter": enter, "literal": True, **token}).status_code == 200
-        r = client.get("/api/history/asks").json()["asks"][-1]
-        return r["here"], r["option"]
-
-    def show(**card) -> None:  # read since the last input, as a parse would be
+    def show(**card) -> None:  # parsed from `screen` since the last input
+        q = _waiting_state(**card)["question"]
         w._publish_states([{**_waiting_state(**card), "state_since": 50.0,
+                            "frame": w.frame_fp(screen, q),
                             "input_generation": w.pane_input_generation("%4")}],
                           record_history=False)
 
+    def send(keys: str, enter: bool = False, *, answer: bool = False) -> None:
+        s = w.states[0]
+        token = ":".join((push.contract(s, "100")[0], str(s["input_generation"]), s["frame"]))
+        r = client.post("/api/panes/%254/send", json={
+            "keys": keys, "enter": enter, "literal": True,
+            **({"question": token} if answer else {})})
+        assert r.status_code == 200, r.text
+
+    def rows() -> list[tuple]:  # in the order they ended
+        return sorted(((r["asked"], r["ended"], r["here"], r["option"])
+                       for r in h.asks(0, 2e9)),
+                      key=lambda r: r[1] or 0)
+
     w._publish_states([_waiting_state()])  # a real tick logs it
+    assert len(client.get("/api/history/asks").json()["asks"]) == 1
     w = _restarted(h)
     monkeypatch.setitem(server.app.state._state, "watcher", w)
+    w._parse_valid["%4"] = True
     show()
     w._record_asks("srv-1", set(), 150.0)  # the same ask, seen again by the next daemon
-    assert latest("9") == (0, None)  # pressed in the terminal, not one of its choices
+    send("1")  # pressed in the terminal: a keystroke, not an answer
+    w._record_asks("srv-1", set(), 155.0)
+    assert rows()[0][2:] == (0, None)
     show()
-    assert latest("1") == (1, "1")  # one of them
-    assert latest("2") == (1, "1")  # the card predates that press: it may be answered
-    assert latest("yes, ship it", question="d:1:f") == (1, "1")  # a guarded send's words
+    send("1", answer=True)
     show(activity="running", waiting_on=None)
-    w._record_asks("srv-1", {"%4"}, 160.0)  # its screen went unread: no ending yet
+    w._record_asks("srv-1", {"%4"}, 160.0)  # its screen went unread: no ending, no reply yet
+    assert rows()[0][2:] == (0, None)
     w.target = "%9"
     w._publish_states([], record_history=False)
     w._record_asks("srv-1", set(), 170.0)  # a pane this daemon does not watch: still open
@@ -578,20 +591,25 @@ def test_ask_log_keeps_when_each_ask_came_and_ended_and_who_answered(
     show(activity="running", waiting_on=None)
     w._record_asks("srv-1", set(), 200.0)
     show(prompt="Deploy staging too?")  # answered before any tick logged it
-    assert latest("1", question="d:1:f") == (1, "1")
-    show(prompt="Deploy staging too?", options=["Yes", "No", "Later"])  # new choices
+    send("ship it, then tell me", enter=True)
+    show(prompt="Approve deploy?")  # the first question again: a new ask
     w._record_asks("srv-1", set(), 300.0)
+    w.target = "%4"  # watched alone from here: its own close still ends its ask
+    show(prompt="Approve deploy?", options=["Yes", "No", "Later"])  # new choices
+    w._record_asks("srv-1", set(), 350.0)
     w._publish_states([], record_history=False)  # the pane closed
     w._record_asks("srv-1", set(), 400.0)
-    rows = sorted(((r["asked"], r["ended"], r["here"]) for r in h.asks(0, 2e9)),
-                  key=lambda r: r[1])  # in the order they ended
-    assert [r[1:] for r in rows] == [(200.0, 1), (300.0, 1), (400.0, 0)]
-    assert [r[0] for r in rows[1:]] == [50.0, 300.0]  # a replacement starts when seen
-    assert "Approve deploy?" not in json.dumps(h.asks(0, 2e9))
+    assert [r[1:] for r in rows()] == [(200.0, 1, "1"), (300.0, 1, None), (350.0, 0, None),
+                                       (400.0, 0, None)]
+    assert [r[0] for r in rows()[1:]] == [50.0, 50.0, 350.0]  # a replacement starts when seen
+    text = json.dumps(h.asks(0, 2e9))
+    assert "Approve deploy?" not in text and "tell me" not in text
+    assert push.chosen({"answer_style": "menu", "options": ["Yes", "No"]}, "Yes") is None
 
-    old = {**h.asks(0, 2e9)[0], "uid": "old:1:%2:5", "server": "old:1", "prs": "[]"}
+    old = {**h.asks(0, 2e9)[0], "uid": "old:1:%2:5", "server": "old:1", "asked": 500.0,
+           "ended": None, "prs": "[]"}
     h.record([{"pane_id": "%2", "activity": "idle"}], "old:1", 1.8e9, births={"%2": "5"})
     h.record([], "srv-1", 1.9e9)  # another server, seen later
-    h.record_asks([], [{**old, "asked": 500.0}], 500.0)
+    h.record_asks([], [old], [], 500.0)
     assert h.open_asks("srv-1", lambda _s: False) == {}  # rebooted: the old server is gone
     assert h.asks(500, 500)[0]["ended"] == 1.8e9  # its pane's last sight, not the newest

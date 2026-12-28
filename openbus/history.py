@@ -309,8 +309,9 @@ def _hash_inventory_payloads(db) -> None:
 
 def _add_asks(db) -> None:
     # One row per Needs-you ask: when it came and ended, and whether the answer went from
-    # tmux-rc. Its words stay in the agent's transcript; see docs/design/ask-log.md.
-    # Idempotent: History also runs it out of turn, while a payload rebuild is deferred.
+    # tmux-rc. Its words stay in the agent's transcript; see docs/design/ask-log.md. Not a
+    # migration step: run on every start, so a disk too full for it, or a deferred payload
+    # rebuild, leaves out only the ask log, and an older tmux-rc still opens the database.
     db.execute("CREATE TABLE IF NOT EXISTS asks (uid TEXT NOT NULL, server TEXT NOT NULL, "
                "ask_id TEXT NOT NULL, session TEXT, cwd TEXT, prs TEXT, asked REAL NOT NULL, "
                "ended REAL, here INTEGER NOT NULL DEFAULT 0, option TEXT)")
@@ -322,7 +323,7 @@ MIGRATIONS = (_create_base, _add_valid_until, _widen_states, _compress_snapshots
               _add_checkpoints, _add_plan_usage, _index_plan_usage, _index_plan_usage_resets,
               _drop_plan_usage_resets, _add_layout_snapshots, _add_visits,
               partial(_widen_states, legacy="BETWEEN 0 AND 5"),  # Quota blocked, state 6
-              _add_snoozes, _hash_inventory_payloads, _add_asks)
+              _add_snoozes, _hash_inventory_payloads)
 
 
 class History:
@@ -368,8 +369,6 @@ class History:
             finally:
                 if fk_was_on:
                     db.execute("PRAGMA foreign_keys=ON")
-            # The ask log owes nothing to a payload rebuild deferred for space, so it need
-            # not wait for it; with no room even for it, only the ask log is left out.
             with suppress(sqlite3.OperationalError), db:
                 _add_asks(db)
         if ran_hash:
@@ -592,21 +591,26 @@ class History:
             return dict(db.execute("SELECT uid, ask_id FROM asks WHERE ended IS NULL "
                                    "AND server=?", (server,)))
 
-    def record_asks(self, ended: list[str], asked: list[dict], now: float) -> None:
-        """End the open ask of each uid in `ended`, then open each of `asked`."""
+    def record_asks(self, ended: list[str], asked: list[dict], replies: list[dict],
+                    now: float) -> None:
+        """In one transaction: end the open ask of each uid in `ended`, open each of `asked`,
+        and mark each of `replies` (an ask's row as its card showed it, with the `option`
+        picked) answered here. A reply finds its ask open or opened since its card was
+        shown, else is logged as an ask of its own that has ended."""
+        insert = ("INSERT INTO asks(uid, server, ask_id, session, cwd, prs, asked, ended, here, "
+                  "option) VALUES (:uid, :server, :ask_id, :session, :cwd, :prs, :asked, "
+                  ":ended, :here, :option)")
+        credit = ("UPDATE asks SET here=1, option=coalesce(option, :option) WHERE rowid=(SELECT "
+                  "max(rowid) FROM asks WHERE uid=:uid AND ask_id=:ask_id AND "
+                  "(ended IS NULL OR asked >= :asked))")
         with self.connect() as db:
+            late = [r for r in replies if not db.execute(credit, r).rowcount]
             db.executemany("UPDATE asks SET ended=? WHERE uid=? AND ended IS NULL",
                            [(now, u) for u in ended])
-            db.executemany("INSERT INTO asks(uid, server, ask_id, session, cwd, prs, asked) "
-                           "VALUES (:uid, :server, :ask_id, :session, :cwd, :prs, :asked)", asked)
-
-    def answered_here(self, uid: str, ask_id: str, option: str | None) -> bool:
-        """Mark this ask (its latest row) answered from tmux-rc, a menu answer with its key;
-        False if it has no row yet."""
-        with self.connect() as db:
-            return db.execute("UPDATE asks SET here=1, option=coalesce(?, option) WHERE rowid="
-                              "(SELECT max(rowid) FROM asks WHERE uid=? AND ask_id=?)",
-                              (option, uid, ask_id)).rowcount > 0
+            db.executemany(insert, [{"ended": None, "here": 0, "option": None, **a}
+                                    for a in asked])
+            db.executemany(insert, [{**r, "ended": now, "here": 1} for r in late
+                                    if not db.execute(credit, r).rowcount])
 
     def asks(self, since: float, until: float) -> list[dict]:
         """Asks open at any time in this span, oldest first; an open one has no `ended`."""

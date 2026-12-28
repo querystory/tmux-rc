@@ -37,7 +37,7 @@ from .classify import (
     screen_offers,
     still,
 )
-from .history import pane_key
+from .history import HEARTBEAT, pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
@@ -501,6 +501,9 @@ class Watcher:
         self._checkpointed: dict[str, tuple] = {}
         self._asks: dict[str, str] | None = None  # uid -> ask_id of its open ask (ask log)
         self._asks_lock = threading.Lock()
+        self._replies: list[dict] = []  # replies sent, for the next ask-log write
+        self._watched: set[str] = set()  # uids a TMUXRC_TARGET daemon has shown
+        self._asks_retry = 0.0  # a failed ask-log write waits until then
         self._boot: dict[
             str, dict
         ] = {}  # pane_id -> bootstrap {summary, name, events, ts, seq}; ts/seq gate refreshes
@@ -1352,69 +1355,64 @@ class Watcher:
             else:
                 self._collection_failed = True
 
-    def _ask_row(self, uid: str, server: str, s: dict, now: float) -> dict:
-        """A new ask's row. One replacing an open ask starts now (the waiting clock does not
-        restart for new choices under the same prompt); else when its pane began waiting."""
+    def _ask_row(self, uid: str, server: str, s: dict, asked: float) -> dict:
         prs = [f'{p["repo"]}#{p["number"]}' for p in s.get("prs") or ()]
         return {"uid": uid, "server": server, "ask_id": s["ask_id"], "session": s.get("session"),
-                "cwd": s.get("cwd"), "prs": json.dumps(prs),
-                "asked": now if uid in self._asks else s.get("state_since") or now}
-
-    def _load_asks(self, server: str) -> None:
-        if self._asks is None:  # under _asks_lock
-            self._asks = self.history.open_asks(server, partial(_server_alive, current=server))
-
-    def _log_asks(self, ended: list[str], asked: list[dict], now: float) -> None:
-        """Write them, then mirror them in memory; under _asks_lock, open asks loaded."""
-        if ended or asked:
-            self.history.record_asks(ended, asked, now)
-        for u in ended:
-            del self._asks[u]
-        self._asks.update((a["uid"], a["ask_id"]) for a in asked)
+                "cwd": s.get("cwd"), "prs": json.dumps(prs), "asked": asked}
 
     def _record_asks(self, server: str, unread: set, now: float) -> None:
-        """Log each Needs-you ask as it comes and ends (docs/design/ask-log.md). A pane
-        whose screen went unread this tick keeps its ask as it was, and so does one on this
-        live server that this daemon does not watch (TMUXRC_TARGET)."""
+        """Log each Needs-you ask as it comes and ends, and the replies sent to them, the
+        one writer of the ask log (docs/design/ask-log.md). A pane whose screen went unread
+        keeps its ask, and its replies, as they were; so does a pane this daemon does not
+        watch (TMUXRC_TARGET) on a server still running."""
         cards = {pane_key(server, s["pane_id"], self._birth.get(s["pane_id"])): s
                  for s in self.states if s.get("pane_id")}
         read = {u: s for u, s in cards.items() if s["pane_id"] not in unread
                 and s.get("parsed_at") and s.get("parse_ok") is not False}
+        if self.target:
+            self._watched.update(cards)
+        if now < self._asks_retry:
+            return
         try:
             with self._asks_lock:
-                self._load_asks(server)
+                if self._asks is None:
+                    self._asks = self.history.open_asks(
+                        server, partial(_server_alive, current=server))
                 ended = [u for u, a in self._asks.items() if read.get(u, {}).get("ask_id") != a
-                         and (u in read or (u not in cards and not (
-                             self.target and self.tmux_running and u.startswith(f"{server}:"))))]
-                asked = [self._ask_row(u, server, s, now) for u, s in read.items()
+                         and (u in read or (u not in cards and (
+                             not self.target or u in self._watched or not self.tmux_running
+                             or not u.startswith(f"{server}:"))))]
+                # A new ask replacing an open one starts now: the waiting clock does not
+                # restart for new choices under the same prompt. Else when the wait began.
+                asked = [self._ask_row(u, server, s, now if u in self._asks
+                                       else s.get("state_since") or now)
+                         for u, s in read.items()
                          if s.get("ask_id") and self._asks.get(u) != s["ask_id"]]
-                self._log_asks(ended, asked, now)
+                replies = [r for r in self._replies if r["uid"] not in cards or r["uid"] in read]
+                if ended or asked or replies:
+                    self.history.record_asks(ended, asked, replies, now)
+                for u in ended:
+                    del self._asks[u]
+                self._asks.update((a["uid"], a["ask_id"]) for a in asked)
+                self._replies = [r for r in self._replies if r not in replies]
         except (OSError, sqlite3.Error):
-            logger.warning("Could not log asks; retrying next tick", exc_info=True)
+            self._asks_retry = now + HEARTBEAT
+            logger.warning("Could not log asks; retrying in a minute", exc_info=True)
 
-    def shown_ask(self, pane_id: str) -> tuple | None:
-        """(server, uid, card) of the ask the pane's card shows, for note_reply."""
+    def shown_ask(self, pane_id: str) -> dict | None:
+        """The row of the ask the pane's card shows, for note_reply once the keys are out."""
         with self._publish_lock:
             card = next((s for s in self.states if s.get("pane_id") == pane_id), {})
-        server = self._server
-        if self.history is None or not server or not card.get("ask_id"):
+        if self.history is None or not self._server or not card.get("ask_id"):
             return None
-        return server, pane_key(server, pane_id, self._birth.get(pane_id)), card
+        uid = pane_key(self._server, pane_id, self._birth.get(pane_id))
+        return self._ask_row(uid, self._server, card, card.get("state_since") or time.time())
 
-    def note_reply(self, asked: tuple, option: str | None) -> None:
-        """A reply from tmux-rc reached the ask shown_ask read as it went out: mark it
-        answered here, logging it first if no tick has yet."""
-        server, uid, card = asked
-        now = time.time()
-        try:
-            with self._asks_lock:
-                self._load_asks(server)
-                if not self.history.answered_here(uid, card["ask_id"], option):
-                    self._log_asks([uid] * (uid in self._asks),
-                                   [self._ask_row(uid, server, card, now)], now)
-                    self.history.answered_here(uid, card["ask_id"], option)
-        except (OSError, sqlite3.Error):
-            logger.warning("Could not log a reply", exc_info=True)
+    def note_reply(self, asked: dict, option: str | None) -> None:
+        """A reply from tmux-rc reached the ask shown_ask read as it went out: the next
+        tick's write marks it answered here."""
+        with self._asks_lock:
+            self._replies.append({**asked, "option": option})
 
     # Fields the phone's DECK renders (order matters — it drives swipe/list). Live frame
     # text is NOT here (that's /api/live's job); a spinner tick must not wake the state

@@ -1,5 +1,6 @@
 """History must distinguish no panes from no evidence."""
 import json
+from contextlib import contextmanager
 
 import pytest
 
@@ -640,6 +641,35 @@ def test_payload_hash_migration_succeeds_with_foreign_keys_enabled(tmp_path, mon
     h = History(path)
     assert fk_after == [1]
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
+
+
+def test_a_disk_too_full_for_the_ask_log_leaves_out_only_it(tmp_path):
+    import sqlite3
+
+    path = tmp_path / "h.db"
+    with sqlite3.connect(path) as db:  # fully upgraded, from before the ask log
+        for step in MIGRATIONS:
+            step(db)
+        db.execute(f"PRAGMA user_version={len(MIGRATIONS)}")
+    db = sqlite3.connect(path, isolation_level=None)
+    db.execute("VACUUM")  # not a page to spare
+    pages = db.execute("PRAGMA page_count").fetchone()[0]
+    db.close()
+    real_connect = History.connect
+
+    @contextmanager
+    def full(self, **how):
+        with real_connect(self, **how) as db:
+            db.execute(f"PRAGMA max_page_count={pages}")
+            yield db
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(History, "connect", full)
+        h = History(path)
+    with pytest.raises(sqlite3.OperationalError):
+        h.asks(0, 1)
+    h.record([pane(activity="idle")], "s", 600)
+    assert h.query("all", now=600)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
 
 def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):

@@ -48,25 +48,30 @@ dashboard's waiting clock does not restart when a menu's choices change under th
 prompt, but the ask's identity does, and reusing that clock would count the same minutes
 twice.
 
-The table owes nothing to the optional payload-hash rebuild, so it is created on every
-start whether or not that rebuild is deferred for space; with no room even for it, only
-the ask log is left out and the rest of history runs on.
+The table is not a numbered migration step, unlike the rest of the history schema. It is
+created, if missing, on every start, outside the migrations, so a disk too full even for
+it, or a payload rebuild deferred for space, leaves out only the ask log while the rest of
+history runs on, and an older tmux-rc still opens the database after a revert.
 
-## Why "answered here" is marked at the send, not inferred
+## Why "answered here" is captured at the send, and written by the tick
 
 Every reply tmux-rc sends to a pane already passes one place, the input wrapper that
 ends a snooze. Marking the ask there is exact. Inferring it from the screen afterwards
 would need a guess about who changed it. The reply is tied to the ask the pane's card
-showed as the keys went out, by its identity, and logs that ask first if no tick has: a
-quick answer must neither credit the question it brings up next nor vanish.
+showed as the keys went out, by its identity and when its wait began, so a quick answer
+never credits the question it brings up next, nor an earlier ask of the same question.
+The send only notes it in memory; the tick that logs asks writes it with them in one
+transaction, so there is one writer. A reply whose ask the tick never logged (shown and
+answered between two full ticks) is logged as an ask of its own that has ended, rather
+than lost.
 
-A key counts as a choice only when it is one of the question's own one-key answers (a
-menu digit, a listed key), whether sent from the answer buttons, a push action, or the
-terminal's keyboard. Buttons and push actions are already checked against the screen; a
-key pressed in the terminal counts only on a card read since the pane's last input, since
-an older one may show a menu that key's predecessor already answered. Anything else
-counts as a reply from here with no key kept. Live Chat's one-key presses are not
-counted as replies today, as they do not wake a snooze either.
+What counts as a reply from here is what already ends a snooze: an answer button or push
+action, and a submitted typed reply. A key is kept only for the first two, and only when
+it is one of the question's own one-key answers (a menu digit, a listed key); both are
+checked against the screen under the send lock before they go out. Keys pressed in the
+browser's terminal and Live Chat's one-key presses are keystrokes, not answers: crediting
+them would need the same screen check, which those paths deliberately do not make, so an
+ask they answer counts as answered elsewhere.
 
 A reply from here marks the ask but does not end it: the ask ends when the card leaves
 Needs you, so a reply the agent ignores still counts as waiting.

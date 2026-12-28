@@ -6,6 +6,7 @@ and writes their outcome lines and the two verdicts. docs/design/digest.md says 
 from __future__ import annotations
 
 import html
+import http.client
 import json
 import os
 import re
@@ -236,9 +237,9 @@ def gather(now: float) -> dict:
             return json.load(reply)
 
     panes, accounts = api("state")["panes"], api("usage")["accounts"]
-    try:  # without the history database there is no ask log, and the rest still stands
-        asks = api("history/asks?window=24h")["asks"]
-    except (OSError, ValueError):  # refused, timed out, or not JSON
+    try:  # without the ask log the rest still stands; a day and an hour, cut to `now` in lay
+        asks = api("history/asks?window=25h")["asks"]
+    except (OSError, ValueError, http.client.HTTPException):  # refused, slow, cut short
         asks = []
     names = {p["dir"]: p["name"] for p in api("accounts")["profiles"]}  # as the Usage tab says
     cwds = [p["cwd"] for p in panes if p.get("cwd")]
@@ -299,8 +300,8 @@ def lay(reg: dict, facts: dict) -> dict:
 
     total = week(effort) or 1
     # How long asks waited on the user in the last day, open ones too (docs/design/ask-log.md).
-    waits = [(min(a["ended"] or now, now) - max(a["asked"], now - DAY), a["here"])
-             for a in facts.get("asks", ()) if a["asked"] < now]  # one clock: the digest's
+    waits = [(w, a["here"]) for a in facts.get("asks", ())
+             if (w := min(a["ended"] or now, now) - max(a["asked"], now - DAY)) > 0]
     waited = waits and {"n": len(waits), "total": sum(w for w, _ in waits),
                         "typical": statistics.median(w for w, _ in waits),
                         "here": sum(h for _, h in waits)}
