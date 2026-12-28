@@ -7,6 +7,7 @@ const keycap = (key) => `<kbd>${esc(KEYCAPS[key] || key)}</kbd>`;
 import { chatStarters } from "/chat-starters.js";
 import { since, paneName, sessionOf } from "/m/pane-model.js";
 import { downsampler } from "/m/resample.js";
+import { setupDive } from "/m/dive.js";
 // Audio wire contract: rates, resampling, PCM scaling and base64 chunk bounds must match
 // what the server expects (see docs/design/live-mode.md).
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
@@ -33,15 +34,20 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   $("live-mode").innerHTML = $("voice-mute").innerHTML = mic;
   $("voice-end").innerHTML = licon("x");
   $("chat").innerHTML = licon("message");
+  // Dive: a voice session that sees and works the desktop app itself (dive.js, openbus/dive.py).
+  let picture; // of a Dive, once there is one
+  const dive = () => picture ||= setupDive({ stage: $("dive"), licon, send: (frame) => { if (run?.ws?.readyState === WebSocket.OPEN) run.ws.send(JSON.stringify(frame)); },
+    stop: () => stop() });
+  let canDive = null, escaped = -Infinity;
   let run = null, enabled = false, sequence = 0, fetching = false, modelSignature = null, menu = [], unread = false, composing = false;
   // Voice comes from the mic button, through the model picker. Chat (typed turns and
   // written replies, no mic and no playback) comes from the chat button, straight in.
   let mode = "voice";
   const status = (message) => { $("voice-status").textContent = message; };
   // "Live Mode" names only a voice session; the typed one is Chat, everywhere it shows.
-  const name = (current) => (current.text ? "Chat" : "Live Mode");
+  const name = (current) => (current.text ? "Chat" : current.dive ? "Dive" : "Live Mode");
   function paint() {
-    const text = run ? run.text : mode === "text", title = name({ text });
+    const text = run ? run.text : mode === "text", title = name(run || { text });
     $("live-mode").classList.toggle("active", !!run && !run.text);
     $("chat").classList.toggle("active", !!run?.text);
     $("live-mode").title = $("live-mode").ariaLabel = run && !run.text ? "Voice active" : "Voice";
@@ -52,7 +58,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     $("voice-end").hidden = !run?.text;
     $("voice-models").hidden = !!run || text;
     $("voice-switch").hidden = !run?.text || $("voice-switch").children.length < 2;
-    $("voice-compose").hidden = !run && !text; // a chat starts with its first turn
+    dialog.classList.toggle("diving", !!run?.dive);
+    $("voice-compose").hidden = (!run && !text) || !!run?.dive; // a chat starts with its first turn
     $("voice-mute").hidden = !run?.stream;
     $("voice-mute").setAttribute("aria-pressed", !!run?.muted);
     $("voice-mute").title = $("voice-mute").ariaLabel = run?.muted ? "Unmute microphone" : "Mute microphone";
@@ -140,7 +147,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     try {
       const data = await request("/api/version");
       onVersion(data.version);
-      if (!run) { menu = data.live_models || [{ label: "Default", value: "" }]; renderModels(); }
+      if (!run) { menu = data.live_models || [{ label: "Default", value: "" }]; canDive = data.dive; renderModels(); }
       enabled = data.live_enabled;
       $("live-mode").hidden = !!why(false);
       const noChat = !!why(true);
@@ -159,17 +166,18 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // The voice picker (a keyless entry greyed, with why), and Chat's switcher options.
   function renderModels() {
     const models = menu.filter((model) => !model.text), last = saved("tmuxrc-live-model");
-    const signature = JSON.stringify([menu, last]); // the whole menu: the switcher reads it too
+    const signature = JSON.stringify([menu, last, canDive]); // the whole menu: the switcher reads it too
     if (signature === modelSignature) return;
     modelSignature = signature;
     $("voice-switch").replaceChildren(...chatModels().map((model) => Object.assign(document.createElement("option"), { value: model.label, textContent: model.label })));
+    if (canDive) models.push({ label: "Dive", value: "", dive: true, unavailable: !!canDive.unavailable, hint: canDive.unavailable || "Works the desktop app for you while you watch and talk" });
     $("voice-models").replaceChildren(...models.map((model) => {
       const button = document.createElement("button");
       const logo = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
       const hint = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
       button.innerHTML = `<img alt="" src="${logo}"><span><strong>${esc(model.label)}</strong><small>${esc(hint)}</small></span>${mic}`;
       button.disabled = !!model.unavailable;
-      button.onclick = () => { $("voice-model").value = model.value ?? model.label; start(); };
+      button.onclick = () => { $("voice-model").value = model.value ?? model.label; start(model.dive); };
       return button;
     }));
   }
@@ -398,7 +406,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (!interrupted && current.stream) current.resolveReady?.();
     if (!current.listening && !current.stream) return;
     status(interrupted ? "Audio interrupted. Return to the app and tap the microphone to resume." :
-      current.muted ? "Microphone muted" : current.listening ? `Listening / ${current.model || "Default"}` : current.connectionStatus || "Connecting...");
+      current.muted ? "Microphone muted" : current.listening ? `Listening${current.dive ? "" : ` / ${current.model || "Default"}`}` : current.connectionStatus || "Connecting...");
   }
   function resumeAudio(current, userGesture = false) {
     audioStatus(current);
@@ -456,6 +464,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       silence(current);
       current.capture?.close().catch(() => {});
     }
+    if (current?.dive) dive().open(false);
     status(message); paint();
   }
   function playAudio(current, data, sampleRate = PLAYBACK_RATE) {
@@ -516,6 +525,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (session) query.set("session", session);
     if (current.model) query.set("model", current.model);
     if (current.text) query.set("mode", "text");
+    if (current.dive) { query.set("mode", "dive"); query.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone); }
     if (!current.up) query.set("fresh", "1"); // a new chat: drop any cards an offline end left parked
     current.viewing = dialog.open && !document.hidden; query.set("viewing", current.viewing ? "1" : "0");
     let ws;
@@ -544,7 +554,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
           for (const turn of current.pending.splice(0)) sendText(...turn); }
         current.connectionStatus = message.status === "reconnecting" ? "Reconnecting..." : "Connecting...";
         audioStatus(current);
-      } else if (message.type === "transcript") add(message.role, message.text, message.new_segment, "images" in message ? current.thumbs.shift() : []);
+      } else if (current.dive && dive().heard(message)) return;
+      else if (message.type === "transcript") add(message.role, message.text, message.new_segment, "images" in message ? current.thumbs.shift() : []);
       else if (message.type === "turn_complete") {
         // The reply offers each pane the turn messaged, once its rows are all in, so the
         // buttons sit under its text whatever order the deliveries and the text came in.
@@ -595,10 +606,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       else stop(event.code === 1000 ? "Session ended" : `${name(current)} disconnected. Try again.`);
     };
   }
-  async function start() {
+  async function start(diving = false) {
     const token = ++sequence;
-    const current = { model: $("voice-model").value, text: mode === "text", proposals: new Map(), sending: new Map(), delivered: new Map(), thumbs: [], pending: [], turns: 0, nodes: [], queued: new Set(), playAt: 0, tries: 0, up: false, listening: false, muted: false };
-    run = current; dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
+    const current = { dive: diving === true, model: $("voice-model").value, text: mode === "text", proposals: new Map(), sending: new Map(), delivered: new Map(), thumbs: [], pending: [], turns: 0, nodes: [], queued: new Set(), playAt: 0, tries: 0, up: false, listening: false, muted: false };
+    run = current; if (current.dive) dive().open(true); dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
     if (current.text) {
       $("voice-switch").value = current.model;
       try { localStorage.setItem(CHAT_MODEL_KEY, current.model); } catch {}
@@ -640,7 +651,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       if (run !== current) return;
       await ready;
       if (run !== current) return;
-      try { localStorage.setItem("tmuxrc-live-model", current.model); } catch {}
+      try { if (!current.dive) localStorage.setItem("tmuxrc-live-model", current.model); } catch {}
       audioStatus(current); connect(current);
     } catch (error) {
       if (run !== current) return;
@@ -676,7 +687,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   $("voice-max").onclick = () => { dialog.classList.toggle("max"); paint(); };
   dialog.addEventListener("cancel", minimize); // Escape, modal only
   // Docked, Escape is no close request, so take it here: only from inside the panel.
-  dialog.addEventListener("keydown", (event) => { if (event.key === "Escape" && docked()) hide(); });
+  // In a Dive it takes two, and ends it: a hand on the keyboard stops it at once.
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (run?.dive) { event.preventDefault(); if (event.timeStamp - escaped < 1000) stop(); escaped = event.timeStamp; }
+    else if (docked()) hide();
+  });
   // Crossing the breakpoint reopens the same panel the other way: same session and log.
   wide?.addEventListener?.("change", () => { if (dialog.open) { hide(); dialog.classList.remove("beside"); show(); } }); // a sheet or the dock, never beside
   dialog.addEventListener("close", badge);
