@@ -145,8 +145,11 @@ real return from a model wavering between two readings re-buzzes or re-shows on 
 wavering. The notification still opens the pane, which shows the ask it is on.
 "The same ask" is the
 same fingerprint for a push with buttons, since an answer is minted against exactly
-that ask; a push without buttons is the text the phone shows, the rows on offer and the
-command they decide, so a
+that ask; a push without buttons is the text the phone shows, the rows on offer, the
+command they decide and the named rows in full (the body may clip them), and for a wait
+with no question the commands on offer, in any order, and a rewind picker's entries. Not
+a list heading the body cannot fit: the model quotes one only now and then, so two lists
+with identical rows under different headings read as one ask. So a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled
 away) under the same restatement stays quiet. The model rewords a held question's
 restatement and button labels on almost every read while its prompt holds still, so

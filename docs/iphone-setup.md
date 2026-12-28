@@ -76,7 +76,9 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   below. Its identity includes the pane incarnation, wait state, question text, option list/order, and answer style.
   Changing those can create a new notification; clearing the wait allows a later
   occurrence of the same question to notify again.
-- The same question on a pane (for one without buttons: the same text, choices and command)
+- The same question on a pane (for one without buttons: the same text, choices, command and
+  list rows, even past what the notification shows; for a wait with no question, also the
+  same commands on offer and rewind entries)
   buzzes once while it stays up, however much the agent writes under it, and again
   only after **ten minutes** without it (or without the pane being read, if the parser is
   down), and a pane you just answered from the app stays quiet for

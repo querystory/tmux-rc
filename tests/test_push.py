@@ -1284,18 +1284,23 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
         settle(held(command, ask=None), command)
     assert [p["actions"] for p in rig.payloads[8:]] == [[], []]
-    rig.clock[0] += push.RATE_WINDOW_SECONDS  # a plain wait offering another command
-    for offers in (["! make tea", "! wash up"], ["! make coffee", "! wash up"],
-                   ["! wash up", "! make coffee"]):  # the same two, reordered: no news
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # a plain wait offering other commands
+    for offers, pushes in ((["! make tea", "! wash up"], 11), (["! make coffee", "! wash up"], 12),
+                           (["! wash up", "! make coffee"], 12)):  # reordered: no news
         rig.settle({**waiting(), "offers": offers}, turn=str(offers))
+        assert len(rig.payloads) == pushes
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # a rewind picker with other entries
+    for entry, pushes in (("Sort the maps", 13), ("Dust the globe", 14)):
+        rig.settle({**waiting(), "rewind": {"entries": [{"text": entry}]}}, turn=entry)
+        assert len(rig.payloads) == pushes
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # rows that differ past what the body fits
-    for tail in ("atlas", "globe"):
+    for tail, pushes in (("atlas", 15), ("globe", 16)):
         settle({"prompt": "Do 1 now?", "answer_style": "text",
                 "items": ["1. " + "x" * push.PUSH_BODY_MAX + tail]}, tail + "-row")
-    rig.clock[0] += push.RATE_WINDOW_SECONDS  # and headings
-    for shelf in ("Atlas shelf", "Globe shelf"):
-        settle({"prompt": "Do 1 now?", "answer_style": "text", "subject": shelf,
-                "items": ["1. " + "x" * push.PUSH_BODY_MAX]}, shelf)
+        assert len(rig.payloads) == pushes
+    # but a heading it cannot show, quoted on one read and not the next, is no news
+    settle({"prompt": "Do 1 now?", "answer_style": "text", "subject": "Atlas shelf",
+            "items": ["1. " + "x" * push.PUSH_BODY_MAX + "globe"]}, "globe-heading")
     assert len(rig.payloads) == 16
 
 

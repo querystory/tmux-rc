@@ -852,13 +852,17 @@ class PushManager:
         # whatever the turn: an agent with no transcript whose screen ticks under an
         # unanswered ask would otherwise buzz each time a fixed cooldown ran out. One
         # with buttons is the exact ask they answer; one without is what the phone shows,
-        # the rows on offer, the command they decide, the named rows and heading past what
-        # the body fits and the commands the pane offers, in any order, so a re-read that
-        # rewords a prompt the body does not show is no news.
+        # the rows on offer, the command they decide and the named rows past what the body
+        # fits (not a heading, which the model quotes only now and then); with no question,
+        # the commands on offer in any order and a rewind picker's entries. So a re-read
+        # that rewords a prompt the body does not show is no news.
         body = _push_text(body, PUSH_BODY_MAX)
+        rewind = pane.get("rewind") if isinstance(pane.get("rewind"), dict) else {}
+        waits = () if question else (sorted(map(str, pane.get("offers") or ())), [
+            e.get("text") for e in rewind.get("entries") or () if isinstance(e, dict)])
         asked = (key, fp if offered else (
             body, (question or {}).get("context"), *renderable_options(question or {}),
-            str(items), str(subject), str(sorted(map(str, pane.get("offers") or ())))))
+            str(items), str(waits)))
         return offered, body, asked
 
     def evaluate(self) -> None:
