@@ -173,10 +173,10 @@ async def main():
             showed.append(((await d._frames())[1] or {}).get("url", "").removeprefix(d.base))
             await shoot()
         d._shoot = shot
-        await d.run([{"do": "back"}, {"do": "click", "name": "Back to Scratch"}])
+        await d.run([{"do": "back"}, {"do": "key", "key": "ArrowDown"}])
         d._shoot = shoot
-        assert len(showed) == 2
-        assert showed[0].startswith("/scratch/ab-sweep-interim/")
+        assert [url.partition("?")[0] for url in showed] == ["/scratch/ab-sweep-interim/"] * 2
+        await d._run(d.ui, "location.href = '/m'; 1")
         asked = len(out["cards"])
         await click(d, "link", "refunds")
         send = {"do": "click", "ref": await at(d, 'button "Send message"',

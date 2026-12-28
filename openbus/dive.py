@@ -160,8 +160,8 @@ class Gate:
             nonlocal status, reply
             status = message.get("status", status)
             changed = dict(message.get("headers", ())).get(scratch_markdown.CHANGED)
-            if status != 200 or changed:  # its page's own look for news has none, and clears none
-                dive.dated[path] = changed if status == 200 else None
+            if changed or status >= 400:  # not for "unchanged", or a page's own look for news
+                dive.dated[path] = changed if status < 400 else None
             if verdict != "read":
                 reply += message.get("body", b"")
             await send(message)

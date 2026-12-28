@@ -807,6 +807,9 @@ def test_a_scratch_page_says_how_old_it_is(tmp_path):
         assert send("GET", f"/scratch/{page}").is_success
         assert float(through.dive.dated[f"/scratch/{page}"]) == made
     assert send("GET", "/scratch/peas/?seen=1").headers["content-type"] == "image/gif"
+    fresh = {"If-Modified-Since": "Tue, 14 Nov 2023 22:13:20 GMT"}
+    assert send("GET", "/scratch/beans/index.html", headers=fresh).status_code == 304
+    assert through.dive.dated["/scratch/beans/index.html"]
     (tmp_path / "404.html").write_text("Gone")
     (tmp_path / "beans/index.html").unlink()  # and none for what is there no more
     assert send("GET", "/scratch/beans/").status_code == 404
