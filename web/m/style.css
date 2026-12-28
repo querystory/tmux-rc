@@ -1827,6 +1827,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-from a { font-weight: 600; text-decoration: none; }
 .pr-chips { grid-column: 1; display: flex; flex-wrap: wrap; gap: 3px 5px; }
 .pr-chips span { padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); font-size: 11.5px; line-height: 17px; font-weight: 600; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pr-row:has([aria-expanded="true"]) .pr-chips span { white-space: normal; } /* opened, a long name or reason reads whole */
 .pr-chips .warn { border-color: var(--amber); color: var(--amber); } .pr-chips .good { color: var(--accent); } /* orange only for what needs the user */
 @container (max-width: 320px) { .pr-row .pr-thumb { display: none; } }
 .pr-thumb { grid-column: 2; grid-row: 1 / 4; display: flex; gap: 3px; }

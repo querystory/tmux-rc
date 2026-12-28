@@ -644,9 +644,13 @@ def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_s
                     event(4, "bo", detail="APPROVED", text="")]
     world.write()
     world.pane(1, 4)
+    world.board.clones.stale = dict  # its remote reached
     card, unchecked = (got := world.look())[1], got[4]
     assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
     assert (card["approved"], unchecked["approved"]) == ({"bo": False, "cy": True}, {"bo": None})
+    del world.board.clones.stale  # out of reach: a push since may be missing from the clone
+    card = next(p for p in world.client.get("/api/prs").json()["prs"] if p["number"] == 1)
+    assert card["approved"] == {"bo": None, "cy": None}
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):
