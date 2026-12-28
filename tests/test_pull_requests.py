@@ -64,7 +64,7 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(wrote_at=300.0),
-     "call", "ana reviewed an earlier"),  # GitHub kept it past a push: Merge would pin the new head
+     "call", "ana reviewed an earlier"),  # GitHub kept it past a push: the new head would merge
     (row(reviews=[review("APPROVED")], decision="APPROVED"), None, "call", "ana reviewed"),
     # However many rounds it had: the newest commits are what would merge.
     (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
