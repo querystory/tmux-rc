@@ -91,8 +91,10 @@ scratch page. The bar keeps "Open in browser", a plain link, for a page that wan
 window. A page linked from anywhere else in the app opens over that view, not over the
 gallery: the view stays as it was beneath, so closing the page is one step back to it, at
 the same scroll position, with nothing to remember or restore. A view that ends meanwhile
-(its pane closes, a Restore offer is spent) gives way under the page to where the app would
-have gone, the list or the dashboard, and closing the page shows that. The browser's own
+gives way under the page, and closing the page shows what replaced it: a pane that closes
+leaves the list, and a spent Restore offer leaves the dashboard. Without a page over it, a
+spent offer goes Back to where Restore was opened, unless something is ahead of it in
+history, when it too turns into the dashboard in place so Forward still leads on. The browser's own
 Back does the same, after undoing any links followed inside the page.
 
 What the view beneath asks for itself (a pane's terminal stream, activity and report, pull

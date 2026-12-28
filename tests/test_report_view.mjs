@@ -105,9 +105,11 @@ test("covered by a page, a new conversation still resets it, and nothing is aske
   const v = view([report(), report({ stepped_in: 9 })], () => covered);
   v.update(pane()); v.open(); await settle();
   covered = true;
-  v.update(pane({ birth: "200", state_since: 5 }), true); // a new conversation: folded afresh
-  v.update(pane({ birth: "200", state_since: 6 }));
-  assert.doesNotMatch(v.body(), /Plan the beds/); // the old conversation's report is gone
+  v.update(pane({ state_since: 5 }), true); // a new conversation in the same pane: folded afresh
+  v.update(pane({ activity: "running", state_since: 6 }));
+  covered = false; v.update(pane({ activity: "running", state_since: 6 }));
+  assert.doesNotMatch(v.body(), /Plan the beds/); // seen again, the old conversation's report is gone
+  covered = true;
   v.update(pane({ state_since: 7 })); v.open(); covered = true; v.update(pane({ state_since: 8 }));
   assert.equal(v.asked.length, 2); // its own tap asks; a covered render does not
   covered = false; v.update(pane({ state_since: 8 })); await settle();
