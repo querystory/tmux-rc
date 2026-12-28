@@ -20,6 +20,15 @@ test("a change found mid-pinch waits for the pinch to end", () => {
   assert.deepEqual([at.reloads, later()], [0, true]); // queued: the pinch's end reloads
 });
 
+test("the queued reload runs once, though the two fingers lift apart", () => {
+  const ends = html.slice(html.indexOf('for (const type of ["touchend"'), html.indexOf("back.onclick"));
+  const heard = {}, at = { reloads: 0 };
+  new Function("document", "location", "move", `let spread = 140, later = true; ${ends}`)(
+    { addEventListener: (type, f) => { heard[type] = f; }, removeEventListener: () => {} }, { reload: () => at.reloads++ }, null);
+  heard.touchend({ touches: [{}] }); heard.touchend({ touches: [] });
+  assert.equal(at.reloads, 1);
+});
+
 test("one check at a time, given up on after a minute, whose late answer still reloads", () => {
   const { asks, at, check } = gallery();
   check(); at.now += 5000; check();

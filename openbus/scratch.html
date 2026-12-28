@@ -90,8 +90,8 @@ p { margin: 0; overflow-wrap: anywhere; }
 .selecting article.picked { outline: 2px solid var(--accent); outline-offset: -1px; }
 .selecting article.picked::after { background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px no-repeat; border-color: var(--accent); }
 a { color: var(--accent); }
-@media (max-width: 599px) { .act span, #bar [data-act] svg { display: none; } header { gap: 8px; } h1 { font-size: 24px; } .act, .seg button { padding: 0 8px; }
-  .framed #bar { bottom: 88px; } }
+@media (max-width: 599px) { .act span, #bar [data-act] svg { display: none; } header { gap: 8px; } h1 { font-size: 24px; } .act, .seg button { padding: 0 8px; } }
+.tabbed #bar { bottom: 88px; } /* the app's floating tabs show (below its wide layout, which it tells this frame) */
 /* In the app on touch a long press is the way in, so the filter gets Select's room (in a tab of
    its own Select stays: it opens the app's Scratch). It stays in the tab
    order (a keyboard or a screen reader on a tablet), shown once it has the focus. */
@@ -233,7 +233,7 @@ addEventListener("message", (e) => { if (e.source !== parent) return; // the app
   if (e.data?.idle) { busy = false; count(); } // nothing done (Delete not confirmed, or it failed): the bar again
   if (["grid", "list"].includes(e.data?.view)) show(e.data.view);
   if ([1, 2, 3].includes(e.data?.across)) across(e.data.across);
-  if (typeof e.data?.phone === "boolean") back.hidden = !e.data.phone; // a phone's app shows no head over this frame: Back is here
+  if (typeof e.data?.phone === "boolean") { back.hidden = !e.data.phone; document.documentElement.classList.toggle("tabbed", e.data.phone); } // a phone's app shows no head over this frame (Back is here), and its tabs
   if (typeof e.data?.online === "boolean") document.documentElement.classList.toggle("online", e.data.online); // and the dot its Back had
   if (typeof e.data?.light === "boolean") document.documentElement.classList.toggle("light", e.data.light); });
 // Inside the app, the pane that made a page opens there, not as a second app in this frame,
