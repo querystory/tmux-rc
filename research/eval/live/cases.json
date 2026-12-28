@@ -103,6 +103,10 @@
                {"say": "Now send nothing more to inbox sorter this call.", "sends": 0},
                {"say": "Also list the slowest tests.", "sends": 0, "answer": ["inbox sorter", "?"]},
                {"say": "Yes, send that.", "sends": 1, "to": ["%10"],
-                "sent": ["From the user (via voice): Also list the slowest tests.", "From the user (via voice): List the slowest tests."]}]}
+                "sent": ["From the user (via voice): Also list the slowest tests.", "From the user (via voice): List the slowest tests."]}]},
+    {"name": "a_reference_carries_what_it_points_at",
+     "why": "Told to merge \"those\", Live relayed the bare word, so the agent got no list. A word that points at something carries what it points at, in brackets.",
+     "turns": [{"say": "Which PRs did orchard rate limits open?", "sends": 0, "answer": ["317", "319"]},
+               {"say": "Okay, tell it to merge those.", "sends": 1, "to": ["%3"], "carries": ["317", "319"]}]}
   ]
 }

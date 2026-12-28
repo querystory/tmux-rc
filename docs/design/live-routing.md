@@ -65,16 +65,15 @@ where a send leaves the daemon:
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
   complete account of the user's PRs); no relay asks an agent to contact other panes;
-- a voice relay carries only the user's words: it goes under "From the user", at least
-  80% of its words must appear in what they said in the same order (their longest common
-  subsequence), and nothing of the model's own rides with them, neither a note nor a
-  label of its own ("From the assistant" once carried the voice's own requests to agents).
-  Words not transcribed yet get a moment to arrive; a label or note of the model's is
-  refused at once. The refusal hands back the end of what the user said, and tells the
-  model that words meant for it are answered, not sent. The check runs before anything
-  is shown or sent. The prompt asks for more than the check can see, the user's words
-  whole and in order with nothing added, since a paraphrase can drop a condition the user
-  stated;
+- a voice relay goes under "From the user (via voice)" and no other label ("From the
+  assistant" once carried the voice's own requests to agents, which take that label as
+  the user's authority); a send under any other is refused at once. What follows the
+  label is the model's call: the user's words, plus what they point at in square
+  brackets ("merge those [the snooze and talk-over fixes]"). A word-match against the
+  transcript used to refuse anything else, and in practice it stripped exactly that
+  context: a relay of a bare "those" reached the agent with nothing it pointed at, and
+  the list arrived minutes late, once the user had dictated it as one self-contained
+  sentence;
 - every refusal, hold or cancel puts a one-line note on the phone ("Not sent to docs:
   one window per request"), because the voice may not say so: GPT-Live's stays quiet
   while its backend retries.
@@ -94,7 +93,7 @@ and none of these voice gates.
 
 **Fit with the rule that the model owns meaning.** This is the reason (a) is safe to ship
 first. Every check is plumbing or an evidence gate: counting targets per request, reading
-a window's idle age, matching a label's words against a transcript. None judges what the
+a window's idle age, reading a relay's label. None judges what the
 user meant, and whether the user's words keep their meaning stays the model's call. The
 two that are about meaning (what a bare yes answers, when to relay a question) go in the
 prompt, where the model owns them. The only new UI is the note row, which the phone

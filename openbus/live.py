@@ -169,8 +169,6 @@ class _Meter:
         self.reached: dict = {}
         self.used: set[str] = set()  # panes an action reached this session (_stale)
         self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
-        self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
-        self.heard_count = 0  # fragments ever heard: moves on every one, unlike a full deque
         self.started = time.monotonic()
         self._lines: list[str] = []
         # Extra OTel fields a provider adapter wants folded into each record (GPT-Live
@@ -541,7 +539,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         "status": "rejected", "reason": "unknown tool"}
     try:
         if known and (refused := _other_pane(meter, request, call)
-                                or _stale(meter, call, watcher) or await _honest(meter, call)):
+                                or _stale(meter, call, watcher)
+                                or _foreign(meter, call)):
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
@@ -1024,116 +1023,20 @@ async def _dispatch(
     return _sent(label, submitted=submitted)
 
 
-# How much of a relay labelled as the user's must be words they said, in their order: speech
-# noise may drop out
-# and a misheard word may be fixed, but a brief the model wrote is not theirs. Words not heard
-# yet get HEARD_WAIT_SECONDS to arrive: the seam's providers (Gemini, OpenAI Realtime) keep
-# no order between the user's transcript and the model's tool calls.
-HEARD_SHARE = 0.8
-HEARD_WORDS = 1500  # of the user's latest words a relay is matched against
-HEARD_WAIT_SECONDS = 1.5
-MATCH_SECONDS = 0.5  # the least any one match is given, however late it starts
-
-
-async def _honest(meter: _Meter, fc) -> dict | None:
-    """Refuse a voice relay that does not carry the user's words, before any card, with what
-    they did say, so a retry has their words to send. Words not transcribed yet get a moment
-    to arrive; a label or note of the model's own is refused at once."""
+def _foreign(meter: _Meter, fc) -> dict | None:
+    """Refuse a voice relay under a label other than the user's own ("From the assistant",
+    which the voice once used for its own requests): agents take "From the user" as the
+    user's authority, so nothing may pass for it. What follows the label, the user's words
+    and what they point at, is the model's judgement. An unlabelled send, a literal command
+    or a menu digit, is never read."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
-    if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
+    label, colon, _ = text.strip().partition(":") if isinstance(text, str) else ("", "", "")
+    label = label.casefold().replace("\u2019", "'").strip()
+    if (meter.text or fc.name != "type_in_pane" or not label.startswith("from the ") or not colon
+            or label in ("from the user", "from the user (via voice)")):
         return None
-    if not _labelled(text):  # a shell command or a menu choice: nothing to hold to their words
-        return None
-    deadline, seen, last = time.monotonic() + HEARD_WAIT_SECONDS, None, False
-    foreign = _foreign(text)
-    while not foreign:
-        # Off the event loop (a long relay against a long transcript takes a while), on a
-        # snapshot (fragments keep arriving meanwhile), and only again once more of the
-        # user's words are in; past the deadline, newer words get one last look, no more.
-        late = time.monotonic() >= deadline
-        if seen != meter.heard_count and not (late and last):
-            last = last or (late and seen is not None)  # the first match is never the last look
-            seen = meter.heard_count
-            match = asyncio.to_thread(_not_theirs, meter, text, list(meter.heard))
-            try:  # every match, its queue for a worker too, ends by one more wait's grace
-                if not await asyncio.wait_for(match, max(
-                        deadline + HEARD_WAIT_SECONDS - time.monotonic(), MATCH_SECONDS)):
-                    return None
-            except TimeoutError:
-                break
-        elif late:
-            break
-        else:
-            await asyncio.sleep(0.1)
-    said = " ".join("".join(meter.heard).split())[-300:]
     return {"status": "rejected", "reason": (
-        "not the user's words as transcribed; what they said ends "
-        f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
-        "them and send nothing; a send carries only what they said for that pane, "
-        'after "From the user (via voice):"')}
-
-
-def _labelled(text: str) -> tuple[str, str] | None:
-    """A relay's label and words, the label casefolded with typographic apostrophes folded,
-    or None for an unlabelled send (a literal command, a menu digit)."""
-    label, colon, said = text.strip().partition(":")
-    label = label.casefold().replace("\u2019", "'")
-    return (label, said) if colon and label.startswith("from the ") else None
-
-
-def _foreign(text: str) -> bool:
-    """Whether a labelled voice relay carries words of the model's own: a label other than the
-    user's ("From the assistant", which the voice once used for its own requests), or a note
-    (spelled any way). An unlabelled send, a literal command, is never read for either."""
-    return bool(labelled := _labelled(text)) and (
-        not _users(labelled[0]) or _noted(text))
-
-
-def _users(label: str) -> bool:
-    """The user's own label, exactly: nothing added to it can pass for theirs."""
-    return label.strip() in ("from the user", "from the user (via voice)")
-
-
-def _noted(text: str) -> bool:
-    """Whether a relay holds an "(assistant's note" marker, label or words, spelled any way,
-    as the marker alone ("(Assistant's Notebook)" is a title, not a note)."""
-    plain, mark = text.casefold().replace("\u2019", "'"), "(assistant's note"
-    at = plain.find(mark)
-    while at >= 0:
-        if not plain[at + len(mark):at + len(mark) + 1].isalpha():
-            return True
-        at = plain.find(mark, at + 1)
-    return False
-
-
-def _not_theirs(meter: _Meter, text: str, heard: list[str] | None = None) -> bool:
-    """Whether a relay labelled "From the user" holds anything but words the user said, in the
-    order they said them. Agents take the label as the user's authority, and the voice once
-    padded the user's words with its own: their words must be most of an ordered match
-    (the longest common subsequence) against what they said, fragments joined both ways,
-    since some providers stream words split. Unlabelled text, a menu digit or a command, is
-    the model's to judge; so is whether the words keep the user's meaning."""
-    if not (labelled := _labelled(text)) or not labelled[0].startswith("from the user"):
-        return False
-    words = _words(labelled[1])
-    # Against the most recent words only: a relay is of what the user just said, and the
-    # match costs heard x words.
-    heard = list(meter.heard) if heard is None else heard  # `heard`: a snapshot of them
-    need = HEARD_SHARE * len(words)
-    return not words or need > HEARD_WORDS or all(  # too long to match, or no join does
-        _in_order(_words(joined)[-HEARD_WORDS:], words) < need
-        for joined in ("".join(heard), " ".join(heard)))
-
-
-def _in_order(heard: list[str], words: list[str]) -> int:
-    """How many of `words` appear in `heard` in the same order: their longest common
-    subsequence, a row at a time (heard is at most the meter's few hundred fragments)."""
-    row = [0] * (len(words) + 1)
-    for h in heard:
-        prev = 0
-        for j, w in enumerate(words, 1):
-            prev, row[j] = row[j], prev + 1 if h == w else max(row[j], row[j - 1])
-    return row[-1]
+        'a send is labelled "From the user (via voice):", the only label an agent takes')}
 
 
 def _held(held: push.Held) -> dict:
@@ -1621,10 +1524,6 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.note(f"{role}: {text}")
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
-        # A new utterance (where the provider says so) starts with a space, so a word split
-        # across fragments rejoins while "...run tests" and a following "yes" stay apart.
-        meter.heard.append((" " if extra.get("new_segment") else "") + text)
-        meter.heard_count += 1
         meter.asking()
         meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
         meter.asked.clear()
@@ -1741,8 +1640,8 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
     """Model → client: voice audio, both transcripts, tool calls, barge-in. Also meters
     the session — takes each usage event into `meter` and emits a per-turn OTel record
     at every turn boundary. In voice a turn's calls and its end run in order off this loop,
-    so audio and the transcript a relay is checked against (_honest) keep arriving
-    meanwhile; a typed turn's words are in before its calls, and its frames keep order."""
+    so audio and the transcript keep arriving meanwhile; a typed turn's words are in before
+    its calls, and its frames keep order."""
     meter.superseded = False  # a reconnect drops the turn it belonged to
     meter.answered = True
     me, turn, failed = asyncio.current_task(), None, []  # turn: its latest step, run in order
