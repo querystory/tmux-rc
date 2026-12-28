@@ -1844,13 +1844,14 @@ function frameLines() {
 // is drawn (a selection can hold one back; reading history above leaves it out of view). On
 // screen is rendered, not just selected: a full-screen chat hides the pane behind it.
 const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty && following();
-// The card's notice is in view: its prompt's row inside the terminal's box, the foot too
-// (showsLatest), so the command drawn between them is on screen.
+// The card's notice is in view: its prompt's row (any case, as the server matches it)
+// inside the terminal's box, the foot too (showsLatest), and no row cut off at the side, so
+// the command drawn between them is on screen whole.
 const noticeInView = (id) => {
-  const prompt = panes.find((p) => p.pane_id === id)?.question?.prompt, row = prompt && captureLines.findLast((n) => n.textContent.includes(prompt));
+  const prompt = panes.find((p) => p.pane_id === id)?.question?.prompt?.toLowerCase(), row = prompt && captureLines.findLast((n) => n.textContent.toLowerCase().includes(prompt));
   if (!row) return false;
-  const box = $("terminal-scroll").getBoundingClientRect(), r = row.getBoundingClientRect();
-  return r.top >= box.top && r.bottom <= box.bottom;
+  const scroll = $("terminal-scroll"), box = scroll.getBoundingClientRect(), r = row.getBoundingClientRect();
+  return r.top >= box.top && r.bottom <= box.bottom && scroll.scrollWidth <= scroll.clientWidth + 1;
 };
 const noteChord = () => { if (showsLatest(active)) seenChord = [active, noticeInView(active) ? liveQuestion : ""]; }; // "" too: a newer frame unparsed
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
@@ -2879,7 +2880,7 @@ function overscrollPane(dy) {
   wheelSpring = setTimeout(() => { if (!wheel.net) wheel.pull = 0; paintWheelCue(); }, IDLE_MS);
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
-$("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
+$("terminal-scroll").addEventListener("scroll", () => { loadEarlier(); noteChord(); }, { passive: true });
 // A box that shrinks (the chips wrapping to a second row, the keyboard opening) keeps its
 // scrollTop, so the tail would slide out of view and stop being followed: one at it stays.
 new ResizeObserver(([{ target: s }]) => { if (s.clientHeight < termHeight && following()) s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; }).observe($("terminal-scroll"));

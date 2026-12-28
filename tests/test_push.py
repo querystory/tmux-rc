@@ -781,8 +781,12 @@ def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _s
     assert shown() == token() != painted
     assert tap(token(), "C-k", literal=True).status_code == 409  # a tab from before chords
     assert sent == []
+    flags, send = [], server.tmux.send_keys
+    monkeypatch.setattr(server.tmux, "send_keys", lambda pane, keys, **kw: (
+        flags.append((kw["literal"], kw["enter"])), send(pane, keys, **kw)))
     assert tap(token(), "C-k").status_code == 200
     assert sent == ["C-k"]
+    assert flags == [(False, False)]  # pressed by name, no Enter
     # The notice's rows are held verbatim: a duration alone is another command (the
     # normalized screen drops it), while a timer ticking below the notice is no change.
     watcher.states = [waiting(question, notice("sleep 10s"))]
