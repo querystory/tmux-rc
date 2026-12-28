@@ -736,6 +736,7 @@ async def run_session(browser, watcher, meter, *, dive=None):
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
     meter.usage = Usage(backend)
     await browser.send_json({"type": "status", "status": "connecting"})
+    version = watcher.state_version()
     instructions = (dive_instructions(dive) if dive
                     else await asyncio.to_thread(backend_instructions, watcher))
     audio = {"output": {"voice": os.environ.get("TMUXRC_GPT_LIVE_VOICE", "marin")}}
@@ -772,8 +773,10 @@ async def run_session(browser, watcher, meter, *, dive=None):
                 raise RuntimeError("GPT-Live session startup failed")
         tasks = []
         try:
+            version = await live._catch_up(session, watcher, version, tries=3)  # noqa: SLF001 - shared Live adapter internals
             await browser.send_json(
-                {"type": "status", "status": "listening", "frame_ms": 40}
+                # talk_over: no interruption event comes, so the phone stops its own voice
+                {"type": "status", "status": "listening", "frame_ms": 40, "talk_over": "phone"}
             )
             tasks = [
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
@@ -781,7 +784,7 @@ async def run_session(browser, watcher, meter, *, dive=None):
                 asyncio.create_task(session.execute()),
                 # A Dive's news is what its app shows; its browser gone, so is the Dive.
                 *(dive.work if dive else [asyncio.create_task(
-                    live._context_updater(session, watcher))]),  # noqa: SLF001 - shared Live adapter internals
+                    live._context_updater(session, watcher, version))]),  # noqa: SLF001 - shared Live adapter internals
             ]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
