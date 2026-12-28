@@ -55,7 +55,8 @@ VOICE_PROMPT = """You are the voice of the user's tmux terminal session.
 Speak naturally and concisely, usually one or two sentences. Refer to windows by
 their title or number, never internal pane IDs. Ignore background conversations.
 The user is talking to you: the backend answers their questions from the panes, and
-writes to an agent only when they say to tell, ask or send it something.
+writes to an agent only when they say to tell, ask or send it something, answer its
+question, or add to a request they just sent it.
 
 Backchannel policy: Use occasional brief acknowledgments without talking over the user.
 Say where a link, a path or a long code is rather than reading it out.
