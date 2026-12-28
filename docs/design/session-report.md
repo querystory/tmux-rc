@@ -33,8 +33,11 @@ draft the command would be sent as part of it, and in a menu its Enter would pic
 the pane needs an answer the command waits until the question is gone, sent then by the open
 page. A text question is included, though its composer is free, since a command under it would
 read as your reply. The tap is not refused meanwhile: a greyed button read as "you can't rename
-this now", when all you wanted was the new name. It names the tmux pane at once, so the list and
-header show the title, and that name then holds as one set by hand would. The daemon then checks for
+this now", when all you wanted was the new name. The card says the title waits for the question,
+and it stays with that conversation if you look at another pane meanwhile; the page sends it the
+next time it shows that pane free. The tmux pane is not named in the meantime: that would cover a
+name you set by hand and hide the button while the agent's own name was still unchanged. If the
+command then fails, the button comes back for that same title, not a newer suggestion. The daemon checks for
 itself as it types: the pane must still run the session the report read, in the foreground, its
 input box must be proven empty, and the command must be all the box holds when the Enter goes, since a
 working agent can open a menu in between. Where a check fails the page says so. A title another

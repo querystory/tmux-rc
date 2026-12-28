@@ -56,9 +56,6 @@ def test_a_name_beats_the_agents_title_until_cleared(pane, client):
 def test_refuses_a_taken_session_and_a_stale_menu(pane, client):
     assert client.rename(pane, session="taken").status_code == 409
     assert client.rename(pane, name="x", birth="1").status_code == 409
-    # The report's agent session, when another conversation runs there (none does here).
-    assert client.rename(pane, name="x", birth=listed(pane).pid, session_id="s1").status_code == 409
-    assert listed(pane).display_title == "Agent's own title"
     # A group's other member is attached now.
     assert client.rename(pane, session="new", was="gtm-0").status_code == 409
     assert client.rename("%25999", name="x").status_code == 404

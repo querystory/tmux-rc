@@ -22,19 +22,19 @@ function became(prs, licon, all) {
 
 // The suggested title, and the button that sends it as the agent's own /rename. `names`: what
 // the pane is called now. `byHand`: the user's own name for it, which the list keeps showing.
-// `why`: what greys the button; a tap then says it (app.js).
-function retitle(title, { licon, names = [], byHand = "", sent = "", why = "" }) {
-  const done = names.includes(title) ? "Already its name" : sent === title ? "Sent" : "";
-  if (done && byHand && byHand !== title) return `<b>${esc(title)}</b><p class="muted">${sent === title ? "Sent" : "Already set"}. The list still shows the name you set by hand.</p>`;
+// `why`: what greys the button; a tap then says it (app.js). `waiting`: accepted under a question.
+function retitle(title, { licon, names = [], byHand = "", sent = "", why = "", waiting = false }) {
+  const done = waiting ? "Sent when the question is answered" : names.includes(title) ? "Already its name" : sent === title ? "Sent" : "";
+  if (done && byHand && byHand !== title) return `<b>${esc(title)}</b><p class="muted">${done}. The list still shows the name you set by hand.</p>`;
   return `<div class="report-title"><b>${esc(title)}</b>${done ? `<span class="muted">${done}</span>`
     : `<button type="button" data-retitle aria-disabled="${!!why}" data-why="${esc(why)}">${licon("check", 16)}Use this title</button>`}</div>`;
 }
 
-export function reportHtml(r, { licon, working = false, all = false, ...naming }) {
+export function reportHtml(r, { licon, working = false, all = false, title = r.left?.title, ...naming }) {
   const { left } = r, why = "the model didn't answer. Open this again to retry.";
   const since = r.started ? ` since ${new Date(r.started).toLocaleDateString([], { month: "short", day: "numeric" })}` : "";
   return `<div class="stale-over">
-    ${left?.title ? cell("Suggested title", retitle(left.title, { licon, ...naming })) : ""}
+    ${title ? cell("Suggested title", retitle(title, { licon, ...naming })) : ""}
     ${cell("Asked", left ? esc(left.asked) : unknown(why))}
     ${working ? cell("Where it is", "Still working.") : cell("Where it ended", left ? `${chip(left.state, licon)}${esc(left.left)}` : unknown(why))}
     ${cell("What became of it", became(r.prs, licon, all))}
@@ -42,12 +42,12 @@ export function reportHtml(r, { licon, working = false, all = false, ...naming }
 }
 
 // `blocked(pane)` is why nothing can be sent to it now, or ""; `rename(pane, title, session)`
-// resolves to whether the command went out to that session, `name(pane, title)` to whether
-// tmux names the pane so. A /rename typed under a question would land in its menu: the pane
-// is named at once instead, and the /rename is `held` until the question is gone; one that
-// then fails is `owed`, and the button comes back to send it again.
-export function setupReport({ mount, live = (paint) => paint(), request, slow, licon, blocked, rename, name }) {
-  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "", held = null, owed = "";
+// resolves to whether the command went out to that session. A /rename typed under a question
+// would land in its menu, so the title accepted is `queued` for its conversation until the pane
+// is next on screen free, even after a visit elsewhere; one that fails waits for a tap to retry.
+export function setupReport({ mount, live = (paint) => paint(), request, slow, licon, blocked, rename }) {
+  let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "";
+  const queued = new Map(); // `${pane_id} ${birth}` -> { title, session, failed }
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
   body.id = "report-body";
@@ -57,7 +57,9 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   const failed = () => error && `<p class="muted">${esc(`Can't tell: ${error}`)}</p><button type="button" class="stale-more" data-retry>Try again</button>`;
   function render() {
     const working = !!pane && isRunning(pane);
-    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, names: owed ? [pane.agent_title] : [paneName(pane), pane.agent_title], byHand: pane.name, why: blocked(pane) }) + failed()
+    if (got && queued.get(key)?.session !== got.session_id) queued.delete(key); // another conversation now
+    const q = queued.get(key), naming = q ? { title: q.title, waiting: !q.failed, names: [pane.agent_title] } : { title: sent || undefined, names: [paneName(pane), pane.agent_title] };
+    const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, byHand: pane.name, why: blocked(pane), ...naming }) + failed()
       : failed() || `<p class="muted">Reading this ${AGENTS[pane.tool]} session...</p>`;
     // Drawn apart: the spinner would start over with every change to the report under it.
     const top = `${licon("fileText", 16)}<span>Session report</span>${open && loading ? '<i class="acct-spin"></i><small>Loading</small>' : licon(open ? "chevronUp" : "chevronDown", 16)}`;
@@ -75,13 +77,22 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     if (mine === loads) loading = false;
     if (asked === ask && mine === loads) { got = next; error = why; live(render); }
   }
+  function send(at, title, session) {
+    queued.delete(at);
+    rename(pane, title, session).then((ok) => {
+      if (!ok) queued.set(at, { title, session, failed: true });
+      else if (key === at && got?.session_id === session) sent = title;
+      if (key === at) render();
+    });
+  }
   button.onclick = () => { open = !open; sent = ""; if (open) load(); else asked = ""; render(); };
-  body.addEventListener("click", async (e) => {
+  body.addEventListener("click", (e) => {
     if (e.target.closest("[data-all]")) { all = !all; render(); }
     if (e.target.closest("[data-retry]")) { load(); render(); }
     if (!e.target.closest("[data-retitle]") || blocked(pane)) return;
-    const { title } = got.left, sid = got.session_id, at = key, asking = rawNeedsYou(pane);
-    if (await (asking ? name : rename)(pane, title, sid) && key === at && got?.session_id === sid) { sent = title; owed = ""; held = asking ? [title, sid] : held; render(); }
+    const { title, session } = queued.get(key) ?? { title: got.left.title, session: got.session_id };
+    if (!rawNeedsYou(pane)) send(key, title, session);
+    else { queued.set(key, { title, session }); render(); }
   });
 
   // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.
@@ -89,12 +100,9 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     const was = key;
     pane = next; key = pane ? `${pane.pane_id} ${pane.birth}` : "";
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
-    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = sent = owed = ""; held = null; }
-    if (held && !rawNeedsYou(pane) && !blocked(pane)) {
-      const [title] = held, at = key;
-      rename(pane, ...held).then((ok) => { if (!ok && key === at) { owed = title; sent = ""; render(); } });
-      held = null;
-    }
+    if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = sent = ""; }
+    const q = queued.get(key);
+    if (q && !q.failed && !rawNeedsYou(pane) && !blocked(pane)) send(key, q.title, q.session);
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
     render();

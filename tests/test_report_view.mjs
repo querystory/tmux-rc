@@ -49,15 +49,15 @@ test("a title sent to a pane named by hand says that the list keeps that name", 
   const text = (byHand) => said(titled(), { names: [byHand || "misc"], byHand, sent: "Garden bed plan" });
   assert.match(text("my beds"), /Garden bed plan Sent\. The list still shows the name you set by hand\./);
   assert.match(text(""), /Garden bed plan Sent Asked/);
-  assert.match(said(titled(), { names: ["my beds", "Garden bed plan"], byHand: "my beds" }), /Already set\. The list still shows/); // reopened
+  assert.match(said(titled(), { names: ["my beds", "Garden bed plan"], byHand: "my beds" }), /Already its name\. The list still shows/); // reopened
 });
 
-function view(answers, { blocked = () => "", rename = async () => true, name } = {}) {
+function view(answers, { blocked = () => "", rename = async () => true } = {}) {
   const node = () => ({ kids: [], html: "", attrs: {}, listeners: {}, append(...k) { this.kids = k; }, setAttribute(k, v) { this.attrs[k] = v; },
     addEventListener(t, fn) { this.listeners[t] = fn; }, set innerHTML(v) { this.html = v; } });
   globalThis.document = { createElement: node };
   const asked = [], mount = node();
-  const update = setupReport({ mount, licon, blocked, rename, name, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
+  const update = setupReport({ mount, licon, blocked, rename, slow: 0, request: async (url) => { asked.push(url); const a = answers.shift(); if (a instanceof Error) throw a; return a; } });
   return { update, asked, mount, head: () => mount.kids[0].html, open: () => mount.kids[0].onclick(), body: () => mount.kids[1].html,
     tap: (what) => mount.kids[1].listeners.click({ target: { closest: (s) => s === what } }) };
 }
@@ -135,26 +135,23 @@ test("the button renames the pane on screen, and stays when nothing went out or 
   assert.match(v.body(), /Already its name/);
 });
 
-test("under a question the pane is named at once, and the /rename waits for the question to end", async () => {
-  const went = [], named = [], asking = pane({ activity: "waiting", waiting_on: "user" });
-  let ok = false; // the first deferred /rename finds a draft in the box
-  const v = view([titled({ session_id: "s1" }), titled({ session_id: "s1" })], { rename: async (...a) => { went.push(a); return ok; }, name: async (p, title, sid) => named.push([p.pane_id, title, sid]) });
-  v.update(asking); v.open(); await settle();
-  assert.match(v.body(), /data-retitle aria-disabled="false"/);
+test("under a question the title waits for it to end, past a visit elsewhere, and a failure retries that title", async () => {
+  const went = [], asking = pane({ activity: "waiting", waiting_on: "user" }), byHand = { name: "my beds" };
+  let ok = false; // the first /rename finds a draft in the box
+  const later = report({ left: { asked: "Plan the beds.", left: "Planted.", state: "done", title: "Watering rota" }, session_id: "s1" });
+  const v = view([titled({ session_id: "s1" }), later], { rename: async (...a) => { went.push(a); return ok; } });
+  v.update({ ...asking, ...byHand }); v.open(); await settle();
   await v.tap("[data-retitle]");
-  assert.deepEqual(named, [["%4", "Garden bed plan", "s1"]]);
-  assert.match(v.body(), /Sent/);
-  const named_ = { name: "Garden bed plan", title: "Garden bed plan" };
-  v.update({ ...asking, ...named_ });
-  assert.match(v.body(), /Already its name/);
   assert.deepEqual(went, []); // typed now, it would land in the question's menu
-  v.update(pane(named_)); await settle();
-  v.update(pane({ ...named_, state_since: 2 })); await settle(); // quiet again: the report is read again
-  assert.deepEqual(went.map((a) => a.slice(1)), [["Garden bed plan", "s1"]]); // once
-  assert.match(v.body(), /data-retitle/); // it did not go out: the button sends it again
-  ok = true; await v.tap("[data-retitle]");
-  assert.equal(went.length, 2);
-  assert.match(v.body(), /Already its name/);
+  assert.match(v.body(), /Garden bed plan.*Sent when the question is answered/s);
+  v.update(pane({ pane_id: "%9" })); // another pane meanwhile
+  v.update(pane(byHand)); await settle(); // back, and the question is gone
+  assert.deepEqual(went.map(([p, ...a]) => [p.pane_id, p.name, ...a]), [["%4", "my beds", "Garden bed plan", "s1"]]); // the name set by hand untouched
+  v.open(); await settle(); // a newer suggestion came
+  assert.match(v.body(), /Garden bed plan<\/b><button[^>]*data-retitle/); // the retry is for the title accepted
+  ok = true; await v.tap("[data-retitle]"); await settle();
+  assert.deepEqual(went[1].slice(1), ["Garden bed plan", "s1"]);
+  assert.match(v.body(), /Garden bed plan.*Sent\. The list still shows the name you set by hand/s);
 });
 
 const spins = (v) => /acct-spin/.test(v.head());

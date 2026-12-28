@@ -258,7 +258,6 @@ class RenameBody(BaseModel):
     # The session the sheet showed, as it is (untrimmed): in a group, find_pane answers the
     # attached one, and " work " is another session than "work".
     was: Annotated[str, StringConstraints(strip_whitespace=False)] = ""
-    session_id: str = ""  # the agent session the report named; refused if the pane's has changed
 
 
 class SnoozeBody(BaseModel):
@@ -2525,11 +2524,6 @@ def rename(pane_id: str, body: RenameBody, request: Request):
     pane = tmux.find_pane(pane_id)
     if not pane or (body.birth and pane.pid != body.birth):
         _refuse(request, "rename", detail, 409 if pane else 404, "the pane changed", pane=pane_id)
-    if body.session_id:
-        try:
-            _pane_session(pane_id, body.birth, body.session_id)
-        except HTTPException as e:
-            _refuse(request, "rename", detail, e.status_code, e.detail, pane=pane_id)
     session = body.session if body.session != pane.session else None
     if session and body.was and body.was != pane.session:
         _refuse(request, "rename", detail, 409, "the pane changed")

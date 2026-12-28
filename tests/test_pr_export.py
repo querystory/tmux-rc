@@ -246,10 +246,13 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
     # Read while it is rewritten: cut anywhere, the last stands.
     for cut in ("", "pr_url,pr_num\n", ROW[:ROW.rindex(",1,0,") + 4] + "\n", ROW[:-1]):
         (folder / "github_prs.csv").write_text(cut)
-        assert export.title("example-org/garden", 1)["state"] == "OPEN"
+        assert export.title("example-org/garden", 1)["state"] == "OPEN" and export.failed
         with pytest.raises(ValueError, match=r"lacks columns|cut short|mid-row"):  # the board too
             export.look_up(REFS)
+    (folder / "github_prs.csv").unlink()  # or gone
+    assert export.title("example-org/garden", 1)["state"] == "OPEN" and export.failed
     (folder / "github_prs.csv").write_text(ROW.partition("\n")[0] + "\n")  # none at all, truly
+    assert export.title("example-org/garden", 1) is None and not export.failed
     with pytest.raises(AssertionError, match="asked GitHub"):
         pr_titles.fetch_pr("elsewhere/shed", 1)
 
@@ -269,6 +272,7 @@ def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
     bucket.generation, bucket.now = 2, bucket.now + 3600
     assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
     assert "github_prs.csv" in bucket.copied[1:]  # it was read again, and failed
+    assert bucket.export.failed
 
 
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):

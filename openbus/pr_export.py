@@ -146,7 +146,7 @@ class Export:
         self.prs, self.newest, self.at = {}, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
         self.asked: set[tuple[str, int]] = set()
-        self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
+        self.old, self._failed = old, {}  # a bucket's file, or "titles" -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
         self._titles: tuple = (None, {})
@@ -168,10 +168,12 @@ class Export:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
                     self._titles = (seen, _titles(folder))
+                self._failed.pop("titles", None)
             # A half-written row (a cell missing) raises AttributeError or TypeError.
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
-                if not self._failed:  # _copy has said so
+                if not self._failed:  # _copy, or a read before, has said so
                     logger.warning("pull request export: %s", e)
+                self._failed["titles"] = str(e)  # what it returns is a copy from before
             return self._titles[1].get((repo.lower(), number))
 
     def covers(self, repo: str) -> bool:
