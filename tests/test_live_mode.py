@@ -1667,8 +1667,8 @@ def test_a_voice_relay_with_a_reference_waits_for_the_users_yes(monkeypatch):
     assert not typed and "waits for a yes" in session.responses[0][1]["reason"]
     assert any("Not sent" in m.get("text", "") for m in ws.sent)  # the phone says so
     _run(L._transcript(_WS(), meter, "user", "yes"))
-    edited = _FC(args={"pane_id": "%1", "text": text.replace("Snooze", "snooze") + "\n"})
-    assert not _dispatch(edited, monkeypatch, meter=meter)[3]  # not what they heard: held
+    for edit in (text.replace("Snooze", "snooze"), text + "\n"):  # not what they heard: held
+        assert not _dispatch(_FC(args={"pane_id": "%1", "text": edit}), monkeypatch, meter=meter)[3]
     assert _dispatch(call, monkeypatch, meter=meter)[3]
 
 
