@@ -220,6 +220,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       for (const provider in picks) if (!byDir(picks[provider])?.signed_in) delete picks[provider];
       if (step && !several(step.provider)) step = null;
       choices.hidden = !!step; box.hidden = !step;
+      // A redraw puts keyboard focus back on the control in the same place.
+      const controls = () => [...box.querySelectorAll("button, input")], at = controls().indexOf(document.activeElement);
       draw(box, PROFILED.filter(several).map((provider) => {
         if (provider !== step?.provider) return "";
         // The account shown: the one tapped, else the session's default (what would start today).
@@ -235,7 +237,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
             : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${(held ? held.checked : set(session, provider) && pick === def) ? "checked" : ""}${held ? " disabled" : ""}> Use <b>${esc(held?.name ?? pick.name)}</b> for every new window in <b>${esc(session)}</b></label>`
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
-      }).join("")); // unchanged, it keeps its buttons (and keyboard focus) through a refresh
+      }).join("")); // unchanged, it keeps its buttons through a refresh
+      if (at >= 0 && !box.contains(document.activeElement)) controls()[at]?.focus();
     };
     const back = () => { step = null; paint(); };
     box.onclick = (e) => {
