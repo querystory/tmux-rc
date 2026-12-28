@@ -430,6 +430,33 @@ assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
 `misheard_window_name` varies from run to run with or without the change (3/10 on the
 old code): when it misses, it asks which window was meant and sends nothing.
 
+### Replaying a recorded call's sound (`research/eval/live/sound.py`)
+
+**Why.** The typed cases are one-liners, and people on a call are not: they pause, ramble,
+correct themselves and change their mind half way, and the failures they mind most only
+exist in sound. Live sent a request before the user had finished it, talked over them,
+turned their "maybe" into "should", or said it sent something that never went. A typed
+replay skips the voice front end, where all of that happens, so it cannot see any of it.
+
+**How.** `python -m research.eval.live.sound <recording> --out DIR` plays a call that
+`openbus/live_record.py` recorded back into GPT-Live: the phone sends each mic frame when it
+first arrived, through `live.live_mode` and `gpt_live.run_session` as a real call does, on the
+same replay as above (fleet, fake tmux, audit). The fleet is rebuilt from what the call
+recorded: each pane appears with its first `[tmux update]` hint and changes with each later
+one, and shows the screens Live read. That is the panes the call mentioned, not the whole
+fleet, so routing among a hundred panes is the typed cases' job. Cards are approved at once.
+
+It scores what the user's fixed words cannot change, in counts and words, no judge: a send
+Live said it made that was never delivered, words under the user's label they never said,
+"should" where they said "maybe", a send while they were still talking, Live starting to
+speak in the middle of their sentence, and a pane that came to need them that Live never
+named. Everything is printed with its time, to check against `voice.wav`, what Live said.
+
+The user still answers what Live said then, not what it says now: after a fix their
+"not should" may answer nothing. Read a score against the call, not as a pass mark. A
+recording, its replays and their scores are the user's own voice and work: they stay on
+their machine, never in this repo or a test (`tests/test_live_sound.py` plays a tone).
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases

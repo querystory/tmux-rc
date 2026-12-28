@@ -37,12 +37,15 @@ from . import Fleet, Phone, replay
 
 GAP = 1.5  # seconds of silence that end a stretch of speech, as gpt_live's captions take it
 TAIL = 20  # seconds the call stays up after its last frame, for the answer it was waiting on
-HEDGES = ("maybe", "might", "perhaps", "not sure", "an idea", "what if")
+HEDGES = ("maybe", "might", "perhaps", "probably", "not sure", "idea", "what if", "why don't",
+          "i think")
 MUSTS = re.compile(r"\b(should|must|needs? to|have to)\b")
 # Live saying a send is going, or went; not one it says did not.
 PROMISE = re.compile(r"\b(i'll|i will|i'm|let me)\s+(\w+\s+)?(send|pass|relay|forward|tell)"
                      r"|\b(sent|passed|relayed|forwarded)\b")
 DENIAL = re.compile(r"n't\b|\b(not|nothing|no)\b")
+LINES = {"window name": "window_name", "cwd": "cwd", "now": "headline", "recently": "summary",
+         "PENDING QUESTION": "question"}  # live._pane_block's lines, by the key each shows
 
 
 def block(text: str) -> dict:
@@ -64,17 +67,12 @@ def block(text: str) -> dict:
         d["activity"] = state
     for line in lines:
         key, _, value = line.partition(": ")
-        if key in ("window name", "cwd"):
-            with_quotes = value.startswith('"') and value.endswith('"')
-            d["window_name" if key == "window name" else "cwd"] = (
-                json.loads(value) if with_quotes else value)
-        elif key in ("now", "recently"):
-            d["headline" if key == "now" else "summary"] = value
-        elif key == "PRs this pane has worked on":
+        if key == "PRs this pane has worked on":
             d["prs"] = [{"repo": r, "number": n} for r, _, n in
                         (p.rpartition("#") for p in value.split(", ")) if r]
-        elif key == "PENDING QUESTION":
-            d["question"] = value
+        elif key in LINES:  # quoted, unless the cut fell inside the quotes
+            quoted = key in ("window name", "cwd") and len(value) > 1 and value[-1] == '"'
+            d[LINES[key]] = json.loads(value) if quoted else value
     return d
 
 
