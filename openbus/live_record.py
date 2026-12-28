@@ -84,9 +84,9 @@ class Recorder:
             try:
                 fn()
             except Exception:  # best-effort: whatever failed, the session goes on
+                self._stopped = True  # first of all: nothing more is taken from here on
                 logger.warning("[live] recording to %s failed; stopped", self.folder,
                                exc_info=True)
-                self._stopped = True  # at once: nothing more is taken while the files close
                 break
         self._finish()
 

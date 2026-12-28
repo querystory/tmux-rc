@@ -616,9 +616,17 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps():
             assert await s.ui({"steps": steps, "problem": "the export is broken"}, {}) == {
                 "status": "ok", "problem": noted}
         assert (await s.ui({"steps": [], "problem": " "}, {}))["status"] == "rejected"
+        # A step may type a password, so its arguments stay out of what telemetry may export.
+        worker = asyncio.create_task(s.execute())
+        s.work.put_nowait(("delegation-1", [{**call("c1", {
+            "steps": [{"do": "type", "ref": 1, "text": "hunter2"}]}), "name": "ui"}]))
+        await asyncio.wait_for(s.ws.continued.wait(), 1)
+        await stop(worker)
+        assert "[ui]" in s.meter._transcript()
+        assert "hunter2" not in s.meter._transcript()
     asyncio.run(go())
     assert flags == ["the export is broken"] * 2
-    assert ran == [[], [{"do": "back"}]]
+    assert ran[:2] == [[], [{"do": "back"}]]
 
 
 def test_what_became_of_a_dives_request_goes_to_the_backend_and_the_voice():

@@ -70,7 +70,7 @@ demoTest("a phone sees where Dive acts, answers its card, takes over with a fing
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
   say({ ...frame, n: 8 }); // drawn while the finger is down
-  await told("dive_seen", 2);
+  assert.equal((await told("dive_seen", 2)).length, 2);
   await page.mouse.up();
   const [tap] = await told("dive_hand");
   assert.ok(Math.abs(tap.x - (1120 - 220)) < 30, JSON.stringify(tap)); // the zoomed view's middle, not the picture's

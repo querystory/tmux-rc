@@ -617,7 +617,8 @@ class Session:
                 self.seen_calls.add(cid)
                 fc = live_providers.ToolCall(
                     cid, item.get("name"), live_providers._args(item.get("arguments")))  # noqa: SLF001 - shared Live adapter internals
-                self.meter.note(f"[typed] {fc.args}")
+                # A Dive may type a password, and only its own recording knows to leave it out.
+                self.meter.note("[ui]" if self.dive else f"[typed] {fc.args}")
                 # One delegation is one user request, whatever the transcript does meanwhile.
                 await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self, fc, self.watcher, self.meter, delegation
