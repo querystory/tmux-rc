@@ -16,8 +16,10 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import time
+import tomllib
 import urllib.error
 import urllib.request
 from contextlib import suppress
@@ -38,14 +40,15 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
 # Names that sign each agent in elsewhere than its config dir's login (a token, an API key,
-# a cloud backend, Claude's apiKeyHelper setting): that login's meter says nothing of the
-# limit such a pane hits. Set to a false-like value (OFF), a name is off.
+# a cloud backend, Claude's apiKeyHelper or Codex's model_provider setting): that login's
+# meter says nothing of the limit such a pane hits. Set to a false-like value (OFF), a name
+# is off.
 ELSEWHERE = {"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
                         "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
                         "CLAUDE_CODE_USE_FOUNDRY", "apiKeyHelper"},
-             "codex": {"OPENAI_API_KEY", "CODEX_API_KEY"}}
+             "codex": {"OPENAI_API_KEY", "CODEX_API_KEY", "model_provider"}}
 OFF = {"", "0", "false", "no", "off"}
-MANAGED = Path("/etc/claude-code/managed-settings.json")  # Claude's system-wide policy
+MANAGED = Path("/etc/claude-code")  # Claude's system-wide policy and its drop-ins
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
 GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
               "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
@@ -106,32 +109,50 @@ def _held(pid: str, tool: str) -> str | None:
                  if _foreground(p) and tmux.proc_stat(p)[4:5] == tty), None)
 
 
+def _read(path: Path, parse) -> dict | None:
+    """The settings file parsed, {} if missing, or None if it cannot be known: unreadable,
+    malformed, or not a plain file (reading a FIFO would stall every account's poll)."""
+    try:
+        if not stat.S_ISREG(path.stat().st_mode):
+            return None
+        data = parse(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError, RecursionError):
+        return None
+    return data if isinstance(data, dict) else {}
+
+
 def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
-    """Whether the agent signs in by a name in ELSEWHERE: set in its environment or, for
-    Claude, in its settings (managed, the user's, in its config dir, and the project's, under
-    its cwd: their env block and apiKeyHelper). A value is only compared with OFF, never kept.
-    Settings passed at launch (--settings), not a plain file, or unreadable, and an unknown
-    cwd, are not known to be clear."""
+    """Whether the agent signs in by a name in ELSEWHERE: set in its environment or its
+    settings. Claude's: managed, the user's (in its config dir) and the project's (under
+    its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
+    openai in its config.toml, any profile's included. A value is only compared with OFF,
+    never kept. Settings that cannot be known (passed at launch, unreadable), and an
+    unknown cwd, are not known to be clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
-    if tool == "claude":
-        if any(a.partition("=")[0] == "--settings"
-               for a in tmux.proc_read(agent, "cmdline").split("\0")):
+    argv = tmux.proc_read(agent, "cmdline").split("\0")
+    if tool == "codex":
+        conf = _read(config / "config.toml", tomllib.loads)
+        if conf is None or any(a == "--oss" or "model_provider" in a for a in argv):
             return True
+        tables = [conf, *(conf.get("profiles") or {}).values()]
+        pairs += [("model_provider", "on" if t.get("model_provider", "openai") != "openai" else "")
+                  for t in tables if isinstance(t, dict)]
+    else:
         try:
             cwd = Path(os.readlink(f"/proc/{agent}/cwd"))
         except OSError:
             return True
-        for path in (MANAGED, config / "settings.json", cwd / ".claude/settings.json",
-                     cwd / ".claude/settings.local.json"):
-            try:  # a FIFO would block the poll for every account
-                if not path.exists():
-                    continue
-                settings = json.loads(path.read_text()) if path.is_file() else None
-            except (OSError, ValueError, RecursionError):
-                settings = None
-            if settings is None:
+        paths = [MANAGED / "managed-settings.json",
+                 *sorted((MANAGED / "managed-settings.d").glob("*.json")),
+                 config / "settings.json", cwd / ".claude/settings.json",
+                 cwd / ".claude/settings.local.json"]
+        if any(a.partition("=")[0] == "--settings" for a in argv):
+            return True
+        for s in map(partial(_read, parse=json.loads), paths):
+            if s is None:
                 return True
-            s = settings if isinstance(settings, dict) else {}
             env = s.get("env") if isinstance(s.get("env"), dict) else {}
             pairs += [*env.items(), ("apiKeyHelper", s.get("apiKeyHelper") or "")]
     return any(k in ELSEWHERE[tool] and str(v).strip().lower() not in OFF for k, v in pairs)

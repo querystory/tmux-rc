@@ -205,7 +205,8 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     project = tmp_path / "project"
     (project / ".claude").mkdir(parents=True)
     monkeypatch.setattr(plan_usage.os, "readlink", lambda path: str(project))  # its cwd
-    monkeypatch.setattr(plan_usage, "MANAGED", tmp_path / "managed-settings.json")
+    monkeypatch.setattr(plan_usage, "MANAGED", tmp_path / "managed")
+    (tmp_path / "managed/managed-settings.d").mkdir(parents=True)
     found = usage.discover(panes, lambda pane_id: pane_id[1:])
     assert {k: a["sole"] for (_, k), a in found.items()} == {
         "u-work": {"%1": ("1", "claude", "a1")}, "u-home": {}}
@@ -221,7 +222,8 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     for path, text in ((work / "settings.json", '{"env": {"CLAUDE_CODE_USE_VERTEX": "1"}}'),
                        (project / ".claude/settings.local.json", '{"apiKeyHelper": "k.sh"}'),
                        (project / ".claude/settings.json", "{"),
-                       (plan_usage.MANAGED, '{"env": {"CLAUDE_CODE_USE_BEDROCK": "true"}}'),
+                       (plan_usage.MANAGED / "managed-settings.d/a.json",
+                        '{"env": {"CLAUDE_CODE_USE_BEDROCK": "true"}}'),
                        (work / "settings.json", "[" * 100000)):
         path.write_text(text)
         assert not sole()
@@ -236,6 +238,23 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     assert sole()
     environ["a1"] += "\0CLAUDE_CODE_USE_BEDROCK=1"
     assert not sole()
+
+
+def test_a_codex_custom_provider_signs_in_elsewhere(tmp_path, monkeypatch):
+    argv = ["codex\0"]
+    monkeypatch.setattr(plan_usage.tmux, "proc_read", lambda pid, name: argv[0])
+    def elsewhere() -> bool:
+        return plan_usage._elsewhere("codex", "a1", "HOME=/h", tmp_path)
+    assert not elsewhere()  # no config.toml
+    for text, out in (('model_provider = "openai"', False), ('[profiles.x]\nmodel = "m"', False),
+                      ('model_provider = "custom"', True),
+                      ('[profiles.x]\nmodel_provider = "custom"', True), ("[", True)):
+        (tmp_path / "config.toml").write_text(text)
+        assert elsewhere() is out
+    (tmp_path / "config.toml").write_text("")
+    for flags in ("codex\0--oss\0", "codex\0-c\0model_provider=custom\0"):
+        argv[0] = flags
+        assert elsewhere()
 
 
 def test_report_drops_a_reset_window_and_keeps_a_recent_reading_on_error(tmp_path, monkeypatch):

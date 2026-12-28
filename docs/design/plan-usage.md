@@ -245,8 +245,8 @@ Claude Code picks its config dir from `CLAUDE_CONFIG_DIR` (else `~/.claude`), Co
 agent process under the pane and reads just those variables (plus `HOME`) from its
 `/proc/<pid>/environ`; every other variable is discarded unread. The one exception decides
 whether a blocked card may clear on the meter's reset: the names that sign an agent in
-elsewhere (an API key, a token, a cloud backend, Claude's `apiKeyHelper`), looked up in the
-environment and in Claude's managed, user and project settings files, where a value is only compared
+elsewhere (an API key, a token, a cloud backend, Claude's `apiKeyHelper`, a Codex `model_provider`), looked up in the
+environment and in the agent's settings files, where a value is only compared
 with "off" and never kept or sent. The agent process, not
 the pane's shell, because an inline `CLAUDE_CONFIG_DIR=… claude` sets it only there. The
 signed-in accounts tmux-rc lists ([agent accounts](agent-accounts.md)) are always included,
