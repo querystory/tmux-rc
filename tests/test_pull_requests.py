@@ -747,8 +747,11 @@ def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monke
     monkeypatch.delenv("TMUXRC_NO_LLM")
     answers[0] = ValueError("the model's key has expired")
     assert "key has expired" in get(2).json()["detail"]  # the model's own reason
-    answers[0] = {"how": []}
-    assert get(2).status_code == 502 and get(99).status_code == 404
+    for answers[0] in ({"how": []}, {"what": "Beds water.", "how": []}, {"what": " ", "how": "x"},
+                       {"what": "Beds water.", "how": 5}):  # nothing to show: not kept either
+        assert get(2).status_code == 502
+    answers[0] = {"what": "Beds water.", "how": "x"}
+    assert get(2).status_code == 200 and get(99).status_code == 404
     swap = "diff --git a/run b/run\ndeleted file mode 120000\n@@ -1 +0,0 @@\n-go\n"
     monkeypatch.setattr(explain, "git", lambda *_a: swap + swap.replace("deleted", "new"))
     text, trimmed = explain.evidence({"clone": "", "at": "", "files": [["run", 1, 1]],

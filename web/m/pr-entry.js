@@ -99,7 +99,7 @@ export function explainHtml(t, at, licon) {
     ${cut.length ? `<p class="muted">Read in part or not at all: ${esc([...cut.slice(0, 5), ...cut.length > 5 ? [`${cut.length - 5} more`] : []].join(", "))}</p>` : ""}${old ? '<p class="muted">Written before its latest changes.</p>' : ""}` : ""}</div>` : ""];
 }
 
-export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint(), licon = () => "", slow }) {
+export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint(), licon = () => "", slow, refresh = () => {} }) {
   const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map(), told = new Map();
   let words = {}, asking = null;
 
@@ -142,14 +142,14 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
     own.after?.(node);
   }
-  async function explain(node) { // every copy of the PR shown shares the one ask
-    const p = node._pr;
+  async function explain(node) { // every copy of the PR shown shares the one ask, and is redrawn with it
+    const p = node._pr, copies = () => { for (const n of document.querySelectorAll(".pr-entry")) if (n._pr?.url === p.url) n._paint(); repaint(); };
     if (told.get(p.url)?.asking) return;
     const t = { got: told.get(p.url)?.got, asking: true };
-    told.set(p.url, t); node._paint(); repaint();
+    told.set(p.url, t); copies();
     try { t.got = await request(`/api/prs/explain?${new URLSearchParams({ repo: p.repo, number: p.number, at: p.at })}`, { method: "POST" }, slow); }
-    catch (err) { t.error = err.detail || err.message; if (err.status === 409) forget(); } // changed: read it afresh
-    t.asking = false; live(() => { node._paint(); repaint(); });
+    catch (err) { t.error = err.detail || err.message; if (err.status === 409) { forget(); refresh(); } } // changed: every view reads it afresh
+    t.asking = false; live(copies);
   }
   document.addEventListener("click", (e) => {
     const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");

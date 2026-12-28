@@ -52,6 +52,16 @@ def evidence(f: dict) -> tuple[str, list[str]] | None:
             f"CHANGES ({len(f['files'])} files):\n\n" + "\n\n".join(parts)), trimmed
 
 
+def shape(out: dict) -> dict | None:
+    """The model's answer as shown and kept; None without a "what" and a "how" to show."""
+    def said(key: str) -> list[str]:
+        got = out.get(key)
+        got = [got] if isinstance(got, str) else got  # one bullet, given bare
+        return [s for x in got if (s := str(x).strip()[:300])][:6] if isinstance(got, list) else []
+    what, how = str(out.get("what") or "").strip()[:300], said("how")
+    return {"what": what, "how": how, "risks": said("risks")} if what and how else None
+
+
 def build(f: dict) -> dict | None:
     """The explanation of PR `f` at its diff range; None when git can't read it or the answer
     lacks a part, a ValueError saying why when the model fails."""
@@ -59,12 +69,5 @@ def build(f: dict) -> dict | None:
         return None
     text, trimmed = read
     out = _ask(f"explain:{f['repo'].lower()}#{f['number']}", "explain_prompt.txt", text,
-               "what", "how", kind="explain", tap=True)
-    if not out:
-        return None
-    def said(key: str) -> list[str]:
-        got = out.get(key)
-        got = [got] if isinstance(got, str) else got  # one bullet, given bare
-        return [str(x)[:300] for x in got][:6] if isinstance(got, list) else []
-    return {"at": f["at"], "what": str(out["what"])[:300], "how": said("how"),
-            "risks": said("risks"), "trimmed": trimmed}
+               kind="explain", tap=True, shape=shape)
+    return out and {"at": f["at"], **out, "trimmed": trimmed}
