@@ -171,6 +171,7 @@ class Spend:
         start = since - since % step  # on round times, so the bars stand still as now moves on
         rows, seen, fresh = {}, set(), {}
         with self._lock:
+            self._files = {p: v for p, v in self._files.items() if p.exists()}  # deleted, moved
             listed = [t for d in dirs for t in listing(d)]
             for path, sid in listed:
                 with suppress(OSError):  # deleted since it was listed; so too below

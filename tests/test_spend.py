@@ -77,6 +77,9 @@ def test_only_appended_bytes_are_read_again(tmp_path, monkeypatch):
     assert parsed == [half.encode()]  # not "a" again
     write(path, call("c", 3, 5.0))  # cut short
     assert totals(tmp_path, spend) == {"s": 5.0}
+    path.unlink()  # its calls are let go too
+    assert totals(tmp_path, spend) == {}
+    assert not spend._files
 
 
 def test_the_route_answers_for_a_configured_account(tmp_path, monkeypatch):
