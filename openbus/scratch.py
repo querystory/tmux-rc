@@ -902,6 +902,10 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     if known is None:
         known = _locate(ids, pane_of)
+    for i in listed:  # a writer found since `known` was asked waits, as one still searched for
+        if i["session_id"] and i["session_id"] not in known:
+            i["session_id"] = None
+            searching.add(i["name"])
     running = {sid: hit[0] for sid, hit in known.items() if hit}
     open_in = {sid: hit[1] for sid, hit in known.items() if hit}
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
