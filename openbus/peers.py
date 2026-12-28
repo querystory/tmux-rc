@@ -308,11 +308,11 @@ class Fleet:
             raise ValueError(f"no machine for {pane_id}")
         peer, pane = hit
         try:
-            r = await self.client.post(
-                f"{peer.url}/api/panes/{quote(pane, safe='')}/send", json=body,
-                headers=[*headers, *(await peer_auth.headers_for(peer)).items()],
-                timeout=ANSWER_READ)
-        except (httpx.HTTPError, peer_auth.AuthError) as e:
+            async with asyncio.timeout(ANSWER_READ):  # sign-in and the whole call, not per phase
+                r = await self.client.post(
+                    f"{peer.url}/api/panes/{quote(pane, safe='')}/send", json=body,
+                    headers=[*headers, *(await peer_auth.headers_for(peer)).items()])
+        except (httpx.HTTPError, peer_auth.AuthError, TimeoutError) as e:
             raise ValueError(f"Machine {peer.name} is unreachable: {e}") from e
         if why := refusal(peer, r):
             raise ValueError(f"Machine {peer.name}: {why}")

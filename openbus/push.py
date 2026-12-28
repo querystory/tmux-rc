@@ -901,7 +901,8 @@ class PushManager:
                 continue
             if snoozed(pane, wall_now):
                 if peer:  # its snooze cleared the peer's record, not ours: remind when it ends
-                    self.store.forget(_pane_key(pane))
+                    with self.snooze_lock:  # its cooldown and held buttons too, as a local snooze
+                        self.forget_turn(pane_id, pane.get("birth"))
                 continue
             # The snapshot's own birth: held_question checks it against the live one, so
             # a recycled pane id can never inherit this question.

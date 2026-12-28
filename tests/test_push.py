@@ -1629,6 +1629,12 @@ def test_a_peer_question_without_a_token_opens_the_app_only(tmp_path):
     settle()
     assert len(sender.payloads) == 1
     assert sender.payloads[0]["actions"] == [] and sender.payloads[0]["nonce"] is None
+    # Snoozed on lab, then woken there at once: the hub reminds, cooldown or not.
+    show({**pane, "snooze": {"until": None}})
+    settle()
+    show(pane)
+    settle()
+    assert len(sender.payloads) == 2
 
 
 def test_state_marks_a_question_kept_over_a_failed_parse(monkeypatch, _screen):
