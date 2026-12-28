@@ -4,6 +4,7 @@ import asyncio
 import base64
 import contextlib
 import json
+import time
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -654,6 +655,42 @@ def test_a_replaced_dive_stops_wherever_its_start_had_got_to(monkeypatch, app, a
     assert (ended.value.code, ended.value.reason) == (
         (1000, "") if at == "end" else (1008, "Another Dive started"))
     assert calls == done
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_a_dive_cut_off_says_why_and_is_accounted_for_whatever_the_phone_does(
+        monkeypatch, app, stuck):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+    monkeypatch.setattr(dive, "CLOSE_SECONDS", 0.3)  # for the last word and the close together
+    finished, cut = [], []
+    monkeypatch.setattr(L._Meter, "finish", lambda _: finished.append(time.monotonic()))
+
+    @contextlib.asynccontextmanager
+    async def surface(*_):
+        yield None
+
+    class Stalled:
+        async def close(self, *_):
+            await asyncio.sleep(9)
+        receive_json = send_json = close
+
+    async def session(line, *_, **__):
+        await line.send_json({"type": "status", "status": "listening"})
+        if stuck:  # coming back, with what it missed not yet through
+            line._to(Stalled())
+            await line.telling.acquire()
+        cut.append(time.monotonic())
+        raise dive.live_providers.Unreachable("The call's sound and picture were cut off")
+    monkeypatch.setattr(dive, "surface", surface)
+    monkeypatch.setattr(G, "run_session", session)
+    told = []
+    url = "/api/live-mode?mode=dive&fresh=1&session=new&model=GPT-Live%201.2"
+    with pytest.raises(WebSocketDisconnect), app.websocket_connect(url) as ws:
+        while True:
+            told.append(ws.receive_json())
+    assert [m.get("status") or m["message"] for m in told] == ["connecting", "listening", *(
+        [] if stuck else ["The call's sound and picture were cut off"])]
+    assert finished[0] - cut[0] < 0.55
 
 
 def test_provider_diagnostic_reaches_browser(monkeypatch, app):

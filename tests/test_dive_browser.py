@@ -100,7 +100,7 @@ async def main():
         told = await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
                              "text": "Hold until Friday\\nthen ask"},
                             {"do": "click", "ref": await at(d, 'button "Send message"')}])
-        assert told == {"status": "ok", "steps_done": 2, "sent_or_changed": 1}
+        assert told == {"status": "ok", "steps_done": 2, "requests_done": 1}
         assert len(out["cards"]) == asked, out
         # A Send that sends nothing, as when the app finds why not, is told.
         await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
@@ -126,7 +126,7 @@ print(json.dumps(out))
     assert got["export"] == 403
     assert got["typed"] == ["Hold until Friday\nthen ask"], got
     assert got["at"] == "/m/"
-    assert got["unsent"] == {"status": "ok", "steps_done": 1, "sent_or_changed": 0}
+    assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]
 

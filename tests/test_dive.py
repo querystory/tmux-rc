@@ -62,12 +62,12 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
         await dive.told("dive_hand", {"x": 5, "y": 5})  # the user's own tap, too
         return await dive.run([{"do": "scroll"}, {"do": "back"}])
     assert asyncio.run(go()) == {
-        "status": "stopped", "steps_done": 0, "sent_or_changed": 0,
+        "status": "stopped", "steps_done": 0, "requests_done": 0,
         "reason": "the app did not answer in time"}
 
 
 @pytest.mark.parametrize(("ended", "does"), [
-    (None, {"status": "ok", "steps_done": 2, "sent_or_changed": 2}),  # both
+    (None, {"status": "ok", "steps_done": 2, "requests_done": 2}),  # both
     ("the user did not allow it, so it was not done", {"status": "stopped", "steps_done": 1}),
     ("tmux-rc refused it (409)", {"status": "stopped", "steps_done": 1}),
     ("", {"status": "stopped", "steps_done": 1}),  # no one has answered yet
@@ -93,7 +93,7 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
         return await dive.run([{"do": "click"}, {"do": "click"}])
     got = asyncio.run(go())
     why = got.pop("reason", None)
-    assert got == {"sent_or_changed": 0, **does}
+    assert got == {"requests_done": 0, **does}
     assert why == ended or (ended == "" and why.startswith("waiting for the user"))
 
 
@@ -216,24 +216,25 @@ class Phone:
         return message
 
 
-def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkeypatch):
+def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
     async def main():
         first, second, other = Phone(), Phone(), Phone()
         line = D.Line.current = D.Line(first, "mine")
         line.dive = D.Dive(line.send_json)
+        line.heard.put_nowait({"action": "dive_hand"})  # on the picture before: not acted on
         line.dive.cards["a"] = {"type": "dive_ask", "id": "a"}, None
         listening = asyncio.ensure_future(line.listen())
-        reading = asyncio.ensure_future(line.receive_json())
         first.inbox.put_nowait(None)
         await asyncio.sleep(0.01)
-        assert not reading.done()  # the call goes on without it
+        assert not listening.done()  # the call goes on without it
         await line.send_json({"type": "lost"})
         assert not await D.Line.rejoined(other, "someone else")
         back = asyncio.ensure_future(D.Line.rejoined(second, "mine"))
         await asyncio.sleep(0)  # what changes while it is caught up comes after, in order
         await line.send_json({"type": "dive_asked", "id": "a"})
+        second.inbox.put_nowait(["not a message"])
         second.inbox.put_nowait({"action": "stop"})
-        assert await asyncio.wait_for(reading, 1) == {"action": "stop"}
+        assert await asyncio.wait_for(line.receive_json(), 1) == {"action": "stop"}
         await asyncio.sleep(0.01)
         assert [m["type"] for m in second.got] == ["status", "dive_back", "dive_frame",
                                                    "dive_ask", "dive_asked"]
@@ -252,12 +253,6 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkey
             await line.receive_json()
         assert not await D.Line.rejoined(second, "mine")
         await listening
-        monkeypatch.setattr(D, "CLOSE_SECONDS", 0.2)  # for all of it, on a page stuck throughout
-        line = D.Line(stuck := Phone(), "stuck")
-        stuck.close = lambda *_: asyncio.sleep(9)
-        await line.telling.acquire()
-        await asyncio.wait_for(line.end(last={"type": "error"}), 0.35)
-        assert line.ws is None
     asyncio.run(main())
 
 

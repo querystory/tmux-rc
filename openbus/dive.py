@@ -15,7 +15,7 @@ import socket
 import subprocess
 import tempfile
 import time
-from contextlib import asynccontextmanager, nullcontext, suppress
+from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -194,6 +194,8 @@ class Line:
         if not line or line.over or line.session != session:
             return False
         line._to(ws)  # noqa: SLF001
+        while not line.heard.empty():  # taps on a picture it no longer shows
+            line.heard.get_nowait()
         async with line.telling:  # what is new meanwhile comes after what it missed
             for missed in (line.status, *(line.dive.showing() if line.dive else ())):
                 await ws.send_json(missed)
@@ -267,7 +269,9 @@ class Line:
             try:
                 await asyncio.wait({heard, changed}, return_when=asyncio.FIRST_COMPLETED)
                 if heard.done():
-                    self.heard.put_nowait(message := heard.result())
+                    if not isinstance(message := heard.result(), dict):
+                        continue
+                    self.heard.put_nowait(message)
                     if message.get("action") == "stop" and not self.begun:
                         self.over = True
                         self.work.cancel()
@@ -548,8 +552,8 @@ class Dive:
             with suppress(StepError):
                 await self.look()
             return {"status": "stopped" if why else "ok", "steps_done": done,
-                    # What got through to tmux-rc: 0 after a send means it did not go.
-                    "sent_or_changed": saved,
+                    # Let through and done by tmux-rc: 0 after a send means it did not go.
+                    "requests_done": saved,
                     **({"reason": why} if why else {})}
 
     async def _settle(self) -> None:
@@ -726,7 +730,8 @@ async def _browser(exe: str, dive: Dive):
         (os.fdopen(r, "rb", 0), os.fdopen(w, "wb", 0)) for r, w in (os.pipe(), os.pipe()))
     with (to_read, to_write, from_read, from_write,
           tempfile.TemporaryDirectory(prefix="tmux-rc-dive-",
-                                      ignore_cleanup_errors=True) as profile):
+                                      ignore_cleanup_errors=True) as profile,
+          ExitStack() as open_ends):
         its = to_read.fileno(), from_write.fileno()
         argv = [*_isolated(exe, profile, dive.base), "--remote-debugging-pipe",
                 "--autoplay-policy=no-user-gesture-required", "--disable-smooth-scrolling",
@@ -743,7 +748,9 @@ async def _browser(exe: str, dive: Dive):
             reader = asyncio.StreamReader(limit=2**26)
             hears, _ = await loop.connect_read_pipe(
                 lambda: asyncio.StreamReaderProtocol(reader), from_read)
+            open_ends.callback(hears.close)
             writer, _ = await loop.connect_write_pipe(asyncio.BaseProtocol, to_write)
+            open_ends.callback(writer.close)
             dive.cdp = _Cdp(reader, writer, dive._heard)  # noqa: SLF001
             dive.pid = proc.pid
             listen = asyncio.ensure_future(dive.cdp.listen())
@@ -767,5 +774,3 @@ async def _browser(exe: str, dive: Dive):
                 for task in (*work, *dive.tasks):
                     task.cancel()
                 await asyncio.gather(*work, *dive.tasks, return_exceptions=True)
-                writer.close()
-                hears.close()
