@@ -16,8 +16,9 @@ ran = []
 
 
 async def _app(request: Request):
-    ran.append((request.method, request.url.path, await request.body(), D.driving.get()))
-    return JSONResponse({"real": True}, 409 if "%9" in request.url.path else 200)
+    ran.append((request.method, request.url.path, body := await request.body(), D.driving.get()))
+    return JSONResponse({"took": False} if b'"1"' in body else {"real": True},
+                        409 if "%9" in request.url.path else 200)
 
 
 APP = Starlette(routes=[Route("/{path:path}", _app, methods=["GET", "POST", "DELETE"])])
@@ -233,7 +234,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     async def say(news):
         said.append(news)
     dive = D.Dive(tell)
-    dive.looked, dive.say, dive.name = looked, say, {"%1": "docs", "": ""}.get
+    dive.looked, dive.say, dive.who = looked, say, lambda _: ("docs", "Merge?")
     dive._settle, dive.look = nothing, nothing
 
     async def go():
@@ -242,28 +243,31 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
 
             async def step(_):
                 sending.append(asyncio.ensure_future(
-                    client.post("/api/panes/%1/send", json={"keys": "Yes, merge"})))
+                    client.post("/api/panes/%1/send", json={"keys": keys})))
                 while not dive.cards:  # noqa: ASYNC110 - its gate's, with no event to wait on
                     await asyncio.sleep(0.01)
             dive._do = step
-            for ok in (True, False):
-                got = await dive.run([{"do": "click", "name": "Yes, merge"}])
+            for keys, ok in (("Yes, merge", True), ("Yes, merge", False), ("1", True)):
+                got = await dive.run([{"do": "click", "name": keys}])
+                assert next(iter(dive.cards.values()))[0]["asks"] == "Merge?"
                 assert "waiting for the user" in got["reason"]
                 assert dive.standing().endswith(
-                    'Waiting for the user to tap Allow, for docs: "Yes, merge"')
+                    f'Waiting for the user to tap Allow, for docs: "{keys}"')
                 await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": ok})
                 await sending[-1]
                 await asyncio.sleep(0.05)
     asyncio.run(go())
     assert said == ['Done: send for docs: "Yes, merge"',
-                    "Not done: the user did not allow it, so nothing went to docs"]
+                    "Not done: the user did not allow it, so nothing went to docs",
+                    "Not done: docs did not react to it: its question is still open"]
     assert screens[-1] == "\n".join(said)
+    assert 'Allowed, not over yet, for docs: "Yes, merge"' in screens  # and no card is up
 
 
 def test_a_card_says_what_the_request_carries():
     send, cards = through(answer=False, at="/m")
     send("POST", "/api/panes/%3/send", json={"keys": "Merge both", "enter": True, "question": "9f"})
-    assert (cards[0]["pane_id"], cards[0]["words"]) == ("%3", "Merge both")
+    assert (cards[0]["to"], cards[0]["words"]) == ("%3", "Merge both")
     for body, words in (({"json": {"keys": "C-c", "literal": False}}, "the key C-c"),
                         ({"files": {"secret": (None, "hunter2")}}, "a password"),
                         ({"json": {"text": "x" * 510}}, "x" * 500 + "… (10 more characters)"),

@@ -70,8 +70,16 @@ One function decides each request:
   so is one from a scratch page, which does not show the agent.
 - **Only seems to run:** what would change the user's own view of a real pane (its size, its
   focus, its scroll), or speak for a real device, such as push alerts.
+- **Does not run:** a step's action on another agent than the one whose page is open. A list
+  beside that page holds other agents' answers, two agents often ask alike, and a tired user
+  allows what looks right. The model is told to open that agent first. The user's own tap there
+  asks like any other.
 - **Waits for Allow on the user's device:** all the rest, key presses into a pane included,
   whether or not anyone thought of it. No answer, no device or an ended Dive means no.
+
+The card leads with the agent that gets it and what that agent asked, as it stood when the request
+was held. An Allow can come long after the step that asked gave up waiting, so what waits, what was
+allowed and how it ended are part of the model's prompt, and the voice is told of the late ones.
 
 It is not counted as the user looking at a pane, and it cannot leave tmux-rc.
 

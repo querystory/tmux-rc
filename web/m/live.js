@@ -5,7 +5,7 @@ const esc = (text) => renderChatText(text); // no names: plain escaping
 const KEYCAPS = { Up: "↑", Down: "↓", Left: "←", Right: "→", Escape: "Esc", Enter: "⏎ Enter", PageUp: "Page Up", PageDown: "Page Down", "C-c": "Ctrl C", "C-d": "Ctrl D" };
 const keycap = (key) => `<kbd>${esc(KEYCAPS[key] || key)}</kbd>`;
 import { chatStarters } from "/chat-starters.js";
-import { since, paneName, sessionOf, paneActivity } from "/m/pane-model.js";
+import { since, paneName, sessionOf } from "/m/pane-model.js";
 import { downsampler } from "/m/resample.js";
 import { setupDive } from "/m/dive.js";
 // Audio wire contract: rates, resampling, PCM scaling and base64 chunk bounds must match
@@ -36,7 +36,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // Dive: a voice session that sees and works the desktop app itself (dive.js, openbus/dive.py).
   let picture; // of a Dive, once there is one
   const dive = () => picture ||= setupDive({ stage: $("dive"), licon, send: (frame) => { if (run?.ws?.readyState === WebSocket.OPEN) run.ws.send(JSON.stringify(frame)); },
-    about: (id) => { const p = panes().find((p) => p.pane_id === id); return { name: p ? [paneName(p), sessionOf(p)].filter(Boolean).join(" · ") : id, asks: p?.question && paneActivity(p) }; }, stop: () => stop() });
+    stop: () => stop() });
   let canDive = null, escaped = -Infinity;
   let run = null, enabled = false, sequence = 0, fetching = false, modelSignature = null, menu = [], unread = false, composing = false;
   // Voice comes from the mic button, through the model picker. Chat (typed turns and

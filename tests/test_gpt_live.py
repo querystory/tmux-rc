@@ -597,6 +597,22 @@ def test_unavailable_model_never_connects(monkeypatch, app, selection, key):
     assert refused.value.code == 1008
 
 
+def test_what_became_of_a_dives_request_goes_to_the_backend_and_the_voice():
+    made = dive.Dive(None)
+    s = G.Session(Wire(), Browser(), Watcher(), L._Meter("test", "test", G.ENTRY), made)
+
+    async def go():
+        end = asyncio.get_running_loop().create_future()
+        made.late.add(end)
+        await made.ended(end, "Done: send for docs")
+    asyncio.run(go())
+    told, spoken = s.ws.sent
+    assert told["session"]["delegation"]["responses"]["instructions"].endswith(
+        "Done: send for docs")
+    assert spoken == {"type": "session.commentary.append", "delegation_id": None,
+                      "content": "Done: send for docs"}
+
+
 def test_a_page_coming_back_to_an_ended_dive_does_not_start_another(monkeypatch, app):
     """Two phones would otherwise end each other's for as long as both kept trying."""
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")

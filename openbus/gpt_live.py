@@ -125,7 +125,7 @@ Send together the steps you can already see, and call ui again for what only sho
 To answer a question, find where the app shows it and read it there: pages, filters and scrolling
 reach what is not on screen, and an agent is messaged only when the user asks for that.
 
-A button marked for "X" acts on agent X, in whose row it is; an unmarked one acts on the page open.
+A button in the row of "X" belongs to agent X's place in a list, an unmarked one to the page open.
 To answer an agent or send it something, first open it, and check from its title and screen that it
 is the one the user means. Then write a message it can act on alone: what the user said, in quotes,
 then in brackets the names and numbers those words point at, as you can see them here. For example:
@@ -344,6 +344,8 @@ class Session:
         self.pane_hints = {} if dive else self._hints()
         self.last_context = {}
         self.prompt = ""  # what was last sent as a Dive's backend's
+        if dive:
+            dive.looked, dive.say = self.looked, self.say
         self.context_lock = asyncio.Lock()
         self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
 
@@ -670,7 +672,7 @@ async def run_session(browser, watcher, meter, *, dive=None):
     async with _connect(key, await _call(dive, key, config) if dive else URL) as ws:
         session = Session(ws, browser, watcher, meter, dive)
         if dive:
-            dive.looked, dive.say, session.prompt = session.looked, session.say, instructions
+            session.prompt = instructions
         else:
             await session.send({"type": "session.start", "session": config})
         async with asyncio.timeout(20):

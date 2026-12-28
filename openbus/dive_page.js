@@ -38,11 +38,11 @@ globalThis.divePage ||= (() => {
     byRef.set(refs.get(el), { el, name });
     return refs.get(el);
   }
-  // Whose row a control is in: a list shows many agents' answers at once, and "Yes" alone does
-  // not say to whom. The row holds a link to that agent, and to no other.
+  // Which agent's row a control is in: a list shows many agents' answers at once, and "Yes" alone
+  // does not say whose. The row holds a link to that agent, and to no other.
   function rowOf(el) {
     const row = el.closest("a[href]") ? null : el.closest("article,li,tr,.sb-card");
-    const links = row ? [...row.querySelectorAll("a[href*='#pane=']")] : [];
+    const links = row ? [...row.querySelectorAll("a[href*='pane=']")] : [];
     return new Set(links.map((a) => a.hash)).size === 1 ? flat(links[0].querySelector("b")?.innerText || nameOf(links[0]).replace(/^Open /, "")) : "";
   }
   // Every control and heading, in the page's order, one a line: `12 button "Merge"`. A name is
@@ -66,7 +66,7 @@ globalThis.divePage ||= (() => {
         const on = ["pressed", "selected", "checked", "expanded"].filter((s) => el.getAttribute(`aria-${s}`) === "true").concat(el.checked ? "checked" : [], el.disabled || el.ariaDisabled === "true" ? "disabled" : [], document.activeElement === el ? "focused" : []);
         const value = roleOf(el) === "field" && el.type !== "password" && flat(el.value ?? el.innerText, 60);
         const row = rowOf(el);
-        lines.push(`${ref(el, name)} ${roleOf(el)} "${name}"${row && ` for "${row}"`}${value ? ` = "${value}"` : ""}${on.length ? ` [${on.join(", ")}]` : ""}${off}`);
+        lines.push(`${ref(el, name)} ${roleOf(el)} "${name}"${row && ` in the row of "${row}"`}${value ? ` = "${value}"` : ""}${on.length ? ` [${on.join(", ")}]` : ""}${off}`);
       } else if (heading && name) lines.push(`# ${name}${off}`);
     }
     for (const words of said()) lines.push(`the app says "${words}"`);

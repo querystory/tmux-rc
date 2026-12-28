@@ -119,16 +119,18 @@ class Gate:
         # What became of it, for the step that made it: None once done, or why it was not.
         end = asyncio.get_running_loop().create_future()
         (dive.asked if verdict == "read" else dive.held).append(end)
-        to = dive.name(_on_pane(path)[0]) or asks
+        to = dive.who(_on_pane(path)[0])[0] or asks
         if verdict == "elsewhere":
             end.set_result(f"nothing was sent: that button answers {to}, whose page is not the "
                            "one open. If that is who the user means, open it first")
             return await answer({"detail": f"Open {to} first"}, 409)
-        status = 500
+        status, reply = 500, b""
 
         async def noted(message):
-            nonlocal status
+            nonlocal status, reply
             status = message.get("status", status)
+            if verdict != "read":
+                reply += message.get("body", b"")
             await send(message)
         try:
             if verdict == "ask" and not await dive.allowed(
@@ -143,11 +145,21 @@ class Gate:
                                  "text": said, "payload": said, "submitted": True})
         finally:
             if not end.done():
-                end.set_result(None if status < 300 else f"tmux-rc refused it ({status})")
+                end.set_result(f"tmux-rc refused it ({status})" if status >= 300
+                               else f"{to} did not react to it: its question is still open"
+                               if _ignored(reply) else None)
             if verdict != "read":
                 dive._soon(dive.ended(end, (  # noqa: SLF001
-                    f"Done: {_on_pane(path)[1] or asks} for {to}: {json.dumps(_words(fields))}"
-                    if status < 300 else f"Not done: {end.result()}")))
+                    f"Not done: {end.result()}" if end.result() else
+                    f"Done: {_on_pane(path)[1] or asks} for {to}: {json.dumps(_words(fields))}")))
+
+
+def _ignored(reply: bytes) -> bool:
+    """A key sent to a menu that did not take it (/send)."""
+    try:
+        return json.loads(reply)["took"] is False
+    except (ValueError, LookupError, TypeError):
+        return False
 
 
 def _on_pane(path: str) -> tuple[str, str]:
@@ -351,13 +363,18 @@ class _Cdp:
         raise ConnectionError("Dive's browser closed")
 
 
+def _carried(card: dict) -> str:
+    return f"{card['to'] or card['request']}: {json.dumps(card['words'])}"
+
+
 class Dive:
     """One open browser. `tell(frame)` reaches the user's device; `looked(screen)`, once there is
     a session to set it, gets the outline whenever it changed."""
 
     def __init__(self, tell, zone: str | None = None):
         self.base, self.tell, self.zone, self.looked = "", tell, zone, None
-        self.name = str  # a pane as the user knows it
+        self.who = lambda pane: (pane, None)  # its name to the user, and what it asks them
+        self.running: dict[asyncio.Future, str] = {}  # allowed, and not over yet
         # What became of its last requests, for the model; and those a step stopped waiting for.
         self.news: deque[str] = deque(maxlen=6)
         self.late: set[asyncio.Future] = set()
@@ -408,8 +425,9 @@ class Dive:
     async def allowed(self, method: str, path: str, fields: list, receive, end) -> bool:
         """The user's answer to one held request; False if the page gave up on it."""
         ask, answer = secrets.token_hex(8), asyncio.get_running_loop().create_future()
+        to, asks = self.who(_on_pane(path)[0])
         card = {"type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
-                "pane_id": _on_pane(path)[0], "words": _words(fields)}
+                "to": to, "asks": asks, "words": _words(fields)}
         self.cards[ask] = card, answer, end
         gone, ok = asyncio.ensure_future(receive()), False
         with suppress(Exception):  # a device that can't be asked has not allowed it
@@ -422,12 +440,17 @@ class Dive:
             finally:
                 gone.cancel()
                 del self.cards[ask]
+                if ok:
+                    self.running[end] = f"Allowed, not over yet, for {_carried(card)}"
+                if self.looked:
+                    self._soon(self.looked(self.screen))
                 await self.tell({"type": "dive_asked", "id": ask, "ok": ok})
         return ok
 
     async def ended(self, end: asyncio.Future, news: str) -> None:
         """A request that changes something has ended: the model's prompt says so from now on,
         and the voice hears of one its step had stopped waiting for."""
+        self.running.pop(end, None)
         self.news.append(news)
         if self.looked:
             await self.looked(self.screen)
@@ -437,10 +460,9 @@ class Dive:
 
     def standing(self) -> str:
         """What waits for the user's Allow, and what became of the last requests."""
-        waits = [f"Waiting for the user to tap Allow, for "
-                 f"{self.name(card['pane_id']) or card['request']}: {json.dumps(card['words'])}"
+        waits = [f"Waiting for the user to tap Allow, for {_carried(card)}"
                  for card, *_ in self.cards.values()]
-        return "\n".join([*self.news, *waits])
+        return "\n".join([*self.news, *self.running.values(), *waits])
 
     def showing(self) -> list[dict]:
         """What a device that comes back has missed: the picture, and all that waits on it now."""
@@ -467,6 +489,9 @@ class Dive:
                 self.worlds[context["auxData"]["frameId"]] = context["id"]
         elif method == "Page.navigatedWithinDocument":  # as the app does from page to page
             self.at, self.typed = params["url"], ""
+        elif method == "Page.frameNavigated" and not params["frame"].get("parentId"):
+            frame = params["frame"]
+            self.at, self.typed = frame["url"] + frame.get("urlFragment", ""), ""
         elif method == "Page.screencastFrame":
             self.jpeg = params["data"]
             self.picture.set()
