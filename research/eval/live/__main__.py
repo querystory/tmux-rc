@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import httpx
-from dotenv import dotenv_values
+from dotenv import load_dotenv
 
 from openbus import gpt_live, live, live_chat, live_providers
 from openbus.live_providers import LiveModel, Split, ToolCall
@@ -113,17 +113,6 @@ def _rates(model: str) -> tuple[Split, frozenset]:
     return Split(*[0] * len(Split._fields)), frozenset(Split._fields)
 
 
-def _provider_keys(model: LiveModel) -> None:
-    """Only its provider's credential from the file keys live in, never another setting (a
-    Gemini key there must not outrank the project), and only where the shell names none of
-    that provider's: never an account the SDK would pick over the one the caller chose."""
-    keys = {} if model.backend == "vertex-chat" else dotenv_values(
-        Path.home() / ".config/tmux-rc/openai.env")
-    for need in (need.split("|") for need in model.needs):
-        if not any(map(os.environ.get, need)):
-            os.environ.update({k: keys[k] for k in need if keys.get(k)})
-
-
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
     trace = await replay(Fleet.load(case), [t["say"] for t in case["turns"]], connect,
                          model=model, seconds=300)
@@ -165,10 +154,12 @@ def main() -> int:
         ap.error(f"no case named {args.case}")
     rates, unpriced = _rates(args.model)
     model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
-    _provider_keys(model)
-    if why := model.unavailable:
-        ap.error(why)
+    # Billing and the log from the shell first, so the key file can't supply them.
     require_eval_env(google=model.backend == "vertex-chat", writes=(args.json,))
+    if model.backend != "vertex-chat":  # a Gemini key there must not outrank the project
+        load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
+    if why := model.unavailable:  # named, never an account the SDK finds on disk
+        ap.error(why)
     load = live._load_prompt
     prompt = args.prompt.read_text(encoding="utf-8") if args.prompt else None
     with mock.patch.object(live, "_load_prompt", lambda name: (
