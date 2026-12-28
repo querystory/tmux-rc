@@ -273,8 +273,9 @@ class PushSender:
         # a tap brings forward without opening its address (/api/push/sent, app.js): as many
         # as a phone is likely to still be showing.
         self._delivered: deque[dict] = deque(maxlen=200)
-        # Whether each (endpoint, tag)'s relay took the latest push it was sent (_deliver).
-        self._shown: dict[tuple, bool] = {}
+        # The alerts with buttons an Apple relay took, as (endpoint, alert) (_deliver): far
+        # more than a phone holds open questions at once.
+        self._shown: deque[tuple] = deque(maxlen=200)
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -330,10 +331,14 @@ class PushSender:
         # A quiet re-send refreshes a held ask's buttons and wording. Safari shows no
         # buttons, and iOS shows every push as a new banner, so an Apple device whose relay
         # took the alert it refreshes keeps that alert's wording rather than get it again.
-        shown = (subscription["endpoint"], payload.get("tag"))
-        if payload.get("silent") and _apple(subscription) and self._shown.get(shown):
+        shown = (subscription["endpoint"], payload.get("alert"))
+        apple = _apple(subscription) and payload.get("alert")
+        if apple and payload.get("silent") and shown in self._shown:
             return False
-        self._shown[shown] = sent = self._webpush(subscription, payload, private)
+        sent = self._webpush(subscription, payload, private)
+        if apple and sent:
+            with self._state_lock:
+                self._shown.append(shown)
         return sent
 
     def _webpush(self, subscription: dict, payload: dict, private: str) -> bool:
@@ -619,6 +624,7 @@ class PushManager:
         # pane key -> the prompt, command and input generation its shown buttons answer,
         # their fp, nonce and its expiry, whether no other question was read since, and screen
         self._held: dict[str, tuple] = {}
+        self._alerts: dict[str, str] = {}  # the held ask's first push, which its re-sends refresh
         self._inputs: dict[str, tuple[int, float]] = {}  # pane key -> input generation, since
         self._nonces: dict[str, dict] = {}
         self._lock = threading.Lock()
@@ -900,6 +906,7 @@ class PushManager:
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}
+            self._alerts = {k: v for k, v in self._alerts.items() if k in self._held}
             for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
@@ -1002,6 +1009,7 @@ class PushManager:
                 "tag": f"block:{pane_id}",
                 "url": url,
                 "nonce": nonce,
+                "alert": self._alerts.get(key) if quiet else nonce,
                 "silent": quiet,
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
@@ -1026,6 +1034,7 @@ class PushManager:
                 self.store.tell(key, turn)
                 self._asked[asked] = now
                 if offered:
+                    self._alerts[key] = payload["alert"]
                     # a quiet refresh keeps the heading the held ask was last read with
                     self._held[key] = ((*same[:4], same[4] or shown[0][4]) if quiet else same,
                                        fp, nonce, now + NONCE_SECONDS, True,

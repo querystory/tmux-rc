@@ -289,17 +289,20 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     manager.subscribe(subscription("https://fcm.googleapis.com/fcm/send/x"), "https://app.example.org")
     manager.subscribe(subscription("https://web.push.apple.com/Q2/no-origin"))
     payload = {"title": "Question", "body": "Ship it?", "tag": "block:%7", "url": "/m#pane=%257",
-               "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
-    # A quiet re-send refreshes buttons: Safari shows none and an iPhone banners every
-    # push, so it reaches only the device that shows buttons, or an iPhone whose relay
-    # missed the alert it refreshes (an earlier alert under the tag taken or not).
-    quiet, sender = {**payload, "silent": True}, push.PushSender(Store())
+               "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n", "alert": "n"}
+    chat = {"title": "Question", "body": "Ship it?", "tag": "chat", "url": "/m", "chat": "card",
+            "actions": []}
+    # A quiet re-send refreshes an alert's buttons: Safari shows none and an iPhone banners
+    # every push, so it reaches only the device that shows buttons, or an iPhone whose
+    # relay missed the alert it refreshes (whatever it took before under the tag).
+    quiet, sender = {**payload, "silent": True, "nonce": "q"}, push.PushSender(Store())
+    down = {**payload, "body": "Down?", "nonce": "d", "alert": "d"}
     missed = subscription("https://web.push.apple.com/Q3/missed")
     try:
         for item in manager.store.subscriptions():
-            for body in (payload, {**payload, "chat": "card"}, quiet):
+            for body in (payload, quiet, chat):
                 sender._deliver(item, body, "test-key")
-        for body in (payload, {**payload, "body": "Down?"}, quiet, quiet):
+        for body in (payload, down, {**quiet, "alert": "d"}, {**quiet, "alert": "d"}):
             sender._deliver(missed, body, "test-key")
         delivered = [len(sender.delivered(item["endpoint"]))
                      for item in manager.store.subscriptions()]
@@ -309,11 +312,11 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
         "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
     fcm, bare = "https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/Q2/no-origin"
-    assert sent == [(subscription()["endpoint"], declarative),
-                    (subscription()["endpoint"], {**payload, "chat": "card"})] + [
-        (fcm, body) for body in (payload, {**payload, "chat": "card"}, quiet)] + [
-        (bare, body) for body in (payload, {**payload, "chat": "card"})] + [
-        (missed["endpoint"], body) for body in (payload, quiet)]
+    apple = subscription()["endpoint"]
+    assert sent == [(apple, declarative), (apple, chat)] + [
+        (fcm, body) for body in (payload, quiet, chat)] + [
+        (bare, body) for body in (payload, chat)] + [
+        (missed["endpoint"], body) for body in (payload, {**quiet, "alert": "d"})]
     assert delivered == [1, 2, 1]  # each push a tap may come back from is recorded
 
 
@@ -1335,6 +1338,10 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
     settle("moss", "t5", prompt="Shall I water the moss?", scans=1, screen=box("cd"))
     settle("ferns anew", "t7")  # the same words, other choices: a new question
     assert [p["silent"] for p in rig.payloads] == [False] * 3 + [True] * 5 + [False] * 5
+    alert = None
+    for payload in rig.payloads:  # each quiet re-send names the alert it refreshes
+        alert = alert if payload["silent"] else payload["nonce"]
+        assert payload["alert"] == alert
 
 
 def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(rig, sent, _screen):
