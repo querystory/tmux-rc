@@ -57,6 +57,16 @@ test("a row says its state, session and account once, each where there are sever
       assert.deepEqual(await page.locator("#acct-filter .acct-opt", { hasText: name }).locator(".acct-dot").evaluate(look), drawn);
       const [codex] = await page.locator("#acct-filter .acct-opt", { hasText: "Codex" }).locator(".acct-dot").evaluate(look);
       assert.equal(codex, "rgba(0, 0, 0, 0)"); // its rows have no dot to explain
+      // Clear filters heads the sheet, in view as it opens, and only with a filter on.
+      const clear = page.locator("#side-filter-picker .menu-clear"), count = page.locator("#side-filter-picker summary");
+      assert.equal(await clear.isVisible(), false);
+      await page.click('#side-filter-picker [data-v="blocked"]');
+      await clear.waitFor();
+      assert.equal(await page.locator("#side-filter-picker .acct-opt").first().textContent(), "Clear filters");
+      assert.ok(await clear.evaluate((el) => el.getBoundingClientRect().bottom <= innerHeight));
+      await clear.click();
+      await clear.waitFor({ state: "hidden" });
+      assert.equal(await count.getAttribute("data-n"), "");
       await page.keyboard.press("Escape");
 
       // Needs you: the question's full width, and Reply beside Snooze.
