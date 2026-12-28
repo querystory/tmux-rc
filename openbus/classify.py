@@ -931,13 +931,26 @@ def _numbered_options(shown: list[tuple[bool, str]]) -> list[tuple[bool, str, st
     return found
 
 
-def _opens(option: tuple[bool, str, str], label) -> bool:
-    """Whether a `_numbered_options` text opens on the model's whole `label` (its number, if
-    quoted, dropped): a row break may fall inside a word or stand for a space, and the label
-    ends at the text's end or a column gap, never where a break or a mark leaves it unclear."""
+def _column(text: str) -> int | None:
+    """Where an option's first row resumes after a run of spaces (a description column)."""
+    first = text.split("\n", 1)[0]
+    gap = first.find("  ")
+    return None if gap < 0 else len(first) - len(first[gap:].lstrip())
+
+
+def _opens(option: tuple[bool, str, str], label, columns: set[int]) -> bool:
+    """Whether a `_numbered_options` text opens on the model's whole `label` (as quoted,
+    or with the row's number it copied dropped): a row break may fall inside a word or
+    stand for a space, and the label ends at the text's end or at a description column
+    another row shares, never where a break, a mark or a lone gap leaves it unclear."""
     _, num, text = option
-    label = isinstance(label, str) and label.removeprefix(f"{num}. ").strip()
-    rest = "\n".join(row.strip() for row in text.split("\n"))
+    text = "\n".join(row.strip() for row in text.split("\n"))
+    return isinstance(label, str) and any(
+        _ends(text, quote.strip(), columns) for quote in {label, label.removeprefix(f"{num}. ")})
+
+
+def _ends(text: str, label: str, columns: set[int]) -> bool:
+    rest = text
     for char in label or "\n":
         if rest[:1] == "\n":
             rest = rest[1:]
@@ -946,7 +959,9 @@ def _opens(option: tuple[bool, str, str], label) -> bool:
         if rest[:1] != char:
             return False
         rest = rest[1:]
-    return not rest or rest.startswith("  ")
+    resumes = len(text) - len(rest.lstrip(" "))  # where the description starts, if one does
+    return not rest or (rest.startswith("  ") and resumes <= len(text.split("\n", 1)[0])
+                        and resumes in columns)
 
 
 def _words(text: str) -> list[str]:
@@ -1596,20 +1611,24 @@ def classify(  # noqa: PLR0913
         # it) shows where its highlight is: the ❯/› row (`pointed`), read off the screen,
         # anchors the walk in place of `selected`, which a Codex row tagged "(current)" pulls
         # off the real highlight. One marker on screen, or none is read.
-        # Rows the model's labels cannot be checked against (a description under each)
-        # still show the marker's row: a reading it contradicts binds nothing.
+        # Where the model's list cannot be checked against those rows (one left out, a
+        # description under each), the marker still shows the highlight: a reading it
+        # contradicts, or one that may not map onto the rows, binds nothing.
         shown = [_drawn_row(r) for r in tail.split("\n")]
         drawn = _numbered_options(shown)
         marks = [i for i, o in enumerate(drawn) if o[0]]
-        mark = marks[0] if (
-            isinstance(rows, list) and rows and len(marks) == sum(m for m, _ in shown) == 1
-            and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]) else None
-        if mark is not None and all(map(_opens, drawn, rows)):
+        mark = marks[0] if len(marks) == sum(m for m, _ in shown) == 1 and [
+            o[1] for o in drawn] == [str(i) for i in range(1, len(drawn) + 1)] else None
+        listed = isinstance(rows, list) and len(rows) == len(drawn)
+        columns = [_column(o[2]) for o in drawn]
+        shared = {c for c in columns if columns.count(c) > 1}
+        if mark is not None and listed and all(map(_opens, drawn, rows, [shared] * len(rows))):
             question["pointed"] = mark
         if (asked and ("pointed" in question or (
                 isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(rows[selected], visible)
-                and (pointer is None or rows[selected] in pointer) and mark in (None, selected)))
+                and (pointer is None or rows[selected] in pointer)
+                and (mark is None or (listed and mark == selected))))
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):

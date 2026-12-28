@@ -248,9 +248,19 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     assert pointed(described, rows) is None
     assert "picker" not in _cursor(described, asked, rows, 1, CODEX_PANE)
     assert "picker" in _cursor(described, asked, rows, 2, CODEX_PANE)
+    # A row the model left out: the marker cannot be mapped onto its list, so none binds.
+    assert "picker" not in _cursor(ROAST, asked, rows[:2], 1, CODEX_PANE)
+    # A gap is a description column only where another row's description lines up.
+    run = "  Pick one\n\n› 1. Run  without limits\n  2. Preview\n\n  ↑↓ move · enter choose"
+    assert "pointed" not in _cursor(run, "Pick one", ["Run", "Preview"], 0, CODEX_PANE)
+    table = run.replace("Run  ", "Run    ").replace("2. Preview", "2. Show   what it does")
+    assert _cursor(table, "Pick one", ["Run", "Show"], 0, CODEX_PANE)["pointed"] == 0
+    # A title that carries a number of its own keeps it.
+    intro = "  Pick one\n\n› 1. 1. Intro\n  2. 2. Setup\n\n  ↑↓ move · enter choose"
+    assert _cursor(intro, "Pick one", ["1. Intro", "2. Setup"], 1, CODEX_PANE)["pointed"] == 0
     assert pointed(ROAST.replace("3. ", "3.  "), rows) == 2  # padded after the number
-    roasts = ROAST.replace("Extra dark", "Extra dark  for espresso, roasted\n  42 minutes")
-    assert pointed(roasts, rows) == 2  # "42 minutes" goes on row 3: no "42." row
+    roasts = ROAST.replace("Extra dark", "Extra dark, roasted\n  42 minutes")
+    assert pointed(roasts, [*rows[:2], "Extra dark, roasted 42 minutes"]) == 2  # no "42." row
     # The marker row's number names it, though "Dark" is inside "Extra Dark" too.
     dark = "  Pick one\n\n  1. Dark\n› 2. Extra Dark\n\n  ↑↓ move · enter choose"
     assert _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)["pointed"] == 1
