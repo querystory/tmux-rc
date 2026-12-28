@@ -95,6 +95,7 @@ def test_a_provider_of_the_users_own_keeps_everything_off_openrouter(monkeypatch
         monkeypatch.setenv(var, value)
     ignored = without("example-router-key")
     assert llm_compatible.openrouter_key() is None
+    assert "OPENROUTER" not in (ignored[5] or "")  # nor suggested, where it would do nothing
     assert ignored == without("")  # as if the key were not there at all
     assert "openrouter" not in repr(ignored[:5])
 
@@ -265,9 +266,7 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
 def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypatch):
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
-    s.said("user", "run the check", 0, new=True)
-    with pytest.raises(G.ProviderError, match="handoff_without_a_time"):
-        s.handed_off(handed("d1", None))
+    s.said("user", heard("run the check"), new=True)
 
     async def late(_seconds, sleep=asyncio.sleep):
         await sleep(0.5)  # a busy loop wakes past both the deadline and the settling time
@@ -275,11 +274,21 @@ def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypat
 
     async def go():
         assert await s._request(900) is None  # not settled by the deadline
-        s.said("user", " in staging", 500, new=False)  # its own late words, not the next one's
-        s.said("user", "what changed?", 1000, new=True)
+        s.said("user", heard(" in staging", at=500), new=False)  # late, and not the next one's
+        s.said("user", heard("what changed?", at=1000), new=True)
         s.SETTLED_SECONDS = 0
         return await s._request(1900)
     assert asyncio.run(go()) == s.REQUEST + "\nUser: what changed?"
+
+
+@pytest.mark.parametrize("event", [
+    handed("d1", None), handed("d1", -1), handed("d1", float("nan")),
+    {"type": "session.input_transcript.delta", "delta": "run it"}])
+def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call(event):
+    s = relayed(Client(), [event])
+    with pytest.raises(G.ProviderError, match="voice_time_missing"):
+        asyncio.run(s.receive())
+    assert s.work.empty() and "say it again" in G.OPENROUTER_SAYS["voice_time_missing"]
 
 
 def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):

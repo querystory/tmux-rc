@@ -53,6 +53,8 @@ OPENROUTER_SAYS = {
     "credit_balance_exhausted": "Voice is out of credits at OpenAI, which serves it. If your "
                                 "OpenRouter account has your own OpenAI key attached, top that "
                                 "key up or remove it",
+    "voice_time_missing": "The voice service lost its place, so your last request may not have "
+                          "been done. Start a new call and say it again",
 }
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
@@ -415,7 +417,7 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
-                self.said(role, event["delta"], start, new=new)
+                self.said(role, event, new=new)
                 # The user speaking: the phone drops the voice it has queued beyond what it
                 # is playing now. GPT-Live stops its own speech when talked over but sends no
                 # event for it, and its docs leave the queue to the client, which played out
@@ -477,7 +479,7 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
-    def said(self, role, words, start, *, new):
+    def said(self, role, event, *, new):
         """Words of the conversation: the managed backend is given them by GPT-Live itself."""
 
     def handed_off(self, event):
@@ -568,14 +570,21 @@ class Relayed(Session):
         """None here: a hint can come back transcribed as the user's words (Session._hint), and
         those words are what the chat model acts on. It has the panes itself."""
 
-    def said(self, role, words, start, *, new):
+    def _at(self, event, key):
+        """Where an event sits on the audio clock. Without it, whose words are whose can't be
+        told from here on, so the call ends rather than act on a guess."""
+        at = event.get(key)
+        if type(at) not in (int, float) or not 0 <= at < math.inf:
+            raise ProviderError({"code": "voice_time_missing"})
+        return at
+
+    def said(self, role, event, *, new):
+        start, words = self._at(event, "start_ms"), event["delta"]
         if start >= self.taken:  # else a straggler: its request has gone without it
             self.dialog.append((start, role, f"\n{words}" if new else words, time.monotonic()))
 
     def handed_off(self, event):
-        at = event.get("offset_ms")
-        if type(at) not in (int, float):  # whose words are whose can't be told from here on
-            raise ProviderError({"code": "handoff_without_a_time"})
+        at = self._at(event, "offset_ms")
         try:
             self.work.put_nowait((event["delegation"]["id"], at, ()))
         except asyncio.QueueFull:

@@ -33,8 +33,9 @@ def unset() -> str | None:
     if llm_compatible.openrouter_key() or llm_compatible.classifier_configured() or any(
             os.environ.get(k) for k in ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY")):
         return None
-    return ("Quick read needs a model key. Set OPENROUTER_API_KEY or GEMINI_API_KEY, then "
-            "restart tmux-rc.")
+    keys = "GEMINI_API_KEY" if llm_compatible.direct_provider() else (
+        "OPENROUTER_API_KEY or GEMINI_API_KEY")  # a direct key keeps OpenRouter's unused
+    return f"Quick read needs a model key. Set {keys}, then restart tmux-rc."
 
 
 def cents() -> int | None:
