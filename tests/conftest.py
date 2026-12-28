@@ -38,9 +38,10 @@ def _node_itself(found):
     """The node a version manager's shim `found` runs, or `found` if it can't say."""
     with suppress(OSError, subprocess.SubprocessError, ValueError):
         said = subprocess.run([found, "-p", "process.execPath"], capture_output=True, text=True,
-                              timeout=30, check=True).stdout.splitlines()
-        if said and os.path.isfile(said[-1]) and os.access(said[-1], os.X_OK):  # last: a
-            return said[-1]  # NODE_OPTIONS preload may print first
+                              timeout=30, check=True, env={**os.environ, "NODE_OPTIONS": ""},
+                              ).stdout.removesuffix("\n")
+        if os.path.isabs(said) and os.path.isfile(said) and os.access(said, os.X_OK):
+            return said
     return found
 
 
