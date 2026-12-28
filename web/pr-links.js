@@ -55,11 +55,14 @@ function groups(pane, pages) {
 }
 
 // The pull requests a question is about: the one it links (a GitHub PR the pane never worked on
-// too), then each of the pane's it names.
+// too), then each of the pane's it names. A bare #N the link's number is the linked PR; another
+// repository's #N then needs its owner/name#N.
 export function askPrs(pane) {
   const q = pane?.question || {}, named = askLink(pane), pr = named && prUrl(named.href), said = `${q.prompt || ""} ${q.ask || ""}`;
-  const linked = (p) => !!named && samePr(named, p.href);
-  const own = groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a));
+  const linked = (p) => !!named && samePr(named, p.href), number = pr?.split("/").pop();
+  const says = (p) => { const [, , , o, n, , num] = p.href.split("/");
+    return num === number ? said.toLowerCase().includes(`${o}/${n}#${num}`.toLowerCase()) : new RegExp(`#${num}(?!\\d)`).test(said); };
+  const own = groups(pane, []).prs.filter((p) => linked(p) || says(p)).toSorted((a, b) => linked(b) - linked(a));
   // open: where the question's link goes (a comment, a tab), kept for a tap.
   return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href } : p).slice(0, 8);
 }
@@ -68,7 +71,7 @@ export function askPrs(pane) {
 export function prUrl(href) {
   try {
     const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|commits|checks)(?:\/[^/]+)?)?\/?$/) || [];
-    return url.host === "github.com" && repo ? `https://github.com/${repo}/pull/${number}` : null;
+    return /^(www\.)?github\.com$/.test(url.host) && repo ? `https://github.com/${repo}/pull/${number}` : null;
   } catch { return null; }
 }
 
