@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import time
 from types import SimpleNamespace as Ns
 
 import httpx
@@ -192,8 +193,9 @@ def test_a_chats_cost_is_what_was_billed_not_the_rate_card():
         receiver.cancel()
     asyncio.run(go())
     assert meter.usage.cost() == 0.25
-    meter.usage.set(meter.usage.split, 0.125)  # a new connection counts from nothing
-    assert meter.usage.cost() == 0.375
+    meter.usage.reconnected()
+    meter.usage.set(meter.usage.split, 0.5)  # what the new connection alone came to
+    assert meter.usage.cost() == 0.75
 
 
 def test_chat_out_of_credits_ends_it_in_plain_words():
@@ -234,8 +236,8 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
     through the shared handler, under voice's rules; the result names its delegation."""
     client = Client(answer(CALL, cost=0.5, prompt_tokens=100, prompt_tokens_details={
         "cached_tokens": 60}), answer("It is running. " * 40, cost=0.25))
-    s = relayed(client, [heard("Tell the shell to "), handed("d1", 900),
-                         heard("run make.", at=500)])
+    s = relayed(client, [handed("d1", 900), heard("run make.", at=500)])
+    s.dialog = [(0, "user", "Tell the shell to ", time.monotonic() - 60, 400)]  # long quiet
     s.spoke, end_turn = asyncio.Queue(), s.meter.end_turn
     s.meter.end_turn = lambda: end_turn() or s.spoke.put_nowait(1)
 
@@ -311,7 +313,7 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
     monkeypatch.setattr(G.asyncio, "sleep", late)
 
     async def go():
-        assert await s._request(900) == (s.UNHEARD, False)  # not settled by the deadline
+        assert await s._request(900, 0) == (s.UNHEARD, False)  # not settled by the deadline
         s.ws.events = [
             heard(" in staging", at=500),  # late, and not the next one's
             *({**heard(words, role, at), "end_ms": end} for role, words, at, end in (
@@ -322,10 +324,10 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
         s.SETTLED_SECONDS = 0
-        asked = await s._request(9800)
-        assert await s._request(10400) == (s.REPEATED, False)
+        asked = await s._request(9800, 0)
+        assert await s._request(10400, 0) == (s.REPEATED, False)
         s.said("user", heard("thanks", at=10200))  # late, but no request's yet: kept
-        assert "thanks" in (await s._request(10400))[0]
+        assert "thanks" in (await s._request(10400, 0))[0]
         return asked
     assert asyncio.run(go()) == (s.REQUEST + (
         '\n[1000-?] User: "Read /tmp/pro"'

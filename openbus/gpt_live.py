@@ -573,7 +573,8 @@ class Relayed(Session):
     not that is where the last word it covers starts. The chat model keeps the rest as its own
     history."""
 
-    # Captions trail the voice: a request's are in once none has landed for this long.
+    # Captions trail the voice: a request's are in once none has landed for this long since
+    # its handoff.
     SETTLED_SECONDS = 0.4
     REQUEST = ("[Voice conversation since the last request, as transcribed: a caption a line, "
                "with the milliseconds it was spoken at. Do what the user asks for in it. A "
@@ -628,18 +629,19 @@ class Relayed(Session):
         if (at := clock(event, "offset_ms")) is None:
             raise ProviderError({"code": "voice_time_missing"})
         try:
-            self.work.put_nowait((event["delegation"]["id"], at, ()))
+            self.work.put_nowait((event["delegation"]["id"], (at, time.monotonic()), ()))
         except asyncio.QueueFull:
             raise ProviderError({"code": "terminal_queue_full"}) from None
 
-    async def _request(self, at):
+    async def _request(self, at, received):
         """What was said by `at`, and whether it can be acted on. Not if the user is not in it, or
         their words were still coming in at the deadline: half a request may be the opposite of
         the whole. The text is then what to answer."""
         def settled():
             landed = [when for start, role, words, when, _ in self.dialog
                       if role == "user" and start <= at and words.strip()]
-            return landed and min(time.monotonic(), deadline) - landed[-1] >= self.SETTLED_SECONDS
+            return landed and (min(time.monotonic(), deadline) - max(landed[-1], received)
+                               >= self.SETTLED_SECONDS)
 
         deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
         while not (whole := settled()):
@@ -672,7 +674,7 @@ class Relayed(Session):
             if delegation is None:  # typed: a request of its own (live._Meter.asking)
                 self.meter.answered = True
             else:  # until now, its place on the clock
-                text, whole = await self._request(text)
+                text, whole = await self._request(*text)
                 if not whole:
                     await self._say(delegation, text)
                     continue
