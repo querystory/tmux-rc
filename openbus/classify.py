@@ -564,11 +564,14 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         words[-1].append(k)
     long = {k for word in words if len(word) >= 24 or any(quote[k][0] == "/" for k in word)
             for k in word}
-    # A quoted link whose label is its own address: the capture has that address bare.
+    # A quoted link whose label is its own address: the capture has that address bare, as a
+    # whole word, bar punctuation ("…/draft?" is in neither "…/draft?mode=1" nor
+    # "…?next=https://…/draft?"), so the quote's own word holds nothing more either.
+    word_of = {k: word for word in words for k in word}
     runs = [(url, [*run]) for url, run in groupby(range(len(asked)), key=lambda k: quote[k][2])]
-    bare = {k for url, run in runs if url == "".join(quote[k][0] for k in run) for k in run}
-    # That address is a whole word there ("…/draft?" is in neither "…/draft?mode=1" nor
-    # "…?next=https://…/draft?").
+    bare = {k for url, run in runs if url == "".join(quote[k][0] for k in run)
+            and not any(quote[j][0].isalnum() for j in set(word_of[run[0]]) - set(run))
+            for k in run}
     bare_words = [word for word in words if bare.intersection(word)]
     address = {i for start, size in repeats.items() for i in range(start, start + size)}
     found = []
