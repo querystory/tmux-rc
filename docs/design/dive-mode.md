@@ -37,13 +37,21 @@ refuse good requests along with bad ones. A Dive opens the agent first, so the t
 screen, and then writes what the user said in quotes plus what those words point at, marked as
 added, so that the agent can act on the message alone.
 
-The model reads the screen, so the text must be large enough to read. The window is as narrow
-as the desktop layout allows and drawn at 1.25 times its size: at normal size the voice misread
-names and numbers in the sidebar.
+The model reads the screen, so the text must be large enough to read, and the window large enough
+that a list shows more than its first rows. The window is 1440 by 1300, drawn at 1.25 times its
+size. That is the largest that still read right: at 1600 by 1200 and 1.1 times, and at 1920 by
+1200 and normal size, the voice misread numbers and made up what the sidebar said. At 1120 by 700
+it read as well, but with a search typed the one match lay below the edge.
 
-The outline is why a click lands where it was meant to. A reference is resolved again at the
-moment of the click, and one that now names something else is refused, so a list that reordered
-since the model looked costs another look rather than a wrong tap. The outline knows nothing of
+The outline is why a click lands where it was meant to. Each control has a number, never given
+twice in a call, and a step gives the number and the name. The number is resolved again at the
+moment of the click. If that control is gone, or is now called something else, the only one on
+the page with the step's name is meant; with none, or two, the step is refused, and the refusal
+carries the screen as it is, to choose from.
+
+The name matters most late in a call. The backend is given every step it ever took and none can
+be taken back, so it copies old ones: in a long call, half of its steps named a control that had
+since been redrawn or was not listed. The outline knows nothing of
 any feature: it lists what is on the page, the inside of a scratch page included.
 
 ## What needs a tap

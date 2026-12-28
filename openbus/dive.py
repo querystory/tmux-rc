@@ -28,7 +28,8 @@ from . import live_providers
 from .scratch_sidecars import _isolated, _shell, browser
 
 logger = logging.getLogger(__name__)
-WIDTH, HEIGHT = 1120, 700  # just past the desktop breakpoint, so its text is as large as can be
+# The largest at which the voice still read every name and number (docs/design/dive-mode.md).
+WIDTH, HEIGHT = 1440, 1300
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
@@ -301,6 +302,10 @@ class StepError(RuntimeError):
     """Why a step can't be done, in words for the model."""
 
 
+class Refused(StepError):
+    """The page is there, and what the step names is not: another look can put that right."""
+
+
 class _Cdp:
     """Chrome DevTools Protocol over the browser's own pipe: no port for anything else to find."""
 
@@ -345,6 +350,8 @@ class Dive:
         self.asked: list[asyncio.Future] = []
         self.held: list[asyncio.Future] = []
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
+        self.refs: dict[int, str] = {}  # a control's number on the screen last told -> its frame
+        self.used = 0  # the last number given: none is given twice
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
         # Held for the user: how it was put to them, their answer, and how it ends (Gate).
@@ -472,7 +479,7 @@ class Dive:
             **({"contextId": world} if world else {}))
         if wrong := out.get("exceptionDetails"):
             text = wrong.get("exception", {}).get("description") or wrong["text"]
-            raise StepError(text.partition("\n")[0].removeprefix("Error: "))
+            raise Refused(text.partition("\n")[0].removeprefix("Error: "))
         return out["result"].get("value")
 
     async def _on(self, frame: str, code: str):
@@ -503,12 +510,15 @@ class Dive:
         return main, None
 
     async def _outline(self, frame: str) -> str:
-        """Its refs carry the document they are of, so an old one can't name a new page's row."""
-        return await self._on(frame, f"outline('{self.worlds.get(frame)}.')")
+        got = await self._on(frame, f"outline({self.used})")
+        self.used = got["used"]
+        self.refs.update(dict.fromkeys(got["refs"], frame))
+        return got["text"]
 
     async def look(self) -> str:
         """The outline of all that shows, sent on when it is news."""
         main, inner = await self._frames()
+        self.refs = {}
         screen = await self._outline(main)
         if inner:
             try:
@@ -528,7 +538,7 @@ class Dive:
     async def run(self, steps: list[dict]) -> dict:
         """The steps in order, until one can't be done or the user takes over."""
         async with self.lock:
-            mine, done, saved, why = self.turn, 0, 0, None
+            mine, done, saved, why, refused = self.turn, 0, 0, None, False
             for step in steps[:STEPS]:
                 self.asked, self.held = asked, held = [], []
                 try:
@@ -547,7 +557,7 @@ class Dive:
                     if slow and not held:
                         raise StepError("the app is still loading")  # noqa: TRY301
                 except StepError as e:
-                    why = str(e)[:300]
+                    why, refused = str(e)[:300], isinstance(e, Refused)
                     break
                 if held:  # what the step asked of the daemon, before anything that builds on it
                     ended, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
@@ -566,7 +576,9 @@ class Dive:
             return {"status": "stopped" if why else "ok", "steps_done": done,
                     # Let through and done by tmux-rc: 0 after a send means it did not go.
                     "requests_done": saved,
-                    **({"reason": why} if why else {})}
+                    **({"reason": why} if why else {}),
+                    **({"next": "Choose from the screen as it is now, or take another way there",
+                        "screen": self.screen} if refused else {})}
 
     async def _settle(self) -> None:
         await asyncio.sleep(0.03)  # a click's navigation starts
@@ -586,21 +598,18 @@ class Dive:
                     return
 
     async def _do(self, step: dict) -> None:
-        what, whole = step.get("do"), str(step.get("ref") or "")
-        document, _, ref = whole.rpartition(".")
+        what, ref = step.get("do"), step.get("ref") or 0
         main, inner = await self._frames()
-        in_page = inner and (what == "scroll" if not whole
-                             else document == str(self.worlds.get(inner["id"])))
-        if whole and not in_page and document != str(self.worlds.get(main)):
-            raise StepError(f"{whole} is not on this page now")
+        in_page = inner and (self.refs.get(ref) == inner["id"] if ref else what == "scroll")
         frame, x0, y0 = (inner["id"], inner["x"], inner["y"]) if in_page else (main, 0, 0)
+        name = json.dumps(step["name"]) if isinstance(step.get("name"), str) else "undefined"
         ref = json.dumps(ref)
         if what in ("click", "type"):
-            name = json.dumps(step["name"]) if isinstance(step.get("name"), str) else "undefined"
             typing = json.dumps(what == "type")
             at = await self._on(frame, f"place({ref}, {name}, {{ type: {typing} }})")
             if at["select"] and what == "type":
-                await self._on(frame, f"choose({ref}, {json.dumps(str(step.get('text') or ''))})")
+                text = json.dumps(str(step.get("text") or ""))
+                await self._on(frame, f"choose({ref}, {name}, {text})")
                 return
             await self.click(x0 + at["x"], y0 + at["y"])
             if what == "type":
@@ -610,7 +619,7 @@ class Dive:
                 if step.get("enter"):
                     await self._key("Enter", 13)
         elif what == "scroll":
-            at = await self._on(frame, f"place({ref})" if step.get("ref") else "area()")
+            at = await self._on(frame, f"area({ref}, {name})")
             by = {"up": -0.8 * HEIGHT, "top": -1e6, "bottom": 1e6}.get(step.get("to"), 0.8 * HEIGHT)
             await self.scroll(x0 + at["x"], y0 + at["y"], by)
         elif what == "key":

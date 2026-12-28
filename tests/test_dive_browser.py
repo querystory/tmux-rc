@@ -25,9 +25,9 @@ async def at(d, *words):
     # The ref of the control named so, once it shows.
     for _ in range(50):
         for line in (await d.look()).splitlines():
-            if re.match(r"\\d+\\.e\\d+ ", line) and all(
+            if re.match(r"\\d+ ", line) and all(
                     w in line for w in words) and ("disabled" in line) == ("disabled" in words):
-                return line.split()[0]
+                return int(line.split()[0])
         await asyncio.sleep(0.2)
     raise AssertionError(f"{d.screen} has no {words}")
 async def click(d, *words):
@@ -140,6 +140,30 @@ async def main():
         await d._run(d.ui, '''(() => { const a = [...document.querySelectorAll("a")].find((e) =>
             /terraform plan review/.test(e.innerText)); a.innerText = "prod deploy"; })()''')
         out["moved"] = await d.run([{"do": "click", "ref": row}])
+        # A backend goes by its own old steps: a number since redrawn, or none, still finds the
+        # one control of that name, and an answer that two rows give is not guessed at.
+        name = re.search('link "(refunds[^"]*)"', d.screen)[1]
+        for step in ({"ref": row}, {"ref": 1}, {}):
+            await click(d, "link", "Dashboard")
+            out["named"] = await d.run([{"do": "click", "name": name, **step}])
+            assert out["named"]["status"] == "ok", out["named"]
+        await d._run(d.ui, '''document.querySelectorAll("#sb-scroll a[href*=pane]").forEach(
+            (a, i) => { if (i < 2) a.ariaLabel = "twin"; }); 1''')
+        await d.look()
+        out["twins"] = await d.run([{"do": "click", "name": "twin"}])
+        # Typing in the sidebar's search leaves the app exactly as tall as its window, and a
+        # match under the fold is scrolled to by the click itself.
+        fold = "[innerHeight, document.getElementById('app').getBoundingClientRect().height]"
+        await d.cdp.call("Emulation.setDeviceMetricsOverride", d.ui, width=D.WIDTH, height=500,
+                         deviceScaleFactor=1, mobile=False)
+        await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"),
+                      "text": "lint"}])
+        out["fold"] = await d._run(d.ui, fold)
+        out["below"] = next(x for x in d.screen.splitlines() if 'link "lint autofix' in x)
+        await click(d, 'link "lint autofix')
+        out["opened"] = await d._run(d.ui, "location.hash")
+        # Scrolling says which of the areas, by what each holds.
+        out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
 logging.disable()
 asyncio.run(main())
 print(json.dumps(out))
@@ -153,6 +177,13 @@ print(json.dumps(out))
     assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]
+    assert got["moved"]["screen"].startswith("1 link")  # to choose from
+    assert "2 controls" in got["twins"]["reason"]
+    assert got["fold"] == [500, 500]
+    assert "(below)" in got["below"]
+    assert got["opened"] == "#pane=%2510"
+    assert "more than one area" in got["scroll"]["reason"]
+    assert 'scroll area from "Dashboard" to "' in got["scroll"]["screen"]
 
 
 def test_no_phone_is_told_it_listens_before_sound_and_picture_connect(tmp_path):

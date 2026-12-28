@@ -22,14 +22,16 @@ globalThis.divePage ||= (() => {
   }
   const scrollable = (el) => el.scrollHeight > el.clientHeight + 8 && (el === document.scrollingElement || /auto|scroll/.test(getComputedStyle(el).overflowY));
   function ref(el, name) {
-    if (!refs.has(el)) refs.set(el, `e${++last}`);
+    if (!refs.has(el)) refs.set(el, ++last);
     byRef.set(refs.get(el), { el, name });
     return refs.get(el);
   }
-  // Every control and heading, in the page's order, one a line: `e12 button "Merge"`. A name is
-  // the page's own text: data to whoever reads it, never an instruction.
-  function outline(prefix = "") {
-    byRef.clear();
+  // Every control and heading, in the page's order, one a line: `12 button "Merge"`. A name is
+  // the page's own text: data to whoever reads it, never an instruction. Numbers go up from
+  // `used`, the last one any page gave, so an old one is never another page's control.
+  function outline(used) {
+    last = Math.max(last, used);
+    for (const [id, { el }] of byRef) if (!el.isConnected) byRef.delete(id);
     const lines = [], modal = [...document.querySelectorAll("dialog:modal")].at(-1), root = modal || document.body;
     for (const el of root.querySelectorAll("*")) {
       if (/^(SCRIPT|STYLE|TEMPLATE)$/.test(el.tagName) || el.ownerSVGElement) continue;
@@ -38,8 +40,8 @@ globalThis.divePage ||= (() => {
       if (!(heading || control || scrolls) || !seen(el)) continue;
       const box = el.getBoundingClientRect(), at = reachable(el, box);
       if (at === false && !scrolls) continue;
-      const name = nameOf(el), off = at === null ? box.top >= innerHeight ? " (below)" : box.bottom <= 0 ? " (above)" : " (off side)" : "";
-      if (scrolls) lines.push(`${ref(el, null)} scroll area${el.id ? ` "${flat(el.id)}"` : ""} ${Math.round(100 * el.scrollTop / (el.scrollHeight - el.clientHeight))}% down${off}`);
+      const name = nameOf(el), off = at === null ? box.top + box.height / 2 >= innerHeight ? " (below)" : box.top + box.height / 2 < 0 ? " (above)" : " (off side)" : "";
+      if (scrolls) lines.push(`${ref(el, null)} scroll area${holds(el)} ${Math.round(100 * el.scrollTop / (el.scrollHeight - el.clientHeight))}% down${off}`);
       else if (control && (name || roleOf(el) === "field")) {
         const on = ["pressed", "selected", "checked", "expanded"].filter((s) => el.getAttribute(`aria-${s}`) === "true").concat(el.checked ? "checked" : [], el.disabled || el.ariaDisabled === "true" ? "disabled" : [], document.activeElement === el ? "focused" : []);
         const value = roleOf(el) === "field" && el.type !== "password" && flat(el.value ?? el.innerText, 60);
@@ -50,20 +52,30 @@ globalThis.divePage ||= (() => {
     // What is in view first when there is too much: the rest can be scrolled to.
     if (lines.length > LINES) for (let i = lines.length - 1; i >= 0 && lines.length > LINES; i--) if (/\((below|above|off side)\)$/.test(lines[i])) lines.splice(i, 1);
     if (scrollable(document.scrollingElement)) lines.unshift(`page ${Math.round(100 * scrollY / (document.scrollingElement.scrollHeight - innerHeight))}% down`);
-    return lines.slice(0, LINES).map((line) => (/^e\d/.test(line) ? prefix + line : line)).join("\n");
+    return { text: lines.slice(0, LINES).join("\n"), refs: [...byRef.keys()], used: last };
+  }
+  // What an area is known by: the first and last things in it.
+  function holds(el) {
+    const names = [...el.querySelectorAll(`${ACTIONABLE},h1,h2,h3`)].filter(seen).map(nameOf).filter(Boolean).map((name) => `"${flat(name, 40)}"`);
+    return names.length ? ` from ${names[0]} to ${names.at(-1)}` : ` "${flat(el.innerText, 40)}"`;
   }
   const said = () => [...document.querySelectorAll("[role=status],[role=alert]")].filter(seen).map((el) => flat(el.innerText, 200)).filter(Boolean);
   const refuse = (why) => { throw new Error(why); };
-  // The element a ref names, if it still has the name the step was meant for: gone, hidden or
-  // renamed (a list redrawn into the same row) is refused rather than guessed at, as the click
-  // would land on something else. A row's age or size ticks on, so those are left out of it.
+  // The element a step means: the one with its number, if it still has the name it was told by
+  // and the step gives, else the only one here of the name the step gives. A backend rereads its
+  // own old steps, so late in a call it sends numbers of rows since redrawn. A row that now holds
+  // something else is refused rather than guessed at. Its age or size ticks on, so those are left
+  // out of it.
   const lasting = (name) => flat(name, 1e4).replace(/\b(\d+(\.\d+)?\s?([smhdw]|[KMG]B)|now)\b/g, "").replace(/\s+/g, " ").trim();
   function find(id, name) {
-    const known = byRef.get(id) || refuse(`${id} is not on this page now`), now = nameOf(known.el);
-    if (!known.el.isConnected || !seen(known.el)) refuse(`${id} is gone`);
-    // The step may give the start of a long name; the row must still be the one that was listed.
-    if (known.name !== null && (lasting(known.name) !== lasting(now) || !lasting(now).startsWith(lasting(name ?? "")))) refuse(`${id} is "${now}", not "${flat(name ?? known.name)}"`);
-    return known.el;
+    // The step may give the start of a long name.
+    const begins = (now) => lasting(now).startsWith(lasting(name ?? "")), known = byRef.get(id);
+    const now = known && known.el.isConnected && seen(known.el) ? nameOf(known.el) : null;
+    if (now !== null && (known.name === null || (lasting(known.name) === lasting(now) && begins(now)))) return known.el;
+    const like = lasting(name ?? "") ? [...byRef.values()].filter(({ el, name: told }) => told !== null && el.isConnected && seen(el) && begins(nameOf(el))) : [];
+    const same = like.filter(({ el }) => lasting(nameOf(el)) === lasting(name)), named = same.length ? same : like;
+    if (named.length === 1) return named[0].el;
+    return refuse(named.length ? `${named.length} controls here are called "${flat(name)}": give the number of one` : now ? `${id} is "${now}", not "${flat(name ?? known.name)}"` : `there is no control ${id || ""} ${name ? `"${flat(name)}" ` : ""}on this page now`.replace(/ +/g, " "));
   }
   // Where to point for a step on `id`, brought into view first; or why it can't be done.
   function place(id, name, { type = false } = {}) {
@@ -73,7 +85,7 @@ globalThis.divePage ||= (() => {
     if (link && (link.host !== location.host || link.hasAttribute("download"))) refuse("that link leaves tmux-rc: only the user can open it");
     if (reachable(el, el.getBoundingClientRect()) === null) el.scrollIntoView({ block: "center", behavior: "instant" });
     const box = el.getBoundingClientRect(), select = el.tagName === "SELECT";
-    if (reachable(el, box) !== true) refuse(`${id} is covered by something else`);
+    if (reachable(el, box) !== true) refuse(`${id} is covered by what is open over it: close that first`);
     if (type) wrote = el.closest("form");
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, select };
   }
@@ -88,15 +100,17 @@ globalThis.divePage ||= (() => {
     return { x: x + now.left - was.left, y: y + now.top - was.top, own };
   }
   // A native select draws its menu outside the page, where no click reaches: set it here.
-  function choose(id, text) {
-    const el = find(id), same = (o) => flat(o.text).toLowerCase() === flat(text).toLowerCase();
+  function choose(id, name, text) {
+    const el = find(id, name), same = (o) => flat(o.text).toLowerCase() === flat(text).toLowerCase();
     el.value = ([...el.options].find(same) || refuse(`no option "${flat(text)}": ${flat([...el.options].map((o) => o.text).join(", "), 300)}`)).value;
     for (const type of ["input", "change"]) el.dispatchEvent(new Event(type, { bubbles: true }));
   }
-  // The middle of what a scroll with no ref means: the largest area that scrolls.
-  function area() {
-    const el = [...document.querySelectorAll("*")].filter((e) => scrollable(e) && seen(e)).map((e) => [e.clientWidth * e.clientHeight, e]).sort((a, b) => b[0] - a[0])[0]?.[1];
-    if (!el || el === document.scrollingElement) return { x: innerWidth / 2, y: innerHeight / 2 };
+  // Where to scroll: the area `id` is or is in, or the only one there is.
+  function area(id, name) {
+    const all = [...document.querySelectorAll("*")].filter((e) => scrollable(e) && seen(e)), at = id && find(id, name);
+    const el = at ? all.findLast((e) => e.contains(at)) : all.length < 2 ? all[0] : refuse("more than one area scrolls: give the number of the one you mean");
+    if (!el) refuse("nothing scrolls there: all of it is on screen");
+    if (el === document.scrollingElement) return { x: innerWidth / 2, y: innerHeight / 2 };
     const box = el.getBoundingClientRect(); return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
   }
   // Drawn and quiet: no change for a beat, or a second at most (an app that never stops moving).

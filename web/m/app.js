@@ -3165,6 +3165,7 @@ $("teleport-id").onkeydown = (e) => { if (e.key === "Enter") $("teleport-go").cl
 
 const standalone = () => navigator.standalone || matchMedia("(display-mode: standalone)").matches; // installed, not a browser tab
 function fitViewport() {
+  if (DIVING) return; // no on-screen keyboard to make room for, and its zoom would stretch a height in px
   const viewport = window.visualViewport, root = document.documentElement;
   const focused = document.activeElement;
   const textInput = focused?.tagName === "INPUT"
