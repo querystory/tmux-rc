@@ -35,6 +35,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import agent_history, scratch_markdown, tmux
+from .agents import AGENTS
 
 logger = logging.getLogger(__name__)
 _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
@@ -476,7 +477,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
     changed (its page too, say renamed to its index), its thumbnail, title or description
     landed, its author was found or not, an update began or ended, a page was moved to a pane
     (bind), or a page in progress or being updated stopped (by `states`, the panes: its agent's
-    pane closed or went quiet, or it got too old), or may have started again. Only that:
+    pane closed or went quiet, or it got too old, or its agent left that pane for a shell),
+    or may have started again. Only that:
     working and quiet look the same. In no particular order, as the gallery sorts after
     listing."""
     panes = {s.get("pane_id"): s for s in states}
@@ -493,7 +495,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                              for i in listed),
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
-                     *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)))
+                     *sorted((i["name"], i["named"], stopped(i), bool(_open(i, panes)),
+                              (panes.get(_open(i, panes)) or {}).get("tool"))
                              for i in listed if i["pending"] or i["updating"]))))
 
 
@@ -665,12 +668,12 @@ def _search(todo: list[dict]) -> None:
         hits = agent_history.writers(_MENTION, {i["name"]: i["created"] for i in due},
                                      {i["name"] for i in due if i.get("codex")})
         for i in due:
-            if (meta := _meta(i["folder"])) is None or meta.get("updating"):  # begun since
-                continue  # (or mid-write): asked again
             if hit := hits.get(i["name"]):
+                if _meta(i["folder"]) is None or annotate(  # mid-write, or an update begun
+                        i["folder"] / "meta.json", i["folder"].parent, "agent_session",
+                        hit["session_id"], i["inode"], unless="updating") is None:
+                    continue  # since (the hit may be its reviser): asked again after
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
-                annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                         i["session_id"], i["inode"])
             else:
                 _missed[_key(i)] = now
 
@@ -695,16 +698,22 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None) -> bool:
+             was: str | None = None, unless: str = "") -> bool | None:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there, but for `was`: the value it was read with, out of date since."""
+    one already there, but for `was`: the value it was read with, out of date since. None,
+    writing nothing, while meta.json has an `unless` field."""
     def add(current: dict) -> dict | None:
+        if unless and current.get(unless):
+            refused.append(True)
+            return None
         if str(current.get(field) or "").strip() and current.get(field) != was:
             return None
         made = current.get("generated")
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
         return {**current, field: value, "generated": [*dict.fromkeys([*made, field])]}
-    return rewrite(meta, root, add, inode)
+    refused: list[bool] = []
+    done = rewrite(meta, root, add, inode)
+    return None if refused else done
 
 
 @contextlib.contextmanager
@@ -905,42 +914,16 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     bound = _bound(states)
-    for i in listed:
+    for i, named in zip(listed, claimed, strict=True):
         s = running.get(i["session_id"]) or {}
-        # The writer's pane, if open; else the pane named, which stands when nobody can say
-        # where the writer is: only the index knows it (no binary, a subagent), or the
-        # process scan failed (`running_unknown`). A pending card follows its writer; one
-        # found but gone from every pane has stopped, however recent the folder; one alive
-        # that no pane shows (Codex without `session-id` in its status bar) works on by time.
-        # A daemon's pane never stands for a writer found: it names whoever started Codex.
-        # Nor does an unsure pane while its writer is first searched for: it may be another's.
-        # Nor, for an update of no known author, does an open one: it may be Codex's daemon's.
-        unknown = i["pane"] not in sure and (
-            i["name"] in searching or (i["updating"] and not i["session_id"] and i["pane"]))
-        stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
-        # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
-        # standing, as a link only: no reply goes there, and progress reads as for no pane.
-        missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
-                  and i["name"] not in bound)  # a pane the page was moved to stands as chosen
-        located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
-        at = open_in[s["session_id"]] if located else stand
-        # An update follows the agent pane named with it, as a pane the page was moved to
-        # stands as chosen, and else its author: never a pane its reviser has left.
-        revising = i["updating"] and i["pane"] in sure & others and i["pane"]
-        missed = missed and not revising
-        i["sure"] = bool(at) if located else i["pane"] in sure and not missed
-        if i["updating"] and not located:
-            at, i["sure"] = None, False
-        if moved := bound.get(i["name"]) or revising:
-            at, i["sure"] = moved, True
-        if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
-            named = at or (None if unknown or s.get("running") else i["pane"])
-            i["pane"] = at
-            _read(i, panes, at, named)
-        if missed:
-            _read(i, panes, None, None)
+        follow = False
+        if i["updating"] and i["name"] not in bound:
+            author = None if s.get("running_unknown") else open_in.get(s.get("session_id"))
+            _revision(i, panes, named in daemons, named, author)
+        else:
+            follow = _writer(i, s, panes, sure, daemons, open_in, bound, searching)
         if (pane := panes.get(i["pane"])) is not None:
-            if s and not missed:  # its session, found in a new pane: its page comes along
+            if follow:  # its session, found in a new pane: its page comes along
                 _read(i, panes, i["pane"], i["pane"])
             _author(i, pane.get("tool"), account.get(i["pane"]) or {})
             i["where"] = where(pane)
@@ -953,6 +936,55 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # Noted only now, as each card reads: a _progress alone (opened's) knows less.
     _BASIS.update({(i["name"], i["inode"]): i["basis"] for i in listed})
     return panes
+
+
+def _revision(i: dict, panes: dict, daemon: bool, named: str | None, author: str | None) -> None:
+    """An update's pane and progress. The pane named with its mark, while that is still the
+    pane and no shell: the agent revising, a reply target if it is a known agent. Else its
+    author's pane, where it runs now: the likeliest reviser when Codex's daemon named a pane
+    (which says nothing) or the reviser left for a shell, and never searched for (whoever
+    last mentioned the folder would win). Else none: by time while the pane named is Codex's
+    (its daemon's, whatever runs there, or a Codex pane), stopped once it has closed or is a
+    shell."""
+    pane = i["pane"]
+    tool = (panes.get(pane) or {}).get("tool")
+    if pane and not daemon and tool not in ("codex", "shell"):
+        i["sure"] = tool in AGENTS
+        _read(i, panes, pane, pane)
+        return
+    i["pane"], i["sure"] = author, bool(author)
+    _read(i, panes, author, author or (None if daemon or tool == "codex" else named))
+
+
+def _writer(i: dict, s: dict, panes: dict, sure: set, daemons: set, open_in: dict,
+            bound: dict, searching: set) -> bool:
+    """i's `pane`, `sure` and progress by its writer session `s` (resolve); whether its page
+    follows that session to a new pane."""
+    # The writer's pane, if open; else the pane named, which stands when nobody can say
+    # where the writer is: only the index knows it (no binary, a subagent), or the
+    # process scan failed (`running_unknown`). A pending card follows its writer; one
+    # found but gone from every pane has stopped, however recent the folder; one alive
+    # that no pane shows (Codex without `session-id` in its status bar) works on by time.
+    # A daemon's pane never stands for a writer found: it names whoever started Codex.
+    # Nor does an unsure pane while its writer is first searched for: it may be another's.
+    unknown = i["name"] in searching and i["pane"] not in sure
+    stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
+    # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
+    # standing, as a link only: no reply goes there, and progress reads as for no pane.
+    missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
+              and i["name"] not in bound)  # a pane the page was moved to stands as chosen
+    located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
+    at = open_in[s["session_id"]] if located else stand
+    i["sure"] = bool(at) if located else i["pane"] in sure and not missed
+    if moved := bound.get(i["name"]):
+        at, i["sure"] = moved, True
+    if at != i["pane"] or unknown:  # unknown: not stopped because the pane named closed
+        named = at or (None if unknown or s.get("running") else i["pane"])
+        i["pane"] = at
+        _read(i, panes, at, named)
+    if missed:
+        _read(i, panes, None, None)
+    return bool(s) and not missed
 
 
 @functools.lru_cache(maxsize=4096)

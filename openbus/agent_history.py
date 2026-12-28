@@ -358,7 +358,8 @@ def writers(pattern: str, due: dict[str, float], codex=frozenset(), slack: float
     match of `pattern` (an ERE) ending in "/<name>". Latest, because a long-lived session
     that was merely open then (and passed the link on) started before the one that wrote
     it. One grep reads every transcript active at some name's time, and no other: Python's
-    re took seconds per gigabyte. Only a Codex session counts for a name in `codex`."""
+    re took seconds per gigabyte. For a name in `codex`, a Codex session's match comes
+    first, any other's only failing one."""
     entries = sorted(_entries(), key=lambda e: -_when(e.get("started")))
     by_id = {e.get("session_id"): e for e in entries}
     wanted = {}
@@ -381,8 +382,10 @@ def writers(pattern: str, due: dict[str, float], codex=frozenset(), slack: float
         name = unquote(match.rpartition(b"/")[2].decode(errors="replace"))  # a URL's %20
         hits.add((source.decode(errors="replace"), name))
     found: dict[str, dict] = {}
-    for source, (e, names) in wanted.items():  # the latest started wins
-        for name in names - found.keys():
-            if (source, name) in hits and (name not in codex or e.get("harness") == "codex"):
-                found[name] = _root(e, by_id)
+    for first in (True, False):
+        for source, (e, names) in wanted.items():  # the latest started wins
+            for name in names - found.keys():
+                if (source, name) in hits and not (
+                        first and name in codex and e.get("harness") != "codex"):
+                    found[name] = _root(e, by_id)
     return found

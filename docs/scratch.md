@@ -291,9 +291,13 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
   searched once. A page is never searched for while it is being updated: the reviser's
   mentions would be taken for its author's, and the latest-started session to mention the
-  folder wins (an agent that maps everyone's work mentions every folder). It follows the pane
-  named with the `updating` mark while an agent runs there and that pane can vouch for
-  itself (below), else its author's pane, and never a shell its reviser has left. The pane named in `meta.json` stands only until the session is found, or when nobody can say
+  folder wins (an agent that maps everyone's work mentions every folder). An update follows
+  the pane named with its `updating` mark while an agent runs there and that pane can vouch
+  for itself (below), and replies go there only to an agent tmux-rc knows. Otherwise it
+  follows its author's pane: when Codex's daemon named the pane, which says nothing of who
+  revises, or its reviser has left for a shell. With neither, it has stopped once the pane
+  named closes or is a shell, and runs on by time while that pane is Codex's. The pane
+  named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps
   every session's `meta.json` with its first pane, and a running app-server daemon's
   `TMUX_PANE` names whatever that pane runs now. While that named pane stands, its tmux
@@ -302,8 +306,8 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   server. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
   rewrites it with its own when it starts. A folder only Codex's daemon could have named
-  is searched for among Codex sessions, never a Claude session that merely read or
-  discussed it. A subagent the search finds counts as the session it is filed under
+  (its pane closed, a shell, or Codex) is searched for among Codex sessions first, so a
+  Claude session that merely read it never wins over its Codex author. A subagent the search finds counts as the session it is filed under
   in agent-history's index, whether or not its entry names that parent.
 
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the

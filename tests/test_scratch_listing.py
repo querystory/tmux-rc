@@ -375,8 +375,9 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
                                                               "report": "a", "resumed": "t1",
                                                               "mock+draft": "b",
                                                               "design v2": "reader"}
-    codex = agent_history.writers(scratch._MENTION, {"design v2": at}, {"design v2"})
-    assert codex["design v2"]["session_id"] == "b"  # its author, among Codex sessions only
+    codex = agent_history.writers(scratch._MENTION, {"design v2": at, "mock": at},
+                                  {"design v2", "mock"})  # Codex's first, others failing them
+    assert {n: e["session_id"] for n, e in codex.items()} == {"design v2": "b", "mock": "a"}
 
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
@@ -542,7 +543,7 @@ def test_an_updating_page_keeps_its_thumbnail_and_says_so(tmp_path, monkeypatch)
     assert {n: (i["updating"], i["state"]) for n, i in items.items() if i["updating"]} == {
         "rev": ("the intro", "working"), "gone": ("the intro", "stopped"),
         "idle": ("the intro", "stopped")}
-    assert not items["done"]["updating"]
+    assert not items["done"]["updating"] and not items["rev"]["sure"]  # no known agent in %1
     assert items["done"]["pane"] == "%1"  # an update just finished: its reviser still named
     card = scratch._card(items["rev"])
     assert 'thumb.webp" alt="" loading="lazy"><span class="badge working">Updating</span>' in card
@@ -580,6 +581,7 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
     _folder(tmp_path, "closed", time.time(), {"pane": "%8"})  # its daemon outlived the pane
     _folder(tmp_path, "mine", time.time(), {"pane": "%10"})  # Claude's, in a daemon's pane
     _folder(tmp_path, "redone", time.time(), {"pane": "%6", "updating": "all of it"})
+    _folder(tmp_path, "redone2", time.time(), {"pane": "%8", "updating": "all of it"})
     states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"},
               {"pane_id": "%9", "tool": "claude", "session": "s"},
               {"pane_id": "%6", "tool": "shell", "session": "s"},
@@ -589,7 +591,8 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
     items, _ = _resolved(tmp_path, states, pane_of=pane_of)
     assert (items["page"]["pane"], items["page"]["state"]) == ("%44", "working")
     assert searched == [(["closed", "fresh", "mine", "old"], {"closed", "fresh"})]
-    assert (items["redone"]["pane"], items["redone"]["state"]) == (None, "working")
+    for name in ("redone", "redone2"):  # by time, its daemon's pane open or not
+        assert (items[name]["pane"], items[name]["state"]) == (None, "working")
     assert scratch.bar(tmp_path, "page", states, pane_of)[0] == "Updating"  # its bar too
     assert [p["href"] for p in scratch.made_by(tmp_path, "%44", states, [], pane_of)] == ["page/"]
 
@@ -631,6 +634,9 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     assert (items["left"]["pane"], items["left"]["state"]) == ("%31", "working")
     assert (items["shell"]["pane"], items["shell"]["sure"]) == (None, False)  # no author
     assert items["theirs"]["pane"] == "%29"  # its reviser's, its author b in %31 or not
+    left = [{**s, "tool": "shell"} if s["pane_id"] == "%29" else s for s in states]
+    assert scratch.tag(scratch.items(tmp_path), states) != scratch.tag(  # its agent left
+        scratch.items(tmp_path), left)
 
 
 def test_one_find_lists_scratch_and_none_means_an_empty_gallery(tmp_path, monkeypatch):
@@ -877,4 +883,3 @@ def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
     _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z")
     found = agent_history.writers(scratch._MENTION, {"garden-chart": at})
     assert found["garden-chart"]["session_id"] == "garden"
-    assert agent_history.writers(scratch._MENTION, {"garden-chart": at}, {"garden-chart"}) == {}
