@@ -60,13 +60,22 @@ export function askPrs(pane) {
   const q = pane?.question || {}, named = askLink(pane), link = named?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
   const linked = (pr) => pr.href.toLowerCase() === link;
   const own = groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a));
-  return [...named && /^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/.test(named.href) && !own.some(linked) ? [named] : [], ...own].slice(0, 8);
+  return [...named && prUrl(named.href) && !own.some(linked) ? [named] : [], ...own].slice(0, 8);
+}
+
+// The pull request `href` opens on GitHub (a trailing slash or #comment too), as its own URL; else null.
+export function prUrl(href) {
+  try {
+    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)\/?$/) || [];
+    return url.host === "github.com" && !url.search && repo ? `https://github.com/${repo}/pull/${number}` : null;
+  } catch { return null; }
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen
-// link the parser names as the question's own (question.link), and no other. The rest stay
-// in Links: neither their order nor their shape says which one the question is about.
+// link the parser names as the question's own (question.link), and no other, a PR's as its
+// own URL. The rest stay in Links: neither their order nor their shape says which one the
+// question is about.
 export function askLink(pane) {
-  const href = pane?.question?.link;
-  return (href && paneLinks({ links: pane?.links }).find((link) => link.href === href)) || null;
+  const href = pane?.question?.link, link = href && paneLinks({ links: pane?.links }).find((l) => l.href === href);
+  return link ? { ...link, href: prUrl(href) || href } : null;
 }
