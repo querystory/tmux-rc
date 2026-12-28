@@ -528,8 +528,13 @@ def test_a_codex_status_bar_counts_only_on_the_rollouts_account(monkeypatch):
                                "source": f"{home}/sessions/2026/01/02/rollout-x.jsonl"}, w, account)
     assert pane("/x/.codex-a") == "%1"
     assert pane("/x/.codex-b") is None  # only account a's pane shows it
-    # Running, and no account asked for: the thread is meant, and that pane is where it is.
+    # Running, and no account asked for: the thread is meant, and that pane is where it is,
+    # by the id at session-id's place on its own account's status bar, never in a branch's.
+    monkeypatch.setattr(L, "codex_status_line", lambda _home: ["session-id", "git-branch"])
     assert pane("/x/.codex-b", running={"pid": 5}) == "%1"
+    w.snapshots["%1"][0]["text"] = f"output\n\n› \n\n  {sid[:-1]}9 · {sid}"
+    assert pane("/x/.codex-b", running={"pid": 5}) is None
+    w.snapshots["%1"][0]["text"] = w.snapshots["%2"][0]["text"]
     assert pane("/x/.codex-b", "/x/.codex-b", running={"pid": 5}) is None
     w.digest = lambda: [{"pane_id": p, "tool": "codex"} for p in ("%1", "%2")]
     assert pane("/x/.codex-b") == "%2"  # not ambiguous: %1 is account a's copy
@@ -559,6 +564,7 @@ def test_a_copied_codex_session_resumes_on_the_account_asked_for(history, monkey
     assert resume("/x/.codex-a", "%2") is None  # only the copy is
     assert resume("/x/.codex-b", "%1", "%2") == "%2"
     assert resume(None, "%1", "%2") == "%2"  # none asked for: the indexed copy's
+    monkeypatch.setattr(L, "codex_status_line", lambda _home: ["session-id"])
     assert resume(None, "%1") == "%1"  # open only in the other account: there, not twice
     # agent-history pairs the only client with the id to the held thread, b's here too.
     sessions[sid]["running"] = {"pid": 2, "tmux_pane": "%2"}

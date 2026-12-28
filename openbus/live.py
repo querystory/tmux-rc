@@ -1358,7 +1358,7 @@ def running_pane(entry: dict, watcher, account: str | None = None) -> str | None
             # Unasked and running: else the one pane on any account showing it (its client's
             # pane alone proves nothing, as the pairing above is by id).
             pane = _codex_pane(watcher, entry, home) or (
-                running and not account and _codex_pane(watcher, entry, None))
+                running and not account and _codex_pane(watcher, entry, None, anywhere=True))
     return pane or None
 
 
@@ -1371,20 +1371,22 @@ def _codex_home(pid: str) -> Path:
     return plan_usage.home("codex", plan_usage.pane_env(pid, "codex")).resolve()
 
 
-def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
+def _codex_pane(watcher, entry: dict, home: Path | None, anywhere=False) -> str | None:
     """The one watched Codex pane showing this thread: its id on the status bar, else its
     name (expunge.codex_thread). Codex's app-server daemon, not the terminal client, holds
     a thread's rollout, so the process that proves it's running names no pane. Only status
     chrome the parser validates counts, in panes classified as Codex (a shell can print a
     captured footer). Either counts only in a pane on `home`, where there is one: Move leaves
-    a copy of the thread, same id, in another account's, and the index names one of them."""
+    a copy of the thread, same id, in another account's, and the index names one of them.
+    `anywhere` looks on every account, by what the pane's own account puts at session-id's
+    and thread-title's places: an id in another segment (a branch) or a title the pane kept
+    from a previous client is no proof there."""
     codex = {d["pane_id"]: d.get("title") or "" for d in watcher.digest()
              if d.get("tool") == "codex"}
     sid = entry["session_id"]
     codex = {p: title for p, title in codex.items() if _codex_in(watcher.pane_birth(p), home)}
-    panes = {p for p in codex if sid in codex_status_segments(_screen(watcher, p))}
-    if not panes:  # by its name, as each pane's own account knows it: off `home`, on the
-        # status bar alone, as a title may be a previous client's left on the pane
+    panes = {p for p in codex if not anywhere and sid in codex_status_segments(_screen(watcher, p))}
+    if not panes:  # by its name, as each pane's own account knows it
         by_home: dict[Path, dict] = {}
         for p, title in codex.items():
             if home or (pid := watcher.pane_birth(p)):
@@ -1392,7 +1394,7 @@ def _codex_pane(watcher, entry: dict, home: Path | None) -> str | None:
         for at, titles in by_home.items():
             shown, names = codex_status_line(at), codex_names(at)
             panes |= {p for p, title in titles.items()
-                      if codex_thread(names, title if home else "", shown,
+                      if codex_thread(names, "" if anywhere else title, shown,
                                       _screen(watcher, p)) == sid}
     return panes.pop() if len(panes) == 1 else None
 
