@@ -327,14 +327,13 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
     # ...as do two omps, one of them running codex
     ("sh", "x", "10", {"11": ("omp", "10", TTY, "10"), "12": ("omp", "10", TTY, "10"),
                        "13": ("codex exec x", "10", TTY, "12")}, "omp"),
-    # the agent writing to the terminal draws the pane: a pipeline's last agent, no pager's
-    # feeder, and no background pipeline writing elsewhere
+    # behind a shell a piped agent claims nothing: a pipeline, a pager's feeder, or a
+    # background pipeline (`printf x | codex exec - &`), beside a foreground agent or not
     ("sh", "x", "10", {"11": ("claude -p x", "10", TTY, "10", "S", "pipe:[7]"),
-                       "12": ("codex exec -", "10", "pipe:[7]", "10")}, "codex"),
+                       "12": ("codex exec -", "10", "pipe:[7]", "10")}, "opencode"),
     ("sh", "x", "10", {"11": ("claude -p x", "10", TTY, "10", "S", "pipe:[7]"),
                        "12": ("less", "10", "pipe:[7]", "10")}, "opencode"),
-    ("sh", "x", "10", {"11": ("codex exec -", "10", "pipe:[7]", "10", "S", NULL)}, "opencode"),
-    # ...and of two writing to it, the one reading the terminal outranks a pipe-fed job
+    ("sh", "x", "10", {"11": ("codex exec -", "10", "pipe:[7]", "10")}, "opencode"),
     ("sh", "x", "10", {"11": ("codex exec -", "10", "pipe:[7]", "10"),
                        "12": ("omp", "10", TTY, "10")}, "omp"),
     # different agents side by side under one wrapper prove neither: the model decides
