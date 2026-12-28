@@ -221,11 +221,11 @@ def handed(id_, at):
             "delegation": {"id": id_, "target": "client"}}
 
 
-def relayed(client, events=()):
+def relayed(client, events=(), browser=None):
     meter = L._Meter("test", "test", G.VIA_OPENROUTER)
     meter.usage = G.Usage(G.BACKEND)
     chat = live_chat._OpenRouter(P.OPENROUTER_CHAT, "sys", client)
-    return G.Relayed(Wire(events), Browser(), Watcher(), meter, chat)
+    return G.Relayed(Wire(events), browser or Browser(), Watcher(), meter, chat)
 
 
 def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(
@@ -428,8 +428,7 @@ def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(
 
 
 def test_a_phone_too_far_behind_ends_the_call(monkeypatch):
-    s = relayed(Client(), [heard("a"), heard("b", at=1)])
-    s.browser = G.Phone(s.browser)
+    s = relayed(Client(), [heard("a"), heard("b", at=1)], G.Phone(Browser()))
     monkeypatch.setattr(G.Phone, "MAX", 2)
     with pytest.raises(G.ProviderError, match="phone_too_slow"):
         asyncio.run(s.receive())
