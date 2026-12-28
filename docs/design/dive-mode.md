@@ -75,7 +75,8 @@ Holding everything else is safe but blunt, and people who are asked about everyt
 reading. The plan is a better question in the same function: **did the user ask for this, on this
 target?** A route cannot answer that, as a merge and a harmless note are both a sentence typed to
 an agent. A small decision model can, in a fraction of a second, and writes no text for a hostile
-page to steer.
+page to steer. The planned one is Gemini Decision 2, its version pinned and the model a setting:
+tmux-rc already sends pane text to Google, so no new company would see it. None of this is built.
 
 - Only the user's recent words are authority. What is on screen is given to it as data that
   cannot approve anything, and a bare "yes" comes with the question it answered.
@@ -83,7 +84,9 @@ page to steer.
   score; for a typed message a second question in the same call says whether it is one of these.
 - No answer within a second, an error or a refusal shows the card.
 - It is a second layer, not a boundary, so the always-ask list does not depend on it. It first
-  runs beside today's rule and is compared with what the user tapped.
+  runs beside today's rule and is compared with what the user tapped. Before it may approve
+  anything, it is also compared with Jev 1.16 on a larger invented set, as the first one was too
+  small to rule out a wrong approval.
 
 Rejected: asking the driving model to judge itself, as whatever misled it would mislead the
 check; and a list of risky words, which cannot tell a request from a mention.

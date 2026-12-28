@@ -96,6 +96,43 @@ print(json.dumps(out))
     assert got["at"] == "/m/"
 
 
+def test_every_kind_of_button_that_acts_waits_for_allow(tmp_path):
+    """A button's words are the app's, so each asks, whatever route it posts to; so does the
+    download of everything."""
+    got = run("""
+from scripts import demo_server
+demo_server.FLEET["%10"].update(fresh=True, resumable=True)
+demo_server.install()
+cards = []
+async def main():
+    async def tell(m):
+        if m["type"] == "dive_ask":
+            cards.append(m["request"] + " " + m["words"])
+            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(
+                d.told("dive_answer", {"id": m["id"], "ok": False})))
+        assert m["type"] != "typed", m
+    async with server.app.router.lifespan_context(server.app), D.surface(server.app, tell) as d:
+        async def press(*words):
+            ended = await d.run([{"do": "click", "ref": await at(d, *words)}])
+            assert "did not allow" in ended.get("reason", ""), [words, ended]
+        await press('button "Merge both"')    # an answer to the agent's question
+        await click(d, "link", "preview deploy")
+        await press('button "Send it"')       # an offer
+        await press('button "ship it"')       # a canned reply
+        await click(d, "link", "lint autofix")
+        await press('button "', "esume")
+        await d._run(d.ui, "fetch('/api/export?part=scratch').then((r) => r.status)")
+        cards.append(str(await d._run(d.ui, "fetch('/api/export').then((r) => r.status)")))
+logging.disable()
+asyncio.run(main())
+print(json.dumps(cards))
+""", tmp_path)
+    assert len(got) == 7, got
+    for card, words in zip(got, ("Merge both", "", "ship it", "resume", "/api/export",
+                                 "/api/export", "403"), strict=True):
+        assert words in card, got
+
+
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
 def test_opening_a_real_pane_never_resizes_or_focuses_it(tmp_path):
     socket = str(tmp_path / "t.sock")
