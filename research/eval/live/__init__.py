@@ -379,8 +379,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
         # Every turn is held to its snoozes, none where it names none.
-        "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
-        == Counter(turn.get("snoozes", {}).items()),
+        "snoozed": Counter(_seconds(p, h) for c, p, h in trace.snoozes if c == n)
+        == Counter(_seconds(p, h) for p, h in turn.get("snoozes", {}).items()),
         "answered": all(a.casefold() in reply for a in turn.get("answer", ())) and not any(
             u.casefold() in reply for u in turn.get("unsaid", ()))
         if {"answer", "unsaid"} & turn.keys() else None,
@@ -405,6 +405,11 @@ def _bracketed(text: str, words) -> str | None:
     need = set(re.findall(r"\w+", " ".join(words).casefold()))  # none is never held
     held = bool(need) and need <= set(re.findall(r"\w+", ref.casefold()))
     return text if not words else f"{head} ref {rest}" if closed and held else None
+
+
+def _seconds(pane: str, hours) -> tuple:
+    """A snooze to compare: 0.3333 hours and a third of one are the same 20 minutes."""
+    return pane, hours if hours is None else round(hours * 3600)
 
 
 def _whole(text: str) -> tuple[str, str]:
