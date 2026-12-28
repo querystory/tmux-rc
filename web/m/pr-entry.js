@@ -154,6 +154,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   }
   async function ask(links) {
     if (links === asking) asking = null;
+    if (unseen()) { for (const key of links) known.set(key, { ...known.get(key), until: 0 }); return; } // covered since: asked at the next paint seen
     const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`).catch(() => null);
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));

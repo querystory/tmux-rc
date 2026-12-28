@@ -324,9 +324,10 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: leaveRestore });
-// A spent offer leaves Restore as its Back button does, but in place when anything is ahead of it (setUrl), so
-// Forward still leads on.
-function leaveRestore() { if (page === "restore") globalThis.navigation?.canGoForward ?? history.state?.ahead ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
+// A spent offer leaves Restore as its Back button does, but in place when anything is ahead of it, so Forward
+// still leads on. Without the Navigation API, setUrl's mark; an entry reached by history (`unsure`) may have
+// one the browser added, which nothing marks.
+function leaveRestore(unsure) { if (page === "restore") globalThis.navigation?.canGoForward ?? (unsure || history.state?.ahead) ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon, unseen: () => unseen() });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -481,7 +482,7 @@ function route() {
   const opening = scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
-  if (page === "restore" && page !== wasPage && restore.spent()) queueMicrotask(leaveRestore); // Back or Forward to an offer known spent, offline too
+  if (page === "restore" && page !== wasPage && restore.spent()) queueMicrotask(() => leaveRestore(true)); // Back or Forward to an offer known spent, offline too
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {
@@ -1002,6 +1003,7 @@ function scratchPage() {
 // like every /scratch/ page), under a bar: Back, its title, and a real link out to a tab.
 // A fresh frame each time, so its loads add nothing to the app's history; gone once closed.
 const viewer = $("scratch-viewer");
+let viewerOpens = 0; // each opening ends a picker walk under it (cursorIO)
 // A page that navigates its frame shows something else: the box is for the page opened, so it goes.
 // Nor does what it navigates to (or a reload) run script: from its first load on, the frame is
 // sandboxed for every later document, so only the page opened can ask to send (askSend) or post
@@ -1097,7 +1099,7 @@ function viewScratch(href, title) {
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
-  viewer.showModal(); viewer.focus(); restartDetail(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
+  viewer.showModal(); viewer.focus(); viewerOpens++; restartDetail(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
   const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
   // The URL bar names the page; Back is the view it was opened from, still there under it. The same page, spelled otherwise (an old push link), is replaced.
   const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
@@ -2352,12 +2354,12 @@ function cursorIO(id, committed) {
   // must not rely on. And question() reports nothing once `active` has moved off that
   // pane, which STOPS the walk: a picker the user has navigated away from should not go on
   // being driven, let alone committed, out of sight.
-  const pane = () => (active === id && !viewer.open ? panes.find((p) => p.pane_id === id) : null); // a page over it is out of sight too
+  const covers = viewerOpens, pane = () => (active === id && covers === viewerOpens ? panes.find((p) => p.pane_id === id) : null); // a page opened over it, even shut since, ends it too
   // What /send holds a step to: the picker screen q was read off. No pane birth is needed:
   // another pane under a recycled id refuses unless it shows that very screen, and then
   // the key does exactly what the walk computed. With no digest (classify grounded no
   // highlight) there is nothing to hold a key to, so none is sent and the walk stops here.
-  const send = (body, q) => q.picker
+  const send = (body, q) => q.picker && pane()
     && sendKeys({ ...body, enter: false, prompt: q.prompt ?? "", picker: q.picker }, id);
   return {
     question: () => pane()?.question || null,
