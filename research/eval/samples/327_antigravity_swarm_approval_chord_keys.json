@@ -9,7 +9,8 @@
     "question": {
       "present": true,
       "answer_style": "key",
-      "keys": {"approve": "C-k", "manage": "M-j"}
+      "keys": {"approve": "C-k", "manage": "M-j"},
+      "keys_all": true
     },
     "headline": "A swarm worker asks to run git log on the ferry timetable export"
   }

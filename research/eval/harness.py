@@ -273,11 +273,12 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
             diffs.append(f"question.options: want accept then decline, got {opts!r}")
     # A key notice's `keys` ({"retry": "r"}) pins each action to its key: a button the card
     # draws must send its own action's key. An action left out sends nothing, so it is no
-    # wrong key; a wrong or unknown one is.
+    # wrong key; a wrong or unknown one is. Opt-in `keys_all`: every action must be drawn.
     if isinstance(want := want_q.get("keys"), dict):
         lists = [v if isinstance(v, list) else [] for v in (opts, got_q.get("keys"))]
         sent = [(str(o).casefold(), k) for o, k in zip(*lists, strict=False)]
-        if not sent or len(lists[0]) != len(lists[1]) or any(want.get(o) != k for o, k in sent):
+        if (not sent or len(lists[0]) != len(lists[1]) or any(want.get(o) != k for o, k in sent)
+                or (want_q.get("keys_all") and len(set(sent)) < len(want))):
             diffs.append(f"question.keys: got {sent!r} want a subset of {want!r}")
     # Opt-in: how many reply pills the card may draw, so a list of points stays one ask's
     # few replies. Counted as app.js answerOptions does: the question's options bar its

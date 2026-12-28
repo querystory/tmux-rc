@@ -776,6 +776,16 @@ def one_key(key: object) -> bool:
     return isinstance(char, str) and len(char) == 1 and char.isprintable() and not char.isspace()
 
 
+def _key_shown(key: str, option: object, visible: str) -> bool:
+    """Whether the screen pairs chord `key` with `option` as its hint spells it ("ctrl+k
+    approve"): a chord approves a command its card never names, so one the model pinned to
+    the wrong action must not be offered. A one-character key is typed, and stays as read."""
+    if len(key) == 1:
+        return True
+    hint = {"C-": "ctrl+", "M-": "alt+"}[key[:2]] + key[2:]
+    return f"{hint} {option}".casefold() in visible.casefold()
+
+
 def _framed(question: dict, visible: str) -> str:
     """The rows of the dialog the model's question names: from its top edge above the
     prompt's last whole row, or its last sentence in a paragraph (or that row), down to its
@@ -1602,7 +1612,8 @@ def classify(  # noqa: PLR0913
         keys, options = question.get("keys"), question.get("options")
         if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
                                    and len(keys) == len(options) > 0
-                                   and all(map(one_key, keys))):
+                                   and all(one_key(k) and _key_shown(k, o, visible)
+                                           for k, o in zip(keys, options, strict=True))):
             style = question["answer_style"] = "text"
             question.pop("options", None)
         if style != "key":

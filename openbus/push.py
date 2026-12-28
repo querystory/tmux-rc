@@ -936,9 +936,10 @@ class PushManager:
                     or not self.watcher.pane_birth(pane_id)):
                 offered = []
             # A key notice's chord ("C-k" approve) answers a command its body never names
-            # (classify keeps no ask for a key question), so it too only opens the app.
+            # (classify keeps no ask for a key question), so it too only opens the app. The
+            # two-action cap comes after, so chords ahead of a "Retry" key can't crowd it out.
             keys = (question or {}).get("keys") or []
-            offered = [(i, t) for i, t in offered if style != "key" or len(str(keys[i])) == 1]
+            offered = [(i, t) for i, t in offered if style != "key" or len(str(keys[i])) == 1][:2]
             # A turn moves with every line the agent writes and every capture of a pane
             # with no transcript, the user's own answer among them; the ask on the card may
             # not. So the same ask is not news again for a while, whatever the turn. One

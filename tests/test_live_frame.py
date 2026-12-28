@@ -87,13 +87,18 @@ def test_a_full_screen_switch_alone_still_reaches_the_view(monkeypatch):
 
 def test_a_key_question_s_token_rides_with_its_frame_and_ends_the_hold(monkeypatch):
     """A chord answers with the token beside the frame the phone painted (server._live),
-    so a token the client does not hold yet is news even when the screen is unchanged."""
+    so a token the client does not hold yet is news at once, even on an unchanged screen;
+    a tab that never sends one keeps its hold."""
+    async def held(_seconds):
+        raise AssertionError("held")
+    monkeypatch.setattr(server.asyncio, "sleep", held)
     monkeypatch.setattr(server, "_live", lambda pid: ("same", 0, "80", "t1"))
     h = server.tmux.frame_id("same", 0, "80")
-    assert _run(server.live_frame("%1", frame=h)) == {"frame": h, "alt": False, "question": "t1"}
-    monkeypatch.setattr(server, "LIVE_HOLD_SECONDS", 0.0)
-    monkeypatch.setattr(server, "LIVE_CHECK_SECONDS", 0.0)
-    assert _run(server.live_frame("%1", frame=h, question="t1"))["question"] == "t1"
+    assert _run(server.live_frame("%1", frame=h, question="")) == {
+        "frame": h, "alt": False, "question": "t1"}
+    for question in ("t1", None):
+        with pytest.raises(AssertionError, match="held"):
+            _run(server.live_frame("%1", frame=h, question=question))
 
 
 def test_reread_reparses_a_pane_on_the_deck_only(monkeypatch):

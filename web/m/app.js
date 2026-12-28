@@ -1840,9 +1840,10 @@ function frameLines() {
   const all = renderCaptureLines(latestCapture, { color: true }), kept = fitAlt ? keptRows(all) : [...all.keys()];
   return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length });
 }
-// Pane `id`'s terminal is on screen showing /live's latest frame (a selection can hold one
-// back). On screen is rendered, not just selected: a full-screen chat hides the pane behind it.
-const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty;
+// Pane `id`'s terminal is on screen showing /live's latest frame at its foot, where a notice
+// is drawn (a selection can hold one back; reading history above leaves it out of view). On
+// screen is rendered, not just selected: a full-screen chat hides the pane behind it.
+const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty && following();
 const noteChord = () => { if (showsLatest(active)) seenChord = [active, liveQuestion]; }; // "" too: a newer frame unparsed
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
 function paintCapture(force = false) {
@@ -1865,8 +1866,9 @@ function paintCapture(force = false) {
   if (earlier.top === earlier.end && !earlier.busy && follow) earlier.top = earlier.end = top;
   if (!follow && !force && earlier.end < top && !backingOff()) { loadEarlier(); return; }
   paintLines(lines);
-  paintedFrame = latestFrame; shownTop = top; shown = lines; noteChord();
+  paintedFrame = latestFrame; shownTop = top; shown = lines;
   if (follow) scroll.scrollTop = scroll.scrollHeight;
+  noteChord();
   loadEarlier();
 }
 function resetEarlier(top = 0, screen = "") {
@@ -2002,7 +2004,7 @@ async function streamTerminal(id, signal) {
       // since only a full answer says how rows are numbered now.
       const query = new URLSearchParams({ frame: latestGeometry[1] ? frame : "" });
       if (liveSession) query.set("session", liveSession);
-      if (liveQuestion) query.set("question", liveQuestion); // so a new one ends the hold
+      query.set("question", liveQuestion); // so a new one ends the hold
       const data = await request(`${paneUrl(id, "live")}?${query}`, { signal }, LONG_POLL_TIMEOUT_MS);
       if (signal.aborted) return;
       frame = data.frame || "";
@@ -2308,12 +2310,12 @@ async function answer(id, option, index, offer = false) {
   // behind by a stream that ran ahead, waits.
   const chord = body && !body.literal;
   const tap = chord && chordTap(q, seenChord[0] === id ? seenChord[1] : "", showsLatest(id));
-  // Either way a fresh parse is asked for: a look made before a timer moved the screen
-  // left a card whose token no frame will pair with again until the pane is read anew.
+  // A terminal on screen that pairs its frame with another token asks for a fresh parse.
   if (tap === "look") { leaveChatFull(); navigate(id, "terminal"); }
+  if (tap === "changed") post(paneUrl(id, "reread")).catch(() => {});
   if (chord && tap !== "send") {
     notice(tap === "look" ? "Check the command on screen, then tap again." : CHANGED);
-    post(paneUrl(id, "reread")).catch(() => {}); startState(); return settle(false);
+    startState(); return settle(false);
   }
   if ((cursor || !body) && active !== id) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.

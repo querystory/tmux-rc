@@ -1321,7 +1321,7 @@ async def live_frame(
     request: Request = None,
     frame: str = "",
     session: str = "",
-    question: str = "",
+    question: str | None = None,
 ):
     """One long-poll round: the client sends the hash of the frame it's showing and
     we answer with a newer colored frame, or {frame: same} after ~25s of no change
@@ -1356,7 +1356,10 @@ async def live_frame(
         h = tmux.frame_id(text, top, screen)  # full digest: a truncated hash could collide
         # a changed frame onto the client's hash and stall the stream
         changed = h != frame
-        if changed or token != (question or None) or time.monotonic() >= deadline:
+        # `question`: the key question token the client holds ("" for none). A tab from
+        # before it never sends one, and keeps its hold.
+        news = question is not None and token != (question or None)
+        if changed or news or time.monotonic() >= deadline:
             _emit_live_round(
                 request,
                 pane_id,
