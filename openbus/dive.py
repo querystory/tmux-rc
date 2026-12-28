@@ -129,7 +129,9 @@ class Gate:
                     {"detail": "Not allowed: you tapped Cancel, or the Dive ended"}, 403)
             await self.app(scope, replay, noted)
             if status < 300 and verdict == "typed":
-                await self.dive.sent(path, fields)
+                pane, said = _on_pane(path)[0], _said(fields)
+                await self.dive.tell({"type": "typed", "pane_id": pane, "label": pane,
+                                      "text": said, "payload": said, "submitted": True})
         finally:
             if not end.done():
                 end.set_result(None if status < 300 else f"tmux-rc refused it ({status})")
@@ -366,23 +368,15 @@ class Dive:
         if method in ("GET", "HEAD"):  # a file has nowhere to go here, all of tmux-rc's least
             return "refuse" if path == "/api/export" or (
                 ("download", "") in fields and path.startswith("/scratch/")) else "read"
-        # A message in the very words this Dive just typed into the box (_do), which the user
-        # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
-        # and is asked about, as are a password, a file, and any key press.
-        # Only to the agent open on screen, so the user sees who gets it. Leaving that forgets
-        # the words, as does any click but on the box's own Send, whoever makes it (click).
+        # The very words this Dive just typed (_do), sent from that box (click) to the agent on
+        # screen, so the user sees who gets them. A button's message (Merge, an offer, a canned
+        # reply) looks the same and is asked about, as are a password, a file and a key press.
         said, showing = _said(fields), parse_qs(urlsplit(self.at).fragment).get("pane")
         if what == "compose" and said and said == self.typed and showing == [pane] and (
                 {k for k, _ in fields} <= {"text", "birth"}):
             self.typed = ""
             return "typed"
         return "ask"
-
-    async def sent(self, path: str, fields: list) -> None:
-        """Show the user a message that reached its agent."""
-        pane, said = _on_pane(path)[0], _said(fields)
-        await self.tell({"type": "typed", "pane_id": pane, "label": pane, "text": said,
-                         "payload": said, "submitted": True})
 
     async def allowed(self, method: str, path: str, fields: list, receive, end) -> bool:
         """The user's answer to one held request; False if the page gave up on it."""
