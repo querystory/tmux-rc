@@ -499,9 +499,10 @@ export class Composer {
     if (!waiting.length) return;
     const lastJob = waiting.at(-1); // its owner is this composer, or the one the draft moved to
     const deadline = Date.now() + PASTE_DEADLINE_MS; // no image starts after it
-    let failed = 0, tooLarge = 0;
+    let failed = 0, tooLarge = 0, late = 0;
     // A cancelled image (its chip removed) never counts; a failed one leaves its alt text.
     const loadOne = (job) => downloadGate(async () => {
+      if (Date.now() > deadline) { const owner = settle(job); if (owner) { late++; owner.drop(job.placeholder); } return; }
       let res, err;
       try { res = await fetchPastedImage(job.src, { signal: job.ctl.signal }); } catch (e) { err = e; }
       const owner = !job.ctl.signal.aborted && settle(job);
@@ -527,13 +528,18 @@ export class Composer {
     };
     // One notice for the whole paste: each kind of image left out, and why.
     fill().then(() => {
-      const { owner } = lastJob, late = Date.now() > deadline;
-      let left = 0;
-      for (const job of waiting) if (job.owner.pending.has(job.placeholder)) { left++; job.owner.drop(job.placeholder); }
+      const { owner } = lastJob, past = Date.now() > deadline;
+      let over = 0;
+      for (const job of waiting) {
+        if (!job.owner.pending.has(job.placeholder)) continue;
+        if (past) late++; else over++;
+        job.owner.drop(job.placeholder);
+      }
       const count = (n, one, many) => n === 1 ? one : many.replace("#", n);
       const why = [
-        (capped || (left && !late)) && limitMessage(owner.max, owner.images),
-        left && late && count(left, "A pasted image took too long; not attached.", "# pasted images took too long; not attached."),
+        over && limitMessage(owner.max, owner.images),
+        capped && `Only the first ${PASTE_CANDIDATES} images of a paste are tried; paste a smaller selection for the rest.`,
+        late && count(late, "A pasted image took too long; not attached.", "# pasted images took too long; not attached."),
         tooLarge && count(tooLarge, "A pasted image was too large; not attached.", "# pasted images were too large; not attached."),
         failed && count(failed, "Could not load 1 pasted image (copy it directly if it needs sign-in).", "Could not load # pasted images (copy them directly if they need sign-in)."),
       ].filter(Boolean).join(" ");

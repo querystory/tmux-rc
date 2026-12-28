@@ -447,13 +447,14 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
         {"src": "https://cdn.example.org/p.png?v=a/", "alt": ""},
     ]
     assert fetch_image.parse_paste_html("<p>No images here</p>") == []
-    # Inline white-space decides whether line breaks and indents are kept, and is inherited.
-    for style, kept in (("white-space: pre-wrap", True), ("white-space-collapse: preserve", True),
-                        ("white-space: normal", False)):
-        styled = f'<div style="{style}"><span>if a:\n  b</span></div>'
-        assert fetch_image.parse_paste_html(styled, include_text_only=True) == [
-            {"text": "if a:\n  b" if kept else "if a: b"},
-        ]
+    # Inline white-space decides whether line breaks and spaces are kept, and is inherited.
+    for style, text in (("white-space: pre-wrap", "if a:\n  b  c"),
+                        ("white-space-collapse: preserve", "if a:\n  b  c"),
+                        ("white-space: pre-line", "if a:\nb c"),
+                        ("white-space-collapse: preserve-breaks", "if a:\nb c"),
+                        ("white-space: normal", "if a: b c")):
+        styled = f'<div style="{style}"><span>if a:\n  b  c</span></div>'
+        assert fetch_image.parse_paste_html(styled, include_text_only=True) == [{"text": text}]
     collapsed_pre = '<pre style="white-space: normal">a\n  b</pre>'
     assert fetch_image.parse_paste_html(collapsed_pre, include_text_only=True) == [{"text": "a b"}]
     cid = fetch_image.parse_paste_html(

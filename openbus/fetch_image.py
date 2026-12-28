@@ -269,10 +269,11 @@ _LINE_TAGS = frozenset({
     "div", "li", "tr", "table", "section", "article", "header",
     "footer", "figure", "figcaption", "dt", "dd", "ul", "ol",
 })
-# Inline white-space (or white-space-collapse, which Chrome copies) -> whether it is kept.
+# Inline white-space (or white-space-collapse, which Chrome copies) -> whether it is kept:
+# all of it, none, or only the line breaks ("lines").
 _KEEPS_SPACE = {
-    **dict.fromkeys(("pre", "pre-wrap", "pre-line", "break-spaces",
-                     "preserve", "preserve-breaks"), True),
+    **dict.fromkeys(("pre", "pre-wrap", "break-spaces", "preserve"), True),
+    **dict.fromkeys(("pre-line", "preserve-breaks"), "lines"),
     **dict.fromkeys(("normal", "nowrap", "collapse"), False),
 }
 _DATA_MIMES = frozenset({
@@ -290,6 +291,13 @@ _AUTO_CLOSE = {
     "dd": (frozenset({"dt", "dd"}), frozenset({"dl"})),
     "p": (frozenset({"p"}), frozenset({"table", "td", "th", "li", "blockquote", "div"})),
 }
+
+
+def _squeeze_lines(s: str) -> str:
+    """Text as pre-line shows it: breaks kept, each run of spaces one, none beside a break."""
+    lines = [" ".join(line.split()) for line in s.split("\n")]
+    lead = " " if s[:1] in " \t" and lines[0] else ""
+    return lead + "\n".join(lines) + (" " if s[-1:] in " \t" and lines[-1] else "")
 
 
 def _css_val(val: str) -> str:
@@ -376,8 +384,8 @@ class _PasteParser(HTMLParser):
     def _hidden(self) -> bool:
         return bool(self.stack and self.stack[-1][1])
 
-    def _in_pre(self) -> bool:
-        return bool(self.stack and self.stack[-1][2])
+    def _in_pre(self) -> bool | str:
+        return self.stack[-1][2] if self.stack else False
 
     def _rstrip_chunks(self) -> None:
         while self.chunks:
@@ -411,6 +419,7 @@ class _PasteParser(HTMLParser):
         if not clean:
             return
         if self._in_pre():
+            clean = _squeeze_lines(clean) if self._in_pre() == "lines" else clean
             self._flush_breaks()
             self.chunks.append(clean)
             self.started, self.line_start = True, clean.endswith("\n")
