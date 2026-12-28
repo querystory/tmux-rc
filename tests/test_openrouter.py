@@ -266,9 +266,15 @@ def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypat
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
     s.said("user", "run the check", 0, new=True)
+    with pytest.raises(G.ProviderError, match="handoff_without_a_time"):
+        s.handed_off(handed("d1", None))
+
+    async def late(_seconds, sleep=asyncio.sleep):
+        await sleep(0.5)  # a busy loop wakes past both the deadline and the settling time
+    monkeypatch.setattr(G.asyncio, "sleep", late)
 
     async def go():
-        assert await s._request(900) is None  # still inside the settling time at the deadline
+        assert await s._request(900) is None  # not settled by the deadline
         s.said("user", " in staging", 500, new=False)  # its own late words, not the next one's
         s.said("user", "what changed?", 1000, new=True)
         s.SETTLED_SECONDS = 0

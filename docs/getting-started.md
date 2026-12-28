@@ -21,8 +21,8 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 Open `http://127.0.0.1:18030/m` on that machine. The key powers the parse model (Gemini
 Flash Lite) behind pane summaries, Needs-you answers and copy blocks, and turns on chat and
-voice. The text of your panes then goes through OpenRouter to Google and, in a voice call,
-OpenAI.
+voice. The text of your panes then goes through OpenRouter to Google; in a voice call, what you
+say and what is said back goes to OpenAI too.
 
 No key? `TMUXRC_NO_LLM=1` in its place runs heuristics-only: basic
 activity and prompt detection, no summaries or answers.
@@ -30,7 +30,8 @@ activity and prompt detection, no summaries or answers.
 ## Use your own provider keys directly
 
 To keep your panes' text off OpenRouter, give tmux-rc a provider's own key. Any one of them
-set, and nothing goes to OpenRouter, even if its key is set too:
+set, and nothing goes to OpenRouter, even if its key is set too. Again in a terminal outside
+tmux, so no pane shows the keys:
 
 ```bash
 export GEMINI_API_KEY=your-key       # summaries, answers and chat

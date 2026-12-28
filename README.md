@@ -31,7 +31,8 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 Then open <http://127.0.0.1:18030> in a browser on that machine. That one key turns on
 everything that needs a model: summaries, detected questions with answers you tap, chat, and
 voice with GPT-Live 1.2. The text of every pane on this tmux server then goes through
-OpenRouter to the model that reads it (Google's Gemini; in a voice call, OpenAI too).
+OpenRouter to the model that reads it, Google's Gemini. In a voice call, what you say and what
+is said back goes to OpenAI too.
 
 Nothing to watch yet? `tmux new -d -s work` starts a session. `uvx` comes with
 [`uv`](https://docs.astral.sh/uv/), and the [clone install](#install-it-from-a-clone) below
@@ -52,7 +53,7 @@ even if its key is set too.
 
 Chat and voice also want `TMUXRC_LIVE_MODE=1` here. `ANTHROPIC_API_KEY` or Azure OpenAI add
 more models to them, and any [compatible endpoint](#config-env), a local one included, can do
-the reading. For example:
+the reading. For example, again in a terminal outside tmux:
 
 ```bash
 export GEMINI_API_KEY=your-key OPENAI_API_KEY=your-key TMUXRC_LIVE_MODE=1

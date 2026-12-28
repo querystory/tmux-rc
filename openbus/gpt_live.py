@@ -573,8 +573,11 @@ class Relayed(Session):
             self.dialog.append((start, role, f"\n{words}" if new else words, time.monotonic()))
 
     def handed_off(self, event):
+        at = event.get("offset_ms")
+        if type(at) not in (int, float):  # whose words are whose can't be told from here on
+            raise ProviderError({"code": "handoff_without_a_time"})
         try:
-            self.work.put_nowait((event["delegation"]["id"], event.get("offset_ms", 0), ()))
+            self.work.put_nowait((event["delegation"]["id"], at, ()))
         except asyncio.QueueFull:
             raise ProviderError({"code": "terminal_queue_full"}) from None
 
@@ -584,7 +587,7 @@ class Relayed(Session):
         def settled():
             landed = [when for start, role, words, when in self.dialog
                       if role == "user" and start < at and words.strip()]
-            return landed and time.monotonic() - landed[-1] >= self.SETTLED_SECONDS
+            return landed and min(time.monotonic(), deadline) - landed[-1] >= self.SETTLED_SECONDS
 
         deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
         while not (whole := settled()):
