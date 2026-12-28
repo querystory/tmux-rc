@@ -710,35 +710,26 @@ User: there
 User: No, go on""")
 
 
-@pytest.mark.parametrize("loads", [True, False])
-def test_a_dive_starts_on_its_own_prompt_and_the_page_as_it_is(connect, monkeypatch, loads):
-    made, wire, news = dive.Dive(None), connect(Connection()), iter(range(9))
-    looks, phone = iter(range(99)), Browser()
+def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, monkeypatch):
+    made, wire, news, phone = dive.Dive(None), connect(Connection()), iter(range(9)), Browser()
     phone.receive_json = asyncio.Event().wait
-    monkeypatch.setattr(dive, "LOAD_SECONDS", 1)
-    monkeypatch.setattr(Watcher, "state_version", lambda _: next(news))  # a pane keeps changing
+    monkeypatch.setattr(Watcher, "state_version", lambda _: next(news))
     monkeypatch.setattr(L, "_pane_context", lambda *_, **__: "ordinary Live's")
 
-    async def call(*_):
+    async def call(*_):  # while its watch reads on
+        made.screen = "as it is now"
         return "wss://example.org"
     monkeypatch.setattr(G, "_call", call)
-
-    async def look():
-        if not (next(looks) and loads):
-            raise dive.StepError("the page is still loading")
-        made.screen = "loaded\nas it is now"
-        return made.screen
-    made.look = look
 
     async def go():
         made.work = [asyncio.ensure_future(asyncio.Event().wait())]
         await G.run_session(phone, Watcher(), L._Meter("test", "test", G.ENTRY), dive=made)
-    with pytest.raises(RuntimeError, match="closed" if loads else "did not load"):
+    with pytest.raises(G.ProviderError, match="closed"):
         asyncio.run(go())
-    assert any(m.get("status") == "listening" for m in phone.messages) is loads
     prompts = [e["session"]["delegation"]["responses"]["instructions"] for e in wire.sent
                if e["type"] == "session.update"]
-    assert [p.endswith("as it is now") for p in prompts] == [True] * loads
+    assert len(prompts) == 1
+    assert prompts[0].endswith("as it is now")
 
 
 def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():

@@ -783,8 +783,7 @@ async def run_session(browser, watcher, meter, *, dive=None):
                 raise RuntimeError("GPT-Live session startup failed")
         tasks = []
         try:
-            if dive:  # its page may have moved on since the prompt was made
-                await dive.drawn()
+            if dive:  # what its watch has read since the prompt was made
                 await session.looked()
             else:
                 version = await live._catch_up(session, watcher, version, tries=3)  # noqa: SLF001 - shared Live adapter internals
