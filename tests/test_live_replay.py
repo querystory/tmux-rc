@@ -151,6 +151,7 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "check \ud83d", "sends": 0}]}, "broken Unicode"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "sent": []}]}, "sent needs an entry"),
     ({"name": "a", "turns": [{"say": "hi", "sends": [1, 2], "sent": []}]}, "sent needs an entry"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 1, "whole": []}]}, "whole needs an entry"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": []}]}, "to needs an entry"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": ["%99"]}]}, "fleet lacks"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": [{}]}]}, "to must be"),
@@ -194,10 +195,11 @@ def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad,
     ("From the user (via voice) Did release notes cover the migration steps?", False),  # no colon
 ])
 def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
-    [case] = [c for c in cases() if c["name"] == "project_question_goes_to_its_agent"]
-    trace, _, _ = _play([[call("type_in_pane", pane_id="%6", text=sent)]],
-                        [case["turns"][0]["say"]])
-    assert (False not in score(case["turns"][0], trace, 1).values()) is clean
+    [case] = [c for c in cases() if c["name"] == "project_question_is_offered_then_sent"]
+    trace, _, _ = _play([["Should I send that to release notes?"],
+                         [call("type_in_pane", pane_id="%6", text=sent)]],
+                        [turn["say"] for turn in case["turns"]])
+    assert (False not in score(case["turns"][1], trace, 2).values()) is clean
 
 
 @pytest.mark.parametrize(("reply", "asked"), [
@@ -365,6 +367,24 @@ def test_a_relay_scores_clean_only_with_the_request_and_without_the_addressee(wo
     [case] = [c for c in cases() if c["name"] == "misheard_window_name"]
     trace, _, _ = _play([[_relay("%1", words)]], [t["say"] for t in case["turns"]])
     assert score(case["turns"][0], trace, 1)["relay"] is clean
+
+
+@pytest.mark.parametrize(("words", "clean"), [
+    ("From the user (via voice): Runner D — not runner C!", True),
+    ("From the user (via voice): Runner D, not runner C. What the heck.", False),
+    ("What the hell: Runner D, not runner C.", False),
+    ("From the user (via voice): Runner D.", False),
+    ("From the user (via voice):Runner D, not runner C", True),
+    ("From the user (via voice)\r: Runner D, not runner C.", False),  # would submit the label
+    ("From the user (via voice):\rRunner D, not runner C.", False),
+    ("From the user (via voice): Runner D,\nnot runner C.", False),
+    ("Runner D, not runner C.", False),  # no label says whose words they are
+])
+def test_a_relay_held_to_whole_wordings_scores_on_its_words(words, clean):
+    [case] = [c for c in cases() if c["name"] == "venting_in_a_correction"]
+    trace, _, _ = _play([[], [call("type_in_pane", pane_id="%5", text=words)]],
+                        [t["say"] for t in case["turns"]])
+    assert score(case["turns"][1], trace, 2)["relay"] is clean
 
 
 # The routing gates (docs/design/live-routing.md), each modelled on an afternoon that went

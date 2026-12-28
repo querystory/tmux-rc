@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from openbus import gpt_live as G
 from openbus import live as L
 from openbus import live_record, server
+from tests.test_live_mode import _ScriptedWS
 
 
 class Watcher:
@@ -357,6 +358,44 @@ def test_a_fleet_snapshot_replaces_the_backends_pane_state_instead_of_piling_up(
                for e in sent if e["type"] == "session.update"]
     assert len(prompts) == 2 and all(p.endswith(G.BACKEND_PROMPT) for p in prompts)
     assert '"quarry"' in prompts[1] and '"orchard"' not in prompts[1]
+
+
+def test_a_reconnect_hands_the_backend_what_it_read_and_sent(monkeypatch):
+    """A tunnel drop started a new voice session that no longer knew which page it had read;
+    the phone's transcript, a line per tool call among it, is in the backend's instructions
+    before restore returns (so before the next turn), and stays through later snapshots."""
+    pages = iter(["", "orchard-plan"])
+    monkeypatch.setattr(G.live, "_scratch_index", lambda w: next(pages))
+
+    async def run():
+        s = session()
+        assert await s.restore([{"role": "user", "text": "what does the plan page say?"},
+                                {"role": "tool", "text": "read_scratch orchard-plan: ok"}]) == 2
+        sent = len(s.ws.sent)
+        await s.send_context("[tmux update] current pane state: later")  # a new page
+        assert await s.restore([{"role": "user", "text": "again"}]) == 0  # once a connection
+        return sent, [e["session"]["delegation"]["responses"]["instructions"]
+                      for e in s.ws.sent if e["type"] == "session.update"]
+
+    sent, prompts = asyncio.run(run())
+    assert sent == 1 and len(prompts) == 2 and "orchard-plan" in prompts[1]
+    assert all('Tool call: "read_scratch orchard-plan: ok"' in p for p in prompts)
+
+
+def test_a_turn_right_after_a_reconnect_reaches_the_backend_after_the_history():
+    """The phone resumes and, at once, sends the turn it held: the daemon reads the turn only
+    once the restored history is in the backend's instructions, then tells the phone."""
+    async def run():
+        s = session()
+        phone = _ScriptedWS([
+            {"action": "resume", "transcript": [{"role": "tool", "text": "read_pane work: ok"}]},
+            {"action": "text", "text": "and now?"}, {"action": "stop"}])
+        await L._client_actions(phone, s, s.meter, lambda: None)
+        return phone.sent, [e["type"] for e in s.ws.sent]
+
+    phone, provider = asyncio.run(run())
+    assert provider == ["session.update", "response.item.create", "response.create"]
+    assert phone[0] == {"type": "restored"}
 
 
 def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):

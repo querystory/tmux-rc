@@ -121,7 +121,7 @@ def _passed(turns: list[dict]) -> bool:
 
 
 # The checks score() reads; any other key in a turn would pass unchecked, so it is refused.
-_CHECKS = {"to", "carries", "omits", "answer", "sent", "unsaid", "snoozes"}
+_CHECKS = {"to", "carries", "omits", "answer", "sent", "unsaid", "whole", "snoozes"}
 
 
 def _utf8(text: str) -> bool:
@@ -193,7 +193,8 @@ def _invalid(every: list) -> str | None:
                     and all(map(hours, snoozes.values()))):
                 return f"{where}: snoozes must map the replay's windows to hours or null"
             for key in _CHECKS & set(t) - {"snoozes"}:  # a {pane: hours} map, not a list
-                if key in ("sent", "to") and not t[key] and (sends if count(sends) else sends[0]):
+                if (key in ("sent", "to", "whole") and not t[key]
+                        and (sends if count(sends) else sends[0])):
                     return f"{where}: {key} needs an entry when the turn must send"
                 if not (isinstance(t[key], list) and all(map(words, t[key]))):
                     return f"{where}: {key} must be a list of strings"
