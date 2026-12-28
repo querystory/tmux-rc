@@ -14,7 +14,6 @@ minimal dict (idle vs running) so the pipe never breaks.
 
 from __future__ import annotations
 
-import difflib
 import hashlib
 import json
 import logging
@@ -1041,29 +1040,12 @@ def _with_prior(text: str, prior: list[str]) -> str:
     sees the trajectory. This keeps classification STABLE when content trickles in one
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
     material to describe what JUST happened. Prompt tokens are cheap, so this is nearly
-    free. The LAST block is the current screen — the one to report state for.
-    The newest earlier frame goes whole (the scrolled-back rule needs it to vouch for
-    what was live) unless it equals the current one; older frames keep only the lines
-    their successor no longer shows. Split on newlines alone, as splitlines() also
-    breaks on the record separator that opens tmux's markers."""
+    free. The LAST block is the current screen — the one to report state for. A frame
+    identical to the one after it adds nothing (an idle pane repeats itself), so it is left
+    out; any other frame goes whole, so a scrolled-back pane keeps what was live."""
     frames = [*prior, text]
-    blocks: list[str] = []
-    for i, prev in enumerate(prior):
-        old, new = prev.split("\n"), frames[i + 1].split("\n")
-        if i == len(prior) - 1:
-            lines, label = ([] if prev == text else old), ""
-        else:
-            lines, label = [
-                line
-                for tag, i1, i2, _, _ in difflib.SequenceMatcher(
-                    None, old, new, autojunk=False,
-                ).get_opcodes()
-                if tag in ("delete", "replace")
-                for line in old[i1:i2]
-            ], " — lines no longer on screen"
-        if any(line.strip() for line in lines):
-            delta = "\n".join(lines)
-            blocks.append(f"[earlier frame -{len(prior) - i}{label}]\n{delta}")
+    blocks = [f"[earlier frame -{len(prior) - i}]\n{p}"
+              for i, p in enumerate(prior) if p != frames[i + 1]]
     if not blocks:
         return text
     blocks.append(f"[current frame — report state for THIS one]\n{text}")

@@ -121,8 +121,9 @@ operational guardrails for real multi-agent fleets:
   and plain-text `one_sentence()` calls are untouched). Set `TMUXRC_LLM_CACHE=0` (`false`,
   `off`, `no`) to disable for A/B comparison against the GCP billing export.
 - **Multi-cache keying**: entries are keyed by `(provider, project, location, model,
-  sha256(system))`, so agent-specific prompt variants, `TMUXRC_SUMMARY_LANGUAGE`, and
-  model overrides each keep an isolated cache without invalidating one another.
+  sha256(system))`, so `TMUXRC_SUMMARY_LANGUAGE` and model overrides each keep an isolated
+  cache without invalidating one another. The parser's system prompt is the same for every
+  pane: notes for one agent or screen ride the payload, so all panes share one entry.
 - **Non-blocking background lifecycle**: `caches.create` and `caches.update` run on a
   small bounded daemon pool isolated from the generation concurrency semaphore, so a slow
   or stalled cache RPC never adds latency to pane reads, starves generation slots, or arms
