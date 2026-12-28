@@ -324,12 +324,9 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: leaveRestore });
-// A spent offer leaves Restore: in place while the page opened over it (setUrl) is still ahead, so Forward
-// reaches it. The Navigation API sees whether it is; without it, the mark is all there is.
-function leaveRestore() {
-  const nav = globalThis.navigation, ahead = nav?.entries()[nav.currentEntry.index + 1]?.url;
-  if (page === "restore") history.state?.under && (!nav || ahead && parseHash(new URL(ahead).hash).open) ? navigate(null, "dashboard", { mode: "replace" }) : closePage();
-}
+// A spent offer turns its Restore into the dashboard in place, not a Back (as its own Back button is), so
+// Forward always still leads on, past whatever was opened over it or after it.
+function leaveRestore() { if (page === "restore") navigate(null, "dashboard", { mode: "replace" }); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -359,13 +356,7 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) 
   chips: () => [...WIDE.matches ? filter.map((f) => ["State", f, SHOW[f]]) : [], ...scope.tools.map((t) => ["Agent", `agent:${t}`, t])],
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
-// Every move the app makes. A push marks the entry it leaves `under` when what it adds is a scratch page
-// over it (viewScratch's `viewer`), and clears it otherwise, as that drops the page that was ahead.
-const setUrl = (url, how, state) => {
-  if (how === "push") history.replaceState({ ...history.state, under: !!state?.viewer }, "");
-  history[`${how}State`](state, "", url);
-};
-const writeHash = (next, how = "replace", state = history.state) => setUrl(next ? `#${next}` : location.pathname + location.search, how, state);
+const writeHash = (next, how = "replace", state = history.state) => history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
@@ -484,8 +475,7 @@ function route() {
   const opening = scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
-  // Back to an offer known spent: left at once from under a page (offline too), else asked again, which closes it.
-  if (page === "restore" && page !== wasPage && restore.spent()) history.state?.under ? queueMicrotask(leaveRestore) : restore.refresh();
+  if (page === "restore" && page !== wasPage && restore.spent()) queueMicrotask(leaveRestore); // Back or Forward to an offer known spent, offline too
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {
@@ -2356,7 +2346,7 @@ function cursorIO(id, committed) {
   // must not rely on. And question() reports nothing once `active` has moved off that
   // pane, which STOPS the walk: a picker the user has navigated away from should not go on
   // being driven, let alone committed, out of sight.
-  const pane = () => (active === id ? panes.find((p) => p.pane_id === id) : null);
+  const pane = () => (active === id && !viewer.open ? panes.find((p) => p.pane_id === id) : null); // a page over it is out of sight too
   // What /send holds a step to: the picker screen q was read off. No pane birth is needed:
   // another pane under a recycled id refuses unless it shows that very screen, and then
   // the key does exactly what the walk computed. With no digest (classify grounded no
@@ -3530,7 +3520,7 @@ window.addEventListener("hashchange", route);
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
 const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
-  setUrl(url, how, how === "replace" ? history.state : null); route();
+  history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
 };
 // iOS opens a declarative push's address (push.py) only to start the app: tapped while the
 // home-screen app runs, in view or behind another app, it leaves the app on its screen, and

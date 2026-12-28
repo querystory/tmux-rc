@@ -10,7 +10,7 @@ const PANE = "#pane=%255", GALLERY = "#view=scratch", LINK = '#overview a[href$=
 
 for (const [engine, browse] of Object.entries(demo?.ENGINES || { chromium: null }))
 test(`${engine}: leaving a scratch page returns to where it was opened`, { skip: !demo && "no Playwright" }, async (t) => {
-  const api = await demo.startDemo(undefined, {}, browse).catch((e) => engine === "chromium" || process.env.PLAYWRIGHT_WEBKIT_WS ? Promise.reject(e) : t.skip(`no ${engine}`));
+  const api = await demo.startDemo(undefined, {}, browse).catch((e) => engine === "chromium" || process.env.PLAYWRIGHT_WEBKIT_WS || process.env.CI ? Promise.reject(e) : t.skip(`no ${engine}`));
   if (!api) return;
   const at = (page) => page.evaluate(() => ({ hash: location.hash, reading: document.getElementById("scratch-viewer").open, top: document.getElementById("overview").scrollTop }));
   const open = (hash, prepare) => api.open(demo.PHONE, "light", hash, undefined, async (page) => {
@@ -71,7 +71,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     });
     for (const way of ["its Back", "the browser's Back", "the browser's Back, without the Navigation API, offline"]) await t.test(`a Restore offer spent under it leaves the page open, over the dashboard: ${way}`, async () => {
       let spent = false, offline = false;
-      const page = await open(PANE, async (p) => { // Restore opened from a pane, so a Back to it shows
+      const page = await open("#view=dashboard", async (p) => {
         if (way.includes("without")) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
         await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
@@ -88,10 +88,9 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await (ways[way] || ways["the browser's Back"])(page);
       await left(page, "#view=dashboard");
       if (way !== "its Back") { await page.evaluate(() => history.forward()); await reading(page); } // past the spent offer's entry
-      else { await page.evaluate(() => history.back()); await page.waitForFunction((h) => location.hash === h, PANE); } // no page ahead now: one Back to the pane
       await page.context().close();
     });
-    for (const nav of ["", ", without the Navigation API"]) await t.test(`a Restore offer spent after its page was left for another view closes back to where Restore was opened${nav}`, async () => {
+    for (const nav of ["", ", without the Navigation API"]) await t.test(`a Restore offer spent after another view was opened from it turns into the dashboard, and Forward still reaches that view${nav}`, async () => {
       let spent = false;
       const page = await open(PANE, async (p) => {
         if (nav) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
@@ -106,7 +105,8 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.evaluate(() => document.getElementById("prs-tab").click()); await page.waitForFunction(() => location.hash === "#view=prs"); // drops the page ahead
       await page.evaluate(() => history.back()); await page.waitForFunction(() => location.hash === "#view=restore");
       spent = true; await refresh(page);
-      await page.waitForFunction((h) => location.hash === h, PANE);
+      await page.waitForFunction(() => location.hash === "#view=dashboard");
+      await page.evaluate(() => history.forward()); await page.waitForFunction(() => location.hash === "#view=prs");
       await page.context().close();
     });
     for (const way of ["its Back", "its Back, once its page moved, without the Navigation API"]) await t.test(`a page over a pane pauses its activity until it closes: ${way}`, async () => {

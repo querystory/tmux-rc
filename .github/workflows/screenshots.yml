@@ -62,6 +62,7 @@ jobs:
         with:
           packages: fonts-liberation
       - run: make screenshots-diff BASE="$(git rev-parse --short HEAD^1)"
+      - run: node ~/.cache/tmux-rc/playwright/node_modules/playwright/cli.js install --with-deps webkit  # test_scratch_back also runs in Safari's engine
       - run: node --test tests/test_working_logo.mjs tests/test_hidden_render.mjs tests/test_failed_send.mjs tests/test_scratch_updating.mjs tests/test_scratch_back.mjs  # the test job has no browser and skips them
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
