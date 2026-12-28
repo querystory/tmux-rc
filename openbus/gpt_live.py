@@ -305,22 +305,20 @@ class Session:
         # into the voice model's small context window or repeating unchanged panes. One
         # hint per update: after a restart every pane is parsed afresh, and a hint each
         # overran GPT-Live's pending appends (too_many_pending_appends) and ended the call.
-        # Whole notices are packed into it; one that does not fit stays unmarked, so the
-        # next update carries it.
-        hints, sent = self._hints(), []
-        for pane in [*hints, *(self.pane_hints.keys() - hints.keys())]:
-            if self.pane_hints.get(pane) == (hint := hints.get(pane)):
-                continue
-            note = hint or f"[tmux update] Pane {pane} is no longer present."
-            if sent and len("\n\n".join([*sent, note]).encode()) > 480:
-                continue
-            sent.append(note)
-            if hint is None:
-                del self.pane_hints[pane]
-            else:
-                self.pane_hints[pane] = hint
-        if sent:
-            await self._hint("\n\n".join(sent).encode()[:480].decode("utf-8", errors="ignore"))
+        # What does not fit is counted, not carried: the backend's prompt has every pane.
+        hints = self._hints()
+        news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
+            f"[tmux update] Pane {pane} is no longer present."
+            for pane in self.pane_hints.keys() - hints.keys()]
+        self.pane_hints = hints
+        text, left = "", len(news)
+        for note in news:
+            if text and len(f"{text}\n\n{note}".encode()) > 420:
+                text += f"\n\n[tmux update] {left} more panes changed."
+                break
+            text, left = f"{text}\n\n{note}".lstrip(), left - 1
+        if text:
+            await self._hint(text.encode()[:480].decode("utf-8", errors="ignore"))
 
     def _hints(self):
         # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane
@@ -329,7 +327,7 @@ class Session:
         block = live._pane_block  # noqa: SLF001 - shared Live adapter internals
         return {
             d["pane_id"]: "[tmux update] " + block({**d, "idle_seconds": None}, None, digest)
-            for d in sorted(digest, key=lambda d: not d.get("needs_you"))  # first, never cut
+            for d in sorted(digest, key=lambda d: not d.get("needs_you"))  # they lead a hint
         }
 
     async def _hint(self, content):
