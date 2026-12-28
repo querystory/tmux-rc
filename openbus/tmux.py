@@ -1198,10 +1198,9 @@ _CELL_RE = re.compile(_ANSI.pattern + "|.")
 _TRAILING_BLANK = re.compile(r"[ \t]+(?=(?:" + _SGR.pattern + r"|[ \t])*$)")
 
 
-# The watcher captures every pane every tick, nearly all unchanged, and reading a screen (here
-# and in watcher._screen_print) walks it a character at a time: so the last readings are kept.
-# More of them than a big fleet has panes, or the oldest would go just before its turn; only
-# of a tick's captures, since the 800 rows a first summary reads would add up, read once.
+# What the watcher captures is nearly always unchanged, and reading a screen (here and in
+# watcher._screen_print) walks it a character at a time: so the last readings are kept, more
+# than a big fleet has panes, and only screens of modest size.
 SCREENS_KEPT = 256
 SCREEN_MAX = 1 << 16  # bytes it holds: one emoji makes every character take four
 
