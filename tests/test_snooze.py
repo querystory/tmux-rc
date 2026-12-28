@@ -566,8 +566,8 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
         clock[0], w._birth["%4"] = at, "100"
         q = _waiting_state(**card)["question"]
         w._publish_states([{**_waiting_state(**card), "frame": w.frame_fp(screen, q),
-                            "input_generation": w.pane_input_generation("%4")}],
-                          record_history=False)
+                            "input_generation": w.pane_input_generation("%4"),
+                            "state_since": 5.0}], record_history=False)
 
     def send(keys: str, enter: bool = False, *, answer: bool = False) -> None:
         s = w.states[0]
@@ -577,14 +577,14 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
             **({"question": token} if answer else {})})
         assert r.status_code == 200, r.text
 
-    def rows() -> list[tuple]:
-        w._write_asks()
+    def rows() -> list[tuple]:  # as a routine publish leaves them, no flush of their own
         return [(r["asked"], r["ended"], r["here"], r["option"]) for r in h.asks(0, 2e9)]
 
     w = start([pane])
     show(10)
     send("1")  # pressed in the terminal: a keystroke, not an answer
     show(11)
+    assert rows() == [(10, None, 0, None)]
     send("1", answer=True)
     show(20, activity="running", waiting_on=None)
     show(30, prompt="Deploy staging too?")
@@ -592,9 +592,10 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     send("and the docs", enter=True)  # a second reply to it: still one showing
     show(32)  # the first question again: a showing of its own
     send("yes, ship it", enter=True, answer=True)  # guarded, yet words: no key kept
-    show(40, options=["Yes", "No", "Later"])  # new choices under the same prompt
-    w._publish_states([{**w.states[0], "activity": "unknown", "parse_ok": False}],
-                      record_history=False)  # an unread screen
+    show(40, options=["Yes", "No", "Later"])  # new choices, the waiting clock unmoved
+    for drawn in ({"activity": "unknown", "parse_ok": False},  # an unread screen
+                  {"activity": "running", "unconfirmed": {"prompt": "Next?"}}):  # a flicker
+        w._publish_states([{**w.states[0], **drawn}], record_history=False)
     assert rows() == [(10, 20, 1, "1"), (30, 32, 1, None), (32, 40, 1, None),
                       (40, None, 0, None)]
     shown = client.get("/api/history/asks?window=90d").json()["asks"]
@@ -604,18 +605,27 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     w = start([pane])
     show(60, options=["Yes", "No", "Later"])  # still up after the restart: carried on
     send("1", answer=True)
-    w.target = "%9"  # watched alone, a dropped pane may live on
+    monkeypatch.setattr(tmux, "list_panes", lambda: [pane])
+    w.target = "%9"  # watched alone, a pane dropped from view lives on
     w._forget("%4")
-    assert rows()[3:] == [(40, None, 1, "1")]
-    w.target = None
     show(60, options=["Yes", "No", "Later"])
-    w._forget("%4")
+    assert rows()[3:] == [(40, None, 1, "1")]
+    monkeypatch.setattr(tmux, "list_panes", list)
+    w._forget("%4")  # and one tmux no longer lists has closed
+    w._publish_states([], record_history=False)
     assert rows()[3] == (40, 60, 1, "1")
     text = json.dumps(h.asks(0, 2e9))
     assert "Approve deploy?" not in text and "tell me" not in text
 
+    w.target = None
     show(80)  # open when the daemon stops; its pane is gone by the next start
     asyncio.run(w.stop())
     h.record([{"pane_id": "%4", "activity": "waiting"}], "srv-1", 85, births={"%4": "100"})
-    start([])
+    w = start([])
     assert rows()[4] == (80, 85, 0, None)  # its pane's last sight
+    show(90)  # one more left open, whose pane then closes before any read of it
+    asyncio.run(w.stop())
+    w = start([pane])
+    w._forget("%4")
+    w._publish_states([], record_history=False)
+    assert rows()[5][:2] == (90, 90)

@@ -33,11 +33,12 @@ log has one tracker, in the same place and under the same lock that stamps each
 published card's ask identity for the snooze. Every card read from a screen either keeps
 the pane's showing (the same ask), or ends it and, if it asks something new, opens the
 next one at that same moment, so two waits meet and no minute counts twice. A card from
-a screen that could not be read changes nothing, so a failed parse never splits one wait
-in two.
+a screen that could not be read, or one still waiting on its confirming capture, changes
+nothing, so a failed parse or a flicker never splits one wait in two.
 
-The tracker records what happened as a list of events (opened, ended, replied), and the
-tick writes them in order, in one transaction. Each event names its showing by pane and
+The tracker records what happened as a list of events (opened, ended, replied), and
+each publish writes them in order, one writer at a time and in one transaction, so a pane
+whose screen keeps failing holds up no other pane's. Each event names its showing by pane and
 start, so a reply credits exactly the showing it went to: never the question it brings up
 next, nor an earlier showing of the same question. A question shown and answered between
 two writes, a question that comes back, a second reply: each falls out of the order of
@@ -56,9 +57,10 @@ nearest known time to when it went. Counting the downtime as waiting would make 
 overnight reboot look like hours of neglect. On shutdown the events not yet written are
 written; showings still up stay open for the next run.
 
-A daemon watching a single pane cannot tell a closed pane from one it stopped watching,
-so it ends nothing when a pane drops out of its view. The next start with the full
-listing ends whatever closed meanwhile, at its last sight.
+A daemon watching a single pane cannot tell a closed pane from one it stopped watching
+by its absence, so when a pane drops out of its view it asks tmux once whether that pane
+still exists, and at start it lists every pane, not only the watched one. If the start
+cannot read the open rows, the first write tries again before logging anything.
 
 ## Why the table sits outside the migrations
 
