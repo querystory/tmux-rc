@@ -1107,7 +1107,7 @@ async def get_state(v: int | None = None, bg: int | None = None, since: str = ""
     immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
     icon: nobody is looking, so it does not count as a viewer. With an answer's `since`,
     `panes` holds only what changed after that answer and `ids` every pane id in order."""
-    w = app.state.watcher
+    w, asked = app.state.watcher, time.monotonic_ns()  # a since must be older than the ask
     if not bg:
         w.note_deck_poll()
     push = getattr(app.state, "push", None)
@@ -1152,8 +1152,8 @@ async def get_state(v: int | None = None, bg: int | None = None, since: str = ""
         seen[s.get("pane_id")] = last if last and last[0] == j else (j, now)
     _seen.clear()
     _seen.update(seen)
-    boot, _, at = since.partition(":")  # another process's, garbled or later than now: all panes
-    delta = boot == BOOT and at.isascii() and at.isdigit() and len(at) < 20 and int(at) <= now
+    boot, _, at = since.partition(":")  # another process's, garbled or not yet issued: all panes
+    delta = boot == BOOT and at.isascii() and at.isdigit() and len(at) < 20 and int(at) < asked
     return {
         "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
         "since": f"{BOOT}:{now}",

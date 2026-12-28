@@ -209,4 +209,5 @@ def test_a_client_that_sends_back_since_gets_only_the_panes_that_changed(monkeyp
     delta = state({**A, "updated_at": 3}, {**B, "activity": "idle"}, since=delta["since"])
     assert [p["pane_id"] for p in delta["panes"]] == ["%2"]
     for since in ("gone:1", f"{server.BOOT}:²", f"{server.BOOT}:{10**18}"):  # gone, garbled, ahead
-        assert "ids" not in client.get("/api/state", params={"since": since}).json()
+        r = client.get("/api/state", params={"since": since})
+        assert r.status_code == 200 and "ids" not in r.json() and len(r.json()["panes"]) == 3
