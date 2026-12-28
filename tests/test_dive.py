@@ -800,7 +800,8 @@ def test_a_scratch_page_says_how_old_it_is(tmp_path):
         page.write_text("<title>Beans</title>")
         os.utime(page, (made, made))
     (tmp_path / "beans/notes.txt").write_text("written since")
-    files = scratch_markdown.Files(directory=tmp_path, html=True, web=server.WEB_DIR)
+    files = scratch_markdown.Files(directory=tmp_path, html=True, web=server.WEB_DIR,
+                                   pending=lambda _: "in progress")
     send, _ = through(app=Starlette(routes=[Mount("/scratch", files)]))
     pages = ("beans/", "beans/index.html", "peas/", "peas/index.html", "figs/", ".archive/figs/")
     loads, dated = {"Sec-Fetch-Dest": "iframe"}, through.dive.dated
@@ -814,9 +815,11 @@ def test_a_scratch_page_says_how_old_it_is(tmp_path):
     for asks, status in (({"Range": "bytes=0-3"}, 206), ({"Range": "bytes=99-"}, 416), ({}, 200)):
         assert send("GET", at, headers=asks).status_code == status
     assert float(dated[at]) == made
-    (tmp_path / "404.html").write_text("Gone")
     page.unlink()  # and none for what is there no more
+    assert send("GET", "/scratch/beans/", headers=loads).status_code == 202  # its placeholder
+    (tmp_path / "404.html").write_text("Gone")
     assert send("GET", at, headers=loads).status_code == 404
+    assert not dated["/scratch/beans/"]
     assert not dated[at]
     dive = D.Dive(None, "America/New_York")
     assert dive.day(made) == "Tuesday, November 14, 2023, 5:13 PM"
