@@ -72,7 +72,7 @@ def codex_status_line(home: Path) -> list:
     try:
         return tomllib.loads((home / "config.toml").read_text()).get("tui", {}).get(
             "status_line", [])
-    except (OSError, ValueError):
+    except (OSError, ValueError, AttributeError):  # AttributeError: a `tui` that is no table
         return []
 
 

@@ -82,7 +82,8 @@ def get(session_id: str, account: str | None = None) -> dict | None:
             var == "CLAUDE_CONFIG_DIR" and not account and scans(home)):
         return found or None
     own = _run("get", session_id, env={**os.environ, var: home})
-    if found.get("running") and not account and not (own or {}).get("running"):
+    if (found.get("running") or found.get("running_unknown")) and not account and not (
+            own or {}).get("running"):  # open, or perhaps open, in another account
         return found
     return own or {**found, "running_unknown": True}
 

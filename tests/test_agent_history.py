@@ -80,10 +80,12 @@ def test_a_codex_session_its_own_account_cannot_answer_for_is_unknown(monkeypatc
     monkeypatch.setattr(agent_history, "_run", lambda *_, env=None: entry)
     assert agent_history.get("s-1") == entry
     # Seen open on another account (a moved copy): the index's own account must not undo it.
-    live = {**entry, "running": {"tmux_pane": "%1"}}
-    for own in (None, entry):
-        monkeypatch.setattr(agent_history, "_run", lambda *_, env=None, o=own: o if env else live)
-        assert agent_history.get("s-1") == live
+    # So must one the all-account scan could not check.
+    for live in ({**entry, "running": {"tmux_pane": "%1"}}, {**entry, "running_unknown": True}):
+        for own in (None, entry):
+            monkeypatch.setattr(agent_history, "_run",
+                                lambda *_, env=None, o=own, f=live: o if env else f)
+            assert agent_history.get("s-1") == live
     assert agent_history.get("s-1", "/work/codex") == entry  # that copy is the one meant
     # Open in both: the indexed copy, the one a resume would open.
     mine = {**entry, "running": {"tmux_pane": "%2"}}
