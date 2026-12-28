@@ -230,6 +230,7 @@ class Session:
         self.last_context = None
         self.fleet = self.instructions = ""  # the backend's prompt; with the user's lines
         self.telling = None  # the update that puts their newest words in
+        self.saw = {}  # delegation -> how many of the user's lines its response was shown
         self.context_lock = asyncio.Lock()
         self.allowance, self.paced_at = BURST_SECONDS, time.monotonic()
 
@@ -397,9 +398,11 @@ class Session:
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
                 start = event.get("start_ms", 0)
-                # Display grouping only: never use transcript timing to trigger tools.
+                # Grouping (shown, and the user's lines); never a trigger for a tool.
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
+                if role == "user":
+                    self.meter.hear(event["delta"], new)
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
@@ -422,6 +425,7 @@ class Session:
                 nk = nested.get("type")
                 if nk == "response.created":
                     self.calls[delegation] = []
+                    self.saw[delegation] = self.meter.shown
                 elif nk == "response.output_text.delta":
                     self.replies[delegation] = self.replies.get(delegation, "") + nested.get(
                         "delta", "")
@@ -468,6 +472,8 @@ class Session:
     async def execute(self):
         while True:
             delegation, calls = await self.work.get()
+            # A mark goes only from lines this response saw (live._quoted).
+            self.meter.shown = self.saw.pop(delegation, self.meter.shown)
             for item in calls:
                 if self.closing:
                     return

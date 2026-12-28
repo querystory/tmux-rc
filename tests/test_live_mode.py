@@ -1707,18 +1707,18 @@ def test_a_bare_yes_answers_only_this_conversations_question_in_both_modes():
 def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch):
     """Agents take "From the user" as the user's authority, and a model asked to quote tidies
     and adds its own sentences, so in voice code types their words from the line `said` names
-    to the newest (relay.message). A caption starts a line at a pause or after the model's
-    turn, and its rest stays on it past a typed turn. A line the model was not shown, or text
+    to the newest (relay.message). A caption starts a line where its provider says, and its
+    rest stays on it past a typed turn. A line the model was not shown, or text
     it writes under that label, is refused with the lines; its own label and a shell command
     go. Text mode, with a card per send, is not held."""
     monkeypatch.setattr(L, "QUIET_SECONDS", 0)
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     for part, new in [("check the logs", 0), ("rebase onto ma", 1), ("in, then merge", 0)]:
-        _run(L._transcript(_WS(), meter, "user", part, new_segment=new))
+        meter.hear(part, new)
     meter.hear("and push", typed=True)
-    _run(L._transcript(_WS(), meter, "user", " now"))
-    _run(L._transcript(_WS(), meter, "model", "ok"))  # their next words are a line of their own
-    _run(L._transcript(_WS(), meter, "user", "not today"))
+    meter.answered = True  # a composer turn's bookkeeping: no line ends on it
+    meter.hear(" now")
+    meter.hear("not today", new=True)
     meter.shown = 4
     assert meter.lines(2) == "u3: and push\nu4: not today"
     assert meter.said == ["check the logs", "rebase onto main, then merge now", "and push",
