@@ -139,7 +139,11 @@ def test_a_stuck_disk_drops_writes_instead_of_queueing_forever(state, monkeypatc
     assert "fell behind" in caplog.text
 
 
-def test_sessions_starting_together_each_get_a_folder(state):
+def test_sessions_starting_together_each_get_a_folder_and_none_is_deleted(state):
+    old = [state / f"20260101-0000{i:02}-x-1" for i in range(30)]
+    for d in old:
+        d.mkdir(parents=True)
+        (d / "mic.wav").write_bytes(b"\0" * 100)
     recs = [live_record.start("same", gpt_live.ENTRY) for _ in range(8)]  # 8 threads racing
     for r in recs:
         settle(r)
@@ -147,6 +151,7 @@ def test_sessions_starting_together_each_get_a_folder(state):
     assert all(r.folder.exists() for r in recs)
     for r in recs:
         done(r)
+    assert all((d / "mic.wav").read_bytes() == b"\0" * 100 for d in old)
 
 
 def test_a_tool_call_is_recorded_with_its_target_text_and_result(state, monkeypatch):
