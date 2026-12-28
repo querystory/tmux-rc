@@ -593,6 +593,7 @@ class PushManager:
         self.clock = clock
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple] = {}  # fp, since, turn and the ask a push would be
+        self._seen: dict[str, tuple] = {}  # pane id -> the ask the last scan read on it
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         # (pane key, fp or body and rows) -> when it was pushed, then last seen up; changed only
         # under snooze_lock
@@ -873,13 +874,14 @@ class PushManager:
 
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
+            self._seen = {}  # nothing read: no ask is up across it
             return
         now = self.clock()
         wall_now = self.wall_clock()
         booted = self.watcher.booted()  # before the copy: then it lists every pane
         panes = [dict(s) for s in self.watcher.states]
         active: set[tuple[str, str]] = set()
-        candidates = []
+        candidates, read = [], {}
         inputs = {}
         for pane in panes:
             pane_id = pane.get("pane_id")
@@ -914,10 +916,10 @@ class PushManager:
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation, str((question or {}).get("items")),
                     str((question or {}).get("subject") or ""))
-            previous = self._stable.get(pane_id)
+            read[pane_id] = asked
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
-                # An ask up two scans running, whatever the turn, stays quiet; one flash does not
-                if previous and previous[3] == asked and (
+                # An ask read two scans running, whatever the turn, stays quiet; a flash does not
+                if self._seen.get(pane_id) == asked and (
                         now - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS):
                     self._asked[asked] = now
                 if held := self._held.get(key):
@@ -926,6 +928,7 @@ class PushManager:
                     elif held[5] != pane.get("screen") or (
                             held[0][1] and same[1] and held[0][1] != same[1]):
                         self._held[key] = (*held[:4], False, held[5])
+            previous = self._stable.get(pane_id)
             if previous is None or (previous[0], *previous[2:]) != (fp, pane.get("turn"), asked):
                 self._stable[pane_id] = (fp, now, pane.get("turn"), asked)
                 continue
@@ -934,7 +937,7 @@ class PushManager:
 
         if booted:  # the rest are gone
             self.store.keep({_pane_key(p) for p in panes if isinstance(p.get("pane_id"), str)})
-        self._inputs = inputs
+        self._inputs, self._seen = inputs, read
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}

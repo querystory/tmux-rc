@@ -1467,6 +1467,15 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
         clock[0] += gone  # nothing
         rig.settle(waiting(held()), scans=scans, turn=turn)
     assert len(rig.payloads) == 7
+    clock[0] += 480  # nor one after a stretch the watcher was stale
+    rig.watcher.stale = True
+    service.evaluate()
+    rig.watcher.stale = False
+    rig.settle(waiting(held()), scans=1, turn="flash-stale")
+    rig.settle(waiting(held()), turn="gone-again", activity="working")
+    clock[0] += 120
+    settle(held(), "back-stale")
+    assert len(rig.payloads) == 8
 
 
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):
