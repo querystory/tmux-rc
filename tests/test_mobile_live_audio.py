@@ -214,7 +214,8 @@ class Context {
   async close() { this.state = 'closed'; }
   createMediaStreamDestination() {
     this.destinationTrack = {stopped: false, stop() {this.stopped = true;}};
-    return {stream: {getTracks: () => [this.destinationTrack]}, disconnect() {}};
+    const stream = {getTracks: () => [this.destinationTrack]};
+    return (this.destination = {stream, disconnect() {}});
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
@@ -223,7 +224,7 @@ class Context {
     return {duration: length / rate, getChannelData: () => new Float32Array(length)};
   }
   createBufferSource() {
-    const source = {connect() {}, stop() { this.stopped = true; },
+    const source = {connect(to) { this.to = to; }, stop() { this.stopped = true; },
       start(at) { this.startedAt = at; }};  // not .at: the code under test must set that
     (this.sources ||= []).push(source); return source;
   }
@@ -973,11 +974,20 @@ const say = (type, data) => sockets[0].onmessage({data: JSON.stringify(
   data ? {type, data, sample_rate: 16000} : {type})});
 ctx.currentTime = 0;
 for (let i = 0; i < 40; i++) say('audio', tenth);  // four seconds queued after a stall
-// Sound at the mic (a cough, the user talking) stops nothing by itself: only a caption does.
-for (let i = 0; i < 100; i++) worklets[0].port.onmessage({data: new Float32Array(128).fill(0.4)});
+assert.ok(ctx.sources.every((s) => s.to === ctx.destination), 'voice goes to the phone output');
+const mic = (level, n) => { for (let i = 0; i < n; i++) worklets[0].port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+// Sound at the mic (a cough, the user talking) over audible voice stops nothing by itself,
+// even with the server's old talk_over flag: only a caption does.
+sockets[0].onmessage({data: JSON.stringify(
+  {type: 'status', status: 'listening', talk_over: 'phone'})});
+const loud = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base64');
+mic(0.001, 100); say('audio', loud); mic(0.4, 100);
 assert.ok(ctx.sources.every((s) => !s.stopped), 'mic sound alone stops nothing');
-say('audio', '');  // an empty chunk: nothing to play, and no error
-assert.equal(ctx.sources.length, 40);
+const rows = document.getElementById('voice-log').children.length;
+sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: '', sample_rate: 16000})});
+assert.equal(ctx.sources.length, 41, 'an empty chunk plays nothing');
+assert.equal(document.getElementById('voice-log').children.length, rows, 'no error shown');
 ctx.currentTime = 0.4;
 say('user_speaking');
 const kept = ctx.sources.filter((s) => !s.stopped);
