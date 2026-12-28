@@ -1317,7 +1317,7 @@ async function refreshCached(force) {
   if (d.value) html($("digest-body"), d.value); // unread or unreadable: no card
   show("digest-card", d.value); show("digest-weekly", w.value?.ok);
   if (u.status === "fulfilled") usage = u.value.accounts || [];
-  paintLive(() => { paintUsage(); render(); }); // a phone's strip stands above the list
+  paintLive(() => { paintUsage(); render(); }); // a phone's strip leads the list, after Pinned
 }
 
 // The tab's title and icon: the view's, or the scratch viewer's page over it.
@@ -2121,7 +2121,7 @@ async function pollState(signal) {
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
-      showMoves(() => { stale.update(local); sideBySide.update(local); render(); })(); listShown = true; // their rows stand above the list
+      showMoves(() => { stale.update(local); sideBySide.update(local); render(); })(); listShown = true; // their rows lead the list, after Pinned
       // A push's focus is spent on the first fresh, classified state of its pane: its ask, or none.
       const pushed = panes.find((p) => p.pane_id === active);
       if (focusPushComposer && booted && !panePending(pushed)) {
