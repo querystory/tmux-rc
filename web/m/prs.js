@@ -193,7 +193,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
     go.hidden = !going.length;
     go.onclick = async () => {
       $("dialog").close(); stop();
-      for (const [live, p] of going) await deliver(live, anyway(p) ? override(p) : merge(p)); // to the pane shown, which deliver checks is still it; one at a time
+      for (const [live, p] of going) await deliver(live, merge(p)); // to the pane shown, which deliver checks is still it; one at a time
     };
     $("dialog").showModal();
   }

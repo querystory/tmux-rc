@@ -55,9 +55,9 @@ per-host step goes in `scripts/agent_hooks.py` so `doctor` checks it.
 
 ## Review before merge
 
-Review until clean, resolve every thread, mark the PR ready, and merge only on the user's word.
-Then do one cut pass and review it until clean: fold the rounds' special cases into one rule,
-merge their tests, drop prose that repeats the code, keep every caught bug fixed. Brief an
+Review until clean and resolve every thread. Then do one cut pass and review it until clean:
+fold the rounds' special cases into one rule, merge their tests, drop prose that repeats the
+code, keep every caught bug fixed. Only then mark the PR ready; merge on the user's word. Brief an
 agent with the user's own words, quoted, plus where to look.
 
 A PR description opens with one plain sentence of what changes for the person using the app;
@@ -109,8 +109,8 @@ breaks the day an agent rephrases its UI, and code that reclassifies the model's
 cannot tell asking from mentioning. Code is plumbing (capture, ANSI, process detection) and
 evidence gates that check what the model names is on screen.
 
-When the parser gets a pane wrong (or `openbus/classify.py` changes), make the smallest change to `openbus/parser_prompt.txt`
-that says what to do, add or update a case in `research/eval/samples/`, and pass
-`python -m research.eval` on three full runs (A/B with `--prompt <candidate>`; see
-`research/eval/README.md`). `tests/test_regex_ratchet.py` holds the `openbus/` regex count
-to a baseline that only goes down.
+Every change to `openbus/parser_prompt.txt` or `openbus/classify.py` adds or updates a case in
+`research/eval/samples/` and passes `python -m research.eval` on three full runs (A/B a prompt
+with `--prompt <candidate>`; see `research/eval/README.md`). When the parser gets a pane wrong,
+the fix is the smallest prompt change that says what the model should do.
+`tests/test_regex_ratchet.py` holds the `openbus/` regex count to a baseline that only goes down.

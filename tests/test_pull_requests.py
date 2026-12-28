@@ -282,11 +282,12 @@ def test_the_latest_rounds_findings_reach_the_page_with_their_threads(world):
          "url": f"{link(1)}#discussion_r7"}]}
 
 
-def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
+@pytest.mark.parametrize("rest", ["", " once CI is green\n"])  # a note the user typed after it
+def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world, rest):
     """No GitHub call: the export still says open, git says it landed."""
     world.pane(1, 2)
     assert world.look()[1]["state"] == "ready"
-    world.board.merging(f"merge {link(1)}")
+    world.board.merging(f"merge {link(1)}{rest}")
     world.board.merging(f"merge it, {link(2)}")  # no merge line: nothing is noted
     world.board.merging(f"merge {link(2)}{'9' * 5000}")  # a pasted mess sent: no error after
     got = world.look()

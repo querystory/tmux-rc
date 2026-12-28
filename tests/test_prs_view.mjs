@@ -366,7 +366,7 @@ test("with anything outstanding, Merge anyway lists it above and sends a plain m
   try {
     const sent = []; // the demo answers sends without a daemon: what reached it
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
-      p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push(`${decodeURIComponent(r.url())} ${r.postData()}`); });
+      p.on("request", (r) => { if (r.url().endsWith("/compose")) sent.push([decodeURIComponent(r.url()), r.postData(), r.headers()["content-type"]]); });
       await p.route(/\/api\/prs(\?|$)/, async (route) => { // #409's own session is another pane than the one that lists it
         const response = await route.fetch(), json = await response.json();
         for (const pr of json.prs || []) if (pr.number === 409) pr.pane = "%9";
@@ -381,15 +381,17 @@ test("with anything outstanding, Merge anyway lists it above and sends a plain m
     assert.match(await line.locator(".pr-finding[open]").textContent(), /units it reserved stay held.*the thread on GitHub/);
     assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
     await line.getByRole("button", { name: "Merge anyway" }).click();
-    const override = /merge https:\S*\/409(?![\w ])/; // nothing after the URL
-    assert.match(await page.textContent("#send-what"), override);
+    const link = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.find((p) => p.number === 409).url;
+    const text = async ([, body, type]) => (await new Response(body, { headers: { "content-type": type } }).formData()).get("text");
+    const preview = new RegExp(`^Send "merge ${link}" to [^"]+\\?$`); // just the merge, nothing after it
+    assert.match(await page.textContent("#send-what"), preview);
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.deepEqual(sent, []); // nothing goes before the sheet's Send
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-go");
     for (let i = 0; i < 50 && !sent.length; i++) await page.waitForTimeout(100);
     assert.equal(sent.length, 1);
-    assert.match(sent[0], override); // the form the daemon types into the pane
+    assert.equal(await text(sent[0]), `merge ${link}`); // what the daemon types into the pane
     await page.evaluate(() => { location.hash = "#pane=%4"; }); // the pane that lists it offers it too
     const entry = page.locator("#pr-links .pr-entry", { hasText: "#409" });
     assert.equal(await entry.locator(".pr-body").count(), 0);
@@ -398,11 +400,12 @@ test("with anything outstanding, Merge anyway lists it above and sends a plain m
     assert.ok(!await page.isVisible("#send-go") && sent.length === 1); // and drafts nothing
     await entry.locator(".pr-body > .pr-checks.out + .pr-acts .pr-anyway").click(); // then the button is under it, not atop
     assert.equal(await entry.locator(".pr-from button").count(), 0);
-    assert.match(await page.textContent("#send-what"), override);
+    assert.match(await page.textContent("#send-what"), preview);
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-go");
     for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(100);
-    assert.ok(sent.length === 2 && override.test(sent[1]) && sent[1].includes("/%4/compose"), sent[1]); // to the pane on screen, not its own (%9)
+    assert.ok(sent.length === 2 && sent[1][0].includes("/%4/compose"), sent[1][0]); // to the pane on screen, not its own (%9)
+    assert.equal(await text(sent[1]), `merge ${link}`);
   } finally { await demo.close(); }
 });
 
