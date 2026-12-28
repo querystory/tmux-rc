@@ -116,7 +116,6 @@ from . import (  # noqa: E402
     scratch_sidecars,
     side_by_side,
     stale,
-    stall,
     telemetry,
     teleport,
     tmux,
@@ -666,8 +665,7 @@ async def lifespan(app: FastAPI):
         store = accounts.store_path().with_name("mentions.json")
         tasks.append(asyncio.create_task(
             mentions.Mentions(folder, store, _launchers).run(app.state.watcher)))
-    tasks += [asyncio.create_task(stall.watch()),
-              asyncio.create_task(_settle_heap(app.state.watcher))]
+    tasks.append(asyncio.create_task(_settle_heap(app.state.watcher)))
     try:
         yield
     finally:

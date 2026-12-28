@@ -259,8 +259,6 @@ and reading it decoded hundreds of inventories, whose garbage set off a collecti
 every thread. A worker thread cures only the first, so it is worked out in a process of its
 own. Caching its past buckets instead would be faster, but one long window outgrows any modest
 cache. What the daemon holds once it has listed the panes is left out of later collections.
-Whatever still blocks the loop for a second, or collects for a fifth of one, is named in the
-log (`openbus/stall.py`).
 
 What is left is the watcher, which looks at every pane every tick. An unchanged pane should
 cost it a capture and little else, so anything it derives from a screen or a file is kept
