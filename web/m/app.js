@@ -3121,7 +3121,7 @@ document.addEventListener("pointerdown", (e) => {
   const on = e.target.closest("button"), again = e.timeStamp - press.when < 400 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 30;
   press = { on, stray: again && on !== press.on, when: e.timeStamp, x: e.clientX, y: e.clientY, down: true };
 }, true);
-document.addEventListener("pointercancel", () => { press.down = false; }, true);
+document.addEventListener("pointercancel", () => { press = {}; }, true); // a scroll, not a tap: no first of two
 document.addEventListener("click", (e) => {
   const button = e.target.closest("#launch-dialog button");
   if (button && e.detail && press.down && (press.stray || press.on !== button)) e.stopPropagation(); // detail 0: the keyboard, or a script
