@@ -280,7 +280,8 @@ exposure, but it is not a permission check either. It is paired with an unsubscr
 (the client calls it when the user turns notifications off) plus
 a revoke-all — a lost or replaced device must not keep receiving pane
 content until the platform happens to return `404` or `410`. It's single-user,
-multi-device: every stored subscription gets every push. The store retains at most
+multi-device: every stored subscription gets every push, but for a quiet re-send an
+iPhone already showing the alert it refreshes (above). The store retains at most
 16 validated browser subscriptions, evicting the oldest when that cap is crossed, so
 registration abuse cannot grow the state file or fan-out without bound.
 

@@ -1374,6 +1374,17 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
         assert sent == []
 
 
+def test_an_approval_restated_as_its_prompt_loses_its_buttons_with_the_restatement(
+        rig, sent):
+    """An approval's restatement is what vouches for it, even one that repeats its
+    prompt: a read without it no longer answers the old notification."""
+    for ask in ("Proceed?", None):
+        rig.settle(waiting(held(ask=ask)))
+    with pytest.raises(ValueError, match="expired"):
+        rig.service.answer(rig.payloads[0]["nonce"], 0)
+    assert sent == []
+
+
 def test_another_command_between_two_alike_ends_the_button_hold(rig):
     """The normalized screen cannot tell "sleep 10s" from "sleep 20s"; the command can. One
     answered at the keyboard in between makes the next "sleep 10s" a new ask."""
