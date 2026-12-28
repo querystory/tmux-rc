@@ -75,26 +75,23 @@ p { margin: 0; overflow-wrap: anywhere; }
 .pub.failed { color: var(--red); }
 /* Select, then Archive (Restore and Delete in the archive): a bar over the cards, a tick on each. */
 .act, #bar button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; font: inherit; font-size: 14px; color: var(--fg); text-decoration: none; background: var(--raised); border: 0; border-radius: 8px; cursor: pointer; }
-#bar { position: sticky; top: 0; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-basis: 100%; margin: 0 -16px 12px; padding: 10px 12px; background: var(--surface); border-bottom: 1px solid var(--line); }
-.framed #bar { margin: 0 0 12px; border: 1px solid var(--line); border-radius: 10px; }
+/* At the bottom, on screen however far it scrolls while the filter keeps its pin at the top: in thumb's reach
+   on a phone, above the app's floating tab bar inside the app there, else above the home indicator. */
+#bar { position: fixed; inset: auto 8px 8px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
+.selecting main { padding-bottom: 200px; }
 #count { margin-right: auto; }
 #bar button:disabled { opacity: .5; cursor: default; }
 #bar [data-act="delete"] { color: var(--bg); background: var(--red); }
 .archived #bar [data-act="archive"], :root:not(.archived) #bar :is([data-act="unarchive"], [data-act="delete"]), .selecting #select { display: none; }
 /* Publish and Unpublish, where publishing is configured (scratch_publish), for live folders. */
 :root:is(.archived, :not(.publishing)) #bar [data-act$="publish"] { display: none; }
-@media (min-width: 600px) { .selecting .find-row { position: static; } } /* the bar of actions pins at the top instead (a phone's floats at the bottom) */
 .selecting article { position: relative; cursor: pointer; user-select: none; }
 .selecting article::after { content: ""; position: absolute; top: 20px; left: 20px; width: 26px; height: 26px; background: rgb(0 0 0 / .45); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 1px 3px rgb(0 0 0 / .4); }
 .selecting article.picked { outline: 2px solid var(--accent); outline-offset: -1px; }
 .selecting article.picked::after { background: var(--accent) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E") center / 16px no-repeat; border-color: var(--accent); }
 a { color: var(--accent); }
 @media (max-width: 599px) { .act span, #bar [data-act] svg { display: none; } header { gap: 8px; } h1 { font-size: 24px; } .act, .seg button { padding: 0 8px; }
-  /* A phone's bar: at the bottom, in thumb's reach and on screen however far it scrolls, above
-     the app's floating tab bar inside the app, else above the home indicator. */
-  #bar, .framed #bar { position: fixed; inset: auto 8px 8px; margin: 0; padding-bottom: max(10px, env(safe-area-inset-bottom)); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
-  .framed #bar { bottom: 88px; }
-  .selecting main { padding-bottom: 200px; } }
+  .framed #bar { bottom: 88px; } }
 /* In the app on touch a long press is the way in, so the filter gets Select's room (in a tab of
    its own Select stays: it opens the app's Scratch). It stays in the tab
    order (a keyboard or a screen reader on a tablet), shown once it has the focus. */
@@ -229,7 +226,7 @@ const move = (e) => { if (e.touches.length !== 2 || !apart(e.touches)) return; /
   if (steps) { if (n !== shown) { across(n); keep("across", n); } spread *= (4 / 3) ** steps; } }; // past the thresholds crossed, at the limit too, so a reversal counts
 document.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && [...e.touches].every((t) => cards.contains(t.target)) && phone.matches && !cards.classList.contains("list") && apart(e.touches);
   if (spread) document.addEventListener("touchmove", move, { passive: false }); else document.removeEventListener("touchmove", move); }, { passive: true }); // a third finger ends it
-for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) { spread = 0; document.removeEventListener("touchmove", move); if (later) location.reload(); } });
+for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) { spread = 0; document.removeEventListener("touchmove", move); if (later) { later = false; location.reload(); } } }); // once, though the fingers lift apart
 back.onclick = () => parent.postMessage({ back: true }, "*");
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
   if (e.data?.reload) spread ? later = true : location.reload();
