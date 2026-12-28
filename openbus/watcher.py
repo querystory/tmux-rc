@@ -1712,9 +1712,9 @@ class Watcher:
             # Fresh scan: an LLM parse or bootstrap runs after the tick's shared index was
             # built, so a Claude session started mid-tick must still tag its PRs.
             with transcript.session_scan():
-                sid = ((transcript.claude_session(pane) or {}).get("sessionId")
-                       or (transcript.codex_session(pane, text) or (None, None))[1]
-                       or _agy_conversation(pane, text))
+                sid = (_agy_conversation(pane, text)  # first: a Claude it runs is not it
+                       or (transcript.claude_session(pane) or {}).get("sessionId")
+                       or (transcript.codex_session(pane, text) or (None, None))[1])
         self._add_prs(pane_id, [{**pr, "session": sid} if sid else pr for pr in candidates])
 
     def carry_prs(self, pane_id: str, session_id: str, new_id: str, moved_id: str) -> None:

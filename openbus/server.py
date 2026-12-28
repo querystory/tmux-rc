@@ -2615,9 +2615,10 @@ def expunge_preview(pane_id: str, birth: str):
 def session_report(pane_id: str, birth: str) -> dict:
     """The report on the pane's Claude, Codex or agy session (openbus/report.py), written when
     the phone opens it; 409 says why the pane's session can't be told."""
-    pane, s, (own, _) = _pane_session(pane_id, birth)
-    if (front := _host_tool(pane)) in AGENTS and front != s.harness:  # one it found under it
+    front = (pane := tmux.find_pane(pane_id)) and _host_tool(pane)
+    if front in AGENTS and front not in report.READS:  # nor a readable one it runs
         raise HTTPException(409, f"tmux-rc can't read {AGENTS[front]['label']} sessions yet")
+    pane, s, (own, _) = _pane_session(pane_id, birth)
     log = accounts.LOGS.get(s.harness)  # agy's transcript is inside its conversation's folder
     files = sorted(p for p in own if p.suffix == ".jsonl") + [
         t for p in own if log and (t := p / log).is_file()

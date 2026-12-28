@@ -35,6 +35,7 @@ def world(tmp_path, monkeypatch):
     monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "the-daemons-own"))
     monkeypatch.setattr(agent_history, "binary", lambda: None)
+    monkeypatch.setattr(server.tmux, "find_pane", lambda _: None)  # never the live server's
     stale._judged.cache_clear()
     monkeypatch.setattr(report, "_merged", {})
     monkeypatch.setattr(stale, "_expunged", set())
@@ -228,7 +229,11 @@ def test_an_agy_report_counts_its_messages_from_the_transcript(world):
     entry(world.root, f"antigravity/{SID}.md", session_id=SID, messages=[("typed", "Plan.")])
     world.session = replace(world.session, harness="antigravity",
                             index=world.root / "index/antigravity")
+    with world.path.open("a") as f:  # asks for nothing; then a line cut short by a crash
+        f.write(json.dumps({"type": "USER_INPUT", "source": "USER_EXPLICIT", "content": "/compact"})
+                + '\n{"type": "USER_INPUT", "con\n')
     assert report.build(world.session, [world.path], [])["stepped_in"] == 1  # the index lags
+    assert report.build(world.session, [world.path.with_name("gone")], [])["stepped_in"] is None
 
 
 def test_many_prs_are_read_fifty_a_request_and_a_gap_is_left_out(monkeypatch):
@@ -330,11 +335,12 @@ def test_the_route_reports_on_the_panes_own_session(world, monkeypatch):
     log.symlink_to(world.path)  # out of its folder: another conversation's
     with pytest.raises(HTTPException, match="transcript is gone"):
         server.session_report("%5", "1")
-    monkeypatch.setattr(server, "_host_tool", lambda _: "opencode")  # agy run by OpenCode
-    with pytest.raises(HTTPException, match="can't read OpenCode sessions yet"):
-        server.session_report("%5", "1")
-    monkeypatch.setattr(server, "_host_tool", lambda _: None)
     own.clear()
     with pytest.raises(HTTPException, match="transcript is gone"):
+        server.session_report("%5", "1")
+    monkeypatch.setattr(server.tmux, "find_pane", lambda _: pane)
+    monkeypatch.setattr(server, "_pane_session", lambda *_: pytest.fail("looked for a session"))
+    monkeypatch.setattr(server, "_host_tool", lambda _: "opencode")  # whatever it runs
+    with pytest.raises(HTTPException, match="can't read OpenCode sessions yet"):
         server.session_report("%5", "1")
 

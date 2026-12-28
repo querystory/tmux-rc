@@ -275,7 +275,11 @@ def typed(entry: dict) -> list[str]:
             kind = how
         elif said and kind not in ("sdk", "exec"):
             said[-1] += line + "\n"
-    said = [t.strip() for t in said]
+    return asking([t.strip() for t in said])
+
+
+def asking(said: list[str]) -> list[str]:
+    """The messages of `said` that ask for something: not empty, nor a bare slash command."""
     return [t for t in said if t and (not t.startswith("/") or len(t.split()) > 1)]
 
 
