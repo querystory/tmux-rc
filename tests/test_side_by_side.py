@@ -5,6 +5,7 @@ import contextlib
 import functools
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -18,14 +19,8 @@ import openbus.server as S
 import openbus.tmux as T
 from openbus import side_by_side as sbs
 from openbus.history import History
+from tests.helpers import executable, git, jsonl, until
 from tests.test_new_session import audits, pytestmark, sock  # noqa: F401  (fixtures, no-tmux skip)
-
-WHO = ["-c", "user.name=Ada", "-c", "user.email=ada@example.org"]
-
-
-def git(cwd, *args):
-    return subprocess.run(["git", "-C", str(cwd), *WHO, *args], check=True,
-                          capture_output=True, text=True).stdout.strip()
 
 
 def agent(icon, script, **more):
@@ -35,20 +30,21 @@ def agent(icon, script, **more):
 
 
 @pytest.fixture
-def repo(tmp_path, monkeypatch, sock):  # noqa: F811
+def repo(tmp_path, tmp_path_factory, monkeypatch, sock):  # noqa: F811
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setattr(T, "pane_pid", lambda p: T._run(
         ["display-message", "-p", "-t", p, "#{pane_pid}"]).strip() or None)
-    path = tmp_path / "bakery"
-    path.mkdir()
-    git(path, "init", "-q", "-b", "main")
-    git(path, "config", "user.name", "Ada")
-    git(path, "config", "user.email", "ada@example.org")
-    (path / "loaf.txt").write_text("flour\nwater\n")
-    (path / ".gitignore").write_text("*.log\n")
-    git(path, "add", "-A")
-    git(path, "commit", "-qm", "First loaf")
-    return path
+    made = tmp_path_factory.getbasetemp() / "bakery"  # once a worker, then copied
+    if not made.exists():
+        made.mkdir()
+        git(made, "init", "-q", "-b", "main")
+        git(made, "config", "user.name", "Ada")
+        git(made, "config", "user.email", "ada@example.org")
+        (made / "loaf.txt").write_text("flour\nwater\n")
+        (made / ".gitignore").write_text("*.log\n")
+        git(made, "add", "-A")
+        git(made, "commit", "-qm", "First loaf")
+    return shutil.copytree(made, tmp_path / "bakery")
 
 
 @pytest.fixture
@@ -69,22 +65,21 @@ def client(repo, tmp_path, monkeypatch):
     return TestClient(S.app)
 
 
-def start(client, repo, *entries, prompt="Add salt"):
+def launch(client, repo, *entries, prompt="Add salt", **more):
     return client.post("/api/side-by-side", json={
-        "cwd": str(repo), "prompt": prompt,
-        "entries": [{"launcher": label, "model": model} for label, model in entries]})
+        "cwd": str(repo), "prompt": prompt, "entries": entries, **more})
 
 
-def until(check, wait=5):
-    end = time.monotonic() + wait
-    while not (got := check()) and time.monotonic() < end:
-        time.sleep(0.05)
-    return got
+def start(client, repo, *entries, prompt="Add salt"):
+    return launch(client, repo, *({"launcher": label, "model": model} for label, model in entries),
+                  prompt=prompt)
 
 
 def started(client, repo, *entries):
     run = start(client, repo, *entries).json()
-    assert until(lambda: all(sbs.facts(run, n)["uncommitted"] for n in range(len(entries))))
+    # Each agent has written its files. (sbs.facts says so too, for nine git runs a look.)
+    assert until(lambda: all(git(e["worktree"], "--no-optional-locks", "status", "--porcelain")
+                             for e in run["entries"]))
     return run
 
 
@@ -121,9 +116,17 @@ def cards(client):
     return client.get("/api/side-by-side").json()["runs"][0]["entries"]
 
 
+def codex_day(tmp_path):
+    """Today's folder of Codex's sessions. A resumed thread is looked for in its siblings, so a
+    transcript outside one would have the whole temp root searched."""
+    folder = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
+    folder.mkdir(parents=True, exist_ok=True)
+    return folder
+
+
 def spoke(tmp_path, entry, *said):
     """A transcript of this entry's agent, indexed as agent-history indexes one."""
-    source = tmp_path / f"{entry['icon']}.jsonl"
+    source = codex_day(tmp_path) / f"{entry['icon']}.jsonl"
     source.write_text("".join(json.dumps(
         {"type": "event_msg", "payload": {"type": who, "message": text}}) + "\n"
         for text in said for who in ("user_message", "agent_message")))
@@ -321,9 +324,8 @@ def logins(client, repo, tmp_path, monkeypatch):
 
 
 def on_accounts(client, repo, *entries):
-    return client.post("/api/side-by-side", json={
-        "cwd": str(repo), "prompt": "Add salt", "entries": [
-            {"launcher": label, "account": on and str(on)} for label, on in entries]})
+    return launch(client, repo, *(
+        {"launcher": label, "account": on and str(on)} for label, on in entries))
 
 
 def ran_on(entry):
@@ -369,10 +371,8 @@ def test_one_signed_out_while_the_models_are_read_is_refused_too(client, repo, l
         (logins / "rye/claude/.claude.json").unlink(missing_ok=True)
         return ["small"]
     monkeypatch.setattr(sbs, "models", models)
-    refused = client.post("/api/side-by-side", json={
-        "cwd": str(repo), "prompt": "Add salt", "entries": [
-            {"launcher": "Claude", "account": f"{logins}/rye/claude"},
-            {"launcher": "Codex", "model": "small"}]})
+    refused = launch(client, repo, {"launcher": "Claude", "account": f"{logins}/rye/claude"},
+                     {"launcher": "Codex", "model": "small"})
     assert refused.json()["detail"] == "Claude: that account is no longer signed in here."
     assert sbs.runs() == []
 
@@ -382,9 +382,8 @@ def test_a_default_account_changed_since_it_was_shown_is_refused_once(client, re
     T.set_env("CLAUDE_CONFIG_DIR", "/session-2", "bakery")
 
     def go(claude, usual):
-        return client.post("/api/side-by-side", json={
-            "cwd": str(repo), "prompt": "Add salt", "usual": usual, "entries": [
-                {"launcher": "Claude", "account": claude}, {"launcher": "Codex"}]})
+        return launch(client, repo, {"launcher": "Claude", "account": claude},
+                      {"launcher": "Codex"}, usual=usual)
     assert go(None, shown).json()["detail"].startswith("The default account changed")
     assert sbs.runs() == []
     assert go(f"{logins}/.claude", shown).is_success  # nobody is on Claude's default
@@ -406,9 +405,7 @@ def test_a_default_changed_outside_tmux_rc_is_refused_past_cache(client, repo, l
     )
     assert T.show_env("bakery")["CLAUDE_CONFIG_DIR"] == "/session"  # cache is indeed stale
 
-    refused = client.post("/api/side-by-side", json={
-        "cwd": str(repo), "prompt": "Add salt", "usual": shown, "entries": [
-            {"launcher": "Claude"}, {"launcher": "Codex"}]})
+    refused = launch(client, repo, {"launcher": "Claude"}, {"launcher": "Codex"}, usual=shown)
     assert refused.json()["detail"].startswith("The default account changed")
     assert sbs.runs() == []
 
@@ -418,9 +415,7 @@ def test_the_standard_folder_named_since_it_was_shown_is_refused(client, repo, l
     T.set_env("CLAUDE_CONFIG_DIR", "", "bakery")
     shown = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()["accounts"]
     T.set_env("CLAUDE_CONFIG_DIR", f"{logins}/.claude", "bakery")
-    refused = client.post("/api/side-by-side", json={
-        "cwd": str(repo), "prompt": "Add salt", "usual": shown, "entries": [
-            {"launcher": "Claude"}, {"launcher": "Codex"}]})
+    refused = launch(client, repo, {"launcher": "Claude"}, {"launcher": "Codex"}, usual=shown)
     assert refused.json()["detail"].startswith("The default account changed")
     assert sbs.runs() == []
 
@@ -458,9 +453,8 @@ def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, l
         m.setattr(T, "server_env", lambda: pytest.fail("asked the login shell"))
         found = client.post("/api/side-by-side/source", json={"cwd": str(repo)}).json()
     assert found["accounts"] == {}  # not known yet, so not named
-    refused = client.post("/api/side-by-side", json={  # the account shown before tmux stopped
-        "cwd": str(repo), "prompt": "Add salt", "usual": shown,
-        "entries": [{"launcher": "Codex"}, {"launcher": "Codex"}]})
+    # The account shown before tmux stopped.
+    refused = launch(client, repo, {"launcher": "Codex"}, {"launcher": "Codex"}, usual=shown)
     assert refused.json()["detail"].startswith("The default account changed")
     assert sbs.runs() == []
     run = on_accounts(client, repo, ("Codex", None), ("Codex", None)).json()
@@ -469,9 +463,8 @@ def test_with_no_server_yet_the_users_tmux_configuration_decides(client, repo, l
 
 
 def test_models_are_those_of_the_account_asked_for(client, repo, logins, tmp_path, monkeypatch):
-    lists = tmp_path / "lists"
-    lists.write_text('#!/bin/sh\necho "{\\"models\\":[{\\"slug\\":\\"on-${CODEX_HOME##*/}\\"}]}"\n')
-    lists.chmod(0o755)
+    lists = executable(tmp_path / "lists", (
+        '#!/bin/sh\necho "{\\"models\\":[{\\"slug\\":\\"on-${CODEX_HOME##*/}\\"}]}"\n'))
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps(
         [{"label": "Codex", "icon": "codex", "command": str(lists)}]))
     for account, model in ((None, "on-session"), (f"{logins}/.codex-rye", "on-.codex-rye"),
@@ -504,11 +497,8 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     assert "no longer signed in" in carry_on(client, run).json()["detail"]
     monkeypatch.setenv("TMUXRC_LAUNCHERS", was)
     # Its session found: resumed, by a stub, there too, though Move left a newer copy elsewhere.
-    stub = logins / "bin/claude"
-    stub.parent.mkdir()
-    stub.write_text('#!/bin/sh\necho "$CLAUDE_CONFIG_DIR|" > on.txt\necho "$@" > args.txt\n'
-                    "exec sleep 60\n")
-    stub.chmod(0o755)
+    stub = executable(logins / "bin/claude", '#!/bin/sh\necho "$CLAUDE_CONFIG_DIR|" > on.txt\n'
+                      'echo "$@" > args.txt\nexec sleep 60\n')
     monkeypatch.setenv("PATH", f"{stub.parent}:{os.environ['PATH']}")  # tmux takes its client's
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="s-1"))
     monkeypatch.setattr(sbs.live, "_resumed", {})
@@ -617,11 +607,6 @@ def staged_then_edited(tree):
     (tree / "rye.txt").write_text("staged\n")
     git(tree, "add", "-A")
     (tree / "rye.txt").write_text("rye\n")  # as committed: only the index differs
-
-
-def overlooked(tree):
-    git(tree, "update-index", "--assume-unchanged", "rye.txt")
-    (tree / "rye.txt").write_text("hidden from status\n")
 
 
 @pytest.mark.parametrize("held", ["cwd", "open", "mapped"])
@@ -787,29 +772,27 @@ def test_a_continued_agent_that_exits_at_once_says_why(client, repo, tmp_path, m
     assert "no flour" in card["exit"]["output"]
 
 
-def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, repo, tmp_path):
+@pytest.fixture
+def resumed_rollout(client, repo, tmp_path):
+    """A run whose Codex thread went on in a second rollout, which is returned with it."""
     run = started(client, repo, ("Codex", None), ("Claude", None))
-    day = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
-    day.mkdir(parents=True)
-    old, new = (day / f"rollout-{n}-t7.jsonl" for n in (1, 2))
-    for file, said in ((old, "Salt is in."), (new, "Less salt now.")):
-        file.write_text(json.dumps({"type": "event_msg", "payload": {
-            "type": "agent_message", "message": said}}) + "\n")
-    e = sbs.change(run["id"], lambda r: r["entries"][0].update(
-        session="t7", source=str(old)))["entries"][0]
-    sbs.observe([{"pane_id": e["pane"], "birth": e["birth"], "activity": "idle"}])
-    assert cards(client)[0]["reply"] == "Less salt now."
-
-
-def test_a_resumed_codex_rollout_is_found_after_its_pane_closed(client, repo, tmp_path):
-    run = started(client, repo, ("Codex", None), ("Claude", None))
-    day = tmp_path / "codex/sessions" / time.strftime("%Y/%m/%d")
-    day.mkdir(parents=True)
+    day = codex_day(tmp_path)
     old, new = (day / f"rollout-{n}-t7.jsonl" for n in (1, 2))
     for file, said in ((old, "Salt is in."), (new, "Less salt now.")):
         file.write_text(json.dumps({"type": "event_msg", "payload": {
             "type": "agent_message", "message": said}}) + "\n")
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="t7", source=str(old)))
+    return run, new
+
+
+def test_a_resumed_codex_threads_new_rollout_is_the_one_read(client, resumed_rollout):
+    e = resumed_rollout[0]["entries"][0]
+    sbs.observe([{"pane_id": e["pane"], "birth": e["birth"], "activity": "idle"}])
+    assert cards(client)[0]["reply"] == "Less salt now."
+
+
+def test_a_resumed_codex_rollout_is_found_after_its_pane_closed(resumed_rollout):
+    run, new = resumed_rollout
     sbs.observe([])
     assert sbs.get(run["id"])["entries"][0]["source"] == str(new)
 
@@ -833,7 +816,7 @@ def test_a_pick_with_no_session_gets_a_fresh_agent_in_its_folder(client, repo, t
     mine = sbs.get(run["id"])["entries"][0]
     assert mine["pane"] == got["pane"]
     assert "exit" not in cards(client)[0]  # the last window's is not this one's
-    source = tmp_path / "later.jsonl"  # its work is not the task's
+    source = codex_day(tmp_path) / "later.jsonl"  # its work is not the task's
     source.write_text(json.dumps({"type": "event_msg", "timestamp": "2026-01-02T03:00:00Z",
                                   "payload": {"type": "task_started"}}) + "\n")
     sbs.change(run["id"], lambda r: r["entries"][0].update(session="s", source=str(source)))
@@ -896,22 +879,37 @@ def test_what_cannot_be_continued_says_why(client, repo, monkeypatch):
     assert carry_on(client, run, 5).status_code == 404
 
 
-def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo, tmp_path):
+def test_a_branch_is_pushable_where_there_is_a_remote_it_is_not_on(client, repo, tmp_path,
+                                                                   monkeypatch):
     run, _ = saved(client, repo)
     assert sbs.facts(run, 1)["pushable"] is False
     git(repo, "init", "-q", "--bare", str(tmp_path / "far"))
     git(repo, "remote", "add", "origin", str(tmp_path / "far"))
-    assert sbs.facts(run, 1)["pushable"] is True
+    looks, daemon = [], os.environ.get("PATH") or os.defpath  # one ask of tmux per look
+    real, at = subprocess.run, shutil.which("git")
+    def on(m, path, ask):  # every git call of a look runs on `path`, after one `ask` of tmux
+        m.setattr(T, "server_path", lambda: looks.append(1) or ask)
+        m.setattr(sbs.subprocess, "run", lambda argv, env, **kw: (
+            env.get("PATH") == path or pytest.fail(f"git on {env.get('PATH')}"),
+            real([at, *argv[1:]], env=env, **kw))[1])
+    with monkeypatch.context() as m:
+        on(m, f"/tmux/bin{os.pathsep}{daemon}", f"/tmux/bin{os.pathsep}{daemon}")
+        assert sbs.facts(run, 1)["pushable"] is True
     git(repo, "push", "-q", "origin", run["entries"][1]["branch"])
-    assert sbs.facts(run, 1)["pushable"] is False
+    with monkeypatch.context() as m:  # tmux can't say: the daemon's own
+        m.setenv("PATH", daemon)
+        on(m, daemon, None)
+        assert sbs.facts(run, 1)["pushable"] is False
+    with monkeypatch.context() as m:  # nor can the daemon: git gets none
+        m.delenv("PATH", raising=False)
+        on(m, None, None)
+        assert sbs.facts(run, 1)["pushable"] is False
+    assert len(looks) == 3
 
 
 def test_hooks_never_see_the_daemons_keys(client, repo, tmp_path, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "invented")
-    hook = repo / ".git/hooks/post-checkout"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text(f"#!/bin/sh\nenv > {tmp_path}/seen\n")
-    hook.chmod(0o755)
+    executable(repo / ".git/hooks/post-checkout", f"#!/bin/sh\nenv > {tmp_path}/seen\n")
     start(client, repo, ("Codex", None), ("Claude", None))
     assert "OPENAI_API_KEY" not in (tmp_path / "seen").read_text()
 
@@ -1038,9 +1036,7 @@ def test_source_says_what_the_worktrees_will_not_have(client, repo, tmp_path):
 
 
 def test_models_are_those_of_the_session_the_run_opens_in(repo, tmp_path):
-    whose = tmp_path / "whose"
-    whose.write_text('#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
-    os.chmod(whose, 0o755)
+    whose = executable(tmp_path / "whose", '#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
     (repo / "src").mkdir()
     for session, folder in (("attic", "/"), ("bakery", str(repo))):  # attic is listed first
         T.new_session(session, folder, "sleep 60")
@@ -1051,9 +1047,8 @@ def test_models_are_those_of_the_session_the_run_opens_in(repo, tmp_path):
 
 
 def test_models_include_those_the_repository_configures(repo, tmp_path):
-    local = tmp_path / "local"
-    local.write_text("#!/bin/sh\necho shared\ncat project-models 2>/dev/null\nexit 0\n")
-    os.chmod(local, 0o755)
+    local = executable(tmp_path / "local",
+                       "#!/bin/sh\necho shared\ncat project-models 2>/dev/null\nexit 0\n")
     (repo / "project-models").write_text("only-here\n")
     (repo / "src").mkdir()
     entry = {"icon": "opencode", "command": str(local)}
@@ -1115,7 +1110,7 @@ def test_how_long_it_took_is_read_once_it_rests_and_kept(client, repo, tmp_path)
     rows = [{"type": "user", "promptSource": "sdk", "timestamp": "2026-01-02T03:00:00Z"},
             {"type": "assistant", "timestamp": "2026-01-02T03:06:00Z",
              "message": {"id": "a", "stop_reason": "end_turn", "usage": usage}}]
-    source.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    jsonl(source, rows)
     sbs.change(run["id"], lambda r: r["entries"][1].update(session="s", source=str(source)))
     pane = {"pane_id": e["pane"], "birth": e["birth"]}
     sbs.observe([pane | {"activity": "running"}])
@@ -1147,12 +1142,9 @@ def test_an_agent_that_exits_at_once_says_what_it_showed(client, repo, monkeypat
          "command": prefix + "sh -c 'echo no such model; exit 3' x"},
         agent("claude", "true")]))
     run = start(client, repo, ("Codex", None), ("Claude", None)).json()
-
-    def entries():
-        return client.get("/api/side-by-side").json()["runs"][0]["entries"]
-    assert until(lambda: "exit" in entries()[0])
-    assert entries()[0]["exit"] == {"code": 3, "output": "no such model"}
-    assert "exit" not in entries()[1]
+    assert until(lambda: "exit" in cards(client)[0])
+    assert cards(client)[0]["exit"] == {"code": 3, "output": "no such model"}
+    assert "exit" not in cards(client)[1]
     assert sbs._ours(run["entries"][0]) is None  # its pane is gone, if not its id
     assert sbs._ours(run["entries"][1])
 
@@ -1261,9 +1253,7 @@ def test_new_files_count_where_the_users_settings_hide_them(client, repo):
 def test_reading_the_facts_runs_nothing_the_repository_configures(client, repo, tmp_path):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     tree, ran = Path(run["entries"][0]["worktree"]), tmp_path / "ran"
-    program = tmp_path / "program"
-    program.write_text(f'#!/bin/sh\necho "$0 $*" >> {ran}\ncat\n')
-    program.chmod(0o755)
+    program = executable(tmp_path / "program", f'#!/bin/sh\necho "$0 $*" >> {ran}\ncat\n')
     git(repo, "config", "filter.a=b.clean", program)
     git(repo, "config", "filter.a=b.required", "true")
     git(repo, "config", "filter.long.process", program)
@@ -1289,7 +1279,7 @@ def test_a_submodule_is_said_to_be_unread(client, repo):
     submodule(tree)
     (tree / "oven/loaf.txt").write_text("burnt\n")
     assert sbs.facts(run, 1)["submodules"] is True
-    sbs.shutil.rmtree(tree / "oven")  # nothing of it here: nothing unread
+    shutil.rmtree(tree / "oven")  # nothing of it here: nothing unread
     assert sbs.facts(run, 1)["submodules"] is False
 
 
@@ -1316,10 +1306,8 @@ def test_commit_puts_the_work_on_its_branch_as_the_user(client, repo):
     run = started(client, repo, ("Codex", None), ("Claude", None))
     url, branch = f"/api/side-by-side/{run['id']}", run["entries"][0]["branch"]
     assert sbs.facts(run, 0)["commits"] == 0
-    hook = repo / ".git/hooks/pre-commit"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\necho 'loaf.txt: too salty' >&2\nexit 1\n")
-    hook.chmod(0o755)
+    hook = executable(repo / ".git/hooks/pre-commit",
+                      "#!/bin/sh\necho 'loaf.txt: too salty' >&2\nexit 1\n")
     refused = client.post(f"{url}/commit", json={"entry": 0})
     assert (refused.status_code, refused.json()["detail"]) == (409, "loaf.txt: too salty")
     assert git(repo, "rev-parse", branch) == run["base"]
@@ -1354,13 +1342,12 @@ def test_a_deleted_branch_is_said_plainly(client, repo):
 def test_a_repository_that_moved_since_it_was_shown_is_not_started_from(client, repo):
     src = sbs.source(str(repo))
     (repo / "loaf.txt").write_text("flour\n")
-    body = {"cwd": str(repo), "prompt": "Add salt", "seen": [src["base"], src["uncommitted"]],
-            "entries": [{"launcher": "Codex"}, {"launcher": "Claude"}]}
-    answer = client.post("/api/side-by-side", json=body)
+    pair = {"launcher": "Codex"}, {"launcher": "Claude"}
+    answer = launch(client, repo, *pair, seen=[src["base"], src["uncommitted"]])
     assert answer.status_code == 409
     assert "with 1 uncommitted" in answer.json()["detail"]
     assert sbs.runs() == []
-    assert client.post("/api/side-by-side", json=body | {"seen": [src["base"], 1]}).is_success
+    assert launch(client, repo, *pair, seen=[src["base"], 1]).is_success
 
 
 def test_every_change_to_a_run_reaches_the_other_clients(client, repo):
@@ -1383,23 +1370,17 @@ def test_too_long_a_prompt_says_by_how_much(client, repo):
 
 
 def test_models_come_from_the_agent_or_the_configuration(sock, tmp_path, monkeypatch):  # noqa: F811
-    lines = tmp_path / "lines"
-    lines.write_text("#!/bin/sh\necho 'Fetching models...'\n"
-                     "printf 'bread-1\\tBread One\\ncake-2\\n'\n")
-    catalog = tmp_path / "catalog"
-    catalog.write_text("""#!/bin/sh
+    lines = executable(tmp_path / "lines", "#!/bin/sh\necho 'Fetching models...'\n"
+                       "printf 'bread-1\\tBread One\\ncake-2\\n'\n")
+    catalog = executable(tmp_path / "catalog", """#!/bin/sh
 echo '{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"}]}'\n""")
-    for f in (lines, catalog):
-        os.chmod(f, 0o755)
     listed = lambda icon, cmd, **more: sbs.models(  # noqa: E731
         {"icon": icon, "command": str(cmd), **more}, "/")
     assert listed("opencode", lines) == ["bread-1", "cake-2"]
     assert listed("codex", catalog) == ["a"]
     assert listed("codex", catalog, models=["mine"]) == ["mine"]
     assert listed("shell", lines) == []
-    whose = tmp_path / "whose"
-    whose.write_text('#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
-    os.chmod(whose, 0o755)
+    whose = executable(tmp_path / "whose", '#!/bin/sh\necho "model-of-$CODEX_HOME"\n')
     T.new_session("bakery", "/", "sleep 60")
     for home in ("one", "two"):  # the session's account, and its own cached list
         T.set_env("CODEX_HOME", home, "bakery")
@@ -1416,9 +1397,8 @@ echo '{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide
      ["loaf-2", "roll"]),
 ])
 def test_picker_reads_the_cli_catalog(repo, icon, output, expected):
-    cli = repo / "baker"
-    cli.write_text(f"#!/bin/sh\ncat > request\ncat <<'EOF'\n{output}\nEOF\n")
-    cli.chmod(0o755)
+    cli = executable(repo / "baker",
+                     f"#!/bin/sh\ncat > request\ncat <<'EOF'\n{output}\nEOF\n")
     assert sbs.models({"icon": icon, "command": str(cli)}, str(repo)) == expected
     request = (repo / "request").read_text()
     if icon == "claude":
