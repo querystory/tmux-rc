@@ -302,7 +302,7 @@ class StepError(RuntimeError):
     """Why a step can't be done, in words for the model."""
 
 
-class Refused(StepError):
+class RefusedError(StepError):
     """The page is there, and what the step names is not: another look can put that right."""
 
 
@@ -479,7 +479,7 @@ class Dive:
             **({"contextId": world} if world else {}))
         if wrong := out.get("exceptionDetails"):
             text = wrong.get("exception", {}).get("description") or wrong["text"]
-            raise Refused(text.partition("\n")[0].removeprefix("Error: "))
+            raise RefusedError(text.partition("\n")[0].removeprefix("Error: "))
         return out["result"].get("value")
 
     async def _on(self, frame: str, code: str):
@@ -557,7 +557,7 @@ class Dive:
                     if slow and not held:
                         raise StepError("the app is still loading")  # noqa: TRY301
                 except StepError as e:
-                    why, refused = str(e)[:300], isinstance(e, Refused)
+                    why, refused = str(e)[:300], isinstance(e, RefusedError)
                     break
                 if held:  # what the step asked of the daemon, before anything that builds on it
                     ended, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
