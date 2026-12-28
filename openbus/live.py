@@ -626,8 +626,10 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             if result["status"] == "sent":  # input went in: the window is in the conversation
                 meter.used.add(rec["pane_id"])
                 meter.reached.setdefault(request, rec["pane_id"])
-                meter.early.discard((request, _said(call)))
+                # Its yes is spent: an older request's early retry of it would send it twice.
+                meter.early = {e for e in meter.early if e[1] != _said(call)}
                 yes = (meter.held.pop((_what(call), rec["pane_id"]), None),  # a key frees none
+                       meter.held.pop(_key_hold(call), None),  # but its own refusal (_other_pane)
                        meter.asked.pop(rec["pane_id"], None))
                 if any(yes):
                     meter.closed[rec["pane_id"]] = max(  # a slow older request reopens none
@@ -673,6 +675,9 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         return _KEY_HELD  # whatever confirmed it, until those texts go (_pending)
     held = meter.reached.get(request)
     if held in (None, _pane_arg(fc)):
+        if fc.name == "press_key" and (own := _awaiting(  # this key refused here before
+                meter, meter.held, request, _key_hold(fc), fc)):
+            return own
         holds = [_said(fc)] if fc.name != "press_key" else [
             k for k in meter.held if k[1] == _pane_arg(fc) and isinstance(k[0], str)]
         refused = next(
@@ -681,7 +686,8 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         # window was idle: the key is held for the text, not for the window as it is now.
         key = fc.name == "press_key" and refused not in (None, _NOT_HEARD)
         return _KEY_WAITS if key else refused
-    return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
+    return _ask(meter, meter.held, request, _said(fc) or _key_hold(fc), {
+        "status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so this was not sent: "
         "ask the user whether to send it to that window now, and once they say yes, send it "
         "again with confirmed true")})
@@ -690,11 +696,13 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
 def _over(meter: _Meter, request, fc) -> bool:
     """Whether a request refused at a pane is done there: a later one sent what was held, on
     the user's yes, so its own queued copy or key would act again, or submit a draft. A
-    send it confirmed ahead of the user's words is not: another send going leaves it its own."""
+    confirmed send still held, or confirmed ahead of the user's words, is not: another send
+    going leaves it its own."""
     pane = _pane_arg(fc)
     return ((request, pane) in meter.refused
             and meter.nth(request) < meter.closed.get(pane, -1)
-            and not (_arg(fc, "confirmed") is True and (request, _said(fc)) in meter.early))
+            and not (_arg(fc, "confirmed") is True
+                     and ((request, _said(fc)) in meter.early or _said(fc) in meter.held)))
 
 
 def _said(fc) -> tuple | None:
@@ -702,6 +710,12 @@ def _said(fc) -> tuple | None:
     acts on whatever is at the prompt, so it waits behind every text held there."""
     what = _what(fc)
     return (what, _pane_arg(fc)) if what is not None else None
+
+
+def _key_hold(fc) -> tuple | None:
+    """What a key refused at a second window is held by, apart from any text: the key and its
+    pane, so its retry needs the user's yes too, without holding that pane's other keys."""
+    return (("key", repr(_arg(fc, "key"))), _pane_arg(fc)) if fc.name == "press_key" else None
 
 
 def _what(fc) -> str | tuple | None:

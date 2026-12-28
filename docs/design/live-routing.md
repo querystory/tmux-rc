@@ -46,8 +46,9 @@ Keep the current path (voice front end, backend model, `type_in_pane`) and add c
 where a send leaves the daemon:
 
 - one pane per user request; a send to a second pane in the same request is refused
-  with a reason the model can say aloud, which tells the user it goes to one window per
-  request and to say the next one as its own request. "Request" needs a real identity:
+  with a reason the model can say aloud: it asks the user whether to send it to that
+  window now, and their spoken yes lets the retry go, marked confirmed, from a later
+  request. "Request" needs a real identity:
   in GPT-Live a backend completion is not a spoken turn, and a tool result can start
   another completion for the same request, so the count is keyed to the delegation. The
   other providers keep no order between the user's transcript and the model's tool calls,

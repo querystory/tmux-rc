@@ -2009,6 +2009,44 @@ def test_a_yes_told_to_retry_still_goes_after_another_held_text_does(monkeypatch
     assert typed == ["ls", "date", "pwd", "date", "pwd"]
 
 
+def test_a_yes_goes_once_and_a_held_send_outlasts_another_ones_yes(monkeypatch):
+    """An early confirmed retry is spent once a newer request sends the same text; a text
+    still held goes on its confirmed retry after a different held text went; a key refused
+    at a second window waits for a confirmed yes of its own."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, name="type_in_pane", **args):
+        meter.nth(request)
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    meter.reached[1] = "%1"
+    assert send(1, text="date") == "rejected"
+    assert send(2, text="date", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "yes"))
+    assert send(3, text="date", confirmed=True) == "sent"
+    assert send(2, text="date", confirmed=True) == "rejected"  # its yes went with request 3
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    meter.reached[1] = "%1"
+    assert send(1, text="date") == send(1, text="pwd") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes, both"))
+    assert send(2, text="date") == "rejected"  # unconfirmed
+    assert send(3, text="pwd", confirmed=True) == "sent"
+    assert send(2, text="date", confirmed=True) == "sent"  # still held: it goes
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    meter.reached[1] = "%1"
+    assert send(1, "press_key", key="Enter") == "rejected"
+    _run(L._transcript(ws, meter, "user", "why?"))
+    assert send(2, "press_key", key="Enter") == "rejected"
+    assert send(3, "press_key", key="Enter", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["date", "pwd", "date", "Enter"]
+
+
 def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
     """A confirmed Enter from between two refusals answers the first only: the second, made
     after it, still holds the window's keys."""
