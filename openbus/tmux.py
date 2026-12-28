@@ -1974,7 +1974,8 @@ def _paste(pane_id: str, text: str, ready: Callable[[], None], *flags: str) -> N
 
 
 def click(pane_id: str, from_bottom: int, col: int, *,
-          expected_pid: str, expected_text: str | None) -> bool:
+          expected_pid: str, expected_text: str | None,
+          expected_shown: str | None) -> bool:
     """Left-click the cell `from_bottom` lines above the last line of the live frame, at
     1-based `col`. Returns False (nothing sent) when the pane's app has not asked for
     SGR mouse reports — a shell would echo the bytes as garbage — or the line has
@@ -1993,8 +1994,9 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     the frame a phone painted is always gone by the time its tap arrives. What must not
     change is the row under the finger, trailing spaces included. A line wrapped in from
     history reads longer on the phone than its screen row, so it is refused, as is a tap
-    on history above a blank screen. So is a row that prints a Markdown link as text: the
-    phone shows its label alone, so the columns after it no longer line up with tmux's.
+    on history above a blank screen. The row as the phone shows it (`expected_shown`, links
+    as their label) must also read as tmux shows it, or its columns are not tmux's: a
+    Markdown link printed as text, say, shows shorter on the phone.
 
     tmux can't synthesize a mouse event (`send-keys -M` only replays the one that
     triggered a binding), so we write the report bytes the app would have received:
@@ -2020,8 +2022,8 @@ def click(pane_id: str, from_bottom: int, col: int, *,
         if sgr != "1" or col > int(width) or joined.rstrip("\n") != physical or row < 1:
             return False
         tapped = rows[row - 1]
-        shown = _ANSI.sub("", tapped)  # tmux's own text: an OSC 8 link shows its label
-        if _ANSI.sub("", _materialize_links(tapped)) != expected_text or "](http" in shown.lower():
+        if (_ANSI.sub("", _materialize_links(tapped)) != expected_text
+                or _ANSI.sub("", tapped) != expected_shown):
             return False
         # tmux cannot atomically compare output and inject input.
         check_pane(pane_id, expected_pid)

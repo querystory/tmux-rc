@@ -2930,8 +2930,9 @@ $("capture").onclick = (event) => {
   const row = Math.floor((event.clientY - top) / ((box.bottom - parseFloat(style.paddingBottom) - top) / captureLines.length));
   const col = Math.floor((event.clientX - box.left - parseFloat(style.paddingLeft)) / cell) + 1;
   if (row < 0 || row >= captureLines.length || col < 1) return;
-  // `text`, the row under the finger as the frame sent it, is what this daemon checks (tmux.click); `frame` is for an older one.
-  const body = { from_bottom: shown.count - 1 - shown.kept[row], col, text: plainRow(shown.raw[shown.kept[row]]), frame: paintedFrame }, id = active;
+  // The row under the finger as the frame sent it and as shown, which this daemon checks (tmux.click); `frame` is for an older one.
+  const body = { from_bottom: shown.count - 1 - shown.kept[row], col, text: plainRow(shown.raw[shown.kept[row]]),
+    shown: captureLines[row].textContent.replace(/\n$/, ""), frame: paintedFrame }, id = active;
   // A tap that lands on nothing answers sent:false, not an error; a failure is a gone or
   // replaced pane, and it drops any keys queued behind it, so it has to say so.
   paneInput.run(id, () => post(paneUrl(id, "click"), body)).catch(() => notice("The click could not be delivered. Check the terminal before typing on."));
