@@ -8,6 +8,8 @@ from unrelated tmux servers fused together under one identity.
 
 import subprocess
 
+import pytest
+
 import openbus.tmux as T
 
 
@@ -41,3 +43,33 @@ def test_failure_keeps_last_good(monkeypatch):
     # A momentary failure must not invent a DIFFERENT identity — the backend would read
     # that as another server. Serve the last known one.
     assert T.server_uid() == good
+
+
+def test_macos_names_the_boot_without_proc(monkeypatch):
+    """macOS has no /proc: a strict read used to raise there on every tick, so the watcher
+    never recorded any history and the hourly chart stayed empty."""
+    def sysctl(argv, **_):
+        assert argv[-1] == "kern.bootsessionuuid"
+        return subprocess.CompletedProcess(argv, 0, stdout="B007-1D\n")
+
+    monkeypatch.setattr(T.sys, "platform", "darwin")
+    monkeypatch.setattr(T.subprocess, "run", sysctl)
+    monkeypatch.setattr(T, "_run", lambda argv: "4242\n")
+    assert T.server_uid(strict=True) == "B007-1D:4242"
+
+
+@pytest.mark.parametrize("broken", ["times out", "fails", "prints nothing"])
+def test_macos_unreadable_boot_id_fails_only_strict_reads(monkeypatch, broken):
+    def sysctl(argv, **_):
+        if broken == "times out":
+            raise subprocess.TimeoutExpired(argv, 5)
+        if broken == "fails":
+            raise subprocess.CalledProcessError(1, argv)
+        return subprocess.CompletedProcess(argv, 0, stdout="\n")
+
+    monkeypatch.setattr(T.sys, "platform", "darwin")
+    monkeypatch.setattr(T.subprocess, "run", sysctl)
+    monkeypatch.setattr(T, "_run", lambda argv: "4242\n")
+    assert T.server_uid() == "nobootid:4242"
+    with pytest.raises(OSError, match="bootsessionuuid"):
+        T.server_uid(strict=True)

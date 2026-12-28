@@ -505,13 +505,28 @@ def _verified_server(skey: _SocketKey) -> _ServerIdentity | None:
     return None
 
 
+def _read_boot_id() -> str:
+    """Read this boot's UUID: /proc's, or macOS's from sysctl. OSError if it can't be read (a
+    strict server_uid then fails, and the watcher records no history or checkpoints)."""
+    if sys.platform != "darwin":
+        with open("/proc/sys/kernel/random/boot_id") as f:
+            return f.read().strip()
+    try:
+        boot = subprocess.run(["/usr/sbin/sysctl", "-n", "kern.bootsessionuuid"], check=True,
+                              capture_output=True, text=True, timeout=5).stdout.strip()
+    except subprocess.SubprocessError as error:
+        raise OSError("sysctl could not read kern.bootsessionuuid") from error
+    if not boot:
+        raise OSError("sysctl gave an empty kern.bootsessionuuid")
+    return boot
+
+
 def _boot_id(*, strict: bool) -> str:
     with _meta_lock:
         if _boot_id_cache:
             return _boot_id_cache[0]
     try:
-        with open("/proc/sys/kernel/random/boot_id") as f:
-            boot = f.read().strip()
+        boot = _read_boot_id()
     except OSError:
         if strict:
             raise
