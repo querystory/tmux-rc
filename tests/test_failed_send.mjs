@@ -80,4 +80,5 @@ demoTest("Send goes to the To chip's pane though the page's lookup fails", async
   const [sent] = await Promise.all([page.waitForRequest("**/compose"), page.click("#viewer-send")]);
   await page.waitForFunction(() => document.querySelector("#viewer-status").textContent === "Sent");
   assert.equal(sent.url(), `${api.base}/api/panes/${encodeURIComponent(to)}/compose`);
+  assert.equal(asked, 1); // the page's opening only: Send asked nothing
 });
