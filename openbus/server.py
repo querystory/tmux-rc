@@ -3716,7 +3716,8 @@ if _notes_dir:
             committed = mentions.add_to_inbox(_notes_dir, body.text, inbox)
         except (ValueError, OSError) as e:
             _refuse(request, "notes_inbox", inbox, 400, str(e))
-        _audit(request, "notes_inbox", "-", inbox, outcome="ok" if committed else "not committed")
+        _audit(request, "notes_inbox", "-", inbox,
+               outcome="not committed" if committed is False else "ok")
         return {"file": inbox, "committed": committed}
 
 

@@ -210,12 +210,14 @@ class Files(StaticFiles):
         super().__init__(**kwargs)
         self.web, self.pending, self.updating, self.archive = web, pending, updating, archive
 
-    async def check_config(self):  # a folder not there yet (notes): 404s until it is
-        if os.path.isdir(self.directory):
-            await super().check_config()
+    async def check_config(self):
+        """A folder not there yet, or a file where it should be (notes): each lookup 404s
+        until it is one."""
 
     def lookup_path(self, path):
         parts = Path(path).parts
+        if not os.path.isdir(self.directory):
+            return "", None
         archived = self.archive and parts[:1] == (ARCHIVE,)
         if any(part.startswith(".") for part in parts[archived:]):
             return "", None

@@ -240,10 +240,11 @@ def test_a_line_added_to_the_inbox_is_a_mention_and_nothing_else_is_written(tmp_
     (folder / "inbox" / "linked.md").symlink_to(outside / "x.md")
     subprocess.run(["git", "init", "-q", str(folder)], check=True)
     note(folder, "inbox/ideas1.md", "not submitted")  # what the glob would match
-    for line in ("compost bins?", "@claude which beds\nget sun"):
+    for line in ("compost bins?", "  @claude an example, indented", "@claude which beds\nget sun"):
         assert mentions.add_to_inbox(str(folder), line, "inbox/ideas[1].md")
     text = (folder / "inbox" / "ideas[1].md").read_text()
-    assert text == "# Ideas\n\ncompost bins?\n\n@claude which beds get sun\n"
+    assert text == ("# Ideas\n\ncompost bins?\n\n  @claude an example, indented\n\n"
+                    "@claude which beds get sun\n")
     assert mentions.mentions(text) == ["claude which beds get sun"]
     def git(*args):
         return subprocess.run(["git", "-C", str(folder), *args], capture_output=True,
@@ -254,9 +255,12 @@ def test_a_line_added_to_the_inbox_is_a_mention_and_nothing_else_is_written(tmp_
     hook = folder / ".git" / "hooks" / "pre-commit"
     hook.write_text("#!/bin/sh\nexit 1\n")
     hook.chmod(0o755)
-    assert not mentions.add_to_inbox(str(folder), "saved, not committed", "inbox/ideas[1].md")
-    for line, file in (("", "inbox.md"), ("x", "../x.md"), ("x", ".git/x.md"), ("x", "/tmp/x.md"),
-                       ("x", "inbox.txt")):
+    assert mentions.add_to_inbox(str(folder), "saved", "inbox/ideas[1].md") is False
+    assert git("diff", "--cached", "--name-only") == ""  # nothing left staged for the next commit
+    assert mentions.add_to_inbox(str(outside), "no repo", "x.md") is None
+    (outside / "x.md").unlink()
+    for line, file in (("", "inbox.md"), ("a\0b", "inbox.md"), ("x", "../x.md"),
+                       ("x", ".git/x.md"), ("x", "/tmp/x.md"), ("x", "inbox.txt")):
         with pytest.raises(ValueError):
             mentions.add_to_inbox(str(folder), line, file)
     for file in ("out/x.md", "inbox/linked.md"):
