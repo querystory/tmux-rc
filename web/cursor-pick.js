@@ -71,9 +71,9 @@ export const UNTAKEN = "That didn't take; try Keys.";
 // send guard while it waits for the next frame, which is exactly the gap a second tap
 // falls into — and two interleaved walks commit on whichever row their mixed moves happen
 // to reach. The page's own guard doesn't cover this. One at a time, anywhere, is the whole rule.
-export const BUSY = "Still picking a row — wait for that to finish.";
+const BUSY = "Still picking a row — wait for that to finish.";
 let walking = false;
-export const picking = () => walking; // one walk at a time, page-wide: it needs its pane on screen
+export const picking = () => walking && BUSY; // why another pane can't open now: a walk needs its pane on screen
 
 // The question as a DRIVABLE cursor picker, or null. Checked before EVERY send, because
 // the pane can move on to a different prompt between two frames and the remaining keys

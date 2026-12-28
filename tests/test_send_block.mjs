@@ -29,7 +29,7 @@ test("an answer that would open its pane waits for another pane's pick", async (
     const navigated = [], noticed = [], pane = { pane_id: "%2", question: { prompt: "Pick", answer_style } };
     const sandbox = { panes: [pane], active: "%1", sending: new Map(), offersOf: () => [], rawNeedsYou: () => true,
       isAnswered: () => false, hold: () => () => {}, questionKey: (q) => q.prompt, navigate: (id) => navigated.push(id),
-      notice: (said) => noticed.push(said), picking: () => true, BUSY: "busy", answerBody, pickCursorRow() {} };
+      notice: (said) => noticed.push(said), picking: () => "busy", answerBody, pickCursorRow() {} };
     vm.runInNewContext(`${cut(read("m/app.js"), "async function answer(", "// A brand-new session")} this.answer = answer;`, sandbox);
     await sandbox.answer("%2", "Option ten", 9);
     assert.deepEqual([navigated, noticed], [[], ["busy"]], answer_style);
