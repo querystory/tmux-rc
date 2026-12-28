@@ -13,6 +13,16 @@ export function countdown(ms) {
   return d ? `${d}d${h}h` : h ? `${h}h${m % 60}m` : `${m}m`; // statusline-compact: 2d12h, 1h8m
 }
 
+// A clock time with its day, "Thu 8:00 PM", and its date once that weekday comes round again (7 days on).
+export const clock = (t, now) => new Date(t).toLocaleString([], { weekday: 'short', ...(t >= new Date(now).setHours(7 * 24, 0, 0, 0) && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
+// What a window's use reads as: 100% only once it is full, so never beside a forecast that it may fill.
+export const percent = pct => pct < 100 ? Math.min(99, Math.round(pct)) : 100;
+// A window's two times, worded apart: when it may fill, a forecast, and when it resets, a fact.
+export function times(w, now, at = clock) {
+  const live = w.resets_at > now;
+  return { fill: live && w.limit_at > now && w.pct < 100 ? `may fill ~${at(w.limit_at, now)}` : '', reset: live ? `resets ${at(w.resets_at, now)}` : '' };
+}
+
 // The window's samples held to now, the even pace (a faint diagonal from 0% at its start to 100% at
 // its reset) and, dashed, the fitted pace from the latest sample on to the reset, or to
 // 100% if it gets there first. x spans the window, y 0..100%.
@@ -44,16 +54,14 @@ export function quotaNext(pane, accounts, now = Date.now()) {
   return mine.length ? { why: why.join(' · '), launcher: mine.find(a => a.adc)?.adc } : null;
 }
 
-// What a window's meter or card says: its level, when it resets or runs out, how old the
+// What a window's meter or card says: its level, when it may fill and resets, how old the
 // reading is, and the whole sentence for its tooltip.
 function reading(w, a, now) {
-  const live = w.resets_at > now; // a minute-old reading can hold a window that has since reset
-  const when = live ? countdown(w.resets_at - now) : '';
-  const full = live && w.limit_at > now ? `full in ${countdown(w.limit_at - now)}` : '';
+  const { fill, reset } = times(w, now);
   const stale = a.as_of ? `as of ${countdown(now - a.as_of)} ago` : ''; // the last read failed: an older reading
-  const title = `${who(a)} ${w.window}: ${Math.round(w.pct)}% used${full && `, ${full}`}${when && `, resets in ${when}`}${stale && `, ${stale}`}${creditsOff(a) ? `, ${CREDITS_OFF}` : ''}`
+  const title = `${who(a)} ${w.window}: ${percent(w.pct)}% used${fill && `, ${fill}`}${reset && `, ${reset}`}${stale && `, ${stale}`}${creditsOff(a) ? `, ${CREDITS_OFF}` : ''}`
     + (w.projected != null ? `; at this pace ${Math.round(w.projected)}% by the reset` : '');
-  return { used: Math.min(100, w.pct), level: w.limit_at || w.pct >= 100 ? 'full' : Math.min(100, w.projected ?? w.pct) >= 90 ? 'warn' : '', when, full, stale, title };
+  return { used: Math.min(100, w.pct), level: w.limit_at || w.pct >= 100 ? 'full' : Math.min(100, w.projected ?? w.pct) >= 90 ? 'warn' : '', fill, reset, stale, title };
 }
 
 // A meter that fills up: the fill is what is used, the faint stretch past it is where the
@@ -61,12 +69,12 @@ function reading(w, a, now) {
 // gone), so a fill past the tick is ahead of it. Wide, the trend says the same over time.
 // Both are coloured by the projection's verdict.
 function cell(w, a, wide, now) {
-  const projected = Math.min(100, w.projected ?? w.pct), { used, level, when, full, stale, title } = reading(w, a, now);
-  const note = (full && `<small class="out">${full}</small>`) + (when && `<small>resets ${when}</small>`) + (stale && `<small>${stale}</small>`) + (creditsOff(a) ? `<small class="out">${CREDITS_OFF}</small>` : '');
+  const projected = Math.min(100, w.projected ?? w.pct), { used, level, fill, reset, stale, title } = reading(w, a, now);
+  const note = (fill && `<small class="out">${fill}</small>`) + (reset && `<small>${reset}</small>`) + (stale && `<small>${stale}</small>`) + (creditsOff(a) ? `<small class="out">${CREDITS_OFF}</small>` : '');
   const pace = w.resets_at && Math.min(100, Math.max(0, (now - w.start) / (w.resets_at - w.start) * 100));
   const bar = `<i class="usage-bar"><i style="width:${projected}%" class="ahead"></i><i style="width:${used}%"></i>`
     + (pace ? `<i class="pace" style="left:${pace.toFixed(1)}%"></i>` : '') + '</i>';
-  return `<div class="usage-cell ${level}" title="${esc(title)}">${label(a.provider, a.family ? `${w.window} · ${a.family}` : w.window)}<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${Math.round(w.pct)}%</b><em>used</em>`
+  return `<div class="usage-cell ${level}" title="${esc(title)}">${label(a.provider, a.family ? `${w.window} · ${a.family}` : w.window)}<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${percent(w.pct)}%</b><em>used</em>`
     + `${wide && w.resets_at ? spark(w, now) : bar}<div class="usage-foot"><div>${note}</div>${a.chip || ''}</div></div>`;
 }
 
@@ -80,38 +88,40 @@ const series = a => a.family ? `${NAMES[a.provider]} · ${a.family}` : NAMES[a.p
 export const who = a => a.label ? `${series(a)} ${a.label}` : series(a);
 const label = (provider, text) => `<span><img src="${LOGOS[provider]}" alt="${NAMES[provider]}" width="14" height="14">${esc(text)}</span>`;
 
+// Each account's meters by `draw`, or `failed` for one that can't be read; the DOM is left alone unless they changed.
+function drawAll(el, accounts, failed, draw) {
+  el.hidden = !accounts.length;
+  const markup = accounts.map(a => a.error ? failed(a) : a.windows.map(w => draw(w, a)).join('')).join(''); // a plan without a window shows none
+  if (el._html !== markup) el.innerHTML = el._html = markup;
+}
+
 // Wide draws each window's trend instead of its bar. Options are named, not positional: a
 // page holding an older copy of this module once read a positional flag as `now`, counting
 // every reset from 1970 and drawing each trend back to its window's start.
 export function renderUsage(el, accounts, options = {}) {
   const { wide = false, now = Date.now() } = options;
-  el.hidden = !accounts.length;
-  const markup = accounts.map(a => a.error ? `<div class="usage-cell none">${label(a.provider, a.error)}${a.chip || ''}</div>`
-    : a.windows.map(w => cell(w, a, wide, now)).join('')).join(''); // a plan without a window shows none
-  if (el._html !== markup) { el.innerHTML = markup; el._html = markup; }
+  drawAll(el, accounts, a => `<div class="usage-cell none">${label(a.provider, a.error)}${a.chip || ''}</div>`, (w, a) => cell(w, a, wide, now));
 }
 
 // The session list's strip: one small card per window (the tab bar mock's modern pass), a ring
-// that fills with what is used, "89% · resets 7h30m" (or "· full in 2d12h" in red), then the
-// account by the rows' chip, or with one account the provider by its logo, and the window.
+// that fills with what is used, "89% · resets Thu 8:00 PM", then the account by the
+// rows' chip, or with one account the provider by its logo, and the window. A forecast ("· may
+// fill ~Sun 5:26 PM", red) takes the first line, and the reset moves to the end of the second.
 // Nothing in it truncates; the strip swipes, and the next card peeks in at its edge.
 // `named`: the provider in its alt, where the logo is all that tells two accounts apart (Plan usage).
 export const logo = (provider, named = false) => `<img src="${LOGOS[provider]}" alt="${named ? NAMES[provider] : ''}" width="12" height="12">`;
 // A chip for an account no profile names (an Antigravity or Gemini CLI login): its tool, its email on hover.
 export const bareChip = a => `<span class="acct-badge" title="${esc(a.name || '')}">${logo(a.provider)}<span>${esc(who(a))}</span></span>`;
 function card(w, a, now) {
-  const { used, level, when, full, title } = reading(w, a, now);
-  const note = full ? ` <small class="out">· ${full}</small>` : when ? ` <small>· resets ${when}</small>` : '';
+  const { used, level, fill, reset, title } = reading(w, a, now);
+  const note = fill ? ` <small class="out">· ${fill}</small>` : reset && ` <small>· ${reset}</small>`;
   const credits = creditsOff(a) ? ` <small class="out">· ${CREDITS_OFF}</small>` : '';
   return `<div class="usage-card ${level}" title="${esc(title)}" style="--p:${used}"><i class="usage-ring"></i>`
-    + `<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${Math.round(w.pct)}%${note}${credits}</b>`
-    + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}</span></div>`;
+    + `<b role="meter" aria-label="${esc([NAMES[a.provider], a.family, a.acct?.name ?? a.label, w.window].filter(Boolean).join(' '))}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${used}" aria-valuetext="${esc(title)}">${percent(w.pct)}%${note}${credits}</b>`
+    + `<span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(w.window)}${fill && ` · ${reset}`}</span></div>`;
 }
 export function renderStrip(el, accounts, { now = Date.now() } = {}) {
-  el.hidden = !accounts.length;
-  const markup = accounts.map(a => a.error ? `<div class="usage-card none"><span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(a.error)}</span></div>`
-    : a.windows.map(w => card(w, a, now)).join('')).join('');
-  if (el._html !== markup) { el.innerHTML = markup; el._html = markup; }
+  drawAll(el, accounts, a => `<div class="usage-card none"><span>${a.chip || `${logo(a.provider)}${esc(who(a))}`} · ${esc(a.error)}</span></div>`, (w, a) => card(w, a, now));
 }
 // A reading kept through failed reads, said once by the strip rather than on each card: the
 // oldest one's age.
@@ -138,6 +148,6 @@ export function shownUsage(list, mode) {
 }
 // The strip's last card: the quiet meters as "+N", named in its tooltip; a tap opens Plan usage.
 export function moreUsage(quiet) {
-  const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${w.window} ${Math.round(w.pct)}%`));
+  const names = quiet.flatMap(a => a.error ? [who(a)] : a.windows.map(w => `${who(a)} ${w.window} ${percent(w.pct)}%`));
   return names.length ? `<button type="button" id="usage-more" title="${esc(`Quiet: ${names.join(', ')}`)}">+${names.length}</button>` : '';
 }

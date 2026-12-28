@@ -10,6 +10,7 @@ History is generated from a seed, not stored, so it costs a few lines instead of
 """
 from __future__ import annotations
 
+import io
 import json
 import math
 import os
@@ -18,6 +19,8 @@ import sqlite3
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from types import SimpleNamespace
+
+from PIL import Image, ImageDraw
 
 from openbus.history import COVERAGE, History
 
@@ -34,7 +37,7 @@ ROWS = """\
 0|codex|run|migration planner|now||Mapping table dependencies before proposing an order.
 0|opencode|run|schema reviewer|now||Checking the new column constraints against live data.
 0|claude|run|api contract diff|now||Drafting the v3 migration note for the two changed endpoints.
-0|claude|need|preview deploy|6m|Preview is up. Run the checks yourself before I merge: ! make test|
+0|claude|need|preview deploy|6m|Preview is up. Open it, then check it before I merge: ! make test|
 0|shell|idle|zsh ~/src/shop-api|41m||git status: clean, on main.
 0|codex|idle|seed data refresh|5h||Refreshed 12 fixtures. Tests green.
 1|claude|idle|flaky test hunter|4m|u|Quarantined 2 flaky e2e specs. Issue filed for each.
@@ -286,7 +289,8 @@ CAPTURES = {
         f"{dim('-- INSERT --')} {mag('⏵⏵ accept edits on')} {dim('(shift+tab to cycle)')}",
     ]),
     "preview deploy": "\n".join([
-        f"{b('●')} Preview is up. Run the checks yourself before I merge:",
+        f"{b('●')} Preview is up at https://{ORG}/shop-api/deployments/preview",
+        "  Open it, then check it before I merge:",
         "", f"  {blu('! make test')}", "",
         '  Or say "ship it" and I\'ll merge it behind CI.', "",
         f"{dim('✻ Worked for 41s · done 2:14 PM')}", "", RULE, "❯ ", RULE,
@@ -319,7 +323,7 @@ DETAIL = {
                     "elapsed": "1m", "tokens": "4.0k"}],
         "agents": 1,
         "prs": [{"repo": "example-org/shop-web", "number": 412,
-              "title": "Stabilize checkout.spec under slow iframes"}],
+              "title": "Stabilize checkout.spec under slow iframes", "state": "OPEN"}],
         "links": [{"href": f"https://{ORG}/shop-web/actions/runs/1029384756", "text": "CI run"}]},
     # Idle at its own prompt while its background agents work: the graph shows it as waiting.
     "release notes agent": {
@@ -336,7 +340,7 @@ DETAIL = {
         "session_summary": "Moving money fields to a structured type changed two public "
                         "endpoints. Both break existing clients, so they move to a v3 API.",
         "prs": [{"repo": "example-org/shop-api", "number": 409,
-              "title": "Structured money type for order totals", "draft": True}]},
+              "title": "Structured money type for order totals", "draft": True, "state": "OPEN"}]},
     # The tmux-rc session (TMUXRC_DEMO_GRAPH=1): what the zoomed Fleet graph labels.
     "graph zoom controls": {"model": "Opus 5", "context_pct": 52, "cost": "$1.12"},
     "docs screenshot refresh": {
@@ -364,14 +368,17 @@ DETAIL = {
         "session_summary": "Both PRs passed CI and have an approving review. #414 builds on "
                            "#413, so merging both ships partial refunds end to end.",
         "prs": [{"repo": "example-org/shop-api", "number": 413,
-                 "title": "Partial refunds in the payments service"},
+                 "title": "Partial refunds in the payments service", "state": "OPEN"},
                 {"repo": "example-org/shop-api", "number": 414,
-                 "title": "Refund button on the order page"}]},
+                 "title": "Refund button on the order page", "state": "OPEN"}]},
     # A finished turn in auto mode that hands the user a command: classify()'s offers, and
     # the question its _final_ask leaves (no reply options, since the command is the answer).
     "preview deploy": {"offers": ["! make test", "ship it"],
                        "headline": "Preview deployed; the checks are yours to run.",
-                       # A link the question points at: its card leads with it (and Copy link).
+                       # A link the question names: its card leads with it (and Copy link).
+                       "question": {"prompt": "Open it, then check it before I merge:",
+                                    "options": [], "answer_style": "text",
+                                    "link": f"https://{ORG}/shop-api/deployments/preview"},
                        "links": [{"href": f"https://{ORG}/shop-api/deployments/preview",
                                   "text": "Preview link"}]},
     # A finished turn whose reply holds code blocks: classify()'s copyables, each with Copy.
@@ -463,6 +470,156 @@ STOPPED_TURNS = [
 ]
 
 
+# The Pull requests page (openbus/pull_requests.py): number, repository, title, state and why,
+# hours waited, the pane it comes from (None: its session has closed), and lines by kind.
+PULLS = [
+    (398, "shop-api", "Ask for a reason when an order is cancelled", "call",
+     "mara reviewed an earlier version", 26, "%8", {"code": [41, 6], "tests": [38, 0]}),
+    (388, "infra", "Keep a week of database snapshots", "ready",
+     "reviewed and clean, no approval needed", 52, "%30", {"code": [14, 3]}),
+    (412, "shop-web", "Checkout on one page", "ready", "reviewed and clean, no approval needed",
+     31, "%9", {"code": [188, 310], "tests": [74, 20], "docs": [12, 0]}),
+    (413, "shop-api", "Partial refunds in the payments service", "ready", "approved by mara",
+     20, "%48", {"code": [64, 12], "tests": [90, 0]}),
+    (81, "docs", "Explain the refund states", "ready", "reviewed and clean, no approval needed",
+     9, "%20", {"docs": [64, 10]}),
+    (377, "shop-web", "Drop the old search box", "ready", "approved by mara", 6, "%36",
+     {"code": [6, 241], "tests": [0, 88]}),
+    (401, "shop-web", "Remember the shipping address", "ready",
+     "reviewed and clean, no approval needed", 30, None, {"code": [58, 4]}),
+    (409, "shop-api", "Move stock reservation to a background job", "fix",
+     "4 unresolved threads", 0.1, "%4", {"code": [126, 48], "tests": [57, 9]}),
+    (77, "docs", "Reference pages for the v3 endpoints", "wait",
+     "draft: its session is still building it", 0.2, "%21", {"docs": [420, 35]}),
+    (414, "shop-api", "Refund button on the order page", "ready", "approved by mara", 4, "%48",
+     {"code": [22, 3], "tests": [18, 0]}),
+    (411, "shop-api", "Stop the stock count going below zero", "notlive",
+     "ready, but its latest commit is not in the running copy", 7, "%47",
+     {"code": [18, 5], "tests": [44, 0]}),
+]
+
+# What each says the user will notice, its description's opening sentence (pr_export.summary).
+PULL_SUMMARY = {
+    398: "Cancelling an order now asks the shopper why, and the reason shows on the order.",
+    388: "The database keeps a snapshot a day for a week, so a bad deploy can be rolled back.",
+    412: "Checkout is one page instead of four, with the total always in view.",
+    413: "Support can refund part of an order, not only all of it.",
+    81: "The refund guide explains each state a refund can be in.",
+    377: "The old search box is gone; the new one is the only search.",
+    401: "A returning shopper's last shipping address is filled in for them.",
+    414: "The order page gets a Refund button for orders that can still be refunded."}
+
+
+# The one the user held, with why: the merge nudge leaves it out of its batch.
+PULL_HELD = ("example-org/shop-web", 412, f"{412:040x}", "Split the address step into its own PR")
+
+
+# What reviews say some of them do, (word, reason) in pr_export.IMPACT's order, and their shots.
+PULL_IMPACT = {
+    398: [("same", "-"), ("none", "-"), ("none", "-"), ("none", "-")],
+    388: [("same", "-"), ("yes", "Snapshots older than a week are deleted for good."),
+          ("none", "-"), ("none", "-")],
+    412: [("lower", "One page replaces four, and their shared state is gone."), ("none", "-"),
+          ("none", "-"), ("better", "The cart loads once for the whole checkout.")],
+    413: [("higher", "A dropped refund is queued and tried again."), ("none", "-"),
+          ("none", "-"), ("none", "-")]}
+# The files some of them change, with lines added and removed.
+PULL_FILES = {
+    412: [["src/checkout/CheckoutPage.tsx", 142, 38], ["src/checkout/total.ts", 46, 0],
+          ["src/checkout/steps/AddressStep.tsx", 0, 121],
+          ["src/checkout/steps/PaymentStep.tsx", 0, 151], ["tests/checkout.spec.ts", 74, 20],
+          ["docs/checkout.md", 12, 0]],
+    413: [["src/refunds/retry.py", 52, 4], ["src/refunds/provider.py", 12, 8],
+          ["tests/test_refund_retry.py", 90, 0]],
+    414: [["src/refunds/receipt.py", 22, 3], ["tests/test_receipt.py", 18, 0]]}
+PULL_DIFF = """@@ -12,7 +12,14 @@ from .provider import Provider, ProviderTimeout
+ MAX_TRIES = 3
+
+
+-def refund(order, provider):
+-    return provider.refund(order.payment_id, order.total)
++def refund(order, provider, queue):
++    \"\"\"Send a refund, and queue it again when the payment provider drops the call.\"\"\"
++    try:
++        return provider.refund(order.payment_id, order.total, idempotency_key=f"refund-{order.id}")
++    except ProviderTimeout:
++        if order.refund_tries < MAX_TRIES:
++            queue.later(refund, order, delay=60 * 2 ** order.refund_tries)
++        raise"""
+PULL_TEST_DIFF = """@@ -8,3 +8,5 @@ def test_a_refund_that_fails(provider):
+     provider.down()
++    refund(ORDER, provider, queue)
++    assert queue.delays == [60]"""
+# What its reviews left outstanding (pull_requests.facts' review): every other one is clean on its
+# latest commit. 409's latest round found four things to fix; two commits since, no round has seen
+# whether they fixed them, and Copilot missed the last.
+def _finding(level, title, text, path, n):
+    return {"level": level, "title": title, "text": text, "path": path,
+            "url": f"https://{ORG}/shop-api/pull/409#discussion_r{n}"}
+
+
+PULL_REVIEW = {409: {"threads": 4, "review": {"qs": {"behind": 2, "fix": True, "findings": [
+    _finding("P2", "Release the reservation when the job gives up",
+             "After the third failed try the job stops, but the units it reserved stay held, so "
+             "the shop shows them as sold out until someone frees them by hand.",
+             "src/stock/jobs.py", 1),
+    _finding("P2", "Keep two jobs from reserving the same last unit",
+             "Both jobs read the count before either writes it, so two orders can each get the "
+             "last unit.", "src/stock/reserve.py", 2),
+    _finding("P2", "Show the order as pending while the job runs",
+             "The order page says Confirmed before the job has reserved anything.",
+             "src/orders/status.py", 3),
+    _finding("P2", "Test a job that runs after its order was cancelled",
+             "Nothing covers a cancel arriving first, which is the case the old code got wrong.",
+             "tests/test_reserve_job.py", 4),
+    _finding("P3", "Name the retry delay", "The 30 is a bare number in two places.",
+             "src/stock/jobs.py", 5)]}, "copilot": {"behind": 1}}}}
+PULL_CLEAN = {"threads": 0, "review": {"qs": {"behind": 0, "fix": False, "findings": []},
+                                       "copilot": None}}
+PULL_SHOTS = {412: ["wide-checkout", "mobile-checkout"], 377: ["mobile-search"]}
+
+
+def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
+    """What GET /api/prs answers, with the words its `states` have."""
+    return {"prs": [{
+        "repo": f"example-org/{repo}", "number": n, "title": title, "state": state, "why": why,
+        "summary": PULL_SUMMARY.get(n, ""), "url": f"https://{ORG}/{repo}/pull/{n}", "size": size,
+        "files": len(PULL_FILES.get(n, size)),
+        "areas": ["src", "tests", "docs"][:len(size)], "since": NOW - hours * 3600,
+        "group": state if state in ("call", "ready") and pane else "more", "people": ["mara"],
+        "pane": pane, "session_id": f"demo-{n}", "listed": n == 81,
+        "changed": PULL_FILES.get(n) or [
+            [{"code": "src/app.py", "tests": "tests/test_app.py", "docs": "docs/guide.md"}[kind],
+             *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
+        **PULL_REVIEW.get(n, PULL_CLEAN), "draft": n == 77,
+        "flags": ["Workflow changed"] if n == 388 else [],
+        "decided": ["Deleted the old step pages outright: nothing else links to them",
+                    "Put the total in a sticky footer, as the cart has it"] if n == 412 else [],
+        "impact": {"older": False, "lines": [
+            {"name": name, "word": word, "why": why.strip("-")}
+            for name, (word, why) in zip(impact, PULL_IMPACT[n], strict=True)]}
+        if n in PULL_IMPACT else None,
+        "shots": [[name, ["base", "head", "diff"]] for name in PULL_SHOTS.get(n, ())],
+        "moved": len(PULL_SHOTS.get(n, ())) if repo == "shop-web" else None,
+    } for n, repo, title, state, why, hours, pane, size in PULLS
+        if not of or (f"example-org/{repo}", n) in of], "states": states,
+        "read_at": NOW - 240, "complete": True, "failed": "", "configured": True}
+
+
+def pull_shot(side: str, name: str, width: int) -> bytes:
+    """An invented page before and after, as WebP."""
+    size = (390, 700) if name.startswith("mobile") else (900, 560)
+    image = Image.new("RGB", size, "white")
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, size[0], 56), fill="#24507a" if side == "base" else "#146c43")
+    for i in range(7 if side == "base" else 3):
+        draw.rectangle((24, 86 + 66 * i, size[0] - 24, 132 + 66 * i),
+                       fill="#f3c5c5" if side == "diff" else "#e4e8ee")
+    image.thumbnail((width, 2000))
+    image.save(out := io.BytesIO(), "WEBP")
+    return out.getvalue()
+
+
 def stale_read(session_id: str, n: int, panes) -> dict:
     """stale.read over the fleet: no transcript is read."""
     pane = next((p for p in panes if (p.get("stale") or {}).get("session_id") == session_id), None)
@@ -471,37 +628,17 @@ def stale_read(session_id: str, n: int, panes) -> dict:
     return {"turns": said[-n:], "more": len(said) > n}
 
 
-# The files some pull requests change, and what one of them opens on (openbus/pr_lines.py).
-PR_FILES = {412: [["src/cart/coupon.ts", 18, 6], ["tests/e2e/coupon.spec.ts", 31, 12]],
-            413: [["payments/refunds.py", 96, 11], ["payments/ledger.py", 14, 3],
-                  ["tests/test_refunds.py", 71, 0]],
-            414: [["src/orders/RefundButton.tsx", 54, 0], ["src/orders/OrderPage.tsx", 9, 2]]}
-PR_DIFFS = {"src/cart/coupon.ts": [
-    "@@ -12,4 +12,5 @@ export async function applyCoupon(code: string) {",
-    "   const frame = paymentFrame();", "-  await frame.load();",
-    "+  await frame.ready({ timeout: SLOW_FRAME_MS });",
-    "+  if (!frame.open) throw new FrameClosed(code);",
-    "   return frame.post({ coupon: code });"], "tests/e2e/coupon.spec.ts": [
-    '@@ -8,3 +8,3 @@ test("applies a coupon before payment", async ({ page }) => {',
-    '-  await page.waitForLoadState("networkidle");',
-    '+  await page.frameLocator("#payment").waitFor();',
-    '   await page.fill("#coupon", "SPRING");']}
-PR_DIFF = [
-    "@@ -40,5 +40,6 @@ def refund(order, amount):", "     paid = ledger.total(order)",
-    "-    if amount != paid:", '-        raise ValueError("only full refunds")',
-    "+    if amount > paid - ledger.refunded(order):",
-    '+        raise ValueError("more than is left to refund")',
-    "+    ledger.record(order, -amount)",
-    "     return gateway.refund(order.charge, amount)"]
-
-
-def pr_diff(path):
-    return {"more": 0, "lines": PR_DIFFS.get(path, PR_DIFF)}
+def pull_diff(path: str) -> dict:
+    """The changed lines of a file any of them changes: a test's are its own."""
+    lines = PULL_TEST_DIFF if path.startswith("tests/") else PULL_DIFF
+    return {"lines": lines.split("\n"), "more": 0}
 
 
 def pr_lines(prs):
+    """What a pane that lists them is told where nothing more is known of them (pr_lines.py)."""
     return {f"https://github.com/{pr['repo']}/pull/{pr['number']}": {
-        "at": "demo", "files": PR_FILES[pr["number"]]} for pr in prs if pr["number"] in PR_FILES}
+        "at": "demo", "files": PULL_FILES[pr["number"]]}
+        for pr in prs if pr["number"] in PULL_FILES}
 
 
 # Side-by-side runs (openbus/side_by_side.py): one harness on two models, and another one,
@@ -513,19 +650,14 @@ _SHOWCASE = "5d27b9e4"
 WEBSITE = os.environ.get("TMUXRC_DEMO_GRAPH") == "1"
 
 
-def _run_entry(n: int, icon: str, label: str, model: str | None, ran: str, pane: int,
-               cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+def _entry(n: int, icon: str, label: str, model: str | None, ran: str | None, title: str,
+           cost: str | None = None, run: str = _RUN, repo: str = "shop-api") -> dict:
+    """An entry working in the pane of that title."""
+    titles = [line.split("|")[3] for line in ROWS.splitlines()]
     return {"label": label, "icon": icon, "model": model, "ran": ran, "cost": cost,
             "branch": f"side-by-side-{run}-{n}-{icon}",
             "worktree": f"/work/side-by-side/{run}/{repo}-{n}-{icon}",
-            "pane": f"%{pane}", "birth": None, "started": NOW - 1500}
-
-
-def _entry(n: int, icon: str, label: str, model: str | None, ran: str, title: str,
-           *more) -> dict:
-    """An entry working in the pane of that title."""
-    titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    return _run_entry(n, icon, label, model, ran, titles.index(title) + 1, *more)
+            "pane": f"%{titles.index(title) + 1}", "birth": None, "started": NOW - 1500}
 
 
 def side_by_side_runs() -> list[dict]:
@@ -613,9 +745,8 @@ def quick_read() -> dict:
 
 def review(launcher: dict, model: str | None, *, transcripts: bool) -> dict:
     """An agent sent to review them: the fleet's busiest pane stands in for it."""
-    titles = [line.split("|")[3] for line in ROWS.splitlines()]
-    return _run_entry(9, launcher["icon"], launcher["label"], model, None,
-                      titles.index("e2e triage") + 1) | {"transcripts": transcripts}
+    return _entry(9, launcher["icon"], launcher["label"], model, None,
+                  "e2e triage") | {"transcripts": transcripts}
 
 
 def side_by_side_facts(n: int) -> dict:
@@ -738,7 +869,7 @@ def seed_history(history: History) -> History:
     # One transaction: ~28k rows committed (and fsynced) one by one take minutes, long past
     # the demo server's start-up wait. The class's durable connect comes back after.
     db = sqlite3.connect(history.path)
-    history.connect = lambda: nullcontext(db)
+    history.connect = lambda **_: nullcontext(db)
     for i in range(n):
         alive, run, need, walk = _counts(i, n, rng, walk)
         if i in gaps:
@@ -753,9 +884,12 @@ def seed_history(history: History) -> History:
             acts = ["running"] * run + ["waiting"] * need + ["quota_blocked"] * (i % 96 >= 88)
             states = [p | {"activity": acts[k] if k < len(acts) else "idle",
                            "waiting_on": None, "subagents": []} for k, p in enumerate(busy)]
+        # Recorded once, then carried to the step's last heartbeat: what a record every
+        # COVERAGE seconds would leave, without building the same inventory eight times.
         t0 = int(NOW) - (n - 1 - i) * STEP
-        for t in range(t0, min(t0 + STEP, int(NOW) + 1), COVERAGE):
-            history.record(states, "demo", now=t)
+        history.record(states, "demo", now=t0)
+        db.execute("UPDATE snapshot_intervals SET last_seen=? WHERE t=(SELECT max(t) FROM "
+                   "snapshot_intervals)", (range(t0, min(t0 + STEP, int(NOW) + 1), COVERAGE)[-1],))
     db.commit()
     db.close()
     del history.connect
@@ -804,8 +938,7 @@ def seed_usage(usage, two: bool = False):
                     rows.append((tool, name, window, seconds, t,
                                  min(100, round(peak * x ** 1.2)), e))
                     t -= 300 if t > NOW - 8 * 86400 else 3600
-        # "short": what a base tree from before accounts.py labels a meter by.
-        usage.accounts[(tool, name)] = {"homes": [name], "short": PROFILES[name][0], "panes": [
+        usage.accounts[(tool, name)] = {"homes": [name], "panes": [
             p["pane_id"] for p in panes if p["tool"] == tool and p["session"] in sessions],
             "error": "unavailable" if tool in STALE else None}
     usage.history.record_usage(rows)
@@ -1104,8 +1237,9 @@ DIGEST = {
 
 def seed_scratch(root) -> None:
     """Write SCRATCH's folders: each its page (PAGES), its meta.json, and a thumbnail shot
-    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them).
-    The digest's folder holds its summary too."""
+    through the gallery's own renderer (openbus.scratch_sidecars, served as it serves them),
+    or a blank one when the suite asks (TMUXRC_DEMO_THUMBS=blank, in make test). The
+    digest's folder holds its summary too."""
     from openbus import scratch_sidecars
     from openbus.server import WEB_DIR
 
@@ -1124,6 +1258,9 @@ def seed_scratch(root) -> None:
                 "pane": pane, "created": datetime.fromtimestamp(created, UTC).isoformat(),
                 **dict(zip(["updating"], updating, strict=False)),
                 **SCRATCH_PUBLISHED.get(name, {})}))
-            scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
+            if os.environ.get("TMUXRC_DEMO_THUMBS") == "blank":  # the suite's (Makefile)
+                Image.new("RGB", scratch_sidecars.THUMB, "white").save(folder / "thumb.webp")
+            else:
+                scratch_sidecars.shoot(f"{url}/{name}/", folder / "thumb.webp", root)
             for path in folder.iterdir():
                 os.utime(path, (created, changed if path.suffix != ".json" else created))

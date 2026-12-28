@@ -31,7 +31,8 @@ heuristics-only: every pane, its live terminal and manual control, with limited 
 hints. Summaries, detected questions and tappable answers need a model: step 3 below adds
 a Gemini key, and [Config](#config-env) lists the other providers.
 
-**Install it from a clone,** for daily use (verified on Ubuntu 24.04 and Fedora):
+**Install it from a clone,** for daily use (verified on Ubuntu 24.04 and Fedora; on a Mac,
+follow [Mac setup](docs/mac-setup.md)):
 
 ```bash
 # 1. Prerequisites: tmux 3.4+, Python 3.12+, git, curl and uv
@@ -69,6 +70,9 @@ restart) when you add a key: the flag wins over a key. Next: [reach it from your
 phone](#run), [keep it running as a service](#run-it-as-a-service), and
 [notifications](#phone-notifications-chat-and-voice). The daemon has no login of its own:
 read the warning under [Run](#run) before you open it up to anything but this machine.
+
+GitHub CLI (`gh`) is optional: signed in, it adds pull request titles and states, and the
+digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
 
 ## What it does
 
@@ -331,11 +335,12 @@ runbook if you need a public hostname.
 
 Long term you don't want the daemon living in a terminal that might close — it should
 survive reboots and restart itself if it dies. `systemd --user` units for the daemon and
-the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
+the tunnel client ship in [`deploy/systemd/`](deploy/systemd/). On a Mac, use a LaunchAgent
+instead: see [Mac setup](docs/mac-setup.md#run-it-as-a-service).
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger
-make install-digest                       # daily + weekly digest pages and the dashboard's Digest card
+make install-digest                       # optional, needs gh: daily + weekly digest pages and the Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
 make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)
