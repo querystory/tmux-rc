@@ -266,16 +266,22 @@ def test_with_no_clone_github_says_what_git_would(gh):
         gh.prs[1] |= {"mergeable": "MERGEABLE"}
 
 
-def test_pictures_that_cannot_be_read_hold_up_nothing_else(page, monkeypatch):
+@pytest.mark.parametrize("remaining", [4000, 40])  # no answer, or the allowance runs out on it
+def test_pictures_that_cannot_be_read_hold_up_nothing_else(page, monkeypatch, remaining):
     page.gh.prs[1]["comments"] = [{"author": SAM, "body": "Nice."}] * 101
     assert page.look()[1]["state"] == "ready"
     page.gh.prs[1] |= {"ci": "FAILURE", "updatedAt": "2020-01-03T00:00:00Z"}
     ask = pr_github.ask
-    monkeypatch.setattr(pr_github, "ask", lambda parts, *a: {} if "comments(first: 100, after"
-                        in parts[0] else ask(parts, *a))
+
+    def asked(parts, *a):
+        if "comments(" in parts[0] and "reviews(" not in parts[0] and "node(" not in parts[0]:
+            page.gh.remaining = remaining
+            return ask(parts, *a) if remaining < 500 else {}
+        return ask(parts, *a)
+    monkeypatch.setattr(pr_github, "ask", asked)
     page.gh.now += LOOK
     assert page.look()[1]["why"] == "a CI check failed"
-    assert page.client.get("/api/prs").json()["failed"] == ""
+    assert page.client.get("/api/prs").json()["failed"] == (FULL if remaining < 500 else "")
 
 
 def test_a_nudge_weighs_what_its_own_look_found(page, monkeypatch):

@@ -3,7 +3,7 @@ the source where no export is set (pr_export.py), with the same rows, so the pag
 as `gh` is signed in.
 
 It reads only the PRs it is asked for, when someone looks or, twice an hour, for the merge nudge:
-each open one every LOOK seconds at most, its reviews again only once GitHub says it changed. A
+each open one about every LOOK seconds, its reviews again only once GitHub says it changed. A
 PR is kept whole or not at all: while a page of its threads or reviews can't be read, what was
 read before stands and `failed` says why, so an unread thread never passes for a resolved one."""
 from __future__ import annotations
@@ -180,25 +180,13 @@ class GitHub:
         """What the reviews and comments of each come to, less those whose latest round's
         findings, the only ones shown, can't be read."""
         out, last = {}, []
-        def shots(pr: dict) -> list[str]: return [
-            c["body"] for c in pr["comments"]["nodes"]
-            if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
-        long = [k for k, pr in prs.items()
-                if pr["comments"]["pageInfo"]["hasNextPage"] and not shots(pr)]
-        try:
-            rest = self._whole(long, "", _COMMENTS, 10)
-        except _UnreadError:  # only pictures: what they'd add waits, the rest doesn't
-            rest = {}
         for key, pr in prs.items():
-            ci = shots(rest.get(key, pr))
             author = _login(got[key]["author"])
             reviews = sorted(({"id": r["id"], **reviewed(
                 _login(r["author"]), r["state"], r["submittedAt"], r["body"])}
                 for r in pr["reviews"]["nodes"] if r["state"] != "PENDING"),  # the user's draft
                 key=lambda r: r["at"])
-            out[key] = {"body": pr["body"], "reviews": reviews, "findings": [],
-                        "moved": moved(ci[-1]) if ci else None,
-                        "partly": key in long and key not in rest}
+            out[key] = {"body": pr["body"], "reviews": reviews, "findings": []}
             last += [(key, r) for r in reviews
                      if r["round"] and (bot(r["who"]) or r["who"] == author)][-1:]
         for at in range(0, len(last), 10):
@@ -211,7 +199,24 @@ class GitHub:
                 out[key]["findings"] = [
                     {**said, "who": r["who"], "at": r["at"], "path": c["path"], "url": c["url"]}
                     for c in found["comments"]["nodes"] if (said := finding(c["body"]))]
+        self._pictures(prs, out)
         return out
+
+    def _pictures(self, prs: dict, out: dict) -> None:
+        """Note in `out` what CI's screenshot comment says moved. Read last, and `partly` where
+        it can't be: only pictures wait for it."""
+        def ci(pr: dict) -> list[str]: return [
+            c["body"] for c in pr["comments"]["nodes"]
+            if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
+        long = [k for k in out if prs[k]["comments"]["pageInfo"]["hasNextPage"] and not ci(prs[k])]
+        try:
+            rest = self._whole(long, "", _COMMENTS, 10)
+        except _UnreadError:
+            rest = {}
+        for key, said in out.items():
+            shots = ci(rest.get(key, prs[key]))
+            said |= {"moved": moved(shots[-1]) if shots else None,
+                     "partly": key in long and key not in rest}
 
     def _row(self, key: tuple[str, int], pr: dict) -> dict:
         tip = ([c["commit"] for c in pr["commits"]["nodes"]] or [{}])[-1]

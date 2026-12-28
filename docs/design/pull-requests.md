@@ -108,7 +108,7 @@ GitHub's word on a pull request comes from one of two places, and the rest from 
   `gh auth login`. The export was the only way in at first, which left everyone without a job of
   their own with a bare list where nothing was ever Ready. GitHub counts by the hour and a login's
   allowance is shared with every agent that uses it, so it asks only for the pull requests the
-  panes brought and only while someone looks: an open one every two minutes at most, its reviews
+  panes brought and only while someone looks: an open one about every two minutes, its reviews
   again only once GitHub dates a change to it, a merged one never. Threads and checks are read each
   time, as GitHub doesn't promise that either counts as a change. It stops while a tenth of the
   allowance is left. A failed read keeps what was read before, says why, and waits longer each
