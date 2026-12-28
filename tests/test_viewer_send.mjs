@@ -77,11 +77,11 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
     await page.screenshot({ path: process.env.VIEWER_SHOT || "/dev/null", clip: await page.locator("#viewer-form").boundingBox() }).catch(() => {});
     // Moving on while that message is still sending: the new pane names the chip, and the old
     // one's box, link and result hide; a failed save brings the old one back.
+    await until(() => sent, "send"); // delivery has started: a pick now no longer stops it
+    assert.equal(sentTo, `/api/panes/${encodeURIComponent(p.pane_id)}/compose`);
     const q = panes.find((x) => x.pane_id !== p.pane_id);
     const other = await pickPane(q);
     assert.notEqual(other, chip);
-    await until(() => sent, "send");
-    assert.equal(sentTo, `/api/panes/${encodeURIComponent(p.pane_id)}/compose`);
     await page.evaluate(() => { window.said = []; new MutationObserver(() => said.push(document.getElementById("viewer-status").textContent)).observe(document.getElementById("viewer-status"), { childList: true, subtree: true, characterData: true }); });
     assert.deepEqual(await page.evaluate(() => [document.getElementById("viewer-to").hidden, !document.getElementById("viewer-reply")]), [true, true]);
     await until(() => moved, "second save");
