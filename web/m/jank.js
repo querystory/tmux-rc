@@ -18,15 +18,15 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
 
   const tick = (e) => (t) => {
     if (episode !== e) return; // cancelled
-    const gap = t - e.prev, down = e.down; // a finger down at any time in the gap
-    e.prev = t; e.frames++; e.down = finger;
-    if (gap > SLOW_MS) e.slow.push([t - gap, gap, down]);
+    const gap = t - e.prev, down = e.down, moving = e.seen >= e.prev - SLOW_MS; // a finger down at any time in the gap; scrolled as it began
+    e.prev = t; e.frames++; e.down = finger; e.seen = e.last;
+    if (gap > SLOW_MS && moving) e.slow.push([t - gap, gap, down]);
     if (t - e.last > IDLE_MS) finish(t); else frame(tick(e)); // a frame's scroll events come before its callbacks
   };
   const end = () => { const e = episode; episode = null; e?.stop(); return e; };
   const finish = (stop) => {
     const e = end();
-    const slow = e.slow.filter(([at, gap]) => e.last >= at + gap); // the list still scrolling once it ended: a stall after the last scroll is none
+    const slow = e.slow.filter(([at, gap]) => e.last >= at + gap); // and still scrolling once it ended: a stall in a pause is none
     const lost = slow.reduce((sum, [, gap]) => sum + gap, 0);
     if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
     sent++; sentAt = stop; pending = true;
@@ -57,7 +57,7 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
     scrolled() {
       const t = now();
       if (episode) { episode.last = t; return; }
-      const e = episode = { start: t, last: t, prev: t, frames: 0, slow: [], mutations: 0, down: finger };
+      const e = episode = { start: t, last: t, seen: t, prev: t, frames: 0, slow: [], mutations: 0, down: finger };
       held = Math.min(held, t);
       e.stop = observe((n) => { e.mutations += n; });
       frame(tick(e));

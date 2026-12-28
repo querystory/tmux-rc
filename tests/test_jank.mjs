@@ -49,7 +49,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
 
 test("time away from the page is no stutter; a long stall in sight is one", () => {
   const { p, sent, frames, scroll, idle } = probe();
-  p.scrolled(); scroll(16); p.cancel(); frames(2000); // the page went hidden: no frames until it came back
+  p.scrolled(); scroll(16); p.cancel(); scroll(2000); // the page went hidden: no frames until it came back, scrolled
   p.scrolled(); scroll(16, 16); idle();
   assert.deepEqual(sent, []);
   p.scrolled(); scroll(16, 8000); idle();
@@ -59,6 +59,7 @@ test("time away from the page is no stutter; a long stall in sight is one", () =
 test("a stall once scrolling has stopped is not counted", () => {
   const { p, sent, frames, scroll, idle } = probe();
   p.scrolled(); scroll(16, 16); frames(140); idle(); // a refresh blocked the page in the quiet after the last scroll
+  p.scrolled(); scroll(16); frames(...Array(15).fill(16)); scroll(140, 16); idle(); // or in a pause, though the scroll went on after it
   assert.deepEqual(sent, []);
 });
 
@@ -68,6 +69,7 @@ test("a long scroll keeps what the app did at its start, and a long task told of
   const start = now();
   scroll(150); p.mark("render", start, "", start + 140);
   scroll(...Array(450).fill(16)); // seven seconds more
+  p.mark("state", now() - 5); // work since, which drops marks over five seconds old between episodes
   idle(() => p.mark("longtask", start + 5, "", start + 145)); // delivered after the last frame
   assert.deepEqual(sent[0].worst[0].did, ["render 140ms", "longtask 140ms"]);
 });

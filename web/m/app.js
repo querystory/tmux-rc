@@ -269,10 +269,11 @@ function reconcile(parent, values, keyOf, build, update) {
 // Scroll stutter on the session list goes to the journal as browser failures do (reportError, jank.js),
 // with what the app did meanwhile. The list is the sidebar's on a wide screen.
 const sessionList = () => $(WIDE.matches ? "side-list" : "pane-list");
-const jank = jankProbe({ send: (line) => reportError("jank", { message: line }), rows: () => sessionList().children.length, nodes: () => document.getElementsByTagName("*").length,
+let scrolledList; // the one an episode watches, though the layout changes under it
+const jank = jankProbe({ send: (line) => reportError("jank", { message: line }), rows: () => scrolledList.children.length, nodes: () => document.getElementsByTagName("*").length,
   observe: (count) => {
     const seen = new MutationObserver((records) => count(records.length));
-    seen.observe(sessionList(), { childList: true, subtree: true, characterData: true, attributes: true });
+    seen.observe(scrolledList = sessionList(), { childList: true, subtree: true, characterData: true, attributes: true });
     return () => { count(seen.takeRecords().length); seen.disconnect(); };
   } });
 addEventListener("scroll", (e) => { if (e.target.contains?.(sessionList())) jank.scrolled(); }, { capture: true, passive: true });
@@ -302,7 +303,7 @@ async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
       throw error;
     }
     const body = await response.text(), parsing = performance.now();
-    try { return JSON.parse(body); } finally { jank.mark("parse", parsing, `${Math.round(body.length / 1024)}KB`); } // a whole fleet's state takes a phone a while
+    try { return JSON.parse(body); } finally { jank.mark("parse", parsing, `${Math.round(body.length / 1000)}k chars`); } // a whole fleet's state takes a phone a while
   } finally {
     clearTimeout(timer);
     external?.removeEventListener("abort", abort);

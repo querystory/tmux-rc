@@ -94,11 +94,18 @@ def test_untrusted_ua_class_ignores_client_claim(monkeypatch):
 def test_boot_failure_and_jank_log_rate_limited_warnings(monkeypatch, caplog):
     _capture(monkeypatch)
     monkeypatch.setattr(server, "_journal_after", {})
+    clock = [100.0]
+    monkeypatch.setattr(server.time, "monotonic", lambda: clock[0])
     c = TestClient(server.app)
     for kind, msg in (("boot", "failed to load /m/app.js"), ("boot", "second"),
-                      ("jank", '{"lost":180}'), ("jank", "too soon"), ("mic", "denied")):
+                      ("jank", '{"lost":180}'), ("jank", "too soon"), ("mic", "denied"),
+                      (None, None), ("jank", "after the cooldown")):
+        if kind is None:
+            clock[0] += server.JOURNAL_INTERVAL_S
+            continue
         c.post("/api/client-error", json={"kind": kind, "message": msg},
                headers={"user-agent": "iPhone Safari"})
     warned = [r.getMessage() for r in caplog.records if r.levelname == "WARNING"]
     assert warned == ["client boot failed: 'failed to load /m/app.js' ['iPhone Safari']",
-                      """client scroll jank: '{"lost":180}' ['iPhone Safari']"""]
+                      """client scroll jank: '{"lost":180}' ['iPhone Safari']""",
+                      "client scroll jank: 'after the cooldown' ['iPhone Safari']"]
