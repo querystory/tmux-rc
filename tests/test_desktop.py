@@ -18,7 +18,7 @@ def host(monkeypatch):
     state = {"click": None, "notified": [], "tmux": [], "presented": [], "environ": {},
              # pane %7 is in window @2, which sessions $1 (api) and $2 (view) both hold
              "clients": "101\t$1\t@1\t/dev/pts/1\n102\t$2\t@2\t/dev/pts/2\n"
-                        "103\t$3\t@3\t/dev/pts/3",
+                        "103\t$3\t@3\t/dev/pts/3\n104\t$2\t@2",  # 104: a control client
              "pane_ttys": ["/dev/pts/9"],
              "windows": "$1\t@1\n$1\t@2\n$2\t@2\n$3\t@3", "pid": "77"}
 
@@ -130,14 +130,15 @@ def bus(monkeypatch):
 
     def receive(_queue, timeout):
         after, member, *body = state.signals.pop(0)
-        if after > timeout:
+        if timeout > 0 and after > timeout:  # past it, jeepney still hands over a queued one
             raise TimeoutError
         state.clock += after
         return SimpleNamespace(body=body, header=SimpleNamespace(
             fields={HeaderFields.member: member}))
 
     monkeypatch.setattr(desktop, "unwrap_msg", lambda body: body)
-    monkeypatch.setattr(desktop, "Proxy", lambda *_: SimpleNamespace(AddMatch=lambda _rule: None))
+    monkeypatch.setattr(desktop, "Proxy",
+                        lambda *_, **__: SimpleNamespace(AddMatch=lambda _rule: None))
     monkeypatch.setattr(desktop.time, "monotonic", lambda: state.clock)
     monkeypatch.setattr(desktop, "open_dbus_connection", lambda **_: nullcontext(SimpleNamespace(
         send_and_get_reply=call, filter=lambda _rule: nullcontext(deque()),
@@ -158,6 +159,10 @@ def test_a_click_answers_its_token_and_the_body_is_never_markup(bus):
 def test_other_apps_notifications_do_not_extend_the_wait(bus):
     bus.signals = [(desktop.WAIT_SECONDS * 0.6, "NotificationClosed", 4, 2)] * 2
     with pytest.raises(TimeoutError):
+        desktop.notify("api", "Go?")
+    bus.clock, bus.signals = 0.0, [(desktop.WAIT_SECONDS, "NotificationClosed", 4, 2),
+                                   (1, "ActionInvoked", 5, "default")]
+    with pytest.raises(TimeoutError):  # a click queued past the hour only clears it
         desktop.notify("api", "Go?")
 
 

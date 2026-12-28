@@ -11,11 +11,12 @@ looking at: with one terminal tab per client, every client reports itself focuse
 wrong exactly when the user has switched tabs, the case a notification is for. A banner
 too many is cheaper than a block missed.
 
-A click shows the pane in the terminal already showing its window, never in another: a
-Ghostty client's environment names its surface (GHOSTTY_SURFACE_ID), which Ghostty's
-present-surface action brings forward, switching tab and split, with the activation token
-GNOME hands the click so Wayland lets the window come to the front. In any other terminal,
-or when no client is on the pane's session, the click only dismisses.
+A click shows the pane in a terminal attached to its session, preferring one already
+showing its window (another client on the session switches window): a Ghostty client's
+environment names its surface (GHOSTTY_SURFACE_ID), which Ghostty's present-surface action
+brings forward, switching tab and split, with the activation token GNOME hands the click
+so Wayland lets the window come to the front. In any other terminal, or when no client is
+on the pane's session, the click only dismisses.
 
 Notifications go over D-Bus directly, not through notify-send: libnotify 0.8.8 reports
 "actions are not supported" against GNOME 50, which does support them, and shows the
@@ -38,11 +39,11 @@ from jeepney.bus_messages import message_bus
 from jeepney.io.blocking import Proxy, open_dbus_connection
 from jeepney.wrappers import unwrap_msg
 
-from . import tmux
+from . import config, tmux
 
 logger = logging.getLogger(__name__)
 
-ICON = Path(__file__).resolve().parent.parent / "web" / "icon.svg"
+ICON = config.WEB_DIR / "icon.svg"
 # A notification holds a thread until it is clicked or dismissed. GNOME keeps unclicked
 # ones in its tray indefinitely, so a wait is cut off after an hour: a click later than
 # that only clears it, which is no loss for a question that old.
@@ -70,11 +71,11 @@ def _ghostty_surface(client_pid: str) -> str | None:
 
 def notify(title: str, body: str) -> str | None:
     """Show a notification and wait for it: the activation token of a click ("" if GNOME
-    sent none), or None when it was dismissed or timed out."""
+    sent none), None when it was dismissed; TimeoutError after WAIT_SECONDS."""
     with open_dbus_connection(bus="SESSION") as bus:
         signals = MatchRule(type="signal", interface=NOTIFICATIONS.interface,
                             path=NOTIFICATIONS.object_path)
-        Proxy(message_bus, bus).AddMatch(signals)
+        Proxy(message_bus, bus, timeout=5).AddMatch(signals)
         (can,) = unwrap_msg(bus.send_and_get_reply(
             new_method_call(NOTIFICATIONS, "GetCapabilities"), timeout=5))
         if "body-markup" in can:  # the body is a pane's own words, never markup or a link
@@ -87,6 +88,8 @@ def notify(title: str, body: str) -> str | None:
             deadline = time.monotonic() + WAIT_SECONDS  # another app's signals don't extend it
             while True:
                 signal = bus.recv_until_filtered(queue, timeout=deadline - time.monotonic())
+                if time.monotonic() > deadline:  # jeepney hands over a queued one past it
+                    raise TimeoutError
                 if signal.body[0] != ours:
                     continue
                 member = signal.header.fields[HeaderFields.member]
@@ -117,6 +120,7 @@ def show_pane(pane_id: str, token: str = "") -> bool:
     clients = [row.split("\t") for row in tmux.run(
         "list-clients", "-F", "#{client_pid}\t#{session_id}\t#{window_id}\t#{client_tty}"
     ).splitlines()]
+    clients = [c for c in clients if len(c) == 4 and c[3]]  # a control client has no tty
     nested = {tty for tty, in tmux.rows("list-panes", "#{pane_tty}")}
     sessions = {row.split("\t")[0] for row in tmux.run(
         "list-windows", "-a", "-F", "#{session_id}\t#{window_id}").splitlines()
