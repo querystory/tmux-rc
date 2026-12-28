@@ -21,7 +21,7 @@ test("a row says its state once, and a window number only between twins; the pag
         Object.assign(data.panes.find((pane) => pane.pane_id === "%11"), { activity: "waiting", waiting_on: "user", links: [{ href, text: "Page 3" }], question: { prompt: "Does the page look right?", link: href } });
         await route.fulfill({ response, json: data });
       });
-      await p.route("**/api/panes/*/scratch", (route) => route.fulfill({ json: Array.from({ length: pages }, (_, i) => ({ href: `page-${i}/`, title: `Page ${i}`, at: 1 })) }));
+      await p.route("**/api/panes/*/scratch", (route) => route.fulfill({ json: Array.from({ length: pages }, (_, i) => ({ href: `page-${i}/`, title: `Page ${i}`, at: 1, thumb: `page-${i}/thumb.png` })) }));
     });
     const row = (title) => page.locator(".pane-row", { has: page.getByText(title, { exact: true }) });
     const says = (title, part) => row(title).locator(part).allTextContents();
@@ -39,6 +39,7 @@ test("a row says its state once, and a window number only between twins; the pag
     await link("%11", "Details");
     assert.match(await page.textContent("#ask-link"), /Page 3/);
     assert.match(await page.textContent("#ask-link small"), / ago$/); // the page's own row, not a bare link
+    assert.match(await page.getAttribute("#ask-link img", "src"), /page-3\/thumb\.png$/); // with its thumbnail
     assert.match(await page.getAttribute("#ask-link a", "href"), /page-3$/); // at the address asked, so its row (keyed by it) is never swapped under a tap
   } finally { await demo.close(); }
 });
