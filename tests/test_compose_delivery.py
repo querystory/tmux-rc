@@ -255,8 +255,9 @@ def test_a_title_another_session_has_or_a_stopped_or_asking_agent_is_refused(
     response = client.post("/api/panes/%1/send", json={
         "keys": "/rename Garden beds", "birth": "1234", "session": "s1"})
     detail = response.json()["detail"]
-    message = detail["message"] if isinstance(detail, dict) else detail  # a question: held
-    assert (response.status_code, message[:21]) == (409, why)
+    held = isinstance(detail, dict) and detail.pop("held") == "question"  # the phone retries
+    message = detail["message"] if held else detail
+    assert (response.status_code, message[:21], held) == (409, why, why.startswith("It is"))
 
 
 def test_concurrent_sender_cannot_split_a_composer(monkeypatch):

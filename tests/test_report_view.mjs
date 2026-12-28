@@ -164,8 +164,16 @@ test("only the daemon's question hold queues a refused title again, whatever pan
   v.update(pane()); v.open(); await settle();
   await v.tap("[data-retitle]"); await settle();
   assert.doesNotMatch(v.body(), /Sent when the question is answered/);
-  answer = "held"; v.update(pane()); await v.tap("[data-retitle]"); await settle();
+  let sends = 0; answer = "held";
+  v.update(pane({ parsed_at: 5 })); await v.tap("[data-retitle]"); await settle();
   assert.match(v.body(), /Garden bed plan.*Sent when the question is answered/s);
+  const counted = view([titled({ session_id: "s1" })], { rename: async () => (++sends, "held") });
+  counted.update(pane({ parsed_at: 5 })); counted.open(); await settle();
+  await counted.tap("[data-retitle]"); await settle();
+  for (let i = 0; i < 3; i++) { counted.update(pane({ parsed_at: 5 })); await settle(); } // repaints of the read it was held on
+  assert.equal(sends, 1);
+  counted.update(pane({ parsed_at: 6 })); await settle(); // a newer reading says it is free
+  assert.equal(sends, 2);
 });
 
 const spins = (v) => /acct-spin/.test(v.head());

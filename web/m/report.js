@@ -83,8 +83,9 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   }
   function send(at, title, session) {
     queued.delete(at);
+    const read = pane.parsed_at ?? 0; // a hold waits for a newer reading than this one
     rename(pane, title, session).then((ok) => {
-      if (ok === "held" || !ok) queued.set(at, { title, session, failed: !ok }); // held by a question there: it waits again
+      if (ok === "held" || !ok) queued.set(at, { title, session, failed: !ok, read }); // held by a question there: it waits again
       else if (key === at) sent = { title, session }; // shown only on that conversation's report
       if (key === at) render();
     });
@@ -106,7 +107,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
     if (key !== was || mount.hidden) { open = all = false; got = sent = null; error = asked = ""; }
     const q = queued.get(key);
-    if (q && !q.failed && !asking(pane) && !blocked(pane)) send(key, q.title, q.session);
+    if (q && !q.failed && !asking(pane) && !blocked(pane) && !((pane.parsed_at ?? 0) <= q.read)) send(key, q.title, q.session);
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
     render();
