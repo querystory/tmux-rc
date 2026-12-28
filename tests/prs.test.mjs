@@ -29,7 +29,7 @@ test("a line counts every kind of change, so one of docs alone is not nothing", 
 });
 
 test("the line shows only what there is to weigh", () => {
-  const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "none"], ["Performance", "unclear"]].map(([name, word]) => ({ name, word }));
+  const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "mixed"], ["Performance", "unclear"]].map(([name, word]) => ({ name, word }));
   assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
   assert.deepEqual(chips({ impact: null, flags: [] }), []);
 });
