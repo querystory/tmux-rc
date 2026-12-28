@@ -169,6 +169,7 @@ def _response(**usage):
 def test_an_eval_logs_its_own_model_at_its_own_price(lines, monkeypatch, model, cost):
     reply = _response(prompt_token_count=1_000_000, cached_content_token_count=100_000,
                       candidates_token_count=600_000, thoughts_token_count=400_000)
+    monkeypatch.setattr(llm, "_MODEL", "example-parser")  # not the parser's: no pinned price
     monkeypatch.setattr(llm, "_client", lambda: SimpleNamespace(
         models=SimpleNamespace(generate_content=lambda **_k: reply)))
     assert _vertex_caller(model)("system", "the tomato bed") == {}

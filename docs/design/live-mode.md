@@ -375,9 +375,10 @@ parsing. It gets its own accounting rather than being folded into the parser's:
   long session severalfold, which defeats the point of a side-by-side cost comparison.
   The providers return token counts only, never a price, so the split has to be carried
   through: the cached counts leave the text/audio input buckets and are billed at the
-  card's `text_cached`/`audio_cached` rates. Those default to the entry's OWN uncached
-  rate rather than Gemini's: a model with no published cache discount gets none, so the
-  default is never a silent undercount either.
+  card's `text_cached`/`audio_cached` rates. A known chat model keeps its published cached
+  price; otherwise, or when the entry overrides the uncached rate, they default to the
+  entry's OWN uncached rate rather than Gemini's: a model with no published cache discount
+  gets none, so the default is never a silent undercount either.
 - **Providers report connection-cumulative totals, so the meter overwrites.** Gemini
   sends running session totals on every message; the OpenAI adapter sums its
   per-response usage into the same shape (each Realtime response re-bills the whole

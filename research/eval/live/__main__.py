@@ -152,11 +152,13 @@ def main() -> int:
     selected = [c for c in cases() if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
-    require_eval_env(google=_backend(args.model) == "vertex-chat")
     if _backend(args.model) != "vertex-chat":  # a Gemini key there must not outrank the project
         load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
     rates, unpriced = _rates(args.model)
     model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
+    if why := model.unavailable:
+        ap.error(why)
+    require_eval_env(google=model.backend == "vertex-chat")
     load = live._load_prompt
     prompt = args.prompt.read_text(encoding="utf-8") if args.prompt else None
     with mock.patch.object(live, "_load_prompt", lambda name: (
