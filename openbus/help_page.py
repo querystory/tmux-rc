@@ -3,7 +3,7 @@ decision and what they get. An agent supplies the judgement as JSON; everything 
 know (states, quiet times, pull requests and their diffs) is gathered here, and one renderer
 draws every page.
 
-    python -P -m openbus.help_page DATA.json FOLDER [APP_URL]
+    python -P -m openbus.help_page DATA.json FOLDER [APP_URL [RUN]]
 
 Anything wrong with the data is listed for the agent to fix, and nothing is written."""
 from __future__ import annotations
@@ -702,11 +702,12 @@ def note(folder: Path, pane: str | None = None, *, held: bool = False, **fields:
 
 def main(args: list[str]) -> str | None:
     """Render the page; what is wrong, when something is."""
-    if len(args) not in (2, 3):
+    if len(args) not in (2, 3, 4):
         return __doc__
     source, folder = Path(args[0]), Path(args[1]).absolute()
-    # Whose page: its pane, and when it began. Read before the data, so a tap meanwhile shows.
-    run = scratch.load(folder / "meta.json", {})
+    # Whose page: its pane, and when it began: the run that launched it (RUN, its `created`),
+    # else read before the data, so a tap meanwhile shows.
+    run = scratch.load(folder / "meta.json", {}) | ({"created": args[3]} if args[3:] else {})
     try:
         data = Help.model_validate_json(source.read_text())
     except ValidationError as e:

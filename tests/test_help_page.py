@@ -273,9 +273,9 @@ def run(tmp_path, monkeypatch, sample):
     listed = {"configured": True, "complete": True, "failed": "", "prs": []}
     state = json.dumps({"panes": [*PANES.values(), pane(9, tool="shell")]})
 
-    def go(data=sample):
+    def go(data=sample, *more):
         source.write_text(json.dumps(data))
-        return help_page.main([str(source), str(folder)])
+        return help_page.main([str(source), str(folder), *more])
     go.listed = listed
     return folder, go
 
@@ -326,7 +326,7 @@ def test_the_page_is_saved_under_its_folders_lock_and_through_an_archive(run, mo
     assert (meta["pane"], meta["created"]) == ("%6", "2026-12-01T09:00:00.000001+00:00")
 
 
-def test_a_page_drawn_for_an_earlier_run_is_not_saved_over_a_new_one(run, monkeypatch):
+def test_a_page_drawn_for_an_earlier_run_is_not_saved_over_a_new_one(run, sample, monkeypatch):
     folder, go = run
     folder.mkdir()
     help_page.note(folder, "%6", made_by="help", created="2026-12-01T09:00:00+00:00")
@@ -338,6 +338,10 @@ def test_a_page_drawn_for_an_earlier_run_is_not_saved_over_a_new_one(run, monkey
     assert "new Catch up run began" in go()
     assert not (folder / "index.html").exists()
     assert json.loads((folder / "meta.json").read_text())["updating"] == "Reading"
+    # Begun before this render even started: the run it names is the one that launched it.
+    monkeypatch.setattr(help_page, "said", lambda _panes: {})
+    assert "new Catch up run began" in go(sample, "http://app", "2026-12-01T09:00:00+00:00")
+    assert go(sample, "http://app", "2026-12-01T09:05:00+00:00") is None
 
 
 def test_bad_data_writes_nothing_and_says_where(run, sample):

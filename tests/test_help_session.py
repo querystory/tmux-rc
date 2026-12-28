@@ -72,7 +72,8 @@ def test_a_tap_starts_one_session_where_its_kind_works_and_announces_the_page(ta
     assert meta(tap)["pane"] == pane
     assert "updating" not in meta(tap)  # no page yet: a placeholder, not an update
     command = tmux.run("display-message", "-p", "-t", pane, "#{pane_start_command}")
-    for word in ("help_prompt.txt", "openbus.help_page", str(tap.page), "http://127.0.0.1:1"):
+    for word in ("help_prompt.txt", "openbus.help_page", str(tap.page), "http://127.0.0.1:1",
+                 meta(tap)["created"]):  # the run it draws for
         assert word in command
 
 
@@ -139,7 +140,7 @@ def test_a_pane_taken_while_the_tap_waits_is_not_restarted(tap, monkeypatch, tak
     pid = tmux.pane_pid(pane)
     help_session._asked = 0.0
     anew = help_session._anew
-    monkeypatch.setattr(help_session, "_anew", lambda *a: (anew(*a), take(pane)))
+    monkeypatch.setattr(help_session, "_anew", lambda *a: (anew(*a), take(pane))[0])
     with pytest.raises(tmux.PaneChangedError):
         tap(activity="idle")
     assert tmux.pane_pid(pane) == pid
