@@ -257,10 +257,10 @@ The gallery needs a directory the daemon serves and agents that know about it.
     ChatGPT pages or Sites, gists), even when a tool's own instructions say to publish
     one, unless the user asks for that service by name. Where the scratch dir has its
     templates, build from them: copy skeleton.html and style.css from
-    $TMUXRC_SCRATCH_URL/page-template/ (the house style) instead of writing your own
-    CSS; start PR and status pages from $TMUXRC_SCRATCH_URL/pr-status-template/
+    $TMUXRC_SCRATCH_DIR/page-template/ (the house style) instead of writing your own
+    CSS; start PR and status pages from $TMUXRC_SCRATCH_DIR/pr-status-template/
     (skeleton.html and pr_cards.py) and diagrams from
-    $TMUXRC_SCRATCH_URL/diagram-template/. A page that asks the user to review, merge
+    $TMUXRC_SCRATCH_DIR/diagram-template/. A page that asks the user to review, merge
     or request review on PRs shows each PR as a pr-status-template card: its lines of
     code (+adds/-dels split into code, tests and docs), and a tap that opens what it
     does, its test evidence, its preview link and its diff, rather than a bare list of
