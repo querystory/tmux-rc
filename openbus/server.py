@@ -3540,21 +3540,23 @@ if _scratch_dir:
             pick = scratch.bound(states).get(name)
             return to, live.starting.get(sid) or before, pick and next(
                 (pick, s.get("birth")) for s in states if s.get("pane_id") == pick), again
-        while True:
-            to, up, picked, again = await asyncio.to_thread(look)
-            if not again and (up is None or picked == (to.get("pane"), to.get("birth"))):
-                return to
-            # the page's own fields once the request may last no longer, so its viewer shows them
-            waking = {**to, "pane": None, "birth": None, "session": None, "waking": True}
-            if again or picked:  # a launch, a revision or a move during the lookup: again
-                if loop.time() < until:
+        to = None
+        try:
+            while True:
+                async with asyncio.timeout_at(None if to is None else until):  # again: in the time left
+                    to, up, picked, again = await asyncio.to_thread(look)
+                if not again and (up is None or picked == (to.get("pane"), to.get("birth"))):
+                    return to
+                if again or picked:  # a launch, a revision or a move during the lookup: again
+                    if loop.time() >= until:
+                        break
                     continue
-                return waking
-            try:
                 async with asyncio.timeout_at(until):
                     await up.wait()
-            except TimeoutError:
-                return waking
+        except TimeoutError:
+            pass
+        # the page's own fields once the request may last no longer, so its viewer shows them
+        return {**to, "pane": None, "birth": None, "session": None, "waking": True}
 
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
@@ -3579,6 +3581,8 @@ if _scratch_dir:
             # can't see it running: the page's only while it still shows this conversation
             elsewhere = live.showing(sid, watcher) != resumed[0]
             pane = {} if elsewhere else seen
+            if elsewhere and not live.resumed_at(sid):  # it left that process: Resume again
+                elsewhere, resumed = False, None
         offer = None  # with no pane, the conversation Resume would reopen: a live page's, where
         # a window can open (not while Resume's pane, showing another, would be all it found)
         if not pane and sid and not elsewhere and not os.environ.get("TMUXRC_TARGET"):
