@@ -677,6 +677,13 @@ def _unblocked_ask(result: dict) -> None:
         result.pop("rewind", None)
 
 
+def _links(read) -> list[dict]:
+    """A read's links that name a URL; anything malformed is dropped."""
+    links = read.get("links") if isinstance(read, dict) else None
+    return [link for link in (links if isinstance(links, list) else [])
+            if isinstance(link, dict) and isinstance(link.get("href"), str)]
+
+
 def _ground_visible_fields(
     result: dict, text: str, pane: Pane, llm_fn, prompt: str, host_tool: str | None,
     reply: str | None = None,
@@ -719,11 +726,8 @@ def _ground_visible_fields(
         # is on screen only exactly (a login code differs by case or a dash), as a hidden
         # target or as text the terminal wrapped, and in the conversation: a URL in the
         # unsent draft or the footer below the input box is no offer.
-        links = result.get("links")
-        above = [f"[{link.get('text') or link['href']}]({link['href']})"
-                 for link in (links if isinstance(links, list) else [])
-                 if isinstance(link, dict) and isinstance(link.get("href"), str)
-                 and _quoted(link["href"], _below_turn(visible, 0), url=True)
+        above = [link["href"] for link in _links(result)
+                 if _quoted(link["href"], _below_turn(visible, 0), url=True)
                  and not _quoted(link["href"], superseded, url=True)]
         evidence = (f"[Links on screen above the agent's last message; put one in \"links\" "
                     f"only if that message still points the user to it: {' '.join(above)}]\n"
@@ -762,8 +766,8 @@ def _ground_visible_fields(
         # Only the viewport re-read vouches for a link: the first read also saw history.
         # Links survive a failed re-read, which the watcher publishes on the kept card.
         result.pop("links", None)
-        if retry and isinstance(retry.get("links"), list) and retry["links"]:
-            result["links"] = retry["links"]
+        if _links(retry):
+            result["links"] = _links(retry)
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
                         "offers", "copyables", "fresh", "recent_sessions")
         if bad_question and result.get("tool") == "omp":

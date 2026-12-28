@@ -2433,22 +2433,22 @@ _NEWEST = "Still waiting on the code from the link above."
 SIGN_IN = {"text": "Sign in", "href": KILN_URL}
 
 
-def _handed_on(capture, newest=_NEWEST, links=None):
-    """The first read's links the re-read of its superseded ask is given, and the card's
-    links, which are the re-read's own: here it returns whatever it was given."""
+def _handed_on(capture, newest=_NEWEST, links=None, kept=()):
+    """The URLs the re-read of a superseded ask is told are on screen above the last
+    message (the first read's `links`, verified), and the card's links: the re-read's,
+    `kept`."""
     calls = []
     def read(_prompt, text):
         calls.append(text)
         if len(calls) == 1:
             return {"tool": "claude", "activity": "waiting", "waiting_on": "user",
                     "question": {"prompt": _ASK}, "links": [SIGN_IN] if links is None else links}
-        note = next((row for row in text.split("\n") if row.startswith("[Links on screen")), "")
-        given = [SIGN_IN] if f"[Sign in]({KILN_URL})]" in note else []
         return {"tool": "claude", "activity": "waiting", "waiting_on": "user",
-                "question": {"prompt": newest}, "links": given}
+                "question": {"prompt": newest}, "links": list(kept)}
     result = classify(_pane("claude"), capture, read, reply=newest)
     assert len(calls) == 2 and result["question"]["prompt"] == newest
-    return result.get("links", [])
+    note = next((row for row in calls[1].split("\n") if row.startswith("[Links on screen")), "")
+    return note.partition(": ")[2].rstrip("]").split(), result.get("links", [])
 
 
 @pytest.mark.parametrize("history, shown, kept", [
@@ -2482,7 +2482,7 @@ def test_superseded_ask_hands_its_link_on_only_on_screen(history, shown, kept):
     """The re-read of an ask the agent wrote past starts at its last message, below the
     link that message still points to: the first read's link goes with it when on screen."""
     capture = history + _kiln_screen(f"{_ASK} {shown[:20]}\n  {shown[20:]}", _NEWEST)
-    assert _handed_on(capture) == ([SIGN_IN] if kept else [])
+    assert _handed_on(capture)[0] == ([KILN_URL] if kept else [])
 
 
 @pytest.mark.parametrize("shown", [KILN_URL, f"[settings]({KILN_URL})"])
@@ -2491,17 +2491,22 @@ def test_superseded_ask_hands_on_no_link_from_below_the_conversation(shown, plac
     """A URL in the unsent draft or the status footer is not one the agent offers."""
     capture = (_kiln_screen(_ASK, _NEWEST, draft=shown) if place == "draft"
                else _kiln_screen(_ASK, _NEWEST) + f"  {shown}\n")
-    assert _handed_on(capture) == []
+    assert _handed_on(capture)[0] == []
 
 
-def test_superseded_ask_hands_on_no_link_its_reread_sees():
-    """A link in the last message is the re-read's to judge from the screen itself (an old
-    link the agent says not to use), and malformed links are dropped."""
-    newest = f"That link expired, skip {KILN_URL}; waiting on a new one."
-    capture = _kiln_screen(f"{_ASK} {KILN_URL}", newest)
-    assert _handed_on(capture, newest) == []
+def test_superseded_ask_link_is_the_rereads_to_keep():
+    """The re-read judges a link in the last message from the screen itself, and one handed
+    on from above by whether the message still points to it: the card shows only what it
+    keeps. Only verified URLs are handed on (a label is the first read's words), and
+    malformed links from either read are dropped."""
+    capture = _kiln_screen(f"{_ASK} {KILN_URL}", f"Skip {KILN_URL}, it expired.")
+    assert _handed_on(capture, f"Skip {KILN_URL}, it expired.")[0] == []
+    capture = _kiln_screen(f"{_ASK} {KILN_URL}", "Don't use the link above; a new one is coming.")
+    assert _handed_on(capture, "Don't use the link above; a new one is coming.") == ([KILN_URL], [])
     capture = _kiln_screen(f"{_ASK} {KILN_URL}", _NEWEST)
-    assert _handed_on(capture, links=[{"href": ["x"]}, {"href": 3}, SIGN_IN]) == [SIGN_IN]
+    first = [{"href": ["x"]}, {"href": 3}, {"text": "https://old.example.com/x", "href": KILN_URL}]
+    assert _handed_on(capture, links=first, kept=[{"href": ["x"]}, SIGN_IN]) == (
+        [KILN_URL], [SIGN_IN])
 
 
 def test_a_whole_viewport_reread_is_the_word_on_links():
@@ -2521,7 +2526,7 @@ def test_a_whole_viewport_reread_is_the_word_on_links():
 @pytest.mark.parametrize("links", [3, True, "Sign in"])
 def test_superseded_ask_survives_malformed_first_read_links(links):
     """A first read's links that are no list are dropped, and the re-read still applies."""
-    assert _handed_on(_kiln_screen(_ASK, _NEWEST), links=links) == []
+    assert _handed_on(_kiln_screen(_ASK, _NEWEST), links=links) == ([], [])
 
 
 def test_link_gate_skips_an_unfinished_target_over_blank_rows_quickly():
