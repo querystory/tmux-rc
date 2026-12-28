@@ -638,10 +638,9 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         key = fc.name == "press_key" and refused not in (None, _NOT_HEARD)
         return _KEY_WAITS if key else refused
     return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
-        f"one window per request; this one already reached id={held}, so send nothing more for "
-        "it: tell the user it goes to one window per request and ask them to say the next one "
-        "as its own request; if they then ask for this in that window, send it with confirmed "
-        "true")})
+        f"one window per request; this one already reached id={held}, so this was not sent: "
+        "ask the user whether to send it to that window now, and once they say yes, send it "
+        "again with confirmed true")})
 
 
 def _over(meter: _Meter, request, fc) -> bool:
