@@ -597,6 +597,28 @@ def test_unavailable_model_never_connects(monkeypatch, app, selection, key):
     assert refused.value.code == 1008
 
 
+def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps():
+    made, flags, ran = dive.Dive(None), [], []
+    s = G.Session(Wire(), Browser(), Watcher(), L._Meter("test", "test", G.ENTRY), made)
+
+    async def flag(words):
+        flags.append(words)
+
+    async def run(steps):
+        ran.append(steps)
+        return {"status": "ok"}
+    made.flag, made.run = flag, run
+
+    async def go():
+        for steps in ([], [{"do": "back"}]):
+            assert await s.ui({"steps": steps, "problem": "the export is broken"}, {}) == {
+                "status": "ok", "problem": "noted"}
+        assert (await s.ui({"steps": [], "problem": " "}, {}))["status"] == "rejected"
+    asyncio.run(go())
+    assert flags == ["the export is broken"] * 2
+    assert ran == [[], [{"do": "back"}]]
+
+
 def test_what_became_of_a_dives_request_goes_to_the_backend_and_the_voice():
     made = dive.Dive(None)
     s = G.Session(Wire(), Browser(), Watcher(), L._Meter("test", "test", G.ENTRY), made)

@@ -12,6 +12,10 @@ globalThis.divePage ||= (() => {
   const roleOf = (el) => typed(el) ? "field" : el.getAttribute("role") || { A: "link", SELECT: "select", SUMMARY: "button" }[el.tagName]
     || (/^(checkbox|radio|range|file)$/.test(el.type) ? el.type : "button");
   const seen = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.getClientRects().length > 0;
+  // A password or a sign-in code: its words go in no outline, log or picture.
+  const priv = (el) => !!el?.matches("input[type=password],[data-private]"), dots = new CSSStyleSheet();
+  dots.replaceSync("[data-private] { -webkit-text-security: disc }");
+  document.adoptedStyleSheets = [...document.adoptedStyleSheets, dots];
   const pointer = (el) => getComputedStyle(el).cursor === "pointer";
   const widest = (el) => [...el.getClientRects()].sort((a, b) => b.width - a.width)[0]; // the line to press of a link that wraps
   // The middle of what the window shows of an element.
@@ -64,7 +68,7 @@ globalThis.divePage ||= (() => {
       if (scrolls) lines.push(`${ref(el, null)} scroll area${holds(el)} ${Math.round(100 * el.scrollTop / (el.scrollHeight - el.clientHeight))}% down${off}`);
       else if (control && (name || roleOf(el) === "field")) {
         const on = ["pressed", "selected", "checked", "expanded"].filter((s) => el.getAttribute(`aria-${s}`) === "true").concat(el.checked ? "checked" : [], el.disabled || el.ariaDisabled === "true" ? "disabled" : [], document.activeElement === el ? "focused" : []);
-        const value = roleOf(el) === "field" && el.type !== "password" && flat(el.value ?? el.innerText, 60);
+        const value = roleOf(el) === "field" && !priv(el) && flat(el.value ?? el.innerText, 60);
         const row = rowOf(el);
         lines.push(`${ref(el, name)} ${roleOf(el)} "${name}"${row && ` in the row of "${row}"`}${value ? ` = "${value}"` : ""}${on.length ? ` [${on.join(", ")}]` : ""}${off}`);
       } else if (heading && name) lines.push(`# ${name}${off}`);
@@ -114,7 +118,7 @@ globalThis.divePage ||= (() => {
     if (reachable(el) !== true) refuse(`${id} is covered by what is open over it: close that first`);
     if (type) wrote = el.closest("form");
     const box = widest(el); // whose middle is what was found reachable
-    return { ...shown({ x: box.left + box.width / 2, y: box.top + box.height / 2 }), select: el.tagName === "SELECT" };
+    return { ...shown({ x: box.left + box.width / 2, y: box.top + box.height / 2 }), select: el.tagName === "SELECT", secret: priv(el) };
   }
   // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.

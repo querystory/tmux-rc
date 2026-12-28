@@ -55,6 +55,8 @@ demoTest("a phone sees where Dive acts, answers its card, takes over with a fing
   // Who gets it and what it asked lead.
   const card = await page.locator(".dive-ask").innerText();
   assert.match(card, /^Allow this for refunds · shop-api\?\nIt asks: Merge both\?\nButton: Send\nSends: line/);
+  assert.doesNotMatch(card, /POST/); // said in words above
+  assert.match((await told("dive_shown", 1)).at(-1).text, /^Allow this for refunds · shop-api\?\nIt asks: /);
   await page.locator(".dive-ask").hover();
   await page.mouse.wheel(0, 200); // reads on in a long card, and is no scroll of the desktop
   await page.waitForFunction(() => document.querySelector(".dive-ask").scrollTop > 0);

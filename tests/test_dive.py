@@ -225,7 +225,11 @@ def test_an_answer_for_another_agent_than_the_one_open_is_never_even_asked():
 
 def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
-    said, screens = [], []
+    said, screens, events = [], [], []
+
+    class Kept(D.Recorder):
+        def event(self, kind, /, **fields):
+            events.append((kind, fields))
 
     async def tell(_):
         pass
@@ -239,7 +243,8 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     async def say(news):
         said.append(news)
     dive = D.Dive(tell)
-    dive.looked, dive.say, dive.name = looked, say, lambda pane: pane["label"]
+    dive.rec, dive.looked, dive.say = Kept(), looked, say
+    dive.name = lambda pane: pane["label"]
     dive._settle, dive.look = nothing, nothing
 
     async def go():
@@ -265,14 +270,29 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                 assert "waiting for the user" in got["reason"]
                 assert dive.standing().endswith(
                     f'Waiting for the user to tap Allow, for docs: "{keys}"')
+                await dive.told("dive_shown", {"id": "a", "text": "Allow this for docs?"})
                 await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": ok})
                 assert (await sending[-1]).status_code == (200 if ok else 403)
                 await asyncio.sleep(0.05)
     asyncio.run(go())
     assert said == ['Done: send for docs: "Yes, merge"',
-                    "Not done: the user did not allow it, so nothing went to docs",
+                    "Not done: the user tapped Cancel, so nothing went to docs",
                     "Not done: docs did not react to it: its question is still open"]
     assert screens[-1] == "\n".join(said)
+    kept = [fields for kind, fields in events if kind == "request" and "to" in fields]
+    assert [(r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
+        ("dive", "docs", "1", "nothing was sent: docs no longer asks that"),
+        ("dive", "docs", "Yes, merge", "done"),
+        ("dive", "docs", "Yes, merge", "the user tapped Cancel, so nothing went to docs"),
+        ("dive", "docs", "1", "docs did not react to it: its question is still open")]
+    of = dict(reversed(events))
+    assert of["step"] | {"do": "click", "name": "Yes, merge", "requests": 0} == of["step"]
+    assert (of["card"]["to"], of["card"]["asks"]) == ("docs", "Merge?")
+    assert of["card_shown"]["text"] == "Allow this for docs?"
+    assert of["card_end"]["ok"] is True
+    # At a password prompt, whatever is sent may be one.
+    dive.state = b'{"panes": [{"pane_id": "%1", "secret": true}]}'
+    assert dive.loggable("%1", "hunter2") == "(not kept)"
     assert 'Allowed, not over yet, for docs: "Yes, merge"' in screens  # and no card is up
 
 

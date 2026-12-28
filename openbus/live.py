@@ -1666,6 +1666,9 @@ async def _forward_client(websocket: WebSocket, session, meter: _Meter,
         raise WebSocketDisconnect(1001, "no mic frames") from None
 
 
+_DIVE_ACTIONS = {"dive_hand", "dive_answer", "dive_seen", "dive_shown"}
+
+
 async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -> None:
     """Base64 16kHz PCM frames and typed turns until the client says stop; heard() on each
     frame. A typed turn is echoed as the user's transcript, so both clients render it like
@@ -1735,7 +1738,7 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                     await _tell(websocket, meter, proposal)
         elif action == "viewing":
             _view(meter, data)
-        elif action in ("dive_hand", "dive_answer", "dive_seen") and getattr(session, "dive", None):
+        elif action in _DIVE_ACTIONS and getattr(session, "dive", None):
             await session.dive.told(action, data)
         elif action == "stop":
             return
@@ -2000,7 +2003,7 @@ async def _dive(line, websocket, watcher, meter) -> None:
     await line.send_json({"type": "status", "status": "connecting"})
     async with dives.surface(websocket.app, line.send_json,
                              websocket.query_params.get("tz")) as line.dive:
-        line.dive.name = _pane_name
+        line.dive.rec, line.dive.name = meter.rec, _pane_name
         await gpt_live.run_session(line, watcher, meter, dive=line.dive)
 
 

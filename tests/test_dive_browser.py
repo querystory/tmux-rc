@@ -74,7 +74,7 @@ async def main():
         async def refused(*words):  # and nothing after a Cancel
             ended = await d.run([{"do": "click", "ref": await at(d, *words)},
                                  {"do": "key", "key": "Escape"}])
-            assert "did not allow" in ended.get("reason", ""), [words, ended]
+            assert "tapped Cancel" in ended.get("reason", ""), [words, ended]
             assert ended["steps_done"] == 1
         await click(d, 'link "refunds')
         await refused('button "Merge both"')  # an answer to the agent's question
@@ -89,7 +89,7 @@ async def main():
         # Home again by the logo, a new page, no agent is open: the list's answers ask.
         await click(d, "link", "tmux-rc sessions")
         row = await at(d, 'button "ship it" in the row of "preview deploy')
-        assert "did not allow" in (await d.run([{"do": "click", "ref": row}]))["reason"]
+        assert "tapped Cancel" in (await d.run([{"do": "click", "ref": row}]))["reason"]
         # A button's message is not the box's, even one Dive has typed there word for word.
         await click(d, "link", "refunds")
         for _ in range(2):
@@ -169,6 +169,22 @@ async def main():
         await d._run(d.ui, "location.href = 'http://example.org/'; 1")
         await asyncio.sleep(0.5)
         out["at"] = await d._run(d.ui, "location.pathname")
+        # What a password or sign-in field holds is in no outline and no log.
+        kept = []
+        d.rec.event = lambda kind, /, **fields: kept.append([kind, fields])
+        await d._run(d.ui, '''document.body.insertAdjacentHTML("beforeend", `<div id="signs"
+            style="position: fixed; inset: 0 auto auto 0; z-index: 99"><input type="password"
+            aria-label="Pass"><input data-private aria-label="Code"></div>`)''')
+        for field in ("Pass", "Code"):
+            await d.run([{"do": "type", "ref": await at(d, f'field "{field}"'), "text": "hunter2"}])
+        await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"), "text": "zz"}])
+        assert "hunter2" not in json.dumps(kept) + d.screen
+        assert [e["text"] for kind, e in kept if kind == "step"] == ["(not kept)"] * 2 + ["zz"]
+        assert [e["result"] for kind, e in kept if kind == "step"] == ["ok"] * 3
+        assert await d._run(d.ui, '''getComputedStyle(document.querySelector("[data-private]"))
+            .webkitTextSecurity''') == "disc"
+        await d._run(d.ui, 'document.getElementById("signs").remove()')
+        await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"), "text": ""}])
         # A list that reorders between the look and the click: the row now holds another.
         row = await at(d, "link", "terraform plan review")
         await d._run(d.ui, '''(() => { const a = [...document.querySelectorAll("a")].find((e) =>

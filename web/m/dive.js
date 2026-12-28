@@ -20,7 +20,7 @@ export function setupDive({ stage, licon, send, stop }) {
   const canvas = stage.querySelector("canvas"), pen = canvas.getContext("2d"), pointer = stage.querySelector(".dive-pointer"), follow = stage.querySelector(".dive-follow"), full = stage.querySelector(".dive-full"), card = stage.querySelector(".dive-ask");
   follow.innerHTML = `${licon("locate", 16)}<span>Follow</span>`;
   const asks = new Map();
-  let view, at, following, size, fresh;
+  let view, at, following, size, fresh, told;
   const box = () => ({ w: stage.clientWidth, h: stage.clientHeight });
   function draw() {
     if (!size) return;
@@ -54,9 +54,11 @@ export function setupDive({ stage, licon, send, stop }) {
     card.hidden = !ask;
     if (!ask) return;
     // Which agent, and what it asked, come first: the same words can answer another's question.
-    // Then what the daemon is holding, in the request's own words, as "did" is only Dive's.
-    card.querySelector("strong").textContent = ask.to ? `Allow this for ${ask.to}?` : `Allow "${ask.did}"?`;
-    card.querySelector("small").textContent = [ask.asks && `It asks: ${ask.asks}`, ask.words !== ask.did && `Button: ${ask.did}`, ask.words && `Sends: ${ask.words}`, ask.request].filter(Boolean).join("\n");
+    // Then what the daemon is holding, as "did" is only Dive's: its bare request if no words say it.
+    const head = card.querySelector("strong"), rest = card.querySelector("small");
+    head.textContent = ask.to ? `Allow this for ${ask.to}?` : `Allow "${ask.did}"?`;
+    rest.textContent = [ask.asks && `It asks: ${ask.asks}`, ask.words !== ask.did && `Button: ${ask.did}`, ask.words && `Sends: ${ask.words}`, !(ask.to && ask.words) && ask.request].filter(Boolean).join("\n");
+    if (told !== id) { told = id; send({ action: "dive_shown", id, text: `${head.textContent}\n${rest.textContent}` }); }
     card.querySelectorAll("button").forEach((b) => { b.onclick = () => { asks.delete(id); send({ action: "dive_answer", id, ok: b.className === "primary" }); paintAsk(); }; });
   }
   // One finger: a tap clicks there, up and down scrolls the app, sideways looks along it.

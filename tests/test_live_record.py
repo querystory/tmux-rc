@@ -108,10 +108,36 @@ def test_audio_during_a_reconnect_is_recorded_as_dropped(state):
     assert lines(folder / "frames.jsonl")[0]["dropped"] == "reconnecting"
 
 
+def test_a_dive_reads_back_with_what_the_user_said_was_wrong_first(state, monkeypatch):
+    monkeypatch.setattr(live_record, "PICTURES_BYTES", 10)
+    rec = live_record.start("s1", gpt_live.ENTRY)
+    jpeg = base64.b64encode(b"sixsix").decode()
+    kept = rec.picture(jpeg)
+    assert rec.picture(jpeg) == kept  # a still screen is one file
+    assert rec.picture(base64.b64encode(b"5more").decode()) is None  # no room left
+    rec.event("transcript", role="user", text="open", new_segment=True)
+    rec.event("transcript", role="user", text=" the docs one")
+    rec.event("step", do="click", name="docs", result="ok", picture=kept, reason=None)
+    rec.event("prompt", text="long")
+    rec.event("flag", words="that is \x1b[31mthe wrong one", screen="long")
+    settle(rec)
+    [folder] = state.iterdir()
+    assert [p.read_bytes() for p in folder.glob("*.jpg")] == [b"sixsix"]
+    text = live_record.timeline(folder)  # while the call goes on
+    done(rec)
+    first, _, rest = text.partition("The call")
+    assert "1 flagged" in first
+    assert "words=that is  [31mthe wrong one" in first
+    assert f"before: [0:00]   step do=click name=docs result=ok picture={kept}" in first
+    assert "USER: open the docs one\n" in rest
+    assert "long" not in text
+
+
 def test_off_records_nothing(state, monkeypatch):
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")
     rec = live_record.start("s1", gpt_live.ENTRY)
     rec.mic(tone(40))
+    assert rec.picture("eA==") is None
     rec.close()
     assert not state.exists()
 

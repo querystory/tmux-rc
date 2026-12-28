@@ -390,6 +390,15 @@ under `~/.local/state/tmux-rc/live-audio/` (beside `history.sqlite3`, honouring
   and result, so what was heard lines up with what was done in one file), errors (the
   provider's full error event, which the browser never sees) and session start and end.
 
+A Dive's `events.jsonl` also has every step (what it did, to which control, the text typed, the page
+before and after, how it ended and how long it took), the outline whenever it changed, every
+request that was held, refused or let through, each Allow card as the user saw it with their answer,
+and the user's own taps. The picture at each step, tap and card is kept beside it, up to 40 MB a
+call. What a password or sign-in field holds is never written. When the user says that something is
+broken or wrong, the model marks the moment, in their words: it is already listening for what they
+mean, so no list of angry phrases is kept and no other model is asked. `make live-call` prints the
+last call as a timeline, those moments first.
+
 These files hold the user's voice and everything said, so they stay on this machine:
 never in the repo, scratch, telemetry or an export. The folders are private to the user
 (mode 0700). Retention is the newest 30 sessions within 2 GB, pruned when a session

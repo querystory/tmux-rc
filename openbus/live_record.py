@@ -4,7 +4,10 @@ A debugging aid for voice quality. Each voice session gets a folder under the st
 holding mic.wav (the PCM the phone sent, exactly as received), model.wav (the provider's
 voice), frames.jsonl (one line per mic frame: arrival, size, forwarded or why dropped,
 and audio the phone itself dropped), model_frames.jsonl (each model audio frame's arrival
-and size) and events.jsonl (transcripts, handoffs, errors, start/end).
+and size) and events.jsonl (transcripts, handoffs, errors, start/end). A Dive's also hold each
+step, card, held request and tap of the user's, and the pictures they were made on, as JPEGs.
+`python -m openbus.live_record [folder]` prints one, the newest by default, as a timeline, with
+what the user said was wrong first.
 Local only and private to the user: it holds their voice, so it never goes near the repo,
 scratch or telemetry. TMUXRC_LIVE_RECORD=0 turns it off.
 
@@ -16,11 +19,13 @@ quiet: a full disk must never end a conversation.
 
 from __future__ import annotations
 
+import base64
 import json
 import logging
 import os
 import queue
 import shutil
+import sys
 import threading
 import time
 import wave
@@ -31,6 +36,7 @@ logger = logging.getLogger(__name__)
 MIC_RATE = 16000  # what web/m/live.js resamples the mic to
 KEEP = 30  # newest sessions kept...
 MAX_BYTES = 2 << 30  # ...within this many bytes, pruned when a session starts
+PICTURES_BYTES = 40 << 20  # of one Dive's pictures: some 400, then no more
 BACKLOG = 2000  # queued writes (~80 s of 40 ms frames) before a stuck disk drops the rest
 _active: set[Path] = set()  # folders still being written: never pruned
 _claiming = threading.Lock()  # a prune and a new folder's claim, one start at a time
@@ -51,6 +57,7 @@ class Recorder:
         self._files: dict = {}
         self._queue: queue.Queue = queue.Queue()
         self._overflowed = False
+        self._picture, self._room = ("", ""), PICTURES_BYTES  # the last kept, and its name
         self.thread = threading.Thread(target=self._drain, name="live-record", daemon=True)
         if session is not None:
             self.thread.start()
@@ -93,7 +100,7 @@ class Recorder:
         _active.discard(self.folder)  # only now may a prune take it
 
     def _put(self, fn) -> None:
-        if not self.thread.is_alive() or self._overflowed:
+        if not self.on():
             return
         if self._queue.qsize() < BACKLOG:
             self._queue.put(fn)
@@ -110,16 +117,34 @@ class Recorder:
                 w.setsampwidth(2)
                 w.setframerate(rate)
             else:
-                w = (self.folder / name).open("a", buffering=1 << 16)
+                # Events a line at a time, to be read while the call goes on.
+                w = (self.folder / name).open(
+                    "a", buffering=1 if name == "events.jsonl" else 1 << 16)
             self._files[name] = w
         return self._files[name]
 
-    def _line(self, name: str, **fields) -> None:
+    def _line(self, name: str, /, **fields) -> None:
         ms = round((time.monotonic() - self.t0) * 1000)  # on arrival, not when written
         self._put(lambda: self._open(name).write(json.dumps({"t_ms": ms, **fields}) + "\n"))
 
-    def event(self, kind: str, **fields) -> None:
+    def event(self, kind: str, /, **fields) -> None:
         self._line("events.jsonl", kind=kind, **fields)
+
+    def on(self) -> bool:
+        return self.thread.is_alive() and not self._overflowed
+
+    def picture(self, jpeg: str) -> str | None:
+        """Keep a picture the user was shown (base64); its file's name, or None if not kept. A
+        screen that has not changed since is one file."""
+        if jpeg != self._picture[0]:
+            data = base64.b64decode(jpeg)
+            if not self.on() or len(data) > self._room:
+                return None
+            self._room -= len(data)
+            name = f"{round((time.monotonic() - self.t0) * 1000):07d}.jpg"
+            self._picture = jpeg, name
+            self._put(lambda: (self.folder / name).write_bytes(data))
+        return self._picture[1] or None
 
     def mic(self, pcm: bytes, dropped: str | None = None, client_lost_ms=0) -> None:
         """One browser frame as received, and whether it was handed to the provider. Even
@@ -161,3 +186,42 @@ def start(session: str, model) -> Recorder:
     rec.event("start", session=session, label=model.label, model=model.model,
               provider=model.backend, mic_rate=MIC_RATE)
     return rec
+
+
+def timeline(folder: Path) -> str:
+    """A recorded call as text, one moment a line: what the user said was wrong first, each with
+    the steps before it, then all of it in order."""
+    rows, spoken = [], None  # (kind, line), and the speaker whose words the last line holds
+    for raw in (folder / "events.jsonl").read_text().splitlines():
+        try:
+            e = json.loads(raw)
+        except ValueError:  # the line being written as we read
+            continue
+        at, kind = e.pop("t_ms") // 1000, e.pop("kind")
+        if kind == "transcript":
+            who, words = e["role"], e["text"]
+            if spoken == who and not e.get("new_segment"):
+                rows[-1][1] += words
+                continue
+            spoken, line = who, f"{who.upper()}: {words}"
+        elif kind in ("prompt", "screen") or (kind == "handoff" and "provider_event" in e):
+            continue  # long, and in the file at the same t_ms
+        else:
+            spoken = None
+            line = f"  {kind} " + " ".join(
+                f"{k}={v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}"
+                for k, v in e.items()
+                if v not in (None, "", [], {}) and k not in ("screen", "said", "delegation_id"))
+        rows.append([kind, f"[{at // 60}:{at % 60:02d}] {line}"])
+    # A pane's words may hold terminal escapes; a line is one line.
+    plain = [(k, "".join(c if c.isprintable() else " " for c in line)[:600]) for k, line in rows]
+    flags = [i for i, (kind, _) in enumerate(plain) if kind == "flag"]
+    out = [str(folder), f"{len(flags)} flagged by the user"]
+    for i in flags:
+        before = [line for kind, line in plain[:i] if kind in ("step", "card", "card_end", "tap")]
+        out += ["", plain[i][1], *(f"    before: {line}" for line in before[-5:])]
+    return "\n".join([*out, "", "The call", *(line for _, line in plain)])
+
+
+if __name__ == "__main__":
+    print(timeline(Path(sys.argv[1]) if sys.argv[1:] else max(root().iterdir())))  # noqa: T201 - the command's output
