@@ -567,7 +567,8 @@ const functions = functionNames.map((name) => {
   return match[0];
 });
 const consts = [
-  "KEPT", "warn", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "staleFor",
+  "KEPT", "warn", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
+  "staleFor",
 ];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
@@ -634,7 +635,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    sending: new Set(), block, sendBlock, draftForm,
+    sending: new Map(), block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -785,7 +786,7 @@ test("compose sends to its explicit target while another pane is active", async 
 
 test("a send in flight holds only its own pane", async () => {
   const panes = [{ pane_id: active }, { pane_id: other }];
-  const { context, draft, notices, requests } = app({ panes });
+  const { context, draft, requests } = app({ panes });
   const request = context.request;
   let release;
   context.request = (...args) => new Promise((done) => { release = () => done(request(...args)); });
@@ -795,17 +796,15 @@ test("a send in flight holds only its own pane", async () => {
   assert.equal(context.sendWhy(), "");
   context.request = request;
   assert.equal(await context.compose(active, draft), true);
+  // Still held once the other pane's is done, and through a confirmed message queued behind it.
   draft.replace(message);
-  // Still held after the other pane's send ends, and a second message to it keeps its draft.
+  const queued = context.compose(other, draft);
   assert.equal(await context.sendKeys(keys, other), false);
-  assert.equal(await context.compose(other, draft), false);
-  assert.equal(draft.segments().length, 1);
-  assert.match(notices.at(-1), /sending/);
   release();
-  assert.equal(await pending, true);
+  assert.deepEqual([await pending, await queued], [true, true]);
   assert.equal(await context.sendKeys(keys, other), true);
-  assert.deepEqual(requests.map((r) => r.url),
-    ["/api/panes/%257/compose", "/api/panes/%258/compose", "/api/panes/%258/send"]);
+  assert.deepEqual(requests.map((r) => r.url), ["/api/panes/%257/compose",
+    "/api/panes/%258/compose", "/api/panes/%258/compose", "/api/panes/%258/send"]);
 });
 
 test("sendKeys sends to its explicit target while another pane is active", async () => {

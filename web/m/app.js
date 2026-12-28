@@ -220,7 +220,10 @@ try { pinNeeds = localStorage.getItem("tmuxrc-pin-needs") !== "off"; } catch {}
 const setPinNeeds = (v) => { pinNeeds = v === "on"; store("tmuxrc-pin-needs", v); renderList(); paintSettings(); };
 const setSort = (v) => { sort = v; store("tmuxrc-sort", v); renderList(); paintSettings(); };
 let machines = [], offline = ""; // the fleet's machines, this one first ([] alone), and those not answering
-const sending = new Set(); // ids of panes with a send in flight: each pane takes one at a time, panes go at once
+// Sends in flight per pane id: a pane's own Send waits for its last one, other panes go at once.
+// Counted, as a confirmed request (a PR's merge or hold) may queue behind a send already going.
+const sending = new Map();
+const inFlight = (id, by) => { const n = (sending.get(id) || 0) + by; if (n) sending.set(id, n); else sending.delete(id); };
 let prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
 let streamedLayout = null;
 let eventsKey = null, latestCapture = "", fontSize = 13;
@@ -248,7 +251,7 @@ const liveSession = (() => {
 })();
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, new Composer(() => { text($("draft-status"), "Draft"); updateComposer(); }, notice));
+  if (!drafts.has(id)) drafts.set(id, new Composer(() => { if (id === active) text($("draft-status"), "Draft"); updateComposer(); }, notice));
   return drafts.get(id);
 }
 
@@ -2197,7 +2200,7 @@ const warn = (id, message, ...rest) => notice(`${paneName(panes.find((p) => p.pa
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
-  sending.add(id);
+  inFlight(id, 1);
   try {
     notice(); render(); // inside the try: a render that throws must not keep `sending` held
     const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
@@ -2213,7 +2216,7 @@ async function sendKeys(body, id = active) {
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { warn(id, "This question changed — check the pane"); startState(); }
     else warn(id, "Delivery could not be confirmed. Check the terminal before retrying.");
-  } finally { sending.delete(id); render(); }
+  } finally { inFlight(id, -1); render(); }
   return delivered;
 }
 
@@ -2370,14 +2373,13 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
 // message's start) and `shot` and `view` (the size, theme and page to attach a screenshot of).
 async function compose(id, value, birth, fields = {}) {
-  if (sending.has(id)) { warn(id, sendBlock({ sending, pane: id })); return false; } // the draft stays put
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
   const secret = value === $("secret"), sent = secret ? value.value : value.segments();
   if (secret) value.value = "";
   else value.replace([]);
   let asked = false; // until then no key can have gone
-  sending.add(id);
+  inFlight(id, 1);
   try {
     notice(); render(); // inside the try, as sendKeys
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
@@ -2416,7 +2418,7 @@ async function compose(id, value, birth, fields = {}) {
       warn(id, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
-  } finally { sending.delete(id); render(); }
+  } finally { inFlight(id, -1); render(); }
 }
 $("reply-form").onsubmit = (event) => {
   event.preventDefault();
