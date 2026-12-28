@@ -6,8 +6,8 @@ is the short version; [AGENTS.md](AGENTS.md) has the full conventions and their 
 
 ## Set up
 
-You need `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and Node (CI uses
-24) for the browser-side tests. Go is needed for `agent-history/` and for the docs site,
+You need `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/) and Node 24+ for
+the browser-side tests. Go is needed for `agent-history/` and for the docs site,
 which also needs a recent Hugo extended (the published docs build with 0.167.0): Hugo
 fetches its theme through the Go toolchain.
 
@@ -81,8 +81,8 @@ the diff, the checks pass, and you can answer review questions about it.
 
 ## Review
 
-Open the PR as a draft until the checks pass, then mark it ready. It gets an automated
-review (Copilot) and a maintainer's read. Reply to each thread with the fix or a reason to
+Open the PR as a draft and review the diff yourself, with whatever reviewer you use. Mark it
+ready once the checks pass, that review comes back clean and every thread is resolved. It then gets a maintainer's read. Reply to each thread with the fix or a reason to
 decline: nothing merges with unaddressed comments. Changes we want on top of yours (a
 rename, a toggle, polish) go in a follow-up PR after yours lands, not in a rewrite.
 
