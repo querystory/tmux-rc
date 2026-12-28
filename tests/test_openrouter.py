@@ -3,7 +3,7 @@
 import asyncio
 import contextlib
 import json
-import time
+import math
 from types import SimpleNamespace as Ns
 
 import httpx
@@ -235,9 +235,9 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(
     client = Client(answer(CALL, cost=0.5, prompt_tokens=100, prompt_tokens_details={
         "cached_tokens": 60}), answer("It is running. " * 40, cost=0.25))
     s = relayed(client, [handed("d1", 900)])
-    s.dialog = [(0, "user", "Tell the shell to ", time.monotonic() - 60, 400)]  # long quiet
-    s.SETTLED_SECONDS = 30
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 60)
+    s.dialog = [(0, "user", "Tell the shell to ", -math.inf, 400)]  # long quiet
+    s.SETTLED_SECONDS = math.inf  # until its last words are in
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", math.inf)
     s.spoke, end_turn = asyncio.Queue(), s.meter.end_turn
     s.meter.end_turn = lambda: end_turn() or s.spoke.put_nowait(1)
 
