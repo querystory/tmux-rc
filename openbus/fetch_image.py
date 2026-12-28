@@ -516,19 +516,28 @@ class _PasteParser(HTMLParser):
         return self.parts
 
 
-def parse_paste_html(html: str, *, origin: str = "") -> list[dict[str, str]]:
-    """Ordered text and raster-image parts of clipboard HTML."""
+def parse_paste_html(
+    html: str, *, origin: str = "", include_text_only: bool = False,
+) -> list[dict[str, str]]:
+    """Extract ordered text and raster-image parts from clipboard HTML."""
+    if not html or (not include_text_only and "<img" not in html.lower()):
+        return []
     parser = _PasteParser(origin)
     parser.feed(html)
-    return parser.finish()
+    parts = parser.finish()
+    return parts if (include_text_only or any("src" in p for p in parts)) else []
 
 
-async def parse_paste_async(html: str, *, origin: str = "") -> list[dict[str, str]]:
+async def parse_paste_async(
+    html: str, *, origin: str = "", include_text_only: bool = False,
+) -> list[dict[str, str]]:
     """Run parse_paste_html in a dedicated bounded worker pool."""
     if not _PARSE_SLOTS.acquire(blocking=False):
         raise FetchImageError(503, "too many pastes in progress; try again")
     box = [html]
-    fut = _PARSERS.submit(lambda: parse_paste_html(box.pop(), origin=origin))
+    fut = _PARSERS.submit(
+        lambda: parse_paste_html(box.pop(), origin=origin, include_text_only=include_text_only),
+    )
     try:
         return await _await_worker(fut)
     finally:

@@ -3087,6 +3087,7 @@ class FetchImageBody(BaseModel):
 class ParsePasteBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     html: str
+    include_text_only: bool = False
 
 
 async def _parse_paste_body(request: Request) -> ParsePasteBody:
@@ -3133,7 +3134,9 @@ async def parse_paste(body: Annotated[ParsePasteBody, Depends(_parse_paste_body)
     try:
         ok, parts = await _run_until_disconnect(
             request,
-            fetch_image.parse_paste_async(body.html, origin=origin),
+            fetch_image.parse_paste_async(
+                body.html, origin=origin, include_text_only=body.include_text_only,
+            ),
         )
     except fetch_image.FetchImageError as error:
         raise HTTPException(error.status, error.detail) from None

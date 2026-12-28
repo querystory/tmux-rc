@@ -432,7 +432,7 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
             "src": "https://cdn.example.org/after.png", "alt": "",
         }
     tmpl = '<ul><li>Caption<template><li><img src="https://cdn.example.org/hidden.png"></template></li></ul>'
-    assert fetch_image.parse_paste_html(tmpl) == [{"text": "Caption"}]
+    assert fetch_image.parse_paste_html(tmpl) == []
     # Over-depth HTML is rejected cleanly (413); unquoted trailing slashes stay intact.
     deep_hidden = (
         "<div>" * 300
@@ -445,15 +445,17 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
     assert fetch_image.parse_paste_html("<img src=https://cdn.example.org/p.png?v=a/>") == [
         {"src": "https://cdn.example.org/p.png?v=a/", "alt": ""},
     ]
-    assert fetch_image.parse_paste_html("<p>No images here</p>") == [{"text": "No images here"}]
+    assert fetch_image.parse_paste_html("<p>No images here</p>") == []
     # Inline white-space decides whether line breaks and indents are kept, and is inherited.
-    img = '<img src="https://cdn.example.org/p.png">'
     for style, kept in (("white-space: pre-wrap", True), ("white-space-collapse: preserve", True),
                         ("white-space: normal", False)):
-        styled = f'<div style="{style}"><span>if a:\n  b</span></div>{img}'
-        text = fetch_image.parse_paste_html(styled)[0]["text"].rstrip("\n")
-        assert text == ("if a:\n  b" if kept else "if a: b")
-    collapsed_pre = f'<pre style="white-space: normal">a\n  b</pre>{img}'
-    assert fetch_image.parse_paste_html(collapsed_pre)[0]["text"].rstrip("\n") == "a b"
-    cid = fetch_image.parse_paste_html(f'<p>Hello</p><img src="cid:part1" alt="pic">{img}')
-    assert cid[0]["text"].rstrip("\n") == "Hello\n\npic"
+        styled = f'<div style="{style}"><span>if a:\n  b</span></div>'
+        assert fetch_image.parse_paste_html(styled, include_text_only=True) == [
+            {"text": "if a:\n  b" if kept else "if a: b"},
+        ]
+    collapsed_pre = '<pre style="white-space: normal">a\n  b</pre>'
+    assert fetch_image.parse_paste_html(collapsed_pre, include_text_only=True) == [{"text": "a b"}]
+    cid = fetch_image.parse_paste_html(
+        '<p>Hello</p><img src="cid:part1" alt="pic">', include_text_only=True,
+    )
+    assert cid == [{"text": "Hello\n\npic"}]
