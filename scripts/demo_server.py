@@ -101,6 +101,10 @@ def _capture(pane_id, **_):
     return demo.capture(FLEET[pane_id])
 
 
+# scripts/state_bench.mjs: the fleet changes every TICK seconds, as live; unset, it never does.
+TICK = float(os.environ.get("TMUXRC_DEMO_TICK") or 0)
+
+
 class DemoWatcher:
     """The slice of openbus.watcher.Watcher the HTTP routes read, over a frozen fleet."""
 
@@ -112,9 +116,18 @@ class DemoWatcher:
 
     @property
     def states(self):
-        return list(FLEET.values()) + ([SIGN_IN] if _signing_in else [])
+        panes = list(FLEET.values()) + ([SIGN_IN] if _signing_in else [])
+        if not TICK:
+            return panes
+        # Each tick moves every pane's timers, as the live daemon's do, and one pane's events:
+        # pane i last changed at the latest tick k <= n with k = i (mod the fleet).
+        n = self._ticks()
+        return [{**p, "updated_at": p.get("updated_at", 0) + n,
+                 "idle_seconds": p.get("idle_seconds", 0) + n,
+                 "events_seq": n - (n - i) % len(panes)} for i, p in enumerate(panes)]
 
-    def state_version(self): return self._version
+    def _ticks(self): return int(time.monotonic() / TICK) if TICK else 0
+    def state_version(self): return self._version + self._ticks()
     def pane_birth(self, _pane_id): return None
     def is_stale(self): return False
     def booted(self): return True
@@ -127,9 +140,9 @@ class DemoWatcher:
     def label_for(self, pane_id): return pane_id
     def tool_for(self, _pane_id): return None
 
-    async def wait_for_state_change(self, since, timeout):  # noqa: ASYNC109 - mirrors Watcher
-        await asyncio.sleep(timeout)  # nothing ever changes
-        return since
+    async def wait_for_state_change(self, _since, timeout):  # noqa: ASYNC109 - mirrors Watcher
+        await asyncio.sleep(min(timeout, TICK - time.monotonic() % TICK) if TICK else timeout)
+        return self.state_version()
 
 
 class DemoHistory(demo.History):
