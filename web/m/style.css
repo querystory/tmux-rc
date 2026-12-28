@@ -1336,7 +1336,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 /* A text slot with nothing to say takes no room, nor a gap or blank line where it would be. */
 .q-cmd:empty, .q-items:empty, .task small:empty, .agent small:empty, .uv-errs:empty, .pr-late:empty, #list-nav .count:empty,
 #fresh-meta:empty, #fresh-recent:empty, #earlier:empty, #draft-status:empty, #voice-status:empty, #voice-log:empty, #landing-title:empty, #landing-sub:empty,
-#session-chips:empty, #rename-error:empty, #snooze-error:empty, #viewer-status:empty { display: none; }
+#session-chips:empty, #rename-error:empty, #snooze-error:empty, #viewer-status:empty, #viewer-updating:empty { display: none; }
 #side-filter-picker .menu-clear:disabled { opacity: .45; cursor: default; background: none; }
 .acct-pill button { display: inline-flex; min-height: 0; align-items: center; padding: 0; border-radius: 50%; color: inherit; }
 /* A menu's options (.acct-opt in any .header-picker-menu): a check for each pick. The filter
@@ -1643,6 +1643,8 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #viewer-link.failed { color: var(--red); }
 /* An update to the page open (app.js checkUpdate): on a phone, its words wrap before the bar overflows. */
 #viewer-reload { flex: 0 1 auto; min-height: 32px; padding: 2px 10px; border-radius: 16px; background: var(--amber-bg); color: var(--amber); font-size: 13px; font-weight: 600; line-height: 1.15; }
+#viewer-updating { flex: none; max-height: 72px; overflow-y: auto; margin: 0; padding: 6px max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--accent-bg); color: var(--accent); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+#viewer-updating.stopped { background: var(--amber-bg); color: var(--amber); }
 #viewer-auto-box { flex: 0 1 auto; display: flex; align-items: center; gap: 4px; margin: 0 4px; color: var(--muted); font-size: 13px; line-height: 1.15; }
 #viewer-auto { flex: none; margin: 0; }
 /* Message the page's maker: the pane composer's look, above the keyboard while typing (fitViewport). */

@@ -461,11 +461,25 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
         ]
     )
     asyncio.run(drain(s))
-    assert [m.get("role") for m in s.browser.messages[:3]] == ["user", "model", "user"]
-    assert s.browser.messages[2]["new_segment"]
-    assert s.browser.messages[3]["sample_rate"] == 16000
+    said = [m for m in s.browser.messages if m["type"] != "user_speaking"]
+    assert [m.get("role") for m in said[:3]] == ["user", "model", "user"]
+    assert said[2]["new_segment"]
+    assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
     assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
+
+
+def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
+    """GPT-Live sends no event when it is talked over, so the user's captions are the sign: the
+    phone drops only the backlog it holds past what is playing (test_mobile_live_audio)."""
+    said = {"type": "session.input_transcript.delta", "delta": "stop", "start_ms": 0}
+    voice = {"type": "session.output_transcript.delta", "delta": "okay", "start_ms": 0}
+    s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="}, voice,
+                 {**said, "delta": " "}, {**said, "delta": "now"}])
+    asyncio.run(drain(s))
+    assert [m["type"] for m in s.browser.messages] == [  # the voice's own words cue nothing
+        "transcript", "user_speaking", "audio", "transcript", "transcript", "transcript",
+        "user_speaking"]
 
 
 @pytest.mark.parametrize("disconnected", [False, True])
@@ -493,13 +507,18 @@ def test_stop_or_phone_disconnect_collects_final_usage(connect, disconnected):
     wire = connect(Closing())
     meter = L._Meter("test", "test", G.ENTRY)
 
+    client = Client()
+
     async def run():
         try:
-            await G.run_session(Client(), Watcher(), meter)
+            await G.run_session(client, Watcher(), meter)
         except WebSocketDisconnect:
             assert disconnected
 
     asyncio.run(run())
+    # GPT-Live sends no interruption event: the phone is told to stop its own voice.
+    assert {"type": "status", "status": "listening", "frame_ms": 40,
+            "talk_over": "phone"} in client.messages
     assert meter.usage.final and meter.usage.seconds == 10
     assert wire.sent[0]["type"] == "session.start"
     assert wire.sent[0]["session"]["model"] == "gpt-live-1.2"  # not just the label
