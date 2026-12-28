@@ -254,7 +254,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
 
             async def step(_):
                 sending.append(asyncio.ensure_future(
-                    client.post("/api/panes/%1/send", json={"keys": keys})))
+                    client.post("/api/panes/%1/send", json={"keys": keys, "question": "7"})))
                 while not dive.cards:  # noqa: ASYNC110 - its gate's, with no event to wait on
                     await asyncio.sleep(0.01)
             dive._do = step
@@ -265,7 +265,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                 assert dive.standing().endswith(
                     f'Waiting for the user to tap Allow, for docs: "{keys}"')
                 await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": ok})
-                await sending[-1]
+                assert (await sending[-1]).status_code == (200 if ok else 403)
                 await asyncio.sleep(0.05)
     asyncio.run(go())
     assert said == ['Done: send for docs: "Yes, merge"',
