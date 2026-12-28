@@ -246,13 +246,14 @@ def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_
     # Read while it is rewritten: cut anywhere, the last stands.
     for cut in ("", "pr_url,pr_num\n", ROW[:ROW.rindex(",1,0,") + 4] + "\n", ROW[:-1]):
         (folder / "github_prs.csv").write_text(cut)
-        assert export.title("example-org/garden", 1)["state"] == "OPEN" and export.failed
+        assert export.title("example-org/garden", 1)["state"] == "OPEN"
+        assert not export.titles([])[1]  # and says it is a copy
         with pytest.raises(ValueError, match=r"lacks columns|cut short|mid-row"):  # the board too
             export.look_up(REFS)
     (folder / "github_prs.csv").unlink()  # or gone
-    assert export.title("example-org/garden", 1)["state"] == "OPEN" and export.failed
+    assert export.title("example-org/garden", 1)["state"] == "OPEN" and not export.titles([])[1]
     (folder / "github_prs.csv").write_text(ROW.partition("\n")[0] + "\n")  # none at all, truly
-    assert export.title("example-org/garden", 1) is None and not export.failed
+    assert export.titles([("example-org/garden", 1)]) == ({}, True)
     with pytest.raises(AssertionError, match="asked GitHub"):
         pr_titles.fetch_pr("elsewhere/shed", 1)
 
@@ -272,7 +273,7 @@ def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
     bucket.generation, bucket.now = 2, bucket.now + 3600
     assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
     assert "github_prs.csv" in bucket.copied[1:]  # it was read again, and failed
-    assert bucket.export.failed
+    assert not bucket.export.titles([])[1]
 
 
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
@@ -340,3 +341,17 @@ def test_a_number_the_export_passed_is_ruled_out(bucket):
     ("Looks good to me.", None), ("**[P9] Not a level**\n\nwhy", None), ("**[P1] **", None)])
 def test_a_finding_is_a_comment_headed_by_its_level(text, found):
     assert pr_export.finding(text) == found
+
+
+def test_the_titles_are_a_copy_only_while_their_own_file_is(bucket, monkeypatch):
+    up = type(bucket).get
+    def no_activity(self, url, params, **kw):
+        if url.endswith("activity.csv"):
+            raise OSError("no route")
+        return up(self, url, params, **kw)
+    monkeypatch.setattr(type(bucket), "get", no_activity)
+    with pytest.raises(OSError, match="no route"):
+        bucket.export.look_up(REFS)
+    assert bucket.export.failed  # the board's
+    assert bucket.export.titles(list(REFS)) == (
+        {("example-org/garden", 1): {"title": "Bed", "state": "OPEN", "draft": False}}, True)

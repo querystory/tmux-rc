@@ -139,7 +139,7 @@ test("under a question the title waits for it to end, past a visit elsewhere, an
   const went = [], asking = pane({ activity: "waiting", waiting_on: "user" }), byHand = { name: "my beds" };
   let ok = false; // the first /rename finds a draft in the box
   const later = report({ left: { asked: "Plan the beds.", left: "Planted.", state: "done", title: "Watering rota" }, session_id: "s1" });
-  const v = view([titled({ session_id: "s1" }), later], { rename: async (...a) => { went.push(a); return ok; } });
+  const v = view([titled({ session_id: "s1" }), later, titled({ session_id: "s1", left: { ...later.left, title: "Seed list" } })], { rename: async (...a) => { went.push(a); return ok; } });
   v.update({ ...asking, ...byHand }); v.open(); await settle();
   await v.tap("[data-retitle]");
   assert.deepEqual(went, []); // typed now, it would land in the question's menu
@@ -152,6 +152,8 @@ test("under a question the title waits for it to end, past a visit elsewhere, an
   ok = true; await v.tap("[data-retitle]"); await settle();
   assert.deepEqual(went[1].slice(1), ["Garden bed plan", "s1"]);
   assert.match(v.body(), /Garden bed plan.*Sent\. The list still shows the name you set by hand/s);
+  v.update(pane({ ...byHand, state_since: 3 })); await settle(); // read again, with another suggestion
+  assert.match(v.body(), /Seed list<\/b><button[^>]*data-retitle/);
 });
 
 const spins = (v) => /acct-spin/.test(v.head());

@@ -283,8 +283,8 @@ def hung(world, tmp_path, monkeypatch):
 @pytest.mark.parametrize("state", [None, "CLOSED"])  # by the export, where there is one
 def test_a_gh_that_never_answers_costs_the_report_only_what_it_would_say(hung, monkeypatch, state):
     export = SimpleNamespace(configured=lambda: bool(state), shared=lambda: SimpleNamespace(
-        title=lambda *_: {"title": "Bed 5", "state": state, "draft": False},
-        covers=lambda _: True, failed=False))
+        titles=lambda refs: ({r: {"title": "Bed 5", "state": state, "draft": False} for r in refs},
+                             True), covers=lambda _: True))
     monkeypatch.setattr(report, "pr_export", export)
     started = time.monotonic()
     out = hung.build()
@@ -302,7 +302,8 @@ def test_a_gh_out_of_time_is_stopped_with_its_helpers():
 
 
 def exported(monkeypatch, rows, *, covers=True, failed=False):
-    export = SimpleNamespace(title=lambda _repo, n: rows[n], covers=lambda _: covers, failed=failed)
+    export = SimpleNamespace(titles=lambda refs: ({r: rows[r[1]] for r in refs if rows[r[1]]},
+                                                  not failed), covers=lambda _: covers)
     monkeypatch.setattr(report, "pr_export", SimpleNamespace(
         configured=lambda: True, shared=lambda: export))
 
