@@ -307,10 +307,13 @@ def codex_login(config: Path) -> tuple[str | None, float]:
     sign-in rewrites the file (so does a token refresh, which only makes it later)."""
     auth = config / "auth.json"
     with suppress(OSError, ValueError, AttributeError, TypeError, LookupError, RecursionError):
-        st = auth.stat()  # Codex writes a small regular file: never wait on a pipe
-        if not stat.S_ISREG(st.st_mode) or st.st_size > AUTH_MAX:
-            return None, 0.0
-        tokens = json.loads(auth.read_text()).get("tokens") or {}
+        # One open for the checks and the read: Codex writes a small regular file, and a
+        # pipe or a file swapped in between must neither block nor be read whole.
+        with os.fdopen(os.open(auth, os.O_RDONLY | os.O_NONBLOCK), "rb") as f:
+            st = os.fstat(f.fileno())
+            if not stat.S_ISREG(st.st_mode) or st.st_size > AUTH_MAX:
+                return None, 0.0
+            tokens = json.loads(f.read(AUTH_MAX)).get("tokens") or {}
         payload = tokens["id_token"].split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
         login = claims.get("https://api.openai.com/auth") or {}

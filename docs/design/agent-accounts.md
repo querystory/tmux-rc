@@ -367,7 +367,8 @@ refused, nothing is opened, and the sheet offers AI Handoff instead.
 - No credentials file is ever shared, copied or linked, and discovering, naming or adding
   a Claude account never reads one; a Codex one reads its `auth.json` for two ids alone
   and keeps only their digest (above). The Plan usage meter is the exception it
-  always was: it reads each metered account's OAuth token in-process to fetch its limits
+  always was: it reads each metered Claude account's OAuth token in-process to fetch its
+  limits (Codex's come from its local session logs, with no token)
   ([plan usage](plan-usage.md)), now for every listed account rather than only those a
   pane uses. Antigravity is the other: it keeps no non-secret identity, so discovering one
   of its accounts reads its login the same way, in-process, for the email alone.
