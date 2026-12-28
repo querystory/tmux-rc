@@ -320,6 +320,7 @@ def test_open_pane_finds_a_window_opened_before_the_watcher_saw_it(monkeypatch):
     assert ws.sent == [
         {"type": "open_pane", "pane_id": "%40", "label": "auth fix · claude in work",
          "auto": False}]
+    assert ws.tools == ["open_pane auth fix · claude in work: button_shown"]  # for a reconnect
 
 
 @pytest.mark.parametrize(

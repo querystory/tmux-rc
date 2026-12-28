@@ -841,14 +841,21 @@ def test_a_reconnect_hands_back_a_line_per_tool_call():
   sockets[0].readyState = 3; sockets[0].onclose({code: 1006});
   const backoff = [...timers]; timers.clear(); backoff.forEach((fn) => fn());
   say(sockets[1], {type: 'status', status: 'listening'});
-  const resumed = sockets[1].sent.map(JSON.parse).find((f) => f.action === 'resume').transcript;
+  assert.match(status(), /Listening \//);  // a voice call, not a chat
+  const first = JSON.parse(sockets[1].sent[0]);  // before any audio frame or typed turn
+  assert.equal(first.action, 'resume'); const resumed = first.transcript;
   assert.equal(resumed.filter((row) => row.role === 'tool').length, 40);
   assert.equal(resumed.at(-1).text, 'read_pane work: ok 44');
   assert.ok(!log.children.some((row) => row.dataset.role === 'note'));  // not yet taken
   say(sockets[1], {type: 'restored'});
-  assert.match(log.children.at(-1).said, /has the conversation above/);
+  say(sockets[1], {type: 'tool', text: 'type_in_pane work: declined'});
+  say(sockets[1], {type: 'restored'});  // a second reconnect, no new turn: one notice
+  const notes = log.children.filter((row) => row.dataset.role === 'note');
+  assert.deepEqual(notes.map((row) => row.said),
+    ['Reconnected: the assistant has the conversation above']);
 })().catch(error => {console.error(error); process.exitCode = 1;});
-""", {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
+""", {"version": "v", "live_enabled": True,
+      "live_models": [{"label": "GPT-Live", "value": "gpt-live"}]})
 
 
 def test_a_card_outlives_a_dropped_connection():

@@ -575,10 +575,12 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
 
 async def _history(websocket, watcher, name: str, rec: dict, result: dict) -> None:
     """A line the phone keeps, unseen, for a reconnect to hand back (live_chat.restored):
-    the tool, the pane as the prompt names it (two "tests" windows stay apart), the outcome."""
+    the tool, the pane as the prompt names it (two "tests" windows stay apart), the outcome.
+    A window opened before the watcher saw it goes by the name the call gave it."""
     digest = watcher.digest()
     d = next((d for d in digest if d["pane_id"] == rec.get("pane_id")), None)
-    where = _pane_name(d, digest) if d else rec.get("detail") or ""
+    where = _pane_name(d, digest) if d else (
+        result.get("pane") or result.get("window") or rec.get("detail") or "")
     await websocket.send_json({"type": "tool", "text": " ".join(filter(None, (
         name, where))) + f": {result['status']}"})
 

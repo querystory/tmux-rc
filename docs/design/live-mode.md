@@ -639,7 +639,7 @@ approved a card they read as the reopen, and the model then described work the p
   exist only as futures in the live process), and anything in it the user could just as
   well have typed. It is bounded like a turn, keeping the tail. The log row saying it was
   handed back is the visible marker.
-- The handed-back log carries a line per tool call (what was read, sent, snoozed or
+- The handed-back log carries a line per Live tool call (what was read, sent, opened or
   refused), which the phone keeps unseen. Text alone lost what the assistant had looked at:
   after a tunnel drop the voice no longer knew which page it had just read and named
   another. Unseen lines have their own budget, so they never push a visible turn out.

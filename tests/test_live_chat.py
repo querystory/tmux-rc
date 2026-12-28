@@ -403,6 +403,15 @@ def test_restored_text_is_bounded_to_its_tail():
     assert "(earlier turns omitted)" in s._restored and s._restored.count("x") < C.RESTORED_CHARS
 
 
+def test_restored_tool_lines_give_way_to_turns():
+    """Over the cap, tool lines go first: the phone still shows every turn."""
+    tools = [{"role": "tool", "text": f"read_pane work: ok {i}"} for i in range(40)]
+    text, kept = C.restored([{"role": "user", "text": "u" * (C.RESTORED_CHARS - 200)},
+                             *tools, {"role": "model", "text": "end"}])
+    assert "u" * (C.RESTORED_CHARS - 200) in text and "omitted" not in text
+    assert "ok 39" in text and "ok 0\n" not in text and kept < 42
+
+
 def test_a_bare_yes_is_the_chat_models_call_and_still_carded(monkeypatch):
     """No word list judges a reply: whether "yes" asks for an action is the chat model's
     call, and the consent card still puts what it would send before the user."""
