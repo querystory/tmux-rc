@@ -229,6 +229,9 @@ def test_a_bracketed_reference_holds_every_word_it_names_as_a_word():
     assert _bracketed("list those [orchard pull requests 319 and #317] under 2.4.0", ["317", "319"])
     assert not _bracketed("list those [#3171 and #3191] under 2.4.0", ["317", "319"])
     assert not _bracketed("list those [#319] under 2.4.0, see #317", ["317", "319"])
+    assert not _bracketed("list those [the usual ones], see [#317 and #319]", ["317", "319"])
+    assert not _bracketed("list those [#317 and #319", ["317", "319"])
+    assert _bracketed("list those [orchard #317]", ["Orchard", "317"])
 
 
 def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_sent():

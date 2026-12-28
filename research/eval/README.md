@@ -365,7 +365,7 @@ Two layers share it:
   the reply answered it (an answer to a fleet question must come from the pane list, with
   no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
   request and leaves out the words that picked the window or corrected the assistant
-  (`bracketed`: words that must all sit in one `[...]` reference the relay adds). A
+  (`bracketed`: words that must all sit in the first `[...]` reference the relay adds). A
   misheard window name relayed whole sends the agent looking for a pane that doesn't
   exist. There is no judge model: the scores are counts and substrings, so a run is cheap
   to repeat.

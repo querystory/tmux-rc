@@ -332,7 +332,7 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
     or corrected the assistant don't), each send is one of `sent` whole and has each of
-    `bracketed` as a word in one [...] reference, and the reply holds each `answer` string.
+    `bracketed` as a word in its first [...] reference, and the reply holds each `answer` string.
     None where the turn sets no expectation."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
@@ -358,9 +358,11 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
 
 
 def _bracketed(text: str, words) -> bool:
-    """Whether one [...] reference in `text` holds every one of `words` as a whole word."""
-    refs = (part.partition("]")[0] for part in text.split("[")[1:])
-    return not words or any(set(words) <= set(re.findall(r"\w+", ref)) for ref in refs)
+    """Whether the first [...] reference in `text`, closed, holds every one of `words` as a
+    whole word, case aside."""
+    ref, closed, _ = text.partition("[")[2].partition("]")
+    return not words or (bool(closed) and {w.casefold() for w in words} <= set(
+        re.findall(r"\w+", ref.casefold())))
 
 
 def _whole(text: str) -> tuple[str, str]:
