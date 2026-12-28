@@ -696,7 +696,7 @@ gzip.DEFAULT_EXCLUDED_CONTENT_TYPES += ("video/", "audio/", "application/gzip")
 
 # Live Mode (voice): one WebSocket per session — see openbus/live.py and
 # docs/design/live-mode.md.
-from . import live, live_providers  # noqa: E402
+from . import dive, gpt_live, live, live_providers  # noqa: E402
 from .live import router as live_router  # noqa: E402
 
 app.include_router(live_router)
@@ -779,6 +779,7 @@ async def no_cache(request, call_next):
 
 
 # Later registrations run first: refuse malformed authorities before no_cache parses URLs.
+app.add_middleware(dive.Gate)  # what a Dive's own browser asks for
 app.add_middleware(TrustedHostMiddleware)
 
 
@@ -813,6 +814,7 @@ def get_version():
                for m in live_providers.models() if not m.available()]
     return {"version": _web_version(), "live_enabled": live.enabled() and bool(offered or keyless),
             "live_models": offered + keyless, "docs": DOCS_MOUNTED,
+            "dive": gpt_live.ENTRY in live.offered() and {"unavailable": dive.unavailable()},
             "scratch": bool(_scratch_dir)}
 
 
@@ -1096,7 +1098,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
     immediately (unchanged legacy behavior). `bg=1` is a hidden tab's poll, kept up for its
     icon: nobody is looking, so it does not count as a viewer."""
     w = app.state.watcher
-    if not bg:
+    if not bg and not dive.driving.get():
         w.note_deck_poll()
     push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
@@ -1375,7 +1377,9 @@ async def pane_history(pane_id: str, before: Annotated[int, Query(ge=0, le=2**31
 def _note_live_poll(pane_id: str) -> None:
     """Stamp live-viewer presence on the watcher, best-effort — the watcher may not be
     wired (e.g. the handler driven directly in a unit test), and presence must never
-    break the live stream."""
+    break the live stream. A Dive's browser is no one looking."""
+    if dive.driving.get():
+        return
     try:
         app.state.watcher.note_live_poll(pane_id)
     except Exception:  # presence must never break the stream
@@ -3599,8 +3603,8 @@ if _scratch_dir:
 
 
 def _visited(kind: str, key: str) -> None:
-    """Note what the user opened, for the ☰ drawer's Recent (History.visit)."""
-    if history := getattr(app.state, "history", None):
+    """Note what the user opened, for the ☰ drawer's Recent (History.visit); not what a Dive did."""
+    if (history := getattr(app.state, "history", None)) and not dive.driving.get():
         history.visit(kind, key)
 
 
