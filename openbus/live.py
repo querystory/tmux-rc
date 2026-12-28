@@ -1132,11 +1132,14 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
             "the model's own words under the user's label" if text else
             "said names no line you were shown, or they said more since") + "; give said alone, "
             f"the mark of their line to start from, and tmux-rc types theirs:\n{meter.show()}"}
-    by = time.monotonic() + TALK_SECONDS
+    by, lines = time.monotonic() + TALK_SECONDS, len(meter.said)
     while time.monotonic() < meter.spoke + QUIET_SECONDS:  # a pause in captions fires no event
         if time.monotonic() > by:
             return fc, {"status": "rejected", "reason": "the user is still talking; send later"}
         await asyncio.sleep(0.1)
+    if len(meter.said) > lines:  # a new line meanwhile may say where it goes: decide again
+        return fc, {"status": "rejected", "reason": "the user said more meanwhile; pick said "
+                    f"again, or send nothing if they changed their mind:\n{meter.show()}"}
     digest = watcher.digest()
     names = [name for d in digest for name in (
         _pane_name(d, digest), d.get("label"), d.get("title"), d.get("window_name"),

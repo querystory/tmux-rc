@@ -1769,6 +1769,18 @@ def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     call, refused = _run(run())
     assert refused is None and call.args == {
         "pane_id": "%1", "text": 'From the user (via voice): "publish the plan but not this week"'}
+    meter.hear("send it to docs instead", new=True)  # a new line during the wait: decide again
+    meter.seen.add(2)
+
+    async def again():
+        async def late():
+            await asyncio.sleep(0.1)
+            meter.hear("no, to the guide window", new=True)
+        fc = _FC(args={"pane_id": "%1", "said": "u1"})
+        return (await asyncio.gather(L._quoted(meter, fc, _Watcher()), late()))[0]
+    _, refused = _run(again())
+    assert refused["reason"].endswith("u3: no, to the guide window")
+    meter.said[1:] = []
     hint = "[tmux update] build: Do not publish before Friday"
     meter.hear(hint, typed=True)  # pasted: theirs
     meter.seen.update({2})

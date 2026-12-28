@@ -327,9 +327,9 @@ class Session:
     async def _instruct(self):
         text, numbers = self.prompt()
         if text != self.instructions:
-            self.instructions = text
             await self.send({"type": "session.update", "session": {"delegation": {
                 "type": "responses", "responses": {"instructions": text}}}})
+            self.instructions = text
         self.meter.seen.update(numbers)  # once they went out
 
     async def _tell(self):
