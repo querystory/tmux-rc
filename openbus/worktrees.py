@@ -42,9 +42,8 @@ def scan(cwds: list[str], stopping: Event, previous: list[dict] = ()) -> list[di
     """Every worktree of every repository a pane sits in: the panes say which repositories
     matter, and each repository's own list finds worktrees wherever they live. A row names
     its repository by GitHub's name, else its folder, and keys it by its git common dir,
-    which no two repositories share. Where git fails, the previous scan's rows stand in, for
-    paths no listing gave now."""
-    keys, out, kept, placed = set(), [], [], by_path(previous)
+    which no two repositories share. Where git fails, the previous scan's rows stand in."""
+    keys, out, placed = set(), [], by_path(previous)
     for cwd in filter(None, set(cwds)):
         if stopping.is_set():  # each git call can take seconds; shutdown makes no more
             return out
@@ -56,7 +55,7 @@ def scan(cwds: list[str], stopping: Event, previous: list[dict] = ()) -> list[di
             return out
         listing = _git("--git-dir", key, "worktree", "list", "--porcelain")
         if listing is None:
-            kept += [w for w in previous if w["key"] == key]
+            out += [w for w in previous if w["key"] == key]
             continue
         common, repo = Path(key), None
         for block in listing.strip().split("\n\n"):
@@ -68,8 +67,7 @@ def scan(cwds: list[str], stopping: Event, previous: list[dict] = ()) -> list[di
                 common.parent if common.name == ".git" else common).name.removesuffix(".git")
             out.append({"key": key, "repo": repo, "path": path,
                         "branch": fields.get("branch", "").removeprefix("refs/heads/")})
-    fresh = {w["path"] for w in out}
-    return out + [w for w in kept if w["path"] not in fresh]
+    return out
 
 
 class Worktrees:
