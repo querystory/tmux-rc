@@ -677,7 +677,7 @@ def _work() -> None:
 def _stamp(folder: Path) -> tuple | None:
     """Which meta.json `folder` holds: its time and inode, None for none."""
     with suppress(OSError):
-        st = (folder / "meta.json").stat()
+        st = (folder / "meta.json").lstat()
         return st.st_mtime_ns, st.st_ino
     return None
 
@@ -685,10 +685,9 @@ def _stamp(folder: Path) -> tuple | None:
 def _search(todo: list[dict]) -> None:
     """Search the transcripts for each item's author, saving the one found."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
-        due = [i for i in _due(todo)  # (an update begun since it was queued)
-               if not ((_meta(i["folder"]) or {}).get("updating") or "").strip()]
-        stamps = {_key(i): _stamp(i["folder"]) for i in due}  # then the time: a meta.json
-        now = time.time()  # rewritten after it is refused, and asked again (its stamp moved)
+        now, due = time.time(), _due(todo)  # each meta.json's stamp before its mark is read:
+        stamps = {_key(i): _stamp(i["folder"]) for i in due}  # one rewritten since is refused
+        due = [i for i in due if not ((_meta(i["folder"]) or {}).get("updating") or "").strip()]
         if not due:
             return
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
@@ -699,8 +698,9 @@ def _search(todo: list[dict]) -> None:
             if hit := hits.get(i["name"]):
                 if annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                             hit["session_id"], i["inode"], unless="updating",
-                            since=now) is None:  # an update under way, or rewritten during
-                    # the search (one begun and over: the hit may be its reviser), or
+                            stamp=stamps[_key(i)]) is None:  # an update under way, or
+                    # rewritten since its mark was read (one begun and over: the hit may be its
+                    # reviser), or
                     _refused[_key(i)] = stamps[_key(i)]  # unreadable: asked again once
                     _missed.pop(_key(i), None)  # meta.json changes, however old the page
                     continue
@@ -729,10 +729,10 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None, unless: str = "", since: float = 0) -> bool | None:
+             was: str | None = None, unless: str = "", stamp: tuple | None = ()) -> bool | None:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
     one already there, but for `was`: the value it was read with, out of date since. None,
-    writing nothing, while meta.json has an `unless` field or was rewritten after `since`."""
+    writing nothing, while meta.json has an `unless` field or is no longer `stamp` (rewrite)."""
     def add(current: dict) -> dict | None:
         if unless and isinstance(mark := current.get(unless), str) and mark.strip():
             refused.append(True)
@@ -743,7 +743,7 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
         return {**current, field: value, "generated": [*dict.fromkeys([*made, field])]}
     refused: list[bool] = []
-    done = rewrite(meta, root, add, inode, since)
+    done = rewrite(meta, root, add, inode, stamp)
     return None if refused or done is None else done
 
 
@@ -759,19 +759,20 @@ def locked(folder: Path):
         os.close(fd)
 
 
-def rewrite(meta: Path, root: Path, change, inode: int = 0, since: float = 0) -> bool | None:
+def rewrite(meta: Path, root: Path, change, inode: int = 0, stamp: tuple | None = ()
+            ) -> bool | None:
     """Replace meta.json with `change` of what it holds ({} for none; None changes
     nothing), keeping the file's time. Never into a meta.json that is unreadable or a
     symlink: those are the agent's to fix. With `inode`, only while its folder is still
-    that one; with `since`, None for a meta.json rewritten after it (and for one
-    unreadable)."""
+    that one; with a `stamp`, None for a meta.json no longer that one (_stamp), and for one
+    unreadable."""
     try:
         with _META, locked(meta.parent):
             if inode and meta.parent.stat().st_ino != inode:
                 return False
             fresh = not os.path.lexists(meta)
             was = None if fresh else meta.stat(follow_symlinks=False)
-            if since and was and was.st_mtime > since:
+            if stamp != () and _stamp(meta.parent) != stamp:
                 return None
             newest = _newest(meta.parent) if fresh else None  # read before anything is staged
             current = {} if fresh else None if meta.is_symlink() else json.loads(

@@ -609,20 +609,29 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
         meta = tmp_path / "new" / "meta.json"
         meta.write_text(json.dumps({**json.loads(meta.read_text()), "updating": "it"}))
         os.utime(tmp_path / "quick" / "meta.json", (time.time() + 5,) * 2)
-        return {n: {"session_id": "c"} for n in ("new", "quick", "marked", "broken", "locked")}
+        return dict.fromkeys(("new", "quick", "marked", "broken", "locked", "racy"),
+                             {"session_id": "c"})
     _folder(tmp_path, "new", time.time(), {"pane": "%29"})
     _folder(tmp_path, "quick", time.time(), {"pane": "%29"})
     _folder(tmp_path, "marked", time.time() - 60, {"pane": "%29"})
     _folder(tmp_path, "broken", time.time(), "{")  # malformed
-    _folder(tmp_path, "locked", time.time(), {}).joinpath("meta.json").chmod(0)  # unreadable
+    _folder(tmp_path, "locked", time.time()).joinpath("meta.json").mkdir()  # unreadable
+    _folder(tmp_path, "racy", time.time() - 9, {"pane": "%29"})
+    read = scratch._meta
+
+    def meta(folder):  # "racy" revised, and done, while another's mark is read
+        if folder.name == "new":
+            (tmp_path / "racy" / "meta.json").write_text(json.dumps({"pane": "%29"}))
+        return read(folder)
     monkeypatch.setattr(agent_history, "writers", writers)
     listed = scratch.items(tmp_path)  # then "marked" gets its mark, before the search
     quick = scratch._key(next(i for i in listed if i["name"] == "quick"))
     scratch._missed[quick] = time.time() - 2 * scratch._RETRY  # an earlier miss: a refused
     (tmp_path / "marked" / "meta.json").write_text(json.dumps({"pane": "%29", "updating": "y"}))
     os.utime(tmp_path / "marked" / "meta.json", (time.time() - 30,) * 2)
+    monkeypatch.setattr(scratch, "_meta", meta)
     scratch._writers(listed, wait=True)
-    (tmp_path / "locked" / "meta.json").chmod(0o644)
+    monkeypatch.setattr(scratch, "_meta", read)
     assert not scratch._found  # none taken, unreadable too: each may be a reviser's
     assert ("marked", (tmp_path / "marked").stat().st_ino) not in scratch._found
     assert "marked" not in asked  # its mark read again before the search
