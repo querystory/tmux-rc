@@ -255,6 +255,9 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
         (tmp_path / ".gemini" / name).unlink()
         (tmp_path / ".gemini" / name).symlink_to(tmp_path / "dotfiles/GEMINI.md")
     assert "GEMINI.md: Gemini may save" not in agent_hooks("check", tmp_path).stdout
+    claude.unlink()  # a CLAUDE.md that is the shared file never imports itself
+    claude.symlink_to(shared)
+    assert "import" not in agent_hooks("check", tmp_path).stdout
     shared.unlink()
     assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
 

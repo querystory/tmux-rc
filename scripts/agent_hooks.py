@@ -150,7 +150,7 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
             todo.append((path, f"link to {SHARED}", lambda p: p.symlink_to(SHARED)))
     if shutil.which("claude"):
         todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
-                 if IMPORT not in read(f).split()]
+                 if f != SHARED.resolve() and IMPORT not in read(f).split()]
     for m in [memory] if default else [memory, agents]:  # where Gemini may save memories
         if m.is_symlink() and m.resolve() in into:
             todo.append((m, "Gemini may save memories into every agent's rules: unlink", None))
