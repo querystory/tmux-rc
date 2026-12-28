@@ -39,6 +39,7 @@ test("a row says its state once, and a window number only between twins; the pag
     await link("%11", "Details");
     assert.match(await page.textContent("#ask-link"), /Page 3/);
     assert.match(await page.textContent("#ask-link small"), / ago$/); // the page's own row, not a bare link
+    assert.match(await page.getAttribute("#ask-link a", "href"), /page-3$/); // at the address asked, so its row (keyed by it) is never swapped under a tap
   } finally { await demo.close(); }
 });
 
