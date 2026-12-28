@@ -229,23 +229,22 @@ test("a scratch draft is its pane's: named by the page it was last typed on, gon
   assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`); // still the page it was typed on
   await page.click("#expunge-cancel");
   await page.evaluate((h) => { location.hash = h; }, `view=scratch&open=${VARIANTS}`);
-  let failed;
-  await page.route("**/compose", async (route) => { await new Promise((r) => { failed = r; }); await route.fulfill({ status: 500, json: {} }); });
-  await page.click("#viewer-send"); // slow, and then fails
+  let gate;
+  await page.route("**/compose", async (route) => { await gate.promise; await route.fulfill({ status: 500, json: {} }); });
+  const send = async () => { gate = Promise.withResolvers(); const sent = page.waitForRequest("**/compose", { timeout: 10000 }); await page.click("#viewer-send"); return sent; };
+  let sent = send(); // slow, and then fails
   await page.waitForFunction(() => !document.getElementById("viewer-reply").textContent.replace(/\u200B/g, ""));
   await page.evaluate((h) => { location.hash = h; }, "view=scratch&open=/scratch/cost-breakdown/");
-  while (!failed) await page.waitForTimeout(50);
-  failed(); await says(page, "#viewer-reply", "use the second"); // put back while page B shows it
+  await sent; gate.resolve(); await says(page, "#viewer-reply", "use the second"); // put back while page B shows it
   await closeViewer(page);
   assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`); // still page A's
   await page.click("#expunge-cancel");
   await page.evaluate((h) => { location.hash = h; }, `view=scratch&open=${VARIANTS}`);
-  failed = null; await page.click("#viewer-send");
+  sent = send();
   await page.waitForFunction(() => !document.getElementById("viewer-reply").textContent.replace(/\u200B/g, ""));
   await page.evaluate((h) => { location.hash = h; }, "view=scratch&open=/scratch/cost-breakdown/");
   await type(page, "by region", "#viewer-reply"); // typed on B while it goes
-  while (!failed) await page.waitForTimeout(50);
-  failed(); await page.waitForFunction(() => document.getElementById("viewer-reply").textContent.startsWith("use the second"));
+  await sent; gate.resolve(); await page.waitForFunction(() => document.getElementById("viewer-reply").textContent.startsWith("use the second"));
   await page.unroute("**/compose");
   await closeViewer(page);
   const there = "a draft on the scratch page “Monthly cost breakdown”";
