@@ -338,13 +338,20 @@ def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet()
 
 
 def test_nothing_starts_once_the_user_has_hung_up():
-    for typed in ("go", ""):  # by its own words, or allowed on a card before
+    for typed, late in (("go", False), ("", False), ("", True)):  # late: once it is on a card
         send, cards = through(answer=True, typed=typed)
-        through.dive.hung_up = True
+        through.dive.hung_up = not late
+        if late:
+            allowed = through.dive.allowed
+
+            async def allow(*a, allowed=allowed, dive=through.dive):
+                dive.hung_up = await allowed(*a)
+                return dive.hung_up
+            through.dive.allowed = allow
         got = send("POST", "/api/panes/%1/compose", files={"text": (None, "go"),
                                                            "birth": (None, "42")})
-        assert "the Dive ended" in got.text
-        assert bool(cards) == (not typed)
+        assert got.status_code == 403
+        assert bool(cards) == late
         assert not ran
 
 
@@ -521,6 +528,26 @@ class Phone:
         return message
 
 
+def test_an_end_counts_as_it_is_heard_behind_a_tap_or_from_a_page_just_closed():
+    async def main(closed):
+        phone = Phone()
+        line = D.Line(phone, "mine")
+        line.dive, line.begun = D.Dive(line.send_json), True
+        listening = asyncio.ensure_future(line.listen())
+        phone.inbox.put_nowait({"action": "dive_hand"})
+        await asyncio.sleep(0.01)
+        assert not line.dive.hung_up
+        if closed:  # as a picture that failed to go tells
+            line.ws = None
+        phone.inbox.put_nowait({"action": "stop"})
+        await asyncio.sleep(0.01)
+        assert line.dive.hung_up  # though the session has yet to read the tap
+        assert [(await line.receive_json())["action"] for _ in range(2)] == ["dive_hand", "stop"]
+        listening.cancel()
+    asyncio.run(asyncio.wait_for(main(closed=False), 5))
+    asyncio.run(asyncio.wait_for(main(closed=True), 5))
+
+
 @pytest.mark.parametrize("kinds", [("captions", "audio"), ("audio", "captions")])
 def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkeypatch, kinds):
     took = Phone.send_json
@@ -545,7 +572,6 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkey
         second.inbox.put_nowait(KeyError("text"))  # a binary frame
         second.inbox.put_nowait({"action": "stop"})
         assert await asyncio.wait_for(line.receive_json(), 1) == {"action": "stop"}
-        assert line.dive.hung_up  # as it is heard, whatever is still in the queue
         await asyncio.sleep(0.01)
         assert [m["type"] for m in second.got] == ["status", "dive_back", "dive_frame",
                                                    "dive_ask", "dive_asked"]

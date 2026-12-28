@@ -376,7 +376,7 @@ class Line:
                                                                  self.changed.wait()))
             try:
                 await asyncio.wait({heard, changed}, return_when=asyncio.FIRST_COMPLETED)
-                if heard.done() and self.ws is ws:  # not a page since replaced
+                if heard.done() and self.ws in (ws, None):  # its last words count
                     if not isinstance(message := heard.result(), dict):
                         continue
                     self.heard.put_nowait(message)
@@ -631,6 +631,8 @@ class Dive:
                     break
         finally:
             gone.cancel()
+        if self.hung_up:  # as before it starts (Gate): no card for no one
+            return "the call has ended"
         if wait <= 0 and self.said_at > order[1]:
             self.more = self.said_at
             return ("the user said more after this order was handed over, and it goes only whole. "
