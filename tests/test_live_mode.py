@@ -322,12 +322,13 @@ def test_a_tool_line_names_a_window_given_as_a_name_or_by_its_name():
     """read_scratch gives its page's window as {name, pane_id}: joining that whole once
     raised TypeError and ended the call. The page stays in the line, so two pages of one
     window stay apart."""
-    ws = _WS()
-    for page, window in (("plan", "plan writer"), ("review", {"name": "plan writer",
-                                                             "pane_id": "%42"})):
+    ws = _WS()  # no window (today's read_scratch), a name, and #1111's {name, pane_id}
+    for page, window in (("plan", None), ("plan", "plan writer"),
+                         ("review", {"name": "plan writer", "pane_id": "%42"})):
         _run(L._history(ws, _Watcher(), _FC("read_scratch", {}), {"detail": page},
                         {"status": "ok", "window": window}))
-    assert ws.tools == ["read_scratch plan plan writer: ok", "read_scratch review plan writer: ok"]
+    assert ws.tools == ["read_scratch plan: ok", "read_scratch plan plan writer: ok",
+                        "read_scratch review plan writer: ok"]
 
 
 def test_a_send_to_a_window_that_closed_names_it_by_id(monkeypatch):
