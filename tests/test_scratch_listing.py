@@ -876,7 +876,8 @@ def test_a_page_whose_meta_json_is_a_link_loop_is_still_searched_for(tmp_path, m
 @pytest.mark.parametrize("fails", [False, True])
 def test_a_panes_pages_ask_once_where_sessions_run(tmp_path, monkeypatch, fails):
     """A liveness scan can take seconds to fail: resolve asks for none made_by asked for,
-    a reviser known only in memory included, never one of an earlier update."""
+    a writer known only in memory included (a pending page's, its author), never one of an
+    earlier update."""
     asked = []
     monkeypatch.setattr(agent_history, "get_many", lambda ids: asked.append(ids) or (
         None if fails else {sid: {"session_id": sid, "running": {"tmux_pane": "%9"}}
@@ -888,10 +889,14 @@ def test_a_panes_pages_ask_once_where_sessions_run(tmp_path, monkeypatch, fails)
     revised = scratch.read(tmp_path, tmp_path / "revised")
     monkeypatch.setitem(scratch._found, scratch._key(revised), "s2")
     monkeypatch.setitem(scratch._found, (*scratch._key(revised)[:2], revised["since"] - 9), "s3")
+    _folder(tmp_path, "rebuilt", time.time() - 30, {"pane": "%4", "updating": "the map"})
+    (tmp_path / "rebuilt" / "index.html").unlink()  # pending: its author's, held in memory
+    monkeypatch.setitem(scratch._found, scratch._key(scratch.read(tmp_path, tmp_path / "rebuilt")),
+                        "s4")
     states = [{"pane_id": "%9", "session": "s", "window_name": "w"}]
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert [m["href"] for m in made] == ["mine/", "revised/"]
-    assert asked == [["s1", "s2"]]
+    assert [m["href"] for m in made] == ["rebuilt/"] * (not fails) + ["mine/", "revised/"]
+    assert asked == [["s1", "s2", "s4"]]
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
