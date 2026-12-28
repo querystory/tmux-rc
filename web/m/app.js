@@ -14,6 +14,7 @@ import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } f
 import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { liveLists } from "/m/live-lists.js";
+import { jankProbe } from "/m/jank.js";
 import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
 import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
@@ -305,6 +306,18 @@ function reportError(kind, detail) {
 }
 window.addEventListener("error", (e) => reportError("onerror", e.error || e.message));
 window.addEventListener("unhandledrejection", (e) => reportError("unhandledrejection", e.reason));
+// Scroll stutter on the session list goes to the journal the same way (jank.js), with what the app did meanwhile.
+const jank = jankProbe({ send: (line) => reportError("jank", { message: line }), rows: () => $("pane-list").children.length, nodes: () => document.getElementsByTagName("*").length,
+  observe: (count) => {
+    const seen = new MutationObserver((records) => count(records.length));
+    seen.observe($("pane-list"), { childList: true, subtree: true, characterData: true, attributes: true });
+    return () => { count(seen.takeRecords().length); seen.disconnect(); };
+  } });
+addEventListener("scroll", (e) => { if (e.target.contains?.($("pane-list"))) jank.scrolled(); }, { capture: true, passive: true });
+for (const type of ["touchstart", "touchend", "touchcancel"]) addEventListener(type, (e) => jank.touch(e.touches.length > 0), { passive: true });
+if (globalThis.PerformanceObserver?.supportedEntryTypes?.includes("longtask")) { // not in Safari: there the frames alone tell
+  new PerformanceObserver((list) => { for (const t of list.getEntries()) jank.mark("longtask", t.startTime, "", t.startTime + t.duration); }).observe({ type: "longtask" });
+}
 function pause(ms, signal) {
   return new Promise((resolve) => {
     const finish = () => { clearTimeout(timer); signal?.removeEventListener("abort", finish); resolve(); };
@@ -1322,8 +1335,10 @@ function paintTab() {
   paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
 }
 function render(moved = false) {
-  if (!moved) return showMoves(drawPage)();
-  showMoves.forget(); drawPage(true); // going somewhere is not a list changing
+  const start = performance.now();
+  if (moved) { showMoves.forget(); drawPage(true); } // going somewhere is not a list changing
+  else showMoves(drawPage)();
+  jank.mark("render", start);
 }
 function drawPage(moved = false) {
   paintViewerForm(); // its pane may have closed, or a send started or ended
@@ -2089,7 +2104,7 @@ async function pollState(signal) {
       if (version) params.push(`v=${version}`);
       if (document.hidden) params.push("bg=1");
       const url = params.length ? `/api/state?${params.join("&")}` : "/api/state";
-      const data = await request(url, { signal }, LONG_POLL_TIMEOUT_MS);
+      const data = await request(url, { signal }, LONG_POLL_TIMEOUT_MS), got = performance.now();
       if (signal.aborted) return;
       version = Number.isFinite(data.version) && data.version > 0 ? data.version : null;
       // A pane opened, closed or started an agent: which account each runs on may have changed
@@ -2122,6 +2137,7 @@ async function pollState(signal) {
         focusPushComposer = false;
         if (pushed?.question && needsYou(pushed)) requestAnimationFrame(() => $(pushed.secret ? "secret" : "reply").focus({ preventScroll: true }));
       }
+      jank.mark("state", got, `${statePanes.length} panes`);
       await pause(version ? 100 : 1500, signal);
     } catch {
       if (signal.aborted) return;

@@ -194,10 +194,12 @@ CLIENT_ERROR_MAX_BYTES = 8 * 2**10
 # screen to redraw: a terminal redraws in milliseconds, a key that did nothing never
 # redraws, so a second and a half bounds it.
 PICKER_SETTLE_S, PICKER_SETTLE_POLLS = 0.05, 30
-# A boot failure (web/m/index.html's watchdog) also goes to the journal, at most this often,
-# so a reload loop can't flood it; one line is enough to see what broke.
-BOOT_WARN_INTERVAL_S = 10.0
-_boot_warn_after = [0.0]
+# Reports that also go to the journal, each kind at most this often so a reload loop can't flood
+# it: a boot failure (web/m/index.html's watchdog) and a scroll stutter (web/m/jank.js). One line
+# is enough to see what broke.
+JOURNAL_KINDS = {"boot": "client boot failed", "jank": "client scroll jank"}
+JOURNAL_INTERVAL_S = 10.0
+_journal_after: dict[str, float] = {}
 # The images the clipboard route embeds inline; any other upload is delivered by path.
 _EXT = {
     "image/png": ".png",
@@ -566,7 +568,7 @@ class ClientErrorBody(BaseModel):
     All optional so a partial report still lands; fields are length-capped in the
     endpoint before they reach telemetry."""
 
-    kind: str = "unknown"  # site: mic | ws | poll | onerror | unhandledrejection
+    kind: str = "unknown"  # site: mic | ws | poll | onerror | unhandledrejection | boot | jank
     name: str | None = None  # error class (NotAllowedError, TypeError, …)
     endpoint: str | None = None  # URL/path it failed against
     session: str | None = None  # page-load id (joins to live/parse telemetry)
@@ -3047,11 +3049,12 @@ async def client_error(request: Request):
         body = ClientErrorBody.model_validate_json(raw)
     except Exception:  # noqa: BLE001 - a malformed report is a 400, not a 500
         raise HTTPException(400, "invalid client-error report") from None
-    # The page is stuck on "couldn't start" with nothing else to go on, and OTel is optional,
-    # so log what broke and on what browser where `journalctl` finds it.
-    if body.kind == "boot" and time.monotonic() >= _boot_warn_after[0]:
-        _boot_warn_after[0] = time.monotonic() + BOOT_WARN_INTERVAL_S
-        logger.warning("client boot failed: %r [%r]", (body.message or "")[:500],
+    # A page stuck on "couldn't start", or a stutter, has nothing else to go on, and OTel is
+    # optional, so log what happened and on what browser where `journalctl` finds it.
+    label = JOURNAL_KINDS.get(body.kind)
+    if label and time.monotonic() >= _journal_after.get(body.kind, 0.0):
+        _journal_after[body.kind] = time.monotonic() + JOURNAL_INTERVAL_S
+        logger.warning("%s: %r [%r]", label, (body.message or "")[:2000],
                        (request.headers.get("user-agent") or "")[:300])
     try:
         telemetry.emit_client_error(
