@@ -324,9 +324,9 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: leaveRestore });
-// A spent offer leaves Restore as its Back button does, but in place when anything is ahead of it, so Forward
-// still leads on. Without the Navigation API nobody knows: in place, which costs at most a Back that stays put.
-function leaveRestore() { if (page === "restore") globalThis.navigation?.canGoForward ?? true ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
+// A spent offer leaves Restore as its Back button does, but in place when anything is ahead of it (setUrl), so
+// Forward still leads on.
+function leaveRestore() { if (page === "restore") globalThis.navigation?.canGoForward ?? history.state?.ahead ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -356,7 +356,13 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) 
   chips: () => [...WIDE.matches ? filter.map((f) => ["State", f, SHOW[f]]) : [], ...scope.tools.map((t) => ["Agent", `agent:${t}`, t])],
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
-const writeHash = (next, how = "replace", state = history.state) => history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
+// Every move the app makes. A push marks the entry it leaves `ahead`: something is past it now, which only
+// the Navigation API can otherwise see (leaveRestore).
+const setUrl = (url, how, state) => {
+  if (how === "push") history.replaceState({ ...history.state, ahead: true }, "");
+  history[`${how}State`](state, "", url);
+};
+const writeHash = (next, how = "replace", state = history.state) => setUrl(next ? `#${next}` : location.pathname + location.search, how, state);
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
@@ -396,7 +402,7 @@ const kids = (box, which = "*") => [...$(box).children].filter((node) => node.ma
 // (forget() takes a list by its place here.)
 const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
-const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
+const prEntries = setupPrEntries({ request, html, text, live: paintLive, unseen: () => unseen(), repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
 const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
@@ -3520,7 +3526,7 @@ window.addEventListener("hashchange", route);
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
 const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
-  history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
+  setUrl(url, how, how === "replace" ? history.state : null); route();
 };
 // iOS opens a declarative push's address (push.py) only to start the app: tapped while the
 // home-screen app runs, in view or behind another app, it leaves the app on its screen, and
