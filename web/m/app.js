@@ -1163,21 +1163,36 @@ function useMaker(to) {
 // Picking one moves the page there, for every device, until that pane closes. Send waits for
 // the move (the chip names the pane it goes to till then), and only the latest pick lands, and
 // only on the visit it was made from.
+// Resume, offered when the maker's pane has closed and its conversation is known, moves the
+// page the same way, to the pane that conversation reopens in.
 let moving = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
-$("viewer-move").onchange = async () => {
-  const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder } = viewerTo || {};
-  if (!p || !folder) return;
-  const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
+async function moveTo(method, path, body, failure, timeout) {
+  const out = $("viewer-out").href, { folder } = viewerTo; // this visit's page, whatever is open once the queue reaches it
+  const move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/${path}`, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }, timeout));
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
   if (moving !== move || !viewer.open || $("viewer-out").href !== out || viewer.querySelector("iframe")?.loads > 1) return;
   moving = null;
-  if (to) return useMaker({ ...viewerTo, ...to });
-  text($("viewer-status"), `Could not move the page: ${failed.detail || failed.message}`); paintViewerForm();
+  text($("viewer-status"), to ? "" : `${failure}: ${failed.detail || failed.message}`);
+  if (to) useMaker({ ...viewerTo, ...to }); else paintViewerForm();
+}
+$("viewer-move").onchange = () => {
+  const p = panes.find((q) => viewerKey(q) === $("viewer-move").value);
+  if (p && viewerTo?.folder) moveTo("PUT", "pane", { pane: p.pane_id, birth: p.birth }, "Could not move the page", NO_TIMEOUT); // a pane being resumed answers once ready
+};
+$("viewer-resume").onclick = () => {
+  if (!moving) moveTo("POST", "resume", {}, "Could not resume its conversation", NO_TIMEOUT); // it waits for the agent's prompt
+  text($("viewer-status"), "Resuming its conversation…"); // a tap while it does says so again
+};
+$("viewer-quote").onclick = () => {
+  const frame = viewer.querySelector("iframe"); // a reload since may have dropped it
+  if (frame?.quote) viewerDrafts.get(viewerKey(viewerPane())).insert(document.createTextNode(frame.quote));
+  if (frame) frame.quote = "";
+  paintViewerForm();
 };
 // The page as the user sees it goes with each send unless they take it off: the server draws it
 // (the sandboxed frame can't be read from here) at the frame's size (as last seen without the
@@ -1192,15 +1207,23 @@ const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
 const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
+// The pane closed under an open viewer: who the page goes to now, or the conversation to resume.
+async function lostMaker(to) {
+  const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`, {}, 180000).catch(() => null); // its first transcript search can be slow, as findMaker's
+  if (now && viewerTo === to && !moving) useMaker({ ...to, ...now });
+}
 function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
+  if (p) viewerTo.seen = true; else if (viewerTo.seen) { viewerTo.seen = false; lostMaker(viewerTo); } // asked once
   html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
   $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
+  $("viewer-resume").hidden = !!p || !(viewerTo.session || viewerTo.loading); // a loading pane's wait can be joined
+  $("viewer-resume").setAttribute("aria-disabled", String(!!moving));
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
   const { editor } = viewerDrafts.get(viewerKey(p));
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }

@@ -123,6 +123,7 @@ const SHOTS = [
   ["mobile-scratch", PHONE, "light", "#view=scratch", stillFrame],
   ["mobile-scratch-page", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim")],
   ["mobile-scratch-quote", PHONE, "light", "#view=scratch", openScratch("ab-sweep-interim", "#viewer-quote", "article p")], // a sentence selected: its Quote chip
+  ["mobile-scratch-stopped", PHONE, "light", "#view=scratch", openScratch("cost-breakdown")], // a maker whose pane has closed: Resume
   ["mobile-scratch-dark", PHONE, "dark", "", scratch],
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.

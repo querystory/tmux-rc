@@ -112,6 +112,14 @@ the session that wrote the page runs in now, whatever pane id its meta.json name
 the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
 every device, until that pane closes.
 
+A page outlives its pane. When the maker's pane has closed and tmux-rc knows which
+conversation wrote the page, the box is replaced by **Resume its conversation**: one tap
+reopens that conversation in a new window, in the directory it ran in, and the page's
+messages go there once the agent is at its prompt. A conversation still running somewhere
+is found, never started twice; one that cannot come back (its directory is gone, its
+transcript was deleted) says why, and Choose a pane is still there. Why it works this way:
+[design note](design/scratch-feedback.md).
+
 A page can also offer replies of its own, two ways, and neither sends anything by itself.
 A draft: inside the app's viewer the page posts `{pane, draft}` to its parent, and a page
 opened in a tab of its own links to the app with the draft in its hash
