@@ -72,9 +72,8 @@ where a send leaves the daemon:
   while its backend retries.
 
 **Why voice has no approval card.** Text mode shows every send as a card and lets the
-next typed message supersede it. The same card cannot hold a voice send for a stale
-window or an unverified relay, for two reasons. A spoken "yes, send it" is not a tap: the
-voice model hands it off as a new request, which supersedes the very card it answers,
+next typed message supersede it. The same card cannot hold an unverified voice relay,
+for two reasons. A spoken "yes, send it" is not a tap: the voice model hands it off as a new request, which supersedes the very card it answers,
 and the backend then sees a bare yes with nothing pending, so voice could never approve
 the card and every attempt would start the loop again. And on Gemini and the other
 providers behind the seam, the receiver would wait on the card inside its event loop, so
@@ -85,18 +84,17 @@ so no slow call stalls the conversation either. Text keeps its card and its supe
 and none of these voice gates.
 
 **Fit with the rule that the model owns meaning.** This is the reason (a) is safe to ship
-first. Every check is plumbing or an evidence gate: counting targets per request, reading
-a window's idle age, matching a label's words against a transcript. None judges what the
-user meant, and whether the user's words keep their meaning stays the model's call. The
+first. Every check is plumbing or an evidence gate: counting targets per request,
+matching a label's words against a transcript. None judges what the user meant, and whether the user's words keep their meaning stays the model's call. The
 two that are about meaning (what a bare yes answers, when to relay a question) go in the
 prompt, where the model owns them. The only new UI is the note row, which the phone
 already draws.
 
-**Latency:** none added on the common path; a stale-window send waits for a spoken yes,
-which is the point. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
+**Latency:** none added. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
 model says why and the user names the pane. That is recoverable; a misplaced instruction
-in a live agent is not. **What it leaves open:** the backend can still pick the wrong
-fresh pane, and it still cannot run a multi-step dispatch (open a window, start an agent,
+in a live agent is not. **What it leaves open:** which window fits, stale or fresh, is the
+backend's judgement from idle ages and context, and it can still pick the wrong one;
+and it still cannot run a multi-step dispatch (open a window, start an agent,
 hand off). The fan-out rule is a prompt rule on both ends, which mitigates rather than
 prevents: a receiving agent can still call tmux itself, outside any daemon gate.
 Preventing that needs agent-to-agent sends mediated and tied to the originating
@@ -228,7 +226,7 @@ already ask for, because a send into a live agent cannot be undone:
 
 | | Latency added to a send | Cost | When it breaks | Model owns meaning? | Reuses |
 |---|---|---|---|---|---|
-| (a) Gates | none; a spoken yes for stale windows | none | refuses a wanted send; user names the pane | yes, gates are evidence only | note rows, shared prompt |
+| (a) Gates | none | none | refuses a wanted send; user names the pane | yes, gates are evidence only | note rows, shared prompt |
 | (b) Verifier | a few seconds | small | API down: ask the user | splits meaning across two models | provider seam |
 | (c) Controller | tens of seconds | an agent turn per request | busy or wedged controller: nothing happens | yes | coordinator pattern, control-session design |
 | (d) Hybrid | none for answers; controller time for actions | agent turns for actions only | fast-path requests fall back to (a); the rest ask | yes | all of the above |
@@ -236,7 +234,8 @@ already ask for, because a send into a live agent cannot be undone:
 
 ## Recommendation
 
-Ship (a) now: it addresses all four causes, adds no latency, and fits the meaning rule
+Ship (a) now: it addresses fan-out, the bare yes and the dropped condition,
+leaves the stale target to the model, adds no latency, and fits the meaning rule
 without exceptions. Measure it with the conversation-replay suite, built from invented
 conversations with the same shapes as these failures.
 
