@@ -28,15 +28,11 @@ def test_ledger_defaults_to_the_users_private_state_folder(tmp_path):
     _import_llm(tmp_path)
     state = tmp_path / ".local/state/tmux-rc"
     assert (state / "llm-metrics.jsonl").stat().st_mode & 0o777 == 0o600
-    History(state / "history.sqlite3")  # the folder stays private enough for history
+    History(state / "history.sqlite3")  # the folders it made stay private enough for history,
+    History(state.parent / "history.sqlite3")  # named in the state root too
 
 
 def test_an_unwritable_ledger_does_not_stop_the_import(tmp_path):
     (tmp_path / "file").touch()
     _import_llm(tmp_path, XDG_STATE_HOME=str(tmp_path / "file"))
 
-
-def test_a_history_folder_the_ledger_makes_on_its_way_is_private(tmp_path):
-    # History named straight in the state root: the ledger's folder inside it is made first.
-    _import_llm(tmp_path)
-    History(tmp_path / ".local/state/history.sqlite3")
