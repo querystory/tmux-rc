@@ -507,7 +507,11 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
                                                    "dive_ask", "dive_asked"]
         assert second.got[0]["status"] == "connecting"  # as it still is
         # What is stuck on its way to a page that is gone, or in what it missed, holds up nothing.
-        second.send_json = Phone.send_json = lambda *_: asyncio.Event().wait()
+        # Nor is what fails on it as the next takes over lost.
+        async def cut(_):
+            await line.changed.wait()
+            raise WebSocketDisconnect(1006)
+        second.send_json, Phone.send_json = cut, lambda *_: asyncio.Event().wait()
         going = [asyncio.ensure_future(line.send_json({"type": t})) for t in ("audio", "captions")]
         await asyncio.sleep(0)
         stuck = asyncio.ensure_future(D.Line.rejoined(Phone(), "mine"))

@@ -335,7 +335,10 @@ class Line:
         sending, left = map(asyncio.ensure_future, (ws.send_json(message), self.changed.wait()))
         try:
             await asyncio.wait({sending, left}, return_when=asyncio.FIRST_COMPLETED)
-            return sending.done() and not sending.result()
+            if self.ws is not ws and (not sending.done() or sending.exception()):
+                return False
+            sending.result()
+            return True
         finally:
             sending.cancel()
             left.cancel()
