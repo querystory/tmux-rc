@@ -44,7 +44,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
     { at: 16, ms: 180, finger: true, did: ["state 170ms 40 panes", "render 70ms"] },
     { at: 212, ms: 70, finger: false, did: [] },
   ]);
-  assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70], parse: [1, 1, 1] });
+  assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70], parse: [1, 1, 1], scene: [1, 0, 0] }); // scene: the probe's own look at the page
   assert.deepEqual([r.frames, r.mutations], [5, 3]); // up to the last frame that scrolled, none of the quiet after
   assert.deepEqual([r.scene, r.rowsAfter], [{ at: start + 180 }, 42]); // the page as it stuttered, and the list after, told the count
 });
@@ -52,7 +52,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
 test("time away from the page is no stutter; a long stall in sight is one", () => {
   const { p, sent, frames, scroll, idle, at, now } = probe();
   p.scrolled(); scroll(16, 150, 16); frames(16); p.mark("render", now(), "", now() + 600); frames(600); idle(); // work once it stopped
-  assert.deepEqual([sent[0].totals, sent[0].ms], [{}, 182]);
+  assert.deepEqual([sent[0].totals, sent[0].ms], [{ scene: [1, 0, 0] }, 182]);
   sent.length = 0; at(now() + EVERY_MS);
   p.scrolled(); scroll(16, 150); p.mark("render", now() - 10, "", now() + 190); scroll(16); idle(); // runs on past the last scrolling frame
   assert.deepEqual(sent[0].totals.render, [1, 26, 26]);

@@ -270,7 +270,7 @@ function reconcile(parent, values, keyOf, build, update) {
 // with what the app did meanwhile. The list is the sidebar's on a wide screen. A stutter with none of the
 // marked work in it may be the phone painting, so the report also tells what could keep it painting: what
 // animates as it stutters (CSS and script animations, and the working logos animated inside their SVG) and
-// whether Reduce Motion is on, which stills all of it; whether a Live voice call is on; which of the list's nodes changed; and the elements
+// whether Reduce Motion is on, which stills most of it; whether a Live voice call is on; which of the list's nodes changed; and the elements
 // with a box styled as their own layer (fixed, sticky, blurred behind, will-change), seen or scrolled away.
 // Safari tells nothing of Low Power Mode or heat, but frames over ms gives the frame rate (30 in Low Power Mode).
 // `up` is the time since the page loaded; the journal's own times place a report against daemon restarts.
@@ -281,16 +281,26 @@ const most = (keys) => Object.fromEntries(Object.entries(keys.reduce((n, k) => {
 const layered = (s) => [s.position === "fixed" || s.position === "sticky" ? s.position : "", (s.backdropFilter || s.webkitBackdropFilter || "none") === "none" ? "" : "blur", s.willChange === "auto" ? "" : "will-change"].filter(Boolean);
 const jank = jankProbe({ send: (line) => reportError("jank", { message: line }),
   during: () => { const running = document.getAnimations?.() || [];
-    return { shown: document.visibilityState, voice: !!$("live-mode")?.classList.contains("active"), still: still.matches, animating: running.length, svgs: still.matches ? 0 : [...document.querySelectorAll('img[src$="/omp-working.svg"]')].filter((img) => img.getClientRects().length).length, // style.css stills them
+    return { shown: document.visibilityState, voice: !!$("live-mode")?.classList.contains("active"), still: still.matches, animating: running.length, svgs: still.matches ? 0 : [...document.querySelectorAll('img[src$="/omp-working.svg"]')].filter((img) => img.getClientRects().length).length, // laid out, in view or not; style.css stills them
       anims: most(running.map((a) => `${a.animationName || a.transitionProperty || "script"} ${named(a.effect?.target)}${a.effect?.pseudoElement || ""}`)) }; },
   after: (mutations) => { const all = [...document.getElementsByTagName("*")]; // once per report, after the scroll: a style read per element
     return { rowsAfter: scrolledList.children.length, nodesAfter: all.length, changed: most(changed.slice(0, mutations)), // up to the last frame that scrolled, as `mutations`
       layers: most(all.flatMap((el) => { const kinds = layered(getComputedStyle(el)); return kinds.length && el.getClientRects().length ? kinds : []; })) }; },
   observe: (count) => {
     changed = [];
-    // A write of the value already there queues a record too: "=" marks one whose value is unchanged (as it stands when read).
+    // A write of the value already there queues a record too: "=" marks one that left its value as it was,
+    // the value after it being the next write's old value, or the current one for the last.
     const current = (r) => r.type === "attributes" ? r.target.getAttribute(r.attributeName) : r.target.data;
-    const seen = new MutationObserver((records) => { count(records.length); for (const r of records) changed.push(`${r.attributeName || r.type}${r.type !== "childList" && r.oldValue === current(r) ? "=" : ""} ${named(r.type === "characterData" ? r.target.parentElement : r.target)}`); });
+    const seen = new MutationObserver((records) => {
+      count(records.length);
+      const after = new Map(); // target, then attribute: the value the next write found
+      for (const r of records.reverse()) { // grouped later, so the order is free
+        const was = after.get(r.target) || new Map(), key = r.attributeName ?? r.type;
+        const same = r.type !== "childList" && r.oldValue === (was.has(key) ? was.get(key) : current(r));
+        after.set(r.target, was.set(key, r.oldValue));
+        changed.push(`${key}${same ? "=" : ""} ${named(r.type === "characterData" ? r.target.parentElement : r.target)}`);
+      }
+    });
     seen.observe(scrolledList = sessionList(), { childList: true, subtree: true, characterDataOldValue: true, attributeOldValue: true });
     return () => { count(seen.takeRecords().length); seen.disconnect(); };
   } });
