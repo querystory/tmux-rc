@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -732,6 +733,19 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     w._birth["%4"] = "101"
     w._publish_states([_waiting_state(birth="101")], record_history=False)
     assert call(pane_id="%4", ask_id=heard)["reason"].startswith("the question changed")
+    # A wall time the clock skips is refused, and a date with an offset is no time of day.
+    tz = os.environ.get("TZ")
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        for until in ("2027-03-14T02:30", "2027-03-14T02:30-08:00", "2027-01-01-08:00"):
+            assert "not a local date" in call(pane_id="%4", until=until)["reason"], until
+    finally:
+        if tz is None:
+            monkeypatch.delenv("TZ")
+        else:
+            monkeypatch.setenv("TZ", tz)
+        time.tzset()
 
 
 def test_live_shows_a_snooze_only_until_it_ends():
