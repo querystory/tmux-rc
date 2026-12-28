@@ -624,7 +624,7 @@ class History:
         args = json.dumps({"window": window, "lead": lead, "now": now})
         done = subprocess.run([sys.executable, "-m", __name__, str(self.path.resolve()), args],
                               capture_output=True, timeout=30, check=False,
-                              cwd=Path(__file__).parents[1])  # -m looks here first: this package's own
+                              cwd=Path(__file__).parents[1])  # -m looks here first
         if done.returncode == BAD_RANGE:
             raise ValueError(args)
         if done.returncode or not done.stdout:  # empty: a checkout whose module answers nothing
