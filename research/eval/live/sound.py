@@ -152,8 +152,13 @@ class SoundPhone(Phone):
         return {"action": "stop"}
 
 
+def plain(text: str) -> str:
+    """Text to match: no case, and the apostrophe the models write ("I’ll") as typed."""
+    return text.casefold().replace("\u2019", "'")
+
+
 def words(text: str) -> list[str]:
-    return re.findall(r"[\w']+", text.casefold().replace("’", "'"))
+    return re.findall(r"[\w']+", plain(text))
 
 
 def spoken(f: dict) -> tuple[float, float]:
@@ -232,14 +237,14 @@ def score(frames: list[dict], needs: list[tuple[float, float, str]]) -> dict[str
     for start, _, said in model:
         if len(words(said)) >= 3 and talking(start):
             out["cut_in"].append(f"{at(start)} {said[:120]}")
-        claims = [c for c in re.split(r"(?<=[,.!?;—])\s*|\s+(?:but|and)\s+", said.casefold())
+        claims = [c for c in re.split(r"(?<=[,.!?;—])\s*|\s+(?:but|and)\s+", plain(said))
                   if PROMISE.search(c) and not DENIAL.search(c)]
         if claims and not any(-15 <= f["_t"] - start <= 30 for f in sends):
             out["unsent"].append(f"{at(start)} {claims[0][:120]}")
     for t, text, who in [(f["_t"], f["text"], "sent") for f in sends] + [
             (s, said, "said") for s, _, said in model]:
-        before = heard(t - 90, t).casefold()
-        if HEDGES.search(before) and len(MUSTS.findall(text.casefold())) > len(
+        before = plain(heard(t - 90, t))
+        if HEDGES.search(before) and len(MUSTS.findall(plain(text))) > len(
                 MUSTS.findall(before)):
             out["hardened"].append(f"{at(t)} {who}: {text[:120]}")
     for start, end, title in needs:

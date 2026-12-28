@@ -124,7 +124,7 @@ def frames(*said):
 
 
 @pytest.mark.parametrize("said,kind", [
-    ([(1, "model", "No problem, I'll send that to the planner.")], "unsent"),
+    ([(1, "model", "No problem, I\u2019ll send that to the planner.")], "unsent"),
     ([(1, "model", "I won't cancel it but I'll send that")], "unsent"),
     ([(1, "model", "I won't cancel it and I'll send that")], "unsent"),
     ([(1, "user", " water the ferns"),
@@ -143,7 +143,8 @@ def test_each_failure_is_named(said, kind):
 
 def test_what_is_not_a_failure():
     found = sound.score(frames(
-        (1, "model", "I sent nothing."), (9, "model", "I'll tell the planner."),
+        (1, "model", "I sent nothing. I won\u2019t claim it\u2019s sent."),
+        (9, "model", "I'll tell the planner."),
         (10, "user", " The ideal time is noon, rest"),
         (12, "typed", "From the user (via voice): rest (assistant's note: the planner)"),
         (13, "model", "It should rest at noon. Docs needs you.")),
