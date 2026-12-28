@@ -420,21 +420,27 @@ test("phone: the live screens a long swipe lands on are read, one read at a time
 });
 
 test("wide: the dashboard's live screens ask for every tile on the card, each showing its last rows from the top", { skip: !demo && "no Playwright" }, async () => {
-  const asked = [], rows = Array.from({ length: 60 }, (_, i) => `row ${i + 1}`).join("\n");
+  const asked = [], rows = Array.from({ length: 60 }, (_, i) => `row ${i + 1}`);
   const { api, page } = await open(demo.WIDE, "", "no-preference", (panes) => panes,
     (page) => page.route("**/api/screens", (route) => { // the first tile's screen is short, under blank rows; the rest are long
-      const { panes } = JSON.parse(route.request().postData());
-      asked.push(panes);
-      route.fulfill({ json: Object.fromEntries(panes.map((id, i) => [id, { id: "1", text: i ? rows : "\n\n  short" }])) });
+      const ask = JSON.parse(route.request().postData()), long = rows.slice(-ask.rows).join("\n"); // as many rows as asked, as the server does
+      asked.push(ask);
+      route.fulfill({ json: Object.fromEntries(ask.panes.map((id, i) => [id, { id: "1", text: i ? long : "\n\n  short" }])) });
     }));
   try {
     await page.locator("#screens-card .sw-tile pre:not(.sw-none)").first().waitFor();
     const tiles = page.locator("#screens-card .sw-tile");
-    assert.deepEqual(asked[0], await tiles.evaluateAll((tiles) => tiles.map((t) => t._key)));
-    const [short, long] = await tiles.evaluateAll((tiles) => [tiles[0], tiles.at(-1)].map((t) => t.querySelector("pre").textContent));
+    assert.deepEqual(asked[0].panes, await tiles.evaluateAll((tiles) => tiles.map((t) => t._key)));
+    // [shown text, the rows its tile holds] of the short screen, a tall tile, and a shorter one
+    const [[short], [tall, tallFits], [low, lowFits]] = await tiles.evaluateAll((tiles) => [tiles[0], tiles[1], tiles.at(-1)].map((t) => {
+      const pre = t.querySelector("pre"), css = getComputedStyle(pre);
+      return [pre.textContent, Math.floor((pre.parentNode.clientHeight - 2 * parseFloat(css.paddingTop)) / parseFloat(css.lineHeight))];
+    }));
     assert.equal(short, "  short");
-    assert.match(long, /^row \d+\n[^]*\nrow 60$/);
-    assert.ok(!long.startsWith("row 1\n"), "a shorter tile shows the last rows, not the first");
+    assert.equal(asked[0].rows, tallFits, "the read asks for the rows the tallest tile holds");
+    assert.equal(tall, rows.slice(-tallFits).join("\n"));
+    assert.ok(lowFits < tallFits);
+    assert.equal(low, rows.slice(-lowFits).join("\n"), "a shorter tile shows its last rows");
   } finally { await api.close(); }
 });
 
