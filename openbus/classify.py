@@ -22,6 +22,7 @@ import os
 import re
 import secrets
 import subprocess
+import tempfile
 import textwrap
 from functools import lru_cache
 from itertools import islice, product
@@ -38,6 +39,7 @@ from .tmux import (
     PLACEHOLDER_CLOSE,
     PLACEHOLDER_OPEN,
     PROMPT_GLYPHS,
+    SIDE_PANEL,
     VISIBLE_SCREEN,
     Pane,
     executable,
@@ -1333,12 +1335,12 @@ def _row_secret() -> bytes:
     path = state / "tmux-rc" / "row-key"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(f".row-key.{os.getpid()}")
-        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+        fd, tmp = tempfile.mkstemp(dir=path.parent)  # 0600, one per attempt
+        with os.fdopen(fd, "wb") as f:
             f.write(secrets.token_bytes(32))
-        with contextlib.suppress(FileExistsError):  # another process made one first: use that
+        with contextlib.suppress(FileExistsError):  # another worker made one first: use that
             os.link(tmp, path)
-        tmp.unlink()
+        os.unlink(tmp)
     return path.read_bytes()
 
 
@@ -1350,8 +1352,8 @@ def _row_key(row, pane: str) -> str:
     try:
         return bare and hashlib.blake2b(f"{pane}\n{bare}".encode(), key=_row_secret(),
                                         digest_size=8).hexdigest()
-    except UnicodeEncodeError:  # a quote the model mangled (half an emoji) matches no row
-        return ""
+    except (UnicodeEncodeError, OSError):  # a mangled quote (half an emoji), or no key store:
+        return ""  # it matches no row, and the card goes without a fold
 
 
 def place_input(card: dict, text: str, pane: str) -> bool:
@@ -1360,9 +1362,10 @@ def place_input(card: dict, text: str, pane: str) -> bool:
     own count, and blank rows aside, which the phone may squeeze or style. The row is dropped
     where the screen does not show it; False when it had one to drop."""
     card.pop("input_below", None)
-    rows = [_row_key(r, pane) for r in _visible(text).split("\n") if r.strip()][-INPUT_ROWS:][::-1]
-    if not (key := card.pop("input_row", None)):
+    # Beside a side panel the phone draws rows the read does not see: no count fits both.
+    if not (key := card.pop("input_row", None)) or SIDE_PANEL in text:
         return True
+    rows = [_row_key(r, pane) for r in _visible(text).split("\n") if r.strip()][-INPUT_ROWS:][::-1]
     if key not in rows:
         return False
     if below := rows.index(key):

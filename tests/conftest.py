@@ -9,7 +9,17 @@ from shlex import quote
 
 import pytest
 
-from openbus import google_quota, llm, push, server, session_pins, tmux, transcript, watcher
+from openbus import (
+    classify,
+    google_quota,
+    llm,
+    push,
+    server,
+    session_pins,
+    tmux,
+    transcript,
+    watcher,
+)
 from tests.helpers import close_panes, executable, listens, until
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
@@ -128,6 +138,12 @@ def _vertex_project(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
     monkeypatch.setenv("TMUXRC_AGENT_HISTORY", "/nonexistent")
     monkeypatch.setenv("TMUXRC_THUMB_BROWSER", "/nonexistent")  # nor a Chromium per thumbnail
+
+
+@pytest.fixture(autouse=True)
+def _no_row_key_store(monkeypatch):
+    """The input row's key lives in the dev's state dir: tests key with their own."""
+    monkeypatch.setattr(classify, "_row_secret", lambda: b"test row key")
 
 
 @pytest.fixture(autouse=True)
