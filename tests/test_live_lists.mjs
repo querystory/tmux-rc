@@ -39,17 +39,27 @@ async function open(viewport, hash, reducedMotion, fleet) {
 }
 async function opened(api, viewport, hash, reducedMotion, fleet) {
   const state = await (await fetch(`${api.base}/api/state`)).json(), sent = [];
-  let version = 100;
+  let version = 100, deltas = 0;
   const asking = state.panes.filter((p) => p.question?.options?.length > 1 && p.activity === "waiting"), idle = state.panes.filter((p) => p.activity === "idle" && !p.question);
   const page = await api.open(viewport, "light", hash, undefined, async (page) => {
     await page.emulateMedia({ reducedMotion });
     await page.addInitScript(watch);
-    await page.route("**/api/state*", async (route) => { await pause(60); version++; await route.fulfill({ json: { ...state, version, panes: fleet(state.panes, { asking: asking[0], idle, n: version }) } }).catch(() => {}); });
+    // Answered as the daemon does: to a page that sends back the last answer's `since`, every id and
+    // only the panes that changed.
+    let shown = new Map();
+    await page.route("**/api/state*", async (route) => {
+      await pause(60); version++;
+      const panes = fleet(state.panes, { asking: asking[0], idle, n: version }), delta = new URL(route.request().url()).searchParams.get("since") === `t:${version - 1}`;
+      const last = delta ? shown : new Map();
+      shown = new Map(panes.map((p) => [p.pane_id, JSON.stringify(p)]));
+      deltas += delta;
+      await route.fulfill({ json: { ...state, version, since: `t:${version}`, ...delta ? { ids: [...shown.keys()] } : {}, panes: panes.filter((p) => last.get(p.pane_id) !== shown.get(p.pane_id)) } }).catch(() => {});
+    });
     page.on("request", (r) => { if (r.method() === "POST" && /\/api\/panes\/(?!.*\/select$)/.test(r.url())) sent.push(r.url()); });
   });
   const card = (id) => page.locator("#side-list > *, #pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(id)}"]`) });
   const middle = async (what) => { const b = await what.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
-  return { page, state, sent, asking: asking[0], idle, answer: card(asking[0].pane_id).locator(".sb-replies button").first(), middle };
+  return { page, state, sent, asking: asking[0], idle, answer: card(asking[0].pane_id).locator(".sb-replies button").first(), middle, deltas: () => deltas };
 }
 
 // A finger put down on an element, or lifted from it.
@@ -58,7 +68,7 @@ for (const [name, viewport, hash, list, reducedMotion] of [["wide", "WIDE", "", 
   ["phone", "PHONE", "#filter=attention", "#pane-list", "no-preference"], ["reduced motion", "WIDE", "", "#side-list", "reduce"]])
   test(`${name}: a pane that starts asking is seen to move, and what it displaced takes no tap`, { skip: !demo && "no Playwright" }, async () => {
     let on = false; // whether another pane asks too, newest and so above the first
-    const { api, page, sent, asking, idle: [quiet], answer, middle } = await open({ ...demo[viewport], height: 1600 }, hash, reducedMotion, (panes, { asking, idle: [quiet] }) =>
+    const { api, page, sent, asking, idle: [quiet], answer, middle, deltas } = await open({ ...demo[viewport], height: 1600 }, hash, reducedMotion, (panes, { asking, idle: [quiet] }) =>
       panes.map((p) => on && p === quiet ? { ...asking, pane_id: p.pane_id, birth: p.birth, title: p.title, state_since: Date.now() / 1000 + 1e6 } : p));
     const shifted = () => page.waitForFunction(() => window.ran.length, null, { polling: "raf" });
     try {
@@ -69,6 +79,7 @@ for (const [name, viewport, hash, list, reducedMotion] of [["wide", "WIDE", "", 
       const middle = async () => { const b = await answer.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
       const [x, y] = await middle();
       assert.deepEqual(await page.evaluate(() => window.ran.splice(0)), [], "polls that change nothing move nothing");
+      assert.ok(deltas() > 0, "the page sends back each answer's since, and gets only what changed");
 
       // A finger down on the answer as another card takes its place, lifted there.
       const touch = await page.context().newCDPSession(page), finger = (type) => touch.send("Input.dispatchTouchEvent", { type, touchPoints: type === "touchEnd" ? [] : [{ x, y }] });
