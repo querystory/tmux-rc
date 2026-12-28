@@ -18,7 +18,7 @@ const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
 const CONNECT_DEADLINE_MS = 30000; // Give up (retry, while a card waits) if the server never reports "listening".
 const MAX_RECONNECT_TRIES = 5; // Exponential backoff attempts before declaring the session lost; its cap while a card waits.
 const TRANSCRIPT_ROWS = 40; // Oldest transcript rows are dropped past this count.
-const RESTORED = "Reconnected: the assistant has the conversation above";
+const RESTORED = "Reconnected: the conversation above was handed back";
 const FOLLOW_SLACK_PX = 48; // Keep auto-scrolling while the log is within this distance of the bottom.
 const CHAT_MODEL_KEY = "tmuxrc-chat-model"; // Chat's last model, apart from the voice picker's
 // Where sw.js records a notification tap (named when it held only chat taps, which a page
@@ -194,9 +194,9 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function add(role, message, newSegment = false, images = []) {
     const follow = following();
     let row = !newSegment && voiceRow(role);
-    // Words joining a bubble come after any tool line past it: those go above it, so a
-    // restore replays what happened in order.
-    if (row) { const rows = [...log.children]; rows.slice(rows.indexOf(row) + 1).filter((r) => r.hidden).forEach((r) => log.insertBefore(r, row)); }
+    // Words joining a bubble that said nothing yet (just an Open button) come after any tool
+    // line past it: those go above it, so a restore replays what happened in order.
+    if (row && !row.said) { const rows = [...log.children]; rows.slice(rows.indexOf(row) + 1).filter((r) => r.hidden).forEach((r) => log.insertBefore(r, row)); }
     if (!row) {
       row = document.createElement("div"); row.className = "voice-entry";
       row.dataset.role = role; row.hidden = role === "tool"; // a tool line is kept for restore, unseen

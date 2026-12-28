@@ -313,7 +313,7 @@ def test_a_tool_line_survives_a_name_that_is_not_utf8():
     """A model-made page name with a lone surrogate cannot go out as JSON: replaced, so the
     call still gets its result."""
     ws = _WS()
-    _run(L._history(ws, _Watcher(), "read_scratch", {"detail": "plan\ud800"},
+    _run(L._history(ws, _Watcher(), _FC("read_scratch", {}), {"detail": "plan\ud800"},
                     {"status": "no_match"}))
     assert ws.tools == ["read_scratch plan?: no_match"]
 
@@ -1551,6 +1551,9 @@ def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     assert refused["reason"].startswith("idle 2h; confirm with the user first")
     assert sent["status"] == "sent" and typed == [("%2", "ls", True, True)]
     assert not any(m["type"] == "propose" for m in ws.sent)
+    # A reconnect still knows which window refused, and that the send pressed Enter.
+    assert ws.tools[0].startswith("type_in_pane shell") and ws.tools[0].endswith(": rejected")
+    assert ws.tools[-1].endswith(": sent with Enter")
 
 
 def test_a_bare_yes_answers_only_this_conversations_question_in_both_modes():

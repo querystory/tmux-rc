@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from openbus import gpt_live as G
 from openbus import live as L
 from openbus import live_record, server
+from tests.test_live_mode import _ScriptedWS
 
 
 class Watcher:
@@ -378,7 +379,23 @@ def test_a_reconnect_hands_the_backend_what_it_read_and_sent(monkeypatch):
 
     sent, prompts = asyncio.run(run())
     assert sent == 1 and len(prompts) == 2 and "orchard-plan" in prompts[1]
-    assert all("Tool call: read_scratch orchard-plan: ok" in p for p in prompts)
+    assert all('Tool call: "read_scratch orchard-plan: ok"' in p for p in prompts)
+
+
+def test_a_turn_right_after_a_reconnect_reaches_the_backend_after_the_history():
+    """The phone resumes and, at once, sends the turn it held: the daemon reads the turn only
+    once the restored history is in the backend's instructions, then tells the phone."""
+    async def run():
+        s = session()
+        phone = _ScriptedWS([
+            {"action": "resume", "transcript": [{"role": "tool", "text": "read_pane work: ok"}]},
+            {"action": "text", "text": "and now?"}, {"action": "stop"}])
+        await L._client_actions(phone, s, s.meter, lambda: None)
+        return phone.sent, [e["type"] for e in s.ws.sent]
+
+    phone, provider = asyncio.run(run())
+    assert provider == ["session.update", "response.item.create", "response.create"]
+    assert phone[0] == {"type": "restored"}
 
 
 def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):

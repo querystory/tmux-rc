@@ -569,19 +569,21 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         # stays quiet while its backend retries).
         await _not_sent(websocket, watcher, call, result)
     if known:
-        await _history(websocket, watcher, fc.name, rec, result)
+        await _history(websocket, watcher, call, rec, result)
     await session.send_tool_result(fc, result)
 
 
-async def _history(websocket, watcher, name: str, rec: dict, result: dict) -> None:
+async def _history(websocket, watcher, call, rec: dict, result: dict) -> None:
     """A line the phone keeps, unseen, for a reconnect to hand back (live_chat.restored):
-    the tool, the pane as the prompt names it (two "tests" windows stay apart), the outcome.
-    A window opened before the watcher saw it goes by the name the call gave it."""
-    digest = watcher.digest()
-    d = next((d for d in digest if d["pane_id"] == rec.get("pane_id")), None)
+    the tool, the pane as the prompt names it (two "tests" windows stay apart; a refused
+    call by the pane it named), the outcome. A window opened before the watcher saw it goes
+    by the name the call gave it."""
+    digest, pane = watcher.digest(), rec.get("pane_id") or _pane_arg(call)
+    d = next((d for d in digest if d["pane_id"] == pane), None)
     where = _pane_name(d, digest) if d else (
         result.get("pane") or result.get("window") or rec.get("detail") or "")
-    text = " ".join(filter(None, (name, where))) + f": {result['status']}"
+    text = " ".join(filter(None, (call.name, where))) + f": {result['status']}" + (
+        " with Enter" if result.get("submitted") else "")
     await websocket.send_json({"type": "tool",  # a model-made name may not encode as UTF-8
                                "text": text.encode(errors="replace").decode()})
 
@@ -831,7 +833,7 @@ async def _resume(websocket: WebSocket, proposal: str, parked: tuple, ok: bool,
                                  _act(websocket, None, call, watcher, meter, rec, ok, pid))
         if ok:  # the model that could explain a refusal went with the old connection
             await _not_sent(websocket, watcher, call, result)
-        await _history(websocket, watcher, call.name, rec, result)
+        await _history(websocket, watcher, call, rec, result)
     finally:
         _audit_call(meter, call.name, result, started, rec)
 

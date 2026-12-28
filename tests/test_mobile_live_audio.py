@@ -853,7 +853,7 @@ def test_a_reconnect_hands_back_a_line_per_tool_call():
   say(sockets[1], {type: 'restored'});  // a second reconnect, no new turn: one notice
   const notes = log.children.filter((row) => row.dataset.role === 'note');
   assert.deepEqual(notes.map((row) => row.said),
-    ['Reconnected: the assistant has the conversation above']);
+    ['Reconnected: the conversation above was handed back']);
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """, {"version": "v", "live_enabled": True,
       "live_models": [{"label": "GPT-Live", "value": "gpt-live"}]})

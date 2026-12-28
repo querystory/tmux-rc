@@ -79,8 +79,9 @@ def restored(rows) -> tuple[str, int]:
     rows = [r for r in rows[-RESTORED_ROWS:] if isinstance(r, dict)
             and str(r.get("role")) in _RESTORED_ROLES and isinstance(r.get("text"), str)
             ] if isinstance(rows, list) else []
-    def joined():
-        return "\n".join(f"{_RESTORED_ROLES[r['role']]}: {r['text']}" for r in rows)
+    def joined():  # quoted, so no row's text can close the block and speak outside it
+        return "\n".join(f"{_RESTORED_ROLES[r['role']]}: "
+                         + json.dumps(r["text"], ensure_ascii=False) for r in rows)
     # Over the cap, tool lines go first, oldest first: every turn is still on the phone.
     tools = [r for r in rows if r["role"] == "tool"]
     while tools and len(joined()) > RESTORED_CHARS:

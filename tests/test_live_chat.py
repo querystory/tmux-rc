@@ -387,8 +387,8 @@ def test_a_reconnect_restores_the_screen_transcript_as_quoted_context(monkeypatc
     frames, _, typed = _turn(s, "yes", monkeypatch, ok=True)
     first = s.history[0][1]
     assert first.startswith("[Restored conversation]") and first.endswith("\n\nyes")
-    assert "Assistant: The rate-limit one. Want me to reopen it?" in first
-    assert "Tool call: read_pane work: ok" in first  # what it read, not only what it said
+    assert 'Assistant: "The rate-limit one. Want me to reopen it?"' in first  # quoted
+    assert 'Tool call: "read_pane work: ok"' in first  # what it read, not only what it said
     card = next(f for f in frames if f["type"] == "propose")
     assert card["warn"] == C.CAUTION_RESTORED
     assert typed == [("%1", "yes", True, True)]
@@ -409,7 +409,7 @@ def test_restored_tool_lines_give_way_to_turns():
     text, kept = C.restored([{"role": "user", "text": "u" * (C.RESTORED_CHARS - 200)},
                              *tools, {"role": "model", "text": "end"}])
     assert "u" * (C.RESTORED_CHARS - 200) in text and "omitted" not in text
-    assert "ok 39" in text and "ok 0\n" not in text and kept < 42
+    assert 'ok 39"' in text and 'ok 0"' not in text and kept < 42
 
 
 def test_a_bare_yes_is_the_chat_models_call_and_still_carded(monkeypatch):
