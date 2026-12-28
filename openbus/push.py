@@ -139,6 +139,7 @@ class PushStore:
         self.path = path or default_path()
         self._lock = threading.Lock()
         self._data: dict | None = None
+        self._unsaved = False  # memory holds a change the last save failed to write
 
     def _load(self) -> dict:
         if self._data is not None:
@@ -170,6 +171,7 @@ class PushStore:
 
     def _save(self) -> None:
         assert self._data is not None
+        self._unsaved = True
         self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         os.chmod(self.path.parent, 0o700)
         fd, name = tempfile.mkstemp(prefix=".push-", dir=self.path.parent)
@@ -180,6 +182,7 @@ class PushStore:
                 out.flush()
                 os.fsync(out.fileno())
             os.replace(name, self.path)  # last: already 0600, so a raise means nothing landed
+            self._unsaved = False
         except Exception:
             Path(name).unlink(missing_ok=True)
             raise
@@ -234,20 +237,14 @@ class PushStore:
     def forget(self, pane: str) -> None:
         """Clear a pane's told-turn record so an expiring snooze can alert once more."""
         with self._lock:
-            turns = self._load()["turns"]
-            if pane in turns:
-                turn = turns.pop(pane)
-                try:
-                    self._save()
-                except BaseException:  # still on disk: keep it, so the next snooze retries
-                    turns[pane] = turn
-                    raise
+            if self._load()["turns"].pop(pane, None) is not None or self._unsaved:
+                self._save()  # if it fails, keep() retries it each pass
 
     def keep(self, panes: set[str]) -> None:
         """Forget the turns of panes gone (not in `panes`): what bounds the store."""
         with self._lock:
             data = self._load()
-            if not set(data["turns"]) <= panes:
+            if not set(data["turns"]) <= panes or self._unsaved:
                 data["turns"] = {k: v for k, v in data["turns"].items() if k in panes}
                 self._save()
 

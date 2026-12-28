@@ -233,7 +233,7 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
 
 
 def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    w, _ = _watcher(tmp_path)
+    w, hist = _watcher(tmp_path)
     push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
     monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
     monkeypatch.setattr(server.app.state, "push", push_mgr, raising=False)
@@ -263,9 +263,10 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
     with monkeypatch.context() as m:
         m.setattr(push_mgr, "forget_turn", MagicMock(side_effect=OSError("disk full")))
         r = client.post("/api/panes/%254/snooze",
-                        json={"until": until, "birth": "100", "ask_id": ask_id})
-        assert r.status_code == 200 and w.is_snoozed("%4")
+                        json={"until": until + 60, "birth": "100", "ask_id": ask_id})
+        assert r.status_code == 200 and w.states[0]["snooze"] == {"until": until + 60}
         assert r.json()["ok"] and "may not notify again" in r.json()["warning"]
+        assert hist.load_snoozes()[pane_key("srv-1", "%4", "100")]["until"] == until + 60
 
     # Submitting a reply via /send (enter=True) wakes the snoozed pane.
     r = client.post("/api/panes/%254/send", json={"keys": "yes", "enter": True, "literal": True})
@@ -587,17 +588,17 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     # A push store that can't be written: the snooze is saved all the same, the record of the
     # push sent stays on disk, and the user is told it may not notify again.
     push_mgr.store.tell("%4:100", "t2")
-    real_save = push_mgr.store._save
-    monkeypatch.setattr(push_mgr.store, "_save", MagicMock(side_effect=OSError("disk full")))
-    told = call(pane_id="%4", hours=1)
+    with monkeypatch.context() as full:
+        full.setattr(push, "tempfile", SimpleNamespace(mkstemp=MagicMock(side_effect=OSError)))
+        told = call(pane_id="%4", hours=1)
     assert told["status"] == "snoozed" and "may not notify again" in told["note"]
     assert 3500 < w.states[0]["snooze"]["until"] - time.time() <= 3600  # the new hour stands
     row = hist.load_snoozes()[pane_key("srv-1", "%4", "100")]  # saved, not only in memory
     assert 3500 < row["until"] - time.time() <= 3600
     on_disk = json.loads((tmp_path / "push.json").read_text())["turns"]
     assert on_disk.get("%4:100") == "t2"  # still recorded as sent
-    monkeypatch.setattr(push_mgr.store, "_save", real_save)  # the disk recovers: a retry clears it
-    assert call(pane_id="%4", hours=1)["status"] == "snoozed"
+    assert not push_mgr.store.told("%4:100", "t2")  # but not in memory: it alerts again
+    push_mgr.store.keep({"%4:100", "%5:200"})  # the disk recovers: the next pass saves it
     assert "%4:100" not in json.loads((tmp_path / "push.json").read_text())["turns"]
     # A Chat turn the user typed past: its later snooze is declined, as a card would be.
     meter.superseded = True
@@ -677,22 +678,24 @@ def test_a_snooze_still_waiting_when_live_ends_never_lands(tmp_path: Path, held:
     assert not w.is_snoozed("%4")
 
 
-def test_a_snooze_whose_deadline_passed_waiting_for_the_push_lock_is_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("held", ["push", "watcher"])
+def test_a_snooze_whose_deadline_passed_waiting_for_a_lock_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: str,
 ):
     w, hist = _watcher(tmp_path)
     push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
     push_mgr.store.tell("%4:100", "t1")
     until = time.time() + 60
 
-    class Lock:  # a push delivery holds the lock past the deadline
+    class Lock:  # a push delivery, or a publish, holds the lock past the deadline
         def __enter__(self):
             monkeypatch.setattr(time, "time", lambda: until + 1)
 
         def __exit__(self, *_):
             pass
 
-    push_mgr.snooze_lock = Lock()
+    owner, name = {"push": (push_mgr, "snooze_lock"), "watcher": (w, "_publish_lock")}[held]
+    monkeypatch.setattr(owner, name, Lock())
     assert server.snooze(w, push_mgr, "%4", until) == "invalid_until"
     assert "snooze" not in w.states[0]
     assert hist.load_snoozes() == {}
