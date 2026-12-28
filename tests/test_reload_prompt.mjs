@@ -44,6 +44,15 @@ async function reload(page) {
   await page.waitForFunction(() => !window.before || document.getElementById("expunge-dialog").open, null, { timeout: 4000 });
   return page.evaluate(() => window.before ? [document.getElementById("expunge-what").textContent, ...[...document.getElementById("expunge-rows").children].map((row) => row.textContent)].join(" | ") : "").catch(() => "");
 }
+// window.acted turns true once the app has acted on the next answer from a URL holding `part`.
+const whenActed = (page, part) => page.evaluate((p) => {
+  const json = Response.prototype.json;
+  Response.prototype.json = async function () {
+    const body = await json.call(this);
+    if (this.url.includes(p)) setTimeout(() => { window.acted = true; });
+    return body;
+  };
+}, part);
 // Tap the sheet's row that reads `label`: the sheet goes and nothing reloads.
 const tap = async (page, label) => {
   const row = page.locator("#expunge-rows button").filter({ hasText: label });
@@ -153,19 +162,12 @@ test("a slow Expunge preview leaves the open Reload sheet alone", opts, async ()
     await route.continue();
   }) });
   await type(page, "one more");
-  await page.evaluate(() => {
-    const json = Response.prototype.json;
-    Response.prototype.json = async function () {
-      const body = await json.call(this);
-      if (this.url.includes("/expunge?")) setTimeout(() => { window.previewed = true; }); // once the app has acted on it
-      return body;
-    };
-  });
+  await whenActed(page, "/expunge?");
   const sent = page.waitForRequest("**/expunge?*");
   await page.evaluate(() => document.getElementById("expunge-pane").click());
   await sent;
   const asked = await reload(page);
-  preview(); await page.waitForFunction(() => window.previewed);
+  preview(); await page.waitForFunction(() => window.acted);
   assert.equal(`${await page.locator("#expunge-what").textContent()} | ${await page.locator("#expunge-rows").textContent()}`, asked);
   assert.equal(await page.locator("#expunge-confirm").textContent(), "Reload");
   await confirm(page); // and it reloads
@@ -272,9 +274,8 @@ test("a page reopened while its first lookup is out: only the new answer counts"
   await page.evaluate((h) => { location.hash = h; }, `view=scratch&open=${VARIANTS}`); // the same page again
   await page.waitForFunction(() => document.getElementById("viewer-move").value && !document.getElementById("viewer-form").hidden);
   assert.equal(await page.locator("#viewer-move").inputValue(), key);
-  const old = page.waitForResponse("**/api/scratch/checkout-variants/pane");
-  release(); await old; // the first visit's answer, last
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 100)));
+  await whenActed(page, "/checkout-variants/pane");
+  release(); await page.waitForFunction(() => window.acted); // the first visit's answer, last
   assert.equal(await page.locator("#viewer-move").inputValue(), key);
 });
 
