@@ -77,6 +77,9 @@ before = tag()
 print(int(act("archive", "viewed").json() == {"done": ["viewed"]}))
 print(int('data-name="viewed"' not in c.get("/scratch/").text
           and 'data-name="viewed"' in c.get("/scratch/?archived").text))
+# the app's search still finds it, at the archive's link
+print(int({"viewed": ".archive/viewed/", "sub": "sub/"}.items() <= {
+    p["href"].split("/")[-2]: p["href"] for p in c.get("/api/scratch").json()}.items()))
 print(c.get("/scratch/viewed/").status_code, c.get("/scratch/.archive/viewed/").status_code)
 # its name taken again (a page in progress): each link is wholly one folder's
 (root / "viewed").mkdir()
@@ -245,7 +248,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     # The placeholder marks itself apart from the page, and a plain 404 scans no accounts.
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-        1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
+        1, 1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
         1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1]
 
 

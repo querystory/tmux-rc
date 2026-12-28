@@ -1,13 +1,10 @@
 // What the Pull requests view says in few words (web/m/prs.js).
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import "./helpers/web.mjs";
 
-const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
-const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
-const entry = inline(read("m/pr-entry.js"));
-const { span, footprint, chips, diffLines, total, setupPrEntries, outstanding, issues } = await import(entry);
-const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
+const { span, footprint, chips, diffLines, total, setupPrEntries, outstanding, issues } = await import("../web/m/pr-entry.js");
+const { find, SORTS, stale, within, bySession, later, task } = await import("../web/m/prs.js");
 const { askPrs } = await import("../web/pr-links.js");
 const { sendIntent } = await import("../web/m/pane-model.js");
 
@@ -36,7 +33,7 @@ test("the line shows only what there is to weigh", () => {
 
 test("a diff is text, and says what it leaves out", () => {
   const html = diffLines({ lines: ["@@ -1 +1 @@", "-<b>a", "+b"], more: 7 });
-  assert.match(html, /<span class="diff-del">-&lt;b>a<\/span><span class="diff-add">\+b<\/span>/);
+  assert.match(html, /<span class="diff-del">-&#60;b&#62;a<\/span><span class="diff-add">\+b<\/span>/);
   assert.match(html, /7 more lines/);
   assert.match(diffLines({ lines: [], more: 0 }), /No lines to show/);
 });

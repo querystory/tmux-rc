@@ -3500,6 +3500,13 @@ if _scratch_dir:
             return idx.listing(archived=archived)
         return scratch.listing(Path(_scratch_dir), archived=archived)
 
+    @app.get("/api/scratch")
+    def scratch_pages() -> list[dict]:
+        """Every page, the archived ones last, for the app's search."""
+        _redraw()  # as now, which finds who made each
+        return _gallery.get("found", []) + scratch.searched(
+            _scratch_listing(archived=True), f"{scratch_markdown.ARCHIVE}/")
+
     # The gallery as last drawn, kept so a visit never waits seconds for who made each page,
     # and saved, so the first visit after a restart doesn't wait for the first draw either.
     _saved = accounts.store_path().with_name("scratch-gallery.json")
@@ -3522,8 +3529,9 @@ if _scratch_dir:
                                     listed=listed, seen="LISTING_TAG")
                 seen = str(hash(page))
                 drawn = (f"seen={seen}".join(page.rsplit("seen=LISTING_TAG", 1)), seen)
-                _gallery.update(key=key, panes={i["pane"] for i in listed}, drawn=drawn)
-                scratch.save(_saved, {_scratch_dir: {"drawn": drawn, "uid": tmux.server_uid()}})
+                kept = {"drawn": drawn, "found": scratch.searched(listed)}
+                _gallery.update(key=key, panes={i["pane"] for i in listed}, **kept)
+                scratch.save(_saved, {_scratch_dir: {**kept, "uid": tmux.server_uid()}})
         except Exception:  # served all the same: the next check draws it
             logger.warning("drawing the scratch gallery failed", exc_info=True)
 

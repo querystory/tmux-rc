@@ -40,7 +40,8 @@ shows it as **Scratch**: a tab in the phone's tab bar, a place in the wide sideb
   that pane while it is open. Tap it to jump there. The trail runs both ways: a pane's
   overview lists, under Links, its pages still in progress and its newest one, and
   **Scratch pages** opens the gallery filtered to that pane.
-- **Filter** by typing, or tap an agent's chip; **Grid** and **List** switch between full
+- **Search** with the app's own box, which finds pages (archived ones too), sessions and pull
+  requests together. Tap an agent's chip to see only its pages; **Grid** and **List** switch between full
   cards and compact rows.
 - **Select** (on a phone, press and hold a card), then **Archive**. An archived folder
   moves to the **Archived** shelf, where it is restored or deleted for good; its link keeps

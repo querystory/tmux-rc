@@ -988,6 +988,14 @@ def made_by(root: Path, pane: str, *who) -> list[dict]:
     return [thumbed(i) for i in listed if i["pane"] == pane]
 
 
+def searched(listed: list[dict], under: str = "") -> list[dict]:
+    """The gallery's pages, or the archive's (`under` it), for the app's search: each as the
+    app links it, with the words its card shows, its maker's once resolved."""
+    return [{**_link(i, i["updated"]), "href": under + i["href"],
+             "words": " ".join(i.get(k) or "" for k in ("title", "description", "who", "where"))}
+            for i in listed]
+
+
 def thumbed(i: dict) -> dict:
     """A page as the app links it, with its thumbnail if one shows this page (a pending
     folder's is an earlier page's, as on its card), named by when it was shot so a new shot
@@ -1025,7 +1033,6 @@ def page(root: Path, states: list[dict], profiles: list[dict], style: Path,  # n
         "DOCS_URL", docs).replace("LISTING_TAG", seen).replace("<html>", f'<html class="{shown}">')
     if not (listed or archived):  # what scratch is, and how agents come to publish here
         out = out.replace('<section id="empty" hidden>', '<section id="empty">').replace(
-            '<input type="search"', '<input hidden type="search"').replace(
             '<span class="seg"', '<span hidden class="seg"')
     return out.replace("<!--cards-->", "".join(_card(i) for i in listed))
 
@@ -1070,8 +1077,7 @@ def _card(i: dict) -> str:
              else f'<span class="{i["state"] if i["pending"] else ""}">{wait}</span>'
              if wait else "No preview") + (  # an update: the page so far, with a badge
         f'<span class="badge {i["state"]}">{label}</span>' if i.get("updating") else "")
-    words = " ".join([i["title"], i["description"], i["who"], i["where"]]).lower()
-    return (f'<article data-q="{escape(words)}" data-name="{e["name"]}"'
+    return (f'<article data-name="{e["name"]}"'
             f' data-pane="{e.get("pane", "")}">'
             f'<a class="thumb" href="{e["href"]}" tabindex="-1" aria-hidden="true">{thumb}</a>'
             f'<h2><a href="{e["href"]}"'

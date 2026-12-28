@@ -38,7 +38,6 @@ h1 { font-size: 26px; line-height: 1.2; font-weight: 650; }
 h2 { font-size: 16px; line-height: 1.5; font-weight: 600; }
 .muted { color: var(--muted); }
 #app { position: absolute; top: var(--app-top, 0px); left: 0; right: 0; height: 100dvh; height: var(--app-height, 100dvh); max-width: 760px; margin: auto; display: flex; flex-direction: column; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
-.app-header { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 8px 16px; border-bottom: 1px solid var(--line); flex: none; }
 #brand { display: flex; align-items: center; gap: 8px; color: var(--fg); text-decoration: none; font-size: 18px; font-weight: 650; margin-right: auto; white-space: nowrap; }
 /* A phone's pane heading leads with Back (a swipe in from the left edge presses it too,
    app.js), its actions pushed right and the title wrapped to the line below: Gmail's
@@ -58,19 +57,19 @@ h2 { font-size: 16px; line-height: 1.5; font-weight: 600; }
 /* The status is a dot (the word stays in the node, still read out): on the wide sidebar's
    logo, on a phone's ☰, and in a pane, where there is no ☰, on its Back. */
 #app > :is(#connection, #copied) { position: absolute; opacity: 0; pointer-events: none; }
-:is(#sb-head #brand, #menu-open, #back, #dash-page [data-key="page-back"]) { position: relative; }
-:is(#sb-head #brand, #menu-open, #back, #dash-page [data-key="page-back"])::before { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
-#app.online :is(#sb-head #brand, #menu-open, #back, #dash-page [data-key="page-back"])::before { background: var(--accent); }
-:is(#menu-open, #back, #dash-page [data-key="page-back"])::before { top: 10px; right: 9px; box-shadow: 0 0 0 2px var(--ring, var(--bg)); }
+:is(#sb-head #brand, #menu-open, #page-back, #back) { position: relative; }
+:is(#sb-head #brand, #menu-open, #page-back, #back)::before { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+#app.online :is(#sb-head #brand, #menu-open, #page-back, #back)::before { background: var(--accent); }
+:is(#menu-open, #page-back, #back)::before { top: 10px; right: 9px; box-shadow: 0 0 0 2px var(--ring, var(--bg)); }
 .icon-button { width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } /* links into the app (middle-click opens a tab), drawn as the buttons they were: no callout, no selection */
 :is(#notice, #viewer-notice) { flex: none; background: var(--amber-bg); color: var(--amber); font-size: 13px; padding: 8px 16px; }
 #sessions, .scroller { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 :is(#new-window, #sbs-new) { background: var(--accent-bg); color: var(--accent); }
-.search { margin: 0 20px 16px; display: flex; align-items: center; gap: 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 0 12px; color: var(--muted); }
+.search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; background: var(--raised); border: 1px solid transparent; border-radius: 8px; padding: 0 2px 0 9px; color: var(--muted); }
 .search input { min-width: 0; width: 100%; height: 44px; background: none; border: 0; outline: none; font-size: 16px; }
 .search input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; }
-.search-clear { width: 44px; height: 44px; padding: 0; margin-right: -12px; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
+.search-clear { width: 24px; height: 24px; min-height: 24px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; cursor: pointer; }
 .search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 @media (forced-colors: active) {
   .search:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
@@ -370,10 +369,14 @@ dialog::backdrop { background: #0008; opacity: var(--drag, 1); } /* fades as the
 #drawer-nav [aria-current="page"] { background: var(--accent-bg); color: var(--accent); }
 #drawer-nav .count { margin-left: auto; color: var(--amber); font-weight: 700; }
 /* Recent panes and scratch pages under the places: a small muted label each, lighter rows. */
-.drawer-recent h2 { margin: 14px 16px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.drawer-recent > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 14px; color: var(--fg); text-decoration: none; text-align: left; }
-:is(.drawer-recent, #sb-recent) span:not(.pane-icon) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-:is(.drawer-recent, #sb-recent) time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+:is(.drawer-recent, #found) h2 { margin: 14px 16px 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+:is(.drawer-recent, #found > div) > :is(button, a) { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 44px; padding: 0 16px; border-radius: 22px; font-size: 14px; color: var(--fg); text-decoration: none; text-align: left; }
+:is(.drawer-recent, #sb-recent, #found > div) span:not(.pane-icon) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.drawer-recent, #sb-recent, #found > div) time { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+/* What search finds beside the panes: these rows, and pull requests as a pane's overview has them. */
+#found > div svg { flex: none; color: var(--muted); }
+#found > .pr-entry { padding: 0 16px; }
+#found > .pr-entry + .pr-entry { border-top: 1px solid var(--line); }
 .drawer-recent .pane-icon { width: 28px; height: 28px; }
 .drawer-recent .pane-icon .model-badge { width: 12px; height: 12px; }
 .drawer-recent svg { flex: none; width: 28px; color: var(--muted); }
@@ -525,7 +528,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #voice-mute[aria-pressed="true"] { color: var(--red); background: var(--raised); }
 @media (prefers-reduced-motion: no-preference) { dialog[open] { animation: sheet-in .16s ease-out; } @keyframes sheet-in { from { transform: translateY(24px); opacity: 0; } to { transform: translateY(0); opacity: 1; } } }
 @media (min-width: 761px) { #app { border-left: 1px solid var(--line); border-right: 1px solid var(--line); } }
-@media (max-width: 359px) { .app-header { padding-inline: 8px; gap: 4px; } .pane-row { gap: 8px; } #composer { padding-inline: 8px; } }
+@media (max-width: 359px) { .pane-row { gap: 8px; } #composer { padding-inline: 8px; } }
 /* Landscape phone: the keyboard leaves almost no vertical room, so the chrome gives some
    back — header and composer padding only. This used to shrink .composer-tools and its
    buttons, which worked because that was a row of its own. Nothing replaces it: the
@@ -533,7 +536,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
    the buttons beside it cannot make the row shorter. It would only shave the thumb
    target on the one row you actually tap, and leave dead space where the button used
    to be. */
-@media (max-height: 500px) { .app-header { min-height: 48px; padding-block: 2px; } #composer { padding-top: 6px; padding-bottom: 4px; } }
+@media (max-height: 500px) { #composer { padding-top: 6px; padding-bottom: 4px; } }
 
 /* ── Wide screens: the same UI, side by side ───────────────────────────────────
    On a phone this is a list that becomes a pane. On a desktop there is room for
@@ -567,7 +570,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
     column-gap: 0;
   }
   #app.rail     { grid-template-columns: 60px minmax(0, 1fr); }
-  .app-header, #pane-list, #dash-page [data-key="page-back"]::before { display: none; }
+  .app-header, #pane-list { display: none; }
   #update-notice{ grid-column: 2; grid-row: 1; }
   #notice       { grid-column: 2; grid-row: 2; }
   #sessions     { grid-column: 1; grid-row: 1 / -1; border-right: 1px solid var(--line); background: var(--surface); --card: var(--surface); display: flex; flex-direction: column; overflow: hidden; position: relative; z-index: 4; } /* its menus and hover card overlay the main column's sticky panels */
@@ -665,12 +668,9 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 :is(#sb-sess #new-window, #sbs-new) svg { width: 14px; height: 14px; stroke-width: 2.6; }
 #new-window:not(:disabled):hover { filter: brightness(1.1); }
 #find { display: flex; align-items: center; gap: 6px; margin: 4px 10px 6px; flex: none; }
-#find .search { flex: 1; min-width: 0; margin: 0; padding: 0 2px 0 9px; gap: 9px; background: var(--raised); border-color: transparent; border-radius: 8px; }
-#find .search:focus-within { border-color: var(--accent); }
 #find .search input { height: 28px; font-size: 13px; }
 #find .search input::placeholder { font-size: 12.5px; }
 #search-icon svg { width: 15px; height: 15px; display: block; }
-#find .search-clear { width: 24px; height: 24px; min-height: 24px; margin: 0; }
 #find .search-clear svg { width: 15px; height: 15px; }
 /* The filter: a bordered button the box's height; on, it is tinted and counts its filters. */
 #side-list { flex: none; padding-bottom: 8px; font-size: 13px; }
@@ -742,7 +742,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
    their buttons stack in that order. */
 #app.rail #sessions { align-items: center; }
 #app.rail :is(#sb-head, #sb-scroll, #sb-sticky, #sb-nav, #sb-sess, #find) { display: contents; }
-#app.rail :is(#brand, #sb-sess > b, .search-clear, #empty, .empty-needs, #divider, #sb-recent, .sb-count, .sb-subs, .acct-pill, #usage, #usage-handle) { display: none; }
+#app.rail :is(#brand, #sb-sess > b, .search-clear, #empty, .empty-needs, #divider, #sb-recent, #found, .sb-count, .sb-subs, .acct-pill, #usage, #usage-handle) { display: none; }
 #app.rail #collapse { margin: 12px 0 6px; }
 #app.rail :is(#new-window, #find > *) { order: 1; }
 #app.rail :is(#dash-nav, #prs-nav, #graph-nav, #scratch-nav, #sb-pins) { order: 2; }
@@ -1029,22 +1029,15 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 /* Mobile reuses the desktop dashboard without squeezing it into the pane list. */
 @media (max-width: 1099px) {
   #landing { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
-  #landing .landing-inner { padding: 20px 16px; }
-  /* A card's view (or Scratch) heads the screen, as a pane does: the app's header goes and the
-     view's head is the bar: Back (with the status dot the ☰ had), the app's icon, the view's
-     title, and the filter and its chips where the view follows them (app.js placePill). Restore
-     keeps the header: its head has no Back, and the ☰ is its way out. */
-  #app.view-bar > .app-header { display: none; }
-  #landing #dash-page:has(> .landing-head) { padding-top: 0; }
-  #dash-page > .landing-head { position: sticky; top: 0; z-index: 4; flex: none; flex-wrap: wrap; box-sizing: border-box; min-height: 60px; margin: 0 -16px 12px; padding: 8px 16px; gap: 0 8px; border-bottom: 1px solid var(--line); background: var(--bg); }
-  #dash-page > .landing-head h2 { flex: 1; min-width: 0; margin: 0; padding-left: 32px; background: url(/icon.svg) left center / 24px no-repeat; font-size: 18px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  #dash-page > .landing-head > .acct-pill { flex-basis: 100%; padding: 0 0 2px; }
+  #landing .landing-inner { padding: 16px 16px 20px; }
+  /* The search pill leads a page as it does the list, so the page's own head is only read out. */
+  #dash-page > .landing-head { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); }
+  #dash-page > .landing-head > button { display: none; }
+  #landing #dash-page:has(> .landing-head) { padding-top: 4px; }
   #landing .atlas-panel { padding: 16px; }
   #landing .atlas-panel > .atlas-panel-heading:first-child { margin-top: -8px; } /* less pull: a phone wraps the controls off the title's line */
   .sb-only { display: none !important; }
   #sb-scroll, #sb-sticky { display: contents; }
-  .search { margin: 8px 16px; border: 0; border-radius: 10px; background: var(--raised); }
-  .search:focus-within { box-shadow: 0 0 0 2px var(--accent); }
   /* Needs-you rows answer in place: pill answers under the text column, the divider under all. */
   .pane-card { border-bottom: 1px solid var(--line); }
   .pane-card .row-body { border-bottom-color: transparent; }
@@ -1064,7 +1057,7 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
   #app .fab[aria-label]::after { content: attr(aria-label); max-width: 9em; overflow: hidden; white-space: nowrap; transition: max-width .2s, margin .2s; }
   #app .fab.folded { gap: 0; }
   #app .fab.folded::after { max-width: 0; }
-  #app .fab > span, #app .fab[data-act]:disabled:not(.picked), :is(.editing, .app-header:has(> #find[hidden])) #new-window { display: none; }
+  #app .fab > span, #app .fab[data-act]:disabled:not(.picked), :is(.editing, .on-landing) #new-window { display: none; }
   :is(#sessions, #landing:has(.fab)) { padding-bottom: calc(var(--bar-room) + 68px); } /* the last row scrolls clear of it */
 }
 
@@ -1335,14 +1328,15 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
    list's), and it and the list's foot say what is filtered: no chips under search. In a pane
    the header goes: #heading leads with Back, its actions on that row and the title under. */
 @media (max-width: 1099px) {
-  .app-header:has(> #find:not([hidden])) { min-height: 48px; margin: 8px 16px; padding: 0 2px; gap: 0; border: 0; border-radius: 24px; background: var(--raised); --ring: var(--raised); }
+  .app-header { flex: none; display: flex; align-items: center; min-height: 48px; margin: 8px 16px; padding: 0 2px; border-radius: 24px; background: var(--raised); --ring: var(--raised); }
   .app-header:has(.search:focus-within) { box-shadow: 0 0 0 2px var(--accent); }
-  .app-header #settings-open, #app.in-pane > .app-header, #search-icon { display: none; }
+  .app-header :is(#brand, #settings-open), #app.in-pane > .app-header, #search-icon { display: none; }
   #find { flex: 1; min-width: 0; display: flex; align-items: center; }
-  #find .search { flex: 1; min-width: 0; margin: 0; padding: 0 0 0 4px; background: none; box-shadow: none; }
+  #find .search { padding: 0 0 0 4px; border: 0; background: none; box-shadow: none; }
+  .search-clear { width: 44px; height: 44px; margin-right: -12px; }
   #find + .acct-pill { display: none; }
   #side-filter-picker summary { width: 40px; height: 40px; min-height: 40px; border-radius: 10px; }
-  :is(.app-header, .landing-head) #side-filter-picker summary[data-n=""] { width: 44px; height: 44px; border-color: transparent; background: none; }
+  .app-header :is(#side-filter-picker summary[data-n=""], .uv-filter summary:not(.on)) { width: 44px; height: 44px; border-color: transparent; background: none; }
   /* The bar stays slim: Back, then the pane's name once its title has gone (app.js), then the actions. */
   #heading { gap: 0; padding: 4px 4px 4px 16px; }
   #back { order: -2; margin-right: 8px; }
@@ -1561,15 +1555,11 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #report-body .stale-pr { min-height: 40px; }
 .report-by { margin-left: 20px; }
 
-/* Old sessions' tabs and search, and the reader (stale.js): its actions, overview and turns. */
+/* Old sessions' tabs, and the reader (stale.js): its actions, overview and turns. */
 .stale-tabs { display: flex; margin: 0 0 10px; padding: 3px; border-radius: 9px; background: var(--raised); }
 .stale-tabs button { flex: 1; min-height: 34px; border: 0; border-radius: 7px; background: none; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--muted); }
 .stale-tabs button[aria-pressed="true"] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.08); }
 .stale-tabs span { font-weight: 400; color: var(--muted); }
-.stale-search { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; padding: 0 10px; min-height: 40px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--muted); }
-.stale-search[hidden] { display: none; }
-.stale-search:focus-within { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-.stale-search input { flex: 1; min-width: 0; min-height: 0; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; font: inherit; font-size: 15px; color: var(--fg); }
 .stale-back { display: inline-flex; align-items: center; gap: 4px; margin: 0 0 8px -4px; padding: 4px 6px; border: 0; background: none; box-shadow: none; font: inherit; font-size: 14px; font-weight: 600; color: var(--accent); }
 .stale-head { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
 .stale-head h2 { margin: 0; font-size: 19px; }
@@ -1799,12 +1789,11 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sb-prs:not(:empty) { --in: 31px; padding: 0 10px 6px 41px; }
 .pane-card .sb-prs:not(:empty) { --in: 50px; padding: 0 16px 8px 66px; }
 .sb-prs > .pr-entry + .pr-entry { border-top: 1px solid color-mix(in oklab, var(--amber) 25%, transparent); }
-.sb-prs .pr-name:has([aria-expanded="false"]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
-.sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
+:is(.sb-prs, #found) .pr-name:has([aria-expanded="false"]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
+:is(.sb-prs, #found) .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
 .sb-prs > .pr-entry:has(> .pr-body) { width: calc(100% + var(--in)); margin: 4px 0 4px calc(-1 * var(--in)); padding: 2px 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .sb-prs .pr-row:has([aria-expanded="false"]) .pr-s { padding: 0; background: none; font-size: 12.5px; }
 #ask-link .pr-s { background: var(--surface); } /* amber on amber has no edge */
-.prs-view .search { position: sticky; top: 8px; z-index: 2; margin: 0 0 8px; }
 .pr-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
 .pr-bar .header-picker summary { min-height: 40px; padding-right: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
 .pr-fresh, .pr-n, .pr-row .muted, .pr-from { color: var(--muted); font-size: 12.5px; }
@@ -1936,6 +1925,9 @@ button.pr-anyway { border-color: var(--amber); color: var(--amber); }
 #app.rail .nudge > svg { display: block; }
 #app.rail .nudge > :not(svg) { display: none; }
 .nudge span { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Searching (app.js), the matches come right under the box: the cards above the list are not matches. */
+#app.searching :is(#restore, #stale, #side-by-side, #nudge):not([hidden]) { display: none; }
+@media (max-width: 1099px) { #app.searching #usage { display: none; } } /* a phone's meters sit above the list */
 .pr-hold { flex-basis: 100%; }
 .pr-hold fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; }
 .pr-hold fieldset > div { display: flex; gap: 8px; }

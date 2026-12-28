@@ -145,24 +145,27 @@ test("each line says under its title what it changes, on a phone and wide", { sk
   } finally { await demo.close(); }
 });
 
-test("a search finds a folded pull request by its number, and clearing it puts the page back", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+test("the one search finds sessions, pull requests and scratch pages together, from any page", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
-    const page = await demo.open(browser.PHONE, "light", "#view=prs"), box = page.getByLabel("Find a pull request");
-    const lines = page.locator(".prs-view .pr-entry:visible");
-    await lines.first().waitFor();
-    const before = await lines.count(), first = () => page.locator('[data-group="ready"] .pr-name').first().textContent();
-    const latest = await first();
-    await page.click("#prs-sort-picker summary");
-    await page.locator("#prs-sort-picker label", { hasText: "Waiting longest" }).click();
-    assert.notEqual(await first(), latest);
-    assert.equal(await page.evaluate(() => localStorage.getItem("tmuxrc-prs-sort")), "waiting");
-    await box.fill("#401"); // no pane has it: it is in the folded line
-    assert.deepEqual([await lines.count(), /#401/.test(await lines.first().textContent())], [1, true]);
-    await box.fill("zzz");
-    assert.match(await page.locator(".pr-none").textContent(), /^Nothing matches "zzz"/);
-    await page.click(".prs-view .search-clear");
-    assert.equal(await lines.count(), before);
+    for (const [size, from, list, first] of [[browser.WIDE, "prs", "#side-list", "#side-list"], [browser.PHONE, "prs", "#pane-list", ".prs-view article"], [browser.PHONE, "dashboard", "#pane-list", "#graph-card"]]) {
+      const page = await demo.open(size, "light", `#view=${from}`), box = page.locator("input[type=search]:visible"), found = page.locator("#found");
+      await box.fill("checkout"); // the only box
+      await found.getByText("Checkout flow, two variants").waitFor();
+      await page.locator(list).getByText("e2e triage").waitFor();
+      assert.deepEqual(await found.locator("h2").allTextContents(), ["Pull requests · 1", "Scratch · 1"]);
+      await box.pressSequentially(" zzz"); // typing goes on, though a phone's page gave way to the list
+      assert.match(await page.textContent("#empty"), /pull requests or scratch pages match "checkout zzz"/);
+      await box.fill("#401"); // no pane has it
+      await found.locator(".pr-entry", { hasText: "#401" }).waitFor();
+      await box.fill("reading list"); // a stopped session: a tap opens its reader
+      await found.locator("[data-read]").click();
+      await page.locator(".stale-turns").waitFor();
+      if (size === browser.PHONE) await page.click("#page-back"); // to what was found, then to the page it was typed on
+      await found.locator("[data-read]").waitFor();
+      if (size === browser.PHONE) await page.goBack();
+      await page.locator(first).first().waitFor();
+    }
   } finally { await demo.close(); }
 });
 
@@ -323,7 +326,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     await other.locator("input[name=when]").fill("in 5m");
     await other.locator(".pr-hold [type=submit]").click();
     await other.locator(".pr-held", { hasText: "Later: after" }).waitFor({ timeout: 5000 });
-    await page.getByRole("searchbox", { name: "Find a pull request" }).dispatchEvent("input"); // redrawn
+    await page.locator("#prs-sort").dispatchEvent("change"); // redrawn
     assert.equal(await shown(), await want());
     await page.clock.setSystemTime(await page.evaluate(() => Date.now()) + 600000);
     saved[388] = null; // over: the board reads no hold on it now, nor the one it replaced
@@ -411,8 +414,7 @@ test("a tap on the merge nudge lands on its first PR's Not yet, and a hold there
   try {
     const page = await demo.open(browser.PHONE, "light", "#view=prs"), nudge = page.locator("#nudge");
     await page.locator(".prs-view article").first().waitFor();
-    await page.locator('[data-group="ready"] > summary').click(); // Ready folded, then a search left behind, and the list kept
-    await page.getByRole("searchbox", { name: "Find a pull request" }).fill("nothing like it");
+    await page.locator('[data-group="ready"] > summary').click(); // Ready folded, and the list kept
     await page.goto(page.url().replace(/#.*/, "#filter=attention"));
     await nudge.locator("b").waitFor();
     const before = await nudge.locator("b").textContent(), first = (await nudge.locator("span").textContent()).match(/^#(\d+)/)[1];

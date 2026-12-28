@@ -5,7 +5,7 @@ import "./helpers/web.mjs";
 // Just enough DOM for render(): each node keeps its markup, the card its parts, and the card
 // remembers its focused control and finds it again.
 const focused = [], scrolled = [], bar = { clientWidth: 250, scrollLeft: 0 }; // the action bar, a control 300px along it
-const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
+const node = () => ({ dataset: {}, listeners: {}, html: "", addEventListener(t, fn) { this.listeners[t] = fn; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
   // focus is recorded only when it scrolls nothing itself; the bar's top is at 750
   querySelector: (sel) => ({ focus: (how) => focused.push(how?.preventScroll && sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }),
@@ -30,7 +30,7 @@ function view(answer = { stopped: [], refused: [] }) {
     sent.push([url, JSON.parse(init.body)]); return answer;
   };
   const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
-  const html = () => v.card.kids.map((k) => k.html).join("");
+  const html = () => v.card.html;
   return { ...v, html, sent, asked, linked, notices, fail: () => { failing = true; } };
 }
 
@@ -138,17 +138,13 @@ test("a stopped one reads with Resume and Forget, and shows earlier turns on a t
   assert.match(html(), /No stopped sessions/);
 });
 
-test("one search narrows both tabs", () => {
-  const { card, update, html } = view();
+test("the app's search finds a stopped session by any of its words, and opens it", async () => {
+  const { update, html, hits, read } = view();
   update({ panes: [pane("100")], stopped: [gone] });
-  card.listeners.input({ target: { type: "search", value: "notes" } });
-  assert.match(html(), /Idle <span>0<\/span>/);
-  card.listeners.input({ target: { type: "search", value: "dusting" } }); // the About of one not yet judged
-  assert.match(html(), /Idle <span>0<\/span>/);
-  update({ panes: [{ ...pane("100"), session_summary: "Dusting the docs." }], stopped: [gone] });
-  assert.match(html(), /Idle <span>1<\/span>/);
-  card.listeners.input({ target: { type: "search", value: "notes" } });
-  assert.match(html(), /Idle <span>0<\/span>.*Stopped <span>1<\/span>.*No idle sessions match/s);
+  for (const [query, n] of [["notes", 1], ["SORTING list", 1], ["dusting", 0], ["", 0]]) assert.equal(hits(query).length, n, query);
+  read(hits("notes")[0].key);
+  await settle();
+  assert.match(html(), /Saved the list/);
 });
 
 test("a failed read of earlier turns keeps the ones shown and says why", async () => {
@@ -182,19 +178,6 @@ test("an answer overtaken by a later ask is dropped", async () => {
   tap(card, { read: "s-1" });
   await settle();
   assert.match(html(), /Sort \*\*these\*\*\./);
-});
-
-test("Select all and Stop leave a pick the search hides", () => {
-  const { card, update, sent } = view();
-  update({ panes: [pane("100"), { ...pane("100", "%7"), title: "Queue notes" }] });
-  tick(card, "%7 100 %7");
-  card.listeners.input({ target: { type: "search", value: "tidy" } });
-  tap(card, { act: "all" });
-  tap(card, { act: "stop" });
-  assert.deepEqual(sent.at(-1), ["/api/stale/stop", { panes: [["%4", "100", "s-1"]] }]);
-  card.listeners.input({ target: { type: "search", value: "" } });
-  tap(card, { act: "stop" });
-  assert.deepEqual(sent.at(-1)[1].panes.map(([id]) => id), ["%7"]);
 });
 
 test("focus goes into the reader and back to the row it was opened from", () => {

@@ -301,21 +301,19 @@ export const liveSubagents = (pane) => records(pane?.subagents).filter((a) => ["
 export const subagentCount = (pane) => Math.max(Number(pane?.agents) || 0, liveSubagents(pane).length);
 export const paneMeta = (pane) => [pane?.model, pane?.context_pct != null ? `${pane.context_pct}% context` : "", pane?.cost, pane?.working?.elapsed ?? pane?.elapsed].filter(Boolean).join(" / ");
 
+// The one search's rule, for a pane, a pull request or a scratch page: each word is somewhere in its text.
+export const hasWords = (text, query) => { const said = text.toLowerCase(); return query.toLowerCase().split(/\s+/).every((word) => said.includes(word)); };
 // Search the accumulated associations, not just this frame's headline. A PR may
 // have scrolled away hours ago while its agent still owns the useful context.
 export function matchesSearch(pane, query) {
-  const wanted = String(query).trim().toLowerCase().replace(/\s+/g, " ");
-  if (!wanted) return true; // no search, on every state push: don't build each pane's text
+  if (!query.trim()) return true; // no search, on every state push: don't build each pane's text
   const refs = (Array.isArray(pane.prs) ? pane.prs : []).flatMap((pr) => {
     if (!pr || typeof pr.repo !== "string" || !Number.isSafeInteger(pr.number) || pr.number <= 0) return [];
-    const names = [pr.repo, pr.repo.split("/").pop()];
-    return [`PR #${pr.number}`, `PR ${pr.number}`, `https://github.com/${pr.repo}/pull/${pr.number}`,
-      ...names.flatMap((repo) => [`${repo}#${pr.number}`, `${repo} #${pr.number}`,
-        `${repo} ${pr.number}`, `${repo} PR ${pr.number}`, `${repo} PR #${pr.number}`])];
+    return [`PR ${pr.repo}#${pr.number}`, `https://github.com/${pr.repo}/pull/${pr.number}`];
   });
   const text = [pane.session, pane.title, pane.label, pane.window_name, pane.pane_id, pane.tool, pane.model,
-    pane.question?.prompt, pane.question?.ask, pane.question?.context, questionItems(pane.question), pane.headline, pane.status_line, pane.session_summary, activityLabel(pane),
+    pane.question?.prompt, pane.question?.ask, pane.question?.context, questionItems(pane.question), pane.headline, pane.status_line, pane.session_summary, activityLabel(pane), pane.stale?.cwd, pane.stale?.verdict?.about,
     pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : "", ...refs]
-    .filter(Boolean).join(" ").toLowerCase().replace(/\s+/g, " "); // context keeps its rows and runs of spaces
-  return text.includes(wanted);
+    .filter(Boolean).join(" ");
+  return hasWords(text, query);
 }

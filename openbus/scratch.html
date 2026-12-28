@@ -13,7 +13,6 @@ header a { color: var(--muted); font-size: 14px; }
 #empty h2 { font-size: 18px; }
 code, pre { font: 13px/1.5 ui-monospace, Menlo, "DejaVu Sans Mono", Consolas, monospace; }
 pre { margin: 0; padding: 12px; white-space: pre-wrap; overflow-wrap: anywhere; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
-input { width: 100%; height: 44px; margin-bottom: 16px; padding: 0 12px; font: inherit; font-size: 16px; color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; }
 #cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
 .thumb { display: grid; place-items: center; aspect-ratio: 8 / 5; color: var(--muted); font-size: 12px; text-align: center; text-decoration: none; margin: -12px -14px 4px; overflow: hidden; background: var(--raised); border-radius: 7px 7px 0 0; border-bottom: 1px solid var(--line); }
@@ -39,18 +38,14 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 .seg button[aria-pressed="true"] { color: var(--fg); background: var(--surface); box-shadow: 0 1px 2px rgb(0 0 0 / .15); }
 @media (max-width: 1023px) { .seg span { display: none; } }
 /* Inside the app (its Scratch page), the app names the page and pads its sides: of the header,
-   only Grid/List stays, on the filter's line (the app keeps the choice: each side posts it).
+   only its controls stay (the app keeps Grid/List: each side posts it), and its search finds a page.
    Room under the last card for a phone's tab bar, which floats over this frame. */
-/* The filter beside the other controls, on a line of its own only where they don't fit. */
-:root:not(.framed) header input { width: min(100%, 300px); margin: 0; }
-@media (max-width: 599px) { :root:not(.framed) header input { order: 1; width: 100%; } }
-.framed main { display: flex; flex-wrap: wrap; gap: 0 8px; padding: 12px 0 120px; }
+.framed main { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0 8px; padding: 12px 0 120px; }
 .framed header { display: contents; }
-.framed header > :not(.seg, .act, input) { display: none; }
-.framed input { flex: 1 1 0; min-width: 120px; width: auto; }
-.framed :is(.seg, .act) { order: 1; height: 44px; }
+.framed header > :not(.seg, .act) { display: none; }
+.framed :is(.seg, .act) { order: 1; height: 44px; margin-bottom: 12px; }
 .framed :is(#cards, #empty) { order: 2; flex-basis: 100%; }
-/* The pane's own pages (?pane=, from its Links): a chip to drop the filter, its newest raised. */
+/* The pane's own pages (?pane=, from its Links), or an agent's or account's (?by=, a tap on its chip): a chip to drop the filter, its newest raised. */
 #from { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
 #from button { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; padding: 3px 10px; font: inherit; font-weight: 600; color: var(--accent); background: var(--accent-bg); border: 0; border-radius: 999px; cursor: pointer; }
 .framed #from { order: 1; flex-basis: 100%; }
@@ -89,7 +84,7 @@ a { color: var(--accent); }
   #bar, .framed #bar { position: fixed; inset: auto 8px 8px; margin: 0; padding-bottom: max(10px, env(safe-area-inset-bottom)); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
   .framed #bar { bottom: 88px; }
   .selecting main { padding-bottom: 200px; } }
-/* In the app on touch a long press is the way in, so the filter gets Select's room (in a tab of
+/* In the app on touch a long press is the way in, so Select shows no button (in a tab of
    its own Select stays: it opens the app's Scratch). It stays in the tab
    order (a keyboard or a screen reader on a tablet), shown once it has the focus. */
 @media (pointer: coarse) { .framed #select:not(:focus-visible) { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip-path: inset(50%); } }
@@ -98,9 +93,9 @@ a { color: var(--accent); }
 </style><script>// In <head>, so the first paint has it: a script ahead of the body's waits on the network.
 // Sandboxed like every /scratch/ page, so no localStorage: the system theme.
 document.documentElement.classList.toggle("light", !matchMedia("(prefers-color-scheme: dark)").matches);</script></head><body><main>
-<header><h1>Scratch</h1><input type="search" placeholder="Filter Scratch" aria-label="Filter"><button type="button" class="act" id="select" data-icon="select" title="Select"><span>Select</span></button><a class="act" id="shelf" href="?archived" target="_self" data-icon="archive" title="Archived"><span>Archived</span></a><span class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>Grid</span></button><button type="button" data-view="list" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg><span>List</span></button></span><a href="DOCS_URL">About</a><a href="/m/">tmux-rc</a></header>
+<header><h1>Scratch</h1><button type="button" class="act" id="select" data-icon="select" title="Select"><span>Select</span></button><a class="act" id="shelf" href="?archived" target="_self" data-icon="archive" title="Archived"><span>Archived</span></a><span class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>Grid</span></button><button type="button" data-view="list" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg><span>List</span></button></span><a href="DOCS_URL">About</a><a href="/m/">tmux-rc</a></header>
 <div id="bar" hidden><button type="button" id="cancel" data-icon="x" aria-label="Cancel" title="Cancel"></button><b id="count"></b><button type="button" id="all">All</button><button type="button" data-act="archive" data-icon="archive">Archive</button><button type="button" data-act="unarchive" data-icon="restore">Restore</button><button type="button" data-act="delete" data-icon="trash">Delete</button><button type="button" data-act="publish" data-icon="upload">Publish</button><button type="button" data-act="unpublish" data-icon="cloudoff">Unpublish</button></div>
-<p id="from" hidden><button type="button" aria-label="Show every pane's pages">From this pane <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><span></span></p>
+<p id="from" hidden><button type="button" aria-label="Show every page"><b>From this pane</b> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><span></span></p>
 <section id="cards"><!--cards--></section>
 <section id="empty" hidden>
 <h2>Nothing here yet</h2>
@@ -117,28 +112,25 @@ const ago = (s) => { const d = Date.now() / 1000 - s;
   return d < 3600 ? `${Math.max(1, Math.round(d / 60))}m ago` : d < 86400 ? `${Math.round(d / 3600)}h ago`
     : d < 7 * 86400 ? `${Math.round(d / 86400)}d ago` : new Date(s * 1000).toLocaleDateString(); };
 for (const t of document.querySelectorAll("time")) t.textContent = ago(+t.dataset.t);
-const box = document.querySelector("input");
-const from = new URLSearchParams(location.search).get("pane");
-const filter = () => { const q = box.value.trim().toLowerCase();
-  for (const a of document.querySelectorAll("article")) a.hidden = !a.dataset.q.includes(q) || !!from && a.dataset.pane !== from; };
-const mine = [...document.querySelectorAll("article")].filter((a) => from && a.dataset.pane === from);
-mine.slice(0, 3).forEach((a) => a.classList.add("hot"));
-document.querySelector("#from span").textContent = `${mine.length} page${mine.length === 1 ? "" : "s"}`;
-document.getElementById("from").hidden = !from;
-document.querySelector("#from button").onclick = () => location.replace("./"); // so a reload keeps every pane's
-filter();
-box.addEventListener("input", filter);
 const root = document.documentElement, archived = root.classList.contains("archived");
+const params = new URLSearchParams(location.search), from = params.get("pane"), by = params.get("by"), who = (b) => b.textContent.trim();
+const mine = [...document.querySelectorAll("article")].filter((a) => !(a.hidden = from ? a.dataset.pane !== from : !!by && ![...a.querySelectorAll(".who")].some((b) => who(b) === by)));
+if (from) mine.slice(0, 3).forEach((a) => a.classList.add("hot"));
+if (by) document.querySelector("#from b").textContent = by;
+const all = archived ? "?archived" : "./", only = (b) => `?by=${encodeURIComponent(who(b))}${archived ? "&archived" : ""}`; // a reload keeps the filter
+document.querySelector("#from span").textContent = `${mine.length} page${mine.length === 1 ? "" : "s"}`;
+document.getElementById("from").hidden = !(from || by);
+document.querySelector("#from button").onclick = () => location.replace(all);
+for (const b of document.querySelectorAll(".who")) b.onclick = () => location.replace(only(b));
 // Live: while it is seen, the gallery asks whether its listing changed (a folder came, went or
-// changed, a thumbnail landed) and reloads to show it, unless a filter is being typed or
-// cards are being selected. An image, which loads only on a change: the sandbox allows no fetch.
+// changed, a thumbnail landed) and reloads to show it, unless cards are being selected. An image, which loads only on a change: the sandbox allows no fetch.
 // One ask at a time, given up on after a minute: stacked on a slow daemon, they kept it slow.
 let asking = null, asked = 0;
 const check = () => { if (document.visibilityState !== "visible" || asking && Date.now() - asked < 60000) return;
   const img = asking = new Image(); asked = Date.now();
   const answered = () => asking === img && !(asking = null);
   img.onerror = answered;
-  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || location.reload(); }; // however late, it changed
+  img.onload = () => { answered(); root.classList.contains("selecting") || location.reload(); }; // however late, it changed
   img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);
@@ -154,7 +146,7 @@ const ICONS = { select: '<path d="M21 10.5V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 
   alert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/>' };
 const shelf = document.getElementById("shelf");
 if (archived) { shelf.href = "./"; shelf.dataset.icon = "back"; shelf.title = shelf.firstChild.textContent = "Scratch";
-  document.querySelector("h1").textContent = "Archived"; box.placeholder = "Filter archived"; }
+  document.querySelector("h1").textContent = "Archived"; }
 for (const el of document.querySelectorAll("[data-icon]")) el.insertAdjacentHTML("afterbegin",
   `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[el.dataset.icon]}</svg>`);
 // Select, then Archive, Restore, Delete, Publish or Unpublish. The app does the deed (the sandbox can't), so outside
@@ -192,7 +184,6 @@ addEventListener("keydown", (e) => { if (e.key === "Escape") selecting(false);
 for (const b of bar.querySelectorAll("[data-act]"))
   b.onclick = () => { busy = true; count(); // once, until the app answers
     parent.postMessage({ scratch: b.dataset.act, names: picked().map((a) => a.dataset.name) }, "*"); };
-for (const b of document.querySelectorAll(".who")) b.onclick = () => { box.value = b.textContent; filter(); };
 // Grid or list. Remembered where the browser allows it; the sandbox usually doesn't, and
 // inside the app the app keeps the choice: each side posts it to the other.
 const views = document.querySelectorAll("[data-view]");
