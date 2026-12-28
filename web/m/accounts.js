@@ -249,7 +249,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
       }).join("");
     };
-    const back = () => { step = null; paint(); };
+    const back = () => { step = null; for (const k of Object.keys(sent)) delete sent[k]; paint(); }; // a pick left is no pick
     box.onclick = (e) => {
       const b = e.target.closest("button[data-dir]");
       if (b) { picks[b.dataset.provider] = b.dataset.dir; paint(); }

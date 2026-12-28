@@ -748,6 +748,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   if (!words.size) topics.append(el('p', 'muted', 'Topics appear as panes acquire titles and summaries.'));
   // The heatmap card, in the row of cards; like the slices, rebuilt only when its inputs change.
   if (!unchanged(foot, [heat, settings, String(scope.tools), scope.session])) foot.replaceChildren(heatCard(scope, openHeat));
+  foot.hidden = !own; // the heatmap is this machine's history too
   radar.replaceChildren(topics); // the third card in the row under the controls
   nodes.push(sentinel, pulse);
   rebuild(root, nodes, focus);

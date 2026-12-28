@@ -265,7 +265,7 @@ def test_fetch_asks_each_online_peer_and_drops_a_failure():
         if request.url.host == "gpu.test":
             return httpx.Response(500)
         if request.url.host == "odd.test":  # answers, but nothing the merges can read
-            return httpx.Response(200, json={"profiles": [{}], "sessions": {"main": None}})
+            return httpx.Response(200, json={"profiles": [{**profile("/x", "X", ["id"])}]})
         return httpx.Response(200, json={"profiles": [], "asked": request.url.path,
                                          "past": request.url.params.get("past")})
     fleet = peers.Fleet(peers.parse("lab=http://lab.test:1 gpu=http://gpu.test:1 "

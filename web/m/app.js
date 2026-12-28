@@ -2617,7 +2617,7 @@ addEventListener("touchmove", (e) => {
 }, { passive: true });
 for (const id of PLACES) $(id).onclick = inApp(() => openPage(id.split("-")[0]));
 $("empty-history").onclick = () => live.ask(`Find my previous sessions about "${$("search").value.trim()}".`);
-$("empty-needs").onclick = () => { const needs = $("empty-needs").dataset.all === "needs"; if (needs) $("search").value = ""; filter = needs ? ["attention"] : []; scope.tools = []; stayPut({ acct: [] }); };
+$("empty-needs").onclick = () => { const needs = $("empty-needs").dataset.all === "needs"; if (needs) $("search").value = ""; filter = needs ? ["attention"] : []; scope.tools = []; machFilter = []; stayPut({ acct: [] }); };
 // Close only leaves the pane, exactly like Back (which stands in for it on a narrow screen).
 $("back").onclick = $("close-pane").onclick = () => navigate();
 // A phone's Back is also a swipe in from the left edge: it presses the Back of the pane, the

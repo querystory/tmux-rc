@@ -121,6 +121,10 @@ PROFILE = {"dir": str, "tilde": str, "name": str, "panes": list, "signed_in": bo
            "default": bool}  # what merge_accounts reads of a peer's profile
 
 
+def _strings(*lists) -> bool:
+    return all(isinstance(xs, list) and all(isinstance(x, str) for x in xs) for xs in lists)
+
+
 def _well_formed(doc) -> bool:
     """A peer's reply the merges can read: its profiles with the fields they read, its usage
     rows with a provider and lists where lists go, its sessions each an object. Any other is
@@ -130,11 +134,12 @@ def _well_formed(doc) -> bool:
     profiles, rows, sessions = (doc.get("profiles", []), doc.get("accounts", []),
                                 doc.get("sessions", {}))
     return (isinstance(profiles, list) and isinstance(rows, list) and isinstance(sessions, dict)
-            and all(isinstance(p, dict) and isinstance(p.get("same_as", []), list)
-                    and all(isinstance(p.get(k), t) for k, t in PROFILE.items()) for p in profiles)
+            and all(isinstance(p, dict) and isinstance(p.get("identity"), str | None)
+                    and all(isinstance(p.get(k), t) for k, t in PROFILE.items())
+                    and _strings(p["panes"], p.get("same_as", [])) for p in profiles)
             and all(isinstance(r, dict) and isinstance(r.get("provider"), str)
-                    and all(isinstance(r.get(k, []), list) for k in ("dirs", "panes", "windows"))
-                    for r in rows)
+                    and isinstance(r.get("windows", []), list)
+                    and _strings(r.get("dirs", []), r.get("panes", [])) for r in rows)
             and all(isinstance(v, dict) for v in sessions.values()))
 
 
