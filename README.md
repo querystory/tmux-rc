@@ -554,8 +554,8 @@ across 3 hosts, agents running most of the day), at Gemini 3.1 Flash Lite list p
   running totals, and the OTLP telemetry (above) records per-call tokens/cost if you
   want the real queryable ledger.
 
-OpenRouter bills Gemini at Google's prices, plus its own fee when you buy credits, and tmux-rc
-records the price it reports for each call.
+Through OpenRouter the pane reader's list price is the same, some other models cost a
+little more, and OpenRouter takes a fee when you buy credits. tmux-rc records the price it reports for each call.
 
 ## API
 
