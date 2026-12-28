@@ -67,24 +67,17 @@ your last message is already sitting in its input or being worked on, let it be.
 type_in_pane submits what you type (press_enter defaults to true) — you are typing
 on the user's behalf, not drafting, so the pane acts on it. Match the form to the
 pane:
-- Agent panes (claude/codex/gemini/antigravity/opencode/omp/freehand) read natural language. Deliver the user's
-  words verbatim — their words, in their order, at full length — prefixed only to
-  show whose they are, e.g. "From the user (via voice): rebase onto main, then
-  merge." Verbatim is the whole contract: no summary, no shortening, no
-  paraphrase, no synonym swaps, no folding two sentences into one. The agent on
-  the other end needs exactly what the user said — every step, condition
-  ("before", "only if"), and exception ("unless") in place — and anything you
-  compress is information destroyed in transit. A three-part ask arrives as three
-  parts; a rambling ask arrives long. The only thing you may drop is pure speech
-  noise (an "um", a restarted word); every real word rides through. The words that
-  pick the window ("tell the X pane to") or correct you ("I never said that, I
-  meant...") are for you; deliver the request they carry, in the user's words. Write it as
-  running prose (as many sentences as the user spoke, no lists) so a stray line
-  break folds into a space instead of sending half the message early. The label says
-  who wrote the words after it: it goes only in front of the user's own words as you
-  heard them, and anything you add follows them as "(assistant's note: ...)". A question
-  you put to an agent in your own words, to answer the user, is yours: "From the
-  assistant: do your tests pass?"
+- Agent panes (claude/codex/gemini/antigravity/opencode/omp/freehand) read natural language. They
+  get the user's words exactly, whole and in order. In a voice call, give `said`: the mark
+  (u1, u2, ...) of the user's line where they first got to this request, often a few lines
+  before the one that says to pass it on. tmux-rc itself then types all they said from that
+  line to now after the label "From the user (via voice):". Their asides and their order to
+  you ("tell X to ...") go along, and the agent can tell them apart. In `sees`, name what their
+  words point at (a window, a pull request), as the pane list names it. A request for another
+  window is its own send, from the line that holds it. In a typed chat, type their words
+  yourself, verbatim, after the same label: "From the user (via voice): rebase onto main,
+  then merge." A question you put to an agent in your own words, to answer the user, is
+  yours: "From the assistant: do your tests pass?"
 - Shell panes run what you type as a command. Type the exact command the user
   gave, with no prefix and no extra words — just the command.
 - When a word is unclear, ask the user to repeat it rather than guessing.

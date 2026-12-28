@@ -359,6 +359,22 @@ def test_a_fleet_snapshot_replaces_the_backends_pane_state_instead_of_piling_up(
     assert '"quarry"' in prompts[1] and '"orchard"' not in prompts[1]
 
 
+def test_the_backend_has_the_users_lines_by_mark_after_the_panes():
+    """The backend passes the user's words on by a line's mark (live._quoted): a moment after
+    they speak, their lines follow the panes in its instructions, which a snapshot keeps."""
+    async def run():
+        s = session()
+        await s.send_context("[tmux update] current pane state: x")
+        s.meter.said[:] = ["check the logs", "then merge"]
+        await s._tell()
+        await s.send_context("[tmux update] current pane state: x")  # unchanged: not re-sent
+        return [e["session"]["delegation"]["responses"]["instructions"]
+                for e in s.ws.sent if e["type"] == "session.update"]
+
+    fleet, said = asyncio.run(run())
+    assert said == f"{fleet}\n\n{G.SAID}u1: check the logs\nu2: then merge"
+
+
 def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):
     """A scratch page or an inactive pane's screen is in the backend's prompt but not in
     the snapshot text, so a repeat of that text must still carry a change to either."""
@@ -466,7 +482,7 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
     assert said[2]["new_segment"]
     assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
-    assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
+    assert s.meter.said == ["hello", "again"]  # the lines a relay starts from, by mark
 
 
 def test_each_of_the_users_words_tells_the_phone_they_are_speaking():

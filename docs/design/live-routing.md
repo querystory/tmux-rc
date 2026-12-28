@@ -65,14 +65,16 @@ where a send leaves the daemon:
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
   complete account of the user's PRs); no relay asks an agent to contact other panes;
-- a relay labelled as the user's must carry the user's words: at least 80% of the words
-  before any closing "(assistant's note: ...)" must be in what they said, and a relay
-  with none of their words, a note alone, counts as not theirs. Words not transcribed yet
-  get a moment to arrive. The refusal hands back the end of what the user said, so a
-  retry has their words to send, or asks them to say it again. A question the assistant
-  puts to an agent in its own words goes under its own label ("From the assistant").
-  The check runs before anything is shown or sent. Relabelling alone is not enough: a
-  paraphrase can drop a condition the user stated, whatever its label says;
+- the user's words reach an agent typed by code, never retyped by the model. An 80% word
+  check against the transcript came first; it still let the model add its own sentences
+  and turn a "maybe" into a "should" under the user's label, because most of the words
+  were theirs. Now the user's caption lines are numbered (u1, u2, ...) in the backend's
+  instructions, the model names only the line to start from, and code sends everything
+  from there to the newest line, quoted, with the windows and PRs it points at named
+  from the app's own list. A start and an end were tried in Dive: the model picked an
+  end that dropped a closing "not today". Text the model writes under the user's label
+  is refused. A question the assistant puts to an agent in its own words goes under its
+  own label ("From the assistant");
 - every refusal, hold or cancel puts a one-line note on the phone ("Not sent to docs:
   one window per request"), because the voice may not say so: GPT-Live's stays quiet
   while its backend retries.
