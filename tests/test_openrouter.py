@@ -1,29 +1,22 @@
-"""One OpenRouter key runs everything, and only where no provider of the user's own is set."""
+"""One OpenRouter key runs everything no provider of the user's own does, and nothing at all where
+one reads their panes."""
 
 import asyncio
-import contextlib
 import json
 from types import SimpleNamespace as Ns
 
 import httpx
 import pytest
-from fastapi import WebSocketDisconnect
+import websockets
 
 from openbus import gpt_live as G
 from openbus import handoff, live_chat, llm, llm_compatible, quick_read
 from openbus import live as L
 from openbus import live_providers as P
-from tests.test_gpt_live import (  # noqa: F401 - two are fixtures
-    Browser,
-    Connection,
-    Watcher,
-    Wire,
-    app,
-    typed,
-)
+from tests.test_gpt_live import Browser, Connection, Watcher, typed  # noqa: F401 - a fixture
 from tests.test_live_chat import _Browser as ChatBrowser
 
-DIRECT = {name: {name: "example"} for name in llm_compatible._DIRECT} | {
+READERS = {name: {name: "example"} for name in llm_compatible._READERS} | {
     "TMUXRC_NO_LLM": {"TMUXRC_NO_LLM": "1"},
     "TMUXRC_LLM_*": {"TMUXRC_LLM_API": "openai", "TMUXRC_LLM_MODEL": "example-model",
                      "TMUXRC_LLM_BASE_URL": "https://api.example.test/v1"}}
@@ -32,8 +25,9 @@ DIRECT = {name: {name: "example"} for name in llm_compatible._DIRECT} | {
 @pytest.fixture(autouse=True)
 def keyed(monkeypatch):
     """OPENROUTER_API_KEY alone, as the two lines leave it."""
-    for name in (*llm_compatible._DIRECT, *llm_compatible._ENV, "TMUXRC_NO_LLM",
-                 "TMUXRC_LIVE_MODE", "TMUXRC_LIVE_MODELS"):
+    for name in (*llm_compatible._READERS, *llm_compatible._ENV, "OPENAI_API_KEY",
+                 "ANTHROPIC_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT",
+                 "TMUXRC_NO_LLM", "TMUXRC_LIVE_MODE", "TMUXRC_LIVE_MODELS"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("OPENROUTER_API_KEY", "example-router-key")
     monkeypatch.setattr(llm, "last_error", {"msg": None})
@@ -89,8 +83,8 @@ def test_a_refusal_every_pane_would_get_pauses_them_and_says_what_to_do(posts, r
     assert says in llm.last_error["msg"] and llm.backing_off()
 
 
-@pytest.mark.parametrize("name", DIRECT)
-def test_a_provider_of_the_users_own_keeps_everything_off_openrouter(monkeypatch, name):
+@pytest.mark.parametrize("name", READERS)
+def test_a_provider_that_reads_the_panes_keeps_everything_off_openrouter(monkeypatch, name):
     def without(key):
         if key:
             monkeypatch.setenv("OPENROUTER_API_KEY", key)
@@ -100,30 +94,39 @@ def test_a_provider_of_the_users_own_keeps_everything_off_openrouter(monkeypatch
                 quick_read.unset(), handoff.daemon_vendor())
 
     assert llm.endpoint() and L.enabled()
-    for var, value in DIRECT[name].items():
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "example")  # whatever else is set beside it
+    for var, value in READERS[name].items():
         monkeypatch.setenv(var, value)
     ignored = without("example-router-key")
     assert llm_compatible.openrouter_key() is None
-    assert "OPENROUTER" not in (ignored[5] or "")  # nor suggested, where it would do nothing
     assert ignored == without("")  # as if the key were not there at all
     assert "openrouter" not in repr(ignored[:5])
 
 
-def test_an_unused_key_says_what_keeps_it_unused(monkeypatch):
-    monkeypatch.setenv("ANTHROPIC_API_KEY", "example")
-    llm._build_client.cache_clear()
-    with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY is unused while ANTHROPIC_API_KEY"):
-        llm._client()
+VOICE, CHAT = P.OPENROUTER_VOICE.label, P.OPENROUTER_CHAT.label
+AZURE = {"AZURE_OPENAI_API_KEY": "example", "AZURE_OPENAI_ENDPOINT": "x.openai.azure.com"}
+AZURE_VOICE = json.dumps([{"label": "Azure voice", "model": "m", "backend": "azure-openai"}])
 
 
-def test_the_key_alone_turns_on_chat_and_voice(monkeypatch):
-    assert L.enabled()
-    monkeypatch.setenv("OPENAI_API_KEY", " ")  # blank is unset
-    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([  # left from keys since removed
-        {"label": "Gemini 3 Flash", "model": "example", "backend": "vertex-chat"}]))
-    assert L.pick(None) is G.VIA_OPENROUTER and L.pick(None, text=True) is P.OPENROUTER_CHAT
+@pytest.mark.parametrize("env, offered", [
+    ({}, [VOICE, CHAT]),
+    ({"OPENAI_API_KEY": "example"}, [G.ENTRY.label, CHAT]),
+    ({"ANTHROPIC_API_KEY": "example"}, [VOICE, "Claude Sonnet 5.5"]),
+    ({"OPENAI_API_KEY": "example", "ANTHROPIC_API_KEY": "example"},
+     [G.ENTRY.label, "Claude Sonnet 5.5"]),
+    (AZURE, [VOICE, CHAT]),  # it does nothing until a table names its deployment
+    ({**AZURE, "TMUXRC_LIVE_MODELS": AZURE_VOICE}, ["Azure voice", CHAT]),
+    ({"TMUXRC_LIVE_MODELS": AZURE_VOICE}, [VOICE, CHAT])])  # left from keys since removed
+def test_a_key_that_reads_no_panes_does_its_own_job_and_openrouter_the_rest(
+        monkeypatch, env, offered):
+    for var, value in env.items():
+        monkeypatch.setenv(var, value)
+    assert llm.endpoint().api == "openrouter" and L.enabled()
+    assert [m.label for m in L.offered()] == offered
     monkeypatch.setenv("TMUXRC_LIVE_MODE", "0")
     assert not L.enabled()
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert not {VOICE, CHAT} & {m.label for m in L.offered()} and not llm.endpoint()
 
 
 CALL = {"role": "assistant", "content": None, "reasoning_details": [{"data": "signed"}],
@@ -189,247 +192,63 @@ def test_chat_out_of_credits_ends_it_in_plain_words():
         asyncio.run(turn())
 
 
-def heard(words, role="input", at=0):
-    return {"type": f"session.{role}_transcript.delta", "delta": words, "start_ms": at,
-            "end_ms": at}
-
-
-def spoken(message):
-    """The user's words in a request, or a typed turn as it is."""
-    return "".join(json.loads(line.partition("User: ")[2]) for line in message.split("\n")
-                   if "User: " in line) or message
-
-
-def handed(id_, at):
-    return {"type": "session.delegation.created", "offset_ms": at,
-            "delegation": {"id": id_, "target": "client"}}
-
-
-def relayed(client, events=()):
-    meter = L._Meter("test", "test", G.VIA_OPENROUTER)
-    meter.usage = G.Usage(G.BACKEND)
-    chat = live_chat._OpenRouter(P.OPENROUTER_CHAT, "sys", client)
-    return G.Relayed(Wire(events), Browser(), Watcher(), meter, chat)
-
-
-def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typed):  # noqa: F811
-    """The request is what was said, last words after the handoff included; the tool runs
-    through the shared handler, under voice's rules; the result names its delegation."""
-    client = Client(answer(CALL, cost=0.5, prompt_tokens=100, prompt_tokens_details={
-        "cached_tokens": 60}), answer("It is running. " * 40, cost=0.25))
-    s = relayed(client, [heard("Tell the shell to "), handed("d1", 900),
-                         heard("run make.", at=500)])
-    s.spoke, end_turn = asyncio.Queue(), s.meter.end_turn
-    s.meter.end_turn = lambda: end_turn() or s.spoke.put_nowait(1)
+def test_voice_asks_for_no_transcript_and_says_when_the_user_spoke(monkeypatch):
+    wire, opened = Connection(), []
+    monkeypatch.setattr(websockets, "connect", lambda url, **kw: opened.append((url, kw)) or wire)
+    wire.events = [{"type": "input_audio_buffer.speech_started"},
+                   {"type": "input_audio_buffer.committed"},
+                   {"type": "openrouter.session.cost", "cost_dollars": 0.25}]
 
     async def go():
-        worker = asyncio.create_task(s.execute())
-        with pytest.raises(G.ProviderError, match="connection_closed"):
-            await s.receive()
-        s.closing = False  # the script ran out, not the call
-        await asyncio.wait_for(s.spoke.get(), 5)
-        await s.send_text("and now?")  # typed: the next request, on the same conversation
-        client.answers.append(answer("Passed."))
-        await asyncio.wait_for(s.spoke.get(), 5)
-        worker.cancel()
-        await asyncio.gather(worker, *L._tasks, return_exceptions=True)
-    asyncio.run(go())
-    assert spoken(client.messages(0)[1]["content"][0]["text"]) == "Tell the shell to run make."
-    assert [args[:2] for args in typed] == [("%1", "make")]
-    said = [e for e in s.ws.sent if e["type"] == "session.commentary.append"]
-    assert [e["delegation_id"] for e in said] == ["d1"] * (len(said) - 1) + [None]
-    assert len(said) > 2 and all(len(e["content"]) <= 300 for e in said)
-    assert "and now?" in client.messages()[-1]["content"][0]["text"] and len(client.messages()) > 5
-    assert s.meter.usage.cost() == 0.75 and s.meter.usage.cached == 60
+        async with P.connect(P.OPENROUTER_VOICE, "sys") as session:
+            return [event async for event in session.events()]
+    events = asyncio.run(go())
+    assert opened[0][0] == (
+        "wss://openrouter.ai/api/alpha/realtime?model=openai/gpt-realtime-2.1")
+    assert opened[0][1]["additional_headers"] == {"Authorization": "Bearer example-router-key"}
+    assert "transcription" not in wire.sent[0]["session"]["audio"]["input"]  # refused: no price
+    assert [e.kind for e in events] == ["interrupted", "spoke", "usage"]
+    usage = L._LiveUsage(P.OPENROUTER_VOICE.rates)
+    usage.set(events[-1].usage, events[-1].cost)
+    assert usage.cost() == 0.25
 
 
-def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
-    """Two handoffs before either's captions, a typed turn, then one nobody was heard in: each
-    is worked in its turn on what was said up to it."""
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.6)
-    client = Client(*[answer("Done.") for _ in range(3)])
-    s = relayed(client, [
-        handed("d1", 900), handed("d2", 1900), heard("check the "), heard("read ", at=1000),
-        heard("shell", at=500), heard("the report", at=1500)])
+def test_voice_out_of_credits_says_so(monkeypatch):
+    class Refused(Connection):
+        async def __aenter__(self):
+            raise websockets.exceptions.InvalidStatus(httpx.Response(402))
+    monkeypatch.setattr(websockets, "connect", lambda *_a, **_kw: Refused())
 
     async def go():
-        with pytest.raises(G.ProviderError, match="connection_closed"):
-            await s.receive()
-        s.closing = False  # the script ran out, not the call
-        await s.send_text("which one was it?")
-        s.handed_off(handed("d3", 2900))
-        worker = asyncio.create_task(s.execute())
-        async with asyncio.timeout(5):
-            while len(s.ws.sent) < 4:
-                s.ws.wrote.clear()
-                await s.ws.wrote.wait()
-        worker.cancel()
-        with pytest.raises(G.ProviderError, match="terminal_queue_full"):
-            for _ in range(17):
-                s.handed_off(handed("d4", 3900))
-    write = s.ws.send
-    s.ws.wrote = asyncio.Event()
-
-    async def sent(data):
-        await write(data)
-        s.ws.wrote.set()
-    s.ws.send = sent
-    asyncio.run(go())
-    asked = [m["content"][0]["text"] for m in client.messages() if m["role"] == "user"]
-    assert [spoken(a) for a in asked] == [
-        "check the shell", "read the report", "which one was it?"]
-    assert [(e["delegation_id"], e["content"]) for e in s.ws.sent] == [
-        ("d1", "Done."), ("d2", "Done."), (None, "Done."), ("d3", s.UNHEARD)]
+        async with P.connect(P.OPENROUTER_VOICE, "sys"):
+            pass
+    with pytest.raises(P.Unreachable, match="out of credits"):
+        asyncio.run(go())
 
 
-def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
-    """Cut off by late captions, it isn't run. Whole, the model gets each caption in the order
-    it was spoken, its exact words and times, and judges for itself what a talk-over split."""
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
-    s = relayed(Client())
-    s.said("user", heard("run the check"))
+def test_words_no_transcript_can_show_are_the_users_never_go_out_as_theirs(typed):  # noqa: F811
+    """An agent takes "From the user" as their authority. Speaking still releases a long-idle
+    window held for their say."""
+    assert L.RELAYED in L._system_prompt(Watcher(), transcribes=False)
+    assert "From the user (via voice):" not in L._system_prompt(Watcher(), transcribes=False)
+    assert L.RELAYED not in L._system_prompt(Watcher())
 
-    async def late(_seconds, sleep=asyncio.sleep):
-        await sleep(0.5)  # a busy loop wakes past both the deadline and the settling time
-    monkeypatch.setattr(G.asyncio, "sleep", late)
+    class Session:
+        def __init__(self):
+            self.results = []
 
-    async def go():
-        assert await s._request(900) is None  # not settled by the deadline
-        s.ws.events = [
-            heard(" in staging", at=500),  # late, and not the next one's
-            *({**heard(words, role, at), "end_ms": end} for role, words, at, end in (
-                ("input", "Read /tmp/pro", 1000, None), ("input", "ject/", 2700, 3000),
-                ("input", "report", 3000, 5000),
-                ("output", "Hm.", 1500, 1650), ("output", " Draft?", 5050, 5160),
-                ("input", "No, the final one", 5180, 6000)))]
-        with pytest.raises(G.ProviderError, match="connection_closed"):
-            await s.receive()
-        s.SETTLED_SECONDS = 0
-        return await s._request(9800)
-    assert asyncio.run(go()) == s.REQUEST + (
-        '\n[1000-?] User: "Read /tmp/pro"'
-        '\n[1500-1650] Voice assistant: "Hm."'
-        '\n[2700-3000] User: "ject/"'
-        '\n[3000-5000] User: "report"'
-        '\n[5050-5160] Voice assistant: " Draft?"'
-        '\n[5180-6000] User: "No, the final one"')
+        async def send_tool_result(self, _call, payload):
+            self.results.append(payload)
 
-
-@pytest.mark.parametrize("event", [
-    handed("d1", None), handed("d1", -1), handed("d1", float("nan")), heard("run it", at=None)])
-def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(
-        monkeypatch, app, event):  # noqa: F811
-    """As the caller gets it. The voice's own caption without one is only left out."""
-    class Paced(Connection):
-        async def __aiter__(self):
-            async for raw in super().__aiter__():
-                yield raw
-                await asyncio.sleep(0.01)
-    wire = Paced()
-    wire.events = [{"type": "session.output_transcript.delta", "delta": "Sure.",
-                    "start_ms": "0", "end_ms": None},
-                   {**heard(" On it.", at=0), "type": "session.output_transcript.delta"}, event]
-    monkeypatch.setattr(G.websockets, "connect", lambda *_a, **_kw: wire)
-    got = []
-    with app.websocket_connect("/api/live-mode") as ws, pytest.raises(WebSocketDisconnect):
-        while True:
-            got.append(ws.receive_json())
-    assert [m["text"] for m in got if m["type"] == "transcript"] == [
-        "Sure.", " On it."]
-    assert "Start a new call and say it again" in got[-1]["message"]
-
-
-@pytest.mark.parametrize("lost", [False, True])
-def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(
-        monkeypatch, typed, lost):  # noqa: F811
-    """A whole call, its phone stuck from the first caption: the request is worked in full, a
-    typed turn after it. A caption off the clock beside the handoff stops both."""
-    class Last(Client):
-        async def post(self, *args, **kwargs):
-            try:
-                return await super().post(*args, **kwargs)
-            finally:
-                if not self.answers:
-                    done.set()
-    said = "From the user: run the check in staging"  # verbatim, though the phone never got it
-    client = Last(answer({"role": "assistant", "tool_calls": [{
-        "id": "c1", "type": "function", "function": {"name": "type_in_pane", "arguments":
-            json.dumps({"pane_id": "%1", "text": said})}}]}), answer("Done."), answer("Yes."))
-    stuck, typed_it, done = asyncio.Event(), asyncio.Event(), asyncio.Event()
-
-    class Phoneless(Browser):
-        async def send_json(self, message):
-            if message["type"] == "transcript":
-                stuck.set()
-                await asyncio.Event().wait()
-
-        async def receive_json(self):
-            await stuck.wait()
-            await asyncio.sleep(0.1)
-            if not lost and not typed_it.is_set():
-                typed_it.set()
-                return {"action": "text", "text": "which one?"}
-            await asyncio.Event().wait()
-
-    class Voice(Connection):
-        async def __aiter__(self):
-            if stuck.is_set():  # read again, by close()
-                yield json.dumps({"type": "session.closed"})
-                return
-            yield json.dumps(heard("run the check"))
-            await stuck.wait()
-            await asyncio.sleep(G.Relayed.SETTLED_SECONDS + 0.1 if lost else 0)
-            yield json.dumps(handed("d1", 900))
-            yield json.dumps(heard(" in staging", at=None if lost else 500))
-            await done.wait()
-
-    @contextlib.asynccontextmanager
-    async def chat(_model, system):
-        yield live_chat._OpenRouter(P.OPENROUTER_CHAT, system, client)
-    monkeypatch.setattr(live_chat, "open_session", chat)
-    monkeypatch.setattr(G.websockets, "connect", lambda *_a, **_kw: Voice())
-    monkeypatch.setattr(G, "backend_instructions", lambda _watcher: "the panes")
-    meter = L._Meter("test", "test", G.VIA_OPENROUTER)
-    with pytest.raises(P.Unreachable if lost else G.ProviderError):
-        asyncio.run(asyncio.wait_for(G.run_session(Phoneless(), Watcher(), meter), 10))
-    asked = [m["content"][0]["text"] for m in client.messages() if m["role"] == "user"
-             ] if client.bodies else []
-    assert [spoken(a) for a in asked] == (
-        [] if lost else ["run the check in staging", "which one?"])
-    assert [args[:2] for args in typed] == ([] if lost else [("%1", said)])
-
-
-def test_a_phone_too_far_behind_ends_the_call(monkeypatch):
-    s = relayed(Client(), [heard("a"), heard("b", at=1)])
-    s.browser = G.Phone(s.browser)
-    monkeypatch.setattr(G.Phone, "MAX", 2)
-    with pytest.raises(G.ProviderError, match="phone_too_slow"):
-        asyncio.run(s.receive())
-    assert s.closing
-
-
-def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):
-    s = relayed(Client())
-    monkeypatch.setattr(G, "backend_instructions", lambda _watcher: "the panes now")
-    asyncio.run(s.send_context("[tmux update] current pane state:\n\nx"))
-    asyncio.run(s.send_context("[tmux update] pane %1 screen"))
-    assert s.chat.system == "the panes now"
-    assert list(s.chat._context) == ["[tmux update] pane %1 screen"]
-    s.pane_hints = {}  # every pane is news now
-    asyncio.run(s.send_context("[tmux update] pane %1 screen again"))
-    assert not s.ws.sent  # a change to the delegation is refused, a hint may return as speech
-
-
-@pytest.mark.parametrize("code, says", [
-    ("credit_balance_exhausted", "out of credits at OpenAI"), ("other_code", "other_code")])
-def test_a_voice_session_starts_in_client_mode_and_its_refusal_is_readable(monkeypatch, code, says):
-    wire, opened = Connection({"type": "error", "error": {"code": code}}), []
-    monkeypatch.setenv("TMUXRC_GPT_LIVE_INPUT_PER_M", "")  # a direct session's setting
-    monkeypatch.setattr(G.websockets, "connect", lambda url, **kw: opened.append((url, kw)) or wire)
-    meter = L._Meter("test", "test", G.VIA_OPENROUTER)
-    with pytest.raises((P.Unreachable, G.ProviderError), match=says):
-        asyncio.run(G.run_session(Browser(), Watcher(), meter))
-    url, how = opened[0]
-    assert url == "wss://openrouter.ai/api/alpha/realtime?model=openai/gpt-live-1.2"
-    assert how["additional_headers"] == {"Authorization": "Bearer example-router-key"}
-    assert wire.sent[0]["session"]["delegation"] == {"type": "client"}
+        async def events(self):
+            for label in ("From the user (via voice):", L.RELAYED):
+                yield P.Event("tool_call", call=P.ToolCall(label, "type_in_pane", {
+                    "pane_id": "%1", "text": f"{label} run the tests"}))
+            yield P.Event("spoke")
+    session, meter = Session(), L._Meter("s", "a", P.OPENROUTER_VOICE)
+    meter.asked["%9"] = {"status": "rejected"}
+    asyncio.run(L._receiver(Browser(), session, Watcher(), meter))
+    assert [r["status"] for r in session.results] == ["rejected", "sent"]
+    assert L.RELAYED in session.results[0]["reason"]
+    assert [args[:2] for args in typed] == [("%1", f"{L.RELAYED} run the tests")]
+    assert "%9" in meter.used and not meter.asked

@@ -87,30 +87,34 @@ Protocol references: [WebSockets](https://developers.openai.com/api/docs/guides/
 
 ### Through OpenRouter
 
-With `OPENROUTER_API_KEY` and no provider of the user's own, Live Mode is on without its flag,
-chat runs Gemini 3 Flash there, and voice is the same GPT-Live 1.2 at OpenRouter's realtime
-endpoint (alpha). One rule decides it for the whole daemon (`llm_compatible.openrouter_key`):
-any direct provider set, and OpenRouter is not used for anything, not even for a feature that
-provider doesn't cover. Filling such gaps would be convenient, but a key exported for some
-other tool would then quietly reroute pane text whose owner chose otherwise.
+`OPENROUTER_API_KEY` turns Live Mode on without its flag. Chat runs Gemini 3 Flash there, and
+voice GPT-Realtime 2.1, over the same Realtime adapter as a direct OpenAI or Azure key (the
+endpoint is alpha, so it can change without notice).
 
-The voice's backend differs. OpenAI's managed one is capped there at 16,384 characters of
-instructions, about our prompt before any pane, cannot be given newer panes once the session
-starts, and is refused to accounts that attach their own OpenAI key. So the voice hands work
-to tmux-rc (client delegation), and the chat model does it: same prompt, same tools, same
-guarded dispatcher and audit. A handoff carries no task text, so the request is the transcript
-since the last one, up to the handoff's own time on the audio clock that captions carry too,
-so two quick requests keep their own words. Captions trail the voice, so it is taken once none
-has landed for 0.4 s; if they are still landing 1.5 s after its turn comes, the user is asked to
-say it again, since half a request can be the opposite of the whole. The words go as they were heard, each
-caption with its times: whether one the voice talked over goes on in the next, or answers a
-question, is the model's to judge, which it does better than a rule about gaps. Requests are worked one at a time, in
-order, and each answer goes back for the voice to say. The voice gets no pane hints here:
-GPT-Live has captioned one as the user's words, and those are what this backend acts on.
+One rule decides for the whole daemon (`llm_compatible.openrouter_key`): whoever reads the
+panes. With Google, Gemini or a compatible endpoint set, OpenRouter is used for nothing, not
+even a job that provider can't do. Filling such gaps would be convenient, but a key exported
+for some other tool would then quietly reroute pane text whose owner chose otherwise. An
+OpenAI, Anthropic or Azure key reads no panes, so it takes the job it does, voice or chat, and
+leaves the rest: an OpenAI key beside OpenRouter's is how to have GPT-Live.
 
-The cost is $0.05/min plus the price OpenRouter reports for each backend call. What it gives
-up next to a direct OpenAI key: one more hop, that short wait on each request, a voice that
-knows the panes only by asking, and an alpha endpoint that can change without notice.
+GPT-Live is not the default there because OpenRouter refuses it to its own credits; OpenAI's
+endpoint is the only one that serves it.
+
+What it gives up next to a direct key is **the user's own words as text**: OpenRouter has no
+price for Realtime's transcription and refuses it. So they are not on the phone or in the
+session's transcript (its local recording has the audio). Two guards read them, and still hold:
+
+- A message labelled "From the user" is checked against what they said, since agents take that
+  label as authority. With nothing to check against it is refused, and the voice is told to
+  write "Relayed by the voice assistant" instead, which claims less.
+- A window idle for an hour waits for the user's say. Their speaking at all gives it, as it
+  does with a transcript, which was never read for a yes.
+
+Gemini's live models do return the user's words there, and call tools, so one of them is the
+way out if the missing text matters more than the voice.
+
+The cost shown is the one OpenRouter reports for the session.
 
 ## Why voice, why now
 

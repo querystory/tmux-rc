@@ -303,8 +303,7 @@ class _Claude(_Chat):
 
 
 class _OpenRouter(_Chat):
-    """A chat model over OpenRouter's Chat Completions. Also what works for the voice when
-    GPT-Live is reached there (gpt_live.Relayed)."""
+    """A chat model over OpenRouter's Chat Completions."""
 
     def __init__(self, model: LiveModel, system: str, client) -> None:
         super().__init__(model, system)

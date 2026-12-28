@@ -4,7 +4,7 @@ This is a deliberate reimplementation of the small slice of the main app's
 `backend.genai.llm` we need, so tmux-rc stays standalone (no FastAPI/SQLAlchemy/
 WorkOS pull-in). Vertex credentials come from Google ADC, with GOOGLE_CLOUD_PROJECT and an
 optional region from the environment; without a project, GEMINI_API_KEY selects AI Studio;
-with no provider of the user's own at all, OPENROUTER_API_KEY reaches the same models.
+with none of these, OPENROUTER_API_KEY reaches the same models.
 A configured Chat Completions or Messages endpoint replaces that route for classification,
 summaries and the digest; Live Mode keeps its own providers.
 """
@@ -279,11 +279,9 @@ def _build_client():
         where = {"vertexai": False, "api_key": key}  # beats GOOGLE_GENAI_USE_* env
         http["api_version"] = AI_STUDIO_API_VERSION
     else:
-        unused = llm_compatible.direct_provider() if os.environ.get("OPENROUTER_API_KEY") else None
         raise RuntimeError(
             "Neither GOOGLE_CLOUD_PROJECT (Vertex) nor GEMINI_API_KEY (AI Studio) is set; "
             "cannot reach Gemini."
-            + (f" OPENROUTER_API_KEY is unused while {unused} is set." if unused else "")
         )
     # Per-request timeout on EVERY call. Without it, a hung ADC token refresh or a stalled
     # Vertex socket blocks the parse thread forever — the watcher loop awaits that thread

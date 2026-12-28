@@ -60,7 +60,7 @@ router = APIRouter()
 
 def enabled() -> bool:
     """Whether Live Mode (voice) is turned on. OFF by default, but on when OpenRouter's key is
-    what runs tmux-rc, since that one line is meant to be the whole setup: the voice UX is still
+    in use, since that one line is meant to be the whole setup: the voice UX is still
     being tuned, so it ships dark — the classify/marking improvements it rides in with
     (dim/placeholder markers, window_index) help the phone cards regardless. Flip on with
     TMUXRC_LIVE_MODE=1, then restart the daemon: .env is loaded once at process start
@@ -192,6 +192,12 @@ class _Meter:
         if self.answered:
             self.request, self.answered = self.request + 1, False
         return self.request
+
+    def spoke(self) -> None:
+        """The user spoke: a request, and their say on a long-idle window held for it (_stale)."""
+        self.asking()
+        self.used.update(self.asked)
+        self.asked.clear()
 
     def keep_images(self, images: list[tuple[str, bytes]]) -> None:
         """Number a delivered turn's images (a turn without any still ages the older ones)."""
@@ -504,7 +510,8 @@ _SPOKEN_NOTE = (
 )
 
 
-def _system_prompt(watcher, *, text: bool = False, spoken: bool = True) -> str:
+def _system_prompt(watcher, *, text: bool = False, spoken: bool = True,
+                   transcribes: bool = True) -> str:
     """Blocking (_scratch_index): run it off the event loop."""
     stamp = time.strftime("%Y-%m-%d %H:%M %Z")
     prompt = _load_prompt("live_prompt.txt")
@@ -512,6 +519,8 @@ def _system_prompt(watcher, *, text: bool = False, spoken: bool = True) -> str:
         prompt = prompt.replace("(via voice)", "(via text)") + _TEXT_NOTE
     elif spoken:
         prompt += _SPOKEN_NOTE
+    if not (text or transcribes):
+        prompt = prompt.replace("From the user (via voice):", RELAYED)
     if added := agents.added():
         prompt += f"\nThese are AI coding agents too, read as agent panes: {', '.join(added)}.\n"
     pages = _scratch_index(watcher)
@@ -1040,6 +1049,8 @@ async def _dispatch(
 # yet get HEARD_WAIT_SECONDS to arrive: the seam's providers (Gemini, OpenAI Realtime) keep
 # no order between the user's transcript and the model's tool calls.
 HEARD_SHARE = 0.8
+# The label where no transcript can show they are (LiveModel.transcribes): it claims less.
+RELAYED = "Relayed by the voice assistant:"
 HEARD_WAIT_SECONDS = 1.5
 
 
@@ -1049,6 +1060,10 @@ async def _honest(meter: _Meter, fc) -> dict | None:
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
+    if not meter.model.transcribes and _not_theirs(meter, text):
+        return {"status": "rejected", "reason": (
+            "no transcript here to check the user's words against; send it again labelled "
+            f"{RELAYED!r}")}
     deadline = time.monotonic() + HEARD_WAIT_SECONDS
     while _not_theirs(meter, text):
         if time.monotonic() >= deadline:
@@ -1630,9 +1645,7 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
         meter.heard.append(text)
-        meter.asking()
-        meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
-        meter.asked.clear()
+        meter.spoke()
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
@@ -1788,6 +1801,8 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                     {"type": "audio", "data": base64.b64encode(ev.data).decode()})
             elif ev.kind == "transcript":
                 await _transcript(websocket, meter, ev.role, ev.text)
+            elif ev.kind == "spoke":
+                meter.spoke()
             elif ev.kind == "turn_complete":  # sent once its calls are answered
                 meter.answered = True
                 await then(_turn_complete(websocket, meter))
@@ -1871,7 +1886,8 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # pane snapshot — the connect snapshot is the only place full screens are sent
             # (ambient [tmux update]s omit them), so reusing a stale one would leave a
             # reconnected session answering/acting on minutes-old screen state.
-            prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
+            prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text,
+                                             transcribes=model.transcribes)
             async with live_providers.connect(model, prompt) as session:
                 logger.info(
                     "[live] session up (model=%s via %s, actor=%s)",
@@ -1969,8 +1985,8 @@ def offered() -> list[live_providers.LiveModel]:
     # is two chances for the halves to disagree.
     table = live_providers.models()
     menu = [m for m in table if m.available()]
-    if (voice := gpt_live.entry()) and all(m.label != voice.label for m in table):
-        menu.insert(0, voice)
+    if os.environ.get("OPENAI_API_KEY") and all(m.label != gpt_live.ENTRY.label for m in table):
+        menu.insert(0, gpt_live.ENTRY)
     return menu
 
 
@@ -2014,7 +2030,7 @@ async def live_mode(websocket: WebSocket) -> None:
     # Which runner, decided by identity rather than by re-reading the label: `offered()`
     # already settled who owns this pick, including a table entry that claimed the
     # adapter's label.
-    use_gpt = model is gpt_live.ENTRY or model is gpt_live.VIA_OPENROUTER
+    use_gpt = model is gpt_live.ENTRY
     await websocket.accept()
     watcher = websocket.app.state.watcher
     # Per-session UUID — the summable key that ties this voice session's cost (emit_live_turn)

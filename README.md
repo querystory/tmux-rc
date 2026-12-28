@@ -30,9 +30,13 @@ uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 
 Then open <http://127.0.0.1:18030> in a browser on that machine. That one key turns on
 everything that needs a model: summaries, detected questions with answers you tap, chat, and
-voice with GPT-Live 1.2. The text of every pane on this tmux server then goes through
-OpenRouter to the model that reads it, Google's Gemini. In a voice call, what you say and what
-is said back goes to OpenAI too.
+voice with GPT-Realtime 2.1. The text of every pane on this tmux server then goes through
+OpenRouter to the model that reads it: Google's Gemini, and in a voice call GPT-Realtime.
+
+**Want GPT-Live 1.2 for voice?** Add a third line, before the last, with a key from
+[platform.openai.com](https://platform.openai.com/api-keys): `export OPENAI_API_KEY=your-key`.
+Voice then goes straight to OpenAI, and the rest stays on OpenRouter, which
+refuses GPT-Live on its own credits.
 
 Nothing to watch yet? `tmux new -d -s work` starts a session. `uvx` comes with
 [`uv`](https://docs.astral.sh/uv/), and the [clone install](#install-it-from-a-clone) below
@@ -42,8 +46,8 @@ has install lines for it, `tmux` and `git`. To keep tmux-rc running after a rebo
 ### Or use your own provider keys directly
 
 Just as good, and the way to go if your panes' text should not pass through OpenRouter: tmux-rc
-then talks to Google and OpenAI itself. **Set any one of these and nothing goes to OpenRouter,**
-even if its key is set too.
+then talks to Google and OpenAI itself. **Set either of the first two and nothing goes to
+OpenRouter,** even if its key is set too.
 
 | Set | For | |
 | --- | --- | --- |
@@ -304,7 +308,7 @@ Want to help? [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, checks and what m
 [Quick start](#quick-start) has the install commands; this section is the detail behind
 them. Prereqs: `tmux` 3.4+, Python 3.12+, [`uv`](https://docs.astral.sh/uv/), and a way to reach
 Gemini Flash Lite for the classification pass. The simplest is an **OpenRouter key**,
-`OPENROUTER_API_KEY`, used only while no other provider is set. To reach Google directly
+`OPENROUTER_API_KEY`, used only while neither Google route nor a compatible endpoint is set. To reach Google directly
 instead, the simplest is a **Gemini API key**: get one
 at [aistudio.google.com](https://aistudio.google.com/apikey) and put `GEMINI_API_KEY=…` in
 `~/.config/tmux-rc/openai.env` (mode 600, outside every checkout; Quick start step 3 creates
@@ -319,8 +323,8 @@ key** rather than developer ADC (which expires and needs a browser reauth — se
 `GOOGLE_APPLICATION_CREDENTIALS` at the key file — an **absolute** path, since google-auth
 does not expand `~` (`.env.example` has the mint command).
 
-**Live Mode (voice) with GPT-Live:** an OpenRouter key alone turns it on. With your own keys,
-set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1`, and
+**Live Mode (voice) with GPT-Live:** set `OPENAI_API_KEY` and `TMUXRC_LIVE_MODE=1` (an
+OpenRouter key in use turns Live Mode on by itself, with GPT-Realtime 2.1), and
 voice uses `gpt-live-1.2` by default. Without the key it
 falls back to Gemini on Vertex ([details](docs/design/live-mode.md#gpt-live)).
 
@@ -474,13 +478,13 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 
 | var | default | meaning |
 | --- | --- | --- |
-| `OPENROUTER_API_KEY` | — | one key for everything: the LLM pass, Chat and Voice (which it turns on). Used only while no other provider is set: `GOOGLE_CLOUD_PROJECT`, `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY` or a compatible endpoint. To keep it, use `~/.config/tmux-rc/openai.env` (mode 600), not `.env` |
+| `OPENROUTER_API_KEY` | — | one key for everything: the LLM pass, Chat and Voice (which it turns on). Nothing goes to it while `GOOGLE_CLOUD_PROJECT`, `GEMINI_API_KEY` or a compatible endpoint is set. An OpenAI, Anthropic or Azure key does its own job, voice or chat, and leaves the rest to it. To keep it, use `~/.config/tmux-rc/openai.env` (mode 600), not `.env` |
 | `GEMINI_API_KEY` | — | AI Studio key for the LLM pass, straight to Google, no GCP project needed. Used only when `GOOGLE_CLOUD_PROJECT` is unset. Keep it in `~/.config/tmux-rc/openai.env` (mode 600), not `.env` |
 | `GOOGLE_CLOUD_PROJECT` | — | GCP project for Vertex, the alternative to `GEMINI_API_KEY`; when set, Vertex is used |
 | `GOOGLE_APPLICATION_CREDENTIALS` | — | absolute path to the Vertex service-account key ([why](docs/design/durable-vertex-auth.md)) |
 | `VERTEX_AI_REGION_GEMINI` | `global` | Vertex region |
 | `TMUXRC_GEMINI_MODEL` | `gemini-3.1-flash-lite` | the classifier model; on OpenRouter, any of its model ids works too. A comparison's quick read uses `gemini-3.8-flash` instead (its box says about what one costs), or a compatible endpoint's own model where one is set |
-| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio, or OpenRouter when its key is the only one set |
+| `TMUXRC_LLM_API` | unset | `openai` for Chat Completions or `anthropic` for Messages. With these settings unset or blank, the classifier uses Vertex or AI Studio, or OpenRouter when neither is set and its key is |
 | `TMUXRC_LLM_BASE_URL` | unset | API base URL including any path prefix |
 | `TMUXRC_LLM_MODEL` | unset | model ID as advertised by the configured endpoint |
 | `TMUXRC_LLM_API_KEY` | unset | dedicated optional key for the configured endpoint. Keep it in `~/.config/tmux-rc/openai.env` (mode 600) |
@@ -501,7 +505,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_DOCS_DIR` | `docs-site/serve` beside the package | the built docs site served at `/docs/` (`make docs`); absent = no Docs button |
 | `TMUXRC_ENTER_SETTLE_S` | `0.3` | pause between typed text and the Return that submits it; agent TUIs read a Return inside a paste burst as a newline. Raise it if a TUI swallows submits, `0` disables |
 | `TMUXRC_LAUNCHERS` | Claude, Codex, OpenCode, omp, Freehand, Gemini, Antigravity, Copilot, Grok, Qwen Code, Devin, Amp, Droid, Kiro, Auggie, Shell | New session entries, inline JSON or a path to it: `[{"label":"Codex (high)","command":"codex -c model_reasoning_effort=high","icon":"codex"}]`. `icon`: a built-in logo (claude/codex/gemini/antigravity/opencode/omp/freehand/copilot/grok/qwen/devin/amp/droid/kiro/auggie/shell) or an image URL; `provider` (`claude`/`codex`/`antigravity`) picks whose [accounts](docs/design/agent-accounts.md) it runs on when the icon does not say; `models` (a list) replaces the ones a [side-by-side run](docs/design/side-by-side.md) offers |
-| `TMUXRC_LIVE_MODE` | unset (off; on with an OpenRouter key alone) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
+| `TMUXRC_LIVE_MODE` | unset (off; on while an OpenRouter key is in use) | `1` enables Chat and Voice ([Live Mode](docs/design/live-mode.md)) |
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |
 | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT` | — | keys for the other Live backends, read from `~/.config/tmux-rc/openai.env`, never `.env`; a model whose key is missing is listed greyed with the reason |

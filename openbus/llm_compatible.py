@@ -12,10 +12,10 @@ import httpx
 _ENV = ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_LLM_API_KEY")
 
 
-# The one key that runs everything (docs/design/live-mode.md), and what keeps it unused.
+# The one key that runs everything (docs/design/live-mode.md), and the settings that keep it
+# unused, with a compatible endpoint.
 OPENROUTER_URL = "https://openrouter.ai/api/v1"
-_DIRECT = ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
-           "AZURE_OPENAI_API_KEY")
+_READERS = ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY")
 # Its refusals that no retry fixes, in words the user can act on, by HTTP status.
 OPENROUTER_SAYS = {
     401: "OpenRouter refused the key: check OPENROUTER_API_KEY, then restart tmux-rc",
@@ -54,19 +54,18 @@ def classifier_configured() -> bool:
     return any(os.environ.get(n, "").strip() for n in _ENV[:3])
 
 
-def direct_provider() -> str | None:
-    """The setting that names a provider of the user's own, if one is set."""
-    if classifier_configured():
-        return "TMUXRC_LLM_*"
-    return next((n for n in _DIRECT if os.environ.get(n, "").strip()), None)
+def direct_reader() -> bool:
+    """Whether a provider of the user's own is set up to read their panes."""
+    return classifier_configured() or any(os.environ.get(n, "").strip() for n in _READERS)
 
 
 def openrouter_key() -> str | None:
-    """OpenRouter's key while it is in use: only with models on and no direct provider set.
-    Whoever set one chose where their panes' text goes, and a key exported for some other tool
-    must not reroute any of it, not even the features their own keys don't cover."""
+    """OpenRouter's key while it is in use: with models on and no direct reader. Whoever set
+    one chose where their panes' text goes, so then nothing goes to OpenRouter, not even a job
+    that provider can't do. A key that reads no panes (OpenAI, Anthropic, Azure) does its own
+    job, voice or chat, and leaves the rest here (live_providers.models)."""
     key = os.environ.get("OPENROUTER_API_KEY", "").strip()
-    off = os.environ.get("TMUXRC_NO_LLM") == "1" or direct_provider()
+    off = os.environ.get("TMUXRC_NO_LLM") == "1" or direct_reader()
     return key if key and not off else None
 
 

@@ -30,12 +30,10 @@ def unset() -> str | None:
     """Why no quick read can be made here, or None."""
     if os.environ.get("TMUXRC_NO_LLM") == "1":
         return "Quick read needs a model, and TMUXRC_NO_LLM turns them off."
-    if llm_compatible.openrouter_key() or llm_compatible.classifier_configured() or any(
-            os.environ.get(k) for k in ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY")):
+    if llm_compatible.openrouter_key() or llm_compatible.direct_reader():
         return None
-    keys = "GEMINI_API_KEY" if llm_compatible.direct_provider() else (
-        "OPENROUTER_API_KEY or GEMINI_API_KEY")  # a direct key keeps OpenRouter's unused
-    return f"Quick read needs a model key. Set {keys}, then restart tmux-rc."
+    return ("Quick read needs a model key. Set OPENROUTER_API_KEY or GEMINI_API_KEY, then "
+            "restart tmux-rc.")
 
 
 def cents() -> int | None:
