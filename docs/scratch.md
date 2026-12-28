@@ -82,9 +82,13 @@ shows the page as it lands.
 
 The same holds for revisions. An agent reworking a published page marks its `meta.json`
 `"updating": "<what's changing>"`; the card and the viewer read **Updating**, and the
-mark's removal sends a push, `Updated: <title>`. A Markdown page also carries a thin bar
-saying what is changing and reloads itself when done; an HTML page is served as it is, so
-reopen it. There is no status database behind any of this:
+mark's removal sends a push, `Updated: <title>`. The viewer's line, above the page, has a
+spinner and says what is changing. It goes once the update is done, and **Update available**
+(or Auto-reload) brings the new page. If the agent has stopped, or tmux-rc can't be reached,
+the spinner goes and the line says so. With reduced motion on, the spinner stands still. In
+a tab of its own, a Markdown page opened during an update carries a thin bar and reloads
+itself when done; an HTML page is served as it is, so reopen it. There is no status database
+behind any of this:
 the state is read from the folder itself, so an agent that crashes cannot leave a stale
 "done", and it survives a daemon restart.
 
