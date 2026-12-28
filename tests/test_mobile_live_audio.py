@@ -263,7 +263,8 @@ const caches = {open: async (name) => ({
 // Whether the recorded tap is still unspent (live.js marks each one it acted on).
 const unspent = () =>
   +!tapped.has(`chat-tap /__spent-tap/${tapped.get('chat-tap /__tapped-chat')?.at}`);
-const sandbox = {btoa: (s) => Buffer.from(s, "binary").toString("base64"), document, window, navigator, caches, Response, AudioContext: Context,
+const sandbox = {btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+  document, window, navigator, caches, Response, AudioContext: Context,
   WebSocket: Socket, appendChatMarkdown, renderChatText, since, paneName, sessionOf,
   AudioWorkletNode: class {
     constructor() {this.port = {}; worklets.push(this);} connect() {} disconnect() {}
