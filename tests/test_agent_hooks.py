@@ -203,3 +203,28 @@ def test_other_history_hooks(tmp_path, harness, installed, configured):
     assert (f"{harness} never runs" in out.stdout) == (installed and not configured)
     if harness == "opencode" and installed:  # unset, the default ~/.config is searched
         assert "opencode never runs" not in agent_hooks("check", tmp_path).stdout
+
+
+def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
+    for cli in ("codex", "opencode", "gemini", "agy", "claude"):
+        executable(tmp_path / "bin" / cli, "#!/bin/sh\nexit 0\n")
+    shared, claude = tmp_path / ".config/agents/AGENTS.md", tmp_path / ".claude/CLAUDE.md"
+    mine = tmp_path / ".config/opencode/AGENTS.md"
+    mine.parent.mkdir(parents=True)
+    mine.write_text("my own rules\n")
+    claude.parent.mkdir()
+    claude.write_text("# mine\n")
+    (tmp_path / ".gemini").mkdir()
+    (tmp_path / ".gemini/GEMINI.md").symlink_to(shared)  # the old setup: memories hit everyone
+    assert "optional: 5 agent instruction files" in agent_hooks("check", tmp_path).stdout
+    agent_hooks("link", tmp_path)
+    out = agent_hooks("link", tmp_path).stdout
+    assert "skipped" in out and "opencode/AGENTS.md exists" in out and "linked" not in out
+    for link in (".codex/AGENTS.md", ".gemini/AGENTS.md"):
+        assert (tmp_path / link).resolve() == shared.resolve()
+    assert mine.read_text() == "my own rules\n"
+    assert claude.read_text() == "# mine\n\n@~/.config/agents/AGENTS.md\n"
+    gemini = json.loads((tmp_path / ".gemini/settings.json").read_text())
+    assert gemini["context"]["fileName"] == ["GEMINI.md", "AGENTS.md"]
+    check = agent_hooks("check", tmp_path).stdout
+    assert "optional: 1 agent instruction files" in check and "GEMINI.md is the shared" in check

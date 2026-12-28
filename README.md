@@ -343,6 +343,7 @@ instead: see [Mac setup](docs/mac-setup.md#run-it-as-a-service).
 make install-units                        # copy units, enable + start them, enable-linger
 make install-digest                       # optional, needs gh: daily + weekly digest pages and the Digest card
 make install-agent-hooks                  # Claude Code hooks: agent-history index + safety guard
+make link-instructions                    # optional: one AGENTS.md read by every agent CLI
 make doctor                               # what this host is missing (hooks, guard, units)
 journalctl --user -fu tmux-rc             # daemon logs (replaces watching a pane)
 systemctl --user restart tmux-rc          # after a git pull or a .env change
