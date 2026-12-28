@@ -4,6 +4,7 @@ fictional one under tmp_path; no credentials file is ever written or read."""
 import contextlib
 import json
 import os
+import signal
 import sqlite3
 import stat
 import subprocess
@@ -749,6 +750,22 @@ def test_a_copy_running_on_the_target_is_never_replaced_or_resumed_twice(home, m
     assert moving(".claude-personal", replace=True, resume_existing=True).status_code == 400
 
 
+def test_a_moved_agent_has_the_session_open_in_its_wrapper_s_child(home, moving, monkeypatch):
+    assert moving(".claude-personal").status_code == 200
+    dst = home / ".claude-personal"
+    log = str(dst / f"projects/-p/{SID}.jsonl")
+    code = f"import time; f = open({log!r}); print(flush=True); time.sleep(30)"
+    wrapper = subprocess.Popen(["sh", "-c", '"$0" -c "$1"; :', sys.executable, code],  # as npm's
+                               stdout=subprocess.PIPE, start_new_session=True)
+    try:
+        wrapper.stdout.readline()
+        monkeypatch.setattr(T, "pane_pid", lambda _id: str(wrapper.pid))
+        assert STARTED(S._pane_session("%9", "1", SID)[1], dst, "%1", opened=True)
+    finally:
+        os.killpg(wrapper.pid, signal.SIGKILL)
+        wrapper.wait()
+
+
 def test_a_bind_mounted_alias_of_its_own_dir_is_refused(home, moving, monkeypatch):
     monkeypatch.setattr(accounts.Path, "samefile", lambda *_: True)  # one dir, two mounts
     r = moving(".claude-personal", replace=True)
@@ -908,7 +925,9 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
     monkeypatch.setattr(S, "_started", lambda *_, opened=False: not opened)  # never opened it
-    assert send(close=True).json()["closed"] is False
+    assert send(close=True).json() == {"ok": True, "pane_id": "%42", "copied": [],
+                                       "closed": False, "started": False}
+    assert moving(".claude-personal", ask="Rewrite the copy").status_code == 400  # no note
     monkeypatch.setattr(S, "_started", lambda *_: False)  # the agent never shows as running
     assert send(close=True).status_code == 500 and kills == [("%9", "1")]
 

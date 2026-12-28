@@ -309,7 +309,6 @@ class HandoffPreviewBody(HandoffBody):
 
 class HandoffLaunchBody(HandoffBody):
     brief: str = Field(max_length=20_000)
-    close: bool = False  # close the source window once the new agent has started
 
 
 class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likewise
@@ -2677,13 +2676,14 @@ def _started(s, target: Path, pane_id: str, opened: bool = False) -> bool:
     """Whether the moved agent shows as running on `target` within MOVE_START_S, or with
     `opened` has the session open (accounts.running): in the window's own process alone, so a
     slow start never rescans every process on the box."""
-    pids = [pid] if (pid := tmux.pane_pid(pane_id)) else []
+    pid = tmux.pane_pid(pane_id)  # with `opened`, its tree too: npm's Codex holds it in a child
     deadline = time.monotonic() + MOVE_START_S
-    while not accounts.running(s, target, pids, opened):
+    while not (pid and accounts.running(s, target, [*tmux.processes(pid)] if opened else [pid],
+                                        opened)):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
-    return bool(pid and tmux.proc_stat(pid)) and tmux.pane_pid(pane_id) == pid  # its own, alive
+    return bool(tmux.proc_stat(pid)) and tmux.pane_pid(pane_id) == pid  # its own, alive
 
 
 @app.post("/api/panes/{pane_id}/move")
@@ -2724,8 +2724,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
     if body.close and not body.agent_token:  # only a sheet's binding can tell its pane changed
         _refuse(request, "move_session", detail, 400, "closing needs the sheet's agent and account")
-    if "\0" in body.ask:  # it rides the note's command line
-        _refuse(request, "move_session", detail, 400, "the next step must be plain text")
+    if "\0" in body.ask or (body.ask.strip() and to == s.harness):  # it rides the note
+        _refuse(request, "move_session", detail, 400,
+                "a next step goes only to the other agent, as plain text")
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     path = tmux.session_path(pane.session)
@@ -2775,12 +2776,14 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
-    closed = body.close and _started(moved, target, new, opened=True) and _close_source(
-        request, pane.id, body)  # only once it has the session open: a resume can be refused
-    return {**_opened(new), "copied": copied, "closed": closed}
+    # Closed only once it has the session open: a resume can still be refused. Not open yet
+    # (or exited): reported as not started, so the sheet asks to check before closing.
+    opened = body.close and _started(moved, target, new, opened=True)
+    return {**_opened(new), "copied": copied, "closed": opened and _close_source(
+        request, pane.id, body), **({"started": opened} if body.close else {})}
 
 
-def _close_source(request: Request, pane_id: str, body: MoveBody | HandoffLaunchBody) -> bool:
+def _close_source(request: Request, pane_id: str, body: MoveBody) -> bool:
     """Close the window the work was sent from, if asked, once its successor has started: by
     exact id and birth (_kill_window's guard and audit), while it still holds the agent,
     conversation and account it was sent from. Whether it closed; a pane changed since leaves
@@ -2935,8 +2938,7 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
 @app.post("/api/panes/{pane_id}/handoff")
 def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
     """Start the target agent on the reviewed brief, in a new window of the same session and
-    cwd. The source pane is left as it is, unless `close` asks to close its window once the
-    new agent has started (_close_source)."""
+    cwd. The source pane is left as it is."""
     detail, name = f"agent={body.agent}", handoff.label(body.agent)
     try:
         profile = _handoff_profile(body)
@@ -2961,8 +2963,7 @@ def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
         _audit(request, "handoff", new, f"from={pane.id} {detail}", outcome="error: agent exited")
         raise HTTPException(500, f"{name} exited immediately and did not start")
     _audit(request, "handoff", new, f"from={pane.id} {detail} status={status}")
-    closed = status == "started" and _close_source(request, pane.id, body)  # pending: not yet
-    return {**_opened(new), "started": status == "started", "closed": closed}
+    return {**_opened(new), "started": status == "started"}
 
 
 @app.post("/api/panes/{pane_id}/exit")

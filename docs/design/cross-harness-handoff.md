@@ -59,11 +59,14 @@ and for when the full move is unavailable or fails.
   conversation and account (its real path); if any differs by then, nothing is sent or opened.
 - **Transcripts are untrusted.** The prompt marks them as data, and the evidence can't close its
   own data block early. The reviewed brief is the only thing the target receives.
-- **The source pane is left alone** unless the person ticks "Close this window after it
-  starts" on the last step. Then the server closes its window by exact id and birth, the
-  same guarded and audited path as the Close menu item, and only once the new agent is
-  confirmed running; a failed or still-pending start closes nothing. Typing `/exit` is never
-  used: it could submit a draft left in the pane.
+- **The source pane is left alone** unless, with Full transcript, the person ticks "Close this
+  window after it starts". Then the server closes its window by exact id and birth, the same
+  guarded and audited path as the Close menu item, once the new agent's own process has the
+  session open (its registration or an open transcript) and the source still holds the agent,
+  conversation and account the sheet showed. A refused resume, a slow start or a changed
+  source closes nothing. AI Handoff and Paste offer no close: a fresh conversation gives the
+  server nothing to prove the brief was taken up (a trust prompt or late startup error looks
+  the same as a running agent). Typing `/exit` is never used: it could submit a draft.
 - **Full transcript takes an optional next step.** "What should it do next?" goes after the
   move's own note in the resumed agent's opening prompt, in place of "wait for a reply", so the
   person can steer the new agent (rewrite this copy, say) with the whole history behind it. It

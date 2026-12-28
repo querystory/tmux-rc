@@ -278,8 +278,9 @@ conversation to Codex, or a Codex one to Claude Code, on one of the other agent'
 accounts. It uses the account move's endpoint and guarantees (one request bound to the
 incarnation and session, one move at a time, the PATH check, a new window in the same session
 and cwd, the audit); only what lands on the target differs. After either method the old window is
-closed by hand, or by the server once the new agent has started if the person ticked "Close
-this window after it starts" (see [the handoff's safety notes](cross-harness-handoff.md#safety)).
+closed by hand, or, after Full transcript, by the server once the new agent has the session open,
+if the person ticked "Close this window after it starts" (see
+[the handoff's safety notes](cross-harness-handoff.md#safety)).
 
 The target gets the conversation itself: no summary is written for the move. What Claude
 Code had already compacted arrives as Claude's own summary of it (below). Otherwise the
