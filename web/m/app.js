@@ -270,8 +270,8 @@ function reconcile(parent, values, keyOf, build, update) {
 // with what the app did meanwhile. The list is the sidebar's on a wide screen. A stutter with none of the
 // marked work in it may be the phone painting, so the report also tells what could keep it painting: what
 // animates as it stutters (CSS and script animations, and the working logos animated inside their SVG) and
-// whether Reduce Motion is on, which stills most of it; whether a Live voice call is on; which of the list's nodes changed; and the elements
-// with a box styled as their own layer (fixed, sticky, blurred behind, will-change), seen or scrolled away.
+// whether Reduce Motion is on, which stills most of it; whether a Live voice call is on; which of the list's nodes changed; and how many
+// elements with a box are styled as their own layer, by kind (fixed, sticky, blurred behind, will-change), seen or scrolled away.
 // Safari tells nothing of Low Power Mode or heat, but frames over ms gives the frame rate (30 in Low Power Mode).
 // `up` is the time since the page loaded; the journal's own times place a report against daemon restarts.
 const sessionList = () => $(WIDE.matches ? "side-list" : "pane-list");
@@ -292,6 +292,7 @@ const jank = jankProbe({ send: (line) => reportError("jank", { message: line }),
     // the value after it being the next write's old value, or the current one for the last.
     const current = (r) => r.type === "attributes" ? r.target.getAttribute(r.attributeName) : r.target.data;
     const seen = new MutationObserver((records) => {
+      const start = performance.now();
       count(records.length);
       const after = new Map(); // target, then attribute: the value the next write found
       for (const r of records.reverse()) { // grouped later, so the order is free
@@ -300,6 +301,7 @@ const jank = jankProbe({ send: (line) => reportError("jank", { message: line }),
         after.set(r.target, was.set(key, r.oldValue));
         changed.push(`${key}${same ? "=" : ""} ${named(r.type === "characterData" ? r.target.parentElement : r.target)}`);
       }
+      jank.mark("changes", start, `${records.length}`); // the probe's own cost
     });
     seen.observe(scrolledList = sessionList(), { childList: true, subtree: true, characterDataOldValue: true, attributeOldValue: true });
     return () => { count(seen.takeRecords().length); seen.disconnect(); };
