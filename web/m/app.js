@@ -327,7 +327,8 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
 // A spent offer leaves Restore: Back to where its button opened it from while nothing has happened since
 // (restoreFresh), so nothing can be ahead of it; else it turns into the dashboard in place, so Forward still leads on.
 let restoreFresh = false;
-function leaveRestore() { if (page === "restore") restoreFresh ? closePage() : navigate(null, "dashboard", { mode: "replace" }); }
+// A page closing over it (its URL not yet cleared) settles first: the route that follows leaves then.
+function leaveRestore() { if (page === "restore" && (viewer.open || !parseHash(location.hash).open)) restoreFresh ? closePage() : navigate(null, "dashboard", { mode: "replace" }); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon, unseen: () => unseen() });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
