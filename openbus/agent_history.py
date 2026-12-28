@@ -119,7 +119,7 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
         return None
     # As the binary's validID, which refuses the whole call over one id it rejects.
     session_ids = [s for s in session_ids if isinstance(s, str) and 0 < len(s) <= 128
-                   and s.isascii() and s.replace("-", "").replace("_", "").isalnum()]
+                   and s.isascii() and all(c.isalnum() or c in "-_" for c in s)]
     if not session_ids:
         return {}
     env = _every_account()
