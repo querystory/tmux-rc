@@ -911,13 +911,14 @@ def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False) -> i
 def _drawn_row(line: str) -> tuple[bool, str]:
     """A widget row: whether it opens on a ❯/› highlight marker, and its text without
     the marker, frame bars or padding."""
-    row = line.strip(" │")
+    row = line.strip(" \t\xa0│┃╎")
     return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip()
 
 
 def _holds(row: str, label, rows: list) -> bool:
     """Whether a drawn row (its "N. " number dropped or kept) is the model's `label`: it
-    holds the label, or the label wraps past its end (and the row is no other row whole)."""
+    holds the label, or the label wraps past its end (and the row is no other row whole;
+    the caller checks the whole label is on screen)."""
     num, _, rest = row.partition(". ")
     return isinstance(label, str) and bool(label) and any(
         label in t or (t and t not in rows and label.startswith(t))
@@ -1567,23 +1568,29 @@ def classify(  # noqa: PLR0913
         # model's label (Claude's trust dialog highlights No while the model reads Yes; a
         # Codex picker's "(current)" row was read as the highlight); else none binds.
         below = (found := asked and _occurrences(asked, visible, row=True)) and found[-1].end()
-        shown = [_drawn_row(r) for r in visible[below or 0:].split("\n")]
+        tail = visible[below or 0:]
+        shown = [_drawn_row(r) for r in tail.split("\n")]
         pointer = next((s for m, s in shown if m), None)
         rows = rows if isinstance(rows, list) else []
-        held = [i for i, r in enumerate(rows) if pointer is not None and _holds(pointer, r, rows)]
+        # Every row drawn whole behind its own number, the number opening its row ("11."
+        # is no row 1): the walk presses a row's digit instead of counting moves from
+        # `selected` (a cursor list keeps its digits only where a digit moves the highlight,
+        # or does nothing), and checks the digit's work against the marker's row number.
+        numbered = bool(rows) and all(
+            _quoted(f"{i}. {r}", tail) and any(s.startswith(f"{i}. ") and _holds(s, r, rows)
+                                               for _, s in shown)
+            for i, r in enumerate(rows, 1))
+        num = (pointer or "").partition(". ")[0]
+        pointed = int(num) - 1 if numbered and num.isdigit() and 0 < int(num) <= len(rows) else None
         marked = (type(selected) is int and 0 <= selected < len(rows)
-                  and _quoted(rows[selected], visible) and (pointer is None or selected in held))
-        # Every row drawn behind its own number: the walk presses a row's digit instead of
-        # counting moves from `selected` (a cursor list keeps its digits only where a digit
-        # moves the highlight, or does nothing), so it binds without a confirmed highlight,
-        # and checks the digit's work against the row the marker is on (`pointed`).
-        numbered = bool(rows) and all(any(s.startswith(f"{i}. ") and _holds(s, r, rows)
-                                          for _, s in shown) for i, r in enumerate(rows, 1))
+                  and _quoted(rows[selected], visible)
+                  and (pointer is None or (selected == pointed if numbered
+                                           else _holds(pointer, rows[selected], rows))))
         if numbered:  # and a reading the marker contradicts is no anchor for the walk
             question["numbered"] = True
             question["selected"] = selected if marked else None
-            if len(held) == 1:
-                question["pointed"] = held[0]
+            if pointed is not None:
+                question["pointed"] = pointed
         if asked and (numbered or marked) and (digest := picker_digest(text, asked)):
             question["picker"] = digest
     if isinstance(question, dict):

@@ -238,6 +238,17 @@ def test_a_codex_marker_binds_only_the_row_it_marks_unless_every_row_is_numbered
     wrapped = plain.replace("Extra dark", "Extra dark, nearly\n  charcoal")
     long_rows = [*rows[:2], "Extra dark, nearly charcoal"]
     assert _cursor(wrapped, asked, long_rows, 2, CODEX_PANE)["picker"] == _seen(wrapped, asked)
+    # The marker row's number names it, though "Dark" is inside "Extra Dark" too.
+    dark = "  Pick one\n\n  1. Dark\n› 2. Extra Dark\n\n  ↑↓ move · enter choose"
+    read = _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)
+    assert read["selected"] is None and read["pointed"] == 1
+    # A label longer than its row is a wrap only where the rest of it is on screen too.
+    back = dark.replace("Dark", "Back")
+    assert "numbered" not in _cursor(back, "Pick one", ["Back up files", "Extra Back"], 0,
+                                     CODEX_PANE)
+    # A framed row's marker still marks it: the reading of the other row does not bind.
+    framed = "  Pick one\n\n┃ ❯ No   ┃\n┃   Yes  ┃\n\n  enter confirm"
+    assert "picker" not in _cursor(framed, "Pick one", ["No", "Yes"], 1, CODEX_PANE)
 
 
 @pytest.mark.usefixtures("sent")

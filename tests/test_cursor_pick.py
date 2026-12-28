@@ -445,6 +445,30 @@ CASES = [
         {"sent": ["3", "Enter"], "selected": 2, "notes": []},
     ),
     (
+        # Row 10 has no digit: the arrows walk from the marker's row, not the misread.
+        "past row 9 the arrow walk anchors on the marker's row",
+        {"options": [*SIX, "seven", "eight", "nine", "ten"], "selected": 0, "misread": None,
+         "numbered": True, "keymap": NO_SEARCH_KM, "reads": True},
+        "ten", 9,
+        {"sent": [*["Down"] * 9, "Enter"], "selected": 9, "notes": []},
+    ),
+    (
+        # The refusal's reparse puts the two "blue" rows where neither is the tapped one.
+        "a refused digit stops once its row's text names two rows",
+        {"options": ["red", "blue", "green", "blue"], "selected": 0, "numbered": True,
+         "keymap": NO_SEARCH_KM, "reads": True, "refuse_text": True, "reorder_on_refuse": True},
+        "blue", 1,
+        {"sent": [], "selected": 0, "notes": 1},
+    ),
+    (
+        # Codex's /model picker commits on the digit itself: the picker goes, nothing follows.
+        "a digit that commits its row sends nothing after it",
+        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True, "close_after": 1},
+        "two", 1,
+        {"sent": ["2"], "selected": 1, "notes": []},
+    ),
+    (
         # Unnumbered: a misread first frame sends one wrong move, and the next parse's
         # reading re-anchors the walk, which comes back to the row.
         "a misread anchor is corrected by the next frame's reading",
@@ -572,7 +596,7 @@ function fake(spec) {{
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}
-      return ok && spec.reads ? {{ picker: digest() }} : ok;
+      return ok && spec.reads ? {{ picker: p.open ? digest() : null }} : ok;
     }},
     note: (m) => p.notes.push(m),
   }};
