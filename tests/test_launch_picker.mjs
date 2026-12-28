@@ -65,19 +65,28 @@ test("a default still saving stays held, in a reopened sheet too, until it lands
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
     const page = await open(api);
+    const personal = "~/.claude-personal";
     let land, sent;
     await page.route("**/api/accounts/default", async (route) => { sent = route.request().postDataJSON(); await new Promise((r) => { land = r; }); await route.continue(); });
     const box = page.locator("#launch-dialog [data-default-for=claude]");
     const toCi = async () => { await page.click('#launch-choices button[data-provider="claude"]'); await page.selectOption("#launch-session", "ci"); };
     await toCi();
+    await page.click(`#launch-dialog .acct-pick button[data-dir="${personal}"]`);
     await box.check();
     assert.equal(await box.isDisabled(), true);
     await page.click("#close-launch");
     await openSheet(page);
     await toCi();
     assert.deepEqual([await box.isDisabled(), await box.isChecked()], [true, true], "reopened mid-save");
-    assert.deepEqual(sent, { session: "ci", dir: "~/.claude", provider: "claude" });
+    assert.deepEqual(sent, { session: "ci", dir: personal, provider: "claude" });
+    // The save lands: the next accounts read has ci on personal (the demo keeps no defaults of its own).
+    await page.route("**/api/accounts", async (route) => {
+      const response = await route.fetch(), json = await response.json();
+      json.sessions.ci = { ...json.sessions.ci, claude: personal };
+      await route.fulfill({ response, json });
+    });
     land();
     await page.waitForFunction(() => !document.querySelector("#launch-dialog [data-default-for=claude]").disabled);
+    assert.deepEqual([await box.isChecked(), (await shown(page)).pick], [true, personal], "the saved default shows");
   } finally { await api.close(); }
 });
