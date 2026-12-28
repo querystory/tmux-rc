@@ -106,10 +106,11 @@ test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", a
 test("a PR the pane says merged is its plain row, whatever the export said before", async () => {
   globalThis.document ??= { hidden: false, addEventListener() {} };
   const href = "https://github.com/example-org/shop-api/pull/9", asked = [];
-  const { entry } = setupPrEntries({ request: async (url) => { asked.push(url); return { prs: [{ url: href, state: "ready", size: { all: [3, 1] } }], complete: true }; }, repaint() {} });
+  const { entry, forget } = setupPrEntries({ request: async (url) => { asked.push(url); return { prs: [{ url: href, state: "ready", size: { all: [3, 1] } }], complete: true }; }, repaint() {} });
   entry({ href, text: "Retry", state: "Open" }, {});
   await new Promise((done) => setTimeout(done, 10));
   assert.equal(entry({ href, text: "Retry", state: "Open" }, {}).state, "ready"); // the export's, cached
+  forget(); // due to be asked again: a merged row must not ask
   const row = entry({ href, text: "Retry", state: "Merged" }, { files: [["a.py", 3, 1]] });
   await new Promise((done) => setTimeout(done, 10));
   assert.deepEqual([row.label, row.state, row.files, asked.length], ["Merged", undefined, 0, 1]);
