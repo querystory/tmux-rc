@@ -253,7 +253,7 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     assert [transcript.mentions(pane, SID, n, GARDEN) for n in (18, 23)] == [False, False]
     path.unlink()
     transcript._named.clear()
-    path.write_text(_line("4180 rows, 12/418/2026 " * 200_000))  # a huge result costs its length
+    path.write_text(_line("4180 rows, 12/418/2026, x/issues/418 " * 100_000))  # costs its length
     started = time.monotonic()
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     assert time.monotonic() - started < 10
@@ -286,6 +286,7 @@ def test_a_number_another_repository_is_named_with_is_that_ones(homes):
             (["review #4", "branch example-org/seed-swap#4-backup"], True),
             (["review #4", "example-org/seed-swap#4.2 is out"], True),
             (["review #4", "https://github.com/example-org/seed-swap/issues/4"], True),
+            (["#4", "https://github.com/example-org/issues/pull/4"], False),
             (["review #4 next", "opened PR #4"], True),
             (["seed-swap PR #4 is in", "example-org/garden#4 too"], True),
             (["see\nhttps://github.com/example-org/seed-swap/pull/4", "and #4"], False),

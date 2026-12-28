@@ -468,7 +468,7 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
             if _alone(text, want.decode()):
                 names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
                                 if int(m[3]) == number and _ends(text, m.end())
-                                and "/issues/" not in m[0])}
+                                and not m[0].endswith(f"/issues/{m[3]}"))}
                 if repo in names:
                     break
     else:
@@ -525,7 +525,7 @@ def _alone(text: str, number: str) -> bool:
         if ((_ends(text, end) or (before[-1:] == "#" and text[end:end + 1] == "/"))
                 and not (before[-1:] and (before[-1] in _WORD or before[-1].isdigit()))
                 and not (before[-1:] in (".", ":", "/") and before[:1].isdigit())
-                and not text[:at].endswith("/issues/")):  # an issue, not a PR
+                and not text.endswith("/issues/", 0, at)):  # an issue, not a PR
             return True
         at = text.find(number, at + 1)
     return False
