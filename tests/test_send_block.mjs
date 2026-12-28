@@ -41,10 +41,21 @@ test("overlapping sends' warnings share the bar, each with its own named button,
   buttons[0].onclick();
   assert.deepEqual(retried, ["%1"]);
   sandbox.warn("%1"); // its send starts
+  sandbox.warn(); // another pane opens
   assert.equal(said(), "Build (b, %2): Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
   sandbox.notice("Copied");
   sandbox.warn("%3", "Docs", "Nothing was sent.");
   assert.equal(said(), "Docs: Nothing was sent.");
+});
+
+test("a cursor pick waits for another pane's pick before it opens its pane", async () => {
+  const navigated = [], noticed = [], pane = { pane_id: "%2", question: { prompt: "Pick", answer_style: "cursor" } };
+  const sandbox = { panes: [pane], active: "%1", sending: new Map(), offersOf: () => [], rawNeedsYou: () => true,
+    isAnswered: () => false, hold: () => () => {}, questionKey: (q) => q.prompt, navigate: (id) => navigated.push(id),
+    notice: (said) => noticed.push(said), picking: () => true, BUSY: "busy", answerBody() {}, pickCursorRow() {} };
+  vm.runInNewContext(`${cut(read("m/app.js"), "async function answer(", "// A brand-new session")} this.answer = answer;`, sandbox);
+  await sandbox.answer("%2", "Yes", 0);
+  assert.deepEqual([navigated, noticed], [[], ["busy"]]);
 });
 
 // The wide layout's case: a sidebar card's Reply goes while the open pane's message is still out.
