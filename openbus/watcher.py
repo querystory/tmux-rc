@@ -1099,9 +1099,9 @@ class Watcher:
             panes = tmux.dedupe_grouped(rows)
         if self._control:
             self._control.watch(panes)
-        # Terminals on two sessions compete for focus by who typed last, which no
-        # notification reports: then focus is polled even with control mode.
-        self._competing = len({p.session for p in panes if p.is_attached}) > 1
+            # Terminals on two sessions compete for focus by who typed last, which no
+            # notification reports: then focus is polled even with control mode.
+            self._competing = len({p.session for p in panes if p.is_attached}) > 1
         if history_server and self._checkpoints is None:
             self._load_checkpoints(history_server, None if self.target else panes)
         self._server = server
