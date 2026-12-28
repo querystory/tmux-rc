@@ -3,21 +3,19 @@
 // how often you stepped in. Folded until opened, since the daemon writes it then
 // (openbus/report.py), and written again once the pane goes quiet while it is open.
 import { esc, isRunning } from "/m/pane-model.js";
-import { chip, prRow, prWord } from "/m/stale.js";
+import { chip, plural, prRow, prWord, unknown, unread } from "/m/stale.js";
 
 const SHOWN = 4; // the PRs listed before "Show all": what still needs someone comes first
 const AGENTS = { claude: "Claude", codex: "Codex" };
-const unknown = (why) => `<span class="muted">Can't tell: ${esc(why)}</span>`;
-const plural = (n, word) => `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`;
 const cell = (label, body) => `<div><span class="stale-k">${label}</span>${body}</div>`;
 
 function became(prs, licon, all) {
   if (!prs.length) return unknown("no pull request is linked to this session.");
-  const count = (word) => prs.filter((p) => prWord(p) === word).length, unread = count(undefined);
+  const count = (word) => prs.filter((p) => prWord(p) === word).length, none = unread(prs);
   const states = ["Merged", "Closed", "Open", "Draft"].filter(count).map((w) => `${count(w).toLocaleString()} ${w.toLowerCase()}`);
   const line = prs.length > 1 && states.length ? `<p>${states.join(", ")}</p>` : "";
   const took = (p) => (p.by ? `<div class="report-by"><small>Its work moved to</small>${prRow(p.by, licon)}</div>` : "");
-  return `${line}${unread ? `<p>${unknown(`GitHub gave no state for ${plural(unread, "pull request")}.`)}</p>` : ""}
+  return `${line}${none && `<p>${none}</p>`}
     ${(all ? prs : prs.slice(0, SHOWN)).map((p) => prRow(p, licon) + took(p)).join("")}
     ${prs.length > SHOWN ? `<button type="button" class="stale-more" data-all>${all ? "Show fewer" : `Show all ${prs.length.toLocaleString()}`}</button>` : ""}`;
 }
@@ -32,7 +30,7 @@ export function reportHtml(r, { licon, working = false, all = false }) {
     ${cell("You stepped in", r.stepped_in == null ? unknown("your messages to this session aren't indexed.") : r.stepped_in ? `${plural(r.stepped_in, "message")} after your first${since && `,${since}`}` : "Not once after your first message")}</div>`;
 }
 
-export function setupReport({ mount, request, slow, licon }) {
+export function setupReport({ mount, live = (paint) => paint(), request, slow, licon }) {
   let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", loads = 0;
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
@@ -58,7 +56,7 @@ export function setupReport({ mount, request, slow, licon }) {
     let next = got, why = "";
     try { next = await request(`/api/panes/${encodeURIComponent(pane.pane_id)}/report?birth=${encodeURIComponent(pane.birth)}`, {}, slow); }
     catch (err) { why = err.detail || err.message; }
-    if (asked === ask && mine === loads) { got = next; error = why; render(); }
+    if (asked === ask && mine === loads) { got = next; error = why; live(render); }
   }
   button.onclick = () => { open = !open; if (open) { error = ""; load(); } else asked = ""; render(); };
   body.addEventListener("click", (e) => { if (e.target.closest("[data-all]")) { all = !all; render(); } });

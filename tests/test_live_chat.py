@@ -15,9 +15,27 @@ import pytest
 import openbus.live as L
 import openbus.live_chat as C
 import openbus.live_providers as P
-from tests.test_live_mode import _Watcher
+from openbus.watcher import Watcher
+from tests.test_live_mode import _ScriptedWS, _Watcher
 
 _FLASH = P._CHAT_DEFAULT[0]
+
+
+def _type(text, pane_id="%1"):
+    """A scripted step that types into a pane."""
+    return "", [("type_in_pane", {"pane_id": pane_id, "text": text})]
+
+
+def _find(reply="", query="x"):
+    """A scripted step that searches for a session."""
+    return reply, [("find_sessions", {"query": query})]
+
+
+@pytest.fixture
+def no_history(monkeypatch):
+    """Agent history is offered, and every search finds nothing."""
+    monkeypatch.setattr(L.agent_history, "offered", lambda: True)
+    monkeypatch.setattr(L.agent_history, "resolve", lambda q: [])
 
 
 class _Fake(C._Chat):
@@ -99,10 +117,8 @@ def test_a_plain_reply_is_one_request_and_a_turn(monkeypatch):
     assert audits == []
 
 
-def test_a_tool_result_goes_back_until_the_model_answers_in_text(monkeypatch):
-    monkeypatch.setattr(L.agent_history, "offered", lambda: True)
-    monkeypatch.setattr(L.agent_history, "resolve", lambda q: [])
-    s = _Fake([("", [("find_sessions", {"query": "trust copy"})]), ("None found.", [])])
+def test_a_tool_result_goes_back_until_the_model_answers_in_text(monkeypatch, no_history):
+    s = _Fake([_find(query="trust copy"), ("None found.", [])])
     frames, audits, _ = _turn(s, "find my codex session", monkeypatch)
     assert s.history == [
         ("user", "find my codex session"),
@@ -117,7 +133,7 @@ def test_a_tool_result_goes_back_until_the_model_answers_in_text(monkeypatch):
 
 @pytest.mark.parametrize("ok", [True, False])
 def test_a_pane_change_waits_for_send_or_cancel(monkeypatch, ok):
-    s = _Fake([("", [("type_in_pane", {"pane_id": "%1", "text": "rebase"})]),
+    s = _Fake([_type("rebase"),
                ("Sent." if ok else "Left it.", [])])
     frames, audits, typed = _turn(s, "tell work to rebase", monkeypatch, ok=ok)
     kinds = [f["type"] for f in frames]
@@ -131,8 +147,6 @@ def test_a_new_message_supersedes_an_unanswered_card(monkeypatch):
     """Typing instead of tapping Send/Cancel must not leave the turn stuck on the card with
     the new message queued silently behind it: the card is declined as superseded, the
     model is told why, and the new message is answered as its own turn."""
-    from tests.test_live_mode import _ScriptedWS
-
     s = _Fake([("", [("type_in_pane", {"pane_id": "%1", "text": "rebase"}),
                      ("press_key", {"pane_id": "%1", "key": "Enter"})]),
                ("Left it.", []), ("Got it.", [])])
@@ -174,8 +188,6 @@ def test_a_new_message_supersedes_an_unanswered_card(monkeypatch):
 
 def test_a_card_already_tapped_is_not_superseded():
     """A Send tapped just before the message, its turn still unwinding, stands."""
-    from tests.test_live_mode import _ScriptedWS
-
     meter = L._Meter("s", "a", _FLASH, text=True)
 
     async def go():
@@ -230,8 +242,10 @@ def test_gemini_wire_shapes(monkeypatch):
     answers go back as function responses in one user turn."""
     t = C.llm.genai_types()
     fc = t.FunctionCall(id="f1", name="find_sessions", args={"query": "x"})
+    bare = t.FunctionCall(id="f2", name="read_scratch")  # its arguments left out: None
     content = t.Content(role="model", parts=[t.Part(text="looking", thought=True),
-                                             t.Part(text="Looking."), t.Part(function_call=fc)])
+                                             t.Part(text="Looking."), t.Part(function_call=fc),
+                                             t.Part(function_call=bare)])
     usage = Ns(prompt_token_count=100, cached_content_token_count=40,
                candidates_token_count=7, thoughts_token_count=3)
     seen = {}
@@ -249,13 +263,15 @@ def test_gemini_wire_shapes(monkeypatch):
         "image/png", b"PNG", "find it")
     reply, calls, split = asyncio.run(s._complete())
     assert (reply, split) == ("Looking.", P.Split(60, 10, 0, 0, 40, 0))
-    assert [(c.id, c.name, c.args) for c in calls] == [("f1", "find_sessions", {"query": "x"})]
+    assert [(c.id, c.name, c.args) for c in calls] == [("f1", "find_sessions", {"query": "x"}),
+                                                       ("f2", "read_scratch", {})]
     assert seen["model"] == "gemini-3-flash-preview" and s.history[-1] is content
-    s._results([(calls[0], {"status": "ok"})])
-    (part,) = s.history[-1].parts
+    s._results([(calls[0], {"status": "ok"}), (calls[1], {"status": "ok", "pages": []})])
+    parts = s.history[-1].parts  # both answers, in one user turn
     asyncio.run(s._complete(tools=False))
     assert seen["cfg"].tool_config.function_calling_config.mode == "NONE"
-    assert (part.function_response.id, part.function_response.response) == ("f1", {"status": "ok"})
+    assert [(p.function_response.id, p.function_response.response) for p in parts] == [
+        ("f1", {"status": "ok"}), ("f2", {"status": "ok", "pages": []})]
 
 
 def test_claude_wire_shapes():
@@ -289,11 +305,9 @@ def test_claude_wire_shapes():
     assert seen["tool_choice"] == {"type": "none"}
 
 
-def test_a_model_that_never_stops_calling_tools_answers_without_them(monkeypatch):
+def test_a_model_that_never_stops_calling_tools_answers_without_them(monkeypatch, no_history):
     """The last step offers no tools, so the turn ends on an answer, not a dead end."""
-    monkeypatch.setattr(L.agent_history, "offered", lambda: True)
-    monkeypatch.setattr(L.agent_history, "resolve", lambda q: [])
-    s = _Fake([("", [("find_sessions", {"query": "x"})])] * (C.STEPS - 1) + [("None.", [])])
+    s = _Fake([_find()] * (C.STEPS - 1) + [("None.", [])])
     frames, audits, _ = _turn(s, "loop", monkeypatch)
     assert len(audits) == C.STEPS - 1 and not s.script
     assert s.offered == [True] * (C.STEPS - 1) + [False]
@@ -301,10 +315,8 @@ def test_a_model_that_never_stops_calling_tools_answers_without_them(monkeypatch
     assert s.history[-2] == ("user", C._LAST)
 
 
-def test_a_call_after_tools_are_withdrawn_is_refused_not_run(monkeypatch):
-    monkeypatch.setattr(L.agent_history, "offered", lambda: True)
-    monkeypatch.setattr(L.agent_history, "resolve", lambda q: [])
-    s = _Fake([("", [("find_sessions", {"query": "x"})])] * C.STEPS)
+def test_a_call_after_tools_are_withdrawn_is_refused_not_run(monkeypatch, no_history):
+    s = _Fake([_find()] * C.STEPS)
     frames, audits, _ = _turn(s, "loop", monkeypatch)
     assert len(audits) == C.STEPS - 1 and not s.script
     assert s.history[-2:] == [("results", [("find_sessions", "rejected")]), ("model", C._DONE, [])]
@@ -317,7 +329,7 @@ def test_an_empty_response_still_answers_the_turn(monkeypatch):
 
 
 def test_quiet_after_acting_is_asked_once_for_the_outcome(monkeypatch):
-    s = _Fake([("", [("type_in_pane", {"pane_id": "%1", "text": "go"})]), ("", []),
+    s = _Fake([_type("go"), ("", []),
                ("Told it to go.", [])])
     frames, _, typed = _turn(s, "tell it to go", monkeypatch, ok=True)
     assert typed and _said(frames) == ["Told it to go."]
@@ -325,27 +337,23 @@ def test_quiet_after_acting_is_asked_once_for_the_outcome(monkeypatch):
 
 
 def test_still_quiet_after_acting_shows_no_placeholder(monkeypatch):
-    s = _Fake([("", [("type_in_pane", {"pane_id": "%1", "text": "go"})]), ("", []), ("", [])])
+    s = _Fake([_type("go"), ("", []), ("", [])])
     frames, _, typed = _turn(s, "tell it to go", monkeypatch, ok=True)
     assert typed and _said(frames) == [] and not s.script  # asked once, not again
     assert s.history[-1] == ("model", C._DONE, [])  # the next turn doesn't answer _OUTCOME
     assert frames[-1]["type"] == "turn_complete"
 
 
-def test_a_turns_replies_stay_apart_when_the_client_joins_them(monkeypatch):
-    monkeypatch.setattr(L.agent_history, "offered", lambda: True)
-    monkeypatch.setattr(L.agent_history, "resolve", lambda q: [])
-    s = _Fake([("I'll check.", [("find_sessions", {"query": "x"})]), ("None found.", [])])
+def test_a_turns_replies_stay_apart_when_the_client_joins_them(monkeypatch, no_history):
+    s = _Fake([_find("I'll check."), ("None found.", [])])
     frames, _, _ = _turn(s, "find it", monkeypatch)
     assert "".join(_said(frames)) == "I'll check.\n\nNone found."
 
 
-def test_old_turns_are_dropped_whole_from_the_front(monkeypatch):
-    monkeypatch.setattr(L.agent_history, "offered", lambda: True)
-    monkeypatch.setattr(L.agent_history, "resolve", lambda q: [])
+def test_old_turns_are_dropped_whole_from_the_front(monkeypatch, no_history):
     s = _Fake([])
     for i in range(C.TURNS_KEPT + 3):
-        s.script = [("", [("find_sessions", {"query": "x"})]), (f"r{i}", [])]
+        s.script = [_find(), (f"r{i}", [])]
         s._inbox = asyncio.Queue()  # each turn runs on a new event loop in this harness
         _turn(s, f"t{i}", monkeypatch)
     users = [h[1] for h in s.history if h[0] == "user"]
@@ -353,39 +361,23 @@ def test_old_turns_are_dropped_whole_from_the_front(monkeypatch):
     assert s.history[0] == ("user", "t3") and len(s.history) == 4 * C.TURNS_KEPT
 
 
-class _Client:
-    """The browser end of _forward_client: hands over scripted frames, then stop."""
-
-    def __init__(self, *frames):
-        self.frames, self.sent = [*frames, {"action": "stop"}], []
-
-    async def receive_json(self):
-        return self.frames.pop(0)
-
-    async def send_json(self, obj):
-        self.sent.append(obj)
-
-
 def test_a_turn_past_the_queue_is_refused_not_held():
     """Turns wait behind a slow answer only up to TURNS_QUEUED; the next is refused (and
     flagged, so the client drops its thumbnails) instead of piling images up in memory."""
     s = _Fake([])
-    frames = [{"action": "text", "text": f"t{i}"} for i in range(C.TURNS_QUEUED + 1)]
-    ws = _Client(*frames)
+    ws = _ScriptedWS([*({"action": "text", "text": f"t{i}"} for i in range(C.TURNS_QUEUED + 1)),
+                      {"action": "stop"}])
     asyncio.run(L._forward_client(ws, s, L._Meter("s", "a", _FLASH, text=True)))
     assert s._inbox.qsize() == C.TURNS_QUEUED
     assert ws.sent[-1] == {"type": "error", "refused": True,
                            "message": "Still answering earlier turns; not sent"}
 
 
-_TYPE = ("", [("type_in_pane", {"pane_id": "%1", "text": "yes"})])
-
-
 def test_a_reconnect_restores_the_screen_transcript_as_quoted_context(monkeypatch):
     """A restart loses the history while the client still shows it, and the user answers what
     they see: "yes" must reach the model with the question it answers, as text that carries
     no call, result or approval, and the card says the context was restored."""
-    s = _Fake([_TYPE, ("Sent yes to work.", [])])
+    s = _Fake([_type("yes"), ("Sent yes to work.", [])])
     kept = s.restore([{"role": "user", "text": "which session had the oom?"},
                       {"role": "model", "text": "The rate-limit one. Want me to reopen it?"},
                       {"role": "approve", "text": "ok"}, "junk"])
@@ -409,12 +401,10 @@ def test_restored_text_is_bounded_to_its_tail():
 def test_a_bare_yes_is_the_chat_models_call_and_still_carded(monkeypatch):
     """No word list judges a reply: whether "yes" asks for an action is the chat model's
     call, and the consent card still puts what it would send before the user."""
-    s = _Fake([_TYPE, ("Sent yes to work.", [])])
+    s = _Fake([_type("yes"), ("Sent yes to work.", [])])
     frames, _, typed = _turn(s, "yes", monkeypatch, ok=True)
     assert next(f for f in frames if f["type"] == "propose")["warn"] is None
     assert typed == [("%1", "yes", True, True)]
-
-
 
 
 def _users(s):
@@ -435,8 +425,8 @@ def _focus_line(d, pane_id):
 def test_the_pane_an_action_reached_leads_the_next_turn(monkeypatch):
     """"Ask the agent" right after acting on a pane means that pane, so each turn says which
     pane the last action reached. A declined action reached nothing, so it moves nothing."""
-    s = _Fake([("", [("type_in_pane", {"pane_id": "%2", "text": "status?"})]), ("Not sent.", []),
-               ("", [("type_in_pane", {"pane_id": "%2", "text": "status?"})]), ("Sent.", []),
+    s = _Fake([_type("status?", "%2"), ("Not sent.", []),
+               _type("status?", "%2"), ("Sent.", []),
                ("Ok.", [])])
     _talk(s, monkeypatch, ("ask the shell for its status", False),
           ("send it to the shell then", True), ("thanks", None))
@@ -481,7 +471,6 @@ def test_an_open_button_moves_no_focus(monkeypatch):
     ({"prompt": "Which branch?", "answer_style": "text", "options": ["main"]}, None),
     ("a bare string", None), (None, None)])
 def test_only_a_numbered_widget_question_is_a_menu(question, menu):
-    from openbus.watcher import Watcher
     assert Watcher._question_menu({"question": question}) == menu
 
 
@@ -490,7 +479,6 @@ def test_only_a_numbered_widget_question_is_a_menu(question, menu):
 def test_a_pending_menu_shows_its_rows(menu, tail):
     block = L._pane_block({"pane_id": "%1", "question": "Run it?", "menu": menu}, None)
     assert block.splitlines()[-1] == f"PENDING QUESTION: Run it?{tail}"
-
 
 
 async def _sent_to_pane_2(s, before=None, after=None):

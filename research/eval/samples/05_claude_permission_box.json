@@ -8,7 +8,8 @@
     "waiting_on": "user",
     "question": {
       "answer_style": "menu",
-      "context": "Bash command\n\n  uv run pytest -q tests/\n  Run the daemon test suite"
+      "context": "Bash command\n\n  uv run pytest -q tests/\n  Run the daemon test suite",
+      "rows_hold": "uv run pytest -q tests/"
     },
     "headline": "Asking to run the pytest test suite"
   }
