@@ -222,26 +222,28 @@ ELSEWHERE = 409, "Open %1 first", 0, 0
     # An agent gets no words of the model's but its own /command; a shell does, all with a tap.
     ((403, "the user's own words", 0, 0), OWN),
     ((200, "real", 1, 1), {**OWN, "typed": "/compact"}),
-    ((200, "real", 1, 1), {**OWN, "typed": "long " * 400, "tool": "shell"}),
+    ((200, "real", 1, 1), {**OWN, "typed": "long " * 400, "tool": {"tool": "shell"}}),
     # Theirs, to an agent they have not picked, a shell, or what may yet be one.
-    (CARD, {"told_to": False}), (CARD, {"tool": "shell"}), (CARD, {"tool": "unknown"}),
-    (CARD, {"tool": None}),
+    (CARD, {"told_to": False}), (CARD, {"tool": {"tool": "shell"}}),
+    (CARD, {"tool": {"tool": "unknown"}}), (CARD, {"tool": {}}),
     # Captions come late: words of theirs that are not in what was typed yet stop it.
     ((403, "type it anew", 0, 0), {"relay": lambda _: "typed and more"}),
     (HUNG_UP, {"hung_up": True}), (HUNG_UP, {"hung_up": True, "typed": "", "text": "x"}),
     (HUNG_UP, {"hung_up": True, "typed": "", "text": "x", "by_hand": True})])
 def test_whether_a_message_goes_asks_or_is_refused(means, state):
-    state = {"typed": "typed", "at": "pane=%251", "tool": "claude", "body": {}, **state}
+    state = {"typed": "typed", "at": "pane=%251", "tool": {"tool": "claude"}, "body": {}, **state}
     typed, at, tool, body = (state.pop(k) for k in ("typed", "at", "tool", "body"))
     text, to = state.pop("text", typed), "%9" if at.endswith("9") else "%1"
     send, cards = through(answer=means is not CARD, typed=typed, at=f"/m/#{at}")
-    through.dive.panes["%1"]["tool"], through.dive.draft = tool, (typed or text, 0)
+    through.dive.panes = {to: {"pane_id": to, **tool}}
+    through.dive.draft = typed or text, 0
     for name, value in state.items():
         setattr(through.dive, name, value)
     got = send("POST", f"/api/panes/{to}/compose", **message(text, **body))
     assert (got.status_code, len(cards), len(through.shown)) == (means[0], *means[2:]), got.text
     assert means[1] in got.text
-    assert [text.encode() in one[2] for one in ran] == [True] * (means[1] == "real")
+    assert len(ran) == (means[1] == "real")
+    assert all(f"\r\n\r\n{text}\r\n--".encode() in one[2] for one in ran)
     assert through.shown == [typed] * means[3]  # whole
 
 
@@ -262,10 +264,10 @@ def test_what_picked_an_agent_or_was_typed_is_used_up():
         assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
     assert not cards
     # Asked for, if not sent: "tell docs" picks no one for what comes next.
-    for tool in ("claude", "shell", "unknown", None):
+    for tool in ({"tool": "claude"}, {"tool": "shell"}, {"tool": "unknown"}, {}):
         send, _ = through(answer=False, typed="typed")
         dive = through.dive
-        dive.told_to, dive.panes["%1"]["tool"] = False, tool
+        dive.told_to, dive.panes = False, {"%1": {"pane_id": "%1", **tool}}
         dive.heard("User", "tell docs", new=True)
         dive.upto = 9  # as it was typed, and then they went on
         dive.heard("User", ", and shorter", new=False)
@@ -313,7 +315,7 @@ def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
     pane = {"pane_id": "%1", "question": {"fp": "7"}}
     through.dive.panes = {"%1": pane}
     waited, kept = through.dive.unsaid, []
-    through.dive.rec.event = lambda kind, /, **fields: kept.append(fields)
+    through.dive.rec.event = lambda kind, /, **fields: kept.append({"kind": kind, **fields})
 
     async def moved(*order):
         said = await waited(*order)
@@ -322,8 +324,9 @@ def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
     monkeypatch.setattr(through.dive, "unsaid", moved)
     sent = send("POST", "/api/panes/%1/send", json={"keys": "1", "question": "7"})
     assert (sent.status_code, sent.json()["detail"]) == (409, "%1 no longer asks that")
-    assert [(r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
-        ("dive", "%1", "1", "nothing was sent: %1 no longer asks that")]
+    assert [(r["kind"], r["to"], r["words"], r["result"]) for r in kept] == [
+        ("request", "%1", "1", "nothing was sent: %1 no longer asks that")]
+    assert "no longer asks that" in through.dive.past[-1][1]
     assert not cards
     assert not ran
 
