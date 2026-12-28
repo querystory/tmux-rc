@@ -264,6 +264,25 @@ TOOLS = [
         },
     },
     {
+        "name": "snooze_pane",
+        "description": (
+            "Snooze one pane that needs the user: it leaves their Needs you list and stops "
+            "notifying until the time given, or until its question changes. The same as Snooze "
+            "on the phone; it types nothing into the pane. Call it once per pane when the user "
+            "asks to snooze, hide, mute or put off panes that need them. Leave hours out to "
+            "snooze until the question changes."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"pane_id": _PANE_ID, "ask_id": {
+                "type": "string", "description": "The ask_id in the pane's heading",
+            }, "hours": {
+                "type": "number", "description": "How long, in hours (up to 720)",
+            }},
+            "required": ["pane_id", "ask_id"],
+        },
+    },
+    {
         "name": "read_pane",
         "description": (
             "Read one pane: the end of its screen and, for a Claude or Codex agent, its last "
@@ -423,6 +442,7 @@ class Event:
     text: str | None = None
     call: ToolCall | None = None
     usage: Split | None = None
+    new_segment: bool = False  # a user transcript beginning a new utterance, where known
 
 
 # Named for how it reads at the call site (`live_providers.Unreachable`), where the
@@ -546,6 +566,7 @@ class _GeminiSession:
         )
 
     async def events(self) -> AsyncIterator[Event]:
+        fresh = True  # the next user transcript begins an utterance (after a finished one)
         while True:  # receive() ends at each turn boundary; the session outlives it
             async for r in self._s.receive():
                 if r.usage_metadata:
@@ -558,10 +579,12 @@ class _GeminiSession:
                     yield Event("audio", data=r.data)
                 sc = r.server_content
                 if sc:
-                    if sc.input_transcription and sc.input_transcription.text:
-                        yield Event(
-                            "transcript", role="user", text=sc.input_transcription.text
-                        )
+                    if heard := sc.input_transcription:  # an end marker may come without text
+                        if heard.text:
+                            yield Event("transcript", role="user", text=heard.text,
+                                        new_segment=fresh)
+                        fresh = bool(getattr(heard, "finished", False)) or (
+                            fresh and not heard.text)
                     if sc.output_transcription and sc.output_transcription.text:
                         yield Event(
                             "transcript",
@@ -819,7 +842,8 @@ class _OpenAISession:
             elif t == "response.output_audio_transcript.delta":
                 yield Event("transcript", role="model", text=ev["delta"])
             elif t == "conversation.item.input_audio_transcription.completed":
-                yield Event("transcript", role="user", text=ev.get("transcript") or "")
+                yield Event("transcript", role="user", text=ev.get("transcript") or "",
+                            new_segment=True)  # one completed utterance each
             elif t == "response.function_call_arguments.done":
                 self._owed.add(ev["call_id"])
                 yield Event(

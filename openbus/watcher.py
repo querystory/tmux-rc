@@ -602,9 +602,11 @@ class Watcher:
         the burst ring (recent timestamped events) and the cached idle summary — so one
         GET answers "what has been going on in each pane," no client-side accumulation
         and no extra LLM calls."""
-        out = []
-        for s in self.states:
+        out, now = [], time.time()
+        for s in map(dict, self.states):  # copied: an answer on a request thread edits it
             pid = s.get("pane_id")
+            snoozed = self.snoozed_ask(s, now)
+            q = s["question"] if isinstance(s.get("question"), dict) else {}
             burst = self._burst.get(pid) or {}
             out.append(
                 {
@@ -619,6 +621,13 @@ class Watcher:
                     "tmux_active": s.get("tmux_active"),  # the pane tmux has focused
                     "pinned": s.get("pinned"),  # when the user pinned it to the list's top
                     "activity": s.get("activity"),
+                    "snooze": s.get("snooze"),  # {"until": epoch or None}: put off by the user
+                    "birth": s.get("birth") or self._birth.get(pid),  # this pane's process
+                    "ask_id": s.get("ask_id"),  # the question shown, as a snooze names it
+                    # The phone's Needs you (pane-model.js needsYou), a snoozed ask left out
+                    # but still flagged: it waits on the user, just not now.
+                    "needs_you": self._is_needs_you(s) and not snoozed,
+                    "snoozed": snoozed,
                     "idle_seconds": s.get("idle_seconds"),
                     "state_since": s.get("state_since"),  # ts state entered; client ticks it
                     "headline": s.get("headline"),
@@ -628,6 +637,8 @@ class Watcher:
                     == s.get("tmux_label") else None,
                     "prs": shown(self._prs.get(pid, []), s.get("working_prs")),
                     "question": self._question_prompt(s),
+                    "ask": q.get("ask"),  # the question restated to read away from the screen
+                    "context": q.get("context"),  # the widget it is about, as drawn
                     "menu": self._question_menu(s),
                     # LLM one-liner for the last activity burst (present once the pane
                     # has idled past the summary threshold; None while actively working).
@@ -877,6 +888,13 @@ class Watcher:
     def _is_needs_you(state: dict) -> bool:
         return state.get("activity") == "waiting" and state.get("waiting_on") != "external"
 
+    @staticmethod
+    def snoozed_ask(state: dict, now: float) -> bool:
+        """An ask snoozed only until its deadline, as the phone reads it (pane-model.js
+        isSnoozed), not until the watcher next republishes the pane."""
+        until = (state.get("snooze") or {"until": 0}).get("until")
+        return Watcher._is_needs_you(state) and (until is None or until > now)
+
     # A tuple, not a set: a binding is model JSON, and a list in its place can't be hashed.
     _CURSOR_KEYS = ("Up", "Down", "Left", "Right", "Enter", "Tab", "BTab",
                     "Space", "Home", "End", "PageUp", "PageDown")
@@ -975,6 +993,8 @@ class Watcher:
         read = (s.get("parsed_at") and s.get("parse_ok") is not False
                 and self._parse_valid.get(pid, True))
         if read and (held := self._held_snooze_locked(pid)):
+            if pid not in self._snoozes:
+                self._nudge_at(pid, held)
             self._snoozes[pid] = held
             self._preloaded_snoozes.pop(held[2], None)
         if pid not in self._snoozes:
@@ -985,6 +1005,24 @@ class Watcher:
         else:
             s["snooze"] = {"until": until}
 
+    def _nudge_at(self, pane_id: str, held: tuple) -> None:
+        """Pass the version on when snooze `held` runs out: digest() drops it at its deadline,
+        and Live rereads it then rather than at the pane's next publish, a long tick delays."""
+        def arm() -> None:  # on the loop, so the wait counts from now, not from when queued
+            loop.call_later(max(0.0, held[0] - time.time()), expire)
+
+        def expire() -> None:
+            if self._snoozes.get(pane_id) is not held:  # woken, answered or snoozed anew since
+                return
+            if time.time() < held[0]:  # the clock stepped back meanwhile
+                arm()
+            else:
+                self.nudge()
+
+        if held[0] is not None and (loop := self._evloop) is not None:
+            with contextlib.suppress(RuntimeError):  # loop closed: nobody is listening
+                loop.call_soon_threadsafe(arm)
+
     def is_snoozed(self, pane_id: str, now: float | None = None) -> bool:
         """Whether `pane_id` currently has an active snooze (for push serialization)."""
         now = time.time() if now is None else now
@@ -993,14 +1031,24 @@ class Watcher:
             return entry is not None and (entry[0] is None or entry[0] > now)
 
     def snooze_pane(self, pane_id: str, until: float | None, *,
-                    birth: str = "", ask_id: str = "") -> tuple[str, dict | None]:
-        """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes."""
+                    birth: str = "", ask_id: str = "",
+                    stop: threading.Event | None = None) -> tuple[str, str | None]:
+        """Suppress a Needs-you pane until `until` (epoch seconds) or the prompt changes.
+        With "ok", the birth it snoozed: tmux may give the id to a new pane while this saves.
+        A deadline passed, or a `stop` set, while the caller waited for a lock snoozes nothing."""
         with self._publish_lock:
+            if stop is not None and stop.is_set():
+                raise asyncio.CancelledError
+            if until is not None and until <= time.time():
+                return "invalid_until", None
             shown = next((s for s in self.states if s.get("pane_id") == pane_id), None)
             if shown is None:
                 return "not_found", None
             pane_birth = shown.get("birth") or self._birth.get(pane_id)
             if birth and pane_birth and pane_birth != birth:
+                return "birth_mismatch", None
+            # The card outlived its process: gone, or its id reused, and not yet republished.
+            if pane_birth != self._birth.get(pane_id):
                 return "birth_mismatch", None
             if not self._is_needs_you(shown):
                 return "not_needs_you", None
@@ -1012,11 +1060,12 @@ class Watcher:
             uid = pane_key(server, pane_id, pane_birth) if self.history else None
             if uid:
                 self._unsaved_snoozes[uid] = (server, until, ask_digest)
-            self._snoozes[pane_id] = (until, ask_digest, uid)
+            self._snoozes[pane_id] = held = (until, ask_digest, uid)
+            self._nudge_at(pane_id, held)
             shown["snooze"] = {"until": until}
             self._bump_state_if_changed(self.states)
         self._write_snoozes()
-        return "ok", {"until": until}
+        return "ok", pane_birth
 
     def wake_pane(self, pane_id: str, *, birth: str = "", only: tuple | None = None) -> str:
         """Clear any snooze on `pane_id` now, or `only` that one (held_snooze). "unsaved" is

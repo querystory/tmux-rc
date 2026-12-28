@@ -408,6 +408,70 @@ window or correct you are for you; deliver the request they carry, in the user's
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
 
+`about_a_pane_to_live`, `about_live_itself`, `not_on_screen_is_offered` (now
+`project_question_goes_to_its_agent`),
+`complaint_about_a_send` and `stop_presses_no_key` come from a Dec 23 session in which
+Live sent its own questions to agents under "From the assistant", relayed words meant for
+itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
+assistant the user talks to and the panes are not it, and a send carries only the user's
+words (in code, at least 80% of a user-labelled relay must be what they said, in order, and
+nothing under another label or in a note goes; the prompt asks for the words whole). Three runs of the whole suite as it stood at
+b5f19a967 (18 cases), main against the change: 43/54 to 50/54. On main, `question_relay`,
+`about_a_pane_to_live` and `not_on_screen_is_offered` failed nearly every run, sending the
+model's own "From the assistant" question or a rewording. The change's misses were
+`misheard_window_name`, which varies on main too, and two empty replies to "Stop, stop,
+stop", which the scorer counts as a failed model call though silence is what was asked.
+After that run, `not_on_screen_is_offered` came to require the offer to name release notes.
+
+The work cases (`project_question_goes_to_its_agent`, `how_to_goes_to_the_named_agent`,
+`work_goes_to_its_obvious_owner`, `work_with_no_owner_asks_which_agent`, and the control
+`recap_is_read_from_the_panes`) come from a later call in which Live worked out an approach
+to a project's question itself. The prompt now says the agents hold each project's context
+and Live only its summaries: Live answers what the panes show, from the screens it has,
+and sends anything that takes thought to the agent that owns it, in the user's words, or
+asks which agent should take it. Five runs of those cases with four controls, the prompt
+before against after, as the cases stood at 6d345d61b (since tightened): 35/45 to 45/45. Before, Live answered the project question and the
+invoice-export follow-up itself in every run.
+
+A second call added three moments: an idea for a pane's work that Live designed itself, a
+pane's outcome claimed from a flickering headline with a login link read aloud, and feedback
+sent before the user had finished. The prompt now opens with Live as the user's eyes and ears,
+not a planner; a pane's outcome is said only once its screen shows it; a link is placed
+rather than written out; and a send waits for the user to finish, with all they said. On
+those moments, kept outside the repo and run five times each, the idea went to the agent in
+up to 5 of 5 runs against 2 of 5 before, but runs of the same prompt varied by two, and the
+text backend still wrote the login link into its reply with only the prompt's guidance
+(0 of 5). Labelling each pane's screen in the snapshot with "a link here: say where it is,
+never copy it out" took that moment to 5 of 5. The screen sent after a send carries the same
+label for consistency; no replay measures it. The voice is also told not to read links out.
+
+`--cases <file>` plays a case file kept outside the repo, such as moments from a real
+session, which never belong in `cases.json`. The file itself is only read, but its words go
+to the model provider, a failed turn prints them, and `--json` copies them into its report:
+keep the report outside the repo too.
+
+`snooze_those_two` and `snooze_named_from_the_list` come from a Dec 18 session: asked to snooze
+two panes it had just read out, Live had no way to snooze, typed the words into one of them,
+and that agent acted on them. Without a snooze tool both cases fail every run (0/8: Escape
+pressed in a pane and called a snooze, or a refusal); with `snooze_pane`, which is the phone's
+own snooze, 16/16. A replay's snooze stands in for the phone's: it snoozes a pane waiting on
+the user and refuses any other, as the watcher does.
+
+`what_needs_me` and `reminder_meant_for_the_assistant` came from the Dec 15 session: asked
+what needed the user, Live typed the question into an agent's pane. The pane list had one
+word, "waiting", for a pane with an ask and for one waiting on its own background work, and
+no Needs you list. It now opens with that list, fleet-wide and by the rule the phone badges a pane with, rebuilt on
+every deck change. A tool to fetch the list was the alternative; it would cost a round trip
+for something the prompt can hold. GPT-Live backend, before to after: 0/5 to 5/5 for both (in
+this small fleet the old prompt answers wrong rather than sending).
+`back_to_what_needs_me`
+is the case those two missed: asked again, with a coordinating pane on screen that asks about
+the same panes, the model typed the request into it. Saying only that the list is current did
+not help (9/18); saying in the targeting rules that going back to those panes is the
+assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
+`misheard_window_name` varies from run to run with or without the change (3/10 on the
+old code): when it misses, it asks which window was meant and sends nothing.
+
 ## Session report (`research/eval/report/`)
 
 `python -m research.eval.report` runs the session report's two prompts over the invented cases
