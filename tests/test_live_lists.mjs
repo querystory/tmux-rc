@@ -391,6 +391,29 @@ test("phone: a live screen that goes idle under a finger lends its tap to none t
   } finally { await api.close(); }
 });
 
+test("phone: the live screens a long swipe lands on are read, one read at a time", { skip: !demo && "no Playwright" }, async () => {
+  const { api, page } = await open({ ...demo.PHONE, width: 320, height: 1600 }, "", "no-preference", (panes) =>
+    panes.map((p) => p.activity === "idle" ? { ...p, activity: "running" } : p)); // every pane at work: a long strip, of narrow tiles
+  try {
+    const strip = page.locator("#screens-strip .sw-grid"), to = (i) => strip.evaluate((s, i) => { s.children[i].scrollIntoView({ inline: "start", block: "nearest" }); return s.children[i]._key; }, i);
+    await strip.locator(".sw-tile pre:not(.sw-none)").first().waitFor();
+    await page.evaluate(() => { const later = setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 4000 ? 6e5 : ms, ...a); }); // no timed refresh: only swipes ask
+    await pause(4500); // the refresh already set comes and goes
+    const asked = [];
+    let release;
+    const hold = new Promise((r) => { release = r; });
+    await page.route("**/api/screens", async (route) => { asked.push(JSON.parse(route.request().postData()).panes); await hold; await route.fallback(); });
+    await to(37); await pause(300); // its read is out, and held
+    for (const i of [38, 42]) { await to(i); await pause(300); }
+    const shown = await to(40); await pause(300); // width alone, without the gaps, is two tiles off here
+    assert.equal(asked.length, 1, "a second read went out while one was held");
+    release();
+    await pause(600);
+    assert.equal(asked.length, 2, "the swipes meanwhile make exactly one more read");
+    assert.ok(asked[1].includes(shown), `the tile in view was not asked for: ${asked[1]}`);
+  } finally { await api.close(); }
+});
+
 test("the usage meters take no tap meant for what stood where they appear", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   try {
