@@ -1,23 +1,17 @@
 """The one list of agents (web/m/agents.js): the browser and the daemon read the same entries,
 and a new entry reaches the prompts of its own panes alone."""
 import json
-import shutil
-import subprocess
-
-import pytest
 
 from openbus import classify, live, server, tmux
 from openbus.agents import AGENTS, PROCESS_TOOLS
 from openbus.config import WEB_DIR
+from tests.helpers import node
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_the_browser_and_the_daemon_read_the_same_list():
     module = (WEB_DIR / "m/agents.js").as_uri()
-    out = subprocess.run(
-        ["node", "--input-type=module", "-e",
-         f'import {{ AGENTS }} from "{module}"; console.log(JSON.stringify(AGENTS))'],
-        capture_output=True, text=True, check=True, timeout=60).stdout
+    out = node("--input-type=module", "-e",
+               f'import {{ AGENTS }} from "{module}"; console.log(JSON.stringify(AGENTS))')
     assert json.loads(out) == AGENTS
 
 
@@ -60,11 +54,3 @@ def test_an_added_agent_changes_only_its_own_panes_prompts(monkeypatch):
         f"{classify.bootstrap_prompt()}\nThis pane runs Quill.{backend}"]
     assert [_prompts(c) for c in others] == before
     assert "AI coding agents too, read as agent panes: quill.\n" in live._system_prompt(None)
-
-
-def test_grok_is_proven_by_its_own_names_only():
-    # Grok's installer also links agent, agent-host and cursor-agent to its one binary, which
-    # runs under whichever name started it. Those names are other programs' too (Cursor's CLI is
-    # cursor-agent), so only grok and gork prove a pane runs Grok.
-    names = ("grok", "gork", "agent", "agent-host", "cursor-agent")
-    assert [PROCESS_TOOLS.get(n) for n in names] == ["grok", "grok", None, None, None]

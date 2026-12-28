@@ -20,6 +20,16 @@ for (const [signal, n] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]]) proce
 
 export const WIDE = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
 
+// /api/accounts changed by `change`, with the demo's Antigravity profile named by its email, as
+// an agy account is: Plan usage tests then name its rows as they would be on a real machine.
+export const AGY_EMAIL = "ops@example.com";
+export const editAccounts = (page, change = () => {}) => page.route("**/api/accounts", async (route) => {
+  const response = await route.fetch(), data = await response.json();
+  Object.assign(data.profiles.find((p) => p.provider === "antigravity"), { name: AGY_EMAIL, label: AGY_EMAIL, who: AGY_EMAIL });
+  change(data);
+  await route.fulfill({ response, json: data });
+});
+
 // Motion off, and the UI font pinned to what Linux already renders for the app's stack:
 // resolving -apple-system / "Segoe UI" (absent here) races, and the loser shifts inline
 // icons and timestamps by a pixel from run to run.
@@ -46,6 +56,25 @@ export function chat(ask, until) {
   await page.waitForFunction(() => document.querySelectorAll("#voice-log .voice-entry").length >= 2);
   if (until) await page.waitForSelector(until); // a frame after the transcripts, e.g. open_pane
   };
+}
+
+// Pinned sessions over the demo fleet, whose server answers a mutation without running it: `pins`
+// (pane id -> when pinned) is published on every /api/state, and a tap on Pin changes it (and is
+// noted in `sent`). Read afresh, never held: the demo's version doesn't move.
+export async function servePins(page, pins, sent = []) {
+  await page.route(/\/api\/panes\/[^/]+\/pin$/, async (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3]), { birth, unpin } = route.request().postDataJSON();
+    sent.push([id, birth, unpin]);
+    if (unpin) pins.delete(id); else pins.set(id, Math.max(0, ...pins.values()) + 1);
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route(/\/api\/state/, async (route) => {
+    try {
+      const state = await (await route.fetch({ url: new URL("/api/state", route.request().url()).href })).json();
+      await new Promise((r) => setTimeout(r, 100)); // a poll, not a spin
+      await route.fulfill({ json: { ...state, panes: state.panes.map((p) => ({ ...p, birth: p.birth ?? `born-${p.pane_id}`, pinned: pins.get(p.pane_id) ?? null })) } });
+    } catch { /* page gone */ }
+  });
 }
 
 // Frames a beat apart, as live. Sent in one burst, rows lay out in one frame or several at
@@ -165,8 +194,10 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   };
   process.on("exit", stop);
   const close = async () => {
-    await browser?.close();
-    stop();
+    try { // a route still answering a poll would throw into the test once its page is gone
+      for (const page of browser?.contexts().flatMap((c) => c.pages()) ?? []) await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+      await browser?.close();
+    } finally { stop(); }
   };
   try {
     await waitUp(`${base}/api/version`, server);

@@ -10,6 +10,7 @@ python -m research.eval                                   # whole corpus, produc
 python -m research.eval --sample 03_overfire_are_you_good # one sample
 python -m research.eval --model gemini-3.5-flash-lite     # A/B a different model
 python -m research.eval --prompt path/to/candidate.txt    # A/B a candidate prompt edit
+python -m research.eval --jobs 4                          # fewer at once (default 12), if Vertex rate-limits; leave macOS at its default of 1
 ```
 
 Exit code 0 = all pass, 1 = at least one failed — so it drops into CI and into an A/B
@@ -87,6 +88,9 @@ strictness is correct:
   says what the question decides. Scored by presence.
 - `question.context` — opt-in exact string: the widget rows classify() reads around a
   menu's prompt (deterministic, so pinned exactly).
+- `question.rows_hold` — opt-in string: the rows a tap is held to (classify.question_rows,
+  from the dialog's edge above the prompt the model quotes down to its last option) must
+  hold it: the command an approval asks about.
 - `copyable_texts` — opt-in exact list of copyable texts, for payloads lifted from the
   agent's transcript (`reply`), which are deterministic.
 - `copyables_include` — opt-in list of texts that must each be a copyable, compared with
@@ -148,6 +152,18 @@ list). Keep expected values on the fields that are genuinely determined by the s
 and author captures so the load-bearing signal is unambiguous — the corpus is a
 regression gate, not a coin flip. If a sample flakes, tighten the capture rather than
 loosen the score.
+
+A single run still cannot tell a fix from luck: one full run of the corpus moves by a
+few samples on an unchanged tree, so an A/B read off one run each credits or blames a
+change for noise. `--repeat N` runs every sample N times and scores it by majority, and
+the table shows how many runs passed ("(2/3)"). Use it to compare a change with main:
+a sample that drops from 3/3 to 1/3 points at a possible regression (an unchanged
+sample that passes half the time does that about one comparison in twenty, so read its
+failures or run more before blaming the change), and one at 2/3 on both sides is a
+flake to tighten. Majority rather than "all runs pass" keeps a flaky sample from failing
+every comparison; the count beside it is what keeps the flake visible. Each run asks
+the reply-button call afresh (its cache is cleared per sample run), so repeats sample
+that call too.
 
 ## The corpus
 
@@ -391,6 +407,21 @@ production prompt against the `live-relay-request` candidate ("the words that pi
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
+
+`what_needs_me` and `reminder_meant_for_the_assistant` came from the Dec 15 session: asked
+what needed the user, Live typed the question into an agent's pane. The pane list had one
+word, "waiting", for a pane with an ask and for one waiting on its own background work, and
+no Needs you list. It now opens with that list, fleet-wide and by the rule the phone badges a pane with, rebuilt on
+every deck change. A tool to fetch the list was the alternative; it would cost a round trip
+for something the prompt can hold. GPT-Live backend, before to after: 0/5 to 5/5 for both (in
+this small fleet the old prompt answers wrong rather than sending).
+`back_to_what_needs_me`
+is the case those two missed: asked again, with a coordinating pane on screen that asks about
+the same panes, the model typed the request into it. Saying only that the list is current did
+not help (9/18); saying in the targeting rules that going back to those panes is the
+assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
+`misheard_window_name` varies from run to run with or without the change (3/10 on the
+old code): when it misses, it asks which window was meant and sends nothing.
 
 ## Session report (`research/eval/report/`)
 

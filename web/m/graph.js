@@ -1,16 +1,17 @@
 // The Fleet graph (#view=graph, docs/design/fleet-graph.md): every pane a node on a canvas
 // you pan, pinch and zoom, its running sub-agents as satellites, grouped by a lens (Session,
-// Account, Repo / dir, Worktree, Tool / model) whose hubs fold. Switching lens glides each
+// Account, Machine, Repo / dir, Worktree, Tool / model) whose hubs fold. Switching lens glides each
 // node to its new place; a poll that changes nothing structural only recolours, and one that
 // adds a pane eases it in from its hub, so live updates never jump the layout.
 import { AGENTS } from './agents.js';
 import { STATES, stateOf, segmented } from './atlas.js';
 import { esc, paneName, paneHeadline, records, since, shownAt, home, modelProvider } from './pane-model.js';
 
-const LENSES = [['session', 'Session'], ['account', 'Account'], ['repo', 'Repo / dir'], ['worktree', 'Worktree'], ['tool', 'Tool / model']];
+const LENSES = [['session', 'Session'], ['account', 'Account'], ['machine', 'Machine'], ['repo', 'Repo / dir'], ['worktree', 'Worktree'], ['tool', 'Tool / model']];
 const LEGEND = {
   session: 'A ring is a tmux session, coloured by its panes’ states. Tap a ring to fold it.',
   account: 'The account each agent runs under. Shells, and agents with their own login, apart.',
+  machine: 'The machine each pane runs on, then its tmux session.',
   repo: 'Repository, then the directory the pane works in.',
   worktree: 'Panes in one git worktree share a ring. Amber: two agents busy in one checkout.',
   tool: 'Tool, then model.',
@@ -57,6 +58,8 @@ const below = ({ cwd = '', worktree: w }) => cwd.startsWith(`${w.path}/`) ? cwd.
 const outside = p => ['no repository', home(p.cwd || '') || 'unknown'];
 const PATHS = {
   session: p => [p.session || 'no session'],
+  // A session under its machine, named without the machine its hub already says.
+  machine: (p, owner, ctx) => { const m = ctx.machine?.(p) || ''; return [m || ctx.hub?.() || 'this machine', [p.session || 'no session', m && p.session?.startsWith(`${m}:`) ? p.session.slice(m.length + 1) : p.session || 'no session']]; },
   account: (p, owner) => { const a = owner(p.pane_id); return [a ? [a.dir, a.name] : agent(p) ? 'Own login' : 'No agent']; },
   repo: p => p.worktree ? [[p.worktree.key, p.worktree.repo], ...below(p)] : outside(p),
   worktree: ({ worktree: w, ...p }) => w ? [[w.key, w.repo], [w.path, w.branch || w.path.split('/').pop()]] : outside(p),
@@ -97,7 +100,7 @@ export function fleetGraph(box, mini, ctx) {
     root.children = [];
     for (const p of panes) {
       let up = root, key = `g:${lens}`;
-      PATHS[lens](p, ctx.owner).filter(Boolean).forEach((part, d) => {
+      PATHS[lens](p, ctx.owner, ctx).filter(Boolean).forEach((part, d) => {
         const [id, seg] = Array.isArray(part) ? part : [part, part];
         key += `/${encodeURIComponent(id)}`; // a key can hold slashes; segments must not merge
         let g = groups.get(key);
@@ -220,6 +223,7 @@ export function fleetGraph(box, mini, ctx) {
     dc.drawImage(ground(dpr), 0, 0);
     dc.setTransform(dpr * k, 0, 0, dpr * k, dpr * view.x, dpr * view.y);
     const lit = near(hover || sel), dim = (...ids) => lit && !ids.every(i => lit.has(i)) ? 0.12 : 1;
+    const glow = (color, n, size, a) => { dc.globalCompositeOperation = add; stamp(sprite(color, false), n.x, n.y, size, a); dc.globalCompositeOperation = 'source-over'; };
     const font = (size, weight, track, mono) => { dc.font = `${weight} ${size / k}px ${mono ? C.mono : C.font}`; if (spacing) dc.letterSpacing = `${track / k}px`; };
     const label = (text, x, y, align, color, size, weight = 400, base = 'middle', track = 0, mono = false) => { // mono: a machine's words, as in the HUD
       font(size, weight, track, mono); dc.textAlign = align; dc.textBaseline = base;
@@ -325,7 +329,7 @@ export function fleetGraph(box, mini, ctx) {
           [`${panes.length} panes · ${panes.filter(p => busy(paneState(p))).length} running`, C.muted, 10, 400, 1, true]], n.x, n.y + R * 1.5 + 9 / k, 'center', 'top'); // small: the HUD says it too
       } else if (n.kind === 'group') { // a hub ring, the share of its panes at work as an arc on it; folded, it grows and counts
         const fold = collapsed.has(n.id), r = (fold ? 1.35 : 1) * Math.max(n.r, (n.depth === 1 ? 9 : 6) / k), { busy: bn, need: nd } = n, tot = n.panes.length, col = nd ? C.s[0] : bn ? C.s[1] : C.muted;
-        if (bn || nd) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 6, A * (C.dark ? 0.5 : 0.3)); dc.globalCompositeOperation = 'source-over'; }
+        if (bn || nd) glow(col, n, r * 6, A * (C.dark ? 0.5 : 0.3));
         if (n.warn) { dc.globalAlpha = A; dc.strokeStyle = C.amber; dc.lineWidth = 1.5 / k; dc.setLineDash([4 / k, 3 / k]); disc(n.x, n.y, r + 7 / k); dc.stroke(); dc.setLineDash([]); }
         dc.globalAlpha = A; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill();
         dc.globalAlpha = A * (bn || nd ? 0.9 : 0.6); dc.strokeStyle = col; dc.lineWidth = 1.2 / k; dc.stroke();
@@ -342,7 +346,7 @@ export function fleetGraph(box, mini, ctx) {
         } else if (!mini) tag(n.warn ? 1 : 3, A, [[n.label + (n.warn ? ' · 2 agents busy' : ''), n.warn ? C.amber : C.muted, 10, 400, 0.5, true]], n.x, n.y + r + (n.warn ? 9 : 6) / k, 'center', 'top');
       } else if (n.kind === 'pane') {
         const r = rad(n), col = ring(C, s), on = busy(s) || s === 0, p = n.p;
-        if (on) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 5, A * (C.dark ? 0.75 : 0.45)); dc.globalCompositeOperation = 'source-over'; }
+        if (on) glow(col, n, r * 5, A * (C.dark ? 0.75 : 0.45));
         if (s === 0) { pulsing = moving; const q = moving ? frac(now / 1600) : 0.35; dc.globalAlpha = A * (1 - q) * 0.8; dc.strokeStyle = col; dc.lineWidth = 1.2 / k; disc(n.x, n.y, r + (3 + q * 12) / k); dc.stroke(); }
         dc.globalAlpha = A; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill();
         dc.globalAlpha = A * (on ? 1 : 0.75); dc.strokeStyle = col; dc.lineWidth = (on ? 1.6 : 1) / k; dc.stroke();
@@ -355,7 +359,7 @@ export function fleetGraph(box, mini, ctx) {
         if (!mini) paneWords(n, r, s, on, A, marks(n, r, s, on, A), outward);
       } else { // a sub-agent: a small pane of its own, lit while it works, its job and time beside it where they fit
         const r = rad(n), col = ring(C, s), on = busy(s), fa = A * (on ? 1 : 0.6);
-        if (on) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 5, fa * (C.dark ? 0.7 : 0.4)); dc.globalCompositeOperation = 'source-over'; }
+        if (on) glow(col, n, r * 5, fa * (C.dark ? 0.7 : 0.4));
         dc.globalAlpha = fa; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill(); dc.strokeStyle = col; dc.lineWidth = 1.3 / k; dc.stroke();
         dc.fillStyle = col; disc(n.x, n.y, r * 0.42); dc.fill();
         const close = n === hover || n === sel;
@@ -404,6 +408,8 @@ export function fleetGraph(box, mini, ctx) {
     const p = n.p, k = view.k, close = n === hover || n === sel;
     if (!(close || s === 0 || k > 1.3 || (k > 0.3 && on))) return;
     const lines = [[paneName(p), on ? C.fg : C.muted, 10.5, on ? 600 : 400]];
+    const m = lens !== 'machine' && ctx.machine?.(p); // another machine's pane says which, where the lens does not
+    if (m) lines.push([m, C.muted, 9, 600, 0, true]);
     if (s === 0 || s === 5) lines.push([`waiting ${since(p) || 'now'}`, s === 0 ? C.amber : C.muted, 9.5, 600, 0, true]);
     const head = (k > 1.25 || close) && (s === 0 ? p.question?.prompt : paneHeadline(p));
     if (head) lines.push([cut(head, k > 2 ? 54 : 34), C.muted, 9.5, 400]);
@@ -451,12 +457,13 @@ export function fleetGraph(box, mini, ctx) {
     const fromOf = n => { if (old.has(n.id)) return [n.x, n.y, false];
       const u = n.up && old.has(n.up.id) ? n.up : null; return u ? [u.x, u.y, true] : [n.tx, n.ty, true]; };
     model.nodes.forEach(n => { const [fx, fy, fresh] = fromOf(n); Object.assign(n, { fx, fy, fresh }); });
-    if (first || !motion()) { model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); Object.assign(view, v1); anim = null; draw(); return animate(); }
+    if (first || !motion()) { settle(); Object.assign(view, v1); draw(); return animate(); }
     anim = { t0: performance.now(), dur: 650, v0: { ...view }, v1 };
     animate();
   }
   // The user (or a resize) takes the camera mid-glide: the nodes land where they were going, the view stays put.
-  function land() { if (!anim) return; anim = null; model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); }
+  const settle = () => { anim = null; model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); };
+  const land = () => { if (anim) settle(); };
   function size() {
     const b = box.getBoundingClientRect();
     if (b.width < 20 || b.height < 60) return;
@@ -468,7 +475,7 @@ export function fleetGraph(box, mini, ctx) {
     land(); // a glide's endpoints were for the old size
     refreshPop(true); // placed, and sheet or not, for the new size
     // A view the user framed keeps its pan and zoom, recentred; an untouched one refits.
-    layout(model); model.nodes.forEach(n => { n.x = n.tx; n.y = n.ty; });
+    layout(model); settle();
     Object.assign(view, touched ? { x: view.x + dx, y: view.y + dy } : fitView()); draw(); animate();
   }
   new ResizeObserver(size).observe(box);
@@ -622,6 +629,9 @@ export function fleetGraph(box, mini, ctx) {
   return api;
 }
 
+// Account only with several accounts, Machine only with peers (machines.js).
+const shows = (lens, ctx) => lens === 'account' ? ctx.several() : lens === 'machine' ? !!ctx.peers?.() : true;
+
 // The view: the graph filling it, under a HUD of lens chips, the counts, jump-to callouts and the
 // key. Built once and kept, so a visit back finds the lens, folds and places it left.
 export function renderGraphView(root, panes, ctx) {
@@ -683,7 +693,7 @@ export function renderGraphView(root, panes, ctx) {
         [t, `${p.session} / ${cut(paneName(p), 22)}`, v].forEach((x, j) => { if (b.children[j].textContent !== x) b.children[j].textContent = x; });
       });
       call.hidden = !items.length;
-      for (const b of lenses.querySelectorAll('button')) { b.hidden = b.dataset.lens === 'account' && !ctx.several(); b.setAttribute('aria-pressed', String(b.dataset.lens === lens)); }
+      for (const b of lenses.querySelectorAll('button')) { b.hidden = !shows(b.dataset.lens, ctx); b.setAttribute('aria-pressed', String(b.dataset.lens === lens)); }
     };
     let saved = 'session';
     try { saved = localStorage.getItem('tmuxrc-graph-lens') || saved; } catch {}
@@ -691,9 +701,10 @@ export function renderGraphView(root, panes, ctx) {
   }
   root._panes = panes; root._shown = recent(panes);
   const g = root._g, want = root._lens;
-  // The remembered lens once it can show: Account waits for the accounts, and is gone with one.
-  if (want && LENSES.some(l => l[0] === want) && (want !== 'account' || ctx.several())) { root._lens = null; if (g.lens() !== want) g.setLens(want); }
-  if (g.lens() === 'account' && !ctx.several()) g.setLens('session');
+  // The remembered lens once it can show: Account waits for the accounts, and is gone with one;
+  // Machine waits for the peers, and is gone without them.
+  if (want && LENSES.some(l => l[0] === want) && shows(want, ctx)) { root._lens = null; if (g.lens() !== want) g.setLens(want); }
+  if (!shows(g.lens(), ctx)) g.setLens('session');
   root._paint();
   g.update(root._shown);
   return root;
