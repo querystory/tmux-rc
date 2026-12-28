@@ -3,17 +3,10 @@ Billed: GPT-Live by the minute, the call's length, plus its backend.
 
     python -m research.eval.live.sound <recording> --out DIR
 
-A recording is a folder openbus.live_record wrote (a name under its root will do). The phone
-sends the call's mic frames when they first arrived, through live.live_mode and
-gpt_live.run_session as a real call does, while the fleet changes as the call saw it: each
-pane appears with its first [tmux update] hint and changes with each later one, and shows
-the screens Live read during the call. Only what the call recorded is known, so the fleet is
-the panes it mentioned. Cards are approved at once, as a user who taps Send.
-
-The user's words are fixed: they still answer what Live said then, not now. What is scored
-is what that cannot change (see score()). Writes trace.json (everything the phone was
-sent, the scores and the cost) and voice.wav (what Live said) to --out, which, like the
-recording, is the user's own and stays out of the repo. Rationale: research/eval/README.md.
+A recording is a folder openbus.live_record wrote, or its name. Writes trace.json (what the
+phone was sent, the scores and the cost) and voice.wav (what Live said) to --out: like the
+recording, they are the user's own and never go in the repo. Why and how:
+research/eval/README.md, "Replaying a recorded call's sound".
 """
 
 from __future__ import annotations
