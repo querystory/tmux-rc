@@ -403,10 +403,9 @@ _named: dict[tuple[Path, int], tuple[int, int, frozenset[str]]] = {}
 _named_lock = threading.Lock()  # panes are read in parallel; never held while reading a file
 _WORD = frozenset((string.ascii_letters + string.digits + "_-").encode())
 _HEX = frozenset(string.hexdigits.encode())
-# How much of a transcript's end a first look reads. The screen the model named a number from
+# A first look reads a transcript's last _TAIL bytes: the screen the model named a number from
 # holds only the conversation's latest turns, so its own words are there; one long session's
 # whole transcript ran to 819 MB, and reading it per link froze the daemon.
-_TAIL = 1 << 20
 _WORKERS = 8  # of a long session's hundreds of subagent files, the newest hold the screen's turns
 
 
