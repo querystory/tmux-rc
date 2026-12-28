@@ -33,6 +33,7 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
     await side.click({ force: true });
     await until(() => sent, "sidebar send");
     assert.equal(await side.getAttribute("aria-busy"), "true");
+    assert.deepEqual(await side.evaluate((b) => [getComputedStyle(b, "::before").content !== "none", getComputedStyle(b.querySelector("svg")).display]), [true, "none"]); // the ring drawn, the arrow hidden
     sent(); sent = undefined;
     await page.waitForFunction(() => !document.querySelector('button[aria-busy="true"]')); // and stops when it lands
 
