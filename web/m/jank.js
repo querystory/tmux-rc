@@ -11,7 +11,7 @@ export const EVERY_MS = 30000, MOST = 10; // at most one report this often, and 
 const KEEP_MS = 5000, LATER_MS = 1000; // marks kept between episodes; a report waits for late ones (a long task's)
 
 // `send(line)` gets each report. `during()` describes the page at the episode's first slow frame (what
-// animates, say) and `after()` once it has ended (the list's size, say): both join the report. `observe(count)`
+// animates, say) and `after(mutations)` once it has ended (the list's size, say): both join the report. `observe(count)`
 // watches the list's DOM for the episode, returning a stop.
 export function jankProbe({ send, during, after, observe, now = () => performance.now(), frame = (f) => requestAnimationFrame(f), later = (f) => setTimeout(f, LATER_MS) }) {
   let episode = null, finger = false, sent = 0, sentAt = -Infinity;
@@ -28,7 +28,8 @@ export function jankProbe({ send, during, after, observe, now = () => performanc
     e.maybe = null;
     e.prev = Math.max(t, e.start); e.frames++; e.down = finger; e.seen = e.last; // a frame's time may be before its scroll event's
     if (fresh) e.moved = { t, frames: e.frames, mutations: e.mutations }; // the last frame that scrolled bounds the report: what follows is idle
-    if (gap > SLOW_MS && began) { e.scene ||= during(); if (fresh) e.slow.push([t - gap, gap, down]); else e.maybe = [t - gap, gap, down]; }
+    if (gap > SLOW_MS && began) { if (fresh) e.slow.push([t - gap, gap, down]); else e.maybe = [t - gap, gap, down]; }
+    if (e.slow.length) e.scene ||= during(); // at the first stall that counts
     if (t - e.last > IDLE_MS && !e.maybe) finish(); else frame(tick(e)); // a stall waits its frame for confirmation
   };
   // `now`: the page is going, so the report goes at once rather than waiting for late long tasks.
@@ -39,7 +40,7 @@ export function jankProbe({ send, during, after, observe, now = () => performanc
     const lost = slow.reduce((sum, [, gap]) => sum + gap, 0);
     if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
     sent++; sentAt = stop; flush?.(); // one still waiting goes first
-    const size = { mutations, scene: e.scene, ...after() }; // taken now, not once the report has waited
+    const size = { mutations, scene: e.scene, ...after(mutations) }; // taken now, not once the report has waited
     const report = flush = () => { // with the long tasks the browser tells of after the frame they delayed
       flush = null; release();
       const ms = (v) => Math.round(v), took = ([, start, until]) => ms(until - start), within = ([, start, until]) => Math.min(until, stop) - Math.max(start, e.start);

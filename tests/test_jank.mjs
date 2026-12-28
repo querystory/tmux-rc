@@ -9,7 +9,7 @@ import { jankProbe, EVERY_MS, MOST } from "../web/m/jank.js";
 function probe() {
   let t = 1000, pending = null, observed = 0, stopped = 0, changed;
   const sent = [], queued = [];
-  const p = jankProbe({ send: (line) => sent.push(JSON.parse(line)), during: () => ({ anims: { "spin img": 2 } }), after: () => ({ rowsAfter: 42 }),
+  const p = jankProbe({ send: (line) => sent.push(JSON.parse(line)), during: () => ({ at: t }), after: (mutations) => ({ rowsAfter: 42, mutations }),
     observe: (count) => { observed++; count(3); changed = count; return () => { stopped++; count(2); }; },
     now: () => t, frame: (f) => { pending = f; }, later: (f) => queued.push(f) });
   const run = (scrolled) => (...gaps) => { for (const g of gaps) { t += g; if (scrolled) p.scrolled(); const f = pending; pending = null; f?.(t); } };
@@ -46,7 +46,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
   ]);
   assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70], parse: [1, 1, 1] });
   assert.deepEqual([r.frames, r.mutations], [5, 3]); // up to the last frame that scrolled, none of the quiet after
-  assert.deepEqual([r.scene, r.rowsAfter], [{ anims: { "spin img": 2 } }, 42]); // the page as it stuttered, and the list after
+  assert.deepEqual([r.scene, r.rowsAfter], [{ at: start + 180 }, 42]); // the page as it stuttered, and the list after, told the count
 });
 
 test("time away from the page is no stutter; a long stall in sight is one", () => {
@@ -81,6 +81,13 @@ test("a stall once scrolling has stopped is not counted", () => {
   at(now() + 1000); p.scrolled(); at(now() + 100); p.scrolled(); at(now() - 68); frames(0); // the last event ran late in its frame
   frames(116); idle(); // and none came since
   assert.deepEqual(sent, []);
+});
+
+test("the page is described at the first stall that counts", () => {
+  const { p, sent, frames, scroll, idle, now } = probe();
+  p.scrolled(); scroll(16, 16); frames(120, 16); scroll(16, 16); // a stall in a pause: not counted
+  const counted = now() + 150; scroll(150, 16); idle();
+  assert.deepEqual(sent.map((r) => [r.slow, r.scene]), [[1, { at: counted }]]);
 });
 
 test("a stall that ends between scroll events is confirmed by the next", () => {

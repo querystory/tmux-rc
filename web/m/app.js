@@ -267,11 +267,12 @@ function reconcile(parent, values, keyOf, build, update) {
 }
 
 // Scroll stutter on the session list goes to the journal as browser failures do (reportError, jank.js),
-// with what the app did meanwhile. The list is the sidebar's on a wide screen. A stutter with no app work
-// in it is the phone painting, so the report also tells what keeps it painting: what animates as it
-// stutters (and whether Reduce Motion is on, which stills all of it), which of the list's nodes changed,
-// and the layers the page asks the phone to composite. Safari tells nothing of Low Power Mode or heat,
-// but frames over ms gives the frame rate (30 fps in Low Power Mode).
+// with what the app did meanwhile. The list is the sidebar's on a wide screen. A stutter with none of the
+// marked work in it may be the phone painting, so the report also tells what could keep it painting: what
+// animates as it stutters (CSS and script animations, and the working logos animated inside their SVG) and
+// whether Reduce Motion is on, which stills all of it; which of the list's nodes changed; and the elements
+// with a box styled as their own layer (fixed, sticky, blurred behind, will-change), seen or scrolled away.
+// Safari tells nothing of Low Power Mode or heat, but frames over ms gives the frame rate (30 in Low Power Mode).
 const sessionList = () => $(WIDE.matches ? "side-list" : "pane-list");
 let scrolledList, changed = []; // the one an episode watches, though the layout changes under it; what changed in it
 const named = (el) => el ? `${el.localName}${el.classList?.[0] ? `.${el.classList[0]}` : ""}` : "";
@@ -279,10 +280,10 @@ const most = (keys) => Object.fromEntries(Object.entries(keys.reduce((n, k) => {
 const layered = (s) => [s.position === "fixed" || s.position === "sticky" ? s.position : "", (s.backdropFilter || s.webkitBackdropFilter || "none") === "none" ? "" : "blur", s.willChange === "auto" ? "" : "will-change"].filter(Boolean);
 const jank = jankProbe({ send: (line) => reportError("jank", { message: line }),
   during: () => { const running = document.getAnimations?.() || [];
-    return { shown: document.visibilityState, still: still.matches, animating: running.length,
+    return { shown: document.visibilityState, still: still.matches, animating: running.length, svgs: document.querySelectorAll('img[src$="/omp-working.svg"]').length,
       anims: most(running.map((a) => `${a.animationName || a.transitionProperty || "script"} ${named(a.effect?.target)}${a.effect?.pseudoElement || ""}`)) }; },
-  after: () => { const all = [...document.getElementsByTagName("*")]; // once per report, after the scroll: a style read per element
-    return { rowsAfter: scrolledList.children.length, nodesAfter: all.length, changed: most(changed),
+  after: (mutations) => { const all = [...document.getElementsByTagName("*")]; // once per report, after the scroll: a style read per element
+    return { rowsAfter: scrolledList.children.length, nodesAfter: all.length, changed: most(changed.slice(0, mutations)), // up to the last frame that scrolled, as `mutations`
       layers: most(all.flatMap((el) => { const kinds = layered(getComputedStyle(el)); return kinds.length && el.getClientRects().length ? kinds : []; })) }; },
   observe: (count) => {
     changed = [];
