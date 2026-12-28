@@ -40,9 +40,11 @@ test("a row focused by a click becomes the one tab stop", { skip: !demo && "no P
   try {
     const page = await api.open({ width: 1440, height: 900 }, "light", "#view=panes");
     await page.waitForSelector("#dash-page .af-row");
+    const stops = () => page.evaluate(() => [...document.querySelectorAll("#dash-page .af-row")].flatMap((n) => n.tabIndex ? [] : [n.dataset.row]));
     await page.locator("#dash-page .af-row").nth(1).click();
+    assert.deepEqual(await stops(), ["1"]);
     await page.keyboard.press("ArrowDown");
-    assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#dash-page .af-row")].flatMap((n) => n.tabIndex ? [] : [n.dataset.row])), ["2"]);
+    assert.deepEqual(await stops(), ["2"]);
     await page.keyboard.press("Shift+Tab");
     assert.equal(await page.evaluate(() => document.activeElement.className), "af-range");
   } finally { await api.close(); }
