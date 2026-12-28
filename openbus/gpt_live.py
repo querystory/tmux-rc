@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import asyncio
 import base64
-import itertools
 import json
 import logging
 import math
@@ -387,8 +386,11 @@ class Session:
             voice_seconds=self.meter.usage.seconds, usage_final=self.meter.usage.final
         )
 
+    def _incoming(self):
+        return self.ws
+
     async def receive(self):
-        async for raw in self.ws:
+        async for raw in self._incoming():
             event = json.loads(raw)
             self.account(event)
             kind = event.get("type")
@@ -557,6 +559,7 @@ class Relayed(Session):
         super().__init__(ws, browser, watcher, meter)
         self.chat = chat
         self.dialog = []  # captions no request has taken: (start, role, words, landed, end)
+        self.reading = True  # not held up passing something to the phone, with captions waiting
         self.taken = 0  # the clock up to which requests have been taken
 
     async def send_text(self, text, images=()):
@@ -581,10 +584,14 @@ class Relayed(Session):
         if start is None and role == "user":
             raise ProviderError({"code": "voice_time_missing"})
         if start is not None and start >= self.taken:  # else a straggler: its request has gone
-            ended = self.dialog[-1][-1] if self.dialog else None
-            pause = ended is not None and start - ended > 1500  # else one word may span the two
-            self.dialog.append((start, role, "\n" * pause + event["delta"], time.monotonic(),
-                                clock(event, "end_ms")))
+            self.dialog.append(
+                (start, role, event["delta"], time.monotonic(), clock(event, "end_ms")))
+
+    async def _incoming(self):
+        async for raw in self.ws:
+            self.reading = False
+            yield raw
+            self.reading = True
 
     def handed_off(self, event):
         # Without its place, whose words are whose can't be told from here on, so the call ends
@@ -602,7 +609,8 @@ class Relayed(Session):
         def settled():
             landed = [when for start, role, words, when, _ in self.dialog
                       if role == "user" and start < at and words.strip()]
-            return landed and min(time.monotonic(), deadline) - landed[-1] >= self.SETTLED_SECONDS
+            quiet = min(time.monotonic(), deadline) - landed[-1] if landed else -1
+            return self.reading and quiet >= self.SETTLED_SECONDS
 
         deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
         while not (whole := settled()):
@@ -612,11 +620,15 @@ class Relayed(Session):
         mine = [line for line in self.dialog if line[0] < at]
         self.dialog = [line for line in self.dialog if line[0] >= at]
         self.taken = max(self.taken, at)
-        return self.REQUEST + "".join(
-            f"\n{'User' if role == 'user' else 'Voice assistant'}: "
-            + "".join(line[2] for line in lines).strip()
-            for role, lines in itertools.groupby(mine, key=lambda line: line[1])
-        ) if whole else None
+        text, last, ended = self.REQUEST, None, None
+        for start, role, words, _, end in mine:
+            if role != last:
+                text += "\nUser:" if role == "user" else "\nVoice assistant:"
+                text += " " * (not words.startswith(" "))
+            elif ended is not None and start - ended > 1500:  # else one word may span the two
+                text += "\n"
+            text, last, ended = text + words, role, end
+        return text if whole else None
 
     async def _say(self, delegation, text):
         for part in textwrap.wrap(text, self.APPEND_CHARS):

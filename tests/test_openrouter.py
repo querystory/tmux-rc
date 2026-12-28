@@ -308,24 +308,34 @@ def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(
     assert "Start a new call and say it again" in got[-1]["message"]
 
 
-def test_captions_join_as_said_and_do_not_wait_for_the_phone():
-    """A line breaks only at a pause the clock shows: half a path is not a line of its own."""
+def test_captions_join_as_said_and_a_stuck_phone_does_not_cut_them_short(monkeypatch):
+    """A line breaks only at a pause the clock shows (half a path is not a line of its own),
+    whatever the voice says in between; and quiet while the phone holds up reading isn't quiet."""
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client(), [{**heard(words, at=at), "end_ms": end} for words, at, end in (
         ("Read /tmp/pro", 0, 1700), ("ject/", 1700, None), ("report", 3700, 4000),
         ("Then stop", 9000, 9500))])
+    s.ws.events.insert(3, {
+        **heard("Sure.", at=9900), "type": "session.output_transcript.delta"})
     s.SETTLED_SECONDS = 0
-    with pytest.raises(G.ProviderError, match="connection_closed"):
-        asyncio.run(s.receive())
-    assert asyncio.run(s._request(9900)) == (
-        s.REQUEST + "\nUser: Read /tmp/project/report\nThen stop")
 
-    async def stuck(_message):
-        raise ConnectionError
-    s = relayed(Client(), [heard("in staging only")])
-    s.browser.send_json = stuck
-    with pytest.raises(ConnectionError):
-        asyncio.run(s.receive())
-    assert [line[2] for line in s.dialog] == ["in staging only"]
+    async def go():
+        free, show = asyncio.Event(), s.browser.send_json
+
+        async def stuck(message):
+            await free.wait()
+            await show(message)
+        s.browser.send_json = stuck
+        receiver = asyncio.create_task(s.receive())
+        await asyncio.sleep(0.05)
+        request = asyncio.create_task(s._request(9800))
+        await asyncio.sleep(0.05)
+        assert not request.done()  # one caption in, the rest behind the phone
+        free.set()
+        with pytest.raises(G.ProviderError, match="connection_closed"):
+            await receiver
+        return await request
+    assert asyncio.run(go()) == s.REQUEST + "\nUser: Read /tmp/project/report\nThen stop"
 
 
 def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):

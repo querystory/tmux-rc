@@ -25,7 +25,8 @@ Ctrl-C before you set up the service below, since both use port 18030.
 
 `TMUXRC_NO_LLM=1` leaves out summaries and suggested answers. To turn them on, put
 `OPENROUTER_API_KEY=your-key` in `~/.config/tmux-rc/openai.env`, which the service below reads
-too, and run it again without `TMUXRC_NO_LLM`. The text of your panes then goes through
+too, and run it again without `TMUXRC_NO_LLM`. Create that file as step 3 of the
+[clone install](../README.md#install-it-from-a-clone) does, so only you can read it. The text of your panes then goes through
 OpenRouter to Google. To send it straight to Google, use
 [your own keys](getting-started.md#use-your-own-provider-keys-directly) or
 [Vertex AI](getting-started.md#use-vertex-ai-instead) instead.

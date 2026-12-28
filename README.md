@@ -60,9 +60,13 @@ export GEMINI_API_KEY=your-key OPENAI_API_KEY=your-key TMUXRC_LIVE_MODE=1
 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
 ```
 
-**No model at all?** `TMUXRC_NO_LLM=1 TMUXRC_LIVE_MODE=0` in their place sends pane text to no
-model: every pane, its live terminal and manual control still work, with limited status hints.
-The first turns off the background reading, the second Chat and Voice.
+**No model at all?** This sends pane text to none: every pane, its live terminal and manual
+control still work, with limited status hints. The first setting turns off the background
+reading, the second Chat and Voice.
+
+```bash
+TMUXRC_NO_LLM=1 TMUXRC_LIVE_MODE=0 uvx --from "git+https://github.com/querystory/tmux-rc.git" tmux-rc
+```
 
 ### Install it from a clone
 
