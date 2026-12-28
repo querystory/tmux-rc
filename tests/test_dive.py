@@ -280,8 +280,11 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
             for kind in ({"tool": "shell"}, {"tool": "unknown"}, {}):
                 send, cards = through(answer=False, typed=words)
                 through.dive.panes = {"%1": {"pane_id": "%1", **kind}}
-                through.dive.spoken = [["User", "tell docs"], ["User", "and shorter"]]
-                through.dive.upto = 1  # as they were when it was typed
+                through.dive.heard("User", "tell docs", new=True)
+                through.dive.upto = 1  # as it was typed, and then they went on
+                through.dive.heard("User", ", and shorter", new=False)
+                through.dive.draft = words, through.dive.said_at
+                through.dive.order = None, through.dive.said_at
                 assert send("POST", "/api/panes/%1/compose", **message).is_error
                 assert cards
                 # Asked for, if not sent: "tell docs" picks no one for what comes next.

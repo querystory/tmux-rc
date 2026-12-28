@@ -649,10 +649,10 @@ class Dive:
     def heard(self, who: str, words: str, new: bool, at: int | None = None) -> None:
         """A caption, on the end of its speaker's line; both may be talking at once. What comes
         after a request's end is a line below it, and asks for it anew; so is what the user says
-        once a message is asked for."""
+        once a message is typed or asked for."""
         if who == "User" and words.strip():
             self.said_at, self.spoke = at or self.said_at + 1, time.monotonic()
-        new = new or (who == "User" and len(self.spoken) == self.passed[1])
+        new = new or (who == "User" and len(self.spoken) in (self.upto, self.passed[1]))
         since = itertools.takewhile(lambda line: line[0], reversed(self.past))
         line = None if new else next((line for line in since if line[0] == who), None)
         if line:
@@ -680,9 +680,10 @@ class Dive:
             gone.cancel()
         if wait <= 0 and self.said_at > order[1]:
             self.more = self.said_at
+            new = [words for _, words in self.spoken[self.passed[1]:]]
             return ("the user said more after this order was handed over, and it goes only whole. "
                     "Do now what all of it asks for, typing it anew: "
-                    f'"{" ".join(self.spoken[-1][1].split())[-300:]}"')
+                    f'"{" ".join(" ".join(new).split())[-300:]}"')
         if words and words == self.draft[0] and self.relayed and not words.startswith(self.relay(
                 self.relayed)):  # captions come late
             return "more of the user's words have come in since that was typed: type it anew"
