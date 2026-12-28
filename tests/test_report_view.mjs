@@ -137,7 +137,7 @@ test("the button renames the pane on screen, and stays when nothing went out or 
   assert.match(v.body(), /Already its name/);
 });
 
-test("under a question the title waits for it to end, past a visit elsewhere, and a failure retries that title", async () => {
+test("under a question the title waits for it to end, past a visit elsewhere, and a refusal leaves the button", async () => {
   const went = [], asking = pane({ activity: "waiting", waiting_on: "user" }), byHand = { name: "my beds" };
   let ok = false; // the first /rename finds a draft in the box
   const later = report({ left: { asked: "Plan the beds.", left: "Planted.", state: "done", title: "Watering rota" }, session_id: "s1" });
@@ -152,10 +152,10 @@ test("under a question the title waits for it to end, past a visit elsewhere, an
   v.update(pane(byHand)); await settle(); // the question is gone
   assert.deepEqual(went.map(([p, ...a]) => [p.pane_id, p.name, ...a]), [["%4", "my beds", "Garden bed plan", "s1"]]); // the name set by hand untouched
   v.open(); await settle(); // a newer suggestion came
-  assert.match(v.body(), /Garden bed plan<\/b><button[^>]*data-retitle/); // the retry is for the title accepted
+  assert.match(v.body(), /Watering rota<\/b><button[^>]*data-retitle/); // the refused one does not stand in its way
   ok = true; await v.tap("[data-retitle]"); await settle();
-  assert.deepEqual(went[1].slice(1), ["Garden bed plan", "s1"]);
-  assert.match(v.body(), /Watering rota<\/b><button[^>]*data-retitle/); // sent: the newer suggestion stands
+  assert.deepEqual(went[1].slice(1), ["Watering rota", "s1"]);
+  assert.match(v.body(), /Watering rota.*Sent/s);
 });
 
 test("only the daemon's question hold queues a refused title again, whatever pane is on screen", async () => {

@@ -37,10 +37,13 @@ this now", when all you wanted was the new name. The card says the title waits f
 and it stays with that conversation if you look at another pane meanwhile; the page sends it the
 next time it shows that pane free. The tmux pane is not named in the meantime: that would cover a
 name you set by hand and hide the button while the agent's own name was still unchanged. If the
-command then fails, the button comes back for that same title, not a newer suggestion. The daemon checks for
-itself as it types: the pane must still run the session the report read, in the foreground, with
-no question by its own latest reading (a text question leaves the box empty), its input box must be proven empty, and the command must be all the box holds when the Enter goes, since a
-working agent can open a menu in between. Where a check fails the page says so. A title another
+daemon finds a question first, the title waits again, for a newer reading of the pane; if the
+command is refused otherwise, the button comes back, for whatever title the report suggests then
+(a title Codex refused as taken would otherwise stand in the way). The daemon checks for itself
+as it types: the pane must still run the session the report read, in the foreground, with no
+question by its own latest reading (a text question leaves the box empty), its input box must be
+proven empty, and, after a second look for a question, the command must be all the box holds when
+the Enter goes, since a working agent can open a menu in between. Where a check fails the page says so. A title another
 Codex session already has is refused too: a Codex pane without its session id on the status line
 is told apart by that name alone, and a shared one would cost it its report.
 

@@ -44,14 +44,14 @@ export function reportHtml(r, { licon, working = false, all = false, title = r.l
 // `blocked(pane)` is why nothing can be sent to it now, or ""; `rename(pane, title, session)`
 // resolves to whether the command went out to that session. A /rename typed under a question
 // would land in its menu, so the title accepted is `queued` for its conversation until the pane
-// is next on screen free, even after a visit elsewhere; one that fails waits for a tap to retry.
+// is next on screen free, even after a visit elsewhere; one refused leaves the button to tap again.
 // Whether a question may hold the keyboard: one shown, one the watcher is still confirming
 // (`unconfirmed`), or a pane not read yet since the daemon started (`unknown`).
 const asking = (pane) => rawNeedsYou(pane) || !!pane.unconfirmed || (pane.activity ?? "unknown") === "unknown";
 
 export function setupReport({ mount, live = (paint) => paint(), request, slow, licon, blocked, rename }) {
   let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = null, loads = 0, loading = false, head = "";
-  const queued = new Map(); // `${pane_id} ${birth}` -> { title, session, failed }
+  const queued = new Map(); // `${pane_id} ${birth}` -> { title, session, read }
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
   body.id = "report-body";
@@ -62,7 +62,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   function render() {
     const working = !!pane && isRunning(pane);
     if (got && queued.get(key)?.session !== got.session_id) queued.delete(key); // another conversation now
-    const q = queued.get(key), naming = q ? { title: q.title, waiting: !q.failed, names: [pane.agent_title] } : { names: [paneName(pane), pane.agent_title] };
+    const q = queued.get(key), naming = q ? { title: q.title, waiting: true, names: [pane.agent_title] } : { names: [paneName(pane), pane.agent_title] };
     const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent: sent && sent.session === got.session_id ? sent.title : "", byHand: pane.name, why: blocked(pane), ...naming }) + failed()
       : failed() || `<p class="muted">Reading this ${AGENTS[pane.tool]} session...</p>`;
     // Drawn apart: the spinner would start over with every change to the report under it.
@@ -85,8 +85,8 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     queued.delete(at);
     const read = pane.parsed_at ?? 0; // a hold waits for a newer reading than this one
     rename(pane, title, session).then((ok) => {
-      if (ok === "held" || !ok) queued.set(at, { title, session, failed: !ok, read }); // held by a question there: it waits again
-      else if (key === at) sent = { title, session }; // shown only on that conversation's report
+      if (ok === "held") queued.set(at, { title, session, read }); // a question there: it waits again
+      else if (ok && key === at) sent = { title, session }; // shown only on that conversation's report
       if (key === at) render();
     });
   }
@@ -95,9 +95,9 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     if (e.target.closest("[data-all]")) { all = !all; render(); }
     if (e.target.closest("[data-retry]")) { load(); render(); }
     if (!e.target.closest("[data-retitle]") || blocked(pane)) return;
-    const { title, session } = queued.get(key) ?? { title: got.left.title, session: got.session_id };
+    const [title, session] = [got.left.title, got.session_id];
     if (!asking(pane)) send(key, title, session);
-    else { queued.set(key, { title, session }); render(); }
+    else { queued.set(key, { title, session, read: -1 }); render(); }
   });
 
   // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.
@@ -107,7 +107,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
     if (key !== was || mount.hidden) { open = all = false; got = sent = null; error = asked = ""; }
     const q = queued.get(key);
-    if (q && !q.failed && !asking(pane) && !blocked(pane) && !((pane.parsed_at ?? 0) <= q.read)) send(key, q.title, q.session);
+    if (q && !asking(pane) && !blocked(pane) && (pane.parsed_at ?? 0) > q.read) send(key, q.title, q.session);
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
     if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
     render();
