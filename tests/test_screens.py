@@ -28,8 +28,8 @@ def test_the_wall_gets_each_panes_screen_and_only_what_moved(monkeypatch):
     assert read(rows=9, have={"%1": "6"}).json() == newest
     assert read(have={"%1": "7"}).json() == {}
     # an empty screen under dim history is empty, not the history: the boundary survives dim marks
-    for snap, end in (("8", "\n"), ("9", "")):  # capture_pane may trim the last newline too
-        blank = tmux._ANSI.sub("", tmux._mark_dim(f"\x1b[2mOld prompt\n{tmux.VISIBLE_SCREEN}{end}"))
-        watcher._append_snapshot(w.snapshots["%1"], snap, blank, 2.0)
-        assert read().json() == {"%1": {"id": snap, "text": ""}}
+    tmux_says = "1\n\x1b[2mOld prompt\n{}\n\n-2 80\n"  # one blank row, the cursor two up
+    monkeypatch.setattr(tmux, "_run", lambda args: tmux_says.format(args[19]))  # the nonce
+    watcher._append_snapshot(w.snapshots["%1"], "8", tmux.capture_pane("%1", mark_dim=True), 2.0)
+    assert read().json() == {"%1": {"id": "8", "text": ""}}
     assert read(rows=server.SCREEN_ROWS_MAX + 1).status_code == 422
