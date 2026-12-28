@@ -799,10 +799,17 @@ def test_a_scratch_page_says_how_old_it_is(tmp_path, monkeypatch):
     os.utime(page, (1_700_000_000,) * 2)
     (page.parent / "notes.txt").write_text("written since")
     dive = D.Dive(None, "America/New_York")
+    old = ", last changed Tuesday, November 14, 2023, 5:13 PM"
     for at in ("/scratch/beans/index.html?bare", "/scratch/beans/"):
-        assert dive._changed(at, 1.8e9) == ", last changed Tuesday, November 14, 2023, 5:13 PM"
-    assert dive._changed("/scratch/", 0) == dive._changed("/scratch/gone/", 0) == ""
-    assert "after this older text" in dive._changed("/scratch/beans/", 1.6e9)
+        assert dive._changed(at, 1) == old
+    os.utime(page, (1_800_000_000,) * 2)  # the text on screen is still the old one's
+    assert dive._changed(at, 1) == f"{old}; a newer one is there since"
+    assert "2027" in dive._changed(at, 2)  # loaded anew
+    (tmp_path / ".archive").mkdir()
+    page.parent.rename(tmp_path / ".archive" / "beans")
+    assert "2027" in dive._changed("/scratch/.archive/beans/", 3)
+    for no in ("", "gone/", ".archive/beans/notes.txt", ".archive/../../x"):
+        assert dive._changed(f"/scratch/{no}", 4) == ""
     dive.zone = "Nowhere/None"
     assert dive.day(1_700_000_000).startswith(
         f"{dt.datetime.fromtimestamp(1_700_000_000).astimezone():%A, %B %-d, %Y}")

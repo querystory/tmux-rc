@@ -28,7 +28,7 @@ import uvicorn
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
-from . import live_providers, relay, scratch
+from . import live_providers, relay, scratch, scratch_markdown
 from .agents import AGENTS
 from .live_record import Recorder
 from .scratch_sidecars import _isolated, _shell, browser
@@ -553,6 +553,8 @@ class Dive:
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.used = 0  # the last number given: none is given twice
         self.loaded = 0.0  # when the page last listed was
+        self.dated = None, 0.0  # the scratch page last listed, and when it had last changed
+        self.moves = 0  # how often a page or a frame of it went elsewhere
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
         # Held for the user: how it was put to them, their answer, and how it ends (Gate).
@@ -838,7 +840,9 @@ class Dive:
             context = params["context"]
             if context["name"] == "dive":
                 self.worlds[context["auxData"]["frameId"]] = context["id"]
-        elif method == "Page.navigatedWithinDocument":  # as the app does from page to page
+        elif method.startswith(("Page.navigatedWithin", "Page.frameNavigated")):
+            self.moves += 1
+        if method == "Page.navigatedWithinDocument":  # as the app does from page to page
             self.at, self.typed = params["url"], ""
         elif method == "Page.frameNavigated" and not params["frame"].get("parentId"):
             frame = params["frame"]
@@ -940,16 +944,20 @@ class Dive:
         return f"{datetime.fromtimestamp(at, zone).astimezone(zone):%A, %B %-d, %Y, %-I:%M %p}"
 
     def _changed(self, path: str, loaded: float) -> str:
-        """When a scratch page last changed: it reads as if of today, however old."""
-        root, at = scratch.configured(), unquote(urlsplit(path).path).removeprefix("/scratch/")
+        """When a scratch folder's page last changed, as it stood when loaded: it reads as if of
+        today, however old."""
+        root, parts = scratch.configured(), unquote(urlsplit(path).path).split("/")[2:]
+        cut = 2 if parts[0] == scratch_markdown.ARCHIVE else 1
+        name, rest = "/".join(parts[:cut]), "/".join(parts[cut:])
         with suppress(OSError):  # going as we look
-            file = Path(root or "", at)
-            if root and not file.is_file():  # the folder's own page
-                file = (scratch.named(Path(root), at.strip("/")) or {}).get("page")
-            if root and file:
-                at = file.stat().st_mtime
-                return f", last changed {self.day(at)}" if at < loaded else (
-                    f", changed {self.day(at)}, after this older text of it was loaded")
+            if not (root and (card := scratch.viewed(Path(root), name))) or (
+                    rest not in ("", card["page"].name)):
+                return ""
+            at = card["page"].stat().st_mtime
+            if self.dated[0] != (path, loaded):
+                self.dated = (path, loaded), at
+            return f", last changed {self.day(self.dated[1])}" + (
+                "; a newer one is there since" if at != self.dated[1] else "")
         return ""
 
     async def look(self) -> str:
@@ -979,7 +987,8 @@ class Dive:
         async with self.lock:
             mine, done, saved, why = self.turn, 0, 0, None
             for n, step in enumerate(steps[:STEPS], 1):
-                page, began, shot = self.at, time.monotonic(), self.rec.picture(self.jpeg)
+                page, moves = self.at, self.moves
+                began, shot = time.monotonic(), self.rec.picture(self.jpeg)
                 self.secret = True  # until it is known not to be
                 did, sent, why = await self._step(step, mine)
                 done, saved = done + did, saved + sent
@@ -989,7 +998,7 @@ class Dive:
                                ms=round((time.monotonic() - began) * 1000), picture=shot)
                 if why:
                     break
-                if self.at != page and n < len(steps[:STEPS]):
+                if self.moves != moves and n < len(steps[:STEPS]):
                     with suppress(StepError):  # the next step may leave it
                         await self._shoot()
             with suppress(StepError):
