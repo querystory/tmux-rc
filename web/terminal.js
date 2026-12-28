@@ -82,9 +82,7 @@ function linkify(text, join = true) {
   const fullLines = lines.filter((l) => l.length >= maxLen - 1).length;
   const canJoin = join && maxLen >= 40 && fullLines >= 2 && fullLines < lines.length;
   const joinWidth = maxLen - 1;
-  const lineEndLen = new Map(); // offset of each \n -> length of the line it ends
-  let off = 0;
-  for (const l of lines) { lineEndLen.set(off + l.length, l.length); off += l.length + 1; }
+  const lineLength = (nl) => nl - text.lastIndexOf("\n", nl - 1) - 1; // of the line the \n at `nl` ends
 
   let out = "", pos = 0;
   const bare = (end) => { // anchor the bare URLs in text[pos, end), then move pos to end
@@ -94,19 +92,13 @@ function linkify(text, join = true) {
       const url = m[0].slice(0, end - m.index);
       // Accept newline-continuations only while the line being left was
       // full-width; cut at the first newline that isn't (or if joining is off).
-      let cut = url.length, search = 0;
-      for (;;) {
-        const nl = url.indexOf("\n", search);
-        if (nl === -1) break;
-        const endedLine = lineEndLen.get(m.index + nl);
-        if (canJoin && endedLine !== undefined && endedLine >= joinWidth) { search = nl + 1; continue; }
-        cut = nl; break;
-      }
+      let cut = url.indexOf("\n");
+      while (canJoin && cut !== -1 && lineLength(m.index + cut) >= joinWidth) cut = url.indexOf("\n", cut + 1);
       // Sentence punctuation trailing a URL is prose, not path: "see …/a.html, then" must
       // link …/a.html. So is a closing emphasis marker (**url**), but only when the same
       // marker opens it — a bare "…/resource_" is a valid path. Trimmed text stays as prose.
       const open = text[m.index - 1], em = open === "*" || open === "_" ? open : "";
-      const shown = url.slice(0, cut).replace(new RegExp(`[\\s.,;:!?${em}]+$`), "");
+      const shown = (cut === -1 ? url : url.slice(0, cut)).replace(new RegExp(`[\\s.,;:!?${em}]+$`), "");
       out += anchor(shown.replace(/\n[ \t]*/g, ""), shown);
       pos = m.index + shown.length; BARE_RE.lastIndex = pos;
     }
@@ -170,9 +162,11 @@ export function besideHeld(rows, held, below, wraps) {
 
 // A full-screen app in a tall window (500 rows, for scrollback) leaves most of it blank, so the
 // live view shows any run of blank rows as its first one: the frame is what was drawn, not the
-// gaps in it. A row of spaces is drawn (a colored bar, an underline), so only an empty one is blank.
+// gaps in it. Codex writes a space into the rows it leaves blank, and the capture keeps it (-J), so
+// a row of plain spaces is blank too, unless they show: a colored bar, an underline, a link.
 // The indices of the rendered lines it keeps.
-const blankRow = (markup) => /^(?:<[^>]*>)*$/.test(markup);
+const blankRow = (markup) => /^(?:<[^>]*>)*$/.test(markup)
+  || (/^(?:<\/?span[^>]*>| )*$/.test(markup) && !/(?:background:|underline)[^<>]*> /.test(markup));
 export const keptRows = (lines) => lines.flatMap((line, i) => blankRow(line) && i && blankRow(lines[i - 1]) ? [] : [i]);
 
 // Linkify PROSE (card text: events, headlines, summaries). Same anchor treatment the
@@ -219,15 +213,9 @@ export function renderCaptureLines(text, opts) {
   TAG_RE.lastIndex = 0;
   // Walk tag boundaries; between them, text may contain newlines to break on.
   const flushText = (s) => {
-    let i = 0;
-    for (;;) {
-      const nl = s.indexOf("\n", i);
-      if (nl === -1) { cur += s.slice(i); return; }
-      cur += s.slice(i, nl) + closeAll();
-      lines.push(cur);
-      cur = reopen();
-      i = nl + 1;
-    }
+    const [first, ...rest] = s.split("\n");
+    cur += first;
+    for (const line of rest) { lines.push(cur + closeAll()); cur = reopen() + line; }
   };
   while ((m = TAG_RE.exec(html))) {
     flushText(html.slice(pos, m.index));
@@ -236,8 +224,8 @@ export function renderCaptureLines(text, opts) {
       // output is well-nested (the tests assert balance), so the popped tail is normally
       // empty; actually unwinding keeps the reopen list a truthful mirror of the parser
       // state if renderCapture ever emits nesting this code didn't anticipate.
-      for (let i = open.length - 1; i >= 0; i--)
-        if (open[i].name.toLowerCase() === m[2].toLowerCase()) { open.length = i; break; }
+      const opened = open.findLastIndex((o) => o.name === m[2]);
+      if (opened >= 0) open.length = opened;
     } else {
       open.push({ name: m[2], full: m[0] });
     }

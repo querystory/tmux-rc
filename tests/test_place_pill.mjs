@@ -2,13 +2,11 @@
 // a page without a card (Scratch) keeps the pill in the find row, below its bar. Runs app.js's placePill() alone, against
 // stand-in nodes.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { cut, read } from "./helpers/web.mjs";
 
-const source = readFileSync(new URL("../web/m/app.js", import.meta.url), "utf8");
-const start = source.indexOf("function placePill()");
-const block = source.slice(start, source.indexOf("\n}\n", start) + 3);
+const block = cut(read("m/app.js"), "function placePill()", "\n}\n", { through: true });
 
 class Node {
   constructor(name) { this.name = name; this.kids = []; this.parentElement = null; }
@@ -21,18 +19,18 @@ class Node {
   after(kid) { this.insert(kid, 1); }
 }
 
-function place(page, own = null) { // own: Plan usage's account picker, once its view is drawn
+function place(page, own = null, { wide = false, drawn = true } = {}) { // own: Plan usage's account picker, once its view is drawn
   const root = new Node("root"), nodes = {};
   for (const id of ["dash-page", "find", "new-window", "heat-card", "picker", "pill"]) root.append(nodes[id] = new Node(id));
   const bar = new Node("landing-head"), view = new Node("usage-view");
   view.append(new Node("uv-bar"));
   if (own) view.kids[0].append(own);
   nodes["dash-page"].append(bar);
-  nodes["dash-page"].querySelector = () => bar;
-  const sandbox = { page, dashboard: true, WIDE: { matches: false }, CARDS: { heat: "heat-card", usage: "usage-panel", graph: "graph-card" },
-    $: (id) => nodes[id], usageView: Object.assign(view, { firstChild: view.kids[0], querySelector: () => own }), renderSidebar: { picker: nodes.picker }, accounts: { pill: nodes.pill }, document: { querySelector: () => null }, };
-  vm.createContext(sandbox);
-  vm.runInContext(`${block}; placePill();`, sandbox);
+  nodes.app = { classList: { toggle: (name, on) => { nodes.app[name] = on; } } };
+  nodes["dash-page"].querySelector = () => drawn ? bar : null;
+  const sandbox = { page, dashboard: true, WIDE: { matches: wide }, CARDS: { heat: "heat-card", usage: "usage-panel", graph: "graph-card" },
+    $: (id) => nodes[id], usageView: Object.assign(view, { firstChild: view.kids[0], querySelector: () => own }), renderSidebar: { picker: nodes.picker }, accounts: { pill: nodes.pill }, document: { querySelector: () => nodes.find }, };
+  vm.runInNewContext(`${block}; placePill();`, sandbox);
   return { bar, ...nodes };
 }
 
@@ -54,4 +52,11 @@ test("a page without a card keeps the pill in the find row, out of its head", ()
   const { bar, find, pill } = place("scratch");
   assert.equal(pill.previousElementSibling, find);
   assert.equal(bar.kids.length, 0);
+});
+
+test("a view's own bar is marked before the window narrows, and unmarked once it is left", () => {
+  for (const wide of [true, false]) {
+    assert.equal(place("heat", null, { wide }).app["view-bar"], true);
+    assert.equal(place(null, null, { wide, drawn: false }).app["view-bar"], false);
+  }
 });
