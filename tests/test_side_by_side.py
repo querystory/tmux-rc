@@ -754,6 +754,17 @@ def test_a_pane_tmux_keeps_after_its_agent_left_is_not_open(client, repo):
     assert got["pane"] != e["pane"]
 
 
+def test_a_server_id_a_mac_saved_before_its_boot_id_still_names_the_server(client, repo):
+    """Until a Mac could read its boot id it saved 'nobootid:<pid>': after the update what
+    still runs is still the run's, on the phone too."""
+    run = started(client, repo, ("Codex", None), ("Claude", None))
+    now = T.server_uid()
+    sbs.change(run["id"], lambda r: r["entries"][0].update(
+        server=f"nobootid:{now.rpartition(':')[2]}"))
+    assert cards(client)[0]["server"] == now
+    assert sbs._ours(sbs.get(run["id"])["entries"][0])
+
+
 def test_a_continued_agent_that_exits_at_once_says_why(client, repo, tmp_path, monkeypatch):
     run = closed(client, repo)
     real, go = sbs._window, tmp_path / "go"

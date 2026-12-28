@@ -78,7 +78,14 @@ def store() -> Path:
 
 
 def runs() -> list[dict]:
-    return scratch.load(store(), [])
+    """The record, where a server id a Mac saved before it could read its boot id names the
+    live server, if it still does (tmux.same_server)."""
+    listed = scratch.load(store(), [])
+    for e in (e for r in listed for e in everyone(r)):
+        if (e.get("server") or "").startswith("nobootid:") and tmux.same_server(
+                e["server"], e.get("started", 0)):
+            e["server"] = tmux.server_uid()
+    return listed
 
 
 def everyone(run: dict) -> list[dict]:
@@ -723,8 +730,7 @@ def _inert(wt: str, wait: float = 120, env: dict | None = None) -> dict[str, str
 def _ours(entry: dict) -> tmux.Pane | None:
     """The pane this run opened, if it is still that one: ids are reused, by this server
     and by the next."""
-    if not entry.get("birth") or not tmux.server_running() or not tmux.same_server(
-            entry["server"], entry.get("started", 0)):
+    if not entry.get("birth") or not tmux.server_running() or tmux.server_uid() != entry["server"]:
         return None
     pane = tmux.find_pane(entry["pane"])
     return pane if pane and pane.pid == entry["birth"] else None
