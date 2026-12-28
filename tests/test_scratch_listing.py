@@ -28,6 +28,7 @@ def _fresh_cache(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
     monkeypatch.setattr(scratch, "_missed", {})
     monkeypatch.setattr(scratch, "_found", {})
+    monkeypatch.setattr(scratch.tmux, "foreground", lambda _pid: True)  # its pids are invented
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -641,6 +642,8 @@ def test_the_maker_is_its_writers_pane_never_a_pane_id_alone(tmp_path, monkeypat
     assert scratch.maker(tmp_path, "mine", live, lambda _e: "%7") == live[0]
     assert scratch.maker(tmp_path, "mine", live, lambda _e: "%8") == live[1]  # moved on
     assert scratch.maker(tmp_path, "mine", [], lambda _e: "%7") is None  # closed
+    monkeypatch.setattr(scratch.tmux, "foreground", lambda _pid: False)  # Ctrl-Z: its shell's
+    assert scratch.maker(tmp_path, "mine", live, lambda _e: "%7") is None
 
 
 def test_a_codex_page_goes_to_its_writer_never_to_the_pane_codex_stamped(tmp_path, monkeypatch):

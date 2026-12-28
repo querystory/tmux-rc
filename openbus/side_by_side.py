@@ -860,14 +860,6 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
 
 
-def claimed() -> str:
-    """A short tag of the runs' claims on scratch folders (owner goes by them), for a gallery
-    opened on a pane to reload when one changes: read from the runs alone, no lookup."""
-    made = sorted((n, *map(str, (e.get(k) for k in ("pane", "birth", "session", "fresh"))))
-                  for r in runs() for e in everyone(r) for n in e.get("made") or {})
-    return hashlib.sha1(repr(made).encode()).hexdigest()[:12]
-
-
 def owners(states: list[dict], pane: str | None = None):
     """owner for the pages of one look at scratch: only a folder some run made is looked up,
     as made_by asks for every page whose writer no pane runs, and each look reads
@@ -883,8 +875,8 @@ def owners(states: list[dict], pane: str | None = None):
     def left(sid: str, at: str, birth: str, known: dict | None) -> bool:
         if dead(at):  # asked first: most are, and need no scan
             return True
-        if sid not in live:  # resolve's own scan, where it looked for this session
-            live[sid] = known if known is not None else agent_history.get(sid) or {}
+        if sid not in live:  # resolve's scan where it saw this session run; else in its account
+            live[sid] = known if (known or {}).get("running") else agent_history.get(sid) or {}
         return _left(live[sid], at, birth)
 
     def look(page: dict) -> dict | None:
@@ -934,10 +926,8 @@ def _left(entry: dict, pane: str, birth: str) -> bool:
     if running := entry.get("running"):
         # By its process, where one is named (pid 0: Codex's daemon holds the thread): another
         # tmux server has a pane of the same id, and one outside tmux names no pane at all.
-        # In the pane, it is the pane's foreground, not stopped behind a shell (Ctrl-Z).
-        stat = tmux.proc_stat(running["pid"]) if running.get("pid") else None
-        return stat is not None and (tmux.running_pane(running, birth) != pane
-                                     or stat[:1] == ["T"] or stat[2:3] != stat[5:6])
+        return bool(running.get("pid")) and (tmux.running_pane(running, birth) != pane
+                                             or not tmux.foreground(running["pid"]))
     return bool(entry) and not entry.get("running_unknown")
 
 

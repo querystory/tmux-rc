@@ -240,9 +240,6 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     gallery = scratch.page(scratch_dir, both, [], S.WEB_DIR / "m/style.css",
                            owner=sbs.owners(both, "%5"))
     assert 'data-name="rye" data-pane="%5"' in gallery
-    was = sbs.claimed()  # what that open gallery's check holds: a new claim reloads it
-    sbs.change(run["id"], lambda r: r["entries"][0]["made"].update(rolls=1))
-    assert sbs.claimed() != was
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
@@ -291,6 +288,7 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
     for stat in (["T", "1", "7", "0", "0", "7"], ["S", "1", "7", "0", "0", "9"]):
         # in its pane, but stopped (Ctrl-Z) or in the background: the shell has the keys
         monkeypatch.setattr(sbs.tmux, "proc_stat", lambda _pid, stat=stat: stat)
+        monkeypatch.setattr(sbs.tmux, "ancestors", lambda _pid: [int(e["birth"])])
         monkeypatch.setattr(sbs.agent_history, "get", lambda _sid: {
             "running": {"pid": int(e["birth"]), "tmux_pane": e["pane"]}})
         assert not sbs.owners(states)(pages[0])
