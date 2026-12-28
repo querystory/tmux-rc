@@ -13,11 +13,9 @@ must not compute its next step from a move that never happened.
 """
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
+from tests.helpers import node
 
 MODULE = (Path(__file__).resolve().parent.parent / "web" / "cursor-pick.js").as_uri()
 
@@ -519,7 +517,6 @@ function fake(spec) {{
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}
-      if (ok && spec.filters_to) {{ p.options = [spec.filters_to, t]; p.selected = 0; }}
       return ok && spec.reads ? {{ picker: digest() }} : ok;
     }},
     note: (m) => p.notes.push(m),
@@ -599,11 +596,7 @@ if (failures.length) {{
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_cursor_pick_behaviour(tmp_path):
     script = tmp_path / "cursor_pick_test.mjs"
     script.write_text(render_script())
-    res = subprocess.run(
-        ["node", str(script)], capture_output=True, text=True, timeout=120, check=False,
-    )
-    assert res.returncode == 0, res.stderr
+    node(script, timeout=120)

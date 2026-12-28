@@ -2,6 +2,7 @@
 import shutil
 import subprocess
 import time
+from functools import partial
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -11,6 +12,7 @@ from fastapi import HTTPException
 
 from openbus import pr_lines, server
 from openbus.pr_lines import PrLines
+from tests import helpers
 
 REPO = "example-org/garden"
 LINK = f"https://github.com/{REPO}/pull/"
@@ -24,11 +26,7 @@ def template(tmp_path_factory):
     top = tmp_path_factory.mktemp("garden")
     origin, clone = top / "origin", top / "clone"
     origin.mkdir()
-
-    def git(*args):
-        return subprocess.run(
-            ["git", "-C", str(origin), "-c", "user.name=a", "-c", "user.email=a@b", *args],
-            check=True, capture_output=True, text=True).stdout.strip()
+    git = partial(helpers.git, origin)
 
     def pr(number, base, files):
         git("checkout", "-q", "-B", f"pr{number}", base)
@@ -48,7 +46,7 @@ def template(tmp_path_factory):
     (origin / "pot").write_text("clay\n")
     git("add", "-A")
     git("commit", "-q", "-m", "x")
-    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
+    git("clone", "-q", ".", clone)
     pr(7, "main", {"bed.py": b"one\n2\n", "é [a].py": b"x\n" * 500, "leaf.png": b"\0\1",
                    "min.js": b"y" * 600, "vast.js": b"z" * 3_000_000})
     pr(8, "pr7", {"top.py": b"top\n"})

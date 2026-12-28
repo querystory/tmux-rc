@@ -1,11 +1,16 @@
 import ctypes
 import os
+import shutil
 import subprocess
 import sys
+import uuid
+from pathlib import Path
+from shlex import quote
 
 import pytest
 
-from openbus import google_quota, push, server, tmux, transcript, watcher
+from openbus import google_quota, llm, push, server, session_pins, tmux, transcript, watcher
+from tests.helpers import close_panes, executable, listens, until
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -29,25 +34,77 @@ class _NoLoginShell:
 
 
 @pytest.fixture(scope="session", autouse=True)
-def _no_github(tmp_path_factory):
-    """A gh that fails stands before the real one, for everything a test starts, so a run of the
-    suite makes no API call."""
-    stub = tmp_path_factory.mktemp("bin") / "gh"
-    stub.write_text("#!/bin/sh\nexit 1\n")
-    stub.chmod(0o755)
+def _stubs(tmp_path_factory):
+    """Stand before the real programs, for everything a test starts, whatever environment the
+    app gives it: a gh that fails, so a run of the suite makes no API call, a tmux whose new
+    servers ignore the dev's tmux.conf, and a git without the dev's configuration."""
+    bin_dir = tmp_path_factory.mktemp("bin")
+    executable(bin_dir / "gh", "#!/bin/sh\nexit 1\n")
+    for name, first in {
+            "git": "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "
+                   "XDG_CONFIG_HOME=/dev/null",  # where a personal ignore file is
+            # A test with a home of its own keeps the tmux.conf it put there.
+            "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"'}.items():
+        if real := shutil.which(name):
+            executable(bin_dir / name, f'#!/bin/sh\n{first}\nexec {quote(real)} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PATH", f"{stub.parent}{os.pathsep}{os.environ['PATH']}")
+        patch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        for key in [k for k in os.environ if k.startswith("GIT_")]:
+            patch.delenv(key)  # a git hook's GIT_DIR would turn every git here on its repository
+        for who in ("AUTHOR", "COMMITTER"):
+            patch.setenv(f"GIT_{who}_NAME", "Ada")
+            patch.setenv(f"GIT_{who}_EMAIL", "ada@example.org")
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
         # (tmux.server_env), and a profile can take a second or more, every time. That one
         # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.
         patch.setattr(tmux, "subprocess", _NoLoginShell())
+        # Nor the agents installed on the dev's machine: a test that wants some names its own.
+        patch.setattr(tmux, "AGENT_DIRS", ())
         yield
+
+
+@pytest.fixture
+def fresh_socket(monkeypatch):
+    """Call it to point tmux-rc at a socket of this test's own, never the user's server; it
+    returns the socket's name. Call it again for another. No server runs there yet."""
+    if not shutil.which("tmux"):
+        pytest.skip("tmux is not installed")
+    monkeypatch.delenv("TMUX", raising=False)
+    monkeypatch.delenv("INVOCATION_ID", raising=False)  # no systemd scope in tests
+    made = {}
+
+    def fresh():
+        name = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
+        monkeypatch.setenv("TMUXRC_TMUX_SOCKET", name)
+        made[name] = Path(tmux._expected_socket_path(tmux._socket_key()))
+        return name
+
+    yield fresh
+    for name, file in made.items():
+        close_panes(name)
+        until(lambda file=file: not listens(file), lambda file=file: f"tmux still runs on {file}")
+        file.unlink(missing_ok=True)  # tmux leaves it behind
+
+
+@pytest.fixture
+def private_tmux(fresh_socket):
+    """Start a session on this test's own tmux server: takes new-session's arguments, returns
+    the pane's id."""
+    fresh_socket()
+    return lambda *args: tmux.run("new-session", "-d", "-P", "-F", "#{pane_id}", *args)
 
 
 @pytest.fixture(autouse=True)
 def _test_client_host(monkeypatch):
     """TestClient uses a fictional hostname; production never implicitly trusts it."""
     monkeypatch.setenv("TMUXRC_ALLOWED_HOSTS", "testserver")
+
+
+@pytest.fixture(autouse=True)
+def _no_llm_brake(monkeypatch):
+    """llm's failure brake is process-wide and lasts 15s or more: one test that arms it must not
+    make the next test on the same worker, whichever it is, find the model refusing calls."""
+    monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
 
 
 @pytest.fixture(autouse=True)
@@ -77,6 +134,12 @@ def _vertex_project(monkeypatch, tmp_path):
 def _no_agent_transcripts(monkeypatch, tmp_path):
     """The watcher reads agent transcripts from these homes; never the dev's real ones."""
     monkeypatch.setattr(transcript, "_home", lambda pane, tool: tmp_path / tool)
+
+
+@pytest.fixture(autouse=True)
+def _own_session_pins(monkeypatch, tmp_path):
+    """Every watcher reads and saves the pinned sessions: never the dev's real ones."""
+    monkeypatch.setattr(session_pins, "store", lambda: tmp_path / "session_pins.json")
 
 
 @pytest.fixture(autouse=True)
