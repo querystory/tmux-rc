@@ -46,5 +46,10 @@ test("another session keeps a launcher's account step and the account tapped", {
       await page.selectOption("#launch-session", session);
       assert.deepEqual(await shown(), want, `session ${session || "New session…"}`);
     }
+    const sessions = await page.$$eval("#launch-session option", (o) => o.map((x) => x.value).filter(Boolean));
+    await page.selectOption("#launch-session", sessions[0]);
+    const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/windows"));
+    await page.click("#launch-dialog .acct-picker [data-start]");
+    assert.equal((await sent).postDataJSON().account, dir, "Start sends the account shown");
   } finally { await api.close(); }
 });

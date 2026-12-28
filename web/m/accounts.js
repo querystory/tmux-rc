@@ -210,15 +210,17 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     const box = document.createElement("div");
     box.className = "acct-picker";
     const picks = {}, done = new AbortController(); // picks: the accounts tapped, kept across sessions
-    let step = null; // { provider, start } while the account step shows
-    // The account a start uses: the one tapped, else the session's default (what would start today).
-    const chosen = (provider) => byDir(picks[provider]) || defaultOf(select.value, provider) || signedIn().find((p) => p.provider === provider);
+    let step = null; // { provider, start, pick } while the account step shows; pick: the account shown
     const paint = () => {
       const session = select.value;
+      if (step && !several(step.provider)) step = null; // an account signed out elsewhere: the agents again
       choices.hidden = !!step; box.hidden = !step;
       box.innerHTML = PROFILED.filter(several).map((provider) => {
         if (provider !== step?.provider) return "";
-        const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider), pick = chosen(provider);
+        // The account shown: the one tapped while still signed in, else the session's default (what would start today).
+        const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
+        const pick = mine.find((p) => p.dir === picks[provider]) || def || mine[0];
+        step.pick = pick.dir;
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
           + `${provider in ENV ? '<button type="button" class="add" data-add>+ Add account</button>' : ""}</div>`
@@ -241,14 +243,14 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.onchange = async (e) => {
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
-      try { await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? chosen(provider).dir : "", provider }); } catch { notice("The session default could not be set.", 6000); }
-      delete picks[provider]; await refresh(); paint();
+      try { await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? step.pick : "", provider }); } catch { notice("The session default could not be set.", 6000); }
+      await refresh(); paint();
     };
     // Another session keeps the step and the account tapped; its default line is redrawn.
     select.addEventListener("change", paint, { signal: done.signal });
     choices.before(box); paint();
     return {
-      account: (provider) => several(provider) ? chosen(provider).dir : undefined,
+      account: (provider) => several(provider) ? step?.pick : undefined,
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       // The agents again: the sheet changed what a tap on one does. With a start, only if its step shows.
