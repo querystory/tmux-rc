@@ -113,8 +113,9 @@ tmux recycles `%N` ids) plus a hash of `question.prompt`, `options`, and
 `answer_style` (or the headline, for questionless waits like rewind). The full
 contract matters for the reply path below: options can reorder or the style can flip
 while the prompt text stays identical, and an action minted against the old contract
-must not validate against the new one. The fingerprint is what must hold still for
-the settle delay and what a reply is checked against; whether a push goes out is
+must not validate against the new one. The fingerprint is what a reply is checked
+against; it, the turn and the ask a push would carry (below) are what must hold still
+for the settle delay; whether a push goes out is
 decided by the turn and the cooldown below, so the notifier buzzes **at most once per
 turn** (the quiet button updates below aside). This is deliberately
 *level-triggered with a notified-set*, not edge-triggered: a question that appears
@@ -178,8 +179,8 @@ path remains planned and is not part of the blocking-push implementation.
 
 **4. Settle before pushing.** Agent screens flap — a menu flashes, redraws, and the
 next parse sees it differently (#64 lists the same traps for Live Mode's completion
-detection). A blocking push waits ~5s of the fingerprint holding stable before
-sending. This also absorbs the answered-instantly case: user was at the terminal,
+detection). A blocking push waits ~5s of the fingerprint, turn and ask holding
+stable before sending. This also absorbs the answered-instantly case: user was at the terminal,
 answered within seconds, no push.
 
 **5. Rate cap as runaway insurance.** At most one milestone push per pane per

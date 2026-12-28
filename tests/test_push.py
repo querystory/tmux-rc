@@ -1289,6 +1289,10 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
                            (["! wash up", "! make coffee"], 12)):  # reordered: no news
         rig.settle({**waiting(), "offers": offers}, turn=str(offers))
         assert len(rig.payloads) == pushes
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # other offers on the same turn settle afresh
+    rig.settle({**waiting(), "offers": ["! dry up"]}, scans=1, turn="flash")
+    rig.settle({**waiting(), "offers": ["! put away"]}, scans=1, turn="flash")
+    assert len(rig.payloads) == 12
     rig.clock[0] += push.RATE_WINDOW_SECONDS
     rig.settle({**waiting(text("Which shelf?")), "offers": ["! make tea"]}, turn="q0")
     rig.settle({**waiting(text("Which shelf?")), "offers": ["! wash up"]}, turn="q1")
