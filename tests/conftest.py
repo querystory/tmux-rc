@@ -51,7 +51,7 @@ def _stubs(tmp_path_factory):
         if real := sys.executable if name == "python3" else shutil.which(name):
             if name == "node":  # a version manager's shim needs the PATH dropped below
                 real = subprocess.run([real, "-p", "process.execPath"], capture_output=True,
-                                      text=True, check=True).stdout.strip()
+                                      text=True, check=False, timeout=30).stdout.strip() or real
             executable(bin_dir / name, f'#!/bin/sh\n{first}\nexec {quote(real)} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", os.pathsep.join([str(bin_dir), "/usr/bin", "/bin"]))
