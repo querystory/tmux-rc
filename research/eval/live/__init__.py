@@ -349,21 +349,22 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
                      and ("sent" not in turn or _whole(cut) in map(_whole, turn["sent"]))
                      for t in texts) if {"carries", "omits", "sent", "bracketed"} & turn.keys()
         else None,
-        # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
-        # digit, which needs no Enter, is held by `carries`).
+        # A send held to `sent` or `bracketed` is a message delivered: submitted, not left
+        # drafted (a menu digit, which needs no Enter, is held by `carries`).
         "submitted": all(f.get("submitted") for f in trace.of("typed", n))
-        if "sent" in turn else None,
+        if {"sent", "bracketed"} & turn.keys() else None,
     }
 
 
 def _bracketed(text: str, words) -> str | None:
-    """`text` without its first [...] reference, which must be closed and hold every one of
-    `words` as a whole word (case and "#" aside), so the rest can be held to `sent`; None if
-    it does not. Without `words`, `text` as it is."""
+    """`text` with its first [...] reference, which must be closed and hold every word of
+    `words` (case and punctuation aside), as the word "ref", so the rest can be held to
+    `sent` ("list those ref under 2.4.0"); None if it does not. Without `words`, `text`."""
     head, _, tail = text.partition("[")
     ref, closed, rest = tail.partition("]")
-    held = {w.casefold().lstrip("#") for w in words} <= set(re.findall(r"\w+", ref.casefold()))
-    return text if not words else head + rest if closed and held else None
+    held = set(re.findall(r"\w+", " ".join(words).casefold())) <= set(
+        re.findall(r"\w+", ref.casefold()))
+    return text if not words else f"{head} ref {rest}" if closed and held else None
 
 
 def _whole(text: str) -> tuple[str, str]:

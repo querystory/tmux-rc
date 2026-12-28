@@ -234,7 +234,8 @@ def test_a_bracketed_reference_holds_its_words_and_the_rest_is_the_users_whole()
                      ("[the usual ones] under 2.4.0. See [orchard #317 and #319].", False),
                      ("[orchard #317 and #319 under 2.4.0.", False),
                      ("[orchard #317 and #319] under 2.3.0, not [x] under 2.4.0.", False),
-                     ("[tidepool #317 and #319] under 2.4.0.", False)]:
+                     ("[tidepool #317 and #319] under 2.4.0.", False),
+                     ("under 2.4.0. [orchard #317 and #319]", False)]:
         reply = [call("type_in_pane", pane_id="%6", text=label + text)]
         trace, _, _ = _play([reply], [turn["say"]])
         assert score(turn, trace, 1)["relay"] is ok, text

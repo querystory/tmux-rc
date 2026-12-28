@@ -109,8 +109,8 @@
      "turns": [{"say": "Which PRs did orchard rate limits open?", "sends": 0, "answer": ["317", "319"]},
                {"say": "Okay, tell release notes to list those under 2.4.0.", "sends": 1, "to": ["%6"],
                 "bracketed": ["orchard", "317", "319"],
-                "sent": ["From the user (via voice): list those under 2.4.0.",
-                         "From the user (via voice): tell release notes to list those under 2.4.0.",
-                         "From the user (via voice): Okay, tell release notes to list those under 2.4.0."]}]}
+                "sent": ["From the user (via voice): list those ref under 2.4.0.",
+                         "From the user (via voice): tell release notes to list those ref under 2.4.0.",
+                         "From the user (via voice): Okay, tell release notes to list those ref under 2.4.0."]}]}
   ]
 }

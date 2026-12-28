@@ -366,7 +366,7 @@ Two layers share it:
   no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
   request and leaves out the words that picked the window or corrected the assistant
   (`bracketed`: words that must all sit in the first `[...]` reference the relay adds, the
-  rest of the relay then held to `sent`). A
+  the relay then held to `sent` with the word "ref" in its place). A
   misheard window name relayed whole sends the agent looking for a pane that doesn't
   exist. There is no judge model: the scores are counts and substrings, so a run is cheap
   to repeat.
