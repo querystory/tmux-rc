@@ -433,12 +433,12 @@ export class Composer {
     return job;
   }
   parseWithPlaceholder(html, opts, onParts, fallback) {
-    const job = this.loadingChip("Pasting…");
+    const job = this.loadingChip("Pasting…", { started: Date.now() });
     this.insert(job.placeholder);
     parsePasteHtml(html, { ...opts, signal: job.ctl.signal }).then(
       (parts) => {
         const owner = settle(job);
-        if (owner && parts?.length) onParts(owner, job.placeholder, parts);
+        if (owner && parts?.length) onParts(owner, job.placeholder, parts, job.started);
         else if (owner) fallback(owner, job.placeholder);
       },
       (err) => {
@@ -466,7 +466,7 @@ export class Composer {
       return;
     }
     if (html && /<img\b/i.test(html)) {
-      this.parseWithPlaceholder(html, {}, (owner, anchor, parts) => owner.pasteHtmlParts(parts, anchor), (owner, anchor) => {
+      this.parseWithPlaceholder(html, {}, (owner, anchor, parts, started) => owner.pasteHtmlParts(parts, anchor, started), (owner, anchor) => {
         if (plain) anchor.before(document.createTextNode(plain));
         owner.drop(anchor);
       });
@@ -476,7 +476,7 @@ export class Composer {
   }
   // Insert ordered text and loading chips. The first images that fit reserve the free slots,
   // so paste order holds; the rest wait for a slot that a tracker or a failed image gives up.
-  pasteHtmlParts(parts, anchor) {
+  pasteHtmlParts(parts, anchor, started = Date.now()) {
     const waiting = [], nodes = [];
     let capped = false;
     for (const part of parts) {
@@ -489,7 +489,7 @@ export class Composer {
     const atAnchor = !!(sel?.isCollapsed && document.activeElement === this.editor
       && ((after?.nodeType === Node.TEXT_NODE && after.nodeValue === "\u200B" && sel.anchorNode === after && sel.anchorOffset <= 1)
         || (sel.anchorNode === anchor.parentNode && anchor.parentNode.childNodes[sel.anchorOffset - 1] === anchor)));
-    if (nodes.length) anchor.before(...nodes);
+    for (const node of nodes) anchor.before(node); // one at a time: a huge paste would overflow a spread
     this.drop(anchor);
     if (nodes.length && atAnchor) {
       const last = nodes[nodes.length - 1], range = document.createRange();
@@ -499,22 +499,21 @@ export class Composer {
     if (!waiting.length) return;
     const lastJob = waiting.at(-1); // its owner is this composer, or the one the draft moved to
     let failed = 0, tooLarge = 0, late = 0;
-    // No paste keeps Send waiting past its minute: what is still loading or queued then is dropped.
+    // An image left out leaves its alt text; one the user cancelled (its chip removed) leaves nothing.
+    const leave = (owner, job) => { if (job.alt) job.placeholder.before(document.createTextNode(job.alt)); owner.drop(job.placeholder); };
+    // No paste keeps Send waiting past its minute from the paste: what is still loading or queued then is left out.
     const jobs = [...waiting], timer = setTimeout(() => {
-      for (const job of jobs) { const owner = settle(job); if (owner) { late++; job.ctl.abort(); owner.drop(job.placeholder); } }
-    }, PASTE_DEADLINE_MS);
-    // A cancelled image (its chip removed) never counts; a failed one leaves its alt text.
+      for (const job of jobs) { const owner = settle(job); if (owner) { late++; job.ctl.abort(); leave(owner, job); } }
+    }, started + PASTE_DEADLINE_MS - Date.now());
     const loadOne = (job) => downloadGate(async () => {
       let res, err;
       try { res = await fetchPastedImage(job.src, { signal: job.ctl.signal }); } catch (e) { err = e; }
       const owner = !job.ctl.signal.aborted && settle(job);
       if (!owner) return;
       if (res?.file && owner.validFile(res.file)) { job.placeholder.replaceWith(owner.chip(res.file)); owner.edited(); return; }
-      if (!res) {
-        if (job.alt) job.placeholder.before(document.createTextNode(job.alt));
-        if (err?.status === 413) tooLarge++; else failed++;
-      }
-      owner.drop(job.placeholder);
+      if (res) return owner.drop(job.placeholder); // a tracker, or a file validFile() refused
+      if (err?.status === 413) tooLarge++; else failed++;
+      leave(owner, job);
     }, job.ctl.signal).catch(() => {});
     const fill = () => {
       const started = [];

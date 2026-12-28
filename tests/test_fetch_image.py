@@ -104,8 +104,8 @@ def test_invalid_urls_are_rejected(bad_url):
     assert exc.value.status == 400
 
 
-def test_unicode_image_paths_are_allowed():  # a joined emoji's zero-width joiner is no control
-    path = "/a\U0001f469\u200d\U0001f4bb.png"
+@pytest.mark.parametrize("path", ["/a\U0001f469\u200d\U0001f4bb.png", "/a\u00a0b.png"])
+def test_unicode_image_paths_are_allowed(path):  # httpx percent-encodes them, as a browser does
     assert fetch_image._parse_url(f"https://images.example.com{path}")[3] == path
 
 
