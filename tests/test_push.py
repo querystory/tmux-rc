@@ -585,14 +585,17 @@ def test_key_notice_chord_only_opens_the_app(tmp_path):
     assert [a["action"] for a in sender.payloads[0]["actions"]] == ["answer:2"]
 
 
-def test_each_command_a_chord_notice_asks_about_is_news(tmp_path):
-    """A chord notice's notification has no buttons and the same words for every command,
-    so its frame (the command among its rows) is what tells the next worker's ask apart."""
+@pytest.mark.parametrize("retry", [False, True])
+def test_each_command_a_chord_notice_asks_about_is_news(tmp_path, retry):
+    """A chord notice's notification has the same words and buttons (none, or a one-letter
+    key's) for every command, so its frame (the command among its rows) tells the next
+    worker's ask apart."""
     question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
-                "options": ["Approve", "Manage"], "keys": ["C-k", "M-j"]}
+                "options": ["Approve", "Manage", "Retry"][:2 + retry],
+                "keys": ["C-k", "M-j", "r"][:2 + retry]}
     def notice(command, turn):
         screen = (f" ┃ worker needs approval for Bash\n ┃ ● Bash({command})\n"
-                  " ┃ ctrl+k approve · alt+j manage\n")
+                  f" ┃ ctrl+k approve · alt+j manage{' · r retry' * retry}\n")
         return [{**waiting(question, screen), "turn": turn}]
     clock, watcher = [100.0], Watcher()
     service, sender = manager(tmp_path, watcher, clock)

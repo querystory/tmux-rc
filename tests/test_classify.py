@@ -1528,7 +1528,8 @@ def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
             "options": ["Retry", "Fork"], "keys": ["r", "f"], **fields}}
     # No › composer, and a ■ error above it: the notice still waits on the user, by its key.
     # Earlier output naming another binding ("ctrl+r retry") takes nothing from it.
-    for shot in (screen, screen.replace("[visible screen]\n", "[visible screen]\nctrl+r retry\n")):
+    for shot in (screen, screen.replace("[visible screen]\n", "[visible screen]\nctrl+r retry\n"),
+                 screen.replace("r retry   f fork", "[r] Retry   [f] Fork")):  # bracketed
         result = classify(_pane("codex"), shot, notice())
         assert result["waiting_on"] == "user"
         assert result["question"]["keys"] == ["r", "f"]

@@ -601,7 +601,7 @@ class PushManager:
         self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
-        self._asked: dict[tuple[str, str | tuple], float] = {}
+        self._asked: dict[tuple, float] = {}
         # pane key -> the prompt, command and input generation its shown buttons answer,
         # their fp, nonce and its expiry, whether no other question was read since, and screen
         self._held: dict[str, tuple] = {}
@@ -947,10 +947,11 @@ class PushManager:
             # the rows on offer and the command they decide, so a re-read that rewords a
             # prompt the body does not show is no news.
             body = _push_text(body, PUSH_BODY_MAX)
-            # A chord notice's words and labels repeat for every command: its frame names it.
+            # A chord notice's words, labels and buttons repeat for every command: its frame
+            # names it.
             asked = (key, fp if offered else (body, (question or {}).get("context"),
-                                              *renderable_options(question or {}),
-                                              chorded(question or {}) and pane.get("frame")))
+                                              *renderable_options(question or {})),
+                     chorded(question or {}) and pane.get("frame"))
             # The model rewords a held question's ask and labels between reads while its
             # prompt stays put: while the pane holds it unanswered, its buttons go out again
             # whenever they change or a reading in between voided them (the nonce cleanup

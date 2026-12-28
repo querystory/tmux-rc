@@ -778,11 +778,12 @@ def one_key(key: object) -> bool:
 
 def _key_shown(key: str, option: object, row: str) -> bool:
     """Whether `row` pairs `key` with `option` as a hint spells it ("ctrl+k approve", "r
-    retry"): the key in its own case ("M-J" is Alt+Shift+J), the action any case and a
+    retry", "[r] Retry"): the key in its own case ("M-J" is Alt+Shift+J), the action any case and a
     whole word, a bare key not the tail of a chord's ("k" in "ctrl+k approve", typed, lands
     in the composer). A chord approves a command its card never names, so one pinned to
     the wrong action or key must not be offered."""
     mod, char = _spelled(key)
+    row = row.replace("] ", " ").replace("[", " ")  # "[r] Retry" spells "r retry"
     pair = f"{mod}{char} {option}".lower()
     n = len(pair)
     return any(row[i:i + n].lower() == pair and row[i + len(mod)] == char

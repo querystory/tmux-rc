@@ -1845,13 +1845,13 @@ function frameLines() {
 // screen is rendered, not just selected: a full-screen chat hides the pane behind it.
 const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty && following();
 // The card's notice is in view: its prompt's row (any case, as the server matches it)
-// inside the terminal's box, the foot too (showsLatest), and no row cut off at the side, so
-// the command drawn between them is on screen whole.
+// inside the terminal's box, not cut off at either side, and the foot too (showsLatest),
+// so the command drawn between them is on screen.
 const noticeInView = (id) => {
   const prompt = panes.find((p) => p.pane_id === id)?.question?.prompt?.toLowerCase(), row = prompt && captureLines.findLast((n) => n.textContent.toLowerCase().includes(prompt));
   if (!row) return false;
   const scroll = $("terminal-scroll"), box = scroll.getBoundingClientRect(), r = row.getBoundingClientRect();
-  return r.top >= box.top && r.bottom <= box.bottom && scroll.scrollWidth <= scroll.clientWidth + 1;
+  return r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right;
 };
 const noteChord = () => { if (showsLatest(active)) seenChord = [active, noticeInView(active) ? liveQuestion : ""]; }; // "" too: a newer frame unparsed
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };
