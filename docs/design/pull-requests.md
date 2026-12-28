@@ -114,7 +114,10 @@ GitHub's word on a pull request comes from one of two places, and the rest from 
   allowance is left. A failed read keeps what was read before, says why, and waits longer each
   time; a pull request whose threads or reviews can't be read to the end is not updated at all, so
   what wasn't seen never passes for clean. It has CI: a failed check needs a fix and a running one
-  waits, optional checks too, as GitHub's summary doesn't tell them apart.
+  waits, optional checks too, as GitHub's summary doesn't tell them apart. One with no review,
+  where GitHub requires none and nobody was asked, is Your call once CI has passed or where there
+  is none, never Ready: someone who works alone has no reviewer to wait for. Its move is Merge
+  anyway, whose message says there was no review.
 - **An export** (`TMUXRC_PR_EXPORT`), for a fleet too busy for that; with one set the page never
   asks GitHub: two CSV files some job keeps fresh, `github_prs.csv` with a
   row for each pull request and `activity.csv` with one for each review and comment. It is a lookup by

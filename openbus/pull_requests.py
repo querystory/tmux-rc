@@ -83,7 +83,7 @@ def facts(row: dict, git: dict | None) -> dict:
         "since": max([row["opened_at"], git["wrote_at"] if git else 0]
                      + [r["at"] for r in reviews]),
         # With no clone to count by kind, the export's totals.
-        **(git or {"at": "", "head": "", "size": {"all": row["lines"]}, "files": [], "areas": [],
+        **(git or {"at": "", "head": row.get("tip", ""), "size": {"all": row["lines"]}, "files": [], "areas": [],
                    "flags": [],
                    "conflicts": False, "stacked": False}), "local": bool(git)}
 
@@ -111,7 +111,7 @@ def status(f: dict) -> tuple[str, str]:
     state, why = _status(f)
     if state == "ready" and f["threads"] is None:
         return "call", "over 100 review threads; can't tell if all are resolved"
-    if state == "ready" and f["local"] and f.get("tip", f["head"]) != f["head"]:
+    if state in DECIDE and f["local"] and f.get("tip", f["head"]) != f["head"]:
         return "wait", "just pushed to; its new commits are still being fetched"
     if state == "ready" and f.get("ci") == "running":
         return "wait", "CI is still running"
@@ -153,6 +153,10 @@ def _status(f: dict) -> tuple[str, str]:
     if people:
         return "call", f"{', '.join(approved or people)} reviewed an earlier version"
     if not f["reviewed"]:
+        # Someone who works alone has no reviewer to wait for: with CI done, it is up to them.
+        alone = {"passed": "CI passed, no review", "none": "no review, no CI checks"}
+        if f["decision"] is None and (why := alone.get(f.get("ci"))):
+            return "call", why
         return "wait", "no review yet"
     if f["decision"] is None:
         return "wait", "new commits have not been reviewed" if f["local"] else \

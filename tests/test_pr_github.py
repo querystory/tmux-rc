@@ -111,7 +111,16 @@ def page(world, gh, monkeypatch):  # noqa: F811 - the fixture
     ({"threads": [True] * 250}, "ready", "reviewed and clean"),
     ({"asked": [{"__typename": "Team"}]}, "wait", "review by a team"),
     ({"isDraft": True}, "wait", "draft"),
-    ({"reviews": []}, "wait", "no review yet"),
+    ({"reviews": []}, "call", "CI passed, no review"),  # someone who works alone
+    ({"reviews": [], "ci": None}, "call", "no review, no CI checks"),
+    ({"reviews": [], "ci": "PENDING"}, "wait", "no review yet"),
+    ({"reviews": [], "ci": "FAILURE"}, "fix", "a CI check failed"),
+    ({"reviews": [], "ci": "NEW_WORD"}, "wait", "no review yet"),
+    ({"reviews": [], "threads": [False]}, "fix", "1 unresolved thread"),
+    ({"reviews": [], "isDraft": True}, "wait", "draft"),
+    ({"reviews": [], "asked": [{"__typename": "User", "login": "ana"}]}, "wait", "review by ana"),
+    ({"reviews": [], "reviewDecision": "REVIEW_REQUIRED"}, "wait", "no review yet"),
+    ({"reviews": [], "headRefOid": "f" * 40}, "wait", "just pushed to"),
     ({"reviews": [said("", node=f"C{n}") for n in range(100)] + [said(
         ROUND_TEXT.replace("P1 0", "P1 1"))]}, "fix", "isn't clean"),
     ({"reviewDecision": "APPROVED", "reviews": [said("", {**SAM, "login": "ana"}, "APPROVED")]},
@@ -193,7 +202,7 @@ def test_reviews_are_read_again_only_when_it_changed_and_a_merged_one_never(page
     assert page.look()[1]["state"] == "fix" and len(page.gh.queries) == 4
     page.gh.prs[1] |= {"threads": [], "updatedAt": "2020-01-03T00:00:00Z", "reviews": []}
     page.gh.now += LOOK
-    assert page.look()[1]["why"] == "no review yet" and len(page.gh.queries) == 6
+    assert page.look()[1]["why"] == "CI passed, no review" and len(page.gh.queries) == 6
     page.gh.prs[1]["state"] = "MERGED"
     page.gh.now += LOOK
     assert page.look() == {}
