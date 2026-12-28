@@ -20,10 +20,10 @@ import contextlib
 import itertools
 import json
 import os
+import re
 import subprocess
 import time
 import uuid
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,7 +101,7 @@ class Trace:
     keys: list[tuple] = field(default_factory=list)
     results: list[tuple] = field(default_factory=list)
     audits: list[dict] = field(default_factory=list)
-    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours) each snooze
+    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours asked) each snooze
     turn: int = 0
     owners: dict[str, int] = field(default_factory=dict)  # card id -> its turn, across sockets
 
@@ -260,16 +260,13 @@ class Phone:
 
 def _snooze(fleet: Fleet, trace: Trace):
     """server.snooze over the fleet, by the watcher's rule: a pane that needs the user is
-    snoozed (recorded with the turn and its hours, None for until the question changes),
-    any other refused. The pane then shows as snoozed, as the watcher would show it."""
+    snoozed, any other refused. The pane then shows as snoozed, as the watcher would show it
+    (the replay records the hours the model asked for as the tool answers it)."""
     def snooze(_watcher, _push, pane, until, *_a, **_kw) -> str:
         if pane not in fleet.panes:
             return "not_found"
         if not Watcher._is_needs_you(fleet.panes[pane]):
             return "not_needs_you"
-        # Seconds pass between setting the deadline and this: an hour asked is 0.999... here.
-        hours = None if until is None else round((until - time.time()) / 3600, 3)
-        trace.snoozes.append((trace.turn, pane, hours))
         fleet.panes[pane]["snooze"] = {"until": until}  # shown as snoozed from here on
         fleet.version += 1
         return "ok"
@@ -306,6 +303,8 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
 
             async def answered(fc, payload: dict) -> None:
                 trace.results.append((fc, payload))
+                if fc.name == "snooze_pane" and payload.get("status") == "snoozed":
+                    trace.snoozes.append((trace.turn, fc.args["pane_id"], fc.args.get("hours")))
                 await send(fc, payload)
             session.send_tool_result = answered
             yield session
@@ -353,18 +352,21 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
     return trace
 
 
-def cases() -> list[dict]:
-    return json.loads((HERE / "cases.json").read_text())["cases"]
+def cases(path: Path = HERE / "cases.json") -> list:
+    """The file's case list; anything else in its place comes back as is, for the caller's
+    check to name."""
+    got = json.loads(path.read_text())
+    return got.get("cases") if isinstance(got, dict) else got
 
 
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), and the reply holds each `answer` string and no
-    `unsaid` one. None where the turn sets no expectation. `snoozes`: each pane it must snooze
-    and for how many hours (null: until the question changes), no more; a turn without it
-    snoozes nothing."""
+    or corrected the assistant don't), each send is one of `sent` whole, and the reply holds
+    each `answer` string and no `unsaid` one. None where the turn sets no expectation.
+    `snoozes`: each pane it must snooze and for how many hours (null: until the question
+    changes), no more; a turn without it snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -373,11 +375,35 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
         # Every turn is held to its snoozes, none where it names none.
-        "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
-        == Counter(turn.get("snoozes", {}).items()),
-        "answered": all(a.casefold() in reply for a in turn["answer"]) and not any(
-            u.casefold() in reply for u in turn.get("unsaid", ())) if "answer" in turn else None,
+        "snoozed": _same_snoozes([(p, h) for c, p, h in trace.snoozes if c == n],
+                                 turn.get("snoozes", {})),
+        "answered": all(a.casefold() in reply for a in turn.get("answer", ())) and not any(
+            u.casefold() in reply for u in turn.get("unsaid", ()))
+        if {"answer", "unsaid"} & turn.keys() else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
-                     for t in texts) if {"carries", "omits"} & turn.keys() else None,
+                     and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
+                     for t in texts) if {"carries", "omits", "sent"} & turn.keys() else None,
+        # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
+        # digit, which needs no Enter, is held by `carries`).
+        "submitted": all(f.get("submitted") for f in trace.of("typed", n))
+        if "sent" in turn else None,
     }
+
+
+def _same_snoozes(got: list, want: dict) -> bool:
+    """Each pane in `want` snoozed once, for its hours to within a second (0.3333 hours is
+    a third of one), or None for until its question changes; no other snooze."""
+    return sorted(p for p, _ in got) == sorted(want) and all(
+        (h is None) == (want[p] is None) and (h is None or abs(h - want[p]) * 3600 < 1)
+        for p, h in got)
+
+
+def _whole(text: str) -> tuple[str, str]:
+    """A message to compare one whole: a relay's label ("From the ...") as written up to its
+    colon, and the rest without case, punctuation or spacing. It is for prose to agents;
+    nothing here checks a shell command exactly (`carries` ignores case too)."""
+    label, colon, rest = text.casefold().replace("\u2019", "'").partition(":")
+    if not (colon and label.startswith("from the ")):  # no relay label: all one message
+        label, rest = "", text.casefold().replace("\u2019", "'")
+    return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())
