@@ -7,7 +7,8 @@ github_prs.csv ends its last row with a newline (csv's own), and one that doesn'
 half written.
 
 TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read while someone
-looks at the page, and for the titles the watcher puts on panes, and only once it has changed."""
+looks at the page, for the titles the watcher puts on panes and every five minutes for the merge
+nudge (merge_nudge.py), and only once it has changed."""
 from __future__ import annotations
 
 import csv
@@ -102,6 +103,16 @@ def to_fix(text: str) -> bool:
             summaries.append((rest[:-2] if found and rest.endswith(").") else "", many))
     # Every count beside every marker must read clean: one that differs is not unambiguous.
     return not (summaries and all(_clean(*summary) for summary in summaries))
+
+
+def finding(text: str) -> dict | None:
+    """A review comment that is a qs-review finding: "**[P2] Its title**", then why. None for any
+    other comment."""
+    head, _, why = text.replace("\r\n", "\n").partition("\n")
+    level, _, title = head.removeprefix("**[").removesuffix("**").partition("] ")
+    if not (head.startswith("**[") and head.endswith("**") and level in (*LEVELS, "P3") and title):
+        return None
+    return {"level": level, "title": title[:200], "text": why.strip()[:2000]}
 
 
 def bot(login: str) -> bool:
@@ -252,6 +263,23 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
+def decided(body: str) -> list[str]:
+    """What the author chose without asking the user: the "- " lines under that heading, up to
+    the next. Agents write it in that fixed format (the shared agent rules), so it is read as
+    lines rather than rendered. A long one is cut and says so, as is a long list."""
+    rows, inside, fenced = [], False, False
+    for line in body.splitlines():
+        bare = line.strip()
+        fenced ^= bare.startswith("```")
+        if fenced or bare.startswith("```"):
+            continue
+        if bare.startswith("#") and bare.lstrip("#")[:1] in ("", " "):
+            inside = bare.lstrip("# ") == "Decided without asking"
+        elif inside and bare.startswith("- ") and (row := bare[2:].strip()):
+            rows.append(row[:299] + "…" if len(row) > 300 else row)
+    return rows[:10] + ([f"{len(rows) - 10} more in its description"] if len(rows) > 10 else [])
+
+
 class _Opening(HTMLParser):
     """The text of a page's first paragraph that has some, outside quotes, folds, tables,
     code blocks, callouts and footnote marks."""
@@ -369,7 +397,8 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                 "threads": None if int(total or 0) and not resolved
                 else int(total or 0) - int(resolved or 0),
                 "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
-                "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
+                "decision": r["pr_review_decision"] or None, "reviews": [], "findings": [],
+                "moved": None}
     # Activity names its repository without its owner; its link has both. Where it has no link,
     # a name two PRs of the export share is no one's: another's approval could make one Ready.
     by_name = {(repo.rpartition("/")[2], number): pr for (repo, number), pr in prs.items()
@@ -384,7 +413,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
             "repo_name", "parent_type", "parent_number", "event_type", "actor", "event_at",
             "detail", "text", "url"))
         for r in rows:
-            if r[event] not in ("reviewed", "commented") or r[kind] != "pr" \
+            if r[event] not in ("reviewed", "commented", "review_commented") or r[kind] != "pr" \
                     or not r[number].isdecimal():
                 continue
             n, full = int(r[number]), r[url].split("/")[3:5]
@@ -399,6 +428,10 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                 pr["reviews"].append({"who": r[actor], "said": r[detail], "at": when(r[stamp]),
                                       "round": round_, "impact": round_ and impact(r[text]),
                                       "fix": round_ and to_fix(r[text])})
+            elif r[event] == "review_commented":
+                if found := finding(r[text]):
+                    pr["findings"].append({**found, "who": r[actor], "at": when(r[stamp]),
+                                           "path": r[detail], "url": r[url]})
             elif bot(r[actor]) and r[text].startswith(CI_SHOTS):  # edited in place on a push
                 pr["moved"] = moved(r[text])
     for pr in prs.values():

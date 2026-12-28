@@ -28,6 +28,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from . import agent_history, antigravity, google_quota, plan_usage, tmux
 from .expunge import _FILES, Refused, Session, _registration, config_dir
+from .expunge import open_files as _open_files
 from .plan_usage import ENV
 from .plan_usage import canonical as _canonical
 
@@ -343,15 +344,16 @@ def resume_command(entry: dict, config: str | None = None) -> list[str]:
     return command(provider, config, argv) if provider and config else argv
 
 
-def session_defaults(sessions) -> dict[str, dict[str, str | None]]:
+def session_defaults(sessions, *, fresh: bool = False) -> dict[str, dict[str, str | None]]:
     """Each session's account per provider: the dir a new window there inherits from tmux,
     the session's environment over the global one; None when nothing sets it (unset, or
     removed with -r), so it falls back to the provider's default dir. Under "": a new
     session's, from the global environment alone."""
-    glob = tmux.show_env()
+    kw = {"fresh": True} if fresh else {}
+    glob = tmux.show_env(**kw)
     out = {}
     for session in ["", *sessions]:
-        env = {**glob, **(tmux.show_env(session) if session else {})}
+        env = {**glob, **(tmux.show_env(session, **kw) if session else {})}
         out[session] = {t: _canonical(v) if (v := env.get(ENV[t])) else None for t in ENV}
     return out
 
@@ -435,7 +437,7 @@ def _edit(config: str, label: str | None, *, forget: bool) -> None:
             sessions = {p.session for p in tmux.list_panes()}
         except subprocess.CalledProcessError:  # no tmux: no session defaults either
             sessions = set()
-        for session, chosen in session_defaults(sessions).items():  # "": the global env
+        for session, chosen in session_defaults(sessions, fresh=True).items():  # "": global env
             if chosen.get(profile["provider"]) == profile["dir"]:
                 with contextlib.suppress(subprocess.CalledProcessError):  # gone meanwhile
                     tmux.set_env(ENV[profile["provider"]], None, session=session or None)
@@ -536,19 +538,9 @@ def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
             with contextlib.suppress(Refused):
                 if config_dir(int(pid), s.harness).resolve() == dst:
                     return True
-        with contextlib.suppress(OSError):
-            fds = Path(f"/proc/{pid}/fd")
-            if any(_link(fds / fd) in held for fd in os.listdir(fds)):
-                return True
+        if any(path in held for path in _open_files(pid)):
+            return True
     return False
-
-
-def _link(path: Path) -> str:
-    """Where a link points, or "" once it is gone (a descriptor closed meanwhile)."""
-    try:
-        return os.readlink(path)
-    except OSError:
-        return ""
 
 
 def _whole_records(log: Path) -> None:
@@ -578,7 +570,9 @@ def _snapshot(src: Path, dst: Path) -> None:
             raise TimeoutError("the conversation's database stayed locked: try again")
     dst.touch(0o600)  # sqlite would create it by the umask: a conversation stays private
     try:
-        with contextlib.closing(sqlite3.connect(f"{src.as_uri()}?mode=ro", uri=True)) as db, \
+        # No busy timeout: backup retries a locked page itself, against `deadline`.
+        with contextlib.closing(sqlite3.connect(f"{src.as_uri()}?mode=ro", uri=True,
+                                                timeout=0)) as db, \
                 contextlib.closing(sqlite3.connect(dst)) as out:
             db.backup(out, progress=waited)
     except sqlite3.Error as e:

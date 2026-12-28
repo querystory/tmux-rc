@@ -23,7 +23,7 @@ export const lastFetched = (p) => p.stale ? `last ${span(Date.now() / 1000 - p.s
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up", mixed: "AI cost mixed" }, Performance: { better: "Faster", worse: "Slower", mixed: "Speed mixed" } };
 const GOOD = ["Simpler", "AI cost down", "Faster"];
-export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags];
+export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
 // How little it touches.
 export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
@@ -39,6 +39,35 @@ export function plainPr({ href, text, state }, change, diffs) {
     size: { all: [1, 2].map((i) => files.reduce((sum, file) => sum + file[i], 0)) } };
 }
 
+// What stands between a PR and a clean merge, as [outstanding, said] lines: one source for the
+// list above its Merge, the button's look and what an override says. Null where the export knows
+// nothing of it. The export counts open threads but names only the latest qs-review round's
+// findings, and has no CI.
+const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here (no clone)" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
+export function outstanding({ state, why, threads, review, changes = [] }, words = {}) {
+  if (!review) return null;
+  const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
+  const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
+  const round = !qs?.fix ? "qs-review clean" : fix.length ? `qs-review found ${fix.length} to fix (${levels})` : "qs-review's latest round isn't clean";
+  const lines = [
+    threads === null ? [true, "Over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved thread${threads === 1 ? "" : "s"}`],
+    ...changes.length ? [[true, `Changes requested by ${changes.join(", ")}`]] : [],
+    ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
+    ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
+    [false, "CI: not in the export"]];
+  // The state's why first, unless a line below says it already (pull_requests.status words them alike).
+  return lines.some(([, line]) => line.toLowerCase() === why.toLowerCase()) ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
+}
+export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
+function checks(p, words) {
+  const lines = outstanding(p, words);
+  if (!lines) return "";
+  const finding = (f) => `<details class="pr-finding${f.level === "P3" ? " minor" : ""}" data-k="${esc(f.url)}"><summary><b>${esc(f.level)}</b> ${esc(f.title)}</summary><p>${esc(f.text)}</p><p class="muted">${esc(f.path)} · <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">the thread on GitHub</a></p></details>`;
+  const found = (p.review.qs?.findings || []).map(finding).join(""); // under its round's line; a clean one is one line
+  return issues(p, words).length ? `<div class="pr-checks out">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${said.startsWith("qs-review") ? found : ""}`).join("")}</div>`
+    : `<div class="pr-checks"><p class="muted">${esc(lines.map(([, said]) => said).join(" · "))}</p>${found}</div>`;
+}
+
 const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;
 const pair = ([, sides]) => ["base", "head"].filter((side) => sides.includes(side));
 function effects({ impact }) {
@@ -46,6 +75,8 @@ function effects({ impact }) {
   const quiet = impact.lines.filter((l) => ["none", "same"].includes(l.word));
   return `${impact.lines.filter((l) => !quiet.includes(l)).map((l) => `<p><b>${esc(l.name)}: ${esc(l.word)}</b> ${esc(l.why)}</p>`).join("")}<p class="muted">${esc([...quiet.map((l) => `${l.name}: ${l.word}${l.name === "Irreversible" ? " found" : ""}`), ...impact.older ? ["judged on an older commit"] : []].join(" · "))}</p>`;
 }
+// What its author chose without asking, from the description (pr_export.decided).
+const decisions = ({ decided }) => decided?.length ? `<p><b>Decided without asking</b></p><ul class="pr-decided">${decided.map((d) => `<li>${esc(d)}</li>`).join("")}</ul>` : "";
 const screens = (p) => p.moved === 0 ? '<p class="muted">No visual change</p>' : `${p.shots.map((shot) =>
   `<details class="pr-shot" data-k="${esc(shot[0])}"><summary><span>${pair(shot).map((side) => img(p, side, shot[0], 1)).join("")}</span>${esc(shot[0].replaceAll("-", " "))}</summary>${shot[1].includes("diff") ? img(p, "diff", shot[0], 1) : ""}</details>`).join("")}${p.moved > p.shots.length ? `<p class="muted">${p.moved - p.shots.length} more screenshots changed</p>` : ""}`;
 const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and open it again.</p>';
@@ -53,7 +84,7 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
-export function setupPrEntries({ request, html, text, repaint }) {
+export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint() }) {
   const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map();
   let words = {}, asking = null;
 
@@ -64,18 +95,18 @@ export function setupPrEntries({ request, html, text, repaint }) {
     const rest = p.changed.slice(FILES), left = p.files - p.changed.length;
     return `<p class="muted">${esc(footprint(p))}${link}</p>${p.changed.slice(0, FILES).map(row).join("")}${rest.length ? `<details class="pr-rest" data-k="/rest"><summary>${rest.length} more files</summary>${rest.map(row).join("")}</details>` : ""}${left && p.changed.length ? `<p class="muted">${left} more, not listed here</p>` : ""}`;
   }
-  // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), and its moves atop the opened line (`acts`).
+  // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), and its moves under what is outstanding once opened (`acts`, which then replace `from`).
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
     const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
-      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${own.from || ""}</span></span>
+      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body">${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${screens(p)}${files(p)}
-      <p class="muted"><b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · ${link}</p></div>`;
+    return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
+      <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · `}${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws
   // anew makes another, and must not shut the file being read.
@@ -105,7 +136,8 @@ export function setupPrEntries({ request, html, text, repaint }) {
     if (!key || !target.open || diffs.has(key)) return;
     const show = (said) => { diffs.set(key, said); node._paint(); if (!node.isConnected) repaint(); }; // drawn anew meanwhile, elsewhere
     show('<p class="muted">Reading its changes…</p>');
-    show(await request(`${p.diffs || "/api/prs"}/diff?${new URLSearchParams({ repo: p.repo, number: p.number, at: p.at, path: target.dataset.path })}`).then(diffLines, () => FAILED));
+    const said = await request(`${p.diffs || "/api/prs"}/diff?${new URLSearchParams({ repo: p.repo, number: p.number, at: p.at, path: target.dataset.path })}`).then(diffLines, () => FAILED);
+    live(() => show(said));
   }, true); // it doesn't bubble
 
   // What is known now of the PR at `link`, for a place that only shows it: undefined until it has
@@ -134,5 +166,5 @@ export function setupPrEntries({ request, html, text, repaint }) {
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
-  return { paint, at, forget, states: (s) => { words = s; } };
+  return { paint, at, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
 }
