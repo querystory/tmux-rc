@@ -1117,7 +1117,8 @@ function paintPublish(pub = viewerPub) {
 }
 // `machine`: whose page it is (findMaker), so a hub folder named lab:wip since is never taken for lab's.
 async function viewerPublish(action, folder = viewedFolder(), machine = viewerMachine) {
-  if (machine === null && hasPeers()) return notice("Still checking whose page this is: try again in a moment.", 4000);
+  if (machine === null && hasPeers()) machine = await request(`/api/scratch/${encodeURIComponent(folder)}/pane`).then((to) => to.machine || "", () => null); // its lookup failed: asked again
+  if (machine === null && hasPeers()) return notice("Could not check whose page this is: try again.", 4000);
   publishing = `${action}ing`; paintPublish();
   try { await scratchAct(action, [folder], machine === null ? {} : { [folder]: machine }); } finally { publishing = ""; paintPublish(); checkUpdate(); }
 }
