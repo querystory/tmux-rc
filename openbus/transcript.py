@@ -58,8 +58,9 @@ UNREADABLE = "unreadable"  # a transcript line that isn't a JSON object
 
 # A pane's reply, turn and model each read the same tail as its file stands: one decode.
 def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
+    """The usual tail is kept until the file changes; a longer read (turns') never is."""
     try:
-        return _cached_entries(path, _stat, tail)
+        return _cached_entries(path, _stat, tail) if tail == _TAIL else _read_entries(path, tail)
     except OSError:  # never cached: the next look reads again
         return ()
 
@@ -67,17 +68,6 @@ def _entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
 @lru_cache(maxsize=8)
 def _cached_entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
     return _read_entries(path, tail)
-
-
-def _uncached_entries(path: Path, _stat: tuple, tail: int = _TAIL) -> tuple[dict, ...]:
-    try:
-        return _read_entries(path, tail)
-    except OSError:
-        return ()
-
-
-_entries.__wrapped__ = _uncached_entries  # a read past the cache (turns' longer one)
-_entries.cache_clear = _cached_entries.cache_clear
 
 
 def _read_entries(path: Path, tail: int = _TAIL) -> tuple[dict, ...]:
@@ -715,8 +705,7 @@ def turns(path: Path, n: int, chars: int = 2000, reader: bool = False,
     stamp, tail, out = _stamp(path), _TAIL, None
     while True:
         try:
-            more = _turns(_entries(path, stamp) if tail == _TAIL
-                          else _entries.__wrapped__(path, stamp, tail), reader, merge=not dated)
+            more = _turns(_entries(path, stamp, tail), reader, merge=not dated)
         except (AttributeError, KeyError, RecursionError, TypeError, ValueError):
             if out is None:
                 raise

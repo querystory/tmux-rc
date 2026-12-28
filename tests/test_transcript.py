@@ -240,7 +240,7 @@ def test_said_at_decodes_each_file_once_until_it_changes(tmp_path, monkeypatch):
         write(tmp_path / f"s/subagents/a-{i}.jsonl", now - 10_000 - i)
     (tmp_path / "s/subagents/a-0.jsonl").write_text("not json\n")  # unreadable: unknown
     monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
-    transcript._entries.cache_clear()
+    transcript._cached_entries.cache_clear()
     decoded = []
     real = transcript._read_entries
     monkeypatch.setattr(transcript, "_read_entries",
@@ -256,7 +256,7 @@ def test_said_at_tries_a_failed_read_again(tmp_path, monkeypatch):
     path = tmp_path / "s.jsonl"
     path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
     monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
-    transcript._entries.cache_clear()
+    transcript._cached_entries.cache_clear()
     opened = Path.open
 
     def broken(self, *a, **k):
@@ -279,9 +279,9 @@ def test_said_at_keeps_an_unreadably_long_record_unknown(tmp_path, monkeypatch):
     reads = []
     real = transcript._read_entries
     monkeypatch.setattr(transcript, "_read_entries", lambda *a: reads.append(1) or real(*a))
-    transcript._entries.cache_clear()
+    transcript._cached_entries.cache_clear()
     assert transcript.said_at(path) is None
-    transcript._entries.cache_clear()  # the shared reader evicted it meanwhile
+    transcript._cached_entries.cache_clear()  # the shared reader evicted it meanwhile
     assert transcript.said_at(path) is None
     assert len(reads) == 1  # read once, kept unknown until the file changes
 
@@ -290,7 +290,7 @@ def test_said_at_tries_a_read_that_fails_after_opening_again(tmp_path, monkeypat
     path = tmp_path / "s.jsonl"
     path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z"}) + "\n")
     monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
-    transcript._entries.cache_clear()
+    transcript._cached_entries.cache_clear()
     opened = Path.open
 
     class Failing:  # opens, then its read fails
@@ -317,7 +317,7 @@ def test_said_at_and_the_reply_share_one_read(tmp_path, monkeypatch):
     path.write_text(json.dumps({"type": "assistant", "timestamp": "2026-01-01T00:00:00Z",
                                 "message": {"content": [{"type": "text", "text": "hi"}]}}) + "\n")
     monkeypatch.setattr(transcript, "_said", transcript.OrderedDict())
-    transcript._entries.cache_clear()
+    transcript._cached_entries.cache_clear()
     reads = []
     real = transcript._read_entries
     monkeypatch.setattr(transcript, "_read_entries", lambda *a: reads.append(1) or real(*a))
