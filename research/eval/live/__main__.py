@@ -27,7 +27,7 @@ from dotenv import load_dotenv
 from openbus import gpt_live, live, live_chat, live_providers, server
 from openbus.live_providers import LiveModel, Split, ToolCall
 
-from . import Fleet, cases, replay, score
+from . import Fleet, cases, replay, score, snoozed
 
 
 class Backend(live_chat._Chat):  # the text sessions' own tool loop
@@ -99,7 +99,7 @@ async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
     trace = await replay(Fleet.load(case), [t["say"] for t in case["turns"]], connect,
                          model=model, seconds=300)
     return [{"say": t["say"], **score(t, trace, n), "sent": trace.sends(n),
-             "snoozes": [(p, h) for turn, p, h in trace.snoozes if turn == n],
+             "snoozes": snoozed(t, trace, n),
              "wanted": t.get("snoozes", {}),
              "reply": trace.reply(n), "completed": _completed(trace, n)}
             for n, t in enumerate(case["turns"], 1)]
@@ -148,13 +148,26 @@ def _pane(p) -> bool:
         return False
 
 
+def _clock(h: str) -> bool:
+    """A snooze's local end spelled as the scorer writes it, "+days HH:MM" ("+1 09:00" is 9
+    tomorrow), from tomorrow to a day the 30-day limit allows across a clock change: no time
+    of today, which may have passed by the run."""
+    day, _, at = h.partition(" ")
+    try:
+        canonical = time.strftime("%H:%M", time.strptime(at, "%H:%M")) == at
+    except ValueError:
+        return False
+    return canonical and day in {f"+{d}" for d in range(1, server.MAX_SNOOZE_SECONDS // 86400 - 1)}
+
+
 def _invalid(every: list) -> str | None:
     """What makes a case file unplayable or unscorable, or None: names unique, non-blank
     strings; turns a non-empty list, each with a say the daemon takes, sends a count or a
     [min, max] pair, and only checks score() reads, each a list of strings."""
     count = lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0  # noqa: E731
     words = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
-    hours = lambda h: h is None or (_num(h) and 0 < h <= server.MAX_SNOOZE_SECONDS / 3600)  # noqa: E731
+    hours = lambda h: h is None or (_num(h) and 0 < h <= server.MAX_SNOOZE_SECONDS / 3600) or (  # noqa: E731
+        isinstance(h, str) and _clock(h))
     if not isinstance(every, list) or not every:
         return 'the file needs {"cases": [...]}, a non-empty list'
     panes = set(Fleet.load().panes)  # the windows the runner replays, the only ones it can send to
@@ -191,7 +204,8 @@ def _invalid(every: list) -> str | None:
             snoozes = t.get("snoozes", {})
             if not (isinstance(snoozes, dict) and set(snoozes) <= known
                     and all(map(hours, snoozes.values()))):
-                return f"{where}: snoozes must map the replay's windows to hours or null"
+                return (f"{where}: snoozes must map the replay's windows to hours, a "
+                        f'"+days HH:MM" time or null')
             for key in _CHECKS & set(t) - {"snoozes"}:  # a {pane: hours} map, not a list
                 if (key in ("sent", "to", "whole") and not t[key]
                         and (sends if count(sends) else sends[0])):

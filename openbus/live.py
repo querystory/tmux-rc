@@ -29,7 +29,7 @@ import time
 import unicodedata
 import uuid
 from collections import deque
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
@@ -176,8 +176,6 @@ class _Meter:
         self.request = 0
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
-        self.used: set[str] = set()  # panes an action reached this session (_stale)
-        self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.heard_count = 0  # fragments ever heard: moves on every one, unlike a full deque
         self.started = time.monotonic()
@@ -399,8 +397,8 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
                  if d.get("snoozed") else "waiting, but not on the user")
     head = f"{_handle(d, digest)} — {state}"
     # Idle AGE, not just the state: "idle for 2d" and "idle for 40s" are different routing
-    # candidates — the prompt tells the model a long-idle pane is rarely where a new
-    # instruction is destined (see live_prompt's targeting ladder).
+    # candidates: the prompt's targeting ladder has voice ask before typing into an
+    # unnamed window idle far longer than the user's others.
     idle = d.get("idle_seconds")
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
@@ -630,16 +628,14 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
-        if known and (refused := _other_pane(meter, request, call)
-                                or _stale(meter, call, watcher) or await _honest(meter, call)):
+        if known and (refused := _other_pane(meter, request, call) or await _honest(meter, call)):
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
                        if meter.text and fc.name in _CONSENT else (True, None))
             act = _act(websocket, session, call, watcher, meter, rec, ok, pid)
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
-            if result["status"] == "sent":  # input went in: the window is in the conversation
-                meter.used.add(rec["pane_id"])
+            if result["status"] == "sent":
                 meter.reached.setdefault(request, rec["pane_id"])
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]
@@ -700,33 +696,6 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         "on their yes")}
 
 
-STALE_SECONDS = 3600
-
-
-def _stale(meter: _Meter, fc, watcher) -> dict | None:
-    """Refuse, once, a voice action on a window idle over STALE_SECONDS that is neither on the
-    user's screen nor one this session already reached: a topic match once sent work to a
-    window idle for days, and the prompt's "confirm a long-idle pane" went unheeded. The
-    refusal sends the model to ask the user, and once they have spoken the next send there
-    goes through, so voice confirms by voice; until then every call there is refused, so the
-    rest of the request (an Enter after the refused text) cannot act without them. The
-    windows the user is working in pass untouched."""
-    pane = _pane_arg(fc)
-    if fc.name in _CONSENT and pane in meter.asked:  # held, whatever the window printed since
-        return meter.asked[pane]
-    d = next((d for d in watcher.digest() if d["pane_id"] == pane), None)
-    idle = (d or {}).get("idle_seconds")
-    if (meter.text or fc.name not in _CONSENT or not d or d.get("activity") != "idle"
-            or d.get("tmux_active") or pane in meter.used
-            or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
-        return None
-    meter.asked[pane] = {"status": "rejected", "reason": (
-        f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, sending nothing elsewhere meanwhile, and once they say so, "
-        "send it again")}
-    return meter.asked[pane]
-
-
 # The running action's _focusing hook, which _delivered calls as its delivery shows.
 _REACH: contextvars.ContextVar = contextvars.ContextVar("live_reach", default=None)
 
@@ -785,8 +754,7 @@ _NOT_DONE = {"rejected", "declined"}  # a gate's or the user's no: nothing was s
 # The tools that change a pane. In a text session each waits for the user to tap Send on
 # what it would do (the control plane's risk tiers: docs/design/agentic-control-plane.md):
 # a typed request is read and answered, never acted on unasked. find_sessions only reads,
-# so it runs at once. Voice keeps acting directly — a tap would end hands-free use — but a
-# window long idle and out of the conversation is refused once, to be confirmed aloud (_stale).
+# so it runs at once. Voice keeps acting directly: a tap would end hands-free use.
 _CONSENT = {"type_in_pane", "press_key", "resume_session", "send_image_to_pane"}
 # Typing a new message while a card waits answers it: the user moved on, so the model is
 # told not to retry and to take the new turn (queued behind this one) instead.
@@ -1394,12 +1362,26 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
     The result names the pane and the question it put off, so the voice can say which."""
     from .server import MAX_SNOOZE_SECONDS, SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
 
-    pane, hours, ask = args.get("pane_id"), args.get("hours"), args.get("ask_id")
-    if (set(args) - {"pane_id", "hours", "ask_id"} or not isinstance(pane, str)
-            or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))):
+    pane, hours, ask, until = (args.get(k) for k in ("pane_id", "hours", "ask_id", "until"))
+    if (set(args) - {"pane_id", "hours", "ask_id", "until"} or not isinstance(pane, str)
+            or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))
+            or ("until" in args and not isinstance(until, str))):
         return {"status": "rejected", "reason": "malformed call"}
+    if until is not None:  # a local clock time ("until 9 tomorrow"), kept exactly
+        try:  # on the local clock, whatever offset the model copied, at a time it shows
+            at = datetime.fromisoformat(until).replace(tzinfo=None)
+            end = at.astimezone().timestamp()
+            shown = time.localtime(end)[:6] == at.timetuple()[:6]  # not lost to a DST jump
+        except (ValueError, OverflowError, OSError):
+            shown = False
+        if not shown or not ("T" in until.upper() or " " in until.strip()):  # a time of day
+            return {"status": "rejected", "reason": "until is not a local date and time of day "
+                    "the clock shows; ask the user"}
+        hours = (end - time.time()) / 3600
     if hours is not None and not 0 < hours <= MAX_SNOOZE_SECONDS / 3600:
         return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
+    if until is None:
+        end = None if hours is None else time.time() + hours * 3600
     digest = watcher.digest()
     d = next((d for d in digest if d["pane_id"] == pane), {})
     rec.update(pane_id=d.get("pane_id", "-"),  # never the raw arguments: model-written text
@@ -1413,16 +1395,16 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
     if ask != _ask_token(d):
         return {"status": "rejected", "reason": "the question changed; read its new one to the "
                 "user before snoozing it"}
-    status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
-                    d.get("birth") or "", d["ask_id"], stop=stop)
+    status = snooze(watcher, push, pane, end, d.get("birth") or "", d["ask_id"], stop=stop)
     warn = {"note": "its notification could not be reset, so it may not notify again when "
                     "the snooze ends: tell the user"} if status == "unreset" else {}
     if status not in {"ok", "unreset"}:
         return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
     return {**warn, "status": "snoozed", "pane": _pane_name(d, digest),
             "question": d.get("question"),
-            "until": ("until its question changes" if hours is None else
-                      f"for {hours:g} hours, or until its question changes if that is sooner")}
+            "until": ("until its question changes" if end is None else time.strftime(
+                "until %a %b %d %H:%M %Z", time.localtime(end))
+                + ", or until its question changes if that is sooner")}
 
 
 def _read_pane(args: dict, watcher, rec: dict) -> dict:
@@ -1454,10 +1436,11 @@ def _read_pane(args: dict, watcher, rec: dict) -> dict:
 
 
 def _iso(t: float) -> str:
-    """A time as ISO 8601 to the microsecond, in UTC as transcripts write theirs; "unknown"
-    for one past what a date can hold (a page may stamp itself year 9999)."""
+    """A time as ISO 8601 to the microsecond, with the local offset, so a time of day the
+    user says ("until 9 tomorrow") is reckoned from the clock they live by; "unknown" for one
+    past what a date can hold (a page may stamp itself year 9999)."""
     try:
-        return datetime.fromtimestamp(t, UTC).isoformat(timespec="microseconds")
+        return datetime.fromtimestamp(t).astimezone().isoformat(timespec="microseconds")
     except (OverflowError, OSError, ValueError):
         return "unknown"
 
@@ -1870,8 +1853,6 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
         meter.heard.append((" " if extra.get("new_segment") else "") + text)
         meter.heard_count += 1
         meter.asking()
-        meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
-        meter.asked.clear()
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 

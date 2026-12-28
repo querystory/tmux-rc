@@ -269,7 +269,8 @@ TOOLS = [
             "Snooze one pane that needs the user: it leaves their Needs you list and stops "
             "notifying until the time given, or until its question changes. The same as Snooze "
             "on the phone; it types nothing into the pane. Call it once per pane when the user "
-            "asks to snooze, hide, mute or put off panes that need them. Leave hours out to "
+            "asks to snooze, hide, mute or put off panes that need them. A time of day ('until 9 "
+            "tomorrow') goes as until; a length ('for an hour') as hours; leave both out to "
             "snooze until the question changes."
         ),
         "parameters": {
@@ -278,6 +279,9 @@ TOOLS = [
                 "type": "string", "description": "The ask_id in the pane's heading",
             }, "hours": {
                 "type": "number", "description": "How long, in hours (up to 720)",
+            }, "until": {
+                "type": "string", "description": "When it ends, local ISO time, e.g. "
+                "2026-03-14T09:00",
             }},
             "required": ["pane_id", "ask_id"],
         },
