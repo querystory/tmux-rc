@@ -212,23 +212,25 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   function picker(choices, select) {
     const box = document.createElement("div");
     box.className = "acct-picker";
-    const picks = {}, done = new AbortController(); // picks: the accounts tapped, kept across sessions
-    let step = null; // { provider, start, pick } while the account step shows; pick: the account shown
+    const done = new AbortController();
+    // { provider, start, tapped, pick } while the account step shows: the account tapped on it (kept
+    // across sessions, gone with the step), and the account shown.
+    let step = null;
     const paint = () => {
       const session = select.value;
       // An account signed out elsewhere: forget its tap, and with one account left, the agents again.
-      for (const provider in picks) if (!byDir(picks[provider])?.signed_in) delete picks[provider];
+      if (step && !byDir(step.tapped)?.signed_in) delete step.tapped;
       if (step && !several(step.provider)) step = null;
       choices.hidden = !!step; box.hidden = !step;
       // A redraw puts keyboard focus back on the same control (named by its data- attributes) unless it is
-      // now disabled (a default saving), else on the account picked.
+      // now disabled (a default saving), else on the account picked, else (the step gone) on an agent.
       const name = (el) => [...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => `${a.name}=${a.value}`).join();
       const was = box.contains(document.activeElement) && name(document.activeElement);
       draw(box, PROFILED.filter(several).map((provider) => {
         if (provider !== step?.provider) return "";
         // The account shown: the one tapped, else the session's default (what would start today).
         const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
-        const pick = mine.find((p) => p.dir === picks[provider]) || def || mine[0], held = saving[`${session}\n${provider}`];
+        const pick = mine.find((p) => p.dir === step.tapped) || def || mine[0], held = saving[`${session}\n${provider}`];
         step.pick = pick.dir;
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
@@ -240,12 +242,12 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
       }).join("")); // unchanged, it keeps its buttons through a refresh
-      if (was && !box.contains(document.activeElement)) ([...box.querySelectorAll("button, input")].find((el) => !el.disabled && name(el) === was) || box.querySelector("[aria-pressed=true]"))?.focus();
+      if (was && !box.contains(document.activeElement)) ([...box.querySelectorAll("button, input")].find((el) => !el.disabled && name(el) === was) || box.querySelector("[aria-pressed=true]") || choices.querySelector("button:enabled"))?.focus();
     };
     const back = () => { step = null; paint(); };
     box.onclick = (e) => {
       const b = e.target.closest("button[data-dir]");
-      if (b) { picks[b.dataset.provider] = b.dataset.dir; paint(); }
+      if (b) { step.tapped = b.dataset.dir; paint(); }
       if (e.target.closest("[data-add]")) { select.closest("dialog").close(); open("name"); }
       if (e.target.closest("[data-start]")) step.start();
       if (e.target.closest("[data-back]")) back();
@@ -265,9 +267,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       account: (provider) => step?.provider === provider ? step.pick : undefined, // the account Start shows
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
-      // The agents again: the sheet changed what a tap on one does. With a start, only if its step
-      // shows, and the account tapped for it goes too (a teleport's, not the launchers').
-      back: (start) => { if (start && step?.start !== start) return; if (start) delete picks[step.provider]; back(); },
+      // The agents again: the sheet changed what a tap on one does. With a start, only if its step shows.
+      back: (start) => (!start || step?.start === start) && back(),
       remove: () => { done.abort(); box.remove(); choices.hidden = false; if (openPicker === paint) openPicker = null; },
     };
   }
