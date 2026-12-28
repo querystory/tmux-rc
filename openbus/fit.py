@@ -148,9 +148,8 @@ def _resize(pane_id: str, members: str, size: str, args: list[str]) -> None:
 
 def release_attached(panes: list[tmux.Pane]) -> None:
     """The watcher's tick: a terminal attached to a session holding a window we fitted
-    without force gets it back. `panes` is every (session, pane) row, so any attached
-    session sharing the window counts."""
-    for pane in panes:
-        if pane.fit and not pane.fit.endswith("!") and pane.is_attached:
-            with suppress(subprocess.CalledProcessError):  # closed meanwhile
-                view(pane.id, 0)
+    without force gets it back. view() reads the window's clients itself, so one on a
+    session left out of `panes` (tmux-ide's) counts too."""
+    for pane_id in {p.id for p in panes if p.fit and not p.fit.endswith("!")}:
+        with suppress(subprocess.CalledProcessError):  # closed meanwhile
+            view(pane_id, 0)
