@@ -77,7 +77,7 @@ def main(folder: Path) -> None:
                        for name in ("facts.json", "baseline.json"))
     base = {**baseline, **digest.lay(baseline, facts)}
     seed = folder / "themes.json"  # optional: the registry the model starts from
-    require_eval_env()
+    require_eval_env(writes=(folder / "model.json",))
     (ask, usage), start = digest.model(kind="eval"), time.time()
     reg = json.loads(seed.read_text()) if seed.exists() else {}
     first, model = (digest.build(facts, reg, ask) for _ in range(2))

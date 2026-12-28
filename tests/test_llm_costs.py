@@ -4,6 +4,7 @@ import json
 import subprocess
 import sys
 from contextlib import suppress
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +14,7 @@ from openbus import gpt_live, live, live_chat, live_providers, llm
 from openbus.config import metrics_log
 from openbus.live_providers import LiveModel
 from research.eval.__main__ import _vertex_caller
-from research.eval.live.__main__ import Backend
+from research.eval.live.__main__ import Backend, _provider_keys
 from research.eval.live.__main__ import _rates as live_card
 from scripts import llm_costs
 
@@ -257,6 +258,21 @@ def test_an_eval_never_writes_its_results_over_the_log(monkeypatch, tmp_path):
     evals.require_eval_env(writes=(None, tmp_path / "results.json"))
     with pytest.raises(SystemExit, match="erase the log"):
         evals.require_eval_env(writes=(tmp_path / "alias",))
+
+
+def test_a_replay_takes_only_its_providers_key_and_only_where_the_shell_names_none(
+        monkeypatch, tmp_path):
+    (tmp_path / ".config/tmux-rc").mkdir(parents=True)
+    (tmp_path / ".config/tmux-rc/openai.env").write_text(
+        "ANTHROPIC_API_KEY=file\nOPENAI_API_KEY=file\nTMUXRC_METRICS_LOG=elsewhere\n")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    claude = LiveModel("x", "example-claude", "anthropic")
+    monkeypatch.setattr(evals.os, "environ", {"ANTHROPIC_AUTH_TOKEN": "shell"})
+    _provider_keys(claude)
+    assert evals.os.environ == {"ANTHROPIC_AUTH_TOKEN": "shell"}  # the caller's account
+    monkeypatch.setattr(evals.os, "environ", {})
+    _provider_keys(claude)
+    assert evals.os.environ == {"ANTHROPIC_API_KEY": "file"}
 
 
 def test_a_replay_loads_no_env_file():

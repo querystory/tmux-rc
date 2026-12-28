@@ -113,6 +113,17 @@ def _rates(model: str) -> tuple[Split, frozenset]:
     return Split(*[0] * len(Split._fields)), frozenset(Split._fields)
 
 
+def _provider_keys(model: LiveModel) -> None:
+    """Only its provider's credential from the file keys live in, never another setting (a
+    Gemini key there must not outrank the project), and only where the shell names none of
+    that provider's: never an account the SDK would pick over the one the caller chose."""
+    keys = {} if model.backend == "vertex-chat" else dotenv_values(
+        Path.home() / ".config/tmux-rc/openai.env")
+    for need in (need.split("|") for need in model.needs):
+        if not any(map(os.environ.get, need)):
+            os.environ.update({k: keys[k] for k in need if keys.get(k)})
+
+
 async def _run(case: dict, model: LiveModel, connect) -> list[dict]:
     trace = await replay(Fleet.load(case), [t["say"] for t in case["turns"]], connect,
                          model=model, seconds=300)
@@ -154,13 +165,7 @@ def main() -> int:
         ap.error(f"no case named {args.case}")
     rates, unpriced = _rates(args.model)
     model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
-    # Only its provider's key from the file keys live in, never another setting (a Gemini key
-    # there must not outrank the project), and never an account the SDK finds on disk.
-    keys = {} if model.backend == "vertex-chat" else dotenv_values(
-        Path.home() / ".config/tmux-rc/openai.env")
-    for k in (k for need in model.needs for k in need.split("|")):
-        if keys.get(k) and not os.environ.get(k):
-            os.environ[k] = keys[k]
+    _provider_keys(model)
     if why := model.unavailable:
         ap.error(why)
     require_eval_env(google=model.backend == "vertex-chat", writes=(args.json,))
