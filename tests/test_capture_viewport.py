@@ -1,16 +1,7 @@
-import time
-
 import pytest
 
 from openbus import classify, tmux
-
-
-def _until(cond, tries=100):
-    """Poll `cond` for up to 2s: the pane's shell runs on its own clock."""
-    for _ in range(tries):
-        if cond():
-            return
-        time.sleep(0.02)
+from tests.helpers import until as _until
 
 
 def _wait_for_prompt(run, pane):

@@ -36,6 +36,7 @@ import os
 import secrets
 import socket
 import time
+from contextlib import contextmanager
 from functools import cache
 
 from . import tmux
@@ -105,6 +106,16 @@ def _logger(scope: str = _SCOPE):
     return p.get_logger(scope) if p is not None else None
 
 
+@contextmanager
+def _best_effort(what: str):
+    """Log a failure in the block and go on: telemetry must never break a parse, the live
+    path, a request or the daemon."""
+    try:
+        yield
+    except Exception:
+        logger.debug("%s failed", what, exc_info=True)
+
+
 def _emit_record(body: str, attrs: dict, scope: str = _SCOPE) -> None:
     """Emit one OTLP log record with these attributes under `scope`. No-op if telemetry
     is disabled; any failure is swallowed. The single place that touches the SDK — every
@@ -113,7 +124,7 @@ def _emit_record(body: str, attrs: dict, scope: str = _SCOPE) -> None:
     if lg is None:
         return
     # PLC0415: same as _provider — deferred so a broken SDK cannot break the daemon.
-    try:
+    with _best_effort("telemetry emit"):
         from opentelemetry._logs import LogRecord, SeverityNumber  # noqa: PLC0415
 
         now = time.time_ns()
@@ -126,8 +137,6 @@ def _emit_record(body: str, attrs: dict, scope: str = _SCOPE) -> None:
                 attributes=attrs,
             )
         )
-    except Exception:  # never let telemetry break the daemon
-        logger.debug("telemetry emit failed", exc_info=True)
 
 
 def emit_action(
@@ -274,7 +283,7 @@ def audit(
         f" keys={keys[:80]!r}" if shown else "",
         "" if outcome == "ok" else f" [{esc(outcome)}]",
     )
-    try:
+    with _best_effort("audit emit"):
         emit_action(
             action=action,
             pane_uid=f"{tmux.server_uid()}:{pane_id}",
@@ -284,8 +293,6 @@ def audit(
             outcome=outcome,
             **fields,
         )
-    except Exception:  # audit telemetry must never break the request
-        logger.debug("audit emit failed", exc_info=True)
 
 
 def emit_pane_event(*, event: str, pane_uid: str, label: str, tool: str | None) -> None:
@@ -327,7 +334,7 @@ def emit_parse(  # noqa: PLR0913
     Sends numeric metrics + stable pane identity (pane_uid/pane_label) + a hash of the
     pane text always; raw pane text + `output` JSON only under TMUXRC_QSDEBUG. `changed`
     distinguishes a content-change parse from a heartbeat re-parse. Best-effort."""
-    try:
+    with _best_effort("emit_parse"):
         # tps is generation-phase throughput (out_tokens / generation time), NOT
         # out_tokens/latency — total latency includes prefill + TTFT and would understate
         # it (per docs/hint.md). Needs ttft to isolate generation; when ttft is absent
@@ -373,10 +380,7 @@ def emit_parse(  # noqa: PLR0913
             attrs["pane_text"] = pane_text
             if output is not None:
                 attrs["output_json"] = json.dumps(output, ensure_ascii=False)
-    except Exception:  # never let telemetry break a parse
-        logger.debug("emit_parse attr build failed", exc_info=True)
-        return
-    _emit_record("tmux-rc parse", attrs)
+        _emit_record("tmux-rc parse", attrs)
 
 
 def emit_live(
@@ -411,7 +415,7 @@ def emit_live(
     content (privacy is fail-closed, same as emit_parse). Own scope (tmux-rc.live) so
     parse aggregates stay clean. Best-effort: attr-build failure is swallowed, never
     breaking the live path."""
-    try:
+    with _best_effort("emit_live"):
         attrs = {
             "pane_uid": pane_uid,
             "pane_label": pane_label,
@@ -434,10 +438,7 @@ def emit_live(
             attrs["raw_bytes"] = raw_bytes
         if actor:
             attrs["actor"] = actor[:200]
-    except Exception:  # never let telemetry break the live path
-        logger.debug("emit_live attr build failed", exc_info=True)
-        return
-    _emit_record("tmux-rc live", attrs, _LIVE_SCOPE)
+        _emit_record("tmux-rc live", attrs, _LIVE_SCOPE)
 
 
 # PLR0913 suppressed, as emit_parse above — keyword-only fields of one telemetry record.
@@ -475,7 +476,7 @@ def emit_live_turn(  # noqa: PLR0913
     Privacy mirrors emit_parse exactly: numbers + structure always; the actual
     conversation `transcript` (what was said and typed) attaches ONLY under
     TMUXRC_QSDEBUG — voice content is at least as sensitive as pane text. Best-effort."""
-    try:
+    with _best_effort("emit_live_turn"):
         attrs = {
             "kind": "live_turn",
             "model": model,
@@ -502,10 +503,7 @@ def emit_live_turn(  # noqa: PLR0913
             attrs["actor"] = actor[:200]
         if QSDEBUG and transcript:
             attrs["transcript"] = transcript[:8000]
-    except Exception:  # never let telemetry break the live path
-        logger.debug("emit_live_turn attr build failed", exc_info=True)
-        return
-    _emit_record("tmux-rc live", attrs, _LIVE_SCOPE)
+        _emit_record("tmux-rc live", attrs, _LIVE_SCOPE)
 
 
 def emit_client_error(
@@ -529,20 +527,15 @@ def emit_client_error(
     Privacy mirrors emit_parse: the free-text `message` (which can echo URLs, pane text,
     or user input) attaches ONLY under TMUXRC_QSDEBUG. Best-effort — a report must never
     break the request that carries it."""
-    try:
+    with _best_effort("emit_client_error"):
         # kind is client-controlled — cap it like every other field so a crafted value
         # can't bloat the attribute set even within the endpoint's overall body cap.
         attrs = {"kind": kind[:64]}
-        for k, v in (("name", name), ("endpoint", endpoint), ("ua_class", ua_class)):
+        for k, v, most in (("name", name, 200), ("endpoint", endpoint, 200),
+                           ("ua_class", ua_class, 200), ("session", session, 64),
+                           ("actor", actor, 200)):
             if v:
-                attrs[k] = v[:200]
-        if session:
-            attrs["session"] = session[:64]
-        if actor:
-            attrs["actor"] = actor[:200]
+                attrs[k] = v[:most]
         if QSDEBUG and message:
             attrs["message"] = message[:2000]
-    except Exception:  # never let telemetry break the request
-        logger.debug("emit_client_error attr build failed", exc_info=True)
-        return
-    _emit_record("tmux-rc client error", attrs, _CLIENT_SCOPE)
+        _emit_record("tmux-rc client error", attrs, _CLIENT_SCOPE)
