@@ -296,8 +296,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   for itself (below), and replies go there only to an agent tmux-rc knows and only if
   Codex's daemon, which names its first pane for every session, did not name it. Otherwise
   it follows its author's pane, a reply target only once the reviser left the pane named
-  for a shell. With neither, it has stopped once the pane named closes or is a shell, and
-  runs on by time while that pane is Codex's. The pane
+  for a shell. With neither, it runs on by time while the pane named is Codex's (its
+  daemon's, even closed or a shell, or a Codex pane), and has stopped once any other pane
+  named closes or is a shell. The pane
   named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps
   every session's `meta.json` with its first pane, and a running app-server daemon's
@@ -306,9 +307,7 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   its program restarts (a respawn, a resume); a page from another machine names some other
   server. An orchestrator that hands out a subagent's link writes `meta.json` with
   its own `$TMUX_PANE`, since the subagent runs in that pane; a worker in another pane
-  rewrites it with its own when it starts. A folder named with the pane of Codex's daemon,
-  Codex still running there, is searched for among Codex sessions first, so a Claude
-  session that merely read it never wins over its Codex author. A subagent the search finds counts as the session it is filed under
+  rewrites it with its own when it starts. A subagent the search finds counts as the session it is filed under
   in agent-history's index, whether or not its entry names that parent.
 
 The reasoning behind the gallery, the sandbox, the sidecars and the archive is in the

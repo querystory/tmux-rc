@@ -268,7 +268,8 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             m = _TITLE.search(f.read(65536))
         title = m and unescape(m.group(1)).strip()
     created = _when(meta.get("created")) or min(files)[0]
-    named = _named(folder, meta, created)
+    meta_at = (folder / "meta.json").stat().st_mtime if meta else None
+    named = meta_at or created
     return {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
@@ -280,7 +281,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "created": created, "updated": max(files)[0], "updating": updating,
             "stamped": _when(meta.get("created")),  # the agent's own word, never a guess
             # when meta.json last named its pane (a reviser's, too), and what an update dates from
-            "named": named, "since": named if updating else created,
+            "named": named, "since": named if updating else created, "meta_at": meta_at,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
@@ -600,11 +601,6 @@ def about(root: Path, name: str) -> str | None:
     return f"Re scratch {name}: "
 
 
-def _named(folder: Path, meta: dict, created: float) -> float:
-    """When meta.json last named its pane: its time, else the folder's `created`."""
-    return (folder / "meta.json").stat().st_mtime if meta else created
-
-
 def _key(i: dict) -> tuple:
     return i["name"], i["inode"]
 
@@ -670,16 +666,14 @@ def _search(todo: list[dict]) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: i["created"] for i in due},
-                                     {i["name"] for i in due if i.get("codex")})
+        hits = agent_history.writers(_MENTION, {i["name"]: i["created"] for i in due})
         for i in due:
             if hit := hits.get(i["name"]):
-                # mid-write, or rewritten since listed (an update, perhaps over: the hit may
-                if (meta := _meta(i["folder"])) is None or _named(  # be its reviser)
-                        i["folder"], meta, i["created"]) != i["named"] or annotate(
-                        i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                        hit["session_id"], i["inode"], unless="updating") is None:
-                    continue  # asked again
+                if annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
+                            hit["session_id"], i["inode"], unless="updating",
+                            at=i["meta_at"]) is None:
+                    continue  # rewritten since listed (an update, perhaps over: the hit may
+                    # be its reviser): asked again
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
                 _missed[_key(i)] = now
@@ -705,12 +699,13 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None, unless: str = "") -> bool | None:
+             was: str | None = None, unless: str = "", at: float | None = -1.0) -> bool | None:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
     one already there, but for `was`: the value it was read with, out of date since. None,
-    writing nothing, while meta.json has an `unless` field."""
+    writing nothing, while meta.json has an `unless` field or, given `at` (its time when
+    read, None for none), has been rewritten since."""
     def add(current: dict) -> dict | None:
-        if unless and str(current.get(unless) or "").strip():
+        if unless and isinstance(mark := current.get(unless), str) and mark.strip():
             refused.append(True)
             return None
         if str(current.get(field) or "").strip() and current.get(field) != was:
@@ -719,8 +714,8 @@ def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
         return {**current, field: value, "generated": [*dict.fromkeys([*made, field])]}
     refused: list[bool] = []
-    done = rewrite(meta, root, add, inode)
-    return None if refused else done
+    done = rewrite(meta, root, add, inode, at)
+    return None if refused or done is None else done
 
 
 @contextlib.contextmanager
@@ -735,17 +730,21 @@ def locked(folder: Path):
         os.close(fd)
 
 
-def rewrite(meta: Path, root: Path, change, inode: int = 0) -> bool:
+def rewrite(meta: Path, root: Path, change, inode: int = 0,
+            at: float | None = -1.0) -> bool | None:
     """Replace meta.json with `change` of what it holds ({} for none; None changes
     nothing), keeping the file's time. Never into a meta.json that is unreadable or a
     symlink: those are the agent's to fix. With `inode`, only while its folder is still
-    that one."""
+    that one; with `at`, only while the file's time is still that (None: no file), else
+    None."""
     try:
         with _META, locked(meta.parent):
             if inode and meta.parent.stat().st_ino != inode:
                 return False
             fresh = not os.path.lexists(meta)
             was = None if fresh else meta.stat(follow_symlinks=False)
+            if at not in (-1.0, was and was.st_mtime):  # -1: any time
+                return None
             newest = _newest(meta.parent) if fresh else None  # read before anything is staged
             current = {} if fresh else None if meta.is_symlink() else json.loads(
                 meta.read_text())
@@ -904,10 +903,6 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
-    for i, named in zip(listed, claimed, strict=True):  # named by Codex's daemon in its own
-        # pane, Codex still there: Codex's (a pane that changed hands may hold anyone's)
-        i["codex"] = named in daemons and i["pane"] == named and (
-            panes[named].get("tool") == "codex")
     # Every page is its writer session's, wherever that session runs now: a pane id is only
     # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
     # one it noted before the restart (a subagent resumed days later). The named pane stands
@@ -951,14 +946,15 @@ def _revision(i: dict, panes: dict, daemon: bool, named: str | None, author: str
     not name (it names its first pane for every session). Else its author's pane, where it
     runs now, a reply target only once the reviser left the pane named for a shell. Else
     the agent in the daemon's pane, as a link. Else none: by time while the pane named is
-    Codex's, stopped once it has closed or is a shell."""
+    Codex's (its daemon's, open or not, or a Codex pane), stopped once any other has closed
+    or is a shell."""
     pane = i["pane"]
     tool = (panes.get(pane) or {}).get("tool")
     here = pane if pane and tool not in ("codex", "shell") else None
     if here and not daemon:
         i["sure"] = tool in AGENTS
     elif author:
-        here, i["sure"] = author, not daemon
+        here, i["sure"] = author, tool == "shell" and not daemon
     else:
         i["sure"] = False
         named = None if daemon or tool == "codex" else named
