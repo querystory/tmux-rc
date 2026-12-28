@@ -104,6 +104,11 @@ def test_opening_a_pane_is_a_visit_and_recent_lists_only_live_ones(tmp_path, mon
                                "updating": "", "at": at}]
     assert client.get("/api/recent?n=1").json()["panes"] == body["panes"][:1]
     assert client.get("/api/recent?n=0").status_code == 422
+    monkeypatch.setattr(server.tmux, "same_server",
+                        lambda uid, since, _now: uid == "nobootid:1" and since > 1e12)
+    h.visit("pane", "nobootid:1:%2:200", 3e12)  # a Mac's, from before its boot id: shown once
+    h.visit("pane", "nobootid:1:%1:100", 5e11)  # one from before this server started: another's
+    assert [p["pane_id"] for p in client.get("/api/recent").json()["panes"]] == ["%2", "%1"]
     monkeypatch.setitem(server.app.state._state, "history", None)  # no database: nothing opened yet
     body = client.get("/api/recent").json()  # nothing opened yet: the pages changed last
     assert (body["panes"], [s["href"] for s in body["scratch"]]) == ([], ["mock/"])

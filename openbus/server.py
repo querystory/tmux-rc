@@ -3716,7 +3716,15 @@ def recent(n: Annotated[int, Query(ge=1, le=50)] = RECENT) -> dict:
     watcher, server = app.state.watcher, tmux.server_uid()
     alive = {pane_key(server, s["pane_id"], watcher.pane_birth(s["pane_id"])): s["pane_id"]
              for s in watcher.states}
-    panes = [{"pane_id": alive[k], "at": at} for k, at in seen("pane") if k in alive]
+    # A visit a Mac saved before its boot id could be read names this server as
+    # 'nobootid:<pid>' if it has run since (tmux.same_server); each pane shows once, newest.
+    old = f"nobootid:{server.rpartition(':')[2]}:"
+    panes, shown = [], set()
+    for key, at in seen("pane"):
+        mac = key.startswith(old) and tmux.same_server(old[:-1], at, server)
+        if (pane := alive.get(f"{server}:{key[len(old):]}" if mac else key)) and pane not in shown:
+            shown.add(pane)
+            panes.append({"pane_id": pane, "at": at})
     return {"panes": panes[:n], "scratch": _recent_scratch(n)}
 
 
