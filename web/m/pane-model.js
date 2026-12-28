@@ -100,6 +100,9 @@ export function markWorking(img, pane, logos) {
 export const shownAt = (p) => Number(p.stale?.since) || Number(p.state_since) || lastActivity(p);
 // List order matches the ages shown: "now" rows first, then the youngest age.
 export const newestFirst = (a, b) => isRunning(b) - isRunning(a) || shownAt(b) - shownAt(a);
+// The list's Pinned group, in the order pinned (the daemon's `pinned`, when each was:
+// session_pins.py).
+export const pinnedOf = (panes) => panes.filter((p) => p.pinned).sort((a, b) => a.pinned - b.pinned);
 // How long the pane has been in its current state; a row shows "now" while it works.
 // No timestamp at all reads as no age, not as time since the epoch.
 export const since = (p, nowMs = Date.now()) => {
@@ -110,7 +113,7 @@ export const since = (p, nowMs = Date.now()) => {
 };
 // A Recent scratch row (GET /api/recent): a page still being made, or being updated, spins
 // in place of its glyph, and its update's words are its tooltip.
-export const scratchRow = (s, glyph) => `<a href="/scratch/${esc(s.href)}" title="${esc(s.updating ? `${s.title}: ${s.updating}` : s.title)}">${s.pending || s.updating ? '<span class="pane-icon pending"></span>' : glyph}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`;
+export const scratchRow = (s, glyph) => `<a href="/scratch/${esc(s.href)}" data-title="${esc(s.title)}" title="${esc(s.updating ? `${s.title}: ${s.updating}` : s.title)}">${s.pending || s.updating ? '<span class="pane-icon pending"></span>' : glyph}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`;
 // Keeps Recent scratch up with the version /api/state names (push.py recent_rev): `seen`
 // reads it again each time the state names one not yet read whole, one read per version at
 // a time, so a failed read goes again on the next state. Only the latest read paints: an

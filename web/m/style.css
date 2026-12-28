@@ -680,12 +680,13 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 .sb-group { display: flex; align-items: center; gap: 2px; margin: 4px 6px 0; }
 .sb-fold { flex: 1; min-width: 0; min-height: 32px; display: flex; align-items: center; gap: 6px; padding: 0 8px; text-align: left; font-size: 12.5px; font-weight: 600; }
 .sb-fold > svg { color: var(--muted); }
-.sb-fold > svg + svg { color: var(--amber); }
+.sb-fold:has([data-s="need"]) > svg + svg { color: var(--amber); } /* Pinned's stays muted: amber is Needs you */
 .sb-fold .l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sb-fold .c { margin-left: auto; font-variant-numeric: tabular-nums; } /* a pill in its state's colour, as the filter chips */
 .sb-fold .c i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 /* A row or card is its pane's button, then its sub-agent lines (and a card's answers). */
 .sb-row, .sb-card { margin: 0 6px; border-radius: 7px; }
+.sliding-over { position: relative; z-index: 1; background: var(--surface); box-shadow: 0 2px 10px #0003; } /* passes over what it changes places with (live-lists.js) */
 .sb-open { width: 100%; min-height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 8px 0 10px; border-radius: inherit; text-align: left; white-space: nowrap; }
 .sb-open .t { flex: 1; min-width: 0; display: flex; align-items: baseline; white-space: pre; }
 /* A long line gives way title first, then session (up to half the line); the account chip never. */
@@ -1091,11 +1092,11 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
 .usage-cell img { vertical-align: -2px; margin-right: 5px; border-radius: 3px; }
 .usage-cell b { font-variant-numeric: tabular-nums; margin-left: 2px; }
 .usage-cell:is(.warn, .full) b, .usage-cell .out { color: var(--u); } /* a run-out forecast stacks over the reset, which always shows */
-.usage-cell small { display: block; font-size: 11px; line-height: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.usage-cell small { display: block; font-size: 11px; line-height: 14px; }
 /* The notes on the left, the account's chip (several only) in the corner across from them. */
-.usage-foot { grid-column: 1 / -1; display: flex; align-items: flex-end; gap: 6px; min-width: 0; }
-.usage-foot > div { flex: 1; min-width: 0; }
-.usage-foot .acct-badge { flex-shrink: 1; min-width: 0; max-width: 60%; margin-bottom: 1px; } /* a long name truncates, the reset keeps the rest */
+.usage-foot { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 0 6px; min-width: 0; }
+.usage-foot > div { flex: 1 0 auto; max-width: 100%; }
+.usage-foot .acct-badge { flex-shrink: 1; min-width: 0; max-width: 60%; margin-bottom: 1px; } /* a long name truncates; one with no room beside the times goes under them */
 .usage-bar, .usage-spark { grid-column: 1 / -1; }
 .usage-bar { display: block; position: relative; height: 5px; margin: 4px 0 2px; border-radius: 3px; background: var(--raised); }
 .usage-bar > i { position: absolute; inset: 0 auto 0 0; border-radius: inherit; background: var(--u); }
@@ -1296,7 +1297,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 /* A text slot with nothing to say takes no room, nor a gap or blank line where it would be. */
 .q-cmd:empty, .q-items:empty, .task small:empty, .agent small:empty, .uv-errs:empty, .pr-late:empty, #list-nav .count:empty,
 #fresh-meta:empty, #fresh-recent:empty, #earlier:empty, #draft-status:empty, #voice-status:empty, #voice-log:empty, #landing-title:empty, #landing-sub:empty,
-#session-chips:empty, #rename-error:empty, #snooze-error:empty, #viewer-status:empty { display: none; }
+#session-chips:empty, #rename-error:empty, #snooze-error:empty, #viewer-status:empty, #viewer-updating:empty { display: none; }
 #side-filter-picker .menu-clear:disabled { opacity: .45; cursor: default; background: none; }
 .acct-pill button { display: inline-flex; min-height: 0; align-items: center; padding: 0; border-radius: 50%; color: inherit; }
 /* A menu's options (.acct-opt in any .header-picker-menu): a check for each pick. The filter
@@ -1417,6 +1418,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
 .uv-filter summary::after { display: none; }
 .uv-filter summary.on { color: var(--accent); border-color: var(--accent); background: var(--accent-bg); }
 .uv-filter .header-picker-menu { min-width: 180px; }
+@container dash-page (max-width: 799px) { .uv-in { display: none; } } /* no room for the countdown too: an account's rows stay on one line */
 @container dash-page (max-width: 699px) {
   /* A phone: the charts stacked to scroll, each landscape, 5-hour and Weekly on the first screen. */
   #landing .usage-view { flex: none; min-height: 0; gap: 8px; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; } /* edge to edge under the head: no card */
@@ -1428,7 +1430,7 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-chart { flex: none; min-height: 0; height: 180px; }
   .uv-card.slid .uv-chart { height: 218px; } /* the zoom slider's room, under the chart that has it */
   /* The legend as a table: a row per quota (chip and quota, %, one status), the reset wrapping under its status when it does not fit. */
-  .uv-head { display: grid; grid-template-columns: fit-content(58%) auto 1fr; align-items: center; gap: 0 10px; padding: 0 2px; }
+  .uv-head { display: grid; grid-template-columns: fit-content(42%) auto 1fr; align-items: center; gap: 0 10px; padding: 0 2px; }
   .landing-inner .uv-head h3 { grid-column: 1 / -1; font-size: 14px; }
   .uv-read { display: contents; font-size: 13px; cursor: pointer; }
   .uv-read > * { min-height: 24px; display: flex; align-items: center; }
@@ -1438,8 +1440,8 @@ button.picked:is(:disabled, [aria-disabled="true"]) { opacity: 1; }
   .uv-acct { display: contents; }
   .uv-sub .uv-pick, .uv-sub .uv-pick:not(:disabled):hover { padding-left: 14px; } /* tucked under its account's row */
   .uv-pick .acct-badge { min-width: 0; flex: 0 1000 auto; } /* a long name truncates, before its quota (which then does) and line */
-  .uv-at { display: none; }
-  .uv-read > .uv-status { display: block; line-height: 20px; padding: 2px 0; white-space: normal; } /* the reset on a line of its own when it does not fit */
+  .uv-read > .uv-status { display: block; line-height: 20px; padding: 2px 0; white-space: normal; }
+  .uv-status > span:not(.uv-in) { display: inline-block; } /* the reset on a line of its own when it does not fit */
   .uv-none { grid-column: 1 / -1; }
 }
 /* New window's picker and the Accounts dialog. */
@@ -1602,6 +1604,8 @@ dialog .acct-check.locked { opacity: .6; cursor: default; }
 #viewer-link.failed { color: var(--red); }
 /* An update to the page open (app.js checkUpdate): on a phone, its words wrap before the bar overflows. */
 #viewer-reload { flex: 0 1 auto; min-height: 32px; padding: 2px 10px; border-radius: 16px; background: var(--amber-bg); color: var(--amber); font-size: 13px; font-weight: 600; line-height: 1.15; }
+#viewer-updating { flex: none; max-height: 72px; overflow-y: auto; margin: 0; padding: 6px max(16px, env(safe-area-inset-right)) 6px max(16px, env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--accent-bg); color: var(--accent); font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+#viewer-updating.stopped { background: var(--amber-bg); color: var(--amber); }
 #viewer-auto-box { flex: 0 1 auto; display: flex; align-items: center; gap: 4px; margin: 0 4px; color: var(--muted); font-size: 13px; line-height: 1.15; }
 #viewer-auto { flex: none; margin: 0; }
 /* Message the page's maker: the pane composer's look, above the keyboard while typing (fitViewport). */
@@ -1860,6 +1864,12 @@ a.pr-disc::after { content: ""; position: absolute; inset: -11px -10px; } /* a f
 .pr-picked > .pr-row { background: var(--accent-bg); box-shadow: -14px 0 0 var(--accent-bg), 14px 0 0 var(--accent-bg); }
 .picking .pr-entry:not(:has(.pr-disc)) { opacity: .4; }
 .pr-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+/* What is outstanding before a merge (pr-entry.js checks), right above Merge: amber edge and lines while anything is. */
+.pr-checks { align-self: stretch; display: flex; flex-direction: column; gap: 2px; padding: 2px 0 2px 10px; border-left: 3px solid var(--line); font-size: 13px; }
+.pr-checks.out { border-color: var(--amber); } .pr-checks p { margin: 0; } .pr-out { color: var(--amber); font-weight: 600; }
+.pr-finding summary { min-height: 32px; align-content: center; } .pr-finding summary b { color: var(--red); } .pr-finding.minor summary b { color: var(--muted); }
+.pr-checks .pr-finding p:not(.muted) { margin: 4px 0; color: var(--fg); } .pr-checks .pr-finding .muted { margin: 0 0 6px; }
+button.pr-anyway { border-color: var(--amber); color: var(--amber); }
 .pr-go { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 12px 0 8px; border: 1px solid var(--line); border-radius: 6px; font-weight: 600; text-decoration: none; }
 .pr-pick { position: sticky; bottom: 8px; z-index: 2; display: flex; align-items: center; gap: 10px; height: 56px; margin-top: 12px; padding: 0 8px 0 6px; border: 1px solid var(--line); border-radius: 28px; background: var(--surface); box-shadow: 0 6px 24px rgb(0 0 0 / .14); }
 .prs-view.picking { padding-bottom: 68px; } /* the last line scrolls clear of the bar */
