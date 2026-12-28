@@ -23,8 +23,7 @@ def pull(number, **over):
             "baseRepository": {"defaultBranchRef": {"name": "main"}}, "additions": 5,
             "deletions": 1, "reviewDecision": None, "author": SAM, "mergeable": "MERGEABLE",
             "asked": [], "wrote": "2020-01-02T00:00:00Z", "ci": "SUCCESS", "threads": [],
-            "body": "",
-            "comments": [], "reviews": [said(ROUND_TEXT)], "found": [], **over}
+            "body": "", "reviews": [said(ROUND_TEXT)], "found": [], **over}
 
 
 def said(body, who=QS, state="COMMENTED", at="2036-01-01T00:00:00Z", node="R1"):
@@ -70,7 +69,7 @@ class Fake:
             more = len(nodes) > at + 100
             return {"nodes": nodes[at:at + 100],
                     "pageInfo": {"hasNextPage": more, "endCursor": str(at + 100)}}
-        return {**pr, "comments": page(pr["comments"]), "reviews": page(pr["reviews"]),
+        return {**pr, "reviews": page(pr["reviews"]),
                 "reviewThreads": page([{"isResolved": r} for r in pr["threads"]]),
                 "reviewRequests": {"nodes": [{"requestedReviewer": a} for a in pr["asked"]]},
                 "commits": {"nodes": [{"commit": {"committedDate": pr["wrote"],
@@ -201,26 +200,26 @@ def test_threads_not_read_to_the_end_are_never_taken_for_resolved(page, monkeypa
 
 def test_reviews_are_read_again_only_when_it_changed_and_a_merged_one_never(page):
     page.look()
-    assert len(page.gh.queries) == 4  # its state, its reviews, the round's findings, its comments
+    assert len(page.gh.queries) == 3  # its state and threads, its reviews, the round's findings
     page.look()
-    assert len(page.gh.queries) == 4  # within LOOK
+    assert len(page.gh.queries) == 3  # within LOOK
     page.gh.prs[1]["threads"] = [False]  # no update, as far as GitHub promises
     page.gh.now += LOOK
-    assert page.look()[1]["state"] == "fix" and len(page.gh.queries) == 5
+    assert page.look()[1]["state"] == "fix" and len(page.gh.queries) == 4
     page.gh.prs[1] |= {"threads": [], "updatedAt": "2020-01-03T00:00:00Z", "reviews": []}
     page.gh.now += LOOK
-    assert page.look()[1]["why"] == "CI passed, no review" and len(page.gh.queries) == 8
+    assert page.look()[1]["why"] == "CI passed, no review" and len(page.gh.queries) == 6
     page.gh.prs[1]["state"] = "MERGED"
     page.gh.now += LOOK
     assert page.look() == {}
     page.gh.now += 1e6
     page.look()
-    assert len(page.gh.queries) == 9
+    assert len(page.gh.queries) == 7
     states, page.states = page.states, []
     page.board.export.look_up(set())
     page.states, page.gh.reply = states, "<html>"
     assert page.look() == {}  # listed again while GitHub is out of reach: still over
-    assert len(page.gh.queries) == 9
+    assert len(page.gh.queries) == 7
 
 
 def test_the_last_of_the_allowance_is_left_to_the_user(page):
@@ -248,17 +247,12 @@ def test_a_number_that_is_none_goes_and_one_out_of_sight_says_so(page):
 
 
 def test_with_no_clone_github_says_what_git_would(gh):
-    gh.prs[1] = pull(1, reviews=[], headRefOid="c9", wrote="2030-01-01T00:00:00Z", comments=[
-        *[{"author": SAM, "body": "Nice."}] * 100,
-        {"author": QS, "body": f"{pr_export.CI_SHOTS}\n| shot | changed |\n|---|---|\n"
-                               "| beds | 9% |"}])
+    gh.prs[1] = pull(1, reviews=[], headRefOid="c9", wrote="2030-01-01T00:00:00Z")
     source = GitHub()
     source.look_up({KEY, (REPO, 2 ** 31)})  # one no query can carry
     assert source.ruled_out(REPO, 2 ** 31) and source.failed == ""
-    assert source.prs[KEY]["moved"] is None  # nothing waits for the pictures
-    source.pictures()
     f = facts(source.prs[KEY], None)
-    assert (f["head"], f["moved"], *status(f)) == ("c9", ["beds"], "call", "CI passed, no review")
+    assert (f["head"], *status(f)) == ("c9", "call", "CI passed, no review")
     assert f["since"] == pr_export.when("2030-01-01T00:00:00Z")
     for over, state in (({"mergeable": "CONFLICTING"}, "fix"), ({"baseRefName": "bed-2"}, "wait")):
         gh.prs[1].update(over)
@@ -266,31 +260,29 @@ def test_with_no_clone_github_says_what_git_would(gh):
         source.look_up({KEY})
         assert status(facts(source.prs[KEY], None))[0] == state
         gh.prs[1] |= {"mergeable": "MERGEABLE"}
-    gh.prs[1]["headRefOid"] = "d1"
-    gh.now += LOOK
-    source.look_up({KEY})
-    assert source.prs[KEY]["moved"] is None  # what moved was the last head's
 
 
-@pytest.mark.parametrize("pictures", ["none", "out"])  # their read gets no answer, or the last
-def test_a_nudge_weighs_what_its_own_look_found_with_or_without_pictures(
-        page, monkeypatch, pictures):
-    checked, ask = [], pr_github.ask
-
-    def asked(parts, *a):
-        if "comments(first: 100) { pageInfo" not in parts[0]:
-            return ask(parts, *a)
-        page.gh.remaining = 40
-        return ask(parts, *a) if pictures == "out" else {}
-    monkeypatch.setattr(pr_github, "ask", asked)
+def test_a_nudge_weighs_what_its_own_look_found(page, monkeypatch):
+    checked = []
     monkeypatch.setattr(server.app.state.nudge, "check", checked.append)
     assert page.look()[1]["state"] == "ready"
-    page.gh.prs[1] |= {"ci": "FAILURE", "updatedAt": "2020-01-03T00:00:00Z"}
-    page.board._looked, page.gh.remaining, page.gh.now = 0.0, 4000, 1.95e9
-    page.board.export._wait = 0
+    page.gh.prs[1]["ci"], page.board._looked, page.gh.remaining = "FAILURE", 0.0, 40
+    page.gh.now += LOOK
     server._nudge()
     assert [p["state"] for p in checked[0]["prs"]] == ["fix"]
-    assert checked[0]["failed"] == ""  # whole, whatever became of the pictures
+    assert checked[0]["failed"] == ""  # whole, if the last before the allowance renews
+
+
+def test_screenshots_come_from_git_for_the_commit_ci_shot(page):
+    head = page.gh.prs[1]["headRefOid"]
+    (page.copy / "head").mkdir()
+    (page.copy / "head" / "beds.png").write_bytes(b"x")
+    page.git("add", "-A")
+    for at, shots in ((head, [["beds", ["head"]]]), ("f" * 40, [])):
+        page.git("commit", "-q", "--allow-empty", "-m", f"Screenshots for #1 at {at}")
+        page.git("update-ref", "refs/screenshots/pr-1", "HEAD")
+        card = page.look()[1]
+        assert (card["shots"], card["moved"]) == (shots, len(shots) or None)
 
 
 def test_what_is_too_much_for_one_reply_is_asked_in_smaller_ones(gh):
@@ -313,16 +305,14 @@ def test_what_is_too_much_for_one_reply_is_asked_in_smaller_ones(gh):
     assert len(source.prs) == 30 and source.failed == ""
 
 
-def test_the_users_own_draft_review_and_a_strangers_marker_count_for_nothing(gh):
+def test_the_users_own_draft_review_counts_for_nothing(gh):
     gh.prs[1] = pull(1, reviews=[said("", SAM, "PENDING", at=None),
-                                 said("x", {"__typename": "Bot", "login": "other-app"}, node="R2")],
-                     comments=[{"author": SAM, "body": f"{pr_export.CI_SHOTS}\nNo changes."}])
+                                 said("x", {"__typename": "Bot", "login": "other-app"}, node="R2")])
     source = GitHub()
     source.look_up({KEY})
-    source.pictures()
     row = source.prs[KEY]
-    assert [r["who"] for r in row["reviews"]] == ["other-app[bot]"] and row["moved"] is None
-    assert len(gh.queries) == 3  # no round, so no findings to ask for
+    assert [r["who"] for r in row["reviews"]] == ["other-app[bot]"]
+    assert len(gh.queries) == 2  # no round, so no findings to ask for
 
 
 def test_the_daemon_asks_gh_only_with_no_export_set(world, monkeypatch, gh):  # noqa: F811

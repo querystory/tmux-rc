@@ -206,9 +206,13 @@ class Clones:
                 bool(head) and git(at, "merge-base", "--is-ancestor", head, ours) is not None)
         return self._landed[key]
 
-    def shots(self, repo: str, number: int) -> dict[str, list[str]]:
-        """{screenshot: the sides there are of it} CI pushed for a PR."""
+    def shots(self, repo: str, number: int, head: str = "") -> dict[str, list[str]]:
+        """{screenshot: the sides there are of it} CI pushed for a PR, of its commit `head` if one
+        is given: CI's own commit names it, and stays where a later run finds none moved."""
         out = {}
+        if head and not (git(self._at.get(repo) or "", "log", "-1", "--format=%s",
+                             f"refs/screenshots/pr-{number}") or "").strip().endswith(head):
+            return out
         for path in (git(self._at.get(repo) or "", "ls-tree", "-r", "--name-only",
                          f"refs/screenshots/pr-{number}") or "").splitlines():
             side, _, name = path.rpartition("/")

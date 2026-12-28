@@ -56,7 +56,9 @@ that matters:
 - **The screen before and after**, from CI's screenshot comment. The comment names what moved and
   git holds the images (`refs/screenshots/pr-<N>`), fetched with the branches for the pull
   requests on a pane's list that moved something, and no others. Where CI compared and nothing
-  moved the page says so; without a comment it says nothing, as it can't know.
+  moved the page says so; without a comment it says nothing, as it can't know. Read through `gh`,
+  git alone answers: the images' commit names the PR's commit it shot, and they show only on that
+  one. Asking for the comment too would cost more calls, only to add "nothing moved".
 
 ## Where it opens
 

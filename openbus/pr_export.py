@@ -147,7 +147,6 @@ class Export:
     read: for a page that says its age, not for a report that would pass it off as today's."""
 
     nudge = 300  # seconds between the merge nudge's looks
-    pictures = staticmethod(lambda: None)  # none left to read: a row has them
     hidden = frozenset()  # it can't tell those of a repository it doesn't cover (pr_github.py)
 
     def __init__(self, cache: Path, *, old: bool = False):

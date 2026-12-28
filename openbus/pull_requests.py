@@ -261,7 +261,6 @@ class Board:
             # The network after all of that, so nothing known here waits for it.
             for _ in self._fetched(states):
                 self._fill(tracked, rows, states)
-            self.export.pictures()  # extra, so after all else: the next look shows them
         except Exception:
             logger.warning("pull requests: can't be read", exc_info=True)
             self._failed = "the pull requests can't be read"
@@ -289,10 +288,11 @@ class Board:
         self._openers = out
 
     def _shown(self, repo: str, states: list[dict]) -> set[int]:
-        """The repository's PRs whose screenshots are shown: open, on a pane, with some moved."""
+        """The repository's PRs whose screenshots are shown: open, on a pane, with some moved, or
+        where only git can tell (pr_github.py)."""
         on_panes = _refs(states)
         return {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
-                and row["moved"] and row["state"] == "OPEN"}
+                and row.get("moved", True) and row["state"] == "OPEN"}
 
     def _fetched(self, states: list[dict]) -> Iterator[None]:
         """Fetch for the open PRs shown: a tracked one the export doesn't list yet waits."""
@@ -335,7 +335,11 @@ class Board:
                     found[key] = unlisted(q["repo"], key[1], q.get("title"),
                                           hidden=key in self.export.hidden)
                 if key in found:
-                    has = self.clones.shots(*key) if key[1] in shot else {}
+                    ask = "moved" not in found[key]  # git's word, on this very commit
+                    has = self.clones.shots(*key, found[key]["head"] if ask else "") \
+                        if key[1] in shot else {}
+                    if ask:
+                        found[key]["moved"] = sorted(has) or None
                     found[key]["shots"] = [[name, has[name]] for name in found[key]["moved"] or ()
                                            if name in has][:SHOTS]
                     found[key] |= {
