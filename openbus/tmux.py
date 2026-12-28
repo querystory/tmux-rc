@@ -17,7 +17,6 @@ import secrets
 import shlex
 import shutil
 import socket
-import string
 import subprocess
 import sys
 import termios
@@ -1339,9 +1338,8 @@ def _mark_dim(text: str) -> str:
     s = "".join(out)
     if marked:
         # Close after the last ink, not after trailing whitespace/newlines — a marker
-        # at the very end would shield them from capture_pane's trailing-\n rstrip — and
-        # before an empty screen's boundary, whose separators str.rstrip() takes for space.
-        body = s.rstrip(string.whitespace).removesuffix(VISIBLE_SCREEN).rstrip(string.whitespace)
+        # at the very end would shield them from capture_pane's trailing-\n rstrip.
+        body = s.rstrip()
         s = body + DIM_CLOSE + s[len(body) :]
     return s
 
