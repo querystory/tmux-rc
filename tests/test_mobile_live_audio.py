@@ -272,6 +272,8 @@ const sandbox = {btoa: (s) => Buffer.from(s, "binary").toString("base64"),
   },
   Audio: class {
     constructor() {this.paused = true; this.pending = initialPlayPending; outputs.push(this);}
+    get volume() { return this.level ?? 1; }
+    set volume(v) { this.level = v; this.lowest = Math.min(this.lowest ?? 1, v); }  // even a dip
     async play() {
       if (this.pending) return new Promise(() => {});
       this.paused = false; this.onplaying?.();
@@ -988,7 +990,8 @@ mic(0.4, 6); mic(0.001, 20); mic(0.4, 100);  // a cough, then sustained noise
 const during = ctx.sources.length; say('audio', loud);  // a voiced chunk arriving meanwhile
 assert.equal(ctx.sources.length, during + 1, 'is scheduled, not held');
 assert.ok(ctx.sources.every((s) => !s.stopped), 'mic sound alone stops nothing');
-assert.ok(outputs.every((o) => (o.volume ?? 1) === 1), 'nor lowers the voice');
+assert.ok(outputs.every((o) => (o.lowest ?? 1) === 1), 'nor lowers the voice, even briefly');
+assert.ok(ctx.sources.every((s) => s.to === ctx.destination), 'every chunk reaches the speaker');
 const rows = document.getElementById('voice-log').children.length;
 sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: '', sample_rate: 16000})});
 assert.equal(ctx.sources.length, 42, 'an empty chunk plays nothing');
