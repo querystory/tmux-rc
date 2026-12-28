@@ -1133,7 +1133,8 @@ def _alone(text: str, number: int) -> bool:
     n = str(number)
     at = text.find(n)
     while at >= 0:
-        if not any(c.isalnum() or c == "_" for c in (text[at - 1:at], text[at + len(n):][:1])):
+        end = at + len(n)
+        if not any(c.isalnum() or c == "_" for c in (text[at - 1:at], text[end:end + 1])):
             return True
         at = text.find(n, at + 1)
     return False
@@ -1153,7 +1154,8 @@ def _working_prs(value, repository: str | None, text: str,
         return []
     out = []
     seen = set()
-    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(_without_gh_hint(text))}
+    text = _without_gh_hint(text)
+    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(text)}
     local = {r.lower() for r in (repository, *known) if r}
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("repo"), str):
