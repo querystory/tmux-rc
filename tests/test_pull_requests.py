@@ -423,9 +423,11 @@ def test_an_export_that_is_gone_keeps_the_last_and_one_never_set_says_so(world, 
     # A bucket with a lapsed login: whether its copy from before is there to show, or not.
     monkeypatch.setattr(pr_export.Export, "expired", True)
     monkeypatch.setattr(pr_export.Export, "failed", True)
-    for there in (False, True):
-        if there:
-            world.write()
+    world.start()  # nothing read yet
+    assert world.look()[1]["title"] == f"{REPO}#1"
+    assert world.client.get("/api/prs").json()["failed"] == "the Google sign-in has expired"
+    world.write()
+    for _ in range(2):  # once read, and with the copy read before
         assert world.look()[1]["title"] == "Bed 1"
         assert world.client.get("/api/prs").json()["failed"] == "the Google sign-in has expired"
     monkeypatch.setenv("TMUXRC_PR_EXPORT", "")

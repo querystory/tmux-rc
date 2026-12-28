@@ -194,13 +194,16 @@ class Export:
     @property
     def expired(self) -> bool:
         """Whether it failed because Google refused the sign-in it is read with (a lapsed login,
-        or one to sign in again); an outage of Google's own is retryable, and not that. By type,
-        not wording: a token endpoint answering with an HTML error page raises the same type as a
-        lapsed login, so that rare outage reads as one too."""
+        or one to sign in again): a refresh that won't work on retry, and whose answer, where it
+        has a code, is invalid_grant. By type and code, never wording: a token endpoint answering
+        with an HTML error page raises the same as a sign-in to redo, so that rare outage reads
+        as one too."""
         if not (failed := list(self._failed.values())):  # a copy: another thread may clear one
             return False
         from google.auth.exceptions import RefreshError  # noqa: PLC0415 - only a bucket pays for it
-        return any(isinstance(e, RefreshError) and not e.retryable for e in failed)
+        return any(isinstance(e, RefreshError) and not e.retryable
+                   and next((a.get("error") for a in e.args[1:] if isinstance(a, dict)),
+                            "invalid_grant") == "invalid_grant" for e in failed)
 
     def _files(self, *names: str) -> tuple[Path, list[tuple]]:
         """The folder these files are in and each one's (when written, version)."""
