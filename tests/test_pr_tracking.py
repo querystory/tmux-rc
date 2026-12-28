@@ -204,6 +204,8 @@ def test_associations_keep_recent_evidence_with_a_fixed_budget():
     first = w._prs["%1"][-2]["seen"]
     w._accumulate_prs("%1", [{"repo": "example-org/example-app", "number": 1}])
     assert w._prs["%1"][-1]["seen"] == first  # when it was first seen, not last
+    w.carry_prs("%1", "a-session", "%2", "the-same-moved")  # a move keeps when, too
+    assert next(p["seen"] for p in w._prs["%2"] if p["number"] == 1) == first
 
 
 def test_no_llm_mode_skips_repository_resolution(monkeypatch):

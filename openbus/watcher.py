@@ -1732,7 +1732,7 @@ class Watcher:
             indexed = {(p["repo"].lower(), p["number"]): p for p in prs}
             for pr in found:
                 key = (pr["repo"].lower(), pr["number"])
-                known = indexed.pop(key, None) or {**pr, "seen": time.time()}  # first seen
+                known = indexed.pop(key, None) or {"seen": time.time(), **pr}  # first seen, or carried
                 indexed[key] = {**known, "session": pr["session"]} if pr.get("session") else known
             self._prs[pane_id] = list(indexed.values())[-MAX_PRS_PER_PANE:]
 
