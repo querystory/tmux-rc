@@ -10,7 +10,8 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import CancelledError, ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 from threading import Event
 
@@ -266,8 +267,10 @@ class Board:
         self._looked = time.time()
 
     def settle(self) -> None:
-        """Wait for the look under way, if any."""
-        wait([self._looking] if self._looking else [])
+        """Wait for the look under way, if any: result() also wakes when close() cancels it."""
+        if self._looking:
+            with suppress(CancelledError):
+                self._looking.result()
 
     def diff(self, repo: str, number: int, at: str, path: str) -> dict | None:
         """A file's changed lines (patch): only of a PR kept here, and a file it changes."""

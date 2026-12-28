@@ -140,14 +140,15 @@ def test_the_page_works_with_gh_alone(page, over, state, why):
     assert answer["failed"] == "" and answer["read_at"] == page.gh.now
 
 
-def test_the_latest_rounds_findings_come_with_their_threads(page):
+@pytest.mark.parametrize("unread", [[None], None])
+def test_the_latest_rounds_findings_come_with_their_threads(page, unread):
     page.gh.prs[1] |= {"found": [
         {"body": "**[P2] Water the bed**\n\nIt dries.", "path": "beds.py", "url": "u"},
         {"body": "Agreed.", "path": "beds.py", "url": "v"}]}
     assert page.look()[1]["review"]["qs"]["findings"] == [
         {"level": "P2", "title": "Water the bed", "text": "It dries.", "path": "beds.py",
          "url": "u"}]
-    page.gh.prs[1] |= {"found": [None], "updatedAt": "2030-02-01T00:00:00Z", "ci": "FAILURE"}
+    page.gh.prs[1] |= {"found": unread, "updatedAt": "2030-02-01T00:00:00Z", "ci": "FAILURE"}
     page.gh.prs[2] = pull(2, ci="FAILURE", reviews=[])
     page.pane(1, 2)
     page.gh.now += LOOK
