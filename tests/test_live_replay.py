@@ -236,8 +236,10 @@ def test_two_owners_get_a_question_not_a_design(reply, asked):
     assert score(case["turns"][0], trace, 1)["answered"] is asked
 
 
-@pytest.mark.parametrize(("hours", "wanted"), [(1 / 3, 1 / 3), (0.3333, 1 / 3), (0.1875, 0.1875),
-                                               (7 / 3600, 1 / 60)])  # seven seconds, not a minute
+@pytest.mark.parametrize(("hours", "wanted"), [
+    (1 / 3, 1 / 3), (0.3333, 1 / 3), (0.0207, 74.4 / 3600),  # within a second
+    (7 / 3600, 1 / 60),  # seven seconds, not a minute
+])
 def test_a_snooze_scores_only_for_the_hours_asked(hours, wanted):
     turn = {"say": "Snooze tidepool release a while.", "sends": 0, "snoozes": {"%4": wanted}}
     clean = abs(hours - wanted) < 1 / 3600
