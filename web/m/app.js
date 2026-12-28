@@ -323,7 +323,7 @@ const paintLive = (paint) => showMoves(paint)(); // for what an answer from the 
 const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, logos: LOGOS, licon, notice: (...a) => notice(...a), running: () => tmuxRunning, live: paintLive,
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
-  closed: (back) => { if (page === "restore") back ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); } }); // reached by Back: replaced, so Forward still leads on
+  closed: () => { if (page === "restore") closePage(); } });
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -413,7 +413,8 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
 const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
-const closePage = () => history.state?.fromCard && !viewer.open ? history.back() : navigate(null, "dashboard", { mode: "replace" });
+// Back only from the top of history: an entry reached by Back is replaced, so Forward still leads on.
+const closePage = () => history.state?.fromCard && !viewer.open && !globalThis.navigation?.canGoForward ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
 // sort, which are not filters; focus goes to the search box, else (a phone's dashboard or
@@ -472,7 +473,8 @@ function route() {
   const opening = scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
-  if (page === "restore" && page !== wasPage && $("restore").hidden) restore.refresh(true); // Back to an offer spent meanwhile: asked again, it closes
+  // Back to an offer spent meanwhile: asked again, it closes, in place rather than Back again (closePage), so Forward still leads on.
+  if (page === "restore" && page !== wasPage && $("restore").hidden) { history.replaceState(null, ""); restore.refresh(); }
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {

@@ -99,7 +99,7 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
 
   let asked = 0, asks = 0;
   const targets = (o) => new Map(allPanes(o).map(([w, p]) => [key(w, p), p.resume_from || ""]));
-  async function refresh(back) { // `back`: the view was reached by Back, handed on to closed
+  async function refresh() {
     if (pending) return;
     asked = Date.now();
     const mine = ++asks, was = offer?.server;
@@ -117,7 +117,7 @@ export function setupRestore({ mount, request, slow, logos, licon, notice, runni
     // A pick was for the account its note named: one whose account changed is picked again or not at all.
     else for (const [k, to] of targets(offer)) if (before.has(k) && before.get(k) !== to) picked.delete(k);
     live(render); // it stands above the list
-    if (!offer) closed(back); // a spent offer, or a link to one, shows the dashboard
+    if (!offer) closed(); // a spent offer, or a link to one, shows the dashboard
     else if (changed && !running()) opened();
   }
   // Asked again now and then, so an offer spent elsewhere goes and a failed ask is retried.
