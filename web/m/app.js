@@ -493,8 +493,8 @@ function route() {
   // Focus follows: into the view's Back, then back to the card's Details.
   if (CARDS[wasPage] && !page && dashboardVisible()) { $(CARDS[wasPage]).scrollIntoView({ block: "center" }); $(CARDS[wasPage]).querySelector('[data-key^="details:"]')?.focus({ preventScroll: true }); }
   // Not into Restore: its first button is the Restore itself, which an Enter would press.
-  // A phone's view whose pill leads (style.css hides its head) takes focus on the pill's Back.
-  if (page && !wasPage) { $("landing").scrollTop = 0; if (page !== "restore") [...$("dash-page").querySelectorAll(".find-back, .landing-head h2")].find((el) => el.getClientRects().length)?.focus({ preventScroll: true }); }
+  // A phone's view whose pill leads (style.css hides its head) takes focus on the pill's Back, or Scratch's frame.
+  if (page && !wasPage) { $("landing").scrollTop = 0; if (page !== "restore") [...$("dash-page").querySelectorAll(".find-back, .landing-head h2, .scratch-frame")].find((el) => el.getClientRects().length)?.focus({ preventScroll: true }); }
   if (dashboardVisible() && !wasDashboardVisible) refreshHistory(); // every poll keeps it fresh; forced, the refetch rebuilt every chart on each visit
   if (active && changed) {
     const id = active;
@@ -1363,6 +1363,7 @@ function drawPage(moved = false) {
   show("brand", wide || !list); show("find", wide || list);
   const named = !wide && dashboard && !page; // a phone's Dashboard: its pill names the view, as a card's view does (style.css)
   $("brand").classList.toggle("view-name", named); $("brand").lastChild.textContent = named ? "Dashboard" : "tmux-rc";
+  $("brand").ariaLabel = named ? "Dashboard" : "tmux-rc sessions"; if (named) $("brand").removeAttribute("href"); else $("brand").setAttribute("href", "/m"); // the name, not a link
   // A phone's title heads the overview and scrolls off under the bar, as Gmail's subject does;
   // its terminal has no overview, so the bar carries the title and its line, as a wide header does.
   const head = $("pane-title").parentElement, headTo = wide || view === "terminal" ? $("heading") : $("overview");

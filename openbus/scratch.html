@@ -38,7 +38,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
   #cards:not(.list, .c1) .thumb { margin: -8px -10px 4px; }
   #cards:not(.list, .c1) h2 { font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } #cards.c3:not(.list) h2 { font-size: 13px; -webkit-line-clamp: 1; }
   #cards.c3:not(.list) .badge { top: 4px; left: 4px; padding: 3px; font-size: 0; } #cards.c3:not(.list) .badge::before { margin: 0; } /* a dot, its words still read out */
-  #cards:not(.list, .c1) article > :not(.thumb, h2, .muted), #cards.c3:not(.list) .muted { display: none; } #cards:not(.list) .muted { font-size: 12px; } }
+  #cards:not(.list, .c1) article > :not(.thumb, h2, .muted, .failed), #cards.c3:not(.list) .muted { display: none; } #cards:not(.list) .muted { font-size: 12px; } }
 #cards.list article > :not(.thumb) { grid-column: 2; max-width: 80ch; }
 /* The view toggle: a tinted track, the current view raised out of it; words only when wide. */
 .seg { display: inline-flex; gap: 4px; padding: 3px; background: var(--raised); border-radius: 8px; }
@@ -210,7 +210,7 @@ const keep = (key, value) => { try { localStorage.setItem(`tmuxrc-scratch-${key}
   if (framed) parent.postMessage({ [key]: value }, "*");
   else { hash.set(key, value); location.replace(`#${hash}`); } };
 const kept = (key) => { try { return localStorage.getItem(`tmuxrc-scratch-${key}`) || hash.get(key); } catch { return hash.get(key); } };
-show(kept("view") || "grid"); // big thumbnails first; List is the compact choice
+show(kept("view") || (hash.has("list") ? "list" : "grid")); // big thumbnails first; List is the compact choice
 // A phone's grid, 1 to 3 across: a pinch out shows fewer, bigger cards, a pinch in more, a step each time the
 // fingers' spread grows or shrinks by a third. The app leaves the browser's zoom on (its viewport meta), and only a
 // pinch on this gallery in Grid is taken from it, the cards growing instead (1 across is the full card); List, the
@@ -220,12 +220,12 @@ let shown = 2, spread = 0;
 const across = (n) => { shown = n; cards.classList.toggle("c1", n === 1); cards.classList.toggle("c3", n === 3); };
 across(+kept("across") || 2);
 const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && phone.matches && !cards.classList.contains("list") && apart(e.touches); });
+cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && [...e.touches].every((t) => cards.contains(t.target)) && phone.matches && !cards.classList.contains("list") && apart(e.touches); });
 document.addEventListener("touchmove", (e) => { if (!spread || e.touches.length !== 2) return;
   e.preventDefault();
   const r = apart(e.touches) / spread, n = Math.min(3, Math.max(1, shown + (r < 0.75) - (r > 1.33)));
   if (n !== shown) { across(n); keep("across", n); spread = apart(e.touches); } }, { passive: false });
-document.addEventListener("touchend", (e) => { if (e.touches.length < 2) spread = 0; });
+for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) spread = 0; });
 back.onclick = () => parent.postMessage({ back: true }, "*");
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
   if (e.data?.reload) location.reload();

@@ -78,14 +78,14 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
 .find-bar, .app-header { min-height: 48px; border: 0; border-radius: 24px; background: var(--raised); color: var(--muted); --ring: var(--raised); }
 .find-row { position: sticky; top: 0; z-index: 3; margin: -8px 0 4px; padding: 8px 0; background: var(--bg); }
 .find-bar { display: flex; align-items: center; gap: 8px; padding: 0 12px 0 16px; }
-.find-bar:has(input:focus), .app-header:has(.search:focus-within) { box-shadow: 0 0 0 2px var(--accent); }
+.find-bar:has(input:focus), .app-header:has(.search:focus-within) { box-shadow: 0 0 0 2px var(--accent); outline: 2px solid transparent; } /* forced colors drop the shadow and draw the outline */
 .find-bar input { flex: 1; min-width: 0; height: 44px; margin: 0; padding: 0; border: 0; outline: 0; background: none; box-shadow: none; font: inherit; font-size: 16px; color: var(--fg); }
 .find-bar:has(.search-clear) input::-webkit-search-cancel-button { display: none; -webkit-appearance: none; } /* its own clear instead of the native one */
 .find-bar > .find-back:not([hidden]) + :is(svg, [data-icon]) { display: none; } /* Back leads instead of the lens, as ☰ does on Sessions */
 .find-bar > .find-back { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 44px; height: 44px; margin-left: -14px; padding: 0; border: 0; border-radius: 50%; background: none; box-shadow: none; color: var(--fg); cursor: pointer; }
 @media (min-width: 1100px) { :is(.find-bar, .landing-head) > .find-back { display: none; } .find-bar > .find-back:not([hidden]) + :is(svg, [data-icon]) { display: block; } } /* wide, the view's head keeps its Back */
 @media (forced-colors: active) {
-  :is(.search, .find-bar):focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
+  .search:focus-within { outline: 2px solid Highlight; outline-offset: 2px; }
 }
 .session-label { padding: 14px 20px 6px; font-size: 12px; color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
 /* A messages-app row: unread dot in the narrow gutter, a round avatar in line with the search pill, then a text column that owns
