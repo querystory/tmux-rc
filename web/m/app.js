@@ -2192,6 +2192,8 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
+// A send's warning names its pane: with sends to several panes in flight, one may fail while another lands.
+const warn = (id, message) => notice(`${paneName(panes.find((p) => p.pane_id === id) || { pane_id: id })}: ${message}`);
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
@@ -2209,8 +2211,8 @@ async function sendKeys(body, id = active) {
     // 409 on a cursor walk's step: nothing was sent, and the walk rereads and goes again.
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
-    else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
-    else notice("Delivery could not be confirmed. Check the terminal before retrying.");
+    else if (body.question && error.status === 409) { warn(id, "This question changed — check the pane"); startState(); }
+    else warn(id, "Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending.delete(id); render(); }
   return delivered;
 }
@@ -2368,6 +2370,7 @@ const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal be
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
 // message's start) and `shot` and `view` (the size, theme and page to attach a screenshot of).
 async function compose(id, value, birth, fields = {}) {
+  if (sending.has(id)) { warn(id, sendBlock({ sending, pane: id })); return false; } // the draft stays put
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
   const secret = value === $("secret"), sent = secret ? value.value : value.segments();
@@ -2404,7 +2407,7 @@ async function compose(id, value, birth, fields = {}) {
     // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
     // The server answers 4xx before it types, or a 409 with `typed`; anything else (an older
     // machine's bare 409 too) can't tell.
-    if (!error?.held) notice(value.failed = secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
+    if (!error?.held) warn(id, value.failed = secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
       : error?.typed ? `At least part of this message was typed in the pane. Check there, and clear it, before sending again. ${error.detail}`
         : !asked || error?.typed === false || error?.status < 500 && error.status !== 409 ? `Nothing was sent: ${error?.detail || "the request failed."}` : KEPT);
     else {

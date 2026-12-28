@@ -566,7 +566,9 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-const consts = ["KEPT", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "staleFor"];
+const consts = [
+  "KEPT", "warn", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "staleFor",
+];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -782,7 +784,8 @@ test("compose sends to its explicit target while another pane is active", async 
 });
 
 test("a send in flight holds only its own pane", async () => {
-  const { context, draft, requests } = app({ panes: [{ pane_id: active }, { pane_id: other }] });
+  const panes = [{ pane_id: active }, { pane_id: other }];
+  const { context, draft, notices, requests } = app({ panes });
   const request = context.request;
   let release;
   context.request = (...args) => new Promise((done) => { release = () => done(request(...args)); });
@@ -790,12 +793,18 @@ test("a send in flight holds only its own pane", async () => {
   await setImmediate();
   draft.replace(message);
   assert.equal(context.sendWhy(), "");
-  assert.equal(await context.sendKeys(keys, other), false);
   context.request = request;
   assert.equal(await context.sendKeys(keys, active), true);
+  // Still held after the other pane's send ends, and a second message to it keeps its draft.
+  assert.equal(await context.sendKeys(keys, other), false);
+  assert.equal(await context.compose(other, draft), false);
+  assert.equal(draft.segments().length, 1);
+  assert.match(notices.at(-1), /sending/);
   release();
   assert.equal(await pending, true);
-  assert.deepEqual(requests.map((r) => r.url), ["/api/panes/%257/send", "/api/panes/%258/compose"]);
+  assert.equal(await context.sendKeys(keys, other), true);
+  assert.deepEqual(requests.map((r) => r.url),
+    ["/api/panes/%257/send", "/api/panes/%258/compose", "/api/panes/%258/send"]);
 });
 
 test("sendKeys sends to its explicit target while another pane is active", async () => {
@@ -881,10 +890,10 @@ for (const method of ["compose", "sendKeys"]) {
         { url: `/api/panes/${target}/send`, method: "POST", body: JSON.stringify(keys) },
       ]);
       assert.deepEqual(Array.from(draft.segments()), message);
-      assert.equal(notices.at(-1), method === "compose"
+      assert.equal(notices.at(-1), `${id}: ` + (method === "compose"
         ? status === 404 ? "Nothing was sent: the request failed."
           : "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
-        : "Delivery could not be confirmed. Check the terminal before retrying.");
+        : "Delivery could not be confirmed. Check the terminal before retrying."));
       assert.equal(context.launched, clear ? null : launch);
       assert.deepEqual(navigations, clear ? [leavePane] : []);
       assert.equal(context.sendWhy(), clear ? unavailable : "");
