@@ -64,6 +64,15 @@ def test_unread_banners_are_bounded(host):
     assert sender.send(BLOCK)
 
 
+def test_a_thread_that_cannot_start_gives_its_slot_back(host):
+    def refuse(_work):
+        raise RuntimeError
+    sender = desktop.DesktopSender(start=refuse)
+    assert not any(sender.send(BLOCK) for _ in range(desktop.WAITS_MAX + 1))
+    sender.start = lambda work: None
+    assert sender.send(BLOCK)
+
+
 def test_a_click_never_opens_a_pane_that_reused_the_id(host, monkeypatch):
     host["environ"] = {"102": "0x20"}
     monkeypatch.setattr(desktop, "notify", lambda *_: host.update(pid="78") or "token-1")
@@ -141,7 +150,7 @@ def bus(monkeypatch):
                         lambda *_, **__: SimpleNamespace(AddMatch=lambda _rule: None))
     monkeypatch.setattr(desktop.time, "monotonic", lambda: state.clock)
     monkeypatch.setattr(desktop, "open_dbus_connection", lambda **_: nullcontext(SimpleNamespace(
-        send_and_get_reply=call, filter=lambda _rule: nullcontext(deque()),
+        send_and_get_reply=call, filter=lambda _rule, **_: nullcontext(deque()),
         recv_until_filtered=receive)))
     return state
 

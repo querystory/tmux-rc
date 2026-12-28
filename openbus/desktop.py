@@ -80,7 +80,8 @@ def notify(title: str, body: str) -> str | None:
             new_method_call(NOTIFICATIONS, "GetCapabilities"), timeout=5))
         if "body-markup" in can:  # the body is a pane's own words, never markup or a link
             body = html.escape(body, quote=False)
-        with bus.filter(signals) as queue:
+        # The token, the click and a close can all arrive before Notify's reply.
+        with bus.filter(signals, bufsize=16) as queue:
             (ours,) = unwrap_msg(bus.send_and_get_reply(new_method_call(
                 NOTIFICATIONS, "Notify", "susssasa{sv}i",
                 ("tmux-rc", 0, str(ICON), title, body, ["default", "Show"], {}, -1)), timeout=5))
@@ -158,7 +159,11 @@ class DesktopSender:
             finally:
                 self.waits.release()
 
-        self.start(work)
+        try:
+            self.start(work)
+        except RuntimeError:  # no thread to spare: the slot goes back
+            self.waits.release()
+            return False
         return True
 
     def close(self) -> None:
