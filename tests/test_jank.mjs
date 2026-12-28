@@ -7,14 +7,14 @@ import { jankProbe, EVERY_MS, MOST } from "../web/m/jank.js";
 // same with the list scrolled in each (its scroll event comes before the frame's callbacks, as in a
 // browser), and `idle()` lets the episode end, then runs what it left for later.
 function probe() {
-  let t = 1000, pending = null, observed = 0, stopped = 0;
+  let t = 1000, pending = null, observed = 0, stopped = 0, changed;
   const sent = [], queued = [];
   const p = jankProbe({ send: (line) => sent.push(JSON.parse(line)), rows: () => 42, nodes: () => 900,
-    observe: (count) => { observed++; count(3); return () => { stopped++; count(2); }; },
+    observe: (count) => { observed++; count(3); changed = count; return () => { stopped++; count(2); }; },
     now: () => t, frame: (f) => { pending = f; }, later: (f) => queued.push(f) });
   const run = (scrolled) => (...gaps) => { for (const g of gaps) { t += g; if (scrolled) p.scrolled(); const f = pending; pending = null; f?.(t); } };
   const frames = run(false), idle = () => { for (let n = 0; pending; n++) { assert.ok(n < 1000, "the episode never ended"); frames(16); } };
-  return { p, sent, frames, scroll: run(true), idle: (late = () => {}) => { idle(); late(); queued.splice(0).forEach((f) => f()); }, at: (ms) => { t = ms; }, now: () => t, watched: () => [observed, stopped] };
+  return { p, sent, frames, change: (n) => changed(n), scroll: run(true), idle: (late = () => {}) => { idle(); late(); queued.splice(0).forEach((f) => f()); }, at: (ms) => { t = ms; }, now: () => t, watched: () => [observed, stopped] };
 }
 
 test("smooth scrolling sends nothing", () => {
@@ -25,7 +25,7 @@ test("smooth scrolling sends nothing", () => {
 });
 
 test("a stutter reports its slowest frames, with what the app did during each", () => {
-  const { p, sent, scroll, idle, now } = probe();
+  const { p, sent, scroll, frames, idle, now, change } = probe();
   p.scrolled(); scroll(16);
   p.touch(true);
   const start = now();
@@ -34,6 +34,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
   p.touch(false); // lifted after the stall began: it was a drag's
   scroll(16, 70, 16);
   p.mark("render", now() - 4000, "", now() - 3900); // before the episode began: not in it
+  frames(16); change(4); // a repaint in the quiet after the scroll
   idle();
   assert.equal(sent.length, 1);
   const [r] = sent;
@@ -43,8 +44,8 @@ test("a stutter reports its slowest frames, with what the app did during each", 
     { at: 212, ms: 70, finger: false, did: [] },
   ]);
   assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70] });
-  assert.equal(r.mutations, 3); // up to the last frame that scrolled, not the 2 in the quiet after
-  assert.deepEqual([r.rows, r.nodes], [42, 900]);
+  assert.deepEqual([r.frames, r.mutations], [5, 3]); // up to the last frame that scrolled, none of the quiet after
+  assert.deepEqual([r.rowsAfter, r.nodesAfter], [42, 900]);
 });
 
 test("time away from the page is no stutter; a long stall in sight is one", () => {
@@ -105,6 +106,15 @@ test("a slow frame names the work that filled it most", () => {
   idle();
   assert.deepEqual(sent[0].worst[0].did.slice(0, 2), ["render 135ms", "parse 1ms"]);
   assert.equal(sent[0].worst[0].did.length, 6);
+});
+
+test("a report still waiting goes before the next", () => {
+  const { p, sent, scroll, frames, at, now } = probe();
+  const stutter = () => { p.scrolled(); scroll(200, 16); for (let i = 0; i < 25; i++) frames(16); }; // no flush of `later`
+  stutter(); at(now() + EVERY_MS); stutter();
+  assert.equal(sent.length, 1);
+  p.cancel();
+  assert.equal(sent.length, 2);
 });
 
 test("reports are spaced out and capped per page load", () => {

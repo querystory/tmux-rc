@@ -11,7 +11,7 @@ export const EVERY_MS = 30000, MOST = 10; // at most one report this often, and 
 const KEEP_MS = 5000, LATER_MS = 1000; // marks kept between episodes; a report waits for late ones (a long task's)
 
 // `send(line)` gets each report, `rows()` and `nodes()` count the list's rows and the page's elements
-// at its end, and `observe(count)` watches the list's DOM for the episode, returning a stop.
+// once it has ended (reported as rowsAfter and nodesAfter), and `observe(count)` watches the list's DOM for the episode, returning a stop.
 export function jankProbe({ send, rows, nodes, observe, now = () => performance.now(), frame = (f) => requestAnimationFrame(f), later = (f) => setTimeout(f, LATER_MS) }) {
   let episode = null, finger = false, sent = 0, sentAt = -Infinity;
   let marks = [], held = Infinity, flush = null; // [kind, start, end, note]; none ending after `held` is dropped; the report waiting
@@ -35,8 +35,8 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
     const { slow } = e;
     const lost = slow.reduce((sum, [, gap]) => sum + gap, 0);
     if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
-    sent++; sentAt = stop;
-    const size = { mutations, rows: rows(), nodes: nodes() }; // the list that scrolled, whatever comes next
+    sent++; sentAt = stop; flush?.(); // one still waiting goes first
+    const size = { mutations, rowsAfter: rows(), nodesAfter: nodes() }; // taken now, not once the report has waited
     flush = () => { // with the long tasks the browser tells of after the frame they delayed
       flush = null; release();
       const ms = (v) => Math.round(v), took = ([, start, until]) => ms(until - start);

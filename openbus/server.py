@@ -3031,8 +3031,9 @@ def forget_stale(body: StaleBody, request: Request):
 @app.post("/api/client-error")
 async def client_error(request: Request):
     """Sink for browser-side failures invisible on mobile (no devtools) — mic denial, ws
-    onclose, poll-loop catch, uncaught exceptions. Forwards to OTel next to parse/live
-    telemetry so client failures are queryable by platform (issue #57).
+    onclose, poll-loop catch, uncaught exceptions — and for kind `jank`, a session list
+    scroll stutter's timing report, which is no failure. Forwards to OTel next to parse/live
+    telemetry so client reports are queryable by platform (issue #57).
 
     Caps the body so a huge report can't balloon daemon memory (fields are re-capped in
     telemetry). Best-effort: a malformed/oversized report is dropped with the right status,
