@@ -246,7 +246,10 @@ class PushStore:
             data = self._load()
             if not set(data["turns"]) <= panes or self._unsaved:
                 data["turns"] = {k: v for k, v in data["turns"].items() if k in panes}
-                self._save()
+                try:
+                    self._save()
+                except OSError:  # memory is right and the next pass retries: alerts go on
+                    logger.debug("push store not saved", exc_info=True)
 
     def revoke_all(self) -> int:
         with self._lock:
@@ -813,10 +816,10 @@ class PushManager:
     def forget_turn(self, pane_id: str, birth: str | None) -> None:
         """Forget any sent push for this pane's current turn (used on snooze)."""
         if birth:
-            self.store.forget(key := f"{pane_id}:{birth}")
-            self._held.pop(key, None)
+            self._held.pop(key := f"{pane_id}:{birth}", None)
             for asked in [k for k in self._asked if k[0] == key]:  # its cooldowns too
                 self._asked.pop(asked, None)
+            self.store.forget(key)  # last: a save it cannot make raises
 
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():

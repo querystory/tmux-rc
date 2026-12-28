@@ -231,6 +231,22 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     assert sender.send.call_count == 1
     assert not store.told("%4:100", "t1")
 
+    # A reset the disk cannot save: other alerts go on, and once it recovers the ask sent
+    # before the snooze is sent again when the snooze ends.
+    watcher.is_snoozed.side_effect = lambda _pid, _w: False
+    mgr.evaluate()
+    assert sender.send.call_count == 2 and store.told("%4:100", "t1")
+    with pytest.MonkeyPatch.context() as full:
+        full.setattr(push, "tempfile", SimpleNamespace(mkstemp=MagicMock(side_effect=OSError)))
+        with pytest.raises(OSError):
+            mgr.forget_turn("%4", "100")
+        store.keep({"%4:100"})  # a pass's retry while the disk is still full: no raise
+    mgr.evaluate()
+    mono += push.SETTLE_SECONDS + 1
+    mgr.evaluate()
+    assert sender.send.call_count == 3
+    assert json.loads((tmp_path / "push.json").read_text())["turns"] == {"%4:100": "t1"}
+
 
 def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     w, hist = _watcher(tmp_path)
