@@ -33,11 +33,11 @@ const watch = () => {
 };
 
 // `sent`: what was posted to a pane, but for opening it. `fleet` gives the panes of each state, `t` ms into the page.
-async function open(viewport, hash, reducedMotion, fleet) {
+async function open(viewport, hash, reducedMotion, fleet, setup) {
   const api = await demo.startDemo();
-  try { return { api, ...await opened(api, viewport, hash, reducedMotion, fleet) }; } catch (e) { await api.close(); throw e; }
+  try { return { api, ...await opened(api, viewport, hash, reducedMotion, fleet, setup) }; } catch (e) { await api.close(); throw e; }
 }
-async function opened(api, viewport, hash, reducedMotion, fleet) {
+async function opened(api, viewport, hash, reducedMotion, fleet, setup = () => {}) {
   const state = await (await fetch(`${api.base}/api/state`)).json(), sent = [];
   let version = 100;
   const asking = state.panes.filter((p) => p.question?.options?.length > 1 && p.activity === "waiting"), idle = state.panes.filter((p) => p.activity === "idle" && !p.question);
@@ -46,6 +46,7 @@ async function opened(api, viewport, hash, reducedMotion, fleet) {
     await page.addInitScript(watch);
     await page.route("**/api/state*", async (route) => { await pause(60); version++; await route.fulfill({ json: { ...state, version, panes: fleet(state.panes, { asking: asking[0], idle, n: version }) } }).catch(() => {}); });
     page.on("request", (r) => { if (r.method() === "POST" && /\/api\/panes\/(?!.*\/select$)/.test(r.url())) sent.push(r.url()); });
+    await setup(page);
   });
   const card = (id) => page.locator("#side-list > *, #pane-list > *").filter({ has: page.locator(`a[href*="${encodeURIComponent(id)}"]`) });
   const middle = async (what) => { const b = await what.boundingBox(); return [b.x + b.width / 2, b.y + b.height / 2]; };
@@ -392,17 +393,20 @@ test("phone: a live screen that goes idle under a finger lends its tap to none t
 });
 
 test("phone: the live screens a long swipe lands on are read, one read at a time", { skip: !demo && "no Playwright" }, async () => {
+  const asked = [];
+  let hold = null;
   const { api, page } = await open({ ...demo.PHONE, width: 320, height: 1600 }, "", "no-preference", (panes) =>
-    panes.map((p) => p.activity === "idle" ? { ...p, activity: "running" } : p)); // every pane at work: a long strip, of narrow tiles
+    panes.map((p) => p.activity === "idle" ? { ...p, activity: "running" } : p), // every pane at work: a long strip, of narrow tiles
+  (page) => page.route("**/api/screens", async (route) => { asked.push(JSON.parse(route.request().postData()).panes); await hold; await route.fallback(); }));
   try {
     const strip = page.locator("#screens-strip .sw-grid"), to = (i) => strip.evaluate((s, i) => { s.children[i].scrollIntoView({ inline: "start", block: "nearest" }); return s.children[i]._key; }, i);
     await strip.locator(".sw-tile pre:not(.sw-none)").first().waitFor();
+    assert.deepEqual(asked[0], await strip.evaluate((s) => [0, 1].map((i) => s.children[i]._key)), "the first read asks for the first tile and its neighbour, no more");
     await page.evaluate(() => { const later = setTimeout; window.setTimeout = (f, ms, ...a) => later(f, ms === 4000 ? 6e5 : ms, ...a); }); // no timed refresh: only swipes ask
     await pause(4500); // the refresh already set comes and goes
-    const asked = [];
     let release;
-    const hold = new Promise((r) => { release = r; });
-    await page.route("**/api/screens", async (route) => { asked.push(JSON.parse(route.request().postData()).panes); await hold; await route.fallback(); });
+    hold = new Promise((r) => { release = r; });
+    asked.length = 0;
     await to(37); await pause(300); // its read is out, and held
     for (const i of [38, 42]) { await to(i); await pause(300); }
     await to(40); await pause(300); // width alone, without the gaps, is two tiles off here
@@ -416,11 +420,12 @@ test("phone: the live screens a long swipe lands on are read, one read at a time
 });
 
 test("wide: the dashboard's live screens ask for every tile on the card", { skip: !demo && "no Playwright" }, async () => {
-  const { api, page } = await open(demo.WIDE, "", "no-preference", (panes) => panes);
+  const asked = [];
+  const { api, page } = await open(demo.WIDE, "", "no-preference", (panes) => panes,
+    (page) => page.on("request", (r) => { if (r.url().endsWith("/api/screens")) asked.push(JSON.parse(r.postData()).panes); }));
   try {
-    const asked = page.waitForRequest("**/api/screens").then((r) => JSON.parse(r.postData()).panes);
-    await page.locator("#screens-card .sw-tile").first().waitFor();
-    assert.deepEqual(await asked, await page.locator("#screens-card .sw-tile").evaluateAll((tiles) => tiles.map((t) => t._key)));
+    await page.locator("#screens-card .sw-tile pre:not(.sw-none)").first().waitFor();
+    assert.deepEqual(asked[0], await page.locator("#screens-card .sw-tile").evaluateAll((tiles) => tiles.map((t) => t._key)));
   } finally { await api.close(); }
 });
 
