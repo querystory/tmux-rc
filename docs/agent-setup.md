@@ -316,7 +316,8 @@ sandbox. From a phone every such prompt is a pane in Needs you, and "Always allo
 conversation" does not help for long: it stops applying once a background task wakes `agy`
 in a later turn, so a loop like repeated review rounds asks again every round. A rule in the
 account's `antigravity-cli/settings.json` (`~/.gemini/antigravity-cli/settings.json` for the
-default login) is what lasts:
+default login) is what lasts. Merge these entries into the file's existing `permissions`
+lists and keep its other keys (`useG1Credits`, `v2Migrated`, any `deny` rules):
 
 ```json
 {
@@ -327,13 +328,17 @@ default login) is what lasts:
 }
 ```
 
-`command(*)` stops the prompts; `deny` rules still block, and `ask` rules, like the merge
-above, still prompt. Three things decide whether it takes effect:
+`command(*)` stops the prompts, so the reviewer no longer stops a push or a post you did
+not expect either; that is the trade. `deny` rules still block and `ask` rules still
+prompt, so list under `ask` every command you still want to approve yourself, like the
+merge above (or `command(git push)` and `command(gh pr comment)` if those should ask too).
+Three things decide whether it takes effect:
 
 - Each account dir has its own `settings.json`, so add the rule to every one
   (`~/.gemini-work/antigravity-cli/settings.json` too).
 - `agy` reads settings only when a session starts. Restart open sessions after a change;
-  `agy --conversation <id>` resumes the same conversation.
+  `agy --conversation <id>` resumes the same conversation (for another account, with the
+  same `SSH_TTY=1 agy --gemini_dir=...` it was started with).
 - On a Google Workspace login, `agy`'s first start runs a one-time permission migration that
   deletes `command(*)` and sets `permissions.v2Migrated: true`. Re-add the rule after that
   first start; once `v2Migrated` is set it survives later starts. Consumer accounts skip the
