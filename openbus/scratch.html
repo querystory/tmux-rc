@@ -52,7 +52,6 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 .find-bar :is(.act, .seg) { min-height: 36px; background: none; }
 .find-bar svg { flex: none; }
 html { scroll-padding-top: 64px; } /* focus moving up lands below the pinned filter, as in the app's lists */
-.find-back { position: relative; } .find-back::before { content: ""; position: absolute; top: 10px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--raised); } .online .find-back::before { background: var(--accent); }
 .empty .find-bar > :not(.find-back, #shelf) { display: none; } /* nothing to filter, select or lay out: Back and Archived stay */
 .empty #shelf { margin-left: auto; }
 .framed main { padding: 12px 0 120px; }
@@ -222,12 +221,14 @@ let shown = 2, spread = 0;
 const across = (n) => { shown = n; cards.classList.toggle("c1", n === 1); cards.classList.toggle("c3", n === 3); };
 across(+kept("across") || 2);
 const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && [...e.touches].every((t) => cards.contains(t.target)) && phone.matches && !cards.classList.contains("list") && apart(e.touches); });
-document.addEventListener("touchmove", (e) => { if (!spread || e.touches.length !== 2) return;
+// Only a pinch the grid takes holds a cancelable move listener, so scrolling never waits on this page's script.
+const move = (e) => { if (e.touches.length !== 2) return;
   e.preventDefault();
   const steps = Math.trunc(Math.log(apart(e.touches) / spread) / Math.log(4 / 3)), n = Math.min(3, Math.max(1, shown - steps)); // every third crossed, however few events carried it
-  if (steps) { if (n !== shown) { across(n); keep("across", n); } spread *= (4 / 3) ** steps; } }, { passive: false }); // past the thresholds crossed, at the limit too, so a reversal counts
-for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) spread = 0; });
+  if (steps) { if (n !== shown) { across(n); keep("across", n); } spread *= (4 / 3) ** steps; } }; // past the thresholds crossed, at the limit too, so a reversal counts
+cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && [...e.touches].every((t) => cards.contains(t.target)) && phone.matches && !cards.classList.contains("list") && apart(e.touches);
+  if (spread) document.addEventListener("touchmove", move, { passive: false }); }, { passive: true });
+for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) { spread = 0; document.removeEventListener("touchmove", move); } });
 back.onclick = () => parent.postMessage({ back: true }, "*");
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
   if (e.data?.reload) location.reload();
