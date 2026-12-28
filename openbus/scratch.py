@@ -684,9 +684,11 @@ def _search(todo: list[dict]) -> None:
             if hit := hits.get(i["name"]):
                 if annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                             hit["session_id"], i["inode"], unless="updating",
-                            since=now) is None:
-                    continue  # an update under way or rewritten during the search (perhaps
-                    # one begun and over: the hit may be its reviser): asked again
+                            since=now) is None:  # an update under way or rewritten during
+                    # the search (one begun and over: the hit may be its reviser), asked
+                    if _meta(i["folder"]) is None:  # again; unreadable, as for a miss
+                        _missed[_key(i)] = now
+                    continue
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
                 _missed[_key(i)] = now
@@ -746,7 +748,8 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0, since: float = 0) ->
     """Replace meta.json with `change` of what it holds ({} for none; None changes
     nothing), keeping the file's time. Never into a meta.json that is unreadable or a
     symlink: those are the agent's to fix. With `inode`, only while its folder is still
-    that one; with `since`, None for a meta.json rewritten after it."""
+    that one; with `since`, None for a meta.json rewritten after it (and for one
+    unreadable)."""
     try:
         with _META, locked(meta.parent):
             if inode and meta.parent.stat().st_ino != inode:
@@ -769,8 +772,10 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0, since: float = 0) ->
                 elif newest is not None:  # one made here dates from its page: no edit for
                     os.utime(tmp, (newest, newest))  # Recent scratch (changes)
             replace(meta, root, write, exclusive=fresh)
-    except (OSError, ValueError):
+    except OSError:
         return False
+    except ValueError:  # unreadable (mid-write, perhaps): no answer
+        return None
     if meta.parent.parent == root:
         _notify_index(root, (meta.parent.name,))
     return True
@@ -866,6 +871,9 @@ def _progress(listed: list[dict], states: list[dict]) -> dict:
     panes = {s.get("pane_id"): s for s in states}
     for i in listed:
         pane = _open(i, panes)
+        if i["revising"] and (panes.get(pane) or {}).get("tool") == "shell" and (
+                pane not in daemon_panes()):  # its reviser has left: stopped, Recent's too
+            pane = None
         _read(i, panes, pane, i["pane"])
         i["pane"] = pane
     return panes
@@ -954,18 +962,19 @@ def _revision(i: dict, panes: dict, daemon: bool, named: str | None, author: str
     """An update's pane and progress, its reviser never searched for (whoever last mentioned
     the folder would win). The pane named with its mark, while that is still the pane and an
     agent runs there: the reviser, a reply target if a known agent that Codex's daemon did
-    not name (it names its first pane for every session). Else its author's pane, where it
-    runs now, a reply target only once the reviser left the pane named for a shell. Else
+    not name (it names its first pane for every session); one not identified yet gives way
+    to the author. Else its author's pane, where it runs now, as a link only unless it is
+    the pane named (a Codex pane no shared daemon stamps). Else
     the agent in the daemon's pane, as a link. Else none: by time while the pane named is
     Codex's (its daemon's, open or not, or a Codex pane), stopped once any other has closed
     or is a shell."""
     pane = i["pane"]
     tool = (panes.get(pane) or {}).get("tool")
     here = pane if pane and tool not in ("codex", "shell") else None
-    if here and not daemon:
+    if here and not daemon and (tool in AGENTS or not author):
         i["sure"] = tool in AGENTS
-    elif author:
-        here, i["sure"] = author, tool == "shell" and not daemon
+    elif author:  # a reply target only in the pane named, its own daemon's or not
+        here, i["sure"] = author, author == pane and not daemon
     else:
         i["sure"] = False
         named = None if daemon or tool == "codex" else named

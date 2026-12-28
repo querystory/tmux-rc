@@ -570,6 +570,8 @@ def test_a_codex_revision_stays_with_its_author_but_takes_no_reply(tmp_path, mon
     _folder(tmp_path, "page", time.time(), {"pane": "%6", "agent_session": "a",
                                             "updating": "the intro"})
     _folder(tmp_path, "theirs", time.time(), {"pane": "%10", "updating": "a chart"})
+    _folder(tmp_path, "own", time.time(), {"pane": "%44", "agent_session": "a",
+                                           "updating": "the end"})  # no daemon's: a's own
     _folder(tmp_path, "redone", time.time(), {"pane": "%6", "updating": "all of it"})
     _folder(tmp_path, "redone2", time.time(), {"pane": "%8", "updating": "all of it"})
     states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"},
@@ -580,10 +582,12 @@ def test_a_codex_revision_stays_with_its_author_but_takes_no_reply(tmp_path, mon
     assert (items["page"]["pane"], items["page"]["state"], items["page"]["sure"]) == (
         "%44", "working", False)
     assert (items["theirs"]["pane"], items["theirs"]["sure"]) == ("%10", False)
+    assert (items["own"]["pane"], items["own"]["sure"]) == ("%44", True)
     for name in ("redone", "redone2"):
         assert (items[name]["pane"], items[name]["state"]) == (None, "working")
     assert scratch.bar(tmp_path, "page", states, pane_of)[0] == "Updating"  # its bar too
-    assert [p["href"] for p in scratch.made_by(tmp_path, "%44", states, [], pane_of)] == ["page/"]
+    assert [p["href"] for p in scratch.made_by(tmp_path, "%44", states, [], pane_of)] == [
+        "own/", "page/"]
 
 
 def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_path,
@@ -615,6 +619,8 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     _folder(tmp_path, "left", time.time(), {"pane": "%30", "agent_session": "b",
                                             "updating": "the end"})
     _folder(tmp_path, "shell", time.time(), {"pane": "%30", "updating": "the start"})
+    _folder(tmp_path, "unsure", time.time(), {"pane": "%32", "agent_session": "b",
+                                              "updating": "the rest"})
     _folder(tmp_path, "theirs", time.time(), {"pane": "%29", "agent_session": "b",
                                               "updating": "the middle"})
     _folder(tmp_path, "rebuilt", time.time(), {"pane": "%29", "agent_session": "b",
@@ -623,13 +629,16 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     states = [{"pane_id": "%29", "tool": "antigravity", "session": "s", "activity": "running"},
               {"pane_id": "%9", "tool": "codex", "session": "s"},
               {"pane_id": "%30", "tool": "shell", "session": "s"},
+              {"pane_id": "%32", "tool": "unknown", "session": "s"},
               {"pane_id": "%31", "tool": "claude", "session": "s", "activity": "running"}]
     items, _ = _resolved(tmp_path, states,
                          pane_of=lambda e: e.get("running", {}).get("tmux_pane"))
     assert (items["page"]["pane"], items["page"]["state"]) == ("%29", "working")
     assert (items["left"]["pane"], items["left"]["state"], items["left"]["sure"]) == (
-        "%31", "working", True)  # the shell handoff: b, back in a pane, takes replies
-    assert (items["shell"]["pane"], items["shell"]["sure"]) == (None, False)  # no author
+        "%31", "working", False)  # b, back in a pane: as a link (another may have revised)
+    assert items["unsure"]["pane"] == "%31"  # an unidentified pane gives way to b's
+    assert (items["shell"]["pane"], items["shell"]["sure"], items["shell"]["state"]) == (
+        None, False, "stopped")  # no author
     assert items["theirs"]["pane"] == items["rebuilt"]["pane"] == "%29"  # its reviser's,
     # its author b in %31 or not, its index away or not, timed from its mark
     assert items["rebuilt"]["state"] == "working"
