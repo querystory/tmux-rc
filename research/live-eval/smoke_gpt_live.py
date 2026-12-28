@@ -2,12 +2,11 @@
 
 Run from the repo: uv run python research/live-eval/smoke_gpt_live.py
 Uses the external provider key file, TTS for a fixed test utterance, and ~20 seconds
-of Live audio. Requires ffmpeg. Prints only synthetic conversation/test outcomes.
+of Live audio. Prints only synthetic conversation/test outcomes.
 """
 
 import asyncio
 import base64
-import os
 import re
 import subprocess
 import sys
@@ -15,37 +14,22 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-import httpx
 from dotenv import load_dotenv
+from speech import tts_pcm16k
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from openbus import gpt_live, live
+from research.eval.live import Fleet
 
 
-class Watcher:
+class Watcher(Fleet):
     def __init__(self):
-        self.snapshots = {"%1": [{"id": "smoke", "text": "$ "}]}
-
-    def digest(self):
-        return [
-            {
-                "pane_id": "%1",
-                "window_index": "1",
-                "label": "smoke",
-                "tool": "shell",
-                "activity": "idle",
-                "tmux_active": True,
-            }
-        ]
-
-    def state_version(self):
-        return 1
-
-    async def wait_for_state_change(self, *args, **kwargs):
-        await asyncio.Event().wait()
+        super().__init__([{"pane_id": "%1", "window_index": "1", "label": "smoke",
+                           "tool": "shell", "activity": "idle", "tmux_active": True,
+                           "screen": "$ "}])
 
     def request_reparse(self, pane):
-        self.snapshots[pane][-1]["text"] = "$ echo hello\nhello\n$ "
+        self.panes[pane]["screen"] = "$ echo hello\nhello\n$ "
 
 
 class Browser:
@@ -85,47 +69,19 @@ class Browser:
 
 async def main():
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")
-    key = os.environ["OPENAI_API_KEY"]
-    async with httpx.AsyncClient(timeout=30) as client:
-        response = await client.post(
-            "https://api.openai.com/v1/audio/speech",
-            headers={"Authorization": "Bearer " + key},
-            json={
-                "model": "gpt-4o-mini-tts",
-                "voice": "alloy",
-                "response_format": "wav",
-                "input": "In window one, type echo hello and press enter.",
-            },
-        )
-        response.raise_for_status()
-    pcm = (
-        await asyncio.to_thread(
-            subprocess.run,
-            [
-                "ffmpeg",
-                "-loglevel",
-                "error",
-                "-i",
-                "pipe:0",
-                "-f",
-                "s16le",
-                "-ar",
-                "16000",
-                "-ac",
-                "1",
-                "pipe:1",
-            ],
-            input=response.content,
-            capture_output=True,
-            check=True,
-        )
-    ).stdout
+    pcm = await asyncio.to_thread(
+        tts_pcm16k, "In window one, type echo hello and press enter.")
     browser = Browser(bytes(16000) + pcm)
     meter = live._Meter("gpt-live-smoke", "smoke", gpt_live.ENTRY)
     actions = []
     with (
-        patch.object(live.tmux, "send_keys", side_effect=lambda *a: actions.append(a)),
+        patch.object(live.tmux, "send_keys", side_effect=lambda *a, **_: actions.append(a)),
         patch.object(live.tmux, "server_uid", return_value="smoke"),
+        # Never this machine's real tmux, pages or sessions, in the prompt or through a tool.
+        # Every tmux call goes through _run, so failing it is a machine with no tmux.
+        patch.object(live.tmux, "_run", side_effect=subprocess.CalledProcessError(1, "tmux")),
+        patch.object(live.scratch, "configured", return_value=None),
+        patch.object(live.agent_history, "offered", return_value=False),
     ):
         async with asyncio.timeout(60):
             await gpt_live.run_session(browser, Watcher(), meter)

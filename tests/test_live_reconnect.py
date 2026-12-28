@@ -4,6 +4,7 @@ producing a ghost Vertex reconnect nobody is listening to."""
 
 import asyncio
 
+import pytest
 from fastapi import WebSocketDisconnect
 
 import openbus.live as L
@@ -33,7 +34,7 @@ def test_hold_returns_false_on_stop():
 
 def test_hold_keeps_reading_past_a_stray_frame():
     ws = _WS({"action": "audio", "data": "AA=="}, {"action": "stop"})
-    assert asyncio.run(L._hold(ws, 5, None)) is False
+    assert asyncio.run(L._hold(ws, 5, L._Meter("s", None, P._DEFAULT[0]))) is False
 
 
 def test_hold_still_hears_the_view():
@@ -45,11 +46,9 @@ def test_hold_still_hears_the_view():
 
 
 def test_hold_propagates_client_gone():
-    try:
+    """The disconnect must propagate, so the session ends."""
+    with pytest.raises(WebSocketDisconnect):
         asyncio.run(L._hold(_WS(WebSocketDisconnect()), 5, None))
-    except WebSocketDisconnect:
-        return
-    raise AssertionError("WebSocketDisconnect must propagate so the session ends")
 
 
 def test_hold_refuses_a_typed_turn():

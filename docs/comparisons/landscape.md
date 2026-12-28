@@ -27,7 +27,7 @@ The following GitHub API observations are a dated snapshot, not live counters:
 | [agent-deck](https://github.com/asheshgoplani/agent-deck) | 1,051 | tmux-backed manager with conversational supervision |
 | [MuxFlow](https://github.com/gal064/muxflow) | 78 | Smaller project with direct tmux/SSH overlap |
 
-Counts were collected during this research session; GitHub stars change continually.
+Counts were collected during the October 10, 2026 research session; GitHub stars change continually ([T3 Code](t3-code.md) was refreshed on December 14, 2026 at 100,032 stars).
 No common active-user dataset was found that would justify declaring one product
 the most popular. Conductor deserves a detailed page because of its reported reach
 and product overlap. MuxFlow and agent-deck deserve attention despite smaller public

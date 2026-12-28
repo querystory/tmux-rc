@@ -131,7 +131,7 @@ not parser activity — don't mix them into parse metrics. Each record has a mat
   `live_session` (start/end, with `turns`, `cost_usd`, `duration_s`) and one
   `live_<tool>` per tool call (`live_type_in_pane`, `live_press_key`,
   `live_send_image_to_pane`, `live_open_pane`, `live_find_sessions`,
-  `live_resume_session`).
+  `live_resume_session`, `live_read_scratch`, whose `detail` is the folder read).
 - Live records also carry **`session`** (the voice session id that joins to its
   `live_turn` rows), **`model`**, **`provider`**, and for tool calls **`latency_ms`**.
   `live_find_sessions` adds `results` (count) and `top` (first three session ids);
@@ -193,7 +193,7 @@ that's what makes watch-time summable (below). Attributes:
   identity) — those rounds still carry `session`, just no account attribution.
 - **`pane_uid`**, **`pane_label`** — same pane identity as parse/lifecycle records; join
   on `pane_uid` to see which pane / tool was being watched live. Always present.
-- **`tool`** — `claude` | `codex` | `gemini` | `antigravity` | `opencode` | `omp` | `shell` for the watched pane. NULLABLE
+- **`tool`** — `claude` | `codex` | `gemini` | `antigravity` | `opencode` | `omp` | `freehand` | `copilot` | `grok` | `qwen` | `devin` | `amp` | `droid` | `kiro` | `auggie` | `shell` for the watched pane. NULLABLE
   (absent if the pane's tool wasn't known yet). Tells you what kinds of panes get watched
   live.
 - **`changed`** — `true` = the round ended because the screen changed (a frame was sent);
@@ -369,7 +369,8 @@ Fields (include a field only when determinable, so most are frequently absent �
 missing as "not shown on screen / not applicable," not zero):
 
 - **`tool`** — which program occupies the pane: `claude` | `codex` | `gemini` | `antigravity` |
-  `opencode` | `omp` | `shell` | `unknown`. The kind of thing being watched.
+  `opencode` | `omp` | `freehand` | `copilot` | `grok` | `qwen` | `devin` | `amp` | `droid` | `kiro` | `auggie` |
+  `shell` | `unknown`. The kind of thing being watched.
 - **`activity`** — `running` | `waiting` | `idle` | `compacting` | `quota_blocked` (| `unknown`
   in daemon-generated stub states). Same meaning as the top-level `activity` column (that
   column is derived from this).

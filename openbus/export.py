@@ -27,7 +27,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from . import accounts, config, history, push
+from . import accounts, config, history, live_record, push, scratch_publish, session_pins
 
 FORMAT = 2
 DONE = "complete"  # the archive's last member
@@ -43,11 +43,13 @@ PARTS = {
                                 "every sign-in and key: keep it private."),
                 False),
 }
+STORES = ("accounts.json", "published.json", "session_pins.json")  # records in the state dir
 SECRETS = ("push.json", "config", ".env")  # the VAPID key and push endpoints; credentials
 LOGINS = (".credentials.json", "auth.json")  # an agent dir's sign-in: Claude's, Codex's
 IDENTITY = (*LOGINS, ".claude.json")  # the sign-in and who it is: they stay together
 # What an agent rebuilds in its dir, left out: caches, debug logs, shell snapshots.
-AGENT_DIRS = (".claude", ".codex", *accounts.MORE.values())  # what an import may replace in HOME
+# What an import may replace in HOME: not agy's dirs, which an export leaves out (_agent_dirs).
+AGENT_DIRS = (".claude", ".codex", *(accounts.MORE[p] for p in accounts.ENV))
 DBS = (".sqlite", ".sqlite3", ".db")  # an agent's SQLite DB: snapshotted, not copied
 CACHES = ("cache", "debug", "statsig", "shell-snapshots", "shell_snapshots", "log", "tmp", ".tmp")
 
@@ -60,6 +62,8 @@ def places() -> dict[str, Path]:
     """Archive name -> where it lives on this host, by the same helpers the daemon uses."""
     scratch = os.environ.get("TMUXRC_SCRATCH_DIR")
     return {"history.sqlite3": history.default_path(), "accounts.json": accounts.store_path(),
+            "published.json": scratch_publish.store(),  # what unpublish removes
+            "session_pins.json": session_pins.store(),
             "push.json": push.default_path(), "config": Path.home() / ".config/tmux-rc",
             ".env": config.dotenv_path(),
             "scratch": Path(scratch) if scratch else _data() / "scratch"}
@@ -70,15 +74,16 @@ def filename() -> str:
 
 
 def _agent_dirs() -> list[Path]:
-    return sorted({Path(d) for d in [*accounts.in_home(), *accounts.load()]
-                   if Path(d).is_dir()})
+    """Not agy's: one holds every conversation's work folder, gigabytes."""
+    known = accounts.in_home() | {d: e.get("provider") for d, e in accounts.load().items()}
+    return sorted({Path(d) for d, t in known.items() if t != "antigravity" and Path(d).is_dir()})
 
 
 def _roots():
     """(part, archive name, path) of each root an archive can hold, but the DB, which is
     snapshotted. docs/ is left out: `make docs` builds it."""
     where, home = places(), Path.home()
-    yield "state", "accounts.json", where["accounts.json"]
+    yield from (("state", n, where[n]) for n in STORES)
     yield "scratch", "scratch", where["scratch"]
     yield from (("secrets", n, where[n]) for n in SECRETS)
     yield from (("state", f"data/{c.name}", c) for c in sorted(_data().glob("*"))
@@ -128,13 +133,13 @@ def _entries(parts=PARTS):
     chosen is not walked."""
     where, home, db = places(), Path.home(), history.default_path()
     logins = [home / ".claude.json", *(d / n for d in _agent_dirs() for n in IDENTITY)]
-    owner = _owners([(where[n], n) for n in ("scratch", "accounts.json", *SECRETS)] + [
+    owner = _owners([(where[n], n) for n in ("scratch", *STORES, *SECRETS)] + [
         (d, f"agents/{d.name}" if d.parent == home else None) for d in _agent_dirs()] + [
         (logins[0], "agents/.claude.json")] + [  # a login, and a file one links to
         (p.resolve(), str(p)) for p in logins[1:] if p.is_symlink()  # not another login
         and p.resolve() not in {q.resolve() for q in logins if not q.is_symlink()}] + [
         (b.with_name(b.name + s), None) for b in (db, db.resolve())  # snapshotted
-        for s in ("", "-wal", "-shm")])
+        for s in ("", "-wal", "-shm")] + [(live_record.root(), None)])  # the user's voice: never
     inodes = {_inode(p) for p in logins} - {None}  # a login's other names: the login's too
     for part, name, at in _roots():
         root = at.resolve()  # a linked root: what it links to
@@ -426,7 +431,8 @@ def restore(src) -> list[str]:
         paths = [k for k in ("TMUXRC_HISTORY_DB", "TMUXRC_SCRATCH_DIR") if env.get(k)]
         # Unique per import: a second one within the second keeps the first's backups.
         stamp, done = f"{time.strftime('%Y%m%d-%H%M%S')}-{Path(tmp).name[-8:]}", []
-        known = set(accounts.load())  # this host's accounts: never the archive's word for it
+        known = {d for d, e in accounts.load().items()  # this host's: never the archive's word
+                 if e.get("provider") != "antigravity"}  # nor agy's, which no export holds
         for d in sorted(stage.glob("agents/*")):  # before any swap: HOME's other files aren't ours
             if not ((d.is_file() and d.name == ".claude.json") or (d.is_dir() and (
                     str(Path(home, d.name)) in known
@@ -437,7 +443,7 @@ def restore(src) -> list[str]:
         owner = _owners([(p, n) for n, p in where.items()] + [
             (d, f"agents/{d.name}" if d.parent == Path(home) else None) for d in _agent_dirs()]
             + [(b.with_name(b.name + s), "history.sqlite3") for b in (db, db.resolve())
-               for s in ("-wal", "-shm")])
+               for s in ("-wal", "-shm")] + [(live_record.root(), None)])  # never the archive's
         keep = sorted(owner, key=lambda p: len(p.parts))
         # as named, through linked dirs, and itself resolved: a place nests in a swap however
         # it is reached; outermost first: a dir kept carries what is kept inside it

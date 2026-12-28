@@ -1,4 +1,4 @@
-.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-apparmor demo screenshots screenshots-diff mock mock-check mock-live
+.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest demo screenshots screenshots-diff mock mock-check mock-live
 
 # Dev server with auto-reload on source changes. Reload restarts the process (the
 # watcher's in-memory cache resets and rebuilds from tmux within a couple ticks — safe,
@@ -10,20 +10,33 @@ dev:
 run:
 	uv run python -m openbus.server
 
+# Peers behind an identity-aware proxy (iap+https:// in TMUXRC_PEERS) are reached as you:
+# sign in once per hub (docs/design/peer-reachability.md). NO_BROWSER=1 over ssh.
+.PHONY: peer-login peer-doctor doctor
+peer-login:
+	uv run python -m openbus.peer_auth login $(if $(NO_BROWSER),--no-browser)
+
+# Each configured peer: reachable, login needed, refused or no route. A prerequisite of
+# `doctor`, which may have recipes of its own; "-" so a down peer doesn't stop the rest.
+peer-doctor:
+	-uv run python -m openbus.peers
+doctor: peer-doctor
+
 # Install/refresh the systemd --user units (see docs/design/deployment.md). Idempotent:
 # safe to re-run after editing a unit. enable-linger is what moves the units' start from
 # "first login" to "boot", so an unattended reboot brings the phone back by itself; set
 # LINGER=0 to skip it on a host with an encrypted $HOME, where nothing under it exists
 # pre-login and lingering units would crash-loop until someone logs in.
 LINGER ?= 1
+UNITS = $(HOME)/.config/systemd/user
+STAMP = sed 's|^WorkingDirectory=.*|WorkingDirectory=$(CURDIR)|'
 install-units:
-	install -Dm644 -t $(HOME)/.config/systemd/user deploy/systemd/tmux-rc-tunnel.service \
+	install -Dm644 -t $(UNITS) deploy/systemd/tmux-rc-tunnel.service \
 		deploy/systemd/tmux-rc.target  # -D also creates the dir the sed below writes into
 	# The daemon unit is the one file that can't be host-agnostic: it has to name THIS
 	# checkout. Stamp the real path in at install time rather than making every user
 	# hand-edit it (and rather than guessing a layout that's wrong on most hosts).
-	sed 's|^WorkingDirectory=.*|WorkingDirectory=$(CURDIR)|' deploy/systemd/tmux-rc.service \
-		> $(HOME)/.config/systemd/user/tmux-rc.service
+	$(STAMP) deploy/systemd/tmux-rc.service > $(UNITS)/tmux-rc.service
 	# The one agent-history the hooks and the daemon share, refreshed to this checkout's
 	# flags ("-": a host without Go keeps the one it has).
 	-cd agent-history && go build -o $(HOME)/.local/bin/agent-history .
@@ -35,6 +48,16 @@ install-units:
 	@[ "$$(cat /proc/sys/kernel/apparmor_restrict_unprivileged_userns 2>/dev/null)" != 1 ] || \
 		[ -e /etc/apparmor.d/tmux-rc-headless-shell ] || \
 		echo "Scratch thumbnails need 'make install-apparmor' on this host (docs/scratch.md)"
+	-@uv run python scripts/agent_hooks.py check
+
+# The Claude Code hooks the docs rely on (agent-history's index, the AGENTS.md guard) live
+# in ~/.claude/settings.json, outside every checkout: a new machine has none of them and
+# nothing fails, so install them per host, and let `doctor` say what a host lacks.
+install-agent-hooks:
+	uv run python scripts/agent_hooks.py install
+
+doctor:
+	uv run python scripts/agent_hooks.py check
 
 # Hosts that restrict unprivileged user namespaces (Ubuntu 23.10+) kill the thumbnail
 # browser's sandbox at launch; this profile lets that one binary have it back (needs sudo).
@@ -42,9 +65,35 @@ install-apparmor:
 	sudo install -m644 deploy/apparmor/tmux-rc-headless-shell /etc/apparmor.d/
 	sudo apparmor_parser -r /etc/apparmor.d/tmux-rc-headless-shell
 
+# The digest pages on scratch (docs/design/digest.md): built now, built each morning by a
+# user timer, and scored against a hand-written baseline.json of the facts.json in DIR.
+DIR ?= research/eval/digest
+digest:
+	uv run python -m scripts.digest
+
+digest-eval:
+	uv run python -m scripts.digest_eval $(DIR)
+
+install-digest:
+	install -Dm644 -t $(UNITS) deploy/systemd/tmux-rc-digest.timer
+	$(STAMP) deploy/systemd/tmux-rc-digest.service > $(UNITS)/tmux-rc-digest.service
+	systemctl --user daemon-reload
+	systemctl --user enable --now tmux-rc-digest.timer
+	@echo "The digest needs gh signed in where this service runs (docs/getting-started.md, GitHub CLI)"
+
+# The suite starts demo servers (tests/*.mjs, scripts/demo_browser.mjs), each with a run dir
+# in the temp root: fail if it left one behind (scripts/demo_runs.py lists the orphans).
+# Their demos draw blank scratch thumbnails, not nine Chromium shots each.
+# Most of pytest's time is waiting on tmux and git, so workers pay off; capped, because the
+# machine is usually also running a fleet of agents.
+PYTEST_PARALLEL ?= -n auto --maxprocesses 6
 test:
-	uv run pytest -q tests/
-	node --test tests/*.mjs
+	@before="$$(uv run python -m scripts.demo_runs)" || exit 1; \
+	uv run pytest -q $(PYTEST_PARALLEL) tests/ && TMUXRC_DEMO_THUMBS=blank node --test tests/*.mjs; status=$$?; \
+	after="$$(uv run python -m scripts.demo_runs)" || exit 1; \
+	left="$$(echo "$$after" | grep -vxF "$$before")"; \
+	if [ -n "$$left" ]; then echo "make test left demo run dirs behind:"; echo "$$left"; exit 1; fi; \
+	exit $$status
 
 # Lint the whole tree against the ruleset in pyproject.toml. Read-only — this is the
 # gate; `make fmt` is the same rules with the safe fixes applied. Deliberately NOT
@@ -104,6 +153,9 @@ $(PLAYWRIGHT):
 	npm install --no-save --no-audit --no-fund --prefix $(PLAYWRIGHT_DIR) playwright@$(PLAYWRIGHT_VERSION)
 	node $(PLAYWRIGHT_DIR)/node_modules/playwright/cli.js install chromium-headless-shell
 	touch $@
+
+.PHONY: playwright
+playwright: $(PLAYWRIGHT)
 
 demo:
 	uv run python -m scripts.demo_server 18039

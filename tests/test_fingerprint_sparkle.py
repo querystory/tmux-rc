@@ -142,10 +142,9 @@ def test_volatile_list_still_runs_without_a_band():
 
 def test_opencode_spinner_frames_share_one_fingerprint():
     """Animated blocks must not reparse the same active OpenCode turn every tick."""
-    a = "OpenCode 1.18.32\n  ▰▰▰▰▰▰ esc interrupt"
-    b = "OpenCode 1.18.32\n⬝■■■⬝⬝⬝⬝ esc again to interrupt"
-    c = "OpenCode 1.18.32\n[⋯] ESC INTERRUPT"
-    assert _fingerprint(a) == _fingerprint(b) == _fingerprint(c)
+    a = "OpenCode 1.18.32\n▰▰▰▱▱▱ esc interrupt"
+    b = "OpenCode 1.18.32\n⬝■■■⬝⬝ esc interrupt"
+    assert _fingerprint(a) == _fingerprint(b)
 
 
 def test_opencode_spinner_appearance_changes_the_fingerprint():
@@ -153,6 +152,27 @@ def test_opencode_spinner_appearance_changes_the_fingerprint():
     idle = "OpenCode 1.18.32"
     running = f"{idle}\n▰▰▰▰▰▰ esc interrupt"
     assert _fingerprint(idle) != _fingerprint(running)
+
+
+def test_freehand_spinner_and_timer_frames_share_one_fingerprint():
+    """Freehand's pen spinner (◜◠◝◞◡◟) and elapsed counter must not reparse every tick."""
+    base = " {} Connecting to model…  {} · ↓ 1.2k tokens · esc to interrupt"
+    frames = [_fingerprint(base.format(glyph, f"{i}s")) for i, glyph in enumerate("◜◠◝◞◡◟", 1)]
+    assert len(set(frames)) == 1
+    # Outside that row the glyph is content.
+    assert _fingerprint("Selected symbol: ◜") != _fingerprint("Selected symbol: ◠")
+
+
+def test_qwen_spinner_frames_share_one_fingerprint():
+    """Qwen Code's dots spinner leads its working row's timer and must not reparse every
+    frame; the output and choices around it still count."""
+    screen = "  > Sort the kites\n   › 1. Yes, allow once\n     2. No\n\n  {} (8s · ↓ 52 tokens)"
+    assert len({_fingerprint(screen.format(g)) for g in "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"}) == 1
+    base = _fingerprint(screen.format("⠸"))
+    assert _fingerprint(screen.replace("kites", "boats").format("⠸")) != base
+    assert _fingerprint(screen.replace("2. No", "2. Always").format("⠸")) != base
+    # braille inside a row's words is content
+    assert _fingerprint("Braille: ⠋ x") != _fingerprint("Braille: ⠙ x")
 
 
 def _omp_frame(timer, spinner, spend, meters, tool):

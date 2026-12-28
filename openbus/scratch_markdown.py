@@ -25,8 +25,10 @@ from starlette.staticfiles import StaticFiles
 
 _PAGE = Path(__file__).resolve().parent / "scratch_markdown.html"
 MERMAID = "/m/vendor/mermaid.min.js"  # the vendored build, under the app's static dir
-# The app's colours, and its account chip so the gallery's cards wear the same one.
-_TOKENS = re.compile(r"^(?::root(?:\.light)? \{.*?^\}|\.acct-(?:badge|dot)\b[^\n]*)",
+# The app's colours, its account chip so the gallery's cards wear the same one, and its
+# rule against iOS text autosizing (which boosts text after a rotation and keeps it).
+_TOKENS = re.compile(r"^(?::root(?:\.light)? \{.*?^\}|\.acct-(?:badge|dot)\b[^\n]*"
+                     r"|html \{[^\n]*text-size-adjust[^\n]*)",
                      re.MULTILINE | re.DOTALL)
 _CALLOUT = re.compile(r"^ {0,3}> ?\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\] *$",
                       re.IGNORECASE | re.MULTILINE)
@@ -44,8 +46,9 @@ _PYGMENTS = (HtmlFormatter(style="github-dark").get_style_defs(":root:not(.light
 
 
 def tokens(style: Path) -> str:
-    """The app's colour tokens from its stylesheet, for a scratch page to inline: sandboxed,
-    it cannot count on a credentialed stylesheet load behind the front door."""
+    """The app's colour tokens (and its no-text-autosizing rule) from its stylesheet, for a
+    scratch page to inline: sandboxed, it cannot count on a credentialed stylesheet load
+    behind the front door."""
     return "\n".join(_TOKENS.findall(style.read_text()))
 
 
@@ -104,30 +107,45 @@ _CONFIG = {"toc": {"permalink": "¶"},
                {"name": "mermaid", "class": "mermaid", "format": _mermaid}]}}
 
 
-@lru_cache(maxsize=64)
-def _render(path: str, _mtime: float, _size: int) -> tuple[str, str, str | None]:
+def convert(source: str) -> tuple[markdown.Markdown, str]:
     md = markdown.Markdown(extensions=_EXTENSIONS, extension_configs=_CONFIG)
+    return md, md.convert(source)
+
+
+@lru_cache(maxsize=64)
+def _render(path: str, *_version: int) -> tuple[str, str, str | None]:
     source = Path(path).read_text(errors="replace")
-    return source, md.convert(source), unescape(md.toc_tokens[0]["name"]) if md.toc_tokens else None
+    md, html = convert(source)
+    return source, html, unescape(md.toc_tokens[0]["name"]) if md.toc_tokens else None
 
 
 def render(path: Path) -> tuple[str, str, str | None]:
     """The file's Markdown, its HTML and its first heading (None without one), kept until
     the file changes."""
     st = path.stat()
-    return _render(str(path), st.st_mtime, st.st_size)
+    return _render(str(path), st.st_mtime_ns, st.st_ctime_ns, st.st_size)
 
 
 # A link off the site leaves the app as the app's own do (a tab: iOS hands a github.com one
 # to the GitHub app) instead of loading in the viewer's frame, where it can't run (its
 # sandbox lets it open tabs that escape it). A link within the site stays in the frame.
-OUT = (b'<script>addEventListener("click", (e) => { const a = e.target.closest?.("a[href]");'
+# iOS text autosizing, which boosts text after a rotation to landscape and keeps it on the
+# way back, stays off in an agent's page too (the app's own rule, as tokens inlines it).
+OUT = (b'<style>html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }</style>'
+       b'<script>addEventListener("click", (e) => { const a = e.target.closest?.("a[href]");'
        b' if (a && !a.target && /^https?:$/.test(a.protocol) && a.host !== location.host)'
        b' a.target = "_blank"; }, true);'
        # In the app's viewer, where the page is: a reload for its update keeps it (app.js).
        b' addEventListener("scroll", () => parent.postMessage({ scrolled: scrollY }, "*"));'
        b' addEventListener("message", (e) => e.source === parent'
-       b' && typeof e.data?.scroll === "number" && scrollTo(0, e.data.scroll));</script>')
+       b' && typeof e.data?.scroll === "number" && scrollTo(0, e.data.scroll));'
+       # And what is selected, for its Quote chip, once settled: dragging a handle changes it
+       # many times, and a tap on the chip may clear it before the tap lands. Only to the
+       # app, at its URL's origin (the sandboxed document's own is opaque): a site framing
+       # the page learns nothing of it.
+       b' { let t; document.addEventListener("selectionchange", () => { clearTimeout(t); t ='
+       b' setTimeout(() => parent.postMessage({ selected: String(getSelection()).slice(0, 4096) },'
+       b' location.origin), 300); }); }</script>')
 
 
 async def _out(response: Response) -> Response:
@@ -170,6 +188,9 @@ PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c"
 WIDE = PIXEL[:6] + b"\x02" + PIXEL[7:]
 
 
+IMMUTABLE = "private, max-age=31536000, immutable"  # for the browser alone (server.no_cache)
+
+
 class Files(StaticFiles):
     """scratch's files, with a .md served as its page (`?raw` for the file itself), a
     folder's index.md as its index when it has no index.html, and, while it has neither,
@@ -202,8 +223,13 @@ class Files(StaticFiles):
 
     async def get_response(self, path, scope):
         response = await self._response(path, scope)
-        if "download" not in parse_qs(scope["query_string"].decode()):
+        query = parse_qs(scope["query_string"].decode())
+        if "download" not in query:
             ranged = any(k == b"range" for k, _ in scope["headers"])  # a FileResponse's own
+            st = getattr(response, "stat_result", None)  # a thumbnail by its version
+            if (st and response.status_code == 200 and query.get("v") == [str(st.st_mtime)]
+                    and Path(response.path).name == "thumb.webp"):  # (scratch._thumb)
+                response.headers["cache-control"] = IMMUTABLE
             return response if ranged else await _out(response)
         if response.status_code == 202:  # nothing to save yet (a placeholder): stay on the app
             return Response(status_code=204)

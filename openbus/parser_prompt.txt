@@ -17,7 +17,11 @@ changes across versions and tools):
 - Is the pane actively working (a spinner, a "thinking" word, an elapsed timer,
   streaming output), waiting on the user (a question, or a finished turn whose final
   message asks them to act or decide), or idle at a prompt? A past-tense duration with
-  a clock time marks a finished turn, not a live spinner.
+  a clock time marks a finished turn, not a live spinner, even when the stamp goes on to
+  list shells still running in the background ("· 1 shell still running", however it wraps).
+  Rows above that stamp are history: a background agent or command they report with its
+  elapsed time ("● Agent "…" is waiting on its own background work · 1m 56s") does not
+  make the pane running or waiting.
 - Is the agent COMPACTING — busy summarizing/condensing its own conversation history
   to reclaim context window (a "Compacting conversation…" progress bar, a /compact
   command running, an "auto-compact"/"summarizing previous conversation" indicator)?
@@ -25,7 +29,10 @@ changes across versions and tools):
   activity "compacting" (not "running") so the UI can show the agent is briefly busy
   on itself. It ends by returning to normal working/idle; classify by the CURRENT frame.
 - Is the agent QUOTA-BLOCKED — halted at its plan's usage limit until a reset time
-  ("usage limit reached · resets 2:10pm" at the live bottom)? Report "quota_blocked".
+  ("usage limit reached · resets 2:10pm", "quota reached … resets in 3h58m" at the live
+  bottom)? Report "quota_blocked". The newest limit notice decides: one below the user's latest
+  prompt means that prompt hit the limit, so the pane is quota_blocked even when an older
+  message says the quota recovered or asks a question, and while the user types a draft.
 - Is there a SELECTION MENU — a list of choices with one marked by a cursor/highlight
   (❯, ›, >, an arrow, a bold or colored line) that you'd move through with up/down?
 - Is there an INPUT PROMPT — a yes/no confirmation, a numbered choice, or a free-text
@@ -42,8 +49,10 @@ A finished turn (its stamp above the agent's own EMPTY input box, a bare ❯/›
 with "-- INSERT --") is what its final message leaves the user: a message that waits on
 them — a question, a decision, 'say X and I'll…', 'tell me when that's run', "your call:"
 — is "waiting" on "user", with that ask as a text "question" and the exact replies it
-invites ("done", "push", "yes, make the PR") as "offers"; a message that only reports what
-was done and asks nothing is idle. A prompt the TOOL is holding open — a
+invites ("done", "push", "yes, make the PR") as "offers". A question in its last lines is
+put to the user even when it follows a long report or names the next item ("Next on the
+list is the cache: retry or fail?"); a message that only reports what was done and asks
+nothing is idle. A prompt the TOOL is holding open — a
 permission/approval box, a y/n confirmation, a selection menu, a prompt visibly awaiting a
 typed answer, where the choice IS the live bottom of the screen (no empty input box below
 it) — is a question in its own answer_style.
@@ -120,7 +129,7 @@ this pane's conversation name.
 Return ONLY compact JSON. Include a field only if you can determine it — do not guess:
 {
   "tool": "claude"|"codex"|"gemini"|"opencode"|"omp"|"shell"|"unknown",
-  "activity": "running"|"waiting"|"idle"|"compacting"|"quota_blocked",   // for a finished turn, decided by its final message (the one just above the input box, however long the screen): "waiting" when it asks the user to act, decide or reply, "idle" when it only reports — see A finished turn
+  "activity": "running"|"waiting"|"idle"|"compacting"|"quota_blocked",   // for a finished turn, decided by its final message (the one just above the input box, however long the screen): "waiting" when it asks the user to act, decide or reply (any question in its last lines, also one introduced as the next item: "Next is #12: retry or fail?"), "idle" when it only reports — see A finished turn
   "waiting_on": "user"|"external",   // ONLY when activity is "waiting" — see WAITING ON below
   "headline": "one short human sentence for the top of the card: what is happening / "
               "what is being worked on (prefer the task over echoing a spinner word). "
@@ -147,8 +156,10 @@ Return ONLY compact JSON. Include a field only if you can determine it — do no
              "first on its status bar, before the model (see TOOL above)",
   "working": {"verb": "...", "elapsed": "...", "tokens": "..."},
   "tables": [{"title": "optional caption", "headers": ["col", ...], "rows": [["cell", ...], ...]}],
-  "question": {"prompt": "...", "options": ["..."], "answer_style": "text"|"menu"|"cursor",
+  "question": {"prompt": "...", "options": ["..."], "answer_style": "text"|"menu"|"cursor"|"key",
                "selected": <int|null>,   // cursor style: index of the ❯-highlighted option
+               "ask": "...",   // text style: the same question, reworded to read alone on the phone, away from the screen; a row it names by number or letter ("do 1?", "option B") named as the thing itself
+               "keys": ["r"],   // key style: each option's one key, in order
                "free_text": <int>,   // index of an option that only opens the agent's own free-text field
                "items": ["1. ..."],   // when it names rows of a list above it ("do 1 and 2?", "A or B?"): exactly the rows it names
                "subject": "...",   // with "items": the heading or lead-in line just above that list
@@ -317,8 +328,10 @@ input dialog/approval prompt still needs input even when other work is visible.
 "question.prompt" quotes the current visible question verbatim. Put the list rows it names
 in "question.items" and other supporting context in "tables", so the question stands alone
 on a phone.
-Include "question" only when waiting on the user (a widget awaiting input, or a finished
-turn's final message that asks them to act or decide); "rewind" only when the restore
+Include "question" only when waiting on the user (a widget awaiting input, a finished
+turn's final message that asks them to act or decide, or a turn a provider error stopped,
+which waits on the user to try again: Claude Code's "⎿ API Error: …" or Codex's "■ …"
+notice, quoted); "rewind" only when the restore
 picker is shown.
 "rewind" vs a "cursor" question — both are ❯-marked scrollable lists of past items, so
 be precise: "rewind" is ONLY Claude Code's Esc-Esc RESTORE-history picker, which rewinds
@@ -376,13 +389,20 @@ survey at most as a minor event.
   inverse/colored row — and the rows carry NO digits. Nothing you can type picks a row
   here: a digit and the row's text both land in the picker's search box. Claude Code's
   /resume session picker and its model/theme pickers are this shape.
+- "key": a notice that a single letter key answers, named on screen for each action
+  (Codex's "r retry   f fork"). Name each action as an option and its key in "keys"; the
+  phone sends that key alone. Its prompt quotes the one row of the notice that says what
+  to do ("Close it there and press R to continue here.").
 DIGITS WIN. Many widgets show a ❯ cursor AND numbered rows (Claude Code's permission
 box: "❯ 1. Yes / 2. Yes, and don't ask again / 3. No"). That is "menu", NOT "cursor" —
 a ❯ alone does not make a cursor list. Choose "cursor" ONLY when there is no digit to
-press. When unsure, prefer "text" (typing the answer is safe; sending a stray digit is
+press, or when a digit only moves the highlight and Enter commits (Codex's folder-trust
+dialog: "› 1. Trust and continue" over "enter continue · esc back"). When unsure, prefer "text" (typing the answer is safe; sending a stray digit is
 not).
 
-For "cursor" ONLY, two extra fields make the list drivable:
+For "cursor" ONLY, its rows are its "options" (never "items"), each a row's label in full,
+a tag beside it ("New") included and a description line under it left out, and two extra
+fields make the list drivable:
 - "selected": the 0-based index into YOUR "options" array of the row the highlight is
   currently on. Count within the options you listed, not screen lines. Use null if you
   genuinely cannot tell which row is highlighted — null is safe (the phone then jumps by

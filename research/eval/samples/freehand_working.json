@@ -1,0 +1,10 @@
+{
+  "description": "Invented active Freehand turn running Claude Opus backend with a bash command and a queued outgoing message.",
+  "current_command": "freehand",
+  "capture": " › Check which frost dates changed in spring_calendar.json\n ┆\n ● Running tests…  12s · ↓ 1.4k tokens · esc to interrupt\n │  $ pytest tests/test_frost_dates.py · 4s\n │    collecting ... collected 6 items\n │  ↳ Also check the greenhouse sensors · at the next step · ↑ takes it back\n\n────────────────────────────────────────────────────────────────────────\n› ⟪placeholder⟫Write to the model; it reads this before its next step⟪/placeholder⟫\n────────────────────────────────────────────────────────────────────────\nclaude-opus-4-7 · high · enter queues a message       18%  $0.14\n",
+  "expected": {
+    "tool": "freehand",
+    "activity": "running",
+    "headline": "Running pytest on test_frost_dates.py"
+  }
+}

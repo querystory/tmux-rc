@@ -1,0 +1,19 @@
+{
+  "description": "Claude auto-mode turn ending with a plain yes/no question, after a message that also invites the reply \"push\" for a different step: the question's accept and decline are its buttons, and \"push\" stays as an offer beside them.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n❯ fix the overlapping labels on the tide chart\n\n● Fixed: the high and low tide labels now sit on alternate sides of the curve, so they no longer overlap\n  on short days. The change is committed on fix-tide-labels but not pushed. Say \"push\" and I'll push it\n  and open the PR.\n\n  Should I also add a screenshot test for the chart?\n\n✻ Sautéed for 7s · done 9:18 AM\n\n──────────────────────────────────────────────────────────────────────────────────────────────── tides ─\n❯\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/tide-chart on main | Opus 5.5 | dev@example.com | telemetry: •stats •prompts •tools\n  session: +41/-7 lines · 18% ctx · 2h10m · $3.20   |  history: 22 prompts · 30 tools · 0.8MB · 0 imgs\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "reply_buttons": true
+    },
+    "offers": [
+      "push"
+    ],
+    "buttons_at_most": 3,
+    "headline": "Fixed the tide chart labels; asked whether to add a screenshot test"
+  }
+}

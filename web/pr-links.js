@@ -5,14 +5,16 @@ export function paneLinks(pane, pages = []) {
   return [...new Set([...prs, ...kept, ...transient])];
 }
 
-// The overview's Links: the few that matter on top (pages still In progress, then the newest
-// page, then the PR evidenced last: the watcher keeps them oldest first), what the screen
-// links now after them, and the rest of each kind behind a row of its own.
+// The overview's Links, by kind: what the screen links now that is neither a PR nor a
+// page, then the PRs (newest first: the watcher keeps them oldest first) and the pages
+// (In progress first, then newest), each led by any the screen links now, PRs then by
+// those the latest read works on (working_prs).
 export function linkGroups(pane, pages = []) {
-  const { prs, kept, transient } = groups(pane, pages), newest = prs.reverse();
-  const first = [...new Set([...kept.filter((p) => p.pending), kept[0], newest[0]])].filter(Boolean).slice(0, 3);
-  const top = [...new Set([...first, ...transient])];
-  return { top, pages: kept, prs: newest.filter((l) => !top.includes(l)) };
+  const { prs, kept, transient } = groups(pane, pages), shown = (l) => transient.includes(l);
+  const now = new Set((Array.isArray(pane?.working_prs) ? pane.working_prs : []).map((pr) => `https://github.com/${pr?.repo}/pull/${pr?.number}`.toLowerCase()));
+  const first = (list, ...tests) => list.toSorted((a, b) => tests.reduce((d, t) => d || t(b) - t(a), 0));
+  return { screen: transient.filter((l) => !prs.includes(l) && !kept.includes(l)),
+    prs: first(prs.reverse(), shown, (l) => now.has(l.href.toLowerCase())), pages: first(kept, shown, (p) => !!p.pending) };
 }
 
 function groups(pane, pages) {
@@ -24,8 +26,10 @@ function groups(pane, pages) {
         !Number.isSafeInteger(pr.number) || pr.number <= 0) return [];
     const ref = `${pr.repo}#${pr.number}`;
     const title = typeof pr.title === "string" && pr.title.trim();
+    // A state GitHub never gave (another repo's, a lookup that failed) gets no chip, not "Open".
+    const state = { MERGED: "Merged", CLOSED: "Closed", OPEN: pr.draft ? "Draft" : "Open" }[pr.state];
     return [{ href: `https://github.com/${pr.repo}/pull/${pr.number}`,
-      text: title || ref, ...(title ? { detail: ref } : {}) }];
+      text: title || ref, ...(title ? { detail: ref } : {}), ...(state ? { state } : {}) }];
   });
   const key = (href) => {
     try {
@@ -43,16 +47,24 @@ function groups(pane, pages) {
   const [prs, kept] = [tracked, pages].map((list) => list.slice(0, 64).filter(accept)); // a cap each
   // A screen link to a page or PR is that link, titled, wherever it would otherwise sit.
   const durable = new Map([...prs, ...kept].map((link) => [key(link.href), link]));
-  const screen = Array.isArray(pane?.links) ? pane.links : [];
+  // Newest on the screen first (the watcher stamps when each first showed), else as listed.
+  const screen = (Array.isArray(pane?.links) ? pane.links : []).toSorted((a, b) => (Number(b?.seen) || 0) - (Number(a?.seen) || 0));
   const transient = [...new Set(screen.map((link) => durable.get(key(link?.href))).filter(Boolean)),
     ...screen.filter(accept).slice(0, 3).map(({ href, text }) => ({ href, text }))];
   return { prs, kept, transient };
 }
 
+// The pull requests a question is about: the one it links, then each of the pane's it names.
+export function askPrs(pane) {
+  const q = pane?.question || {}, link = askLink(pane)?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
+  const linked = (pr) => pr.href.toLowerCase() === link;
+  return groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a)).slice(0, 8);
+}
+
 // The link a question asks the user to open (a sign-in or device-login URL): the screen
-// link the parser names as the question's own (question.link), else the first link the
-// screen offers, since an asking pane's links are what it asks you to open.
+// link the parser names as the question's own (question.link), and no other. The rest stay
+// in Links: neither their order nor their shape says which one the question is about.
 export function askLink(pane) {
-  const href = pane?.question?.link, links = paneLinks({ links: pane?.links });
-  return (href ? links.find((link) => link.href === href) : links[0]) || null;
+  const href = pane?.question?.link;
+  return (href && paneLinks({ links: pane?.links }).find((link) => link.href === href)) || null;
 }

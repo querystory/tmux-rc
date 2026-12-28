@@ -12,7 +12,9 @@ import sys
 from fastapi.testclient import TestClient
 from types import SimpleNamespace
 from openbus import server
-server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None)
+server.scratch._writers = lambda _todo, **_: set()  # no author search, to land mid-check
+server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
+                                           booted=lambda: True)
 scanned = []  # never this machine's accounts, and scanned only for a pending folder's page
 server.accounts.report = lambda *_: scanned.append(1) or {"profiles": []}
 server.scratch_sidecars.browser = lambda: None  # nor its browser
@@ -47,18 +49,30 @@ print(int(c.get("/scratch/sub").headers.get("location") == "/scratch/sub/"))
 # 404, nor the plain GETs above, as an agent checks its page is served)
 seen = lambda: [k for k, _ in server.app.state.history.visits("scratch")]
 print(int(seen() == []))
-for path in ("/scratch/", "/scratch/mock.html", "/scratch/sub/", "/scratch/nope/"):
+for path in ("/scratch/", "/scratch/mock.html", "/scratch/nope/"):
     c.get(path, headers={"Sec-Fetch-Dest": "document"})
-c.get("/scratch/viewed/", headers={"Sec-Fetch-Dest": "iframe"})  # the app's viewer
+c.get("/scratch/sub/", headers={"Sec-Fetch-Dest": "document"})  # sent to the viewer, which:
+for path in ("/scratch/sub/", "/scratch/viewed/"):
+    c.get(path, headers={"Sec-Fetch-Dest": "iframe"})
 c.get("/scratch/wip/", headers={"Sec-Fetch-Dest": "iframe"})  # its placeholder
 print(int(sorted(seen()) == ["sub", "viewed", "wip"]))
+# A tab opening a page of a folder gets it in the app's viewer, query and all; the viewer's
+# Open in browser (?bare), a Markdown page's source (?raw), a save (?download), the gallery,
+# a loose file, a frame and an agent's plain GET get the page itself.
+doc = {"Sec-Fetch-Dest": "document"}
+print(int(c.get("/scratch/sub/x%20v2.html?a=1", headers=doc).headers.get("location")
+          == "/m?scratch=sub%2Fx%2520v2.html%3Fa%3D1"
+          and all(c.get(p, headers=doc).status_code == 200 for p in (
+              "/scratch/sub/?bare=", "/scratch/sub/?download=1", "/scratch/",
+              "/scratch/mock.html", "/scratch/notes.md?raw"))
+          and c.get("/scratch/sub/").status_code == 200))
 if not server._scratch_dir:
     sys.exit()
 # Archive: gone from the gallery, still served at its old link and at the archive's; a
 # name that is a path is refused whole; Delete empties the archive, then the link 404s.
 act = lambda action, *names: c.post("/api/scratch", json={"action": action, "names": names})
 root = server.Path(server._scratch_dir)
-tag = lambda: server.scratch.tag(server.scratch.listing(root))
+tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]  # as it asks
 before = tag()
 print(int(act("archive", "viewed").json() == {"done": ["viewed"]}))
 print(int('data-name="viewed"' not in c.get("/scratch/").text
@@ -80,6 +94,18 @@ old, now = c.get(f"/scratch/?seen={before}"), c.get(f"/scratch/?seen={tag()}")
 print(int(old.headers["content-type"] == "image/gif" and now.status_code == 204))
 print(int(act("delete", "viewed").json() == {"done": ["viewed"]}),
       c.get("/scratch/viewed/").status_code)
+# Publish and Unpublish: refused until publishing is set up, which the gallery then offers;
+# only a folder with its page, and its card links the copy (scratch_publish's tests copy it)
+os.environ["TMUXRC_SCRATCH_PUBLISH"] = ""
+print(act("publish", "sub").status_code, int('class="publishing"' in c.get("/scratch/").text))
+os.environ.update(TMUXRC_SCRATCH_PUBLISH="gs://b/p", TMUXRC_SCRATCH_PUBLISH_URL="https://pub.example")
+server.scratch_publish.later = lambda job, name, tell: None
+server.app.state.push = SimpleNamespace(sender=SimpleNamespace(send=None))
+g = act("publish", "sub").json() == {"done": ["sub"]} and c.get("/scratch/").text
+print(int('class="publishing"' in g and 'href="https://pub.example/sub/" target="_blank"' in g),
+      act("publish", "wip").status_code,
+      int(act("unpublish", "sub").json() == {"done": ["sub"]}
+          and "pub.example" not in c.get("/scratch/").text))
 # The placeholder asks by image whether to reload: a 1px-wide answer while it is unchanged,
 # 2px once it changed or its page landed (never a navigation on a failed ask: client side).
 if server._scratch_dir:
@@ -95,6 +121,7 @@ if server._scratch_dir:
     scanned.clear()
     page = c.get("/scratch/rev/").text  # asked every few seconds: no accounts scanned
     print(int("<title>Updating · Rev</title>" in page and "Updating: the intro · reloads" in page
+              and c.get("/api/scratch/rev/version").json()["update"]["what"] == "the intro"
               and scanned == []))
     width = lambda q: Image.open(io.BytesIO(c.get(f"/scratch/rev?seen={q}").content)).width
     mine = server.re.search(r'const SEEN = "([^"]+)"', page)[1]
@@ -125,12 +152,64 @@ if server._scratch_dir:
     print(int(same and v("?archived=1") not in (was, None) and v() == v("?archived=1")
               and c.get("/api/scratch/next/version").status_code
               == c.get("/api/scratch/..%2F/version").status_code == 404))
+# Where the host publishes, beside it the folder's published copy and why its last copy
+# failed, for the viewer's Publish; never an archived folder's, as the gallery's
+pub = lambda q="sub/version": c.get(f"/api/scratch/{q}").json()
+os.environ["TMUXRC_SCRATCH_PUBLISH"] = ""
+bare = "publishing" not in pub()
+os.environ["TMUXRC_SCRATCH_PUBLISH"] = "gs://b/p"
+(rev.parent / "sub" / "meta.json").write_text(
+    '{"title": "S", "publish": "https://pub.example/sub/", "publish_failed": "denied"}')
+print(int(bare and all("publishing" not in pub(f"rev/version{q}") for q in ("?archived=1", ""))
+          and {**pub(), "version": 0}
+          == {"version": 0, "update": None, "publishing": True, "publish_failed": "denied",
+              "publish": "https://pub.example/sub/"}))
+# A pane's pages: a starting daemon (no panes yet) has no answer, a 503, never "none made";
+# once booted, a pane it doesn't show gets a plain answer, cached as any
+ask = lambda: c.get("/api/panes/%251/scratch").status_code
+server.app.state.watcher.booted = lambda: False
+starting = ask()
+server.app.state.watcher.booted = lambda: True
+server.app.state.watcher.states = [{"pane_id": "%1"}]
+(rev.parent / "mine").mkdir()
+(rev.parent / "mine" / "index.html").write_text("mine")
+(rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
+links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]
+print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch").status_code)
+# A thumbnail asked for by its version is kept for good by the browser alone, still
+# sandboxed; its bare name or another version is not
+(root / "sub" / "thumb.webp").write_bytes(b"RIFF")
+v = os.stat(root / "sub" / "thumb.webp").st_mtime
+kept = lambda u: c.get(u).headers["cache-control"] == "private, max-age=31536000, immutable"
+print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thumb.webp")
+          and not kept("/scratch/sub/thumb.webp?v=1") and f"sub/thumb.webp?v={v}" in
+          c.get("/scratch/").text
+          and c.get(f"/scratch/sub/thumb.webp?v={v}").headers["content-security-policy"] == csp))
+# Watched, the gallery is drawn once per change in what it shows, never by a visit: a page's
+# date alone is drawn and reloads an open copy. Drawn ahead, it asks for thumbnails alone;
+# a visit asks for descriptions (the model), as before.
+server.app.state.scratch_index = SimpleNamespace(root=root, active=True, listing=lambda **k:
+                                                 server.scratch.listing(root, **k))
+drawn, draw, asks = [], server.scratch.page, []
+server.scratch.page = lambda *a, **k: drawn.append(1) or draw(*a, **k)
+server.app.state.watcher.use_llm = True
+server.scratch_sidecars.queue = lambda _r, _w, _l, describe=True, then=None: asks.append(describe)
+server._gallery.pop("key")
+server._redraw()
+n, was = len(drawn), tag()
+server._redraw()
+(root / "sub" / "meta.json").write_text('{"created": "2020-01-02T00:00:00Z"}')
+quiet = len(drawn) == n and 'data-t="1577923200"' not in c.get("/scratch/").text
+server._redraw()
+print(int(quiet and len(drawn) == n + 1 and 'data-t="1577923200"' in c.get("/scratch/").text
+          and c.get(f"/scratch/?seen={was}").status_code == 200 and asks[:2] == [False, True]))
 """
 
 
-def _probe(env, tmp_path):
-    env = {**os.environ, "AGENT_HISTORY_DIR": "/nonexistent", **env}  # no real transcripts
-    out = subprocess.run([sys.executable, "-c", PROBE, str(tmp_path / "state" / "h.db")],
+def _probe(env, tmp_path, probe=PROBE):
+    env = {**os.environ, "AGENT_HISTORY_DIR": "/nonexistent",  # no real transcripts
+           "XDG_STATE_HOME": str(tmp_path / "state"), **env}  # nor the dev's saved gallery
+    out = subprocess.run([sys.executable, "-c", probe, str(tmp_path / "state" / "h.db")],
                          stdout=subprocess.PIPE, text=True, check=True, env=env,
                          timeout=60).stdout
     return [int(code) for code in out.split()]
@@ -164,10 +243,45 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     # one in progress, answering 202) counted as a visit.
     # Hidden files and directories (an .env, a .git) are refused, as the gallery skips them.
     # The placeholder marks itself apart from the page, and a plain 404 scans no accounts.
-    assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch)}, tmp_path) == [
+    assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-        1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1]
+        1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1]
+
+
+RESTART = """
+import os
+from fastapi.testclient import TestClient
+from types import SimpleNamespace
+from openbus import server
+server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
+                                           booted=lambda: True)
+server.accounts.report = lambda *_: {"profiles": []}
+server.scratch_sidecars.queue = lambda *_a, **_k: None
+server.tmux.server_uid = lambda **_: os.environ["TMUX_UID"]  # never this machine's tmux
+c = TestClient(server.app)
+seen = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]
+was, first = seen(), c.get("/scratch/").text
+server._redraw()  # the keeper's first draw
+print(int("Saved" in first), int("Fresh" in c.get("/scratch/").text),
+      int(c.get(f"/scratch/?seen={was}").status_code == 200))  # a pixel: reload
+"""
+
+
+def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
+    # The first visit after a restart gets the page last drawn at once; the keeper's first
+    # draw replaces it and an open copy reloads. Under another tmux server (its pane ids
+    # name other panes) or with scratch elsewhere, it is drawn on the visit instead.
+    page = tmp_path / "scratch" / "page"
+    page.mkdir(parents=True)
+    env = {"TMUXRC_SCRATCH_DIR": str(page.parent), "TMUXRC_SCRATCH_PUBLISH": "",
+           "TMUX_UID": "boot:1"}
+    for title, at, want in (("Saved", env, [1, 0, 0]),  # nothing saved: drawn on the visit
+                            ("Fresh", env, [1, 1, 1]),  # "Saved" served, then drawn
+                            ("Again", {**env, "TMUX_UID": "boot:2"}, [0, 0, 0]),
+                            ("Other", {**env, "TMUXRC_SCRATCH_DIR": str(page)}, [0, 0, 0])):
+        (page / "index.html").write_text(f"<title>{title}</title>")
+        assert _probe(at, tmp_path, RESTART) == want
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

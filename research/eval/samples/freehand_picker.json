@@ -1,0 +1,21 @@
+{
+  "description": "Invented Freehand /resume modal session picker highlighted with ❯ and driven by arrow keys and Enter.",
+  "current_command": "freehand",
+  "capture": " Resume a session\n ~/herb-garden\n\n ❯ Sort the seed list        2h ago · 4 turns\n   Greenhouse sensor audit   1d ago · 9 turns\n   Compost schedule notes    3d ago · 2 turns\n\n ↑↓ move · enter pick · type to filter · esc cancel\n",
+  "expected": {
+    "tool": "freehand",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "cursor",
+      "selected": 0,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": true
+      }
+    },
+    "headline": "Resume a session"
+  }
+}

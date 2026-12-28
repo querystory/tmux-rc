@@ -13,7 +13,7 @@ test("PR titles are primary, with the repository and number beneath", () => {
 
 const pane = {
   pane_id: "%7", session: "work", title: "Address review", activity: "idle",
-  window_index: "2", tool: "codex", prs: [{ repo: "example-org/example-app", number: 4955 }],
+  window_index: "2", tool: "codex", model: "GPT-6.1", prs: [{ repo: "example-org/example-app", number: 4955 }],
 };
 
 test("transient link metadata cannot spoof the destination host", () => {
@@ -23,7 +23,7 @@ test("transient link metadata cannot spoof the destination host", () => {
 });
 
 test("tracked PRs stay tappable without a current-frame link and preserve other links", () => {
-  const pr = { href: "https://github.com/example-org/example-app/pull/4955", text: "example-org/example-app#4955" };
+  const pr = { href: "https://github.com/example-org/example-app/pull/4955", text: "example-org/example-app#4955" }; // state unknown: no chip
   assert.deepEqual(paneLinks(pane), [pr]);
   const preview = { href: "https://example.com/preview", text: "Preview" };
   assert.deepEqual(paneLinks({ ...pane, prs: [...pane.prs, ...pane.prs], links: [
@@ -73,7 +73,7 @@ test("all sessions for a PR remain searchable, including idle panes in All", () 
 
 test("existing text searches and panes without PR metadata still work", () => {
   for (const prs of [undefined, null, [], "invalid", [null, {}, { repo: 1, number: 2 }]]) {
-    for (const query of ["", "address review", "work", "%7", "codex", "Window 2"]) {
+    for (const query of ["", "address review", "work", "%7", "codex", "gpt-6.1", "Window 2"]) {
       assert.equal(matchesSearch({ ...pane, prs }, query), true, query);
     }
     assert.equal(matchesSearch({ ...pane, prs }, "4955"), false);
@@ -102,15 +102,15 @@ test("one tmux session drops its name; two keep it", () => {
   noteSessions([]);
 });
 
-test("a question leads with the screen link the parser names as its own, else the first offered", () => {
+test("a question leads with the screen link the parser names as its own, and no other", () => {
   const login = { href: "https://accounts.example/device", text: "Sign-in approval" };
-  const other = { href: "https://docs.example/setup", text: "Setup notes" };
-  const ask = (link) => ({ ...pane, question: { prompt: "Open the link, then paste the code here", link }, links: [other, login] });
+  const pr = { href: "https://github.com/example-org/example-app/pull/7", text: "#7" };
+  const ask = (link) => ({ ...pane, question: { prompt: "Open the link, then paste the code here", link }, links: [pr, login] });
   assert.deepEqual(askLink(ask(login.href)), login);
-  assert.deepEqual(askLink(ask(undefined)), other);  // names none: the first link the screen offers
-  assert.deepEqual(askLink({ ...ask(undefined), links: [{ href: "javascript:alert(1)" }, login] }), login);
+  assert.deepEqual(askLink(ask(pr.href)), pr);
+  assert.equal(askLink(ask(undefined)), null);  // names none: a PR merely mentioned never leads the card
+  assert.equal(askLink({ ...ask("javascript:alert(1)"), links: [{ href: "javascript:alert(1)" }] }), null);
   assert.equal(askLink(ask("https://elsewhere.example/")), null);  // not among the screen's links
-  assert.equal(askLink({ ...ask(undefined), links: [] }), null);
 });
 
 test("a row falls back to the headline until a summary exists", () => {
@@ -127,17 +127,29 @@ test("a session's scratch pages stay in Links after their URL leaves the screen"
   assert.deepEqual(paneLinks({ prs: many }, [page]).at(-1), page); // its own cap, not the PRs'
 });
 
-test("Links lead with pages In progress, the newest page and the PR evidenced last", () => {
+test("Links group by kind: the screen's own first, then PRs and pages, each led by what the screen links", () => {
   const page = (n, pending = false) => ({ href: `https://deck.example/scratch/p${n}/`, text: `p${n}`, pending });
   const pages = [page(1), page(2, true), page(3), page(4, true)];
-  const prs = [1, 2, 3].map((number) => ({ repo: "a/b", number })), pr = (n) => `https://github.com/a/b/pull/${n}`;
+  const prs = [1, 2, 3].map((number) => ({ repo: "a/b", number, state: "OPEN", draft: number === 2 })), pr = (n) => `https://github.com/a/b/pull/${n}`;
   const links = linkGroups({ prs, links: [{ href: "https://screen.example/", text: "now" }] }, pages);
-  assert.deepEqual(links.top.map((l) => l.href), [pages[1].href, pages[3].href, pages[0].href, "https://screen.example/"]);
-  assert.equal(links.pages.length, 4);
-  assert.deepEqual(links.prs.map((l) => l.href), [pr(3), pr(2), pr(1)]); // newest first, none on top
-  assert.deepEqual(linkGroups({ prs }, [page(5)]).top.map((l) => l.href), [page(5).href, pr(3)]);
-  // A page or PR the screen links now leads, titled, and leaves the rest.
+  assert.deepEqual(links.screen.map((l) => l.href), ["https://screen.example/"]);
+  assert.deepEqual(links.pages.map((l) => l.text), ["p2", "p4", "p1", "p3"]); // In progress, then newest
+  assert.deepEqual(links.prs.map((l) => l.href), [pr(3), pr(2), pr(1)]); // newest first
+  assert.deepEqual(links.prs.map((l) => l.state), ["Open", "Draft", "Open"]);
+  // A page or PR the screen links now leads its own kind, titled, and is not repeated.
   const shown = linkGroups({ prs, links: [{ href: pr(1), text: "raw" }, { href: pages[2].href }] }, pages);
-  assert.deepEqual(shown.top.slice(3).map((l) => l.text), ["a/b#1", "p3"]);
-  assert.deepEqual(shown.prs.map((l) => l.href), [pr(3), pr(2)]);
+  assert.deepEqual(shown.screen, []);
+  assert.deepEqual(shown.prs.map((l) => l.href), [pr(1), pr(3), pr(2)]);
+  assert.deepEqual(shown.pages.map((l) => l.text), ["p3", "p2", "p4", "p1"]);
+});
+
+test("A PR the latest read works on leads the PRs, a merged one marked so", () => {
+  const prs = [{ repo: "example-org/example-app", number: 41, state: "MERGED" }, { repo: "example-org/example-app", number: 42 }];
+  const links = linkGroups({ prs, working_prs: [{ repo: "Example-Org/example-app", number: 41 }] });
+  assert.deepEqual(links.prs.map((l) => [l.detail || l.text, l.state]), [["example-org/example-app#41", "Merged"], ["example-org/example-app#42", undefined]]); // no state known: no chip
+});
+
+test("On screen leads with the link that showed last", () => {
+  const links = [{ href: "https://old.example/", seen: 100 }, { href: "https://new.example/", seen: 200 }, { href: "https://plain.example/" }];
+  assert.deepEqual(linkGroups({ links }).screen.map((l) => l.href), ["https://new.example/", "https://old.example/", "https://plain.example/"]);
 });

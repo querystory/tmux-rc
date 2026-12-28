@@ -60,13 +60,51 @@ decision stays in the semantic classifier that already reads the pane trajectory
 
 The watcher resolves the pane cwd's local `origin` with `git remote get-url origin` and
 passes an exact GitHub `owner/name` into the classifier. This uses no network access and
-is cached for the pane's current cwd and refreshed when it changes or the next semantic
-read occurs after 60 seconds. Failures expire too, so transient Git errors do not
+is cached by working directory for 5 minutes (300 seconds): changing directories switches
+the pane to the destination directory's cached result, and only a missing or expired entry
+runs `git`. Failures expire too, so transient Git errors do not
 disable tracking for the rest of a pane's lifetime. Repository
 lookup is skipped when LLM classification is disabled. The model
 uses that value for bare PR numbers; it may name another
-repository only when the screen gives the complete owner/name unambiguously. If no
-GitHub origin is available, it must not guess an owner.
+repository only when the screen gives the complete owner/name unambiguously, or when it
+is one of the known checkouts below. If no GitHub origin is available, it must not guess
+an owner.
+
+### Work in another checkout
+
+An agent often works in a checkout other than its pane's directory and writes only the
+other repository's short name beside a bare `#N`. The model reads that correctly as
+another repository's PR, but it is told never to infer an owner, and the validation
+accepted another repository only when `owner/name#N` was on screen, so such a PR could
+only ever land on the pane's own repository, where the number is someone else's or
+nobody's.
+
+The context line therefore also lists the GitHub repositories of the fleet's other
+panes, and validation accepts those as well. Which repository a PR belongs to remains
+the model's judgement from what the screen says; the list only supplies exact,
+locally-proven `owner/name` values to choose from, so no owner is ever guessed. The
+source is the shared cwd lookup above, refreshed once per distinct working directory
+before a tick reads any (one local git call every 5 minutes per distinct cwd that
+remains in use). It is capped at 20 repositories. A card is not
+read again merely because the list changed: that would spend a model call on every pane
+each time a checkout opens or closes, to correct the rare idle pane whose PR was waiting
+for it, which its next screen change corrects anyway.
+Scanning the directories beside the checkout was rejected: a projects folder can hold
+hundreds of entries, each a git call, to find repositories no agent is running in. The
+cost of the choice is that a repository with no pane open is not offered; its PRs fall
+to the pane's own repository as before and the existence check below removes them.
+
+The prompt says nothing about the list: with the candidates in its context the model
+follows the standing instruction not to attach a PR to the cwd repository when the work
+names another. Eval sample 331 holds this, failing without the list and passing with it.
+
+A wrong pick between known repositories cannot survive as a dead link, because the
+lookup below retires a PR its repository does not have. What remains is a number that
+is a real PR in both the pane's repository and another known one. There the model's
+choice stands, and code adds no tie-break: the only evidence is the screen's wording,
+which is exactly what the model reads, and any rule in code (prefer the cwd, prefer the
+repository named nearest) would overrule it on the screens where it is right. The
+visible title beside the link is the user's check.
 
 ## Lifetime and restart behavior
 
@@ -78,10 +116,15 @@ with a pane, and multiple panes may be associated with the same PR. Closing
 a pane clears its set. If tmux recycles a pane id with a different pid, the old set is
 cleared before the new pane is observed.
 
-The state is memory-only, matching the watcher's other live session state. After a
-daemon restart, the existing semantic bootstrap reads up to 800 lines of scrollback and
-can reconstruct associations whose work evidence remains there. This is useful restart
-recovery, not a durable historical database. Durable cross-session PR history, if ever
+The set is saved in the pane's checkpoint and comes back after a daemon restart whatever
+the pane shows by then, and whichever parser version wrote it. A parser change
+(`CARD_VERSION`) or a new screen invalidates the saved card, which is the model's reading
+of one screen. The set is not such a reading: it accumulates over the session, each
+entry was checked against the screen when it was added, and GitHub retires it. Dropping
+it with the card kept only the PRs still on screen at the restart, though the rest were
+still open. The cost is that a wrong association is no longer purged by a parser bump
+and lasts until GitHub retires it or the pane closes. This is restart recovery for a
+live pane, not a durable historical database. Durable cross-session PR history, if ever
 needed, is a separate design rather than an accidental dependency on agent history.
 
 ## Consumers and routing
@@ -98,11 +141,21 @@ apply; select **All** to find an idle pane. Search does not create associations.
 
 The pane overview's **Links** section also offers every tracked PR as a tappable
 GitHub title with `owner/repo#number` beneath it, on mobile and desktop. Titles come
-from `gh pr view --json title,state`, not the LLM. The same lookup carries the PR's GitHub
+from one GitHub GraphQL lookup through `gh`, not the LLM. The same lookup carries the PR's GitHub
 state: once it reports merged or closed, the PR is retired from the pane's published `prs`
 (and the accumulator) so finished work stops cluttering Links, search and routing. This is a
 interim, state-only retirement until the lifecycle follow-up's per-session status lands; a failed
-lookup keeps the last known state. Two background workers fetch titles with
+lookup keeps the last known state.
+
+The lookup is also the last evidence gate on the repository. A bare `#N` the model
+cannot place elsewhere falls to the pane's own origin, so an agent discussing a PR of a
+repository with no pane open yields a link to a PR that was never there. When GitHub answers that the repository has no pull
+request with that number, the PR is dropped from the pane's set. Only that answer counts: a
+network, authentication or rate-limit failure, or a repository the login cannot see, proves
+nothing and keeps the link. This is why the lookup is a GraphQL query rather than
+`gh pr view`, whose not-found is told apart from its other failures only by the wording on
+stderr. Attributing the PR to the right repository is the classifier's job (see "Work in
+another checkout"); this check only removes what it got wrong. Two background workers fetch titles with
 an eight-second timeout; a shared 512-entry cache refreshes successes after 15 minutes
 and retries failures after one minute. Failed refreshes retain the last title. If gh,
 authentication or network access is unavailable, the link falls back to the reference.

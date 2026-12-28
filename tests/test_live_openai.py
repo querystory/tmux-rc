@@ -8,8 +8,10 @@ import asyncio
 import base64
 import json
 import struct
+from types import SimpleNamespace
 
 import pytest
+import websockets
 
 import openbus.live_providers as P
 
@@ -39,6 +41,32 @@ def _run(coro):
 
 async def _drain(session):
     return [e async for e in session.events()]
+
+
+def _call(call_id, name, arguments="{}"):
+    """The server announcing one complete tool call."""
+    return {"type": "response.function_call_arguments.done", "call_id": call_id, "name": name,
+            "arguments": arguments}
+
+
+def _asks(ws):
+    """The replies we asked for."""
+    return [e["type"] for e in ws.sent if e["type"] == "response.create"]
+
+
+def _connects(monkeypatch, enter):
+    """websockets.connect, whose socket is what `enter` returns."""
+    class Connection:
+        def __init__(self, *a, **k):
+            pass
+
+        async def __aenter__(self):
+            return enter()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    monkeypatch.setattr(websockets, "connect", Connection)
 
 
 def _pcm(*samples):
@@ -215,12 +243,7 @@ def test_events_map_to_neutral_kinds_and_usage_accumulates():
                 "type": "conversation.item.input_audio_transcription.completed",
                 "transcript": "say yes",
             },
-            {
-                "type": "response.function_call_arguments.done",
-                "call_id": "c9",
-                "name": "type_in_pane",
-                "arguments": json.dumps({"pane_id": "%1", "text": "y"}),
-            },
+            _call("c9", "type_in_pane", json.dumps({"pane_id": "%1", "text": "y"})),
             {"type": "error", "error": {"message": "benign"}},
             {"type": "response.done", "response": {"usage": usage1}},
             {"type": "input_audio_buffer.speech_started"},
@@ -253,17 +276,42 @@ def test_events_map_to_neutral_kinds_and_usage_accumulates():
     assert ws.sent == []  # a benign error is logged, never answered or fatal
 
 
+def test_calls_made_together_get_one_follow_up_once_all_are_answered():
+    """A recap asks for a window and the page list at once; the reply is asked for once both
+    answers are in, never between them (a half recap, then a second reply)."""
+    ws = _WS([_call("c1", "read_pane"), _call("c2", "read_scratch"),
+              {"type": "response.done", "response": {}}])
+    s = P._OpenAISession(ws)
+    evs = _run(_drain(s))
+    _run(s.send_tool_result(evs[0].call, {"status": "ok"}))
+    assert _asks(ws) == []  # one of the two answered: no reply yet
+    _run(s.send_tool_result(evs[1].call, {"status": "ok"}))
+    assert _asks(ws) == ["response.create"]
+
+
+def test_a_call_announced_after_another_was_answered_still_holds_the_follow_up():
+    """The window read is answered while its response still streams; the page lookup is
+    announced after, and the response ends before that lookup is answered: one follow-up,
+    once both are in."""
+    ws = _WS([{"type": "response.created"}, _call("c1", "read_pane")])
+    s = P._OpenAISession(ws)
+    (first,) = _run(_drain(s))
+    _run(s.send_tool_result(first.call, {"status": "ok"}))
+    ws.script += [json.dumps(e) for e in [
+        _call("c2", "read_scratch"),
+        {"type": "response.done", "response": {"output": [{"type": "function_call"}]}}]]
+    second = _run(_drain(s))[0]
+    assert _asks(ws) == []  # the response ended with the page lookup unanswered
+    _run(s.send_tool_result(second.call, {"status": "ok"}))
+    assert _asks(ws) == ["response.create"]
+    ws.script += [json.dumps({"type": "response.created"}),
+                  json.dumps({"type": "response.done", "response": {}})]
+    _run(_drain(s))
+    assert _asks(ws) == ["response.create"]  # the recap ends; nothing new asks for another
+
+
 def test_unparseable_tool_arguments_pass_through_for_rejection():
-    ws = _WS(
-        [
-            {
-                "type": "response.function_call_arguments.done",
-                "call_id": "c",
-                "name": "press_key",
-                "arguments": "{not json",
-            }
-        ]
-    )
+    ws = _WS([_call("c", "press_key", "{not json")])
     (ev,) = _run(_drain(P._OpenAISession(ws)))
     assert ev.call.args == "{not json"  # live._handle_tool_call rejects non-dict args
 
@@ -352,7 +400,7 @@ def test_openai_backends_gate_on_their_keys(monkeypatch):
     for v in ("OPENAI_API_KEY", "AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"):
         monkeypatch.delenv(v, raising=False)
     def voice():
-        return [m.label for m in P.available() if not m.text]
+        return [m.label for m in P.models() if m.available() and not m.text]
 
     assert voice() == []
     monkeypatch.setenv("OPENAI_API_KEY", "k")
@@ -361,29 +409,16 @@ def test_openai_backends_gate_on_their_keys(monkeypatch):
     monkeypatch.setenv("AZURE_OPENAI_ENDPOINT", "h")
     assert voice() == ["GPT", "GPT (Azure)"]
     # no rates given → 2.5's card, visibly
-    assert next(m for m in P.available() if m.label == "GPT").hint == (
+    assert next(m for m in P.models() if m.label == "GPT").hint == (
         "OpenAI · $3/$12 per 1M audio"
     )
 
 
 def test_typed_turn_is_a_user_item_answered_in_voice(monkeypatch):
     """The composer in a voice session: a typed turn is a user item and one response."""
-    import websockets
-
     monkeypatch.setenv("OPENAI_API_KEY", "k")
     ws = _WS([{"type": "response.output_audio_transcript.delta", "delta": "Found it"}])
-
-    class _Open:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            return ws
-
-        async def __aexit__(self, *exc):
-            return False
-
-    monkeypatch.setattr(websockets, "connect", _Open)
+    _connects(monkeypatch, lambda: ws)
 
     async def go():
         async with P.connect(P.LiveModel("GPT", "gpt-realtime", "openai"), "p") as s:
@@ -402,38 +437,33 @@ def test_typed_turn_is_a_user_item_answered_in_voice(monkeypatch):
 
 
 def test_handshake_rejection_is_unreachable_not_retryable(monkeypatch):
-    import websockets
-
     monkeypatch.setenv("AZURE_OPENAI_API_KEY", "k")
     monkeypatch.setenv(
         "AZURE_OPENAI_ENDPOINT", "https://foo.cognitiveservices.azure.com"
     )
 
-    class _Resp:
-        status_code = 400
+    def refuse():
+        raise websockets.exceptions.InvalidStatus(SimpleNamespace(status_code=400))
 
-    class _Failing:
-        def __init__(self, *a, **k):
-            pass
-
-        async def __aenter__(self):
-            raise websockets.exceptions.InvalidStatus(_Resp())
-
-        async def __aexit__(self, *exc):
-            return False
-
-    monkeypatch.setattr(websockets, "connect", _Failing)
+    _connects(monkeypatch, refuse)
     m = P.LiveModel("GPT (Azure)", "gpt-realtime-2.1", "azure-openai")
 
     async def go():
         async with P.connect(m, "prompt"):
             pass
 
-    try:
+    with pytest.raises(P.Unreachable) as refused:
         _run(go())
-        raise AssertionError("expected Unreachable")
-    except P.Unreachable as e:
-        assert (
-            str(e)
-            == "deployment 'gpt-realtime-2.1' not found on foo.cognitiveservices.azure.com"
-        )
+    assert str(refused.value) == (
+        "deployment 'gpt-realtime-2.1' not found on foo.cognitiveservices.azure.com")
+
+
+def test_a_response_that_called_a_tool_does_not_end_the_turn():
+    """Realtime ends a response at its tool call and continues in a new one once the result
+    is in. The turn, and so the user's request (live._Meter.asking), ends only with a
+    response that called nothing: otherwise the follow-up could reach a second pane."""
+    called = {"type": "response.done",
+              "response": {"output": [{"type": "function_call", "call_id": "c1"}]}}
+    ws = _WS([called, {"type": "response.done", "response": {"output": [{"type": "message"}]}}])
+    assert [e.kind for e in _run(_drain(P._OpenAISession(ws)))] == [
+        "usage", "usage", "turn_complete"]

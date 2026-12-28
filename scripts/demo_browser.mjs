@@ -8,13 +8,27 @@
 // repo's own package.json stays browser-free.
 import { spawn, execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
+import { rmSync } from "node:fs";
 import { createServer } from "node:net";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 
 const playwright = process.env.PLAYWRIGHT_DIR || path.join(homedir(), ".cache/tmux-rc/playwright");
 export const { chromium, webkit } = createRequire(path.join(playwright, "/"))("playwright");
+// A signal ends node without its "exit" event, which kills each demo's server and clears its run.
+for (const [signal, n] of [["SIGHUP", 1], ["SIGINT", 2], ["SIGTERM", 15]]) process.once(signal, () => process.exit(128 + n));
+
 export const WIDE = { width: 1440, height: 900 }, PHONE = { width: 390, height: 844 };
+
+// /api/accounts changed by `change`, with the demo's Antigravity profile named by its email, as
+// an agy account is: Plan usage tests then name its rows as they would be on a real machine.
+export const AGY_EMAIL = "ops@example.com";
+export const editAccounts = (page, change = () => {}) => page.route("**/api/accounts", async (route) => {
+  const response = await route.fetch(), data = await response.json();
+  Object.assign(data.profiles.find((p) => p.provider === "antigravity"), { name: AGY_EMAIL, label: AGY_EMAIL, who: AGY_EMAIL });
+  change(data);
+  await route.fulfill({ response, json: data });
+});
 
 // Motion off, and the UI font pinned to what Linux already renders for the app's stack:
 // resolving -apple-system / "Segoe UI" (absent here) races, and the loser shifts inline
@@ -44,6 +58,25 @@ export function chat(ask, until) {
   };
 }
 
+// Pinned sessions over the demo fleet, whose server answers a mutation without running it: `pins`
+// (pane id -> when pinned) is published on every /api/state, and a tap on Pin changes it (and is
+// noted in `sent`). Read afresh, never held: the demo's version doesn't move.
+export async function servePins(page, pins, sent = []) {
+  await page.route(/\/api\/panes\/[^/]+\/pin$/, async (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3]), { birth, unpin } = route.request().postDataJSON();
+    sent.push([id, birth, unpin]);
+    if (unpin) pins.delete(id); else pins.set(id, Math.max(0, ...pins.values()) + 1);
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route(/\/api\/state/, async (route) => {
+    try {
+      const state = await (await route.fetch({ url: new URL("/api/state", route.request().url()).href })).json();
+      await new Promise((r) => setTimeout(r, 100)); // a poll, not a spin
+      await route.fulfill({ json: { ...state, panes: state.panes.map((p) => ({ ...p, birth: p.birth ?? `born-${p.pane_id}`, pinned: pins.get(p.pane_id) ?? null })) } });
+    } catch { /* page gone */ }
+  });
+}
+
 // Frames a beat apart, as live. Sent in one burst, rows lay out in one frame or several at
 // random, and the text of one lands a pixel higher or lower.
 export function pace(socket, frames) {
@@ -51,7 +84,8 @@ export function pace(socket, frames) {
 }
 
 // A canned Live Mode socket: a window named is offered with an Open button (open_pane), a
-// "tell" or a "Resume..." waits on a consent card, anything else gets the same summary.
+// "tell" or a "Resume..." waits on a consent card, an "Ask" is typed into a pane, anything
+// else gets the same summary.
 function stubChat(socket) {
   socket.send(JSON.stringify({ type: "status", status: "listening" }));
   socket.onMessage((raw) => {
@@ -63,6 +97,8 @@ function stubChat(socket) {
         last_active: "2026-06-10T09:12:00Z", id: "5f3a9c1e" } }]
       : /^Tell/.test(text) ? [{ type: "propose", id: "p1", pane_id: "%9",
         text: "Send to e2e triage · claude in ci: From the user (via text): rerun it headed" }, done]
+      : /^Ask/.test(text) ? [{ type: "transcript", role: "model", text: "Asking **e2e triage** to rerun it headed." },
+        { type: "typed", pane_id: "%9", label: "e2e triage · claude in ci", text: "rerun it headed", payload: "rerun it headed", submitted: true }, done]
       : /window/.test(text) ? [{ type: "open_pane", pane_id: "%9", label: "e2e triage · claude in ci" }, // before the text, as live
         { type: "transcript", role: "model", text: "**e2e triage** is rerunning checkout.spec with tracing on." }, done]
       : [{ type: "transcript", role: "model", text:
@@ -92,9 +128,11 @@ async function waitUp(url, server) {
 // than every other render of the same page. Unhinted metrics and grayscale antialiasing
 // leave nothing for that answer to change. Subpixel glyph positioning flips on and off while
 // a page loads, which moved words in the dashboard's word cloud (it lays out by text pixels).
-// The fake media flags give Live Mode's voice a synthetic microphone, with no prompt.
+// The fake media flags give Live Mode's voice a synthetic microphone, with no prompt. No
+// session bus: every launch would ask the desktop portal for the network status, and some
+// portals keep state for every caller forever (openbus/scratch_sidecars.py, _shell).
 export const launch = () => chromium.launch({ args: ["--disable-lcd-text", "--font-render-hinting=none", "--disable-font-subpixel-positioning",
-  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"] });
+  "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"], env: { ...process.env, DBUS_SESSION_BUS_ADDRESS: "disabled:" } });
 
 // A new context per page, so nothing (storage, routes, the clock) leaks between shots. A
 // viewport under 700px wide is a phone: mobile, with touch.
@@ -139,10 +177,28 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   const python = (...args) => ["uv", ["run", "--directory", tree, "python", ...args]];
   const now = Number(execFileSync(...python("-c", "from scripts.demo_fleet import NOW; print(NOW)"), { encoding: "utf8" }));
   const port = await freePort();
-  const server = spawn(...python("-m", "scripts.demo_server", String(port)), { stdio: "inherit", env: { ...process.env, ...env } });
+  // The server's run dir, named by this pid (scripts/demo_runs.py) and made by the server once
+  // it has cleared the gone runs: the server is SIGKILLed, so this process removes it, and
+  // the next server does if this one dies first.
+  const run = path.resolve(tmpdir(), `tmux-rc-demo-${process.pid}-${port}`); // absolute: the server runs in `tree`
+  const server = spawn(...python("-m", "scripts.demo_server", String(port)), { stdio: "inherit",
+    env: { ...process.env, ...env, TMUXRC_DEMO_RUN: run }, detached: true });
   const base = `http://127.0.0.1:${port}`;
   let browser;
-  const close = async () => { await browser?.close(); server.kill(); };
+  // SIGKILL the whole group: uv and uvicorn ignore SIGTERM mid-seed, and an orphan keeps node alive.
+  const stop = () => { // once: a later kill could hit a group that reused the pid
+    if (!process.listeners("exit").includes(stop)) return;
+    process.off("exit", stop);
+    try { process.kill(-server.pid, "SIGKILL"); } catch { /* already gone */ }
+    rmSync(run, { recursive: true, force: true });
+  };
+  process.on("exit", stop);
+  const close = async () => {
+    try { // a route still answering a poll would throw into the test once its page is gone
+      for (const page of browser?.contexts().flatMap((c) => c.pages()) ?? []) await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+      await browser?.close();
+    } finally { stop(); }
+  };
   try {
     await waitUp(`${base}/api/version`, server);
     browser = await browse();

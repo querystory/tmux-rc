@@ -3,8 +3,9 @@
 // Account, Repo / dir, Worktree, Tool / model) whose hubs fold. Switching lens glides each
 // node to its new place; a poll that changes nothing structural only recolours, and one that
 // adds a pane eases it in from its hub, so live updates never jump the layout.
-import { STATES, stateOf } from './atlas.js';
-import { esc, paneName, paneHeadline, records, since, home } from './pane-model.js';
+import { AGENTS } from './agents.js';
+import { STATES, stateOf, segmented } from './atlas.js';
+import { esc, paneName, paneHeadline, records, since, shownAt, home, modelProvider } from './pane-model.js';
 
 const LENSES = [['session', 'Session'], ['account', 'Account'], ['repo', 'Repo / dir'], ['worktree', 'Worktree'], ['tool', 'Tool / model']];
 const LEGEND = {
@@ -14,7 +15,6 @@ const LEGEND = {
   worktree: 'Panes in one git worktree share a ring. Amber: two agents busy in one checkout.',
   tool: 'Tool, then model.',
 };
-const TOOLS = { claude: 'Claude', codex: 'Codex', opencode: 'OpenCode', omp: 'omp', gemini: 'Gemini', antigravity: 'Antigravity', shell: 'Shell' };
 const K_MIN = 0.05; // the farthest zoom out, Fit's and the user's alike
 const MAX_SUBS = 8; // satellites drawn per pane; the popover still counts them all
 const motion = () => !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -22,19 +22,18 @@ const phone = () => matchMedia('(max-width: 699px), (max-height: 500px)').matche
 const busy = s => s === 1 || s === 4 || s === 5;
 const frac = x => x - Math.floor(x), hash = i => frac(Math.sin(i * 127.1 + 311.7) * 43758.5453);
 const costOf = p => (String(p.cost || '').match(/\d[\d,]*(\.\d+)?/g) || []).reduce((t, x) => t + parseFloat(x.replace(/,/g, '')), 0); // "$0.09 (+$0.18) (sub)" is $0.27
-const ageOf = p => Math.max(0, Date.now() / 1000 - (p.state_since || Date.now() / 1000));
+const ageOf = p => Math.max(0, Date.now() / 1000 - (shownAt(p) || Date.now() / 1000)); // the age the list's "idle 3d" shows
 const fade = p => { const a = ageOf(p); return a < 600 ? 1 : a < 3600 ? 0.8 : a < 86400 ? 0.6 : 0.42; }; // idle recedes with age: fresh, an hour, a day, older
 const cut = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
 const tokens = t => { const m = /([\d.]+)\s*([km]?)/i.exec(String(t || '')); return m ? m[1] * ({ k: 1e3, m: 1e6 }[m[2].toLowerCase()] || 1) : 0; };
 const MAX_PARTS = 2400; // particles a frame, at most
-// The dark canvas: the graph on a navy ground whatever the app's theme (style.css), per device.
-const DARK = 'tmuxrc-graph-dark';
-try { document.documentElement.classList.toggle('fg-dark', localStorage.getItem(DARK) === '1'); } catch {}
-// Hide idle, the view's pick in the filter menu (app.js): its idle panes left out, per device too.
-const HIDE = 'tmuxrc-graph-hide-idle';
-let hiding = false;
-try { hiding = localStorage.getItem(HIDE) === '1'; } catch {}
-export const hideIdle = on => { if (on != null) { hiding = on; try { localStorage.setItem(HIDE, on ? '1' : ''); } catch {} } return hiding; };
+// Idle within, picked in the card's heading and the view's filter menu (app.js), per device:
+// a pane idle longer is left out, so a fleet of months-old shells doesn't bury the live work.
+const IDLE_KEY = 'tmuxrc-graph-idle-within', IDLE_DAYS = { '1d': 1, '3d': 3, '7d': 7, All: Infinity };
+export const IDLE_PICKS = Object.keys(IDLE_DAYS);
+let within = '3d';
+try { within = IDLE_DAYS[localStorage.getItem(IDLE_KEY)] ? localStorage.getItem(IDLE_KEY) : within; } catch {}
+export const idleWithin = v => { if (v) { within = v; try { localStorage.setItem(IDLE_KEY, v); } catch {} } return within; };
 const el = (tag, cls = '', html = '') => Object.assign(document.createElement(tag), { className: cls, innerHTML: html });
 const agent = p => p.tool && p.tool !== 'shell';
 // Every sub-agent not finished or idle, waiting ones too (the sidebar lists only the busy):
@@ -47,6 +46,8 @@ const ACTIVE = { running: 1, compacting: 1, waiting: 1 };
 const idle = s => s === 2 || s === 3; // drawn as the legend's grey Idle (ring)
 // A pane whose sub-agents are at work is not idle, whatever its own prompt shows: it is waiting on them.
 const paneState = p => { const s = stateOf(p); return idle(s) && agent(p) && (subsList(p).some(a => ACTIVE[a.state]) || Number(p.agents) > 0) ? 5 : s; };
+// The panes drawn: every one at work or asking, the idle only within the pick. A hub is built from its panes, so an all-hidden one goes too.
+export const recent = panes => panes.filter(p => !idle(paneState(p)) || ageOf(p) < IDLE_DAYS[within] * 86400);
 const subState = a => a ? { running: 1, compacting: 4, waiting: 5, quota_blocked: 6 }[a.state] ?? 3 : 1; // one counted, not listed, is a busy one
 // A path segment is its label, or [identity, label] where two hubs could share a label: two
 // clones on the same branch, two accounts given one name.
@@ -59,9 +60,9 @@ const PATHS = {
   account: (p, owner) => { const a = owner(p.pane_id); return [a ? [a.dir, a.name] : agent(p) ? 'Own login' : 'No agent']; },
   repo: p => p.worktree ? [[p.worktree.key, p.worktree.repo], ...below(p)] : outside(p),
   worktree: ({ worktree: w, ...p }) => w ? [[w.key, w.repo], [w.path, w.branch || w.path.split('/').pop()]] : outside(p),
-  tool: p => [TOOLS[p.tool] || p.tool || 'Other', p.model],
+  tool: p => [AGENTS[p.tool]?.label || (p.tool === 'shell' ? 'Shell' : p.tool) || 'Other', p.model],
 };
-// The app's tokens as the graph sees them: the dark canvas redefines them under it.
+// The app's tokens as the graph sees them.
 function colors(box) {
   const cs = getComputedStyle(box), v = n => cs.getPropertyValue(n).trim();
   return { s: STATES.map((_, i) => v(`--chart-s${i}`)), acct: [0, 1, 2, 3, 4, 5].map(i => v(`--acct-${i}`)), fg: v('--fg'), muted: v('--muted'), line: v('--line'),
@@ -86,7 +87,9 @@ export function fleetGraph(box, mini, ctx) {
   const paneNode = p => Object.assign(node(p.pane_id, () => ({ kind: 'pane' })), { p, r: mini ? 11 : p.context_pct == null ? 8 : 7 + 9 * p.context_pct / 100 }); // its size: the context it has used
   const subNodes = pn => Array.from({ length: subsOf(pn.p) }, (_, j) => Object.assign(node(`${pn.id}/${j}`, () => ({ kind: 'sub' })), { parent: pn, a: subsList(pn.p)[j] })).map(x => Object.assign(x, { r: !x.a || ACTIVE[x.a.state] ? Math.max(5, x.parent.r * 0.6) : 3.5 }));
   const stateOf_ = n => n.kind === 'pane' ? paneState(n.p) : n.kind === 'sub' ? subState(n.a) : null;
-  const logo = tool => { const src = ctx.logos[tool]; if (src && !imgs[tool]) { const i = imgs[tool] = new Image(); i.onload = () => draw(); i.src = src; } return imgs[tool]; };
+  const logo = src => { if (src && !imgs[src]) { const i = imgs[src] = new Image(); i.onload = () => draw(); i.src = src; } return imgs[src]; };
+  // A Tool hub wears its tool's logo; a model hub its vendor's, only under a tool that drives any vendor's (pane-model's model badge).
+  const hubLogo = n => lens === 'tool' && (n.depth === 1 ? ctx.logos[n.panes[0].tool] : modelProvider(n.panes[0])?.[1]);
 
   // A lens is a tree: the root, a hub per path segment, then the panes and their satellites.
   function build() {
@@ -197,6 +200,9 @@ export function fleetGraph(box, mini, ctx) {
   }
   const path = c => { dc.beginPath(); dc.moveTo(c[0], c[1]); dc.bezierCurveTo(c[2], c[3], c[4], c[5], c[6], c[7]); dc.stroke(); };
   const disc = (x, y, r) => { dc.beginPath(); dc.arc(x, y, r, 0, 7); };
+  // A logo in a node's disc, once loaded and big enough to read; false leaves the node its dot.
+  const mark = (src, n, r, a) => { const img = logo(src); if (!img?.complete || !img.naturalWidth || r * view.k <= 8) return false;
+    dc.globalAlpha = a; dc.save(); disc(n.x, n.y, r * 0.72); dc.clip(); dc.drawImage(img, n.x - r * 0.72, n.y - r * 0.72, r * 1.44, r * 1.44); dc.restore(); return true; };
 
   function draw(now = performance.now()) {
     if (!model || !W || !box.isConnected) return; // a view off the page has no palette to read
@@ -206,7 +212,7 @@ export function fleetGraph(box, mini, ctx) {
       const t = Math.max(0, Math.min(1, (now - anim.t0) / anim.dur)), e = t < 0.5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
       model.nodes.forEach(n => { n.x = n.fx + (n.tx - n.fx) * e; n.y = n.fy + (n.ty - n.fy) * e; n.alpha = n.fresh ? e : 1; });
       Object.assign(view, { k: anim.v0.k + (anim.v1.k - anim.v0.k) * e, x: anim.v0.x + (anim.v1.x - anim.v0.x) * e, y: anim.v0.y + (anim.v1.y - anim.v0.y) * e });
-      if (t >= 1) { const then = anim.then; anim = null; model.nodes.forEach(n => { n.fresh = false; n.alpha = 1; }); then?.(); }
+      if (t >= 1) { anim = null; model.nodes.forEach(n => { n.fresh = false; n.alpha = 1; }); }
     }
     const dpr = devicePixelRatio || 1, k = view.k, moving = motion(), add = C.dark ? 'lighter' : 'source-over'; // additive light only reads on a dark ground
     if (cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)) Object.assign(cv, { width: Math.round(W * dpr), height: Math.round(H * dpr) }); // a resize, or another display's ratio
@@ -214,6 +220,7 @@ export function fleetGraph(box, mini, ctx) {
     dc.drawImage(ground(dpr), 0, 0);
     dc.setTransform(dpr * k, 0, 0, dpr * k, dpr * view.x, dpr * view.y);
     const lit = near(hover || sel), dim = (...ids) => lit && !ids.every(i => lit.has(i)) ? 0.12 : 1;
+    const glow = (color, n, size, a) => { dc.globalCompositeOperation = add; stamp(sprite(color, false), n.x, n.y, size, a); dc.globalCompositeOperation = 'source-over'; };
     const font = (size, weight, track, mono) => { dc.font = `${weight} ${size / k}px ${mono ? C.mono : C.font}`; if (spacing) dc.letterSpacing = `${track / k}px`; };
     const label = (text, x, y, align, color, size, weight = 400, base = 'middle', track = 0, mono = false) => { // mono: a machine's words, as in the HUD
       font(size, weight, track, mono); dc.textAlign = align; dc.textBaseline = base;
@@ -319,14 +326,14 @@ export function fleetGraph(box, mini, ctx) {
           [`${panes.length} panes · ${panes.filter(p => busy(paneState(p))).length} running`, C.muted, 10, 400, 1, true]], n.x, n.y + R * 1.5 + 9 / k, 'center', 'top'); // small: the HUD says it too
       } else if (n.kind === 'group') { // a hub ring, the share of its panes at work as an arc on it; folded, it grows and counts
         const fold = collapsed.has(n.id), r = (fold ? 1.35 : 1) * Math.max(n.r, (n.depth === 1 ? 9 : 6) / k), { busy: bn, need: nd } = n, tot = n.panes.length, col = nd ? C.s[0] : bn ? C.s[1] : C.muted;
-        if (bn || nd) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 6, A * (C.dark ? 0.5 : 0.3)); dc.globalCompositeOperation = 'source-over'; }
+        if (bn || nd) glow(col, n, r * 6, A * (C.dark ? 0.5 : 0.3));
         if (n.warn) { dc.globalAlpha = A; dc.strokeStyle = C.amber; dc.lineWidth = 1.5 / k; dc.setLineDash([4 / k, 3 / k]); disc(n.x, n.y, r + 7 / k); dc.stroke(); dc.setLineDash([]); }
         dc.globalAlpha = A; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill();
         dc.globalAlpha = A * (bn || nd ? 0.9 : 0.6); dc.strokeStyle = col; dc.lineWidth = 1.2 / k; dc.stroke();
         let a0 = -Math.PI / 2; dc.lineWidth = 2.6 / k; dc.globalAlpha = A;
         for (const [cnt, cc] of [[nd, C.s[0]], [bn, C.s[1]]]) if (cnt) { const a1 = a0 + cnt / tot * Math.PI * 2; dc.strokeStyle = cc; dc.beginPath(); dc.arc(n.x, n.y, r + 3 / k, a0, a1); dc.stroke(); a0 = a1; }
         if (fold) label(String(tot), n.x, n.y, 'center', C.fg, 11, 700, 'middle', 0, true);
-        else { dc.fillStyle = col; disc(n.x, n.y, r * 0.34); dc.fill(); }
+        else if (!mark(hubLogo(n), n, r, A)) { dc.fillStyle = col; disc(n.x, n.y, r * 0.34); dc.fill(); }
         dc.globalAlpha = A;
         if (n.depth === 1) { // its name, and what it adds up to
           const cost = n.panes.reduce((t, p) => t + costOf(p), 0);
@@ -336,14 +343,11 @@ export function fleetGraph(box, mini, ctx) {
         } else if (!mini) tag(n.warn ? 1 : 3, A, [[n.label + (n.warn ? ' · 2 agents busy' : ''), n.warn ? C.amber : C.muted, 10, 400, 0.5, true]], n.x, n.y + r + (n.warn ? 9 : 6) / k, 'center', 'top');
       } else if (n.kind === 'pane') {
         const r = rad(n), col = ring(C, s), on = busy(s) || s === 0, p = n.p;
-        if (on) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 5, A * (C.dark ? 0.75 : 0.45)); dc.globalCompositeOperation = 'source-over'; }
+        if (on) glow(col, n, r * 5, A * (C.dark ? 0.75 : 0.45));
         if (s === 0) { pulsing = moving; const q = moving ? frac(now / 1600) : 0.35; dc.globalAlpha = A * (1 - q) * 0.8; dc.strokeStyle = col; dc.lineWidth = 1.2 / k; disc(n.x, n.y, r + (3 + q * 12) / k); dc.stroke(); }
         dc.globalAlpha = A; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill();
         dc.globalAlpha = A * (on ? 1 : 0.75); dc.strokeStyle = col; dc.lineWidth = (on ? 1.6 : 1) / k; dc.stroke();
-        const img = logo(p.tool);
-        if (img?.complete && img.naturalWidth && r * k > 8) {
-          dc.globalAlpha = A * (on ? 1 : 0.7); dc.save(); disc(n.x, n.y, r * 0.72); dc.clip(); dc.drawImage(img, n.x - r * 0.72, n.y - r * 0.72, r * 1.44, r * 1.44); dc.restore();
-        } else { dc.globalAlpha = A * (on ? 1 : 0.8); dc.fillStyle = col; disc(n.x, n.y, r * (on ? 0.5 : 0.28)); dc.fill(); }
+        if (!mark(ctx.logos[p.tool], n, r, A * (on ? 1 : 0.7))) { dc.globalAlpha = A * (on ? 1 : 0.8); dc.fillStyle = col; disc(n.x, n.y, r * (on ? 0.5 : 0.28)); dc.fill(); }
         if (n === sel) { // brackets, as a sight picks its target
           const q = r + 7 / k, l = 5 / k; dc.globalAlpha = 1; dc.strokeStyle = C.fg; dc.lineWidth = 1.4 / k; dc.beginPath();
           for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { dc.moveTo(n.x + sx * q, n.y + sy * (q - l)); dc.lineTo(n.x + sx * q, n.y + sy * q); dc.lineTo(n.x + sx * (q - l), n.y + sy * q); }
@@ -352,7 +356,7 @@ export function fleetGraph(box, mini, ctx) {
         if (!mini) paneWords(n, r, s, on, A, marks(n, r, s, on, A), outward);
       } else { // a sub-agent: a small pane of its own, lit while it works, its job and time beside it where they fit
         const r = rad(n), col = ring(C, s), on = busy(s), fa = A * (on ? 1 : 0.6);
-        if (on) { dc.globalCompositeOperation = add; stamp(sprite(col, false), n.x, n.y, r * 5, fa * (C.dark ? 0.7 : 0.4)); dc.globalCompositeOperation = 'source-over'; }
+        if (on) glow(col, n, r * 5, fa * (C.dark ? 0.7 : 0.4));
         dc.globalAlpha = fa; dc.fillStyle = C.surface; disc(n.x, n.y, r); dc.fill(); dc.strokeStyle = col; dc.lineWidth = 1.3 / k; dc.stroke();
         dc.fillStyle = col; disc(n.x, n.y, r * 0.42); dc.fill();
         const close = n === hover || n === sel;
@@ -418,12 +422,23 @@ export function fleetGraph(box, mini, ctx) {
 
   // The canvas less the HUD's chrome (ctx.inset), kept for draw() to keep words out from under it.
   function room() { const { top = 10, bottom = 0, left = 0, right = 0, tools = 0 } = ctx.inset?.() || {}; return roomAt = { top, left, right, tools, w: W - left - right, h: H - top - bottom }; }
-  function fitView() { // the graph framed inside the HUD's chrome (ctx.inset), not under it
-    const xs = model.nodes.map(n => n.tx), ys = model.nodes.map(n => n.ty), { top, left, w, h } = room();
-    const x0 = Math.min(...xs) - PAD, x1 = Math.max(...xs) + PAD, y0 = Math.min(...ys) - PAD, y1 = Math.max(...ys) + PAD;
-    const k = Math.max(K_MIN, Math.min(3, w / (x1 - x0), h / (y1 - y0)));
+  // The room less an open popover: a desktop's card takes the right, a phone's sheet the foot;
+  // a tall sheet (a long question, a landscape phone) leaves the room above it, the HUD's band too.
+  function clear() {
+    const R = room(), sheet = pop?.classList.contains('sheet'), foot = sheet ? pop.offsetTop - 6 : R.top + R.h, top = foot - R.top >= 80 ? R.top : 0;
+    return { ...R, top, w: R.w - (pop && !sheet ? 300 : 0), h: Math.max(1, Math.min(R.top + R.h, foot) - top) };
+  }
+  // The view framing `ns` inside the HUD's chrome (ctx.inset) and beside any popover, not under
+  // them; zoomed in no further than `kMax`.
+  function frame(ns, pad, kMax) {
+    const xs = ns.map(n => n.tx), ys = ns.map(n => n.ty), { top, left, w, h } = clear();
+    const x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
+    const k = Math.max(K_MIN, Math.min(kMax, w / (x1 - x0), h / (y1 - y0)));
     return { k, x: left + w / 2 - (x0 + x1) / 2 * k, y: top + h / 2 - (y0 + y1) / 2 * k };
   }
+  const fitView = () => frame(model.nodes, PAD, 3);
+  // The camera flies to `v1`, panning and zooming together (a jump without motion); nodes mid-glide keep gliding.
+  function fly(v1) { anim = { t0: performance.now(), dur: motion() ? 500 : 1, v0: { ...view }, v1 }; model.nodes.forEach(n => { if (!Number.isNaN(n.x)) { n.fx = n.x; n.fy = n.y; } }); animate(); } // one not yet drawn keeps its start
   // Rebuild and glide to it. A structure unchanged since the last poll only redraws; `refit`
   // re-frames the view too (a lens change), where a poll or a fold keeps the user's pan and zoom.
   function relayout(refit) {
@@ -437,12 +452,13 @@ export function fleetGraph(box, mini, ctx) {
     const fromOf = n => { if (old.has(n.id)) return [n.x, n.y, false];
       const u = n.up && old.has(n.up.id) ? n.up : null; return u ? [u.x, u.y, true] : [n.tx, n.ty, true]; };
     model.nodes.forEach(n => { const [fx, fy, fresh] = fromOf(n); Object.assign(n, { fx, fy, fresh }); });
-    if (first || !motion()) { model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); Object.assign(view, v1); anim = null; draw(); return animate(); }
+    if (first || !motion()) { settle(); Object.assign(view, v1); draw(); return animate(); }
     anim = { t0: performance.now(), dur: 650, v0: { ...view }, v1 };
     animate();
   }
   // The user (or a resize) takes the camera mid-glide: the nodes land where they were going, the view stays put.
-  function land() { if (!anim) return; anim = null; model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); }
+  const settle = () => { anim = null; model.nodes.forEach(n => Object.assign(n, { x: n.tx, y: n.ty, alpha: 1, fresh: false })); };
+  const land = () => { if (anim) settle(); };
   function size() {
     const b = box.getBoundingClientRect();
     if (b.width < 20 || b.height < 60) return;
@@ -454,7 +470,7 @@ export function fleetGraph(box, mini, ctx) {
     land(); // a glide's endpoints were for the old size
     refreshPop(true); // placed, and sheet or not, for the new size
     // A view the user framed keeps its pan and zoom, recentred; an untouched one refits.
-    layout(model); model.nodes.forEach(n => { n.x = n.tx; n.y = n.ty; });
+    layout(model); settle();
     Object.assign(view, touched ? { x: view.x + dx, y: view.y + dy } : fitView()); draw(); animate();
   }
   new ResizeObserver(size).observe(box);
@@ -469,23 +485,21 @@ export function fleetGraph(box, mini, ctx) {
       if (!pop) return;
       refreshPop();
     },
-    fit() { touched = false; size(); anim = { t0: performance.now(), dur: motion() ? 400 : 1, v0: { ...view }, v1: fitView() }; model.nodes.forEach(n => { n.fx = n.x; n.fy = n.y; }); animate(); },
+    fit() { touched = false; size(); fly(fitView()); },
     setLens(l) { lens = l; close(); relayout(true); ctx.onChange?.(); }, lens: () => lens,
-    zoom(f) { zoomAt(W / 2, H / 2, f); },
-    // Glide to a pane, unfolding its hubs, and open its popover there.
+    zoom(f) { touched = true; fly(zoomed(W / 2, H / 2, f, anim?.v1)); }, // quick taps compound on the target
+    // Unfold a pane's hubs and tap it: its popover opens and the camera flies to it.
     focus(id) {
       const n = cache.get(id);
       if (!n) return;
       let fold = false;
       for (let u = n.up; u; u = u.up) fold = collapsed.delete(u.id) || fold;
       if (fold) relayout(false);
-      touched = true; land();
-      const k = Math.max(view.k, phone() ? 1.1 : 1.4);
-      anim = { t0: performance.now(), dur: motion() ? 500 : 1, v0: { ...view }, v1: { k, x: W / 2 - n.tx * k, y: H / 2 - n.ty * k }, then: () => tap({ x: W / 2, y: H / 2 }, n) };
-      model.nodes.forEach(m => { m.fx = m.x; m.fy = m.y; }); animate();
+      tap(scr(n), n);
     },
     hud() { room(); draw(); }, // the HUD changed shape (callouts folded): words keep clear of it, the camera stays
     perf: () => ({ cost, budget, particles }),
+    view: () => ({ ...view }), // the camera, for scripts/screenshots.mjs
   };
   if (mini) return api;
 
@@ -501,15 +515,16 @@ export function fleetGraph(box, mini, ctx) {
       buttons._sig = model.sig;
       buttons.replaceChildren(...model.nodes.filter(n => n.kind !== 'root').map(n => Object.assign(el('button'), { _n: n,
         onfocus: () => { if (sel !== n) { pop?.remove(); pop = null; } sel = n; draw(); }, // another node's popover goes
-        onclick: () => { tap({ x: n.x * view.k + view.x, y: n.y * view.k + view.y }, n); pop?.querySelector('[data-open]')?.focus(); } })));
+        onclick: () => { tap(scr(n), n); pop?.querySelector('[data-open]')?.focus(); } })));
       [...buttons.children].find(b => b._n.id === had)?.focus(); // a fold rebuilt the list: stay on its hub
     }
     for (const b of buttons.children) b.textContent = say(b._n);
   };
 
   // ---- pan, pinch, wheel, hover, tap ----
-  function zoomAt(x, y, f) { touched = true; land(); const k = Math.max(K_MIN, Math.min(4, view.k * f)); view.x = x - (x - view.x) * k / view.k; view.y = y - (y - view.y) * k / view.k; view.k = k; draw(); }
-  const world = (x, y) => ({ x: (x - view.x) / view.k, y: (y - view.y) / view.k });
+  function zoomed(x, y, f, v = view) { const k = Math.max(K_MIN, Math.min(4, v.k * f)); return { k, x: x - (x - v.x) * k / v.k, y: y - (y - v.y) * k / v.k }; } // (x, y) stays put
+  function zoomAt(x, y, f) { touched = true; land(); Object.assign(view, zoomed(x, y, f)); draw(); }
+  const scr = n => ({ x: n.x * view.k + view.x, y: n.y * view.k + view.y }), world = (x, y) => ({ x: (x - view.x) / view.k, y: (y - view.y) / view.k });
   function hit(x, y) {
     const w = world(x, y), slop = n => Math.max(rad(n), (phone() ? 18 : 10) / view.k);
     let best = null, bd = Infinity;
@@ -558,21 +573,26 @@ export function fleetGraph(box, mini, ctx) {
     if (!pop) return;
     const focused = pop.contains(document.activeElement) && document.activeElement.className;
     if (moved) pop._html = null;
-    tap(pop._at, sel);
+    tap(pop._at, sel, true);
     if (focused) pop.querySelector(`.${focused.split(' ')[0]}`)?.focus();
   }
   function popover(html, at, n) {
     if (pop?._html === html && sel === n) return; // a poll that changed nothing in it
     pop?.remove();
-    pop = Object.assign(el('div', `fg-pop${phone() ? ' sheet' : ''}`, html), { _at: at, _html: html });
-    box.append(pop);
-    if (!phone()) { pop.style.left = `${Math.min(W - 292, Math.max(8, at.x + 18))}px`; pop.style.top = `${Math.max(8, Math.min(H - pop.offsetHeight - 8, at.y - 30))}px`; }
+    pop = Object.assign(el('div', `fg-pop${phone() ? ' sheet' : ''}`, html), { _html: html });
+    box.append(pop); place(at);
     pop.querySelector('.fg-x').onclick = () => { // the keyboard goes back to the node it came from
       const back = pop.contains(document.activeElement) && [...buttons.children].find(b => b._n === sel);
       close(); back?.focus();
     };
     pop.querySelector('[data-open]').onclick = () => ctx.open(n.kind === 'sub' ? n.parent.id : n.id);
     sel = n; draw();
+  }
+  const place = at => { pop._at = at; if (!phone()) { pop.style.left = `${Math.min(W - 292, Math.max(8, at.x + 18))}px`; pop.style.top = `${Math.max(8, Math.min(H - pop.offsetHeight - 8, at.y - 30))}px`; } };
+  // A pane and its satellites flown to, legible, in the room the HUD and the popover leave; a desktop popover waits beside them.
+  function flyTo(n) {
+    const c = n.kind === 'sub' ? n.parent : n, v1 = frame([c, ...c.subs], 48, Math.max(view.k, 1.8)), R = clear();
+    touched = true; place({ x: R.left + R.w, y: n.ty * v1.k + v1.y }); fly(v1);
   }
   const head = (lead, title) => `<div class="fg-pop-head">${lead}<b>${esc(title)}</b><button class="fg-x" aria-label="Close">${ctx.icon('x', 16)}</button></div>`;
   const stLine = (s, extra) => `<span class="fg-st"><i style="background:${ring(C, s)}"></i>${STATES[s]}${extra ? ` · ${esc(extra)}` : ''}</span>`;
@@ -581,7 +601,11 @@ export function fleetGraph(box, mini, ctx) {
   const agentTally = (p, subs) => { const t = {}, list = subsList(p); [...list, ...Array(subs - list.length).fill(null)].forEach(a => { const k = STATES[subState(a)].toLowerCase(); t[k] = (t[k] || 0) + 1; });
     return Object.entries(t).map(([k, n]) => `${n} ${k}`).join(', '); };
   const openBtn = '<button class="fg-btn" data-open>Open pane</button>';
-  function tap(at, n = hit(at.x, at.y)) {
+  function tap(at, n = hit(at.x, at.y), still) { // still: a refresh, the camera stays
+    tapped(at, n);
+    if (!still && pop && sel === n) flyTo(n);
+  }
+  function tapped(at, n) {
     if (!n) return close();
     if (n.kind === 'root') { close(); return api.fit(); }
     if (n.kind === 'group') { collapsed.has(n.id) ? collapsed.delete(n.id) : collapsed.add(n.id); close(); return relayout(false); }
@@ -614,18 +638,17 @@ export function renderGraphView(root, panes, ctx) {
       return { top: Math.max(at(lenses).bottom, at(call).bottom) - b.top + 6, bottom: b.bottom - at(ph ? stats : legend).top + 6, left: ph ? 0 : at(stats).right - b.left + 6, right: 52, tools: at(tools).bottom - b.top + 6 };
     };
     const g = root._g = fleetGraph(box, false, { ...ctx, inset, onChange: () => { try { localStorage.setItem('tmuxrc-graph-lens', g.lens()); } catch {} paint(); } });
-    const dark = () => { const on = document.documentElement.classList.toggle('fg-dark'); try { localStorage.setItem(DARK, on ? '1' : ''); } catch {} paint(); };
     // Full screen heads the column, in and out, so the way back is where the way in was. A phone
     // has none (style.css): the view sits under the page's bar, Back and the filter there, as every view's.
     for (const [name, label, fn] of [['fullscreen', 'Full screen', () => full(!root.classList.contains('full'))], ['plus', 'Zoom in', () => g.zoom(1.35)], ['minus', 'Zoom out', () => g.zoom(1 / 1.35)],
-      ['locate', 'Fit to view', () => g.fit()], ['moon', 'Dark canvas', dark]]) {
+      ['locate', 'Fit to view', () => g.fit()]]) {
       const b = el('button', '', ctx.icon(name, 18)); b.title = b.ariaLabel = label; b.onclick = fn; tools.append(b);
     }
     // Full screen is the view itself pinned over the page (style.css), not the Fullscreen API,
     // which an iPhone grants only to video. The page under it goes inert, so Tab stays in the
     // graph; the view leaving the screen ends it, at once on any navigation (app.js route()), so
     // the focus the app moves lands on a page that is live again.
-    const zoomBtn = tools.firstChild, darkBtn = tools.lastChild, full = root._full = on => {
+    const zoomBtn = tools.firstChild, full = root._full = on => {
       if (on === root.classList.contains('full')) return;
       if (on) { root._inert = []; for (let a = root; a.parentElement && a !== document.body; a = a.parentElement) root._inert.push(...[...a.parentElement.children].filter(s => s !== a && !s.inert)); }
       root.classList.toggle('full', on); root._inert.forEach(s => { s.inert = on; });
@@ -645,7 +668,7 @@ export function renderGraphView(root, panes, ctx) {
       list.forEach(p => c[paneState(p)]++);
       const toks = list.reduce((t, p) => t + tokens(p.working?.tokens) + subsList(p).reduce((u, a) => u + tokens(a.tokens), 0), 0);
       const oldest = list.reduce((a, p) => !a || ageOf(p) > ageOf(a) ? p : a, null), need = list.filter(p => paneState(p) === 0).sort((a, b) => ageOf(b) - ageOf(a))[0];
-      // Most expensive among the panes drawn (Hide idle's left out), so its jump lands.
+      // Most expensive among the panes drawn (the long idle left out), so its jump lands.
       const dear = root._shown.reduce((a, p) => costOf(p) > (a ? costOf(a) : 0) ? p : a, null), spend = list.reduce((t, p) => t + costOf(p), 0);
       stats.innerHTML = [['', new Set(list.map(p => p.session)).size, 'Sessions'], ['go', `${c[1] + c[4] + c[5]}<small>/${list.length}</small>`, 'Running'], [c[0] ? 'need' : '', c[0], 'Needs you'],
         ['opt', subs, 'Sub-agents'], ['', toks >= 1000 ? `${(toks / 1000).toFixed(toks >= 1e4 ? 0 : 1)}k` : toks, 'Tokens in flight'], ['', `$${spend.toFixed(spend >= 100 ? 0 : 2)}`, 'Cost'], ['opt', oldest ? since(oldest) || '–' : '–', 'Oldest pane']]
@@ -662,14 +685,13 @@ export function renderGraphView(root, panes, ctx) {
         [t, `${p.session} / ${cut(paneName(p), 22)}`, v].forEach((x, j) => { if (b.children[j].textContent !== x) b.children[j].textContent = x; });
       });
       call.hidden = !items.length;
-      darkBtn.setAttribute('aria-pressed', String(document.documentElement.classList.contains('fg-dark')));
       for (const b of lenses.querySelectorAll('button')) { b.hidden = b.dataset.lens === 'account' && !ctx.several(); b.setAttribute('aria-pressed', String(b.dataset.lens === lens)); }
     };
     let saved = 'session';
     try { saved = localStorage.getItem('tmuxrc-graph-lens') || saved; } catch {}
     root._lens = saved;
   }
-  root._panes = panes; root._shown = hiding ? panes.filter(p => !idle(paneState(p))) : panes; // hubs are built from panes: an all-idle one goes too
+  root._panes = panes; root._shown = recent(panes);
   const g = root._g, want = root._lens;
   // The remembered lens once it can show: Account waits for the accounts, and is gone with one.
   if (want && LENSES.some(l => l[0] === want) && (want !== 'account' || ctx.several())) { root._lens = null; if (g.lens() !== want) g.setLens(want); }
@@ -681,8 +703,16 @@ export function renderGraphView(root, panes, ctx) {
 
 // The Dashboard's card: the session lens at card size, live, every tap opening the view.
 export function renderGraphCard(card, panes, ctx) {
-  const box = card._box ||= card.appendChild(el('div', 'fg-mini'));
-  (card._g ||= fleetGraph(box, true, ctx)).update(panes);
+  const box = card._box ||= card.appendChild(el('div', 'fg-mini')), shown = recent(panes);
+  (card._g ||= fleetGraph(box, true, ctx)).update(shown);
   const running = panes.filter(p => busy(paneState(p))).length;
-  card.querySelector('.atlas-panel-heading > .muted').textContent = `${new Set(panes.map(p => p.session)).size} sessions · ${panes.length} panes · ${running} running`;
+  card.querySelector('.atlas-panel-heading > .muted').textContent = `${new Set(shown.map(p => p.session)).size} sessions · ${
+    shown.length < panes.length ? `${shown.length} of ` : ''}${panes.length} panes · ${running} running`;
+  // The idle pick, a tap that stays in the card (a tap elsewhere opens the view).
+  card._panes = panes;
+  if (!card._seg) {
+    card.querySelector('.fleet-gap').before(card._seg = segmented('Show panes idle within', IDLE_PICKS, within, v => { idleWithin(v); renderGraphCard(card, card._panes, ctx); }));
+    card._seg.onclick = e => e.stopPropagation();
+  }
+  card._seg.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', String(b.textContent === within)));
 }

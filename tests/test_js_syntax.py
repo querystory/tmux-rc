@@ -4,40 +4,27 @@
 CommonJS-ish syntax and blesses files the browser refuses to load. A stray
 brace shipped that way once — the app parsed under node --check and died in
 Chrome with 'Missing catch or finally after try', showing Connecting… forever.
-Copying to .mjs forces node's ESM parser, which is the grammar that matters.
+vm.SourceTextModule parses with node's ESM grammar, the one that matters, and one
+node process checks every file.
 """
 
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
+from tests.helpers import node
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-@pytest.mark.parametrize(
-    "name",
-    [
-        "terminal.js",
-        "push.js",
-        "live-close.js",
-        "live-chat.js",
-        "sw.js",
-        "m/app.js",
-        "m/overscroll.js",
-        "m/drag-dismiss.js",
-        "m/keys.js",
-        "m/composer.js",
-        "m/live.js",
-        "m/pane-model.js",
-    ],
-)
-def test_module_parses_as_esm(tmp_path, name):
-    mjs = tmp_path / (Path(name).name + ".mjs")
-    mjs.write_bytes((WEB / name).read_bytes())
-    res = subprocess.run(
-        ["node", "--check", str(mjs)], capture_output=True, text=True, timeout=60
-    )
-    assert res.returncode == 0, res.stderr
+# Parses each file as an ES module without running it; prints every file that fails.
+CHECK = """const vm = require("vm"), fs = require("fs");
+for (const f of process.argv.slice(1)) {
+  try { new vm.SourceTextModule(fs.readFileSync(f, "utf8"), {identifier: f}); }
+  catch (e) { console.error(`${f}: ${e}`); process.exitCode = 1; }
+}"""
+
+
+def test_modules_parse_as_esm():
+    names = ["terminal.js", "push.js", "live-close.js", "live-chat.js", "sw.js", "m/app.js",
+             "m/overscroll.js", "m/drag-dismiss.js", "m/keys.js", "m/composer.js", "m/live.js",
+             "m/resample.js", "m/pane-model.js"]
+    node("--experimental-vm-modules", "--no-warnings", "-e", CHECK, *(WEB / n for n in names))

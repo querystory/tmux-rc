@@ -103,10 +103,19 @@ tail of the activity log, and the bootstrap's summary and name.
 
 On a hash match the card goes back into memory as though it had just been parsed and
 bootstrapped, so the unchanged screen costs no LLM call and the summary refresh waits
-its normal cadence. On a mismatch nothing is restored and the pane is read as today.
-A card is only stored alongside the hash it was parsed from. After a failed parse the
-watcher shows the previous card over a newer screen, so that row stores the clocks but
-no card, and a restart re-reads the screen. Writes also happen when a new parse,
+its normal cadence. On a mismatch the parsed card is not restored and the screen is
+read as today. A parsed card is only stored alongside the hash it was parsed from.
+After a failed parse the watcher shows the previous card over a newer screen, so that
+row stores no parsed card, and a restart re-reads the screen.
+
+The bootstrap's name and summary, and the activity log, are different: they describe
+the session, and the row's key already pins the same process, so they come back on any
+restart, whatever the screen shows or however its last parse went. Tying them to the
+hash meant every busy pane lost its title on each restart and waited, untitled, for the
+deep-read queue (one pane a tick) to reach it again, a quarter of an hour on a large
+fleet; a pane whose screen kept failing to parse lost it on every restart. The cost of
+keeping them is a name that can trail the session by one refresh, which the summary
+refresh corrects once new activity lands. Writes also happen when a new parse,
 bootstrap summary or idle summary lands, which is still only a handful a minute.
 
 This reverses the earlier rejection below of persisting pane state. The
@@ -194,9 +203,16 @@ height is the natural boundary. Rejected in favor of the visible screen.
 **Leaving the fingerprint hash unversioned.** For clocks alone this was enough: a
 deploy that changes normalization mismatches every hash once, which is self-healing.
 Restoring cards changes that. A card from an older parser, or from a daemon running
-without the LLM, would come back on an unchanged screen indefinitely. So the hash
-mixes in a card version, bumped when classification changes meaning, and the LLM
-mode. A bump costs one full re-read, the same as a restart used to.
+without the LLM, would come back on an unchanged screen indefinitely. So the card
+carries a version, bumped when classification changes meaning, and the LLM mode, and
+a card from another version is read again. A bump costs one full re-read.
+
+The version stays out of the hash. Mixed into it, every bump also discarded the clocks
+of every unchanged screen and fell back to `window_activity`, which our own resizes
+and the agents' footer redraws keep fresh: after a deploy, a fleet of panes untouched
+for days all showed the age of the last status-line refresh. The hash answers "has
+the screen moved", the version answers "can this card be reused", and only the first
+decides the clocks.
 
 ## Failure modes
 

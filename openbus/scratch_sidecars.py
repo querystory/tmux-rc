@@ -21,8 +21,8 @@ import tempfile
 import threading
 import time
 from collections import defaultdict
-from contextlib import contextmanager, suppress
-from functools import partial
+from contextlib import ExitStack, contextmanager, suppress
+from functools import cache, partial
 from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -44,7 +44,7 @@ _SHOOTABLE = {".html", ".htm", ".md", ".svg", ".png", ".jpg", ".jpeg", ".gif", "
 _lock = threading.Lock()
 _VIEW = re.compile(r"(?:[\w-][\w.-]*/)*(?:[\w-][\w.-]*)?(?:[?#].*)?")  # a page in a folder
 _pending: list[tuple[Path, str, dict]] = []
-_tried: set[tuple] = set()  # folder versions queued
+_tried: set[tuple] = set()  # folder versions queued, each with or without its description
 _done: set[tuple] = set()  # and worked
 _moves: dict[str, int] = defaultdict(int)  # times each name was archived or restored (forget)
 _worker: threading.Thread | None = None
@@ -73,20 +73,23 @@ def stale(item: dict) -> bool:
     return item["page"].suffix in _SHOOTABLE and (not shot or shot < item["updated"])
 
 
-def queue(root: Path, web: Path, listed: list[dict], describe: bool = True) -> None:
+def queue(root: Path, web: Path, listed: list[dict], describe: bool = True,
+          then=lambda _item: None) -> None:
     """Hand the listed folders that lack a fresh thumbnail or (with `describe`) a
-    description to the worker; `web` is the app's static dir, which a Markdown page's
-    styles and mermaid.js come from."""
+    description to the worker, which calls `then(item)` once it has made them; `web` is the
+    app's static dir, which a Markdown page's styles and mermaid.js come from."""
     global _worker  # noqa: PLW0603 - the one worker
     can_shoot = browser() is not None
     with _lock:
         for i in listed:
-            key = _version(i)
-            if key not in _tried and (stale(i) or (describe and not i["description"])):
-                _tried.add(key)
-                _pending.append(i | {"describe": describe})
+            key = (*_version(i), describe)  # a shot alone leaves the description to ask
             # What a card without a fresh thumbnail shows meanwhile.
-            i["shot"] = stale(i) and ("failed" if key in _done or not can_shoot else "pending")
+            i["shot"] = stale(i) and ("pending" if can_shoot and key[:-1] not in _done
+                                      else "failed")
+            if key not in _tried and (i["shot"] == "pending"
+                                      or (describe and not i["description"])):
+                _tried.add(key)
+                _pending.append(i | {"describe": describe, "then": then, "key": key})
         if _pending and _worker is None:
             _worker = threading.Thread(target=_work, args=(root, web), daemon=True,
                                        name="scratch-sidecars")
@@ -115,7 +118,7 @@ def _work(root: Path, web: Path) -> None:
                         return
                     item = _pending.pop(0)
                     moves = _moves[item["name"]]
-                for step in (_thumbnail, _description):
+                for step in (_thumbnail, _description, _then):
                     try:  # each on its own: one failing must stop neither the other nor the queue
                         step(root, f"{base}/{item['href']}", item)
                     except Exception:
@@ -123,7 +126,7 @@ def _work(root: Path, web: Path) -> None:
                                        exc_info=True)
                 with _lock:  # a folder archived or restored meanwhile was not worked: ask again
                     moved = _moves[item["name"]] != moves
-                    (_tried.discard if moved else _done.add)(_version(item))
+                    _tried.discard(item["key"]) if moved else _done.add(_version(item))
     finally:  # however it ended (serving() could not bind, say), never a dead worker
         with _lock:  # that would keep queue() from starting the next
             if _worker is threading.current_thread():
@@ -190,7 +193,9 @@ def serving(root: Path, web: Path):
     """A loopback listener for the renderer that serves scratch alone: through the daemon,
     a page could frame, or navigate itself to, the API, and the shot would publish it."""
     server = _Server(("127.0.0.1", 0), partial(_Static, directory=str(root), web=web))
-    threading.Thread(target=server.serve_forever, daemon=True, name="scratch-static").start()
+    # A short poll: shutdown() waits for it, and the default half second held every worker.
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True,
+                     name="scratch-static").start()
     try:
         yield f"http://127.0.0.1:{server.server_port}/scratch"
     finally:
@@ -204,13 +209,17 @@ def _thumbnail(root: Path, url: str, item: dict) -> None:
         shoot(url, root / item["name"] / "thumb.webp", root, item["updated"], item["inode"])
 
 
+def _then(_root: Path, _url: str, item: dict) -> None:
+    item["then"](item)
+
+
 def _description(root: Path, _url: str, item: dict) -> None:
     folder = root / item["name"]
     if item["describe"] and not item["description"] and not describe(
             folder / "meta.json", item["page"], item["title"], root,
             item["inode"]) and llm.backing_off():
         with _lock:  # the model is out, not the page at fault: ask again later
-            _tried.discard(_version(item))
+            _tried.discard(item["key"])
 
 
 def _isolated(exe: str, profile: str, url: str) -> list[str]:
@@ -222,6 +231,36 @@ def _isolated(exe: str, profile: str, url: str) -> list[str]:
             f"--proxy-bypass-list=<-loopback>;{urlsplit(url).netloc}"]
 
 
+@cache
+def _orphanless() -> bool:
+    """Whether setpriv (util-linux, so Linux) can have the kernel kill the shell when this
+    process dies (a test or a server killed mid-shot), which nothing else would ever do."""
+    with suppress(OSError, subprocess.TimeoutExpired):
+        return subprocess.run(["setpriv", "--pdeathsig", "KILL", "--", "true"],
+                              capture_output=True, check=False, timeout=5).returncode == 0
+    return False
+
+
+@contextmanager
+def _shell(argv: list[str], **popen):
+    """The headless shell running `argv`, killed on the way out with every helper it started,
+    which share its new session: a timeout or error would otherwise leave them running. Its
+    helpers quit on their own once it is gone, so only it need die with this process: armed,
+    then started only if this is still its parent (not if it died before the arming). No
+    session bus: each launch asks the desktop portal for the network status, and some portals
+    (xdg-desktop-portal before 1.21.1) keep a little state for every caller, forever."""
+    tied = ["setpriv", "--pdeathsig", "KILL", "--", "sh", "-c",
+            f'[ "$PPID" = {os.getpid()} ] && exec "$@"', "sh"] if _orphanless() else []
+    with subprocess.Popen([*tied, *argv], start_new_session=True, **popen,
+                          env={**os.environ, "DBUS_SESSION_BUS_ADDRESS": "disabled:"}) as proc:
+        try:
+            yield proc
+        finally:
+            with suppress(ProcessLookupError):  # all gone already
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+
+
 def _served(url: str, timeout: float = 10) -> bool:
     """Served, or the shot would be of the browser's error page (a 404 raises too)."""
     try:
@@ -231,25 +270,26 @@ def _served(url: str, timeout: float = 10) -> bool:
     return True
 
 
-def render(url: str) -> bytes | None:
+def render(url: str, timeout: float = 60) -> bytes | None:
     """`url` as a PNG at VIEWPORT; None when it cannot be drawn."""
     if not (exe := browser()) or not _served(url):
         return None
-    with tempfile.TemporaryDirectory(prefix="tmux-rc-thumb-") as profile:
+    with tempfile.TemporaryDirectory(prefix="tmux-rc-thumb-",  # as in whole()
+                                     ignore_cleanup_errors=True) as profile:
         png = Path(profile) / "shot.png"
         try:
-            run = subprocess.run([*_isolated(exe, profile, url),
-                                  "--window-size={},{}".format(*VIEWPORT),
-                                  "--virtual-time-budget=3000", f"--screenshot={png}", url],
-                                 capture_output=True, text=True, timeout=60, check=False)
+            with _shell([*_isolated(exe, profile, url), "--window-size={},{}".format(*VIEWPORT),
+                         "--virtual-time-budget=3000", f"--screenshot={png}", url],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True) as proc:
+                err = proc.communicate(timeout=timeout)[1]
         except (OSError, subprocess.TimeoutExpired):
             return None
         if png.is_file():
             return png.read_bytes()
         # Say why, or every card just reads "No preview" (a sandbox AppArmor forbids, say:
         # docs/scratch.md, "Thumbnails").
-        logger.warning("Scratch thumbnail browser drew nothing (exit %s): %s", run.returncode,
-                       (run.stderr.strip().splitlines() or ["no output"])[-1][:300])
+        logger.warning("Scratch thumbnail browser drew nothing (exit %s): %s", proc.returncode,
+                       (err.strip().splitlines() or ["no output"])[-1][:300])
         return None
 
 
@@ -282,12 +322,13 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
     if not (exe := browser()) or not _served(url, timeout / 4):
         return None
     # The shell's helpers may still be writing the profile when it is removed: no error then.
-    with tempfile.TemporaryDirectory(prefix="tmux-rc-shot-", ignore_cleanup_errors=True) as profile:
-        proc = None
+    with (tempfile.TemporaryDirectory(prefix="tmux-rc-shot-",
+                                      ignore_cleanup_errors=True) as profile,
+          ExitStack() as shell):  # left (the shell killed) before the profile is removed
         try:
-            proc = subprocess.Popen([*_isolated(exe, profile, url), "--remote-debugging-port=0",
-                                     "about:blank"], stdout=subprocess.DEVNULL,
-                                    stderr=subprocess.DEVNULL, start_new_session=True)
+            proc = shell.enter_context(_shell([*_isolated(exe, profile, url),
+                                               "--remote-debugging-port=0", "about:blank"],
+                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
             port = Path(profile) / "DevToolsActivePort"  # the shell writes it once listening
             while not port.is_file() or len(port.read_text().split()) < 2:
                 if time.monotonic() > deadline or proc.poll() is not None:  # or it died
@@ -307,8 +348,12 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
 
                 target = call("Target.createTarget", url="about:blank")["targetId"]
                 tab = call("Target.attachToTarget", targetId=target, flatten=True)["sessionId"]
-                call("Emulation.setDeviceMetricsOverride", tab, width=size[0], height=size[1],
-                     deviceScaleFactor=scale, mobile=False)  # laid out as in a frame: no 980px page
+
+                def window(height):  # laid out as in a frame: no 980px page
+                    call("Emulation.setDeviceMetricsOverride", tab, width=size[0], height=height,
+                         deviceScaleFactor=scale, mobile=False)
+
+                window(size[1])
                 call("Emulation.setEmulatedMedia", tab, features=[
                     {"name": "prefers-color-scheme", "value": "dark" if dark else "light"}])
                 call("Page.navigate", tab, url=url)
@@ -320,19 +365,29 @@ def whole(url: str, size: tuple[int, int], scale: int, *, dark: bool,
                         return None
                     time.sleep(0.1)
                 time.sleep(0.5)  # what the page draws once loaded (a chart, a fetch-free table)
+
+                def layout():  # every element's place, two frames on (a resize drawn)
+                    return call("Runtime.evaluate", tab, awaitPromise=True, returnByValue=True,
+                                expression="new Promise(r => requestAnimationFrame(() => "
+                                "requestAnimationFrame(() => r(JSON.stringify([...document."
+                                "querySelectorAll('*')].map(e => e.getBoundingClientRect()))))))"
+                                )["result"]
+
                 height = math.ceil(call("Page.getLayoutMetrics", tab)["cssContentSize"]["height"])
                 drawn = min(height, MAX_HEIGHT)
-                png = call("Page.captureScreenshot", tab, format="png", captureBeyondViewport=True,
+                # A window as tall as the shot: captureBeyondViewport left what an iframe draws
+                # blank or half-painted in most shots. Unless that moves anything (a 100vh
+                # section): then back to its own window, and beyond it.
+                before = layout()
+                window(drawn)
+                if vh := layout() != before:
+                    window(size[1])
+                png = call("Page.captureScreenshot", tab, format="png", captureBeyondViewport=vh,
                            clip={"x": 0, "y": 0, "width": size[0], "height": drawn,
                                  "scale": min(1, MAX_PIXELS / (drawn * scale))})
                 return base64.b64decode(png["data"]), drawn, height
         except (OSError, TimeoutError, WebSocketException, KeyError, ValueError):
             return None
-        finally:  # the shell and its helpers, which share its new session
-            if proc:
-                with suppress(ProcessLookupError):  # all gone already
-                    os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
 
 
 def capture(root: Path, web: Path, name: str, view: str, size: tuple[int, int], scale: int, *,
@@ -359,14 +414,58 @@ class _Text(HTMLParser):
         self.hidden, self.parts = 0, []
 
     def handle_starttag(self, tag, _attrs):
+        self.parts.append(" ")  # an element boundary separates; a chunk boundary does not
         self.hidden += tag in self.HIDDEN
 
     def handle_endtag(self, tag):
+        self.parts.append(" ")
         self.hidden -= tag in self.HIDDEN and self.hidden > 0
+
+    def feed(self, data):
+        super().feed(data)
+        self.parts = [re.sub(r"\s+", " ", "".join(self.parts))]  # each chunk scanned once
+        if self.cdata_elem in self.HIDDEN:  # all it holds is script or style: keep only a
+            tail = re.search(r"<(/[a-zA-Z]*\s*)?\Z", self.rawdata)  # closing tag begun
+            self.rawdata = re.sub(r"\s+", " ", tail.group()) if tail else ""
 
     def handle_data(self, data):
         if not self.hidden:
             self.parts.append(data)
+
+    def text(self) -> str:
+        return " ".join("".join(self.parts).split())
+
+
+def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[str, bool] | None:
+    """A page's readable text, at most `chars`, and whether there was more it left out: a
+    Markdown page as written (or, without `markup`, what it renders to), an HTML page's
+    visible text, nothing for any other file. None for one not really in scratch."""
+    if not scratch.inside(page, root):
+        return None
+    parser, more = _Text(), False
+    if page.suffix == ".md" and markup:
+        with page.open(errors="replace") as f:
+            return f.read(chars), bool(f.read(1))
+    if page.suffix == ".md":
+        parser.feed(scratch_markdown.render(page)[1])
+    elif page.suffix in (".html", ".htm"):  # read on past a big inline script to its text,
+        with page.open(errors="replace") as f:  # not past a tag or comment open for megabytes
+            while (len(parser.text()) <= chars and len(parser.rawdata) < 1 << 20
+                   and (chunk := f.read(65536))):
+                parser.feed(chunk)
+            more = bool(f.read(1))
+    if not more:
+        parser.close()  # flushes what it held back for a tag that might still be coming
+    seen = parser.text()
+    return seen[:chars], more or len(seen) > chars
+
+
+def visible(source: str) -> str:
+    """The words Markdown renders to, as a page's: no link's address, no comment."""
+    parser = _Text()
+    parser.feed(scratch_markdown.convert(source)[1])
+    parser.close()
+    return parser.text()
 
 
 def describe(meta: Path, page: Path, title: str, root: Path, inode: int = 0) -> str | None:
@@ -374,20 +473,13 @@ def describe(meta: Path, page: Path, title: str, root: Path, inode: int = 0) -> 
     generated. Never over a description already there, nor into a meta.json that is
     unreadable or a symlink: those are the agent's to fix. With `inode`, only while its
     folder is still that one (scratch.annotate)."""
-    if not scratch.inside(page, root):
+    if (found := text(page, root, 4000, markup=False)) is None:
         return None
-    parser, html = _Text(), ""
-    if page.suffix == ".md":  # what it renders to, not its markup
-        html = scratch_markdown.render(page)[1]
-    elif page.suffix in (".html", ".htm"):
-        with page.open(errors="replace") as f:
-            html = f.read(524288)
-    parser.feed(html)
-    text = " ".join(" ".join(parser.parts).split())[:4000]
+    body = found[0]
     sentence = llm.one_sentence(
         "Describe this web page in ONE short sentence (under 20 words) for a gallery of "
         f'previews: what it shows, starting with the subject (never "This page"). Plain '
-        f"text.\nTitle: {title}\n\n{text}")
+        f"text.\nTitle: {title}\n\n{body}")
     if not (sentence and scratch.annotate(meta, root, "description", sentence, inode)):
         return None
     return sentence

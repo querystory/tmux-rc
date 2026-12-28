@@ -42,7 +42,9 @@ neighbours:
 The glyphs are Lucide's, the same set the app's chrome uses: the tmux-rc mark itself for the
 sessions home, terminal for a pane, layout-dashboard, activity, gauge, list-todo, network and
 history for the dashboard and its views, files for the scratch gallery and file-text for a
-scratch page.
+scratch page. A page open in the app's viewer is named in the title by its own title, and its
+icon draws the page's `meta.json` icon where the app ships that glyph (as its pin in the menu
+does), else file-text: several pages open in tabs then read apart.
 
 Host colours were dropped after the mock. A hashed colour means nothing until you learn which
 host it stands for, it spends the one colour slot the state dot leans on, and a palette that

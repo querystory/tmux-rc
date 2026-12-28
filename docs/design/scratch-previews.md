@@ -35,11 +35,19 @@ its session id is written into the folder's `meta.json`, marked `generated` like
 description: the search runs once per folder, not once per daemon restart, which had made
 the first visit after each restart take seconds. A miss is remembered in memory only and
 retried after ten minutes, because agent-history indexes a session some time after it
-starts. The page stays under the scratch sandbox like every
-other `/scratch/` response: one policy for the whole prefix is easier to trust than an
-exception for one path. That costs it the app's saved theme (no `localStorage` in an
-opaque origin), so it follows the system's, and it inlines the app's colour tokens rather
-than loading the stylesheet with the viewer's cookie.
+starts, but only for a day: a folder still unclaimed by then never will be, and retrying
+it grepped weeks of transcripts for seconds every ten minutes. No page waits for the
+search: it runs in the background and the open gallery reloads once it finds an author,
+since on a busy machine it held a blank gallery for a minute to label a few cards. Until
+then a pane that may not be the writer's (Codex's shared daemon names one) is not shown
+as if it were. What
+cannot take a partial answer still waits: the viewer's message box (a message sent to the
+wrong agent costs more), a pane's Links (kept a minute) and Live (told once a connection).
+The page stays under the scratch sandbox like every other `/scratch/` response: one policy
+for the whole prefix is easier to trust than an exception for one path. That costs it the
+app's saved theme (no `localStorage` in an opaque origin), so it follows the system's, and
+it inlines the app's colour tokens rather than loading the stylesheet with the viewer's
+cookie.
 
 **Thumbnails and descriptions are sidecar files, made in the background.** A gallery of
 titles alone made people open pages to remember what they were, so each card has a
@@ -80,7 +88,26 @@ card opens over the whole app in a viewer, a fresh frame under a slim bar. This 
 over a new tab because an installed phone app has no tab strip to come back from. The
 viewer's own frame can't drive the app, and the daemon's CSP sandboxes it as it does every
 scratch page. The bar keeps "Open in browser", a plain link, for a page that wants a whole
-window. Other links in the gallery still open a tab, so the gallery's frame only ever holds
+window.
+
+A page opened in a tab of its own, as an agent's link usually is, is sent to the viewer
+rather than shown bare. The viewer is where the app's chrome lives, the message bar and the
+notices, and keeping that chrome outside the sandboxed page means only the agent's content
+is sandboxed. The alternative, notifying from the placeholder, needed that page out of the
+sandbox (browsers never grant notifications to an opaque origin) and ran a second way of
+saying a page landed beside the push. Now one event says it: the daemon's Ready, which goes
+out as the push and, in the same words, to every open app as news on its state poll. The
+redirect only applies to a browser's top-level navigation, so an agent checking its page
+with curl still gets the page, a frame still gets the page, and "Open in browser" marks
+its link `?bare` to stay a plain tab. The redirect names the page in the app's query, not
+its fragment: a browser keeps a link's own `#section` across a redirect only when the new
+address has none, and the app moves it onto the page it opens.
+
+A page in progress, or one being updated, reloads itself as it changes. The viewer otherwise
+denies script to every document after a frame's first, so that only the page it opened can
+ask to send a message. The reload script says the page is one, and the viewer answers its reloads
+with a fresh frame at the page it opened. That stays safe: whatever a page claims, the
+fresh frame loads the address the viewer chose, never where the page went. Other links in the gallery still open a tab, so the gallery's frame only ever holds
 the gallery. On a phone the gallery drops the app's page head and runs under the tab bar,
 and its own filter row carries Grid/List. A strip down the left edge is kept for the
 app's swipe back, because touches inside a frame never reach the app.
@@ -99,12 +126,25 @@ or a dot name) and refuses a `.archive` that is a link. It raises the Delete con
 itself, so a page that got into the gallery's frame could at worst archive something,
 which can be undone.
 
+**The daemon keeps the gallery drawn, and saved.** Drawing it means finding who made each
+of hundreds of pages, seconds of work, so the daemon draws it ahead of any visit, again
+when what it shows changes and every five minutes for what it cannot see change. Each drawn page is saved beside tmux-rc's state, so the
+first visit after a restart doesn't wait for the first draw either. The saved copy is
+served only under the same tmux server, since another one reuses the pane ids its cards
+link; otherwise that first visit waits for the draw. For those seconds it may be stale; the fresh draw changes the tag (below), so an open
+copy reloads to it.
+
 **The open gallery checks for changes, by image.** A gallery left open used to miss a
 folder made after it loaded. Its sandbox forbids fetch, so it can't make a conditional
-request. Instead it loads `?seen=<its listing's tag>` as an image every five seconds while
-on screen. The answer is a pixel only when the listing changed, and the page then
-reloads. The tag hashes each folder's name, newest file, whether it is in progress, and
-its thumbnail, so a reload means there is something new to see. Giving the gallery
+request. Instead it loads `?seen=<its tag>` as an image every five seconds while on
+screen. The answer is a pixel only when the tag changed, and the page then reloads. The
+main gallery's tag is the hash of the page the daemon keeps drawn; the archive's hashes
+each folder's name, newest file, whether it is in progress, and its thumbnail. Either way
+a reload means there is something new to see. A page in progress
+changes the tag when it stops, read from the panes as its card is. It used to change
+the tag every minute instead, to catch the stop whenever it came. Some page is nearly
+always being made or revised, and three abandoned ones counted forever, so every open
+gallery reloaded about once a minute. Giving the gallery
 fetches was rejected. It would need CORS for the opaque origin, which every agent page
 shares, or the app's own origin for a page that renders agent-written text. A push
 channel was rejected too: the daemon only notices scratch changes on a ten-second scan,

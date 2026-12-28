@@ -5,11 +5,10 @@ instant a pane switch / add / activity change happens instead of on a fixed inte
 import asyncio
 import json
 
+import pytest
+
+from openbus import watcher as watcher_mod
 from openbus.watcher import Watcher
-
-
-def _run(coro):
-    return asyncio.run(coro)
 
 
 def _states(*panes):
@@ -37,79 +36,42 @@ def test_version_bumps_only_on_deck_change():
     assert w.state_version() == 3
 
 
-def test_session_focus_flip_bumps_version():
+@pytest.mark.parametrize(("before", "after", "bumps"), [
     # A focus move WITHIN one session (session_active flips pane) must wake the long
     # poll — it's what the phone follows across multiple attached sessions, where the
     # global tmux_active may not move at all.
-    w = Watcher(target=None)
-    w._bump_state_if_changed(_states({**A, "session_active": True}, {**B, "session_active": False}))
-    v = w.state_version()
-    w._bump_state_if_changed(_states({**A, "session_active": False}, {**B, "session_active": True}))
-    assert w.state_version() == v + 1
-
-
-def test_offer_only_change_bumps_version():
+    pytest.param(({"session_active": True}, {"session_active": False}),
+                 ({"session_active": False}, {"session_active": True}), 1, id="session focus"),
     # The watcher re-reads offers on a screen it does not reparse ("10s" -> "20s").
-    w = Watcher(target=None)
-    w._bump_state_if_changed(_states({**A, "offers": ["! timeout 10s make deploy"]}))
-    v = w.state_version()
-    w._bump_state_if_changed(_states({**A, "offers": ["! timeout 20s make deploy"]}))
-    assert w.state_version() == v + 1
-
-
-def test_window_renumber_bumps_version():
+    pytest.param(({"offers": ["! timeout 10s make deploy"]},),
+                 ({"offers": ["! timeout 20s make deploy"]},), 1, id="offer only"),
     # Moving/closing windows renumbers the survivors while their content sits still;
     # the phone renders those numbers (and session headers), so the version must bump.
-    w = Watcher(target=None)
-    w._bump_state_if_changed(_states({**A, "session": "gtm", "window_index": "3"}))
-    v = w.state_version()
-    w._bump_state_if_changed(_states({**A, "session": "gtm", "window_index": "2"}))
-    assert w.state_version() == v + 1
-
-
-def test_recycled_pane_id_bumps_version():
+    pytest.param(({"session": "gtm", "window_index": "3"},),
+                 ({"session": "gtm", "window_index": "2"},), 1, id="window renumbered"),
     # tmux reuses %N: a new pane that matches the old one field for field is still a new
     # incarnation, and the phone keeps a killed pane hidden until it sees the new birth.
-    w = Watcher(target=None)
-    w._bump_state_if_changed(_states({**A, "birth": "100"}))
-    v = w.state_version()
-    w._bump_state_if_changed(_states({**A, "birth": "200"}))
-    assert w.state_version() == v + 1
-
-
-def test_live_frame_churn_does_not_bump():
+    pytest.param(({"birth": "100"},), ({"birth": "200"},), 1, id="recycled pane id"),
     # Fields not in the deck fingerprint (a frame hash, cost, etc.) must NOT bump the
     # version — that churn is /api/live's concern, not the deck hold's.
-    w = Watcher(target=None)
-    w._bump_state_if_changed(_states(A))
-    v = w.state_version()
-    w._bump_state_if_changed(_states({**A, "frame_hash": "abc", "cost": 1.23}))
-    assert w.state_version() == v
-
-
-def test_cwd_change_wakes_state_consumers_without_a_screen_change():
-    w = Watcher(target=None)
-    w._bump_state_if_changed(_states({**A, "cwd": "/repo/first"}))
-    version = w.state_version()
-    w._bump_state_if_changed(_states({**A, "cwd": "/repo/second"}))
-    assert w.state_version() == version + 1
-
-
-def test_fingerprint_distinguishes_none_from_literal_none():
+    pytest.param(({},), ({"frame_hash": "abc", "cost": 1.23},), 0, id="live frame churn"),
+    pytest.param(({"cwd": "/repo/first"},), ({"cwd": "/repo/second"},), 1, id="cwd"),
     # A field flipping between None and the literal string "None" IS a change and must
     # bump — the fingerprint must not coerce them together (the f-string-join bug).
+    pytest.param(({"title": None},), ({"title": "None"},), 1, id="None and 'None'"),
+])
+def test_what_bumps_the_version(before, after, bumps):
     w = Watcher(target=None)
-    w._bump_state_if_changed(_states({**A, "title": None}))    # version 1
-    w._bump_state_if_changed(_states({**A, "title": "None"}))  # real change → bump
-    assert w.state_version() == 2
+    for deck, version in ((before, 1), (after, 1 + bumps)):
+        w._bump_state_if_changed([{**card, **more}
+                                  for card, more in zip((A, B), deck, strict=False)])
+        assert w.state_version() == version
 
 
 def test_fast_active_check_ignores_none_focus(monkeypatch):
     # A transient tmux error makes active_pane_id() return None. The fast check must NOT
     # treat that as "no pane focused" and clear tmux_active on every card (which would
     # bump the version and drop the UI's active selection) — it should bail unchanged.
-    from openbus import watcher as watcher_mod
-
     w = Watcher(target=None)
     w.states = _states({**A, "tmux_active": True}, {**B, "tmux_active": False})
     w._bump_state_if_changed(w.states)
@@ -170,7 +132,7 @@ def test_transition_to_empty_deck_bumps():
 def test_wait_returns_immediately_when_already_ahead():
     w = Watcher(target=None)
     w._bump_state_if_changed(_states(A))  # version 1
-    got = _run(asyncio.wait_for(w.wait_for_state_change(0, timeout=5), timeout=1))
+    got = asyncio.run(asyncio.wait_for(w.wait_for_state_change(0, timeout=5), timeout=1))
     assert got == 1  # client behind → return at once, no hold
 
 
@@ -185,7 +147,7 @@ def test_wait_wakes_on_bump():
         w._bump_state_if_changed(_states({**A, "tmux_active": False}))  # version 2 → wake
         return await asyncio.wait_for(waiter, timeout=1)
 
-    assert _run(scenario()) == 2
+    assert asyncio.run(scenario()) == 2
 
 
 def test_wait_no_missed_wakeup_when_bump_lands_before_wait():
@@ -203,13 +165,13 @@ def test_wait_no_missed_wakeup_when_bump_lands_before_wait():
         # Even with a tiny timeout, we should return immediately with version 2.
         return await asyncio.wait_for(w.wait_for_state_change(1, timeout=0.2), timeout=1)
 
-    assert _run(scenario()) == 2
+    assert asyncio.run(scenario()) == 2
 
 
 def test_wait_times_out_when_nothing_changes():
     w = Watcher(target=None)
     w._bump_state_if_changed(_states(A))  # version 1
-    got = _run(asyncio.wait_for(w.wait_for_state_change(1, timeout=0.2), timeout=1))
+    got = asyncio.run(asyncio.wait_for(w.wait_for_state_change(1, timeout=0.2), timeout=1))
     assert got == 1  # timed out → current version unchanged
 
 

@@ -1,11 +1,14 @@
 """Startup visibility is independent of slow parsers. No real tmux or model calls."""
 
 import asyncio
+import subprocess
 import threading
 import time
+from unittest.mock import Mock
 
 import pytest
 
+from openbus import llm
 from openbus import watcher as W
 
 
@@ -158,6 +161,12 @@ def test_later_ticks_keep_classified_state_until_replacement(inventory, monkeypa
     assert w.state_version() == version
 
 
+def _opened(tool="node"):
+    """The pane of a window opened mid-session, beside the inventory's two."""
+    return W.tmux.Pane("work", "2", "agent-2", "0", "%2", tool, "Task 2",
+                       pid="102", window_active="0", pane_active="0")
+
+
 def _parser(w):
     """Stand in for _tick_pane INCLUDING its side effect: a real parse caches the state
     it returns (_tick_pane's last line), and the prepublish's carry-over reads that
@@ -214,14 +223,15 @@ def test_new_pane_is_visible_before_it_is_classified(inventory, monkeypatch):
     presence-before-parse guarantee startup gets."""
     w, panes = inventory
     _classified(w, monkeypatch, panes)
-    panes.append(W.tmux.Pane("work", "2", "agent-2", "0", "%2", "node", "Task 2",
-                             pid="102", window_active="0", pane_active="0"))
+    panes.append(_opened("claude"))
 
     def while_blocked():
-        # The new pane is already published, with identity, awaiting classification.
+        # The new pane is already published, with identity, awaiting classification:
+        # the agent its process proves, but no activity until the model reads it.
         assert [s["pane_id"] for s in w.states] == ["%0", "%1", "%2"]
         new = w.states[-1]
         assert new["activity"] == "unknown" and new["label"] == panes[-1].label
+        assert new["tool"] == "claude"
         # ...and the panes already classified did NOT flicker back to unknown.
         assert [s["activity"] for s in w.states[:2]] == ["idle", "idle"]
 
@@ -241,8 +251,7 @@ def test_new_pane_does_not_reset_the_other_cards(inventory, monkeypatch):
     w._events_seq.update({"%0": 7, "%1": 3})
     _classified(w, monkeypatch, panes)
     assert [s["events_seq"] for s in w.states] == [7, 3]
-    panes.append(W.tmux.Pane("work", "2", "agent-2", "0", "%2", "node", "Task 2",
-                             pid="102", window_active="0", pane_active="0"))
+    panes.append(_opened())
 
     def while_blocked():
         # %1 has not been re-classified yet, so this is the carried-over card itself.
@@ -259,8 +268,7 @@ def test_new_pane_never_prepublishes_an_unconfirmed_ask(inventory, monkeypatch):
     w, panes = inventory
     _classified(w, monkeypatch, panes)
     w._state["%1"] = {**w._state["%1"], "activity": "waiting", "question": {"prompt": "Run?"}}
-    panes.append(W.tmux.Pane("work", "2", "agent-2", "0", "%2", "node", "Task 2",
-                             pid="102", window_active="0", pane_active="0"))
+    panes.append(_opened())
 
     def while_blocked():
         assert w.states[1]["activity"] == "idle" and "question" not in w.states[1]
@@ -291,9 +299,6 @@ def test_recycled_pane_id_does_not_prepublish_the_old_occupant(inventory, monkey
 
 
 def test_failed_pane_tick_does_not_persist_a_partial_inventory(inventory, monkeypatch):
-    import subprocess
-    from unittest.mock import Mock
-
     w, panes = inventory
     w.history = Mock()
     monkeypatch.setattr(W.tmux, "server_uid", lambda **_kwargs: "s")
@@ -320,8 +325,6 @@ def test_failed_pane_tick_does_not_persist_a_partial_inventory(inventory, monkey
 ])
 def test_failed_pane_tick_log_level(inventory, monkeypatch, caplog, code, stderr, level):
     """Only a pane that closed mid-tick is routine; every other tmux failure still warns."""
-    import subprocess
-
     w, panes = inventory
     monkeypatch.setattr(W.tmux, "server_uid", lambda **_kwargs: "s")
 
@@ -336,26 +339,13 @@ def test_failed_pane_tick_log_level(inventory, monkeypatch, caplog, code, stderr
     assert [r.levelname for r in caplog.records if "mid-tick" in r.message] == [level]
 
 
-def test_restarted_server_during_tick_does_not_record_old_panes(inventory, monkeypatch):
-    from unittest.mock import Mock
-
+@pytest.mark.parametrize("server_uid", [
+    Mock(side_effect=["old", "new"]), Mock(side_effect=subprocess.CalledProcessError(124, "tmux")),
+], ids=["restarted during the tick", "unknown"])
+def test_an_uncertain_server_leaves_a_history_gap(inventory, monkeypatch, server_uid):
     w, _ = inventory
     w.history = Mock()
-    monkeypatch.setattr(W.tmux, "server_uid", Mock(side_effect=["old", "new"]))
-    monkeypatch.setattr(w, "_tick_pane", parsed)
-    w._tick()
-    assert w.states
-    w.history.record.assert_not_called()
-
-
-def test_unknown_server_identity_leaves_history_gap(inventory, monkeypatch):
-    import subprocess
-    from unittest.mock import Mock
-
-    w, _ = inventory
-    w.history = Mock()
-    lookup = Mock(side_effect=subprocess.CalledProcessError(124, "tmux"))
-    monkeypatch.setattr(W.tmux, "server_uid", lookup)
+    monkeypatch.setattr(W.tmux, "server_uid", server_uid)
     monkeypatch.setattr(w, "_tick_pane", parsed)
     w._tick()
     assert w.states
@@ -363,8 +353,6 @@ def test_unknown_server_identity_leaves_history_gap(inventory, monkeypatch):
 
 
 def test_unread_screen_records_unknown_without_stopping_history(inventory, monkeypatch):
-    from unittest.mock import Mock
-
     w, _ = inventory
     w.use_llm = False
     w.history = Mock()
@@ -377,8 +365,11 @@ def test_unread_screen_records_unknown_without_stopping_history(inventory, monke
         "pane_id": pane.id, "activity": "idle", "tool": "claude", "parse_ok": pane.id != "%0",
         "subagents": [{"name": "w", "state": "running"}], "agents": 2,
     })  # only %0 goes unread
+    monkeypatch.setattr(W.stale, "check", lambda s, p: {"session_id": "quiet for days"})
     for _ in range(W.PARSE_RETRIES + 2):
         w._tick()
+    # Its last card says idle, but only a pane read this tick can be judged stale.
+    assert [s["pane_id"] for s in w.states if not s["stale"]] == ["%0"]
     # The heartbeat keeps going, with the unread pane as unknown rather than its last card.
     assert w.history.record.call_count == W.PARSE_RETRIES + 2
     recorded, healthy = w.history.record.call_args.args[0]
@@ -439,9 +430,23 @@ def test_failed_pane_collection_reports_stale(inventory, monkeypatch):
     assert w.is_stale()
 
 
+def test_a_slow_classifier_is_not_stale_between_pane_heartbeats(inventory):
+    """A pane read may make two LLM calls: a gap inside two deadlines plus the five-poll
+    margin is a live tick; past it, stalled."""
+    w, _ = inventory
+    limit = 2 * llm._DEADLINE_S + 5 * W.POLL_SECONDS
+    assert limit == W.STALE_AFTER_SECONDS
+    w._last_tick = time.time() - (llm._DEADLINE_S + 5 * W.POLL_SECONDS + 1)  # past one call
+    assert not w.is_stale()
+    w._last_tick = time.time() - (limit - 1)  # still inside two calls plus the margin
+    assert not w.is_stale()
+    w._last_tick = time.time() - limit - 1
+    assert w.is_stale()
+
+
 def test_slow_tick_still_beats_per_pane(inventory, monkeypatch):
     w, _ = inventory
-    w._last_tick = ended = time.time() - 60  # the previous tick ended long ago
+    w._last_tick = ended = time.time() - W.STALE_AFTER_SECONDS - 1  # already past the threshold
     seen = []
 
     def read(pane):  # the second pane checks mid-tick, once the first was read
@@ -513,7 +518,7 @@ def test_a_boot_tick_that_never_finishes_reads_stale(monkeypatch):
         w.start()
         await w._task
         assert not w.is_stale()
-        later = time.time() + 60
+        later = time.time() + W.STALE_AFTER_SECONDS + 1
         monkeypatch.setattr(W.time, "time", lambda: later)
         assert w.is_stale()
 

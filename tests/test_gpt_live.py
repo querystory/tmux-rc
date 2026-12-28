@@ -4,12 +4,15 @@ import asyncio
 import base64
 import json
 from pathlib import Path
+from urllib.parse import urlencode
 
 import pytest
 from fastapi import WebSocketDisconnect
+from fastapi.testclient import TestClient
 
 from openbus import gpt_live as G
 from openbus import live as L
+from openbus import live_record, server
 
 
 class Watcher:
@@ -55,6 +58,23 @@ class Wire:
             yield json.dumps(event)
 
 
+class Connection(Wire):
+    """What websockets.connect opens: `first` is the provider's first message."""
+
+    def __init__(self, first=None):
+        super().__init__()
+        self.first = first or {"type": "session.started"}
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        pass
+
+    async def recv(self):
+        return json.dumps(self.first)
+
+
 class Browser:
     def __init__(self):
         self.messages = []
@@ -74,6 +94,44 @@ async def drain(s):
     """Read a session to its end: the provider's own session.closed, which nothing asked for."""
     with pytest.raises(G.ProviderError, match="session_closed_by_provider"):
         await s.receive()
+
+
+@pytest.fixture
+def connect(monkeypatch):
+    """A keyed OpenAI whose socket is the one given."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+
+    def to(wire):
+        monkeypatch.setattr(G.websockets, "connect", lambda *a, **kw: wire)
+        return wire
+    return to
+
+
+@pytest.fixture
+def app(monkeypatch):
+    """The live-mode routes, turned on, over the fake watcher."""
+    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
+    monkeypatch.setitem(server.app.state._state, "watcher", Watcher())
+    monkeypatch.setattr(L._Meter, "finish", lambda s: None)
+    return TestClient(server.app)
+
+
+@pytest.fixture
+def typed(monkeypatch):
+    """The keys sent to panes, which reach no pane and no telemetry."""
+    keys = []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: keys.append(a))
+    monkeypatch.setattr(L.tmux, "server_uid", lambda: "test")
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **kw: None)
+    return keys
+
+
+async def stop(worker):
+    """Cancel it and the shared handler's delayed refreshes, which would touch the network."""
+    tasks = [worker, *L._tasks]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def response(kind, **fields):
@@ -185,6 +243,36 @@ def test_usage_duration_snapshots_backend_cache_and_duplicate_completion():
     assert usage.seconds == 25 and usage.final
 
 
+def test_a_handoff_and_the_backends_reply_are_recorded_and_end_the_turn(monkeypatch, tmp_path):
+    """A recording shows when the voice handed off and what the backend answered. Live has
+    no spoken turn boundary, so a response with no tool call to continue ends the turn:
+    the audit's turns count what the session did, never 0."""
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.setenv("TMUXRC_LIVE_RECORD", "1")
+    s = session([
+        {"type": "session.delegation.created", "delegation": {"id": "delegation-1"}},
+        response("response.created", response={"id": "r1"}),
+        response("response.output_item.done", item=call()),
+        response("response.completed", response={"id": "r1", "output": []}),
+        response("response.completed", response={"id": "r1", "output": []}),  # repeated
+        response("response.created", response={"id": "r2"}),
+        response("response.output_text.delta", delta="Typed it "),
+        response("response.output_text.delta", delta="in the shell."),
+        response("response.completed", response={"id": "r2", "output": []}),
+    ])
+    s.meter.rec = live_record.start("abcdef01", G.ENTRY)
+    asyncio.run(drain(s))
+    assert s.meter.turns == 1  # the call's continuation is the same turn, a repeat no turn
+    s.meter.rec.close()
+    s.meter.rec.thread.join()
+    [folder] = (tmp_path / "tmux-rc/live-audio").iterdir()
+    events = [json.loads(x) for x in (folder / "events.jsonl").read_text().splitlines()]
+    handoff, first, reply = (e for e in events if e["kind"] in ("handoff", "backend"))
+    assert handoff["provider_event"]["delegation"] == {"id": "delegation-1"}
+    assert (first["text"], reply["text"]) == ("", "Typed it in the shell.")
+    assert reply["outcome"] == "response.completed" and reply["t_ms"] >= handoff["t_ms"]
+
+
 def test_custom_backend_requires_explicit_rates(monkeypatch):
     for name in ("INPUT", "CACHED", "OUTPUT"):
         monkeypatch.delenv(f"TMUXRC_GPT_LIVE_{name}_PER_M", raising=False)
@@ -193,12 +281,8 @@ def test_custom_backend_requires_explicit_rates(monkeypatch):
 
 
 def test_completed_calls_survive_empty_response_output_and_all_results_precede_continue(
-    monkeypatch,
+    monkeypatch, typed,
 ):
-    typed = []
-    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
-    monkeypatch.setattr(L.tmux, "server_uid", lambda: "test")
-    monkeypatch.setattr(L.telemetry, "emit_action", lambda **kw: None)
     monkeypatch.setattr(L.telemetry, "emit_live_turn", lambda **kw: None)
 
     async def run():
@@ -217,12 +301,7 @@ def test_completed_calls_survive_empty_response_output_and_all_results_precede_c
         await drain(s)
         worker = asyncio.create_task(s.execute())
         await asyncio.wait_for(s.ws.continued.wait(), 1)
-        worker.cancel()
-        await asyncio.gather(worker, return_exceptions=True)
-        # Clean up the shared handler's delayed refresh without touching the network.
-        for task in list(L._tasks):
-            task.cancel()
-        await asyncio.gather(*list(L._tasks), return_exceptions=True)
+        await stop(worker)
         return s
 
     s = asyncio.run(run())
@@ -254,12 +333,47 @@ def test_duplicate_tool_call_stops_without_typing():
     async def run():
         s = session()
         s.seen_calls.add("call-1")
-        s.work.put_nowait([call()])
+        s.work.put_nowait(("delegation-1", [call()]))
         with pytest.raises(RuntimeError, match="duplicate input"):
             await s.execute()
         assert not s.ws.sent
 
     asyncio.run(run())
+
+
+def test_a_fleet_snapshot_replaces_the_backends_pane_state_instead_of_piling_up():
+    """Appended, every snapshot stayed in the backend's conversation and each later request
+    re-read them all. Each one now rebuilds its instructions around the panes as they are."""
+    async def run():
+        s = session()
+        for label in ("orchard", "quarry"):
+            s.watcher.digest = lambda label=label: [{"pane_id": "%1", "label": label}]
+            await s.send_context(f"[tmux update] current pane state: {label}")
+        return s.ws.sent
+
+    sent = asyncio.run(run())
+    assert not any(e["type"] == "response.item.create" for e in sent)
+    prompts = [e["session"]["delegation"]["responses"]["instructions"]
+               for e in sent if e["type"] == "session.update"]
+    assert len(prompts) == 2 and all(p.endswith(G.BACKEND_PROMPT) for p in prompts)
+    assert '"quarry"' in prompts[1] and '"orchard"' not in prompts[1]
+
+
+def test_a_repeated_snapshot_still_updates_state_it_does_not_show(monkeypatch):
+    """A scratch page or an inactive pane's screen is in the backend's prompt but not in
+    the snapshot text, so a repeat of that text must still carry a change to either."""
+    pages = iter(["", "orchard-plan"])
+    monkeypatch.setattr(G.live, "_scratch_index", lambda w: next(pages))
+
+    async def run():
+        s = session()
+        for _ in range(2):
+            await s.send_context("[tmux update] current pane state: same")
+        return [e for e in s.ws.sent if e["type"] == "session.update"]
+
+    updates = asyncio.run(run())
+    assert len(updates) == 2
+    assert "orchard-plan" in updates[1]["session"]["delegation"]["responses"]["instructions"]
 
 
 def test_context_is_quiet_bounded_deduplicated_and_backend_keeps_full_screen():
@@ -282,6 +396,44 @@ def test_context_is_quiet_bounded_deduplicated_and_backend_keeps_full_screen():
     assert "no longer present" in hints[1]["content"]
     assert all(e.get("delegation_id") is None for e in hints)
     assert not any(e["type"] == "response.create" for e in s.ws.sent)
+
+
+def test_panes_as_they_stand_at_the_start_are_never_hinted():
+    # A hint per pane on a big fleet froze GPT-Live's captions and buried its instructions.
+    async def run():
+        s = session()
+        await s.send_context("[tmux update] current pane state: a")
+        quiet = list(s.ws.sent)
+        s.watcher.digest = lambda: [*Watcher().digest(), {"pane_id": "%2", "label": "orchard"}]
+        await s.send_context("[tmux update] current pane state: b")
+        return quiet, s.ws.sent[len(quiet):]
+
+    quiet, later = asyncio.run(run())
+    assert not any(e["type"] == "session.thinking.append" for e in quiet)
+    assert [e["content"] for e in later if e["type"] == "session.thinking.append"] == [
+        '[tmux update] ## "orchard" (id=%2) — unknown']
+
+
+def test_an_idle_panes_age_ticking_sends_no_hint_and_each_hint_is_recorded():
+    """Only news reaches the voice: a pane idle a minute longer is not a change. Each hint
+    sent is in the recording, to match against a transcript the provider attributes to
+    the user."""
+    async def run():
+        s = session()
+        events = []
+        s.meter.rec.event = lambda kind, **fields: events.append((kind, fields))
+        pane = {"pane_id": "%1", "label": "orchard tests", "activity": "idle"}
+        for idle, headline in ((120, "waiting"), (180, "waiting"), (240, "tests pass")):
+            s.watcher.digest = lambda idle=idle, headline=headline: [
+                {**pane, "idle_seconds": idle, "headline": headline}]
+            await s.send_context("[tmux update] something")
+        return s, events
+
+    s, events = asyncio.run(run())
+    hints = [e["content"] for e in s.ws.sent if e["type"] == "session.thinking.append"]
+    assert len(hints) == 2 and "tests pass" in hints[1]
+    assert not any("idle for" in h for h in hints)
+    assert [f["text"] for k, f in events if k == "hint"] == hints
 
 
 def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
@@ -309,27 +461,33 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
         ]
     )
     asyncio.run(drain(s))
-    assert [m.get("role") for m in s.browser.messages[:3]] == ["user", "model", "user"]
-    assert s.browser.messages[2]["new_segment"]
-    assert s.browser.messages[3]["sample_rate"] == 16000
+    said = [m for m in s.browser.messages if m["type"] != "user_speaking"]
+    assert [m.get("role") for m in said[:3]] == ["user", "model", "user"]
+    assert said[2]["new_segment"]
+    assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
+    assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
+
+
+def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
+    """GPT-Live sends no event when it is talked over, so the user's captions are the sign: the
+    phone drops only the backlog it holds past what is playing (test_mobile_live_audio)."""
+    said = {"type": "session.input_transcript.delta", "delta": "stop", "start_ms": 0}
+    voice = {"type": "session.output_transcript.delta", "delta": "okay", "start_ms": 0}
+    s = session([said, {"type": "session.output_audio.delta", "delta": "AAA="}, voice,
+                 {**said, "delta": " "}, {**said, "delta": "now"}])
+    asyncio.run(drain(s))
+    assert [m["type"] for m in s.browser.messages] == [  # the voice's own words cue nothing
+        "transcript", "user_speaking", "audio", "transcript", "transcript", "transcript",
+        "user_speaking"]
 
 
 @pytest.mark.parametrize("disconnected", [False, True])
-def test_stop_or_phone_disconnect_collects_final_usage(monkeypatch, disconnected):
-    class Connection(Wire):
+def test_stop_or_phone_disconnect_collects_final_usage(connect, disconnected):
+    class Closing(Connection):
         def __init__(self):
             super().__init__()
             self.closed = asyncio.Event()
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def recv(self):
-            return json.dumps({"type": "session.started"})
 
         async def send(self, data):
             await super().send(data)
@@ -346,50 +504,48 @@ def test_stop_or_phone_disconnect_collects_final_usage(monkeypatch, disconnected
                 raise WebSocketDisconnect
             return {"action": "stop"}
 
-    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    wire = Connection()
-    monkeypatch.setattr(G.websockets, "connect", lambda *a, **kw: wire)
+    wire = connect(Closing())
     meter = L._Meter("test", "test", G.ENTRY)
+
+    client = Client()
 
     async def run():
         try:
-            await G.run_session(Client(), Watcher(), meter)
+            await G.run_session(client, Watcher(), meter)
         except WebSocketDisconnect:
             assert disconnected
 
     asyncio.run(run())
+    # GPT-Live sends no interruption event: the phone is told to stop its own voice.
+    assert {"type": "status", "status": "listening", "frame_ms": 40,
+            "talk_over": "phone"} in client.messages
     assert meter.usage.final and meter.usage.seconds == 10
     assert wire.sent[0]["type"] == "session.start"
+    assert wire.sent[0]["session"]["model"] == "gpt-live-1.2"  # not just the label
     assert wire.sent[-1]["type"] == "session.close"
     assert meter.model.backend == "openai"
 
 
-def test_picker_key_gating_and_route_selection(monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from openbus import server
-
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
+def test_picker_key_gating_and_route_selection(monkeypatch, app):
+    entry = G.ENTRY
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    assert all(m["label"] != G.LABEL for m in server.get_version()["live_models"])
+    assert all(m["label"] != entry.label for m in server.get_version()["live_models"])
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    assert any(m["label"] == G.LABEL for m in server.get_version()["live_models"])
+    assert any(m["label"] == entry.label for m in server.get_version()["live_models"])
     called = []
 
-    async def run(*args):
-        called.append("gpt")
+    async def run(browser, watcher, meter):
+        called.append(meter.model)
 
     monkeypatch.setattr(G, "run_session", run)
-    monkeypatch.setitem(server.app.state._state, "watcher", Watcher())
-    monkeypatch.setattr(L._Meter, "finish", lambda s: None)
     with (
-        TestClient(server.app).websocket_connect(
-            "/api/live-mode?model=GPT-Live%201"
+        app.websocket_connect(
+            "/api/live-mode?" + urlencode({"model": entry.label})
         ) as ws,
         pytest.raises(WebSocketDisconnect),
     ):
         ws.receive_json()
-    assert called == ["gpt"]
+    assert called == [entry]  # the adapter, carrying the model id the user picked
 
 
 @pytest.mark.parametrize("error,expected", [
@@ -404,21 +560,9 @@ def test_provider_errors_expose_only_sanitized_code(error, expected):
     assert not s.ws.sent
 
 
-def test_startup_error_preserves_code(monkeypatch):
-    class Connection(Wire):
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def recv(self):
-            return json.dumps({"type": "error", "error": {
-                "code": "model_not_found", "message": "private context",
-            }})
-
-    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    monkeypatch.setattr(G.websockets, "connect", lambda *a, **kw: Connection())
+def test_startup_error_preserves_code(connect):
+    connect(Connection({"type": "error", "error": {
+        "code": "model_not_found", "message": "private context"}}))
     with pytest.raises(G.ProviderError, match=r"^GPT-Live: model_not_found$"):
         asyncio.run(G.run_session(Browser(), Watcher(), L._Meter("test", "test", G.ENTRY)))
 
@@ -428,24 +572,15 @@ def test_startup_error_preserves_code(monkeypatch):
 # label, only when its key is present. The safety property these cases were written for is
 # unchanged — a pick the server never offered must not open a session.
 @pytest.mark.parametrize("selection,key", [
-    (G.LABEL, False),          # GPT-Live with no key: offered by neither source
+    (G.ENTRY.label, False),          # GPT-Live with no key: offered by neither source
     ("No Such Model", False),  # a label from neither source
     ("No Such Model", True),
 ])
-def test_unavailable_model_never_connects(monkeypatch, selection, key):
-    from urllib.parse import urlencode
-
-    from fastapi.testclient import TestClient
-
-    from openbus import server
-
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
+def test_unavailable_model_never_connects(monkeypatch, app, selection, key):
     if key:
         monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
     else:
         monkeypatch.delenv("OPENAI_API_KEY", raising=False)
-    monkeypatch.setitem(server.app.state._state, "watcher", Watcher())
-    monkeypatch.setattr(L._Meter, "finish", lambda s: None)
 
     async def unexpected(*args):
         pytest.fail("Unavailable model must not connect")
@@ -458,27 +593,20 @@ def test_unavailable_model_never_connects(monkeypatch, selection, key):
     url = "/api/live-mode?" + urlencode({"model": selection})
     with (
         pytest.raises(WebSocketDisconnect) as refused,
-        TestClient(server.app).websocket_connect(url) as ws,
+        app.websocket_connect(url) as ws,
     ):
         ws.receive_json()
     assert refused.value.code == 1008
 
 
-def test_provider_diagnostic_reaches_browser(monkeypatch):
-    from fastapi.testclient import TestClient
-
-    from openbus import server
-
-    monkeypatch.setenv("TMUXRC_LIVE_MODE", "1")
+def test_provider_diagnostic_reaches_browser(monkeypatch, app):
     monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    monkeypatch.setitem(server.app.state._state, "watcher", Watcher())
-    monkeypatch.setattr(L._Meter, "finish", lambda s: None)
 
     async def fail(*args):
         raise G.ProviderError({"error": {"code": "invalid_api_key", "message": "private context"}})
 
     monkeypatch.setattr(G, "run_session", fail)
-    with TestClient(server.app).websocket_connect("/api/live-mode?model=GPT-Live%201") as ws:
+    with app.websocket_connect("/api/live-mode?model=GPT-Live%201.2") as ws:
         assert ws.receive_json() == {"type": "error", "message": "GPT-Live: invalid_api_key"}
 
 
@@ -486,21 +614,17 @@ def test_provider_diagnostic_reaches_browser(monkeypatch):
     (401, "invalid_api_key"), (403, "permission_denied"), (404, "endpoint_not_found"),
     (429, "rate_limit_exceeded"), (503, "handshake_failed"),
 ])
-def test_http_handshake_error_is_sanitized(monkeypatch, status, code):
+def test_http_handshake_error_is_sanitized(connect, status, code):
     from websockets.datastructures import Headers
     from websockets.http11 import Response
 
-    class Connection:
+    class Refused(Connection):
         async def __aenter__(self):
             raise G.websockets.exceptions.InvalidStatus(
                 Response(status, "private reason", Headers(), body=b"private body")
             )
 
-        async def __aexit__(self, *args):
-            pass
-
-    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    monkeypatch.setattr(G.websockets, "connect", lambda *a, **kw: Connection())
+    connect(Refused())
     with pytest.raises(G.ProviderError, match=r"^GPT-Live: " + code + "$"):
         asyncio.run(G.run_session(Browser(), Watcher(), L._Meter("test", "test", G.ENTRY)))
 
@@ -518,7 +642,7 @@ def test_full_tool_queue_reports_overload_without_running_more_actions():
         response("response.completed", response={"id": "r1", "output": []}),
     ])
     for _ in range(s.work.maxsize):
-        s.work.put_nowait([call()])
+        s.work.put_nowait(("delegation-1", [call()]))
     with pytest.raises(G.ProviderError, match=r"^GPT-Live: terminal_queue_full$"):
         asyncio.run(s.receive())
     assert not s.ws.sent
@@ -545,7 +669,7 @@ def test_invalid_configuration_still_marks_openai_telemetry(monkeypatch):
     }
     meter._emit(final=True)
     assert emitted[0]["provider"] == "openai"
-    assert emitted[0]["model"] == G.MODEL
+    assert emitted[0]["model"] == G.ENTRY.model
     assert emitted[0]["backend_model"] == G.BACKEND
 
 
@@ -564,9 +688,9 @@ def test_concurrent_snapshot_dedup_survives_post_action_context():
         await asyncio.gather(s.send_context(snapshot), s.send_context(snapshot))
         await s.send_context(action)
         await s.send_context(snapshot)
-        updates = [e for e in s.ws.sent if e["type"] == "response.item.create"]
+        updates = [e for e in s.ws.sent if e["type"] in ("session.update", "response.item.create")]
         assert len(updates) == 2
-        assert len([e for e in s.ws.sent if e["type"] == "session.thinking.append"]) == 1
+        assert not [e for e in s.ws.sent if e["type"] == "session.thinking.append"]
 
     asyncio.run(run())
 
@@ -586,24 +710,12 @@ def test_an_unasked_session_closed_is_an_error_not_a_stop():
     assert s.meter.usage.final
 
 
-def test_provider_eof_propagates_from_running_session(monkeypatch):
-    class Connection(Wire):
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            pass
-
-        async def recv(self):
-            return json.dumps({"type": "session.started"})
-
+def test_provider_eof_propagates_from_running_session(connect):
     class Client(Browser):
         async def receive_json(self):
             await asyncio.Event().wait()
 
-    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
-    wire = Connection()
-    monkeypatch.setattr(G.websockets, "connect", lambda *a, **kw: wire)
+    wire = connect(Connection())
     meter = L._Meter("test", "test", G.ENTRY)
     with pytest.raises(G.ProviderError, match="connection_closed_without_session_closed"):
         asyncio.run(G.run_session(Client(), Watcher(), meter))
@@ -615,3 +727,171 @@ def test_a_missing_key_is_an_error_not_a_stop(monkeypatch):
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
     with pytest.raises(L.live_providers.Unreachable, match="OPENAI_API_KEY"):
         asyncio.run(G.run_session(Browser(), Watcher(), L._Meter("test", "test", G.ENTRY)))
+
+
+def test_one_delegation_types_into_one_pane(monkeypatch, typed):
+    """GPT-Live's request is its delegation, not the transcript, which streams meanwhile."""
+    monkeypatch.setattr(L, "_labels", lambda w: {"%1": "shell", "%2": "docs"})
+
+    async def run():
+        s = session()
+        worker = asyncio.create_task(s.execute())
+        unencoded = {**call("c0"), "arguments": {"pane_id": "%2", "text": "v"}}  # refused
+        for batch in [("delegation-1", [unencoded]),
+                      ("delegation-1", [call("c1", {"pane_id": "%1", "text": "w"})]),
+                      ("delegation-2", [call("c2", {"pane_id": "%2", "text": "x"})]),
+                      ("delegation-1", [call("c3", {"pane_id": "%2", "text": "y"})])]:
+            s.work.put_nowait(batch)
+            await asyncio.wait_for(s.ws.continued.wait(), 1)  # the batch's continuation
+            s.ws.continued.clear()
+        await stop(worker)
+        return s
+
+    s = asyncio.run(run())
+    assert typed == [("%1", "w", True, True), ("%2", "x", True, True)]  # interleaved: A, B, A
+    assert json.loads(s.ws.sent[-2]["item"]["output"])["status"] == "rejected"
+
+
+def test_two_composer_turns_are_two_requests(monkeypatch, typed):
+    """A composer turn has no delegation id, so its request is the meter's: a turn typed once
+    the last one has finished is a new one and can reach another pane. One typed while an
+    earlier turn is still going (its calls, or the continuation they asked for, even after a
+    later turn's own reply has ended) shares its request: fail closed."""
+    monkeypatch.setattr(L, "_labels", lambda w: {"%1": "shell", "%2": "docs"})
+
+    def composer(kind, **fields):
+        return {**response(kind, **fields), "delegation_id": None}
+
+    async def turn(s, n, pane, *, finish=True):
+        await s.send_text("now there")
+        s.ws.continued.clear()  # the turn's own response.create
+        await L._transcript(s.browser, s.meter, "user", "now there")
+        s.ws.events = [composer("response.created", response={"id": f"r{n}"}),
+                       composer("response.output_item.done", item=call(f"c{n}", {
+                           "pane_id": pane, "text": "x"})),
+                       composer("response.completed", response={"id": f"r{n}"}),
+                       {"type": "session.closed"}]
+        await drain(s)
+        await asyncio.wait_for(s.ws.continued.wait(), 1)  # its calls ran; asked to go on
+        s.ws.continued.clear()
+        if finish:  # the continuation ends the turn, calling nothing more
+            s.ws.events = [composer("response.completed", response={"id": f"r{n}+"}),
+                           {"type": "session.closed"}]
+            await drain(s)
+
+    async def run():
+        s = session()
+        worker = asyncio.create_task(s.execute())
+        await turn(s, 1, "%1")
+        await turn(s, 2, "%2")  # the first turn is over: a request of its own
+        await turn(s, 3, "%1", finish=False)
+        await s.send_text("and here")  # before that continuation's response even starts
+        assert not s.meter.answered
+        s.ws.events = [composer("response.completed", response={"id": "r4"}),  # it answers
+                       {"type": "session.closed"}]
+        await drain(s)
+        await s.send_text("and there")  # the third turn's continuation is still to come
+        assert not s.meter.answered
+        for n in ("3+", "5"):  # that continuation, then the last turn's reply, end both
+            s.ws.events = [composer("response.completed", response={"id": f"r{n}"}),
+                           {"type": "session.closed"}]
+            await drain(s)
+        await s.send_text("now somewhere else")
+        assert s.meter.answered
+        await stop(worker)
+
+    asyncio.run(run())
+    assert [t[0] for t in typed] == ["%1", "%2", "%1"]
+
+
+def test_a_phone_that_stops_sending_frames_ends_the_session():
+    """A muted phone still sends a frame every 40 ms (silence), so frames that stop mean the
+    phone is gone, even when a relay holds its socket open: the session ends as if it had
+    closed, rather than narrating to nobody. Muted silence and a stop are not that."""
+    silence = {"action": "audio", "data": base64.b64encode(bytes(1280)).decode()}
+
+    class Mic(Browser):
+        def __init__(self, script):
+            super().__init__()
+            self.script = script
+
+        async def receive_json(self):
+            await asyncio.sleep(0.02)
+            if self.script:
+                return self.script.pop(0)
+            await asyncio.Event().wait()  # a socket that is open but silent
+
+    events = []
+
+    class Rec:
+        def mic(self, *a):
+            pass
+
+        def event(self, kind, **fields):
+            events.append(kind)
+
+    s = session()
+    s.meter.rec = Rec()
+    asyncio.run(L._forward_client(Mic([silence] * 10 + [{"action": "stop"}]), s, s.meter, 0.1))
+    assert len(s.ws.sent) == 10 and not events
+    with pytest.raises(WebSocketDisconnect):
+        asyncio.run(L._forward_client(Mic([silence, {"action": "viewing", "on": False}]),
+                                      s, s.meter, 0.1))
+    assert events == ["idle_end"]
+
+    class Stuck(Mic):  # a typed turn whose echo never gets through
+        async def send_json(self, message):
+            await asyncio.Event().wait()
+
+    with pytest.raises(WebSocketDisconnect):
+        asyncio.run(L._forward_client(Stuck([silence, {"action": "text", "text": "hi"}]),
+                                      s, s.meter, 0.1))
+    assert events == ["idle_end", "transcript", "idle_end"]
+
+
+def test_a_flushed_backlog_is_paced_within_the_providers_rule(monkeypatch):
+    """An uplink that stalls and then flushes its backlog (10 s of audio in 4 s) must not
+    reach GPT-Live faster than it allows: 1.2x real time with bursts of at most 5 s. After
+    the 3 s allowance input goes at real time, and the frames past it are recorded as late."""
+    frame = bytes(1280)  # 40 ms of 16 kHz PCM16 silence
+    arrivals = [i * 0.04 for i in range(50)]  # 2 s at real time
+    arrivals += [12 + i * 0.016 for i in range(250)]  # 10 s stall, then 10 s in 4 s
+    arrivals += [16 + i * 0.04 for i in range(100)]  # real time again
+    clock, now = iter(arrivals), [0.0]
+    script = [{"action": "audio", "data": base64.b64encode(frame).decode()}] * len(arrivals)
+
+    class Mic(Browser):
+        async def receive_json(self):
+            if not script:
+                return {"action": "stop"}
+            now[0] = next(clock)
+            return script.pop()
+
+    class Rec:
+        def __init__(self):
+            self.frames = []
+
+        def mic(self, pcm, dropped=None, lost_ms=None):
+            self.frames.append((now[0], dropped))
+
+    monkeypatch.setattr(G.time, "monotonic", lambda: now[0])
+    s = session()
+    s.meter.rec = Rec()
+    asyncio.run(L._forward_client(Mic(), s, s.meter))
+    sent = [t for t, dropped in s.meter.rec.frames if not dropped]
+    assert {d for _, d in s.meter.rec.frames} == {None, "late"}
+    assert len(s.ws.sent) == len(sent)
+    for i, start in enumerate(sent):  # every window: 3 s allowance, then under 1.2x
+        for j in range(i, len(sent)):
+            assert (j - i + 1) * 0.04 <= G.BURST_SECONDS + 1.2 * (sent[j] - start)
+
+
+def test_an_audio_rate_limit_does_not_end_the_session():
+    """GPT-Live keeps the session after input_audio_rate_limit_exceeded (it only dropped
+    some audio), so the adapter keeps it too, records it, and tells the phone nothing."""
+    limited = {"type": "error", "error": {"type": "invalid_request_error",
+                                          "code": "input_audio_rate_limit_exceeded"}}
+    voice = {"type": "session.output_audio.delta", "delta": base64.b64encode(bytes(4)).decode()}
+    s = session([limited, voice])
+    asyncio.run(drain(s))
+    assert [m["type"] for m in s.browser.messages] == ["audio"]

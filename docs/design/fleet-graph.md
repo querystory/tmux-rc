@@ -15,7 +15,12 @@ are satellites, and hubs group the panes by a lens:
 - **Repo / dir**: the repository a pane works in, then the directory inside it.
 - **Worktree**: the git checkout a pane sits in. A checkout with two agents busy in it is
   ringed in amber, since that is where two agents' edits collide.
-- **Tool / model**: the agent, then the model it runs.
+- **Tool / model**: the agent, then the model it runs. Each agent's hub shows the agent's
+  logo inside its status ring, the same image the session list uses, so the hub is
+  recognised before its label is read. A model hub shows its vendor's mark only under a
+  tool that runs any vendor's models (opencode, omp, Antigravity), the session list's
+  model-badge rule. Under Claude, Codex or Gemini the mark would only repeat the parent
+  hub, so the model hub keeps its dot.
 
 You pan by dragging (one finger on a phone), zoom with the wheel or a pinch, and Fit puts
 the whole graph back in view. Tapping a pane opens a popover with its state, model,
@@ -59,19 +64,24 @@ swapped, so pan, pinch and the popover behaved as they would ship:
 **E shipped.** A made the prettier screenshot, but its gold-for-running contradicts the
 rest of tmux-rc, where amber means *needs you*, and a navy slab inside a light app jars on a
 phone in daylight. E keeps the state colours identical on every surface and works in both
-themes; A survives only as the **dark canvas** toggle (the moon), which recolours E's ground
-rather than its states, per device. C's sparks and feed were dropped: the most motion and
-code for the least information, and a pane's events already have a home in its timeline.
+themes. A briefly survived as a **dark canvas** toggle (a moon among the view's buttons), and
+was removed: one stray tap left a navy slab on the Dashboard's card too, remembered per device,
+in an app used light, which read as a theme bug rather than a choice. C's sparks and feed
+were dropped: the most motion and code for the least information, and a pane's events
+already have a home in its timeline.
 
 The detail layer is what answers "show me more" without clutter: a node's size and the arc
 round it are the context it has used, hot past 80%; a badge counts sub-agents, every one not
 finished or idle, each satellite in its state's colour (the sidebar lists only the busy
 ones, but a pane waiting on six background agents should show six); a needs-you
 pane pulses and says how long it has waited; idle panes fade with age, so stale ones
-recede; past fading, **Hide idle panes** in the filter menu drops them, and the hubs left
-empty, per device: a fleet of ninety mostly idle panes otherwise buries the dozen at work,
-and the menu, not a new chip in an already crowded Group by row, is where the view's other
-scoping already lives. Wide, the filter button sits atop the graph's own buttons, not beside the
+recede; past fading, a pane idle longer than a pick (1, 3 or 7 days, or All; 3 days unless
+changed, per device) is left out, card and view alike, with the hubs left empty. A fleet of a
+hundred and fifty mostly idle panes otherwise draws a hairball that buries the few at work, so
+the default hides, rather than waiting for the viewer to find a toggle; a pane running or
+asking always shows, whatever its age, and the card's count says how many are left out. The
+pick sits in the card's heading, where the hairball is seen, and in the view's filter menu,
+not a new chip in an already crowded Group by row, where its other scoping already lives. Wide, the filter button sits atop the graph's own buttons, not beside the
 sidebar's search, so full screen, which covers the sidebar, keeps it; a dashed ring marks the account once there are several; running edges carry the
 current verb and its elapsed time; hubs sum their running, needs-you and cost; the HUD
 counts sessions, running, needs you, sub-agents, tokens in flight, cost and the oldest
@@ -131,7 +141,7 @@ adds is regrouping. The same panes can be viewed by repository, checkout, accoun
 and no list can show that.
 
 So the Dashboard gets a compact card (the Session lens with no pane labels, still live), and
-the card opens the full view, as Running by hour and Open loops already do. On a phone, ☰
+the card opens the full view, as Running by hour already does. On a phone, ☰
 lists it beside the Dashboard. A view of its own also gives the graph the whole screen,
 which pan and pinch need, and keeps the dashboard's scroll free of a canvas that would
 capture it.
@@ -160,10 +170,11 @@ altogether while the canvas is off screen.
 
 ## Where Repo and Worktree come from
 
-Open loops already scans every worktree of every repository a pane sits in, on its own
-cadence and off the request path. The state endpoint now joins each pane's cwd to that scan
+The daemon scans every worktree of every repository a pane sits in, on its own cadence and
+off the request path (the scan outlived Open loops, the card it was built for). The state
+endpoint joins each pane's cwd to that scan
 (the innermost worktree holding it) and adds the repository name, worktree path and branch.
-That reuses work that already runs, and adds no git process per poll. The tradeoff is
+That adds no git process per poll. The tradeoff is
 freshness. A pane that moves into a repository the scan has not seen yet sits under "no
 repository" until the next scan, at most a quarter of an hour later. Running a separate git
 lookup per pane on every poll was rejected: it would put subprocesses on the hot path for a

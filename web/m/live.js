@@ -6,10 +6,19 @@ const KEYCAPS = { Up: "↑", Down: "↓", Left: "←", Right: "→", Escape: "Es
 const keycap = (key) => `<kbd>${esc(KEYCAPS[key] || key)}</kbd>`;
 import { chatStarters } from "/chat-starters.js";
 import { since, paneName, sessionOf } from "/m/pane-model.js";
+import { downsampler } from "/m/resample.js";
+import { bargeIn, FRAME_S } from "/m/bargein.js";
 // Audio wire contract: rates, resampling, PCM scaling and base64 chunk bounds must match
 // what the server expects (see docs/design/live-mode.md).
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
 const PLAYBACK_RATE = 24000; // Rate of the PCM the server streams back.
+const CATCH_UP_S = 0.3; // Voice queued this far past now is backlog the user's speech drops.
+const DUCK_GAIN = 0.2; // Live's voice while the user may be starting to talk (-14 dB).
+const ECHO_TAIL_S = 0.15; // How long Live's voice can still be coming back into the mic.
+const SILENT_PEAK = 100; // Of 32768: a chunk of a voice's own silence, between its sentences.
+const HOLD_MAX_S = 2; // The most held while waiting on the mic: a network burst, not a backlog.
+const DISCARD_MAX_S = 1.5; // After the user stops, the longest a stopped reply is still dropped.
+const DISCARD_CAP_S = 4; // Mic time since the stop after which a cut reply is dropped no more.
 const MIN_FRAME_SAMPLES = 4096; // Batch mic samples so each WebSocket frame is worth its JSON overhead.
 const MAX_SOCKET_BACKLOG = 65536; // Drop mic audio once this much is unsent, instead of piling up latency.
 const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
@@ -18,11 +27,13 @@ const MAX_RECONNECT_TRIES = 5; // Exponential backoff attempts before declaring 
 const TRANSCRIPT_ROWS = 40; // Oldest transcript rows are dropped past this count.
 const FOLLOW_SLACK_PX = 48; // Keep auto-scrolling while the log is within this distance of the bottom.
 const CHAT_MODEL_KEY = "tmuxrc-chat-model"; // Chat's last model, apart from the voice picker's
-// Where sw.js records a "Chat needs you" tap, and how long the page still acts on it.
-const TAP_CACHE = "chat-tap", TAP_KEY = "/__tapped-chat", TAP_FRESH_MS = 60000;
+// Where sw.js records a notification tap (named when it held only chat taps, which a page
+// still running the old live.js under a new worker reads), where the page marks each tap it
+// acted on, and how long the page acts on one.
+const TAP_CACHE = "chat-tap", TAP_KEY = "/__tapped-chat", SPENT_KEY = "/__spent-tap", TAP_FRESH_MS = 60000;
 const TAP_READS_MS = [0, 1000, 3000]; // when a page coming back reads it, the worker maybe not yet run
 
-export function setupLiveMode({ request, session, licon, wide, open, report = () => {}, onVersion = () => {}, onChat = () => {}, account = () => "", panes = () => [], logos = {} }) {
+export function setupLiveMode({ request, session, licon, wide, open, onLink = () => {}, report = () => {}, onVersion = () => {}, onChat = () => {}, account = () => "", panes = () => [], logos = {} }) {
   const $ = (id) => document.getElementById(id);
   const mic = licon("mic"), dialog = $("voice-dialog"), log = $("voice-log");
   $("live-mode").innerHTML = $("voice-mute").innerHTML = mic;
@@ -54,6 +65,10 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     // Closing the sheet mid-conversation only minimizes it: say so, and show the bubble.
     $("voice-close").innerHTML = licon(run ? "minus" : "x");
     $("voice-close").title = $("voice-close").ariaLabel = run ? `Minimize ${title}` : "Close panel";
+    const max = dialog.classList.contains("max");
+    $("voice-max").innerHTML = licon(max ? "minimize" : "fullscreen");
+    $("voice-max").title = $("voice-max").ariaLabel = max ? "Exit full screen" : "Full screen";
+    $("voice-max").setAttribute("aria-pressed", max);
     paintStarters();
     badge();
   }
@@ -156,12 +171,9 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     $("voice-switch").replaceChildren(...chatModels().map((model) => Object.assign(document.createElement("option"), { value: model.label, textContent: model.label })));
     $("voice-models").replaceChildren(...models.map((model) => {
       const button = document.createElement("button");
-      const image = document.createElement("img"); image.alt = "";
-      image.src = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
-      const label = document.createElement("span"), title = document.createElement("strong"), hint = document.createElement("small");
-      title.textContent = model.label; hint.textContent = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
-      label.append(title, hint); button.append(image, label);
-      button.insertAdjacentHTML("beforeend", mic);
+      const logo = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
+      const hint = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
+      button.innerHTML = `<img alt="" src="${logo}"><span><strong>${esc(model.label)}</strong><small>${esc(hint)}</small></span>${mic}`;
       button.disabled = !!model.unavailable;
       button.onclick = () => { $("voice-model").value = model.value ?? model.label; start(); };
       return button;
@@ -179,12 +191,17 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     if (lastRow()?.dataset.role !== "note") add("note", "Reconnected: the assistant has the conversation above");
   }
   const lastRow = () => typing.isConnected ? typing.previousElementSibling : log.lastElementChild;
+  // The open bubble a voice's next words join: its own latest, past any rows of the other
+  // voice. Speech is full duplex (a backchannel under the user, both captions streaming at
+  // once), so growing only the last row made a new bubble at every switch, a word in each.
+  function voiceRow(role) {
+    for (let row = lastRow(); ["user", "model"].includes(row?.dataset.role) && !row.dataset.done; row = row.previousElementSibling)
+      if (row.dataset.role === role) return row;
+  }
   function add(role, message, newSegment = false, images = []) {
-    const previous = lastRow();
     const follow = following();
-    const grow = !newSegment && (role === "user" || role === "model") && previous?.dataset.role === role && !previous.dataset.done;
-    let row = previous;
-    if (!grow) {
+    let row = !newSegment && voiceRow(role);
+    if (!row) {
       row = document.createElement("div"); row.className = "voice-entry";
       row.dataset.role = role;
       row.classList.add(["user", "model", "typed", "error", "propose", "note"].includes(role) ? role : "model");
@@ -239,21 +256,41 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     row.append(actions); current.proposals.set(id, { row, actions, card }); badge();
     actions.scrollIntoView?.({ block: "nearest" }); // a card waiting on the user is never left clipped
   }
-  // A button to a pane, going exactly where its row in the list goes (the caller's
-  // navigate). A phone minimizes the sheet on the way, a docked panel stays put.
+  // Going to a pane from the chat, exactly where its row in the list goes (the caller's
+  // navigate). A phone minimizes the sheet on the way, a docked panel stays put, out of full
+  // screen. `at`: when the way there was offered, as one offered moments ago may name a
+  // window state lacks yet.
+  function go(pane_id, at) {
+    if (!docked()) hide(); else if (dialog.classList.contains("max")) $("voice-max").click();
+    open(pane_id, at);
+  }
   function openButton(pane_id, label) {
     const button = document.createElement("button"); button.type = "button"; button.className = "open";
     button.textContent = label; button.insertAdjacentHTML("beforeend", licon("chevron", 16));
-    const at = Date.now(); // a button offered moments ago may name a window state lacks yet
-    button.onclick = () => { if (!docked()) hide(); open(pane_id, at); };
+    button.dataset.pane = pane_id;
+    const at = Date.now();
+    button.onclick = () => go(pane_id, at);
     return button;
+  }
+  // A pane named on a card (paneTag) opens it too.
+  log.addEventListener("click", (event) => {
+    const tag = event.target.closest?.(".voice-pane[data-pane]");
+    if (tag) go(tag.dataset.pane, +tag.dataset.at);
+  });
+  // This turn's replies (a delivery between two splits it), the last one if it has one yet,
+  // and an Open button under it, once per pane in the whole turn.
+  const turnReplies = () => [...log.children].filter((row) => row.dataset.role === "model" && !row.dataset.done);
+  const turnReply = () => turnReplies().at(-1);
+  function chip(row, pane_id, label) {
+    const offered = turnReplies().flatMap((reply) => [...reply.querySelector(".voice-open")?.children || []]);
+    const holder = () => row.querySelector(".voice-open") || row.appendChild(Object.assign(document.createElement("div"), { className: "voice-open" }));
+    return offered.find((button) => button.dataset.pane === pane_id) || holder().appendChild(openButton(pane_id, `Open ${label}`));
   }
   // open_pane: the button goes under this turn's reply, in the same bubble, whether it lands
   // before the text (the usual order) or after. `auto` (a resume the user just tapped Send
   // on) also takes that path at once.
   function offer({ pane_id, label, auto }) {
-    const button = openButton(pane_id, `Open ${label}`), row = add("model", "");
-    (row.querySelector(".voice-open") || row.appendChild(Object.assign(document.createElement("div"), { className: "voice-open" }))).append(button);
+    const button = chip(turnReply() || add("model", ""), pane_id, label);
     if (auto) button.click();
   }
   // A pane as its sidebar row shows it, never by tmux id: its tool's logo, its name, its
@@ -265,9 +302,11 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
   // `window`: the daemon's " · window N" for a pane another one reads the same as (live._pane_name).
   function paneTag(id, label, window = "") {
     const pane = panes().find((p) => p.pane_id === id);
-    if (!pane) return `<strong>${esc(label || id)}</strong>${esc(window)}`;
-    const logo = Object.hasOwn(logos, pane.tool) ? logos[pane.tool] : "/tmux-logomark.svg";
-    return `<span class="voice-pane"><img src="${logo}" alt="${esc(pane.tool || "tmux")}"><strong>${esc(paneName(pane))}</strong>${sessionOf(pane) ? `<span> · ${esc(sessionOf(pane))}</span>` : ""}${window && `<span>${esc(window)}</span>`}</span>`;
+    const logo = pane && (Object.hasOwn(logos, pane.tool) ? logos[pane.tool] : "/tmux-logomark.svg");
+    const name = pane ? `<img src="${logo}" alt="${esc(pane.tool || "tmux")}"><strong>${esc(paneName(pane))}</strong>${sessionOf(pane) ? `<span> · ${esc(sessionOf(pane))}</span>` : ""}`
+      : `<strong>${esc(label || id)}</strong>`;
+    // A button: tapping the pane opens it (the log's click handler).
+    return `<button type="button" class="voice-pane" data-pane="${esc(id)}" data-at="${Date.now()}" title="Open">${name}${window && `<span>${esc(window)}</span>`}</button>`;
   }
   // What a card or a typed line does to a pane, drawn rather than told: the verb, the pane,
   // a key as a keycap, typed text quoted under it. `done`: it happened (past tense). The
@@ -315,8 +354,11 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     clearTimeout(current.retry); try { current.ws.close(); } catch {}
     connect(current);
   }
-  // A dropped connection takes the daemon's queued turns with it; ending the chat, its cards too.
-  function drop(current) { current.turns = 0; badge(); }
+  // A finished turn's rows grow no more, nor take the next turn's Open buttons.
+  const finish = () => [...log.children].forEach((row) => { row.dataset.done = "true"; });
+  // A dropped connection takes the daemon's queued turns with it, and so ends the turn under
+  // way; ending the chat, its cards too.
+  function drop(current) { current.turns = 0; current.delivered.clear(); finish(); badge(); }
   function expire(current) {
     [...current.proposals.keys()].forEach((id) => settle(current, id, "Expired"));
     drop(current);
@@ -324,6 +366,93 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
   function silence(current) {
     current.queued.forEach((source) => { try { source.stop(); } catch {} });
     current.queued.clear(); current.playAt = 0;
+    forget(current, current.play?.currentTime, true);
+  }
+  // The phone's own read of the user talking over Live (bargein.js), for a voice with no
+  // interruption event of its own (the server says so: talk_over "phone"). Stopped, the reply
+  // it cut keeps streaming in (GPT-Live never stops sending), so it is dropped until the user
+  // has finished and the voice has fallen silent between sentences, or DISCARD_MAX_S passes.
+  // Only playing voice is talked over: a question put to a quiet Live drops nothing.
+  function talkedOver(current, level, seconds) {
+    const now = current.play.currentTime;
+    // What comes back into the mic: the voice heard just now, each piece at the volume it
+    // played at (recent(): kept past its end for the echo).
+    const heard = recent(current).filter((s) => s.at <= now);
+    const played = Math.max(0, ...heard.filter((s) => s.voiced).map((s) => s.level));  // not its silence
+    const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
+    // Back from a stall of the mic (capture suspended): what was held or paused meanwhile is
+    // stale; from now, a hold can be trusted again.
+    if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
+      current.opening = []; current.openingS = 0; current.paused = 0; current.cutFor = 0;
+    }
+    current.heardAt = Date.now(); current.holdOff = false;
+    if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
+    const act = current.bargeIn(level, played, seconds, voiced);
+    // Voice that came while the user still talks is the cut reply going on, not an answer.
+    if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
+    if (act === "duck") volume(current, DUCK_GAIN);
+    else if (act === "release") volume(current, 1);
+    else if (act === "stop") {
+      volume(current, 1);
+      if (voiced) {
+        silence(current); current.discard = Infinity; current.paused = 0; current.opening = []; current.openingS = 0;
+        current.cutFor = 0;
+      }
+    } else if (act === "ended") reopen(current);
+  }
+  // The user has finished (or muted): drop the cut reply only until its voice falls silent,
+  // at once when it already has.
+  function reopen(current) {
+    if (current.discard !== Infinity) return;
+    if (Date.now() - current.heardAt > HOLD_MAX_S * 1000) {  // from before a stall of the mic
+      current.opening = []; current.openingS = 0; current.paused = 0;
+    }
+    const opening = current.opening.splice(0); current.openingS = 0;
+    current.discard = opening.length || current.paused ? 0 : current.play.currentTime + DISCARD_MAX_S;
+    for (const [data, rate] of opening) { try { playAudio(current, data, rate); } catch {} }
+  }
+  function volume(current, gain) {  // what has not played yet plays at the new volume
+    const now = current.play.currentTime, was = current.duck.gain.value;
+    current.rendered = current.rendered.flatMap((s) => s.end <= now ? [s] : s.at >= now
+      ? [{ ...s, level: s.level * gain / was }]  // a piece playing now: split where it changed
+      : [{ ...s, end: now }, { ...s, at: now, level: s.level * gain / was }]);
+    current.duck.gain.value = gain;
+  }
+  function recent(current) {
+    const now = current.play?.currentTime;
+    return (current.rendered = current.rendered.filter((s) => now <= s.end + ECHO_TAIL_S));
+  }
+  // Muted, or on a new connection, nobody is talking over Live: nothing stays ducked or
+  // dropped, and what the detector learned of the room stays.
+  function unheard(current, fresh = false) {
+    // Voice held while the user was audible is the old reply: neither it nor its pause opens.
+    if (current.bargeIn.talking() && current.opening.length) {
+      current.opening = []; current.openingS = 0; current.paused = 0;
+    }
+    current.bargeIn.quiet();
+    volume(current, 1);
+    if (fresh) { current.discard = 0; current.opening = []; } else reopen(current);
+  }
+  // The user is speaking (a provider with no interruption event of its own): drop the voice
+  // queued beyond what is playing, the backlog a stall leaves. What is playing, and audio
+  // that keeps pace, plays on; while muted, nothing the user says reaches the model.
+  function catchUp(current) {
+    if (current.muted || !current.play) return;
+    const keep = current.play.currentTime + CATCH_UP_S;
+    current.queued.forEach((source) => {
+      if (source.at > keep) { try { source.stop(); } catch {} current.queued.delete(source); }
+    });
+    forget(current, keep);
+    current.playAt = Math.max(current.play.currentTime,
+      ...[...current.queued].map((source) => source.at + source.buffer.duration));
+  }
+  // Voice cancelled from `at` on was never heard, so never echoes; what plays on still does,
+  // cut at `at` too when everything playing was stopped (`cut`). A chunk is cancelled or
+  // plays on as a whole, so a trim goes by where the piece's chunk started (`from`).
+  function forget(current, at, cut = false) {
+    if (!current.rendered) return;
+    current.rendered = current.rendered.filter((s) => (cut ? s.at : s.from) <= at)
+      .map((s) => (cut ? { ...s, end: Math.min(s.end, at) } : s));
   }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||
@@ -395,16 +524,11 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
       try {
         if (current.audioSession?.type === "play-and-record") current.audioSession.type = current.previousAudioType;
       } catch { /* Audio Session is optional. */ }
-      current.stream?.getTracks().forEach((track) => {
-        track.onmute = track.onunmute = track.onended = null; track.stop();
-      });
-      if (current.capture) current.capture.onstatechange = null;
-      if (current.output) {
-        current.output.onpause = current.output.onplaying = null;
-        current.output.pause(); current.output.srcObject = null;
-      }
+      // The handlers watchAudio() set on these do nothing once `run` has moved on.
+      current.stream?.getTracks().forEach((track) => track.stop());
+      if (current.output) { current.output.pause(); current.output.srcObject = null; }
       current.destination?.stream.getTracks().forEach((track) => track.stop());
-      current.destination?.disconnect();
+      current.destination?.disconnect(); current.duck?.disconnect();
       current.nodes.forEach((node) => { try { node.disconnect(); } catch {} });
       silence(current);
       current.capture?.close().catch(() => {});
@@ -414,14 +538,58 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
   function playAudio(current, data, sampleRate = PLAYBACK_RATE) {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer);
+    if (!pcm.length) return;  // nothing to play, and no buffer can hold nothing
+    const silent = pcm.every((s) => Math.abs(s) < SILENT_PEAK);
+    if (current.discard) {
+      // GPT-Live does not talk over a speaking user, and its own stop comes within about two
+      // seconds of theirs: whatever it sends once the mic has listened DISCARD_CAP_S past the
+      // stop is new, played even if the mic still hears something (a noise it cannot tell from
+      // speech). Time the mic was stalled does not count: the stall rules cover that.
+      const heard = Date.now() - current.heardAt <= HOLD_MAX_S * 1000;  // else the stall rules
+      if (heard && current.cutFor > DISCARD_CAP_S) {  // the window too
+        const opening = current.opening.splice(0);
+        current.discard = 0; current.openingS = 0;
+        for (const [d, r] of opening) { try { playAudio(current, d, r); } catch {} }  // in order
+      }
+      if (current.discard === Infinity) {  // the user still talking
+        // GPT-Live stops its reply for the user and answers once they finish: voice after a
+        // pause may be that answer, so it is held, pauses and all, until the mic says the user
+        // has stopped (within QUIET_S), and then plays whole; heard over their speech, it is
+        // the old reply going on, and dropped (talkedOver).
+        if (current.opening.length || (!silent && current.paused && !current.holdOff)) {
+          current.opening.push([data, sampleRate]);
+          // More than a burst's worth, or longer than one, with no word from the mic (its
+          // capture stalled): not an answer to wait for, and nothing more is held until the mic
+          // is heard again (talkedOver).
+          if ((current.openingS = (current.openingS || 0) + pcm.length / sampleRate) > HOLD_MAX_S
+              || Date.now() - current.heardAt > HOLD_MAX_S * 1000) {
+            current.opening = []; current.openingS = 0; current.paused = 0; current.holdOff = true;
+          }
+        } else if (silent && !current.holdOff && Date.now() - current.heardAt <= HOLD_MAX_S * 1000) {
+          current.paused += pcm.length / sampleRate;
+        }
+        return;
+      } else if (current.play.currentTime < current.discard && !silent) return;
+      current.discard = 0;
+    }
     const buffer = current.play.createBuffer(1, pcm.length, sampleRate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
     const source = current.play.createBufferSource(); source.buffer = buffer;
-    source.connect(current.destination); current.queued.add(source);
+    source.connect(current.duck || current.destination); current.queued.add(source);
     source.onended = () => current.queued.delete(source);
     current.playAt = Math.max(current.playAt, current.play.currentTime);
-    source.start(current.playAt); current.playAt += buffer.duration;
+    source.at = current.playAt; source.start(current.playAt); current.playAt += buffer.duration;
+    if (!current.talkOver) return;
+    // In frames as short as the mic's: a chunk's average would hide the pauses within it.
+    const pieces = recent(current), size = Math.round(sampleRate * FRAME_S);
+    for (let i = 0; i < pcm.length; i += size) {
+      // From the PCM, not the buffer: starting playback detaches the buffer's channel views.
+      const part = pcm.subarray(i, i + size);
+      pieces.push({ from: source.at, at: source.at + i / sampleRate, end: source.at + (i + part.length) / sampleRate,
+        voiced: part.some((v) => Math.abs(v) >= SILENT_PEAK),
+        level: Math.sqrt(part.reduce((sum, v) => sum + v * v, 0) / part.length) / 0x8000 * current.duck.gain.value });
+    }
   }
   async function capture(current) {
     // See lm-tap.js for why the tap worklet has to be a same-origin file rather than an inline blob: module.
@@ -431,10 +599,23 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     const tap = new AudioWorkletNode(current.capture, "lm-tap");
     const mute = current.capture.createGain(); mute.gain.value = 0;
     const rate = current.capture.sampleRate;
-    let pending = new Float32Array(0);
-    current.clearPending = () => { pending = new Float32Array(0); };
+    let pending = new Float32Array(0), resample, energy = 0, counted = 0;
+    current.bargeIn = bargeIn(); current.rendered = [];
+    // A fresh downsampler too: its filter history would carry ~1 ms of pre-mute audio.
+    current.clearPending = () => { pending = new Float32Array(0); resample = rate !== CAPTURE_RATE && downsampler(rate, CAPTURE_RATE); };
+    current.clearPending();
     tap.port.onmessage = ({ data }) => {
-      if (run !== current || !current.listening || (current.muted && !current.frameMs) || current.ws?.readyState !== WebSocket.OPEN || current.ws.bufferedAmount > MAX_SOCKET_BACKLOG) { pending = new Float32Array(0); return; }
+      if (run === current && current.listening && !current.muted && current.talkOver) {
+        for (const v of data) energy += v * v;
+        if ((counted += data.length) >= rate * FRAME_S) {  // as long as the blocks made it
+          talkedOver(current, Math.sqrt(energy / counted), counted / rate); energy = counted = 0;
+        }
+      } else energy = counted = 0;
+      const live = run === current && current.listening && !(current.muted && !current.frameMs);
+      if (!live || current.ws?.readyState !== WebSocket.OPEN || current.ws.bufferedAmount > MAX_SOCKET_BACKLOG) {
+        if (live) current.lost = (current.lost || 0) + pending.length + data.length; // told to the server's recording
+        pending = new Float32Array(0); return;
+      }
       const joined = new Float32Array(pending.length + data.length);
       joined.set(pending);
       // A worklet message captured before the toggle can arrive after mute.
@@ -444,20 +625,14 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
       pending = joined;
       if (pending.length < (current.frameMs ? rate * current.frameMs / 1000 : MIN_FRAME_SAMPLES)) return;
       let samples = pending; pending = new Float32Array(0);
-      if (rate !== CAPTURE_RATE) {
-        const resampled = new Float32Array(Math.round(samples.length * CAPTURE_RATE / rate));
-        for (let i = 0; i < resampled.length; i++) {
-          const at = i * (samples.length - 1) / (resampled.length - 1), low = Math.floor(at);
-          resampled[i] = samples[low] + (samples[Math.min(low + 1, samples.length - 1)] - samples[low]) * (at - low);
-        }
-        samples = resampled;
-      }
+      if (resample) samples = resample(samples);
       const pcm = new Int16Array(samples.length);
       for (let i = 0; i < samples.length; i++) pcm[i] = Math.max(-1, Math.min(1, samples[i])) * 0x7fff;
       const bytes = new Uint8Array(pcm.buffer);
       let binary = "";
       for (let i = 0; i < bytes.length; i += CHAR_CHUNK) binary += String.fromCharCode(...bytes.subarray(i, i + CHAR_CHUNK));
-      current.ws.send(JSON.stringify({ action: "audio", data: btoa(binary) }));
+      current.ws.send(JSON.stringify({ action: "audio", data: btoa(binary), lost_ms: Math.round((current.lost || 0) * 1000 / rate) }));
+      current.lost = 0;
     };
     source.connect(tap); tap.connect(mute); mute.connect(current.destination);
     current.nodes = [source, tap, mute];
@@ -476,6 +651,7 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     // A new socket is not listening until it says so, even when it replaced an OPEN one,
     // and an echo lost with the old socket never comes.
     current.ws = ws; current.listening = false; current.held = false; current.thumbs = [];
+    if (current.bargeIn) unheard(current, true);  // a new provider session owes nothing to the old
     clearTimeout(current.deadline);
     current.deadline = setTimeout(() => {
       if (run !== current || current.listening) return;
@@ -488,7 +664,7 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
       let message; try { message = JSON.parse(data); } catch { return; }
       if (message.type === "status") {
         if (current.held && current.dirty && current.proposals.size && message.status === "connecting") return revive(current, true);
-        current.frameMs = message.frame_ms;
+        current.frameMs = message.frame_ms; current.talkOver = message.talk_over === "phone" && !!current.duck;
         current.up = true; current.listening = message.status === "listening";
         if (!current.listening) drop(current);
         current.held = message.status === "reconnecting"; current.dirty = false; // see viewing()
@@ -498,13 +674,18 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
         audioStatus(current);
       } else if (message.type === "transcript") add(message.role, message.text, message.new_segment, "images" in message ? current.thumbs.shift() : []);
       else if (message.type === "turn_complete") {
-        [...log.children].forEach((row) => { row.dataset.done = "true"; });
+        // The reply offers each pane the turn messaged, once its rows are all in, so the
+        // buttons sit under its text whatever order the deliveries and the text came in.
+        for (const [pane_id, label] of current.delivered) chip(turnReply() || add("model", ""), pane_id, label);
+        current.delivered.clear(); finish();
         current.turns = Math.max(0, current.turns - 1); badge(); // a queued turn may follow
       }
       else if (message.type === "typed") {
         heard.add(message.label);
         add("typed", `${message.label}: ${message.text}`).lastChild.innerHTML = drawn(message)
           ? action({ ...message, enter: message.submitted }, true) : `${paneTag(message.pane_id, message.label)}: ${esc(message.text)}`;
+        // A delivery out of any turn (a parked card approved after a reconnect) is its card alone.
+        if (current.turns || !current.text) current.delivered.set(message.pane_id, message.label);
       }
       else if (message.type === "error") {
         // A refused turn gets no answer; any other error ends the session's turns.
@@ -517,6 +698,7 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
       else if (message.type === "expired") settle(current, message.id, "Expired");
       else if (message.type === "decided") settle(current, message.id, message.ok ? "Approved" : message.ok === null ? "Cancelled — you sent a new message" : "Declined");
       else if (message.type === "interrupted") silence(current);
+      else if (message.type === "user_speaking") catchUp(current);
       else if (message.type === "audio") { try { playAudio(current, message.data, message.sample_rate); } catch { add("error", "Could not play this audio chunk."); } }
     };
     ws.onclose = (event) => {
@@ -539,7 +721,7 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
   }
   async function start() {
     const token = ++sequence;
-    const current = { model: $("voice-model").value, text: mode === "text", proposals: new Map(), sending: new Map(), thumbs: [], pending: [], turns: 0, nodes: [], queued: new Set(), playAt: 0, tries: 0, up: false, listening: false, muted: false };
+    const current = { model: $("voice-model").value, text: mode === "text", proposals: new Map(), sending: new Map(), delivered: new Map(), thumbs: [], pending: [], turns: 0, nodes: [], queued: new Set(), playAt: 0, tries: 0, up: false, listening: false, muted: false };
     run = current; dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
     if (current.text) {
       $("voice-switch").value = current.model;
@@ -566,6 +748,7 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
       // One duplex graph drives real assistant playback through an audio element.
       current.play = current.capture = new AudioContext();
       current.destination = current.capture.createMediaStreamDestination();
+      current.duck = current.capture.createGain(); current.duck.connect(current.destination);
       current.output = new Audio(); current.output.srcObject = current.destination.stream;
       // A second resume/play can succeed while an earlier request stays pending.
       // Observe actual state changes instead of awaiting those original promises.
@@ -614,6 +797,8 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     run.pending.push(...pending); // a first turn queued for the old model goes to the new one
   };
   $("voice-close").onclick = hide;
+  // Docked, the chat can take the work column instead (app.js route() leaves it for a pane).
+  $("voice-max").onclick = () => { dialog.classList.toggle("max"); paint(); };
   dialog.addEventListener("cancel", minimize); // Escape, modal only
   // Docked, Escape is no close request, so take it here: only from inside the panel.
   dialog.addEventListener("keydown", (event) => { if (event.key === "Escape" && docked()) hide(); });
@@ -627,7 +812,7 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
   $("voice-mute").onclick = () => {
     if (!run?.stream) return;
     run.muted = !run.muted;
-    run.clearPending?.();
+    run.clearPending?.(); if (run.bargeIn) unheard(run);
     run.stream.getAudioTracks().forEach((track) => { track.enabled = !run.muted; });
     paint(); audioStatus(run); resumeAudio(run, true);
   };
@@ -643,30 +828,51 @@ export function setupLiveMode({ request, session, licon, wide, open, report = ()
     if (!document.hidden) { wake(); pullTaps(); }
     if (run) { resumeAudio(run); keepAwake(run); viewing(); }
   });
-  // A "Chat needs you" tap (sw.js) brings back the chat holding its card, even minimized;
-  // only that card's chat answers. Doing it twice is harmless, so it has two triggers: the
-  // worker's message, and the tap the worker recorded, pulled whenever the page comes back,
-  // since iOS can lose a message to the page it is waking. A tap is spent once acted on,
-  // so a later return to the app never reopens a chat minimized again since. iOS may show
-  // the page before the worker has even run, so each return reads again shortly after. A
-  // killed page has no chat left to bring back (it lived in the page): its boot does nothing.
-  const taps = async () => caches.open(TAP_CACHE);
+  // A notification tap (sw.js) has two triggers, since iOS can lose a message to the page
+  // it is waking: the worker's message, and the tap the worker recorded, pulled whenever the
+  // page comes back or boots. A "Chat needs you" tap brings back the chat holding its card,
+  // even minimized; only that card's chat answers, and doing it twice is harmless. Any other
+  // tap opens its address (onLink) in the window on screen, once, and never one older than a
+  // tap already opened: both triggers carry the tap's `at`, and a slow read can land late. A
+  // tap is spent once acted on, so a later return to the app never reopens what was left
+  // since. iOS may show the page before the worker has even run, so each return reads again
+  // shortly after.
+  // A killed page has no chat left to bring back (it lived in the page): that tap does nothing.
+  // The page never deletes or rewrites a shared entry, since another write (the worker's
+  // next tap, another window's spend) could land between its read and its write: spending a
+  // tap adds a key of the tap's own, named by its `at`.
+  const spentKey = (tap) => `${SPENT_KEY}/${tap.at}`;
+  const recorded = async (cache) => {
+    const tap = await (await cache.match(TAP_KEY))?.json();
+    return tap && !(await cache.match(spentKey(tap))) ? tap : undefined;
+  };
+  const spend = (mine) => caches.open(TAP_CACHE).then(async (cache) => {
+    const tap = await recorded(cache);
+    if (tap && mine(tap)) await cache.put(spentKey(tap), new Response(""));
+  }).catch(() => {});
   function bringBack(id) {
     const card = run?.proposals.get(id);
     if (!card) return false;
     show(); card.actions.scrollIntoView?.({ block: "nearest" });
-    taps().then((cache) => cache.delete(TAP_KEY)).catch(() => {});
+    spend((tap) => tap.chat === id);
     return true;
   }
+  let followed = 0;
+  const follow = ({ open, at }) => {
+    if (at === undefined) onLink(open); // the previous worker's message, which records no address
+    else if (at > followed) { followed = at; spend((tap) => tap.at === at); onLink(open); }
+  };
   async function pullTap() {
     try {
-      const tap = await (await (await taps()).match(TAP_KEY))?.json();
-      if (tap && Date.now() - tap.at < TAP_FRESH_MS) bringBack(tap.chat);
+      const tap = await recorded(await caches.open(TAP_CACHE));
+      if (!tap || Date.now() - tap.at >= TAP_FRESH_MS) return;
+      if (tap.chat) bringBack(tap.chat); else if (tap.open && !document.hidden) follow(tap);
     } catch { /* no Cache Storage (an insecure context): the message is the only path */ }
   }
   const pullTaps = () => TAP_READS_MS.forEach((ms) => setTimeout(pullTap, ms));
   navigator.serviceWorker?.addEventListener("message", ({ data, ports }) => {
     if (data?.chat) ports[0]?.postMessage(bringBack(data.chat));
+    else if (data?.open) follow(data);
   });
   window.addEventListener("focus", pullTaps);
   paint(); capabilities(); pullTaps();

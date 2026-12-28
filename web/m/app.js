@@ -1,24 +1,32 @@
+import { AGENTS } from "/m/agents.js";
 import { headerPicker, dismissable } from "/m/header-picker.js";
 import { renderAtlas, renderFleet, refreshAtlasHistory, renderHeatView, detailCard, pageHead } from '/m/atlas.js';
 import { renderCaptureLines, linkifyText, besideHeld, keptRows } from "/terminal.js";
 import { setupLiveMode } from "/m/live.js";
-import { Composer, bindAttach, enterSubmits, sendBlock, block } from "/m/composer.js";
+import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf } from "/m/composer.js";
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
-import { setupPush } from "/push.js";
-import { linkGroups, askLink } from "/pr-links.js";
-import { needsYou, activityLabel, activityClass, markWorking, isRecent, matchesFilter, matchesSearch, newestFirst, stillOnPane, paneName, AGENT_TOOLS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, LAUNCH_GRACE_MS, age, since, esc, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent } from "/m/pane-model.js";
+import { setupPush, tappedPush } from "/push.js";
+import { linkGroups, askLink, askPrs } from "/pr-links.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
+import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
 import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
+import { liveLists } from "/m/live-lists.js";
 import { tmuxKey, inputQueue } from "/m/keys.js";
 import { setupSidebar, SHOW, SORTS } from "/m/sidebar.js";
-import { renderUsage, renderStrip, byUrgency, shownUsage, moreUsage, staleUsage } from "/m/usage.js";
+import { renderUsage, renderStrip, quotaNext, byUrgency, shownUsage, moreUsage, staleUsage, bareChip, logo as providerLogo } from "/m/usage.js";
 import { renderUsageView, usageDays } from "/m/usage-view.js";
-import { setupAccounts } from "/m/accounts.js";
-import { renderLoops, renderLoopsCard } from "/m/loops.js";
+import { setupAccounts, bareNames } from "/m/accounts.js";
+import { setupHandoff } from "/m/handoff.js";
 import { setupRestore } from "/m/restore.js";
-import { renderGraphView, renderGraphCard, hideIdle } from "/m/graph.js";
+import { setupStale } from "/m/stale.js";
+import { setupSideBySide } from "/m/side-by-side.js";
+import { setupReport } from "/m/report.js";
+import { setupPrs } from "/m/prs.js";
+import { setupPrEntries, plainPr, plain } from "/m/pr-entry.js";
+import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
 
@@ -33,7 +41,11 @@ const LONG_POLL_TIMEOUT_MS = 35000;
 const NO_TIMEOUT = 2 ** 31 - 1;
 // How long a delivered answer holds its card (spinner, options disabled) when the pane's
 // question never changes — an ignored key — before we trust the pane's own state again.
+// Past it the hold lasts until the card has been read off another screen (its `frame`
+// moves), up to ANSWER_GIVE_UP_MS: a watcher tick over many panes can
+// outlast 15s, and letting go before that read put the answered menu back on the card.
 const ANSWER_PENDING_MS = 15000;
+const ANSWER_GIVE_UP_MS = 60000;
 // Being this close to the bottom of the terminal counts as following it, so a frame
 // keeps the view pinned to the tail; further up, the user is reading and we leave it.
 const FOLLOW_SLACK_PX = 48;
@@ -45,6 +57,8 @@ const LUCIDE = {
   layers: '<path d="m12 3 10 6-10 6L2 9l10-6ZM2 15l10 6 10-6M2 12l10 6 10-6"/>',
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/>',
   chevron: '<path d="m9 18 6-6-6-6"/>',
+  pullRequest: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/>',
   external: '<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>',
   chevronUp: '<path d="m18 15-6-6-6 6"/>',
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
@@ -58,12 +72,18 @@ const LUCIDE = {
   minus: '<path d="M5 12h14"/>',
   search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
   check: '<path d="m20 6-11 11-5-5"/>',
+  circleCheck: '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  circleHelp: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  circleAlert: '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>',
+  gitMerge: '<circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/>',
   circle: '<circle cx="12" cy="12" r="9"/>',
   clock: '<circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/>',
   history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
   x: '<path d="m18 6-12 12M6 6l12 12"/>',
   ellipsis: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
   menu: '<path d="M4 5h16M4 12h16M4 19h16"/>',
+  play: '<polygon points="6 3 20 12 6 21 6 3"/>',
   power: '<path d="M12 2v10M18.4 6.6a9 9 0 1 1-12.77.04"/>',
   trash: '<path d="M10 11v6M14 11v6M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>',
   bell: '<path d="M10.3 21h3.4M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/>',
@@ -74,11 +94,9 @@ const LUCIDE = {
   paperclip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
   keyboard: '<rect width="20" height="12" x="2" y="6" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>',
   sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
-  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
   book: '<path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/>',
   pointer: '<path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"/>',
   cursor: '<path d="M17 22h-1a4 4 0 0 1-4-4V6a4 4 0 0 1 4-4h1M7 22h1a4 4 0 0 0 4-4v-1M7 2h1a4 4 0 0 1 4 4v1"/>',
-  chevronDown: '<path d="m6 9 6 6 6-6"/>',
   panel: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
   panelRightClose: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18M8 9l3 3-3 3"/>',
   panelRightOpen: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18M10 15l-3-3 3-3"/>',
@@ -103,13 +121,13 @@ const LUCIDE = {
   pin: '<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>',
   download: '<path d="M12 15V3M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>',
   activity: '<path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/>',
-  listTodo: '<rect x="3" y="5" width="6" height="6" rx="1"/><path d="m3 17 2 2 4-4M13 6h8M13 12h8M13 18h8"/>',
   files: '<path d="M20 7h-3a2 2 0 0 1-2-2V2"/><path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z"/><path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8"/>',
   bot: '<path d="M12 8V4H8"/><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M2 14h2M20 14h2M15 13v2M9 13v2"/>',
 };
 // The tab's icon follows the view (tabIconKey), drawn once per key on the brand tiles.
 const tiles = {}, tabIcons = {};
 let awayPane = null, tabKey = "home:", painted; // awayPane: worked while the tab was hidden, "done" until seen
+let viewerIcon = null; // the viewer's page's meta.json icon (findMaker), for the tab
 for (const t of ["scratch", "icon"]) fetch(`/${t}.svg`).then((r) => r.text()).then((svg) => { tiles[t] = svg; paintTabIcon(); });
 function paintTabIcon(key = tabKey) {
   tabKey = key;
@@ -125,10 +143,20 @@ const html = (node, value) => { if (node._html !== value) { node.innerHTML = val
 const show = (id, visible) => { $(id).hidden = !visible; };
 const icon = (id, name) => html($(id), licon(name));
 const paneUrl = (id, path) => `/api/panes/${encodeURIComponent(id)}/${path}`;
-const LOGOS = { claude: "/claude.png", codex: "/openai.svg", gemini: "/gemini.svg", antigravity: "/antigravity.svg", opencode: "/opencode.svg", omp: "/omp.svg", shell: "/bash.png" };
+// Another machine's panes and sessions arrive named "<machine>:<id>" (openbus/peers.py), and
+// the hub sends a call that names one to its machine. A call that names neither, like the
+// launchers, says which with ?machine=; "" is the hub's own.
+const machineOf = (session) => { const [m, rest] = String(session || "").split(":"); return rest !== undefined && machines.some((x, i) => i && x.name === m) ? m : ""; };
+const peerOf = (id) => machines.find((m, i) => i && m.name === machineOf(id)); // the peer a pane id is on
+// A launch's grace waits out a stalled watcher: the hub's, or for a peer's pane, that peer's (awaitingLaunch).
+const staleFor = (id) => stateStale || !!peerOf(id)?.stale;
+const keyPrefix = () => panes.find((p) => p.pane_id === active)?.prefix ?? prefix; // the active pane's machine's
+// Accounts (accounts.js) and Scratch are each machine's own: a peer's pane gets neither from the hub.
+const onPeer = (p) => String(p?.pane_id || "").includes(":");
+const onMachine = (url, machine) => machine ? `${url}?machine=${encodeURIComponent(machine)}` : url;
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
-const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", finished: "just finished", idle: "are idle" };
+const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", snoozed: "are snoozed", finished: "just finished", stale: "are stale", idle: "are idle" };
 // The desktop workspace shows context alongside the live terminal; phones retain tabs.
 // The Layout menu's wireframes, in a 38×24 box: a terminal panel is dark, with a prompt and
 // output lines; an overview panel is tinted, with a title bar and lines of text.
@@ -140,15 +168,19 @@ const svgThumb = (body) => `<svg viewBox="0 0 38 24">${body}</svg>`;
 const LAYOUT_THUMBS = { auto: "✦", side: svgThumb(term(0, 0, 23, 24) + over(25, 0, 13, 24)),
   stack: svgThumb(over(0, 0, 38, 9) + term(0, 11, 38, 13)), summary: svgThumb(over(0, 0, 38, 24)), terminal: svgThumb(term(0, 0, 38, 24)) };
 const WIDE = matchMedia("(min-width: 1100px)");
+// This browser's own choices; with storage blocked they last until a reload.
+const stored = (k, fallback) => { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } };
+const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
+const storedMap = (k) => { try { return JSON.parse(stored(k)) || {}; } catch { return {}; } };
 // The wide Layout picker's choice, global across panes and reloads: a split, or the one tab
 // the focus layout shows. "focus" is what the Overview choice was saved as before the tab was.
-let reviewLayout = "auto";
-try { const saved = localStorage.getItem("tmuxrc-review-layout"); if (["auto", "side", "stack", "summary", "terminal"].includes(saved)) reviewLayout = saved; else if (saved === "focus") reviewLayout = "summary"; } catch {}
+let reviewLayout = stored("tmuxrc-review-layout");
+if (reviewLayout === "focus") reviewLayout = "summary";
+if (!["side", "stack", "summary", "terminal"].includes(reviewLayout)) reviewLayout = "auto";
 // Folding the side-by-side overview to a strip is a view of that layout, not a layout of its
 // own: the picker and Auto still resolve to "side", so nothing restarts the streams (the
 // terminal is captured at tmux's size, not ours) and the overview stays current underneath.
-let overviewFolded = false;
-try { overviewFolded = localStorage.getItem("tmuxrc-overview-folded") === "on"; } catch {}
+let overviewFolded = stored("tmuxrc-overview-folded") === "on";
 const focusChoice = () => ["summary", "terminal"].includes(reviewLayout);
 // The tab a pane opens on when its URL names none: the chosen one, so it survives pane switches.
 const defaultView = () => WIDE.matches && reviewLayout === "terminal" ? "terminal" : "summary";
@@ -169,10 +201,11 @@ let viewerTo = null; const viewerDrafts = new Map(); // the scratch viewer's mak
 // page: a dashboard card's own view (url-state.js PAGES), which replaces the page; leaving
 // it lands on its card (CARDS).
 let dashboard = false, page = null;
-const CARDS = { heat: "heat-card", usage: "usage-panel", loops: "loops-card", graph: "graph-card" };
+const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card" };
 const dashboardVisible = () => !active && (WIDE.matches || dashboard);
 let reportedWorkers = [], workerSource = null;
-let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true;
+let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true, nudged = null;
+let stateStale = false;
 let focusPushComposer = false, linked = null; // linked: a link's draft, offered once its pane's state is in (offerDraft)
 // The sort is a per-browser preference, as the sidebar's grouping is: how you like to read the
 // list, not what a link should show. A phone's Settings and the wide filter menu share it.
@@ -185,8 +218,9 @@ let pinNeeds = true, outside = new Set();
 const scope = $("session-atlas")._scope = { tools: [], session: "", pick: (tools) => { scope.tools = tools; stayPut(); }, pickSession: (session) => { scope.session = session; stayPut(); } };
 const ofAgent = (p) => !scope.tools.length || scope.tools.includes(p.tool || "other");
 try { pinNeeds = localStorage.getItem("tmuxrc-pin-needs") !== "off"; } catch {}
-const setPinNeeds = (v) => { pinNeeds = v === "on"; try { localStorage.setItem("tmuxrc-pin-needs", v); } catch {} renderList(); paintSettings(); };
-const setSort = (v) => { sort = v; try { localStorage.setItem("tmuxrc-sort", v); } catch {} renderList(); paintSettings(); };
+const setPinNeeds = (v) => { pinNeeds = v === "on"; store("tmuxrc-pin-needs", v); renderList(); paintSettings(); };
+const setSort = (v) => { sort = v; store("tmuxrc-sort", v); renderList(); paintSettings(); };
+let machines = [], offline = ""; // the fleet's machines, this one first ([] alone), and those not answering
 let sending = false, prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
 let streamedLayout = null;
 let eventsKey = null, latestCapture = "", fontSize = 13;
@@ -207,10 +241,9 @@ let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the 
 const EARLIER_LINES = 500;
 let earlier = { top: 0, end: 0, screen: "" }, latestGeometry = [0, ""], shownTop = 0; // shownTop: the painted frame's first row
 let wheel = overscrollState(), wheelQueued = 0, wheelInFlight = 0, wheelSpring = 0, touchY = null, wheelLine = Promise.resolve();
-// CSPRNG-random or omitted, never guessed. getRandomValues, unlike randomUUID, needs no
-// secure context, and a reconnecting chat finds its parked cards by this id.
+// CSPRNG-random or omitted, never guessed: a reconnecting chat finds its parked cards by this id.
 const liveSession = (() => {
-  try { return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join(""); }
+  try { return randomHex(); }
   catch { return ""; }
 })();
 
@@ -282,14 +315,20 @@ function pause(ms, signal) {
   });
 }
 // A notice stays until replaced or cleared; with `ms` it also clears itself, for a short
-// result. `action`, a [label, fn] pair, adds one button (an Undo) that clears it and runs fn.
+// result. `action`, a [label, fn] pair, adds one button (an Undo) that clears it and runs fn;
+// with an href too, [label, fn, href], a link, so the browser opens it in a tab of its own.
 let noticeTimer;
 // Restore is a view of its own, so the dashboard behind it stays whole. An offer that turns up
 // on the bare app (no pane, no view chosen) opens it; a spent one leaves it.
-const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, logos: LOGOS, licon, notice: (...a) => notice(...a), running: () => tmuxRunning,
+const paintLive = (paint) => showMoves(paint)(); // for what an answer from the daemon draws
+const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, logos: LOGOS, licon, notice: (...a) => notice(...a), running: () => tmuxRunning, live: paintLive,
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: () => { if (page === "restore") closePage(); } });
+const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
+const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
+const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
+  copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
 let shared = null;
@@ -298,14 +337,15 @@ function notice(message = "", ms = 0, action = null) {
   shared = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
   const box = $($("scratch-viewer").open ? "viewer-notice" : "notice");
   text(box, message); box.hidden = !message;
-  if (action) box.append(" ", Object.assign(document.createElement("button"), { type: "button", textContent: action[0], onclick: () => { notice(); action[1](); } }));
+  if (action) { const [label, go, href] = action, run = () => { notice(); go(); };
+    box.append(" ", Object.assign(document.createElement(href ? "a" : "button"), { textContent: label, onclick: href ? inApp(run) : run }, href ? { href } : { type: "button" })); }
   if (message && ms) noticeTimer = setTimeout(() => notice(), ms);
 }
 
-const accounts = setupAccounts({ request, post, licon, notice, repaint: () => { paintUsage(); render(); paintSettings(); },
+const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) => paintLive(() => { first?.(); paintUsage(); render(); paintSettings(); }),
   // An account picked: this very screen, in a URL that names it (or none, for All).
   navigate: (acct) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", { acct }),
-  sessions: () => [...new Set(panes.map((p) => p.session).filter(Boolean))],
+  sessions: () => [...new Set(panes.filter((p) => !onPeer(p)).map((p) => p.session).filter(Boolean))], // a sign-in is this machine's
   paneAlive: (id) => panes.some((p) => p.pane_id === id), openPane: (id) => { $("settings").close(); openLaunched(id); }, // a phone's Settings sheet would cover the pane
   // A phone's list says its search and states on the filter button and at the list's foot: those chips are wide only.
   query: () => WIDE.matches ? $("search").value.trim() : "", clearQuery: () => $("clear-search").click(),
@@ -325,7 +365,9 @@ const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
 const plainClick = (e) => !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey); // a modified click opens a tab
 const inApp = (go) => (e) => { if (!plainClick(e)) return; e.preventDefault(); go(); };
 // A pane's row (either layout's) or rail icon, as its link.
-const paneLink = (a, id) => { a.href = `#${hashFor(id)}`; a.onclick = inApp(() => navigate(id)); };
+const paneLink = (a, id) => { a.href = `#${hashFor(id)}`; a.onclick = inApp(() => { leaveChatFull(); navigate(id); }); };
+// A full-screen chat (live.js) covers the work column: going somewhere, even the pane under it, leaves it.
+const leaveChatFull = () => $("voice-dialog").classList.contains("max") && $("voice-max").click();
 // Every user-driven move goes through here: the URL is written first, then the view is
 // routed synchronously (pushState/replaceState fire no hashchange). Back/Forward and edits
 // by hand reach route() through hashchange instead. Never call this from a poll.
@@ -341,6 +383,24 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
   route();
 }
 
+// Paints nobody asked for go through showMoves(): what they move is seen to move. The sidebar and the
+// phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's sessions.
+let listShown = false; // the first list to load is not news
+const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
+// (forget() takes a list by its place here.)
+const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
+  [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
+const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
+const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+  deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
+  pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
+    here ? null : (p) => { if (!repo) return; mergeTos[repo] = viewerKey(p); store(MERGE_KEY, JSON.stringify(mergeTos)); }) });
+// Who a repository's merges go to, once picked in the sheet: one coordinator, say. It holds while
+// that pane lives; after, they go to the PR's own session again.
+const MERGE_KEY = "tmuxrc-merge-to";
+const mergeTos = storedMap(MERGE_KEY);
+const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey(p) === mergeTos[repo]);
+
 // Filters change the list, not the screen: with the sidebar beside an open pane
 // (wide layout) the pane, its tab and a dashboard view must survive them; on a phone a
 // filter tap is a request for the list.
@@ -348,7 +408,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 // Back/Forward; its Back then steps back rather than stacking a second dashboard entry.
 // Not the view already open: that adds no entry, so its Back would leave the app.
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
-const PLACES = ["scratch-nav", "graph-nav", "scratch-tab", "usage-tab"];
+const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
 const closePage = () => history.state?.fromCard ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
@@ -370,6 +430,7 @@ function clearFilters() {
 // (see pane-model.js). A pane this page is still closing is endPane's to leave, once its
 // request answers: the live stream 404s on it as soon as the window dies.
 function leaveMissingPane(id) {
+  if (launched?.id === id) launched = null;
   if (!stillOnPane(location.hash, id) || (ending.has(id) && !ending.get(id).done)) return;
   navigate(null, "summary", { mode: "replace" });
   notice("That pane isn't running.");
@@ -379,10 +440,10 @@ function leaveMissingPane(id) {
 // A password prompt hides the composer (and pruneDrafts would empty it): the notice only shows it.
 function offerDraft(id, value, replace = false) {
   if (active !== id) return;
-  const composer = draft(id), offer = `A link offered a draft: "${value}".`;
+  const composer = draft(id), offer = `Draft ready: "${value}".`;
   if (panes.find((p) => p.pane_id === id)?.secret) notice(`${offer} This pane is at a password prompt.`);
-  else if (composer.segments().length && !replace) notice(`${offer} Yours is kept.`, 0, ["Use the link's", () => offerDraft(id, value, true)]);
-  else { composer.replace([{ text: value }]); requestAnimationFrame(() => composer.editor.focus()); notice("Draft from a link: check it, then Send."); }
+  else if (composer.segments().length && !replace) notice(`${offer} Yours is kept.`, 0, ["Use this one", () => offerDraft(id, value, true)]);
+  else { composer.replace([{ text: value }]); requestAnimationFrame(() => composer.editor.focus()); notice("Draft ready: check it, then Send."); }
 }
 
 function route() {
@@ -402,10 +463,12 @@ function route() {
   if (state.q !== $("search").value.trim()) $("search").value = state.q; // a reload, a link or Back: typing writes the URL, not this
   if (accounts.follow(state.acct)) paintUsage(); // the strip and meters are filtered too
   if (page !== wasPage) { $("dash-page").replaceChildren(); $("dash-page")._signature = null; } // each view builds afresh
-  if (viewer.open && page !== "scratch") viewer.close(); // Back, a push or Safari's swipe left Scratch: its viewer goes too
+  if (changed || page !== wasPage || state.compose || state.draft) leaveChatFull(); // a push or draft link asks for the pane
+  // The viewer shows the URL's page (a link, a reload, a "Ready" push, Forward), and only on Scratch:
+  // Back, a push or Safari's swipe off it closes the viewer.
+  const opening = page === "scratch" && scratchUrl(state.open, location.href);
+  if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
-  const opening = page === "scratch" && scratchUrl(state.open, location.href); // a "Ready" push's page, opened once
-  if (opening) { history.replaceState(null, "", "#" + formatHash(state)); viewScratch(opening, ""); }
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {
@@ -422,7 +485,7 @@ function route() {
   // off it. The other way round the events request left on the old controller and was
   // aborted at once, so every navigation fetched events twice.
   restartDetail();
-  render();
+  render(true);
   if (page !== "graph" || !dashboardVisible()) graphView._full?.(false); // its full screen left the page inert, and focus goes there next
   // Focus follows: into the view's Back, then back to the card's Details.
   if (CARDS[wasPage] && !page && dashboardVisible()) { $(CARDS[wasPage]).scrollIntoView({ block: "center" }); $(CARDS[wasPage]).querySelector('[data-key^="details:"]')?.focus({ preventScroll: true }); }
@@ -433,7 +496,7 @@ function route() {
     const id = active;
     // A dead deep link selects before state can say so; a 404 is the gone-pane path, and a
     // rejection after the user moved on must not overwrite whatever notice that left.
-    post(paneUrl(id, "select")).catch((error) => {
+    post(paneUrl(id, followPhone === "on" ? "select" : "select?follow=0")).catch((error) => {
       if (error.status === 404) leaveMissingPane(id);
       else if (stillOnPane(location.hash, id)) notice("Could not focus this pane on the host.");
     });
@@ -446,38 +509,41 @@ function route() {
 function makeRow(pane) {
   const button = document.createElement("a");
   button.className = "pane-row";
-  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span>${licon("chevron", 14)}</span><span class="row-status"></span><span class="row-meta"><span class="session-chip" hidden></span><span class="row-acct"></span><span class="row-details"></span><span class="badge"></span></span></span>`;
+  button.innerHTML = `<span class="pane-icon"><img alt=""></span><span class="row-body"><span class="row-title"><strong></strong><span class="row-age"></span><span class="badge"></span></span><span class="row-line"><span class="row-status"></span><span class="row-where"><span></span><span class="row-twin"></span><span class="row-acct"></span></span></span></span>`;
   return button;
 }
 function updateRow(button, pane) {
   paneLink(button, pane.pane_id);
   if (pane.pane_id === active) button.setAttribute("aria-current", "true");
   else button.removeAttribute("aria-current");
+  const { cls, label } = badgeOf(pane), idle = cls === "idle" && !pane.ending, fresh = FILTERS.finished(pane);
   button.classList.toggle("needs-you", asks(pane));
-  button.classList.toggle("fresh", pane.activity === "idle" && isRecent(pane));
+  button.classList.toggle("fresh", fresh);
   const logo = button.querySelector(".pane-icon img");
   logo.alt = pane.tool || "tmux";
   markWorking(logo, pane, LOGOS);
   text(button.querySelector("strong"), paneName(pane));
-  text(button.querySelector(".row-age"), age(pane));
-  const badge = button.querySelector(".badge");
-  badge.className = `badge ${badgeOf(pane).cls}`;
-  text(badge, badgeOf(pane).label);
+  // One slot says the state: nothing while the animated logo does, "Idle 25m" (just "Idle" in the
+  // first minute), a Needs-you row's wait, else the state's name. What only a mark says is text for screen readers.
+  const ageEl = button.querySelector(".row-age"), badge = button.querySelector(".badge");
+  text(ageEl, idle ? `${label} ${age(pane).replace(/^\d+s$/, "")}`.trim() : asks(pane) ? age(pane) : "");
+  badge.className = `badge ${cls}`;
+  text(badge, !idle ? label : fresh ? "Just finished" : "");
   markLine(button.querySelector(".row-status"), paneActivity(pane), pane);
-  const sessionChip = button.querySelector(".session-chip");
-  const session = sessionOf(pane);
-  sessionChip.hidden = sort !== "updated" && !shared || !session; // a session label already says it
-  text(sessionChip, session);
-  sessionChip.title = session ? `Session: ${session}` : "";
-  html(button.querySelector(".row-acct"), accounts.badge(pane.pane_id));
-  text(button.querySelector(".row-details"), [pane.tool, pane.model, pane.window_index !== "" && pane.window_index != null ? `Window ${pane.window_index}` : ""].filter(Boolean).join(" / "));
+  // The tmux session and account, each only where there are several (and no session heading says it):
+  // after the summary, or by a Needs-you row's time, so its question keeps the full width.
+  const where = button.querySelector(".row-where"), home = asks(pane) ? ageEl.parentElement : button.querySelector(".row-line");
+  if (where.parentElement !== home) home.insertBefore(where, home === ageEl.parentElement ? ageEl : null);
+  text(where.firstChild, sort === "updated" || shared || pane.pinned ? sessionOf(pane) : "");
+  text(where.children[1], twinWindow(pane, panes));
+  html(where.lastChild, accounts.dot(pane.pane_id));
 }
-const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, notice, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending: () => sending, answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
+  active: () => active, wide: () => WIDE.matches, sending: () => sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
-// The Fleet graph's one option in the filter menu, shown on its page (render()).
-const idleOpt = renderSidebar.group("Fleet graph", { idle: "Hide idle panes" }, () => { hideIdle(!hideIdle()); render(); });
+// The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
+const idleOpt = renderSidebar.group("Fleet graph: idle panes within", Object.fromEntries(IDLE_PICKS.map((v) => [v, v === "All" ? "All idle panes" : `${v.slice(0, -1)} day${v === "1d" ? "" : "s"}`])), (v) => { idleWithin(v); render(); });
 function emptyMessage(query) {
   if (!loaded) return "Loading sessions...";
   if (!booted) return "Reading terminal sessions...";
@@ -487,6 +553,7 @@ function emptyMessage(query) {
   return q ? `No ${what}${verb ? ` that ${verb}` : ""} match "${q}".` : `No ${what}${verb ? ` ${verb}` : ""}.`;
 }
 function renderList() {
+  showMoves.forget(0); // the reader's own search or sort, unless a live paint is what called
   show("clear-search", !!$("search").value);
   accounts.paintFilter(); // the pill names the search
   const query = $("search").value.trim().toLowerCase();
@@ -510,7 +577,7 @@ function renderList() {
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
-  const needing = subset.length ? [] : panes.filter(needsYou), hidden = needing.length, accts = accounts.on();
+  const needing = subset.length ? [] : panes.filter((p) => needsYou(p)), hidden = needing.length, accts = accounts.on();
   // A phone's list narrowed by the filter menu says so at its foot too, a tap from all of them.
   const scopedOn = !hidden && !WIDE.matches && accts.length + filter.length + scope.tools.length > 0, scoped = subset.filter((p) => !outside.has(p.pane_id)).length; // not the pinned
   show("empty-needs", hidden > 0 || scopedOn);
@@ -520,25 +587,36 @@ function renderList() {
   // "On other accounts" only when that is what hides every one of them.
   text($("empty-needs"), scopedOn ? `${scoped} ${[...scope.tools, ...accts].map((a) => `${a} `).join("or ")}pane${scoped === 1 ? "" : "s"} of ${panes.length} · Show all`
     : `${hidden} pane${hidden === 1 ? "" : "s"} ${needing.some(accounts.matches) || !accts.length ? "outside the filter" : "on other accounts"} need${hidden === 1 ? "s" : ""} you · Show`);
-  text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length || "");
+  text($("attention-count"), (pinNeeds ? panes : mine).filter(asks).length + !!nudged || "");
+  // The Ready PRs that have waited (merge_nudge.py): one Needs-you item for them all, to the PR view.
+  show("nudge", !!nudged && (!filter.length || filter.includes("attention")));
+  if (nudged) {
+    $("nudge")._asks = nudged.url; // what a tap on it opens (live-lists.js)
+    html($("nudge"), `${licon("pullRequest", 18)}<b>${esc(nudged.title)}</b><span>${esc(nudged.titles.join(" · "))}</span>`);
+    $("nudge").title = `${nudged.title}: ${nudged.titles.join(" · ")}`; // all the folded sidebar's icon has to say it
+    $("nudge").setAttribute("aria-label", $("nudge").title);
+    $("nudge").onclick = () => { prs.want(nudged?.url); if (page === "prs") prs.render(); }; // lands on its Not yet, box open; already there, no hashchange
+  }
   // Sessions is the list under whatever the filter menu says; Needs you, the list of just those.
   const tab = String(filter) === "attention" ? "attention" : "all";
   $("list-nav").querySelectorAll("[data-filter]").forEach((button) => button.setAttribute("aria-pressed", !dashboard && tab === button.dataset.filter));
   // Restore rides the dashboard's view machinery but is its own screen: its row is the one pressed.
-  $("dashboard-tab").setAttribute("aria-pressed", String(dashboard && !["restore", "usage", "scratch"].includes(page)));
+  $("dashboard-tab").setAttribute("aria-pressed", String(dashboard && !["restore", "stale", "compare", "usage", "scratch", "prs"].includes(page)));
   for (const id of PLACES) $(id).setAttribute("aria-pressed", String(page === id.split("-")[0]));
   // The places are links: their hrefs carry the filters, as a click would. The one you are at is
   // pressed (style.css draws it, the drawer reads it) and, as a link, current for assistive tech.
-  for (const [id, nav, at] of [["dash-nav", "dashboard", dashboardVisible() && !["restore", "scratch", "graph"].includes(page)], ["scratch-nav", "scratch", page === "scratch"], ["graph-nav", "graph", page === "graph"]])
+  for (const [id, nav, at] of [["dash-nav", "dashboard", dashboardVisible() && !["restore", "scratch", "graph", "prs"].includes(page)], ["prs-nav", "prs", page === "prs"], ["scratch-nav", "scratch", page === "scratch"], ["graph-nav", "graph", page === "graph"]])
     Object.assign($(id), { href: `#${hashFor(null, nav)}`, ariaCurrent: at ? "page" : null }).setAttribute("aria-pressed", String(at));
   $("restore").setAttribute("aria-pressed", String(page === "restore"));
+  $("stale").setAttribute("aria-pressed", String(page === "stale"));
+  $("side-by-side").setAttribute("aria-pressed", String(page === "compare"));
   // The filter button counts each filter on, and its tooltip names them.
   const on = [filter.map((f) => SHOW[f]).join(", "), scope.tools.join(", "), accounts.on().join(", "), scope.session, $("search").value.trim() && `"${$("search").value.trim()}"`].filter(Boolean);
   const n = filter.length + scope.tools.length + accounts.on().length + !!scope.session + !!query;
   // Named for screen readers too: in the rail the chips that say it are hidden.
   Object.assign(renderSidebar.picker.firstChild, { title: on.join(" · ") || "No filters", ariaLabel: on.length ? `Filter panes: ${on.join(" · ")}` : "Filter panes" }).dataset.n = n || "";
   renderSidebar.clearAll.disabled = !n;
-  idleOpt.hidden = page !== "graph"; idleOpt.mark(() => hideIdle()); // a view's preference, uncounted as Group by
+  idleOpt.hidden = page !== "graph"; idleOpt.mark((v) => v === idleWithin()); // a view's preference, uncounted as Group by
   // No panes means no session to open a window in: offer to start one instead — the
   // only way back after a reboot, when no tmux server is running at all.
   // Not before boot: an empty `panes` then would open the dialog in New session mode.
@@ -550,11 +628,17 @@ function renderList() {
 // Needs-you rows are cards answerable in place (the sidebar's answers and Reply), left in their
 // sorted place: pinning them on top shoved the list around whenever a pane started asking.
 // Picking a pane for a shared link (boot) is the exception: Needs you first, as the sidebar has
-// it, then the newest, whatever the saved sort.
+// it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
+// pinned, and one that starts asking becomes a card in its place there. Only a list that is about
+// who needs you (their tab, a shared link's) has no such group.
 function renderPhoneList(subset, query) {
-  const rows = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
+  const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
+  subset = subset.filter((p) => !pinned.includes(p));
+  const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
     // Sessions as the watcher lists them: tmux's own order.
     : [...new Set(subset.map((p) => p.session))].flatMap((session) => [{ heading: session || "Session", key: `session:${session}` }, ...subset.filter((p) => p.session === session)]);
+  // Headings tell the pinned from the rest, which may have its own (its sessions').
+  const rows = pinned.length ? [{ heading: "Pinned", key: "pinned" }, ...pinned, ...(rest.length && !rest[0].heading ? [{ heading: "Other sessions", key: "others" }] : []), ...rest] : rest;
   // A card for answers to tap: a question's, or a finished turn's offers.
   // Searching, a Needs-you pane the search misses is a row, as in the sidebar.
   const carded = (p) => !(query && outside.has(p.pane_id)) && (needsYou(p) || offersOf(p).length > 0);
@@ -585,11 +669,12 @@ const steady = (paint) => (...args) => {
   try { return paint(...args); } finally { placePill(); if (landing.scrollTop !== top) landing.scrollTop = top; }
 };
 const renderLanding = steady(() => {
-  if (page === "restore") { if (!$("dash-page").contains(restore.card)) $("dash-page").replaceChildren(restore.card); return restore.card; }
+  const own = { restore: restore.card, stale: stale.card, compare: sideBySide.card }[page]; // a view that keeps its own body
+  if (own) { if (!$("dash-page").contains(own)) $("dash-page").replaceChildren(own); return own; }
   if (page === "heat") return renderHeatView($("dash-page"), $("session-atlas")._scope || {}, licon, closePage);
   if (page === "usage") return paintUsage();
   if (page === "scratch") return scratchPage();
-  if (page === "loops") return renderLoops(cardView("Open loops", loopsView), accounts.loops(loops), navigate, licon);
+  if (page === "prs") { const shown = prs.card.isConnected; cardView("Pull requests", prs.card); if (!shown) prs.refresh(); return prs.render(); }
   if (page === "graph") return renderGraphView(cardView("Fleet graph", graphView), panes.filter(accounts.matches), graphCtx); // the account filter scopes it, as the atlas
   paintUsage(); // follows the tool chips
   // With panes, the atlas speaks for itself (its filter row is labelled); the heading is
@@ -605,7 +690,6 @@ const renderLanding = steady(() => {
     navigate();
     $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
   }, licon, [$("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge, reportedWorkers.filter(w => panes.some(p => p.pane_id === w.controller_pane_id && accounts.matches(p))), workerSource);
-  renderLoopsCard($("loops-card"), accounts.loops(loops), openLane, licon);
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
 });
 
@@ -636,16 +720,11 @@ function setSidebar(px, persist = true) {
   // is the whole point of replaying it.
   sidebarWidth = persist ? width : px;
   document.documentElement.style.setProperty("--sidebar", width + "px");
-  // A focusable role="separator" is a widget, so it owes screen readers a value.
-  const handle = $("divider");
-  handle.setAttribute("aria-valuenow", width);
-  handle.setAttribute("aria-valuemin", SIDEBAR_MIN);
-  handle.setAttribute("aria-valuemax", Math.max(Math.round(SIDEBAR_MAX()), SIDEBAR_MIN));
-  if (persist) { try { localStorage.setItem(SIDEBAR_KEY, String(width)); } catch {} }
+  seamValue($("divider"), SIDEBAR_MIN, Math.max(Math.round(SIDEBAR_MAX()), SIDEBAR_MIN), width);
+  if (persist) store(SIDEBAR_KEY, width);
   return width;
 }
-let storedSidebar = 0;
-try { storedSidebar = Number(localStorage.getItem(SIDEBAR_KEY)); } catch {}
+const storedSidebar = Number(stored(SIDEBAR_KEY));
 setSidebar(storedSidebar > 0 ? storedSidebar : SIDEBAR_DEFAULT, false);
 // The clamp moves with the viewport, so replay the intent whenever it changes: a tab that
 // loaded narrow and was widened gets the saved desktop width back rather than the value
@@ -678,28 +757,33 @@ function seam(handle, move, end = () => {}, bodyClass = "") {
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) handle.addEventListener(type, stop);
 }
 
-const divider = $("divider");
+// A focusable role="separator" is a widget, so it owes screen readers a value, and a keyboard
+// its arrow keys: `steps` names those that move it and by how much.
+function seamValue(handle, min, max, now) {
+  for (const [key, value] of Object.entries({ min, max, now })) handle.setAttribute(`aria-value${key}`, value);
+}
+function seamKeys(handle, steps, move) {
+  handle.addEventListener("keydown", (e) => {
+    const step = steps()[e.key];
+    if (step) { e.preventDefault(); move(step); }
+  });
+}
+const TALLER = () => ({ ArrowUp: 16, ArrowDown: -16 }); // a panel sized by its top edge
+
 // Measured from the app's left edge, not the viewport, so it stays correct if the layout
 // ever gains an outer margin.
-seam(divider, (e) => setSidebar(e.clientX - $("app").getBoundingClientRect().left), undefined, "resizing");
-divider.addEventListener("keydown", (e) => {
-  const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key];
-  if (!step) return;
-  e.preventDefault();
-  // From the rendered width, not the stored one: the clamp may already be overriding it,
-  // and an arrow press should move the seam the user can actually see.
-  setSidebar($("sessions").getBoundingClientRect().width + step);
-});
+seam($("divider"), (e) => setSidebar(e.clientX - $("app").getBoundingClientRect().left), undefined, "resizing");
+// From the rendered width, not the stored one: the clamp may already be overriding it,
+// and an arrow press should move the seam the user can actually see.
+seamKeys($("divider"), () => ({ ArrowLeft: -16, ArrowRight: 16 }), (step) => setSidebar($("sessions").getBoundingClientRect().width + step));
 
 // One seam for both arrangements. Store dimensions separately so rearranging never
 // turns a preferred column width into an implausibly tall overview.
-const reviewSizes = { side: 360, stack: 280 };
-try {
-  for (const mode of Object.keys(reviewSizes)) {
-    const saved = Number(localStorage.getItem(`tmuxrc-review-${mode}`));
-    if (Number.isFinite(saved) && saved > 0) reviewSizes[mode] = saved;
-  }
-} catch {}
+const REVIEW_SIZES = { side: 360, stack: 280 }, reviewSizes = { ...REVIEW_SIZES };
+for (const mode of Object.keys(reviewSizes)) {
+  const saved = Number(stored(`tmuxrc-review-${mode}`));
+  if (Number.isFinite(saved) && saved > 0) reviewSizes[mode] = saved;
+}
 const reviewDivider = $("review-divider");
 function sizeReview(persist = false, requested = reviewSizes[effectiveLayout()]) {
   if (!reviewing()) return;
@@ -709,10 +793,10 @@ function sizeReview(persist = false, requested = reviewSizes[effectiveLayout()])
   const size = Math.round(Math.max(min, Math.min(max, requested)));
   $("detail").style.setProperty("--review-size", `${size}px`);
   reviewDivider.setAttribute("aria-orientation", side ? "vertical" : "horizontal");
-  for (const [key, value] of Object.entries({ min, max, now: size })) reviewDivider.setAttribute(`aria-value${key}`, value);
+  seamValue(reviewDivider, min, max, size);
   if (persist) {
     reviewSizes[mode] = size;
-    try { localStorage.setItem(`tmuxrc-review-${mode}`, String(size)); } catch {}
+    store(`tmuxrc-review-${mode}`, size);
     sizeFleet(); // a taller overview takes its room from the terminal, which the split's cap protects
   }
 }
@@ -723,9 +807,7 @@ const detailResize = new ResizeObserver(() => {
     restartDetail(); render();
   } else { sizeReview(); if (WIDE.matches) sizeFleet(); refit(); }
 });
-detailResize.observe($("detail"));
-detailResize.observe($("composer"));
-detailResize.observe($("heading"));
+for (const id of ["detail", "composer", "heading"]) detailResize.observe($(id));
 // Out of sight: scrolled off the top, or the terminal showing instead (style.css draws it in the bar).
 new IntersectionObserver(([e]) => $("detail").toggleAttribute("data-title-away", !e.isIntersecting), { root: $("overview") }).observe($("pane-title"));
 $("mobile-view-toggle").addEventListener("click", (event) => {
@@ -738,7 +820,7 @@ $("review-layout").onchange = (e) => {
   const choice = e.target.value;
   if (WIDE.matches) {
     reviewLayout = choice;
-    try { localStorage.setItem("tmuxrc-review-layout", reviewLayout); } catch {}
+    store("tmuxrc-review-layout", reviewLayout);
   }
   if (choice === "auto") view = "summary";
   if (["summary", "terminal"].includes(choice)) view = choice;
@@ -748,16 +830,12 @@ seam(reviewDivider, (e) => {
   const rect = $("detail").getBoundingClientRect();
   sizeReview(true, effectiveLayout() === "side" ? rect.right - e.clientX : e.clientY - $("overview").getBoundingClientRect().top);
 });
-reviewDivider.onkeydown = (e) => {
-  const steps = effectiveLayout() === "side" ? { ArrowLeft: 16, ArrowRight: -16 } : { ArrowUp: -16, ArrowDown: 16 };
-  const step = steps[e.key];
-  if (!step) return;
-  e.preventDefault(); sizeReview(true, Number(reviewDivider.getAttribute("aria-valuenow")) + step);
-};
-reviewDivider.ondblclick = () => sizeReview(true, effectiveLayout() === "side" ? 360 : 280);
+seamKeys(reviewDivider, () => effectiveLayout() === "side" ? { ArrowLeft: 16, ArrowRight: -16 } : { ArrowUp: -16, ArrowDown: 16 },
+  (step) => sizeReview(true, Number(reviewDivider.getAttribute("aria-valuenow")) + step));
+reviewDivider.ondblclick = () => sizeReview(true, REVIEW_SIZES[effectiveLayout()]);
 $("overview-toggle").onclick = () => {
   overviewFolded = !overviewFolded;
-  try { localStorage.setItem("tmuxrc-overview-folded", overviewFolded ? "on" : "off"); } catch {}
+  store("tmuxrc-overview-folded", overviewFolded ? "on" : "off");
   render();
 };
 
@@ -767,8 +845,7 @@ $("overview-toggle").onclick = () => {
 // capped so the pane's flexible row (the terminal, or the overview alone) keeps
 // FLEET_ROOM, which a short window or a tall stacked overview would otherwise take.
 const FLEET_KEY = "tmuxrc-fleet-height", STRIP = 40, MEDIUM = 300, FLEET_ROOM = 120;
-let fleetHeight = STRIP, fleetShown = STRIP;
-try { fleetHeight = Number(localStorage.getItem(FLEET_KEY)) || STRIP; } catch {}
+let fleetHeight = Number(stored(FLEET_KEY)) || STRIP, fleetShown = STRIP;
 const fleetHandle = $("fleet-handle");
 function sizeFleet(px = fleetHeight, mode = "") {
   // Hidden, the grid reports unresolved tracks (auto, minmax) that would parse to NaN.
@@ -786,20 +863,16 @@ function sizeFleet(px = fleetHeight, mode = "") {
   fleetShown = Math.round(Math.max(STRIP, Math.min(snaps[2], px)));
   if (mode) {
     fleetHeight = fleetShown;
-    try { localStorage.setItem(FLEET_KEY, String(fleetHeight)); } catch {}
+    store(FLEET_KEY, fleetHeight);
   }
   $("detail").style.setProperty("--fleet-h", `${fleetShown}px`);
-  for (const [key, value] of Object.entries({ min: STRIP, max: snaps[2], now: fleetShown })) fleetHandle.setAttribute(`aria-value${key}`, value);
+  seamValue(fleetHandle, STRIP, snaps[2], fleetShown);
   renderFleetSplit();
 }
 const foldFleet = () => sizeFleet(fleetShown > STRIP ? STRIP : MEDIUM, "snap");
 seam(fleetHandle, (e) => sizeFleet($("detail").getBoundingClientRect().bottom - e.clientY, "drag"), () => sizeFleet(fleetShown, "snap"));
 fleetHandle.ondblclick = foldFleet;
-fleetHandle.onkeydown = (e) => {
-  const step = { ArrowUp: 16, ArrowDown: -16 }[e.key];
-  if (!step) return;
-  e.preventDefault(); sizeFleet(fleetShown + step, "drag");
-};
+seamKeys(fleetHandle, TALLER, (step) => sizeFleet(fleetShown + step, "drag"));
 // The strip's Dashboard swaps the pane for the dashboard page. The dashboard has no Back to
 // the pane: the sidebar and the tab bar reach every pane, and the browser's Back returns to it.
 const openDashboard = () => navigate(null, "dashboard");
@@ -807,13 +880,13 @@ function renderFleetSplit() {
   if (!WIDE.matches || !active) return;
   renderFleet($("fleet"), panes, { open: fleetShown > STRIP, icon: licon, toggle: foldFleet, dashboard: openDashboard, workers: reportedWorkers });
 }
-const refreshHistory = (force) => refreshAtlasHistory(request, () => { if (dashboardVisible()) renderLanding(); renderFleetSplit(); }, force);
+const refreshHistory = (force) => refreshAtlasHistory(request, () => { if (dashboardVisible()) paintLive(renderLanding); renderFleetSplit(); }, force);
 // Plan limits move on the daemon's minute poll (Claude's every five), so a minute is plenty.
 // Which meters a phone shows is a per-viewer choice (Settings › Plan usage, Auto by default).
 // The wide sidebar keeps them all unless the same setting is Off, the one choice Settings
 // offers there: someone paying per token has no plan limits to watch.
 const USAGE_MODES = { auto: "Auto", on: "On", off: "Off" };
-let usage = [], loops = null, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
+let usage = [], noDigest = false, cachedAt = 0, usageMode = "auto", usagePast = 0, cachedSeq = 0;
 try { const saved = localStorage.getItem("tmuxrc-usage"); if (Object.hasOwn(USAGE_MODES, saved)) usageMode = saved; } catch {}
 // A strip's last card: the quiet meters' "+N" and, when a reading was kept through failed
 // reads, how old, once rather than on every card. Redrawn only when changed or wiped.
@@ -847,71 +920,62 @@ const paintUsage = steady(() => {
   if (page !== "usage") return;
   if (usagePast !== usageDays()) refreshCached(true); // past windows: only this view asks for them
   // Every account's meters, whatever the list's filters: the view picks its own (usage-view.js).
-  // Named and chipped as the list names them.
-  const list = usage.map((a) => {
+  // Named and chipped as the list names them, the provider's logo leading: two logins on one email tell apart.
+  const list = bareNames(usage).map((a) => {
     const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
-    return { ...a, acct: p, chip: p ? accounts.chip(p) : "" };
-  }).filter((a) => a.acct || !accounts.list().length); // a removed account drops out, as in accounts.usage()
+    return { ...a, acct: p, chip: p ? accounts.chip(p, providerLogo(a.provider, true)) : accounts.profiled(a.provider) ? "" : bareChip({ ...a, family: null }) }; // the view adds the quota
+  }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
   renderUsageView(cardView("Plan usage", usageView), list, { refetch: () => refreshCached(true), icon: licon("filter", 16) });
 });
 const usageView = document.createElement("section");
 usageView.className = "atlas-panel usage-view";
 usageView.ariaLabel = "Plan usage over time";
 detailCard($("usage-panel"), "Plan usage", "", () => openPage("usage"));
-const loopsView = document.createElement("section");
-loopsView.id = "landing-loops";
-loopsView.ariaLabel = "Open loops";
-detailCard($("loops-card"), "Open loops", "", () => openPage("loops"));
+$("digest-card").onclick = (e) => { if (!e.target.closest("a")) $("digest-card").querySelector("a").click(); }; // anywhere else opens the daily page
 // The Fleet graph (graph.js): the card's at a glance, the view's to pan, zoom and regroup.
 const graphView = Object.assign(document.createElement("section"), { className: "fg-view", ariaLabel: "Fleet graph" });
 const graphCtx = { icon: licon, logos: LOGOS, open: (id) => navigate(id), owner: accounts.owner, several: accounts.any };
 detailCard($("graph-card"), "Fleet graph", "", () => openPage("graph"));
-// A lane's count on the card opens the view at that lane, unfolded.
-function openLane(lane) {
-  openPage("loops");
-  const at = loopsView.querySelector(`[data-lane="${lane}"]`);
-  if (!at) return;
-  at.open = true; at.scrollIntoView(); at.firstChild.focus({ preventScroll: true });
-  // A phone's bar sticks over the page's top, however many rows of chips it has: clear it.
-  const bar = $("dash-page").querySelector(":scope > .landing-head"), under = bar ? bar.getBoundingClientRect().bottom - at.getBoundingClientRect().top : 0;
-  if (under > 0) $("landing").scrollTop -= under + 12;
-}
 // The scratch gallery, in the content area so the app stays put (the page is sandboxed, so a frame).
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
-let scratchView = "grid";
-try { scratchView = localStorage.getItem("tmuxrc-scratch-view") || "grid"; } catch {}
+let scratchView = stored("tmuxrc-scratch-view", "grid");
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
-const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
+const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
 // so the placeholder can't be told from another page, and a pane opened is only navigation.
 addEventListener("message", (e) => {
-  const { pane, view, open, title, scratch, names, draft: offered, intent } = e.data || {}, href = scratchUrl(open, location.href);
+  const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
+  const shown = viewer.querySelector("iframe");
+  if (e.data?.hello && e.source === shown?.contentWindow) return tellScratch();
+  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadViewer(); // an updating page or a placeholder (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
+  if (typeof e.data?.hash === "string" && e.source === shown?.contentWindow) shown.hash = e.data.hash; // and what it gives back
+  if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
-  if (/^%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
+  if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
-  if (["grid", "list"].includes(view)) { scratchView = view; try { localStorage.setItem("tmuxrc-scratch-view", view); } catch {} }
+  if (["grid", "list"].includes(view)) { scratchView = view; store("tmuxrc-scratch-view", view); }
   if (href) viewScratch(href, title);
-  if (["archive", "unarchive", "delete"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
+  if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
 });
-// The gallery's Archive, Restore and Delete, which its sandbox can't: Delete (only ever from
+// The gallery's Archive, Restore, Delete, Publish and Unpublish, which its sandbox can't: Delete (only ever from
 // the archive) asks first, here where no page can click it; Archive offers an Undo.
 async function scratchAct(action, names) {
   const what = (n) => (n === 1 ? "1 page" : `${n} pages`);
   const idle = () => scratchFrame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
-  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.message}`, 6000); }
+  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
-  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted" }[action]} ${what(done.length)}.`, 8000,
+  notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
@@ -930,17 +994,21 @@ const viewer = $("scratch-viewer");
 // sandboxed for every later document, so only the page opened can ask to send (askSend) or post
 // at all. A token for the page could be handed on, and the next page can post before its load.
 // Not sooner: WebKit (Safari) applies the attribute to the navigation under way, the page's own.
-// So a reload for an update (checkUpdate) is a fresh frame at the page opened, scrolled as it was.
+// A page that reloads itself (a placeholder, an updating page: scratch_ask.js says so as it does)
+// gets a fresh frame at the page opened, whose first load runs its script again. So does a reload
+// for an update (checkUpdate), scrolled as it was and, a page that says its hash (a mock's
+// options), named with it.
 function viewerFrame(href, title) {
-  const old = viewer.querySelector("iframe"), scrolled = old?.src === new URL(href, location.href).href && old.scrolled; // the same page only
+  const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
-  }, loads: 0, scrolled });
+  }, loads: 0, scrolled, hash });
+  if (hash) frame.name = hash; // read before its first draw (scripts/mock/harness.js); its src stays the page opened
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
-  $("viewer-form").before(frame);
+  $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
   viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
 }
 // Back at the page opened, whose composer a page navigated to had put away.
@@ -949,30 +1017,79 @@ const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once.
 let viewerVersion = null;
-try { $("viewer-auto").checked = localStorage.getItem("tmuxrc-scratch-auto-reload") === "1"; } catch {}
+$("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
   if (available && $("viewer-auto").checked) return reloadViewer();
   $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
 }
+// Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
+// It spins only while that is known: not once its agent has stopped, nor after two asks
+// unanswered, when the line stays and says so.
+let viewerUpdating = null, missed = 0, polls = 0, pollHeard = 0; // asks made, and the last answered
+function paintUpdating({ version, update }) {
+  missed = version ? 0 : missed + 1;
+  if (version && (!update || update.label)) viewerUpdating = update; // empty: its meta.json is being written
+  const lost = missed > 1, still = lost || !!viewerUpdating?.stopped, line = $("viewer-updating");
+  line.classList.toggle("pending", !!viewerUpdating && !still); line.classList.toggle("stopped", still);
+  text(line, viewerUpdating ? `${viewerUpdating.label}: ${viewerUpdating.what}${lost ? " · can’t check now, trying again" : ""}` : "");
+}
 async function checkUpdate() {
+  const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
-  if ((document.hidden && viewerVersion !== null) || !frame || !$("viewer-reload").hidden) return; // hidden: its first version only
-  const archived = top === ".archive", { version } = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({}));
-  if (!version || frame !== viewer.querySelector("iframe")) return; // no answer, or another page meanwhile
+  if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
+  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
+  if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
+  if (turn < pollHeard) return; // one asked since was answered first
+  pollHeard = turn;
+  const was = viewerUpdating;
+  if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
+  if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
+  if (!version) return; // no answer
+  paintPublish(answer);
+  if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
 setInterval(checkUpdate, 5000);
+// The viewer's Publish, where the host publishes (the answer's `publishing`): the gallery's own
+// Publish or Unpublish (scratchAct) for the folder open. Once published, Copy link beside it
+// gives its hosted copy, or, where its last copy failed, says why and offers Publish again.
+let viewerPub = {}, publishing = ""; // the folder's answer; the Publish or Unpublish under way
+function paintPublish(pub = viewerPub) {
+  viewerPub = pub;
+  const on = !!pub.publish, label = on ? "Unpublish" : "Publish", failed = pub.publish_failed, link = $("viewer-link");
+  Object.assign($("viewer-publish"), { hidden: !pub.publishing, title: label, ariaLabel: label }).setAttribute("aria-pressed", on); // lit while published, as Pin
+  block($("viewer-publish"), publishing && `Still ${publishing}…`);
+  html($("viewer-publish"), licon("upload") + `<span>${label}</span>`); // the label only where it fits (style.css)
+  const what = failed ? `Publish failed: ${failed}` : "Copy link";
+  Object.assign(link, { hidden: !pub.publishing || !on, title: what, ariaLabel: what });
+  link.classList.toggle("failed", !!failed);
+  html(link, licon(failed ? "alert" : "copy"));
+}
+async function viewerPublish(action, folder = viewedFolder()) {
+  publishing = `${action}ing`; paintPublish();
+  try { await scratchAct(action, [folder]); } finally { publishing = ""; paintPublish(); checkUpdate(); }
+}
+$("viewer-publish").onclick = () => viewerPublish(viewerPub.publish ? "unpublish" : "publish");
+$("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown now, not one opened before the tap
+  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", viewerPublish.bind(null, "publish", viewedFolder())])
+  : copyHere($("viewer-link"), viewerPub.publish, "copy");
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {
-  try { localStorage.setItem("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : ""); } catch {}
+  store("tmuxrc-scratch-auto-reload", $("viewer-auto").checked ? "1" : "");
   paintUpdate(!$("viewer-reload").hidden);
 };
 function viewScratch(href, title) {
-  $("viewer-out").href = href; // a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
+  const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
+  $("viewer-out").href = out; paintUpdating({ version: true }); paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
   viewer.showModal(); viewer.focus(); paintPins(pins); loadPins(); findMaker(href); // cached now, then as stored: a slot freed meanwhile
+  const { pathname, search, hash } = new URL(href), to = formatHash({ ...parseHash(location.hash), open: pathname + search + hash });
+  // The URL bar names the page; Back is the gallery. The same page, spelled otherwise (an old push link), is replaced.
+  const how = scratchUrl(parseHash(location.hash).open, location.href) === href ? "replace" : historyMode(location.hash, to);
+  // `viewer` keys the gallery's entry (the Navigation API), the way back past any moves in the frame.
+  if (to !== location.hash.slice(1)) writeHash(to, how, how === "push" ? { ...history.state, viewer: globalThis.navigation?.currentEntry?.key || true } : history.state); // the gallery's way back (fromCard) too
 }
 // Scratch pages pinned to the menu (GET/PUT /api/pins: the daemon keeps them, so every device
 // shows the same): rows after the sidebar's nav, and a Pinned group in the phone's ☰, whose rows
@@ -983,7 +1100,7 @@ const pinGlyph = (name) => { name = String(name || "").replace(/-(\w)/g, (_, c) 
 const viewedFolder = () => { try { return decodeURIComponent(new URL($("viewer-out").href).pathname.split("/")[2] || ""); } catch { return ""; } };
 function paintPins(list) {
   pins = list;
-  html($("sb-pins"), list.map((p) => `<a id="pin-${esc(p.name)}" class="icon-button" href="/scratch/${esc(p.href)}" title="${esc(p.title)}" aria-label="${esc(p.title)}">${licon(pinGlyph(p.icon))}</a>`).join(""));
+  paintLive(() => html($("sb-pins"), list.map((p) => `<a id="pin-${esc(p.name)}" class="icon-button" href="/scratch/${esc(p.href)}" title="${esc(p.title)}" aria-label="${esc(p.title)}">${licon(pinGlyph(p.icon))}</a>`).join("")));
   html($("drawer-pins"), recentList("Pinned", list.map((p) => `<button type="button" data-via="pin-${esc(p.name)}">${licon(pinGlyph(p.icon))}<span>${esc(p.title)}</span></button>`)));
   // The viewer's Pin: for a folder of scratch (an archived page's link is under .archive/).
   const folder = viewedFolder(), on = list.some((p) => p.name === folder), full = !on && list.length >= 6;
@@ -1000,7 +1117,7 @@ const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
 // anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.title || a.firstChild.textContent); };
+const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent); };
 const scratchLink = (a) => !!scratchUrl(a?.href, location.href);
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.
@@ -1010,30 +1127,38 @@ $("viewer-pin").onclick = () => {
   pinSave = pinSave.then(async () => {
     try { // from the pins as they are now: one deleted since the last read would fail the write
       const names = (await request("/api/pins")).map((p) => p.name);
-      await request("/api/pins", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(names.includes(folder) ? names.filter((n) => n !== folder) : [...names, folder]) });
-      paintPins(await request("/api/pins"));
+      paintPins(await request("/api/pins", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(names.includes(folder) ? names.filter((n) => n !== folder) : [...names, folder]) })); // the answer is the pins as saved
     } catch (e) { $("viewer-pin").title = `Could not save the pin: ${e.detail || e.message}`; }
   });
 };
+const recentScratch = liveRecent(() => request("/api/recent"), (recent) => {
+  opened = recent.panes; paintRecent();
+  const rows = recentList("Recent scratch", recent.scratch.map((s) => scratchRow(s, licon("images"))));
+  paintLive(() => { for (const id of ["drawer-scratch", "sb-recent"]) html($(id), rows); });
+}); // the ☰ drawer's Recent (paintRecent, below), defined ahead of its first read here
+function loadRecent() { recentScratch.load(); }
 for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); load(); } // another device's pin, or a page opened there, shows once this one is back
 // The agent that made the page is messaged from the viewer's own footer, never from the
 // sandboxed page: its open pane as the server finds it (scratch.maker), that incarnation only,
 // or the one the user moved the page to with the To chip. A Composer per pane, sent through
 // compose() like the pane's footer and a sidebar Reply.
+// Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
 async function findMaker(href) {
-  viewerTo = moving = null; paintViewerForm(); text($("viewer-status"), "");
+  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
-  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
-  if (!viewer.open || $("viewer-out").href !== href) return; // another page opened meanwhile
+  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
+  if (!viewer.open || $("viewer-out").href !== out) return; // another page opened meanwhile
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
+  viewerIcon = to.icon; paintTab();
   if (viewer.querySelector("iframe")?.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
   shotChip(true); useMaker(to);
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { const own = viewerDrafts.get(key); own.failed = ""; if ($("viewer-form").contains(own.editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
+  text($("viewer-status"), viewerDrafts.get(key)?.failed || ""); // back from checking the pane
 }
 // The To chip: every open agent pane, named as the gallery's cards name them (scratch.where).
 // Picking one moves the page there, for every device, until that pane closes. Send waits for
@@ -1046,10 +1171,11 @@ const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p
 $("viewer-move").onchange = async () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder } = viewerTo || {};
   if (!p || !folder) return;
-  const frame = viewer.querySelector("iframe"), move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
+  const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
-  if (moving !== move || !viewer.open || viewer.querySelector("iframe") !== frame || frame.loads > 1) return; // a later pick, or another visit
+  // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
+  if (moving !== move || !viewer.open || $("viewer-out").href !== out || viewer.querySelector("iframe")?.loads > 1) return;
   moving = null;
   if (to) return useMaker({ ...viewerTo, ...to });
   text($("viewer-status"), `Could not move the page: ${failed.detail || failed.message}`); paintViewerForm();
@@ -1071,11 +1197,13 @@ function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
-  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => AGENT_TOOLS.has(q.tool) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
+  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
+  const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
+  $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
-  const { editor } = viewerDrafts.get(viewerKey(p)), frame = $("scratch-viewer").querySelector("iframe");
+  const { editor } = viewerDrafts.get(viewerKey(p));
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }
   editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", `Message ${paneWhere(p)}`); // the chip above names it
   $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); // the pane it goes to, a tap away
@@ -1084,67 +1212,121 @@ function paintViewerForm() {
   // Last, so the size is the frame's beside the finished box (read now, it lays out).
   if (frame?.clientHeight && !document.documentElement.classList.contains("editing")) viewerSize = `${frame.clientWidth}x${frame.clientHeight}`;
 }
-$("viewer-to").onclick = (event) => { event.preventDefault(); navigate(viewerTo.pane); }; // leaving Scratch closes the viewer (route)
+// What is selected on the page (scratch_markdown.OUT), quoted into the message at a tap: the
+// agent finds the sentence by its words, so nothing else about it is kept.
+$("viewer-quote").onclick = () => {
+  const frame = viewer.querySelector("iframe"); // a reload since may have dropped it
+  if (frame?.quote) viewerDrafts.get(viewerKey(viewerPane())).insert(document.createTextNode(frame.quote));
+  if (frame) frame.quote = "";
+  paintViewerForm();
+};
+$("viewer-to").onclick = inApp(() => navigate(viewerTo.pane)); // leaving Scratch closes the viewer (route)
 $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked.
-  const href = $("viewer-out").href, to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
+  const to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
   const now = await check;
   if (moving !== check || viewerTo !== to || !viewer.open) return; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
   moving = null;
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
-  // Only on the visit it was sent from, and "Sent" not over a next draft typed meanwhile.
-  if (viewer.open && $("viewer-out").href === href) text($("viewer-status"), !sent ? KEPT : value.segments().length ? "" : "Sent");
+  // "Sent" only on the visit it was sent from, and not over a next draft typed meanwhile; a
+  // failure wherever the box shows the draft put back.
+  if (sent ? viewer.open && viewerTo === to : $("viewer-form").contains(value.editor)) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length ? "" : "Sent");
 };
 enterSubmits($("viewer-form"), (target) => $("viewer-form").contains(target) && target.closest("#viewer-reply"));
 $("close-viewer").onclick = () => viewer.close();
 // The ask, in the app's own sheet outside the frame, where the page can neither draw nor tap:
-// the exact line, the pane by name, agent, session and window, and the page that asked. Only
-// a tap here sends it, through the composer's path, and the user stays on the page. Send waits
+// the exact line, the pane by name, agent and session (and window, if another reads the same),
+// and the page that asked. Only a tap here sends it, through the composer's path, and the user
+// stays on the page. Send waits
 // half a second, so a tap already in flight when the sheet appears can't land on it. There is
 // no "don't ask again": a silent send is what an injected page would want.
+// `picked` offers another pane, for the app's own asks only (a page names its one), and is told it.
 let sendReady;
-function askSend(ask) {
+const paintSendTo = headerPicker($("send-to"));
+function askSend(ask, by = new URL($("viewer-out").href).pathname, picked = null) {
   if (!ask) return;
-  const { pane, text: line } = ask, name = paneName(pane), go = $("send-go");
-  text($("send-what"), `Send "${line}" to ${name}?`);
-  text($("send-where"), `${pane.tool} in ${pane.session}, window ${pane.window_index}. Asked by ${new URL($("viewer-out").href).pathname}.`);
-  go.disabled = true; clearTimeout(sendReady); sendReady = setTimeout(() => { go.disabled = false; }, 500);
-  go.onclick = async () => { // still the same agent pane it named (the feed moved on meanwhile), and bound to it
-    $("send-dialog").close();
-    const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes);
-    if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
-    if (await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id)]);
+  const { text: line } = ask, go = $("send-go"), to = $("send-to");
+  let pane, name;
+  const aim = (p) => { // at nobody yet, when `picked` is to say who
+    pane = p; name = p && paneName(p);
+    text($("send-what"), p ? `Send "${line}" to ${name}?` : `Send "${line}" to which session?`);
+    text($("send-where"), `${p ? `${[`${p.tool} in ${p.session}`, twinWindow(p, panes)].filter(Boolean).join(", ")}. ` : ""}Asked by ${by}.`);
+    $("send-edit").disabled = !p;
+    go.disabled = true; clearTimeout(sendReady); if (p) sendReady = setTimeout(() => { go.disabled = false; }, 500);
   };
+  aim(ask.pane);
+  $("send-to-picker").hidden = !picked;
+  if (picked) {
+    html(to, (pane ? "" : '<option value="">Choose a session</option>') + panes.filter((p) => AGENT_TOOLS.has(p.tool)).sort(newestFirst).map((p) => `<option value="${esc(viewerKey(p))}">${esc(paneWhere(p))}</option>`).join(""));
+    to.value = pane ? viewerKey(pane) : ""; paintSendTo();
+    to.onchange = () => { const p = panes.find((q) => viewerKey(q) === to.value); if (p) { picked(p); aim(p); } };
+  }
+  go.onclick = () => { $("send-dialog").close(); deliver(pane, line); };
   $("send-edit").onclick = () => { $("send-dialog").close(); navigate(pane.pane_id, "summary", { draft: line }); };
   $("send-dialog").showModal();
 }
+// Send `line` to `pane`: still the same agent pane it named (the feed moved on meanwhile), and bound to it.
+async function deliver(pane, line) {
+  const now = sendIntent({ intent: "send", pane: pane.pane_id, text: line }, panes, 4000), name = paneName(pane);
+  if (!now || now.pane.birth !== pane.birth) return notice(`${name} changed since you were asked. Nothing was sent.`);
+  if (!await compose(pane.pane_id, { segments: () => [{ text: line }], replace() {} }, pane.birth)) return;
+  prs.refresh(); prEntries.forget(); // a merge sent shows as Merging at once, wherever its PR is
+  notice(`Sent to ${name}.`, 8000, ["Open the pane", () => navigate(pane.pane_id), `#${hashFor(pane.pane_id)}`]);
+}
 $("send-cancel").onclick = () => $("send-dialog").close();
-viewer.addEventListener("close", () => viewer.querySelector("iframe")?.remove());
+// The page leaves the URL: Back to the gallery when the viewer added the entry, else replaced. Straight
+// to the gallery's entry, over the page's own moves in its frame (each adds an entry, unseen from here);
+// without the Navigation API a Back may land on one, still naming the page, so it is replaced then.
+// Not a close queued before a reopen.
+const unview = () => viewer.open || !parseHash(location.hash).open || writeHash(formatHash({ ...parseHash(location.hash), open: null }));
+viewer.addEventListener("close", () => {
+  if (viewer.open) return; viewer.querySelector("iframe")?.remove(); paintTab(); // the view's again, whether or not a route follows
+  const back = parseHash(location.hash).open && history.state?.viewer;
+  if (!back) return unview();
+  if (globalThis.navigation?.entries().some((e) => e.key === back)) navigation.traverseTo(back); else history.back();
+  setTimeout(unview, 300);
+});
 // A card's view: its head over `node`, built once a visit (route() empties #dash-page).
 function cardView(title, node) {
   if (!$("dash-page").contains(node)) $("dash-page").replaceChildren(pageHead(title, licon, closePage), node);
   return node;
 }
-// Plan usage and open loops are both cached by the server; a minute is fresh enough.
+// Plan usage is cached by the server; a minute is fresh enough. As it is for the Digest's card,
+// there once its writer has run. Until then its summary is a 404, which the console logs
+// however it is caught: so one that came back is asked for again only by a reload.
 async function refreshCached(force) {
   if (!force && Date.now() - cachedAt < 60000) return;
   cachedAt = Date.now(); usagePast = page === "usage" && usageDays();
   const seq = ++cachedSeq;
   // The accounts with the meters, not after: drawn before them, several accounts' meters
   // stand as one tall grid for a moment before folding into their strip.
-  const [u, l] = await Promise.allSettled([request(usagePast ? `/api/usage?past=${usagePast}` : "/api/usage"), request("/api/open-loops"), accounts.refresh()]);
+  const [d, w, u] = await Promise.allSettled([noDigest ? null : request("/scratch/digest-daily/summary.json").then(digestHtml), noDigest ? null : fetch($("digest-weekly").href, { method: "HEAD", signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) }),
+    request(usagePast ? `/api/usage?past=${usagePast}` : "/api/usage"), accounts.refresh()]);
   if (seq !== cachedSeq) return; // a forced fetch overlapped this one: only the latest answers land
+  noDigest ||= d.reason?.status === 404;
+  if (d.value) html($("digest-body"), d.value); // unread or unreadable: no card
+  show("digest-card", d.value); show("digest-weekly", w.value?.ok);
   if (u.status === "fulfilled") usage = u.value.accounts || [];
-  if (l.status === "fulfilled") loops = l.value;
-  paintUsage(); render();
+  paintLive(() => { paintUsage(); render(); }); // a phone's strip stands above the list
 }
 
-function render() {
+// The tab's title and icon: the view's, or the scratch viewer's page over it.
+function paintTab() {
+  const viewing = $("scratch-viewer").open && { title: $("viewer-title").textContent, glyph: pinGlyph(viewerIcon) };
+  const tab = { pane: active, page, dashboard: dashboardVisible(), filter, viewing };
+  document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
+  paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
+}
+function render(moved = false) {
+  if (!moved) return showMoves(drawPage)();
+  showMoves.forget(); drawPage(true); // going somewhere is not a list changing
+}
+function drawPage(moved = false) {
   paintViewerForm(); // its pane may have closed, or a send started or ended
   const pane = panes.find((p) => p.pane_id === active);
   const inPane = !!active;
@@ -1160,10 +1342,16 @@ function render() {
   // has nothing to go back TO — the sidebar it would return you to is already there.
   // The brand keeps its slot for the same reason. Narrow is unchanged.
   const wide = WIDE.matches;
-  const tab = { pane: active, page, dashboard: dashboardVisible(), filter };
-  document.title = tabTitle(tab, panes, panes.filter(asks).length, host);
   if (document.hidden && pane && isRunning(pane)) awayPane = active;
-  paintTabIcon(tabIconKey(tab, panes, asks, awayPane === active));
+  paintTab();
+  // A hidden tab's page is drawn as it is seen (visibilitychange). Drawn even so: a move (route()
+  // then focuses what it drew), and a pane not in the list, which may be one to leave.
+  if (document.hidden && !moved && (pane || !inPane)) {
+    // What drawing also does: a prompt that has ended must not leave a password (updateComposer),
+    // an open Reply or a tapped answer's hold to the one after it.
+    updateComposer(); renderSidebar.answers.prune(panes); panes.forEach(isAnswered);
+    return;
+  }
   show("sessions", (!inPane && !dashboard) || wide); show("list-nav", !inPane && !wide);
   const list = !inPane && !dashboard; // a phone's list screen: the only one with search and sort
   show("brand", wide || !list); show("find", wide || list);
@@ -1175,6 +1363,8 @@ function render() {
   // The main column is never blank on a wide screen: with no pane chosen it answers the
   // question the sidebar cannot, which is what the whole fleet is doing right now.
   show("landing", dashboardVisible()); show("landing-main", !page); show("dash-page", !!page);
+  // What shows, as classes for style.css: asking #app:has() instead restyles the whole page on every poll.
+  $("app").classList.toggle("in-pane", inPane); $("app").classList.toggle("on-landing", dashboardVisible());
   show("graph-card", panes.length > 0); show("graph-nav", panes.length > 0); // and its ☰ row with it, wherever the app is
   show("divider", wide); show("fleet", wide); show("fleet-handle", wide);
   renderList();
@@ -1199,16 +1389,22 @@ function render() {
   // Has the daemon's word on this pane settled? Every "it's gone" wording below turns on
   // this rather than on `booted` alone, so the grace reads as "still loading" throughout
   // instead of announcing the pane unavailable on a screen we are deliberately holding.
-  const settled = booted && !awaitingLaunch(launched, active);
+  // A peer's pane waits on that machine's inventory too (peers.py machines: booted).
+  const settled = booted && peerOf(active)?.booted !== false && !awaitingLaunch(launched, active, Date.now(), staleFor(active));
   if (settled && loaded && !pane) { leaveMissingPane(active); return; }
   text($("pane-title"), (pane && paneName(pane)) || (settled ? "Pane unavailable" : "Loading pane"));
+  show("pin-pane", !!pane);
+  html($("pin-pane"), `${licon("pin", 18)}<span>${pane?.pinned ? "Unpin" : "Pin"}</span>`);
   // Expunge is offered only where it can work: a Claude Code or Codex pane (the server refuses the rest anyway).
   for (const id of ["expunge-rule", "expunge-pane"]) show(id, ["claude", "codex"].includes(pane?.tool));
+  const waitingUser = !!pane && rawNeedsYou(pane), snoozedPane = !!pane && isSnoozed(pane);
+  show("snooze-pane", waitingUser);
+  html($("snooze-pane"), `${licon("clock", 18)}<span>${snoozedPane ? "Wake" : "Snooze…"}</span>`);
   // Which account it runs on, when that needs saying: first on a phone, which ellipsizes the end.
   const account = pane && accounts.badge(pane.pane_id);
-  show("move-pane", !!pane && accounts.moveTargets(pane.pane_id, pane.tool).length > 0);
+  show("move-pane", !!pane && !onPeer(pane) && accounts.moveTargets(pane).length > 0);
   html($("move-pane"), `${licon("users", 18)}<span>Move to another account…${account ? `<small class="acct-on">Now on ${account}</small>` : ""}</span>`);
-  show("move-agent", !!OTHER_AGENT[pane?.tool] && accounts.moveTargets(pane.pane_id, pane.tool, OTHER_AGENT[pane.tool]).length > 0);
+  show("move-agent", !!pane && !onPeer(pane) && AGENT_TOOLS.has(pane.tool));
   html($("move-agent"), `${licon("bot", 18)}<span>Move to another agent…</span>`);
   markEnding($("detail"), pane);
   text($("pane-location"), pane ? [sessionOf(pane), pane.window_name || pane.pane_id].filter(Boolean).join(" / ") : "Waiting for session state");
@@ -1255,15 +1451,25 @@ function render() {
   const chips = [pane?.model, pane?.context_pct != null ? `${pane.context_pct}% context` : "", pane?.cost,
     elapsed, tokens ? `${tokens} tokens` : "",
     ...(Array.isArray(pane?.status_entries) ? pane.status_entries.slice(0, 4) : []),
-    ({ plan: "Plan mode", "accept-edits": "Accept edits", bypass: "Bypass permissions" })[pane?.mode],
+    ({ "plan mode": "Plan mode", "accept edits": "Accept edits", "bypass permissions": "Bypass permissions" })[pane?.mode],
     pane?.agents ? `${pane.agents} agents` : ""].filter(Boolean);
   reconcile($("session-chips"), chips, (_, i) => i, () => document.createElement("span"), (node, value) => text(node, value));
+  // A quota-blocked agy pane's reason, and a restart on gcloud ADC where a launcher sets it up.
+  const next = quotaNext(pane && { ...pane, credits_off: accounts.creditsOff(pane.pane_id) }, usage);
+  show("quota-next", !!(next?.why || next?.launcher)); show("quota-restart", !!next?.launcher);
+  text($("quota-why"), next?.why || "");
+  html($("quota-restart"), next?.launcher ? `${licon("power", 18)}<span>Restart on ${esc(next.launcher)}</span>` : "");
+  $("quota-restart").onclick = async () => {
+    try { await post("/api/windows", { session: pane.session, launcher: next.launcher, replace: [pane.pane_id, pane.birth] }); notice(`Restarting on ${next.launcher}.`, 4000); }
+    catch (error) { notice(`Could not restart: ${error.detail || error.message}`, 6000); }
+  };
   // The card holds a question's answers and a finished turn's offers alike.
-  const asking = !!pane?.question && needsYou(pane), offers = offersOf(pane).filter(isCommand);
+  // A snoozed pane still shows its prompt and options here so you can answer or wake it.
+  const asking = !!pane?.question && rawNeedsYou(pane), offers = offersOf(pane).filter(isCommand);
   const question = asking ? pane.question : null, options = answerOptions(question, pane);
-  show("question", asking || offers.length > 0 || options.length > 0);
+  show("question", asking || waitingUser || offers.length > 0 || options.length > 0);
   text($("prompt"), question?.ask || question?.prompt || "");
-  text($("question-items"), questionItems(question));
+  text($("question-items"), questionItems(question, options.map((o) => o.option)));
   // The widget's own rows, once and folded away: the restatement above is what to read.
   // Folded again for each new pane or command: an expanded one must not carry over.
   const command = $("question-command"), commandKey = `${active}\n${question?.context || ""}`;
@@ -1272,6 +1478,10 @@ function render() {
   text(command.lastChild, question?.context || "");
   const answered = pane && isAnswered(pane);
   $("question").classList.toggle("answered", !!answered);
+  $("question").classList.toggle("snoozed", snoozedPane && !answered);
+  show("snooze-bar", snoozedPane && !answered);
+  if (snoozedPane && !answered) html($("snooze-text"), `${licon("clock", 15)}<span>${esc(snoozeUntilText(pane.snooze?.until))}</span>`);
+  show("question-foot", waitingUser && !snoozedPane && !answered);
   show("answer-status", !!answered);
   text($("answer-status"), answered?.note || "");
   reconcile($("options"), options, (o) => `${active}:${question?.prompt}:${o.index}:${o.option}`, () => {
@@ -1279,7 +1489,7 @@ function render() {
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
     return button;
   }, (button, option) => {
-    button._option = option; text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
+    button._option = option; button._asks = asksOf(pane); text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
     button.classList.toggle("picked", picked(pane, option));
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
@@ -1293,11 +1503,12 @@ function render() {
     copy.onclick = () => copyText(node._offer);
     return node;
   }, (node, value) => {
-    node._offer = value; text(node.querySelector("code"), value);
+    node._offer = value; for (const b of node.querySelectorAll("button")) b._asks = asksOf(pane, value); text(node.querySelector("code"), value);
     const send = node.querySelector(".offer-choices button"); block(send, answered?.note || sendBlock({ sending })); send.classList.toggle("picked", picked(pane, { option: value, index: -1 }));
   });
   for (const fold of $("offers").querySelectorAll('[aria-expanded="false"]')) fold.classList.toggle("fits", fold.firstChild.scrollWidth <= fold.firstChild.clientWidth);
   renderFresh(pane);
+  report(pane, $("pane-summary").hidden);
   renderTasks(pane);
   renderRichContent(pane);
   updateComposer();
@@ -1325,51 +1536,79 @@ function copyHere(el, value, icon) {
   copyText(value, () => { swap("check"); text($("copied"), "Copied to clipboard."); setTimeout(() => { swap(icon); text($("copied"), ""); }, 1500); });
 }
 
-// One tappable link row: the Links list's, and the one leading a question's card. A tap opens
-// it; a long press gives the system's own link menu (Copy Link, Open).
-function renderLinks(el, links) {
-  reconcile(el, links, (link) => link.href, () => {
+// One tappable link row: the Links list's, and the one leading a question's card (with a
+// chevron). A tap opens it; a long press gives the system's own link menu (Copy Link, Open).
+// A page's row leads with its thumbnail; a PR's or a page's ends with its state. A PR there is
+// something to open on is its entry instead (pr-entry.js): what is known of it, else the lines
+// in `changes` (prChanges).
+function renderLinks(el, links, chevron = false, changes = {}) {
+  const facts = new Map(links.map((link) => [link, /\/pull\/\d+$/.test(link.href) && (prEntries.at(link.href) || plainPr(link, changes[link.href], paneUrl(active, "prs")))]));
+  reconcile(el, links, (link) => `${facts.get(link) ? "pr:" : ""}${link.href}`, (link) => {
+    if (facts.get(link)) return document.createElement("article");
     const anchor = document.createElement("a");
-    anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
-    anchor.innerHTML = '<span></span><small></small>' + licon("chevron", 16);
+    anchor.className = "link-row"; anchor.target = "_blank"; anchor.rel = "noopener noreferrer";
+    // The title stays first: a scratch row opens in the viewer under it (viewLink).
+    anchor.innerHTML = '<span></span><small></small><img alt="" loading="lazy" hidden><b class="link-state" hidden></b>' + (chevron ? licon("chevron", 16) : "");
     return anchor;
   }, (anchor, link) => {
-    const host = new URL(link.href).host;
+    if (facts.get(link)) return prEntries.paint(anchor, facts.get(link), `${el.id} ${active}`, el.id === "ask-link" ? {} : { from: prs.merge(facts.get(link)), acts: prs.below(facts.get(link)) }); // a question has its own answers
+    const host = new URL(link.href).host, img = anchor.querySelector("img"), state = anchor.querySelector(".link-state");
     anchor.href = link.href;
-    text(anchor.firstChild, Array.from(String(link.text || host).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join(""));
+    text(anchor.querySelector("span"), plain(link.text || host));
     text(anchor.querySelector("small"), link.detail || host);
-    anchor.querySelector("small").classList.toggle("pending", !!link.pending);
+    img.hidden = !link.thumb;
+    if (link.thumb && img.getAttribute("src") !== link.thumb) img.src = link.thumb;
+    text(state, link.state || ""); state.hidden = !link.state; state.dataset.state = link.state || "";
+    state.classList.toggle("pending", !!link.pending);
   });
 }
 
-// The scratch pages a pane's session made (GET /api/panes/{id}/scratch), asked again at
-// most once a minute while its overview shows: they stay in Links as long as they exist.
-const scratchPages = new Map();
-function pageLinks(pane) {
-  const id = pane?.pane_id, key = paneKey(id), had = scratchPages.get(key); // a reused id is another pane
-  if (id && overviewVisible() && !(had?.at > Date.now() - 60000)) {
-    scratchPages.set(key, { at: Date.now(), links: had?.links || [] });
-    request(`/api/panes/${encodeURIComponent(id)}/scratch`).then((pages) => {
-      scratchPages.set(key, { at: Date.now(), links: pages.map((p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
-        detail: p.pending ? "In progress" : `Scratch · ${since({ state_since: p.at })} ago` })) });
-      if (paneKey(active) === key) renderRichContent(panes.find((p) => p.pane_id === active));
-    }, () => {});
-  }
-  return had?.links || [];
+// A scratch page (scratch.thumbed) as a link row: its title, age, state and thumbnail.
+const pageLink = (p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
+  detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
+  thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href });
+// What GET /api/panes/{id}/`path` says, as `shape` has it, asked again at most once a minute
+// while the pane's overview shows, or soon if the answer says more is `pending`.
+function paneAsk(path, shape) {
+  const kept = new Map();
+  return (pane) => {
+    const id = pane?.pane_id, key = paneKey(id), had = kept.get(key); // a reused id is another pane
+    if (id && overviewVisible() && !document.hidden && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
+      kept.set(key, { at: Date.now(), value: had?.value });
+      const repaint = () => { if (paneKey(active) === key) showMoves(renderRichContent)(panes.find((p) => p.pane_id === active)); };
+      const settle = (value, soon) => { // soon: asked again in 2s
+        kept.set(key, { at: Date.now() - (soon ? 58000 : 0), value }); repaint(); if (soon) setTimeout(repaint, 2100);
+      };
+      // A 503 is a daemon not ready to answer yet (starting): no answer, so asked again soon too.
+      request(paneUrl(id, path)).then((answer) => settle(shape(answer), answer.pending), (error) => error.status === 503 && settle(had?.value, true));
+    }
+    return had?.value;
+  };
 }
+// The scratch pages a pane's session made: they stay in Links as long as they exist.
+const scratchPages = paneAsk("scratch", (pages) => pages.map(pageLink));
+const pageLinks = (pane) => (!onPeer(pane) && scratchPages(pane)) || [];
+const prChanges = paneAsk("prs", (answer) => answer.prs); // the lines its pull requests change, by link
 
 function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
-  const ask = pane?.question && needsYou(pane) ? askLink(pane) : null;
-  const { top, pages, prs } = linkGroups(pane, pageLinks(pane)), links = top.filter((link) => link.href !== ask?.href);
-  const more = { "more-pages": pages.some((p) => !top.includes(p)) && pages.length, "more-prs": prs.length }, making = pages.filter((p) => p.pending).length;
-  renderLinks($("ask-link"), ask ? [ask] : []);
-  show("link-section", !!(links.length || more["more-pages"] || prs.length));
+  const asks = pane?.question && rawNeedsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
+  const asked = (link) => about.some((pr) => pr.href === link.href);
+  const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
+  const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
+  renderLinks($("ask-link"), [...ask && !asked(ask) ? [ask] : [], ...about], true);
+  show("link-section", !!(links.length || prs.length || pages.length));
+  for (const [id, list] of [["screen-group", links], ["pr-group", prs], ["page-group", pages]]) { show(id, !!list.length); text($(id).querySelector(".count"), list.length); }
+  // Three of each kind; the header unfolds the rest of the PRs, or opens all the pages.
   renderLinks($("links"), links);
-  for (const [id, n] of Object.entries(more)) { show(id, !!n); text($(id).querySelector(".count"), n); }
-  text($("more-pages").querySelector("small"), making ? `${making} In progress` : "From this pane");
-  renderLinks($("pr-links"), prs);
+  // Only for a PR that is open and nothing more is known of: no export, or one newer than it.
+  const changes = prs.some((pr) => ["Open", "Draft"].includes(pr.state) && prEntries.at(pr.href) === null) ? prChanges(pane) : {};
+  renderLinks($("pr-links"), prs.slice(0, 3), false, changes);
+  renderLinks($("pr-more"), prs.slice(3), false, changes);
+  show("more-prs", prs.length > 3); text($("more-prs").firstChild, `${prs.length - 3} more`);
+  renderLinks($("page-links"), pages.slice(0, 3));
+  text($("more-pages").firstChild, pages.length > $("page-links").childElementCount ? `See all ${all.pages.length}` : "Details"); // the question's page too
   const tables = (Array.isArray(pane?.tables) ? pane.tables : []).filter((table) => table && Array.isArray(table.rows));
   show("table-section", !!tables.length);
   // Reconcile inside stable scroll containers so a poll never resets a table's position.
@@ -1394,8 +1633,11 @@ function renderRichContent(pane) {
 // The rest of the Links: this pane's pages open in Scratch, filtered to it; its PRs unfold here.
 $("more-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
 $("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
-function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-links", open); }
-for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon("chevron", 16));
+// Merge, on a PR in a pane's overview, asks the agent you are with, and no other.
+$("link-section").addEventListener("click", (e) => { const node = e.target.closest("[data-act]")?.closest(".pr-entry"); const here = panes.find((p) => p.pane_id === active && AGENT_TOOLS.has(p.tool)); if (node) prs.ask(node._pr, here, !!here, e.target.closest("[data-act]")); });
+function foldPrs(open) { $("more-prs").setAttribute("aria-expanded", String(open)); show("pr-more", open); }
+for (const id of ["more-pages", "more-prs"]) $(id).insertAdjacentHTML("beforeend", licon(id === "more-prs" ? "chevronDown" : "chevron", 14));
+for (const [id, name] of [["screen-group", "external"], ["pr-group", "pullRequest"], ["page-group", "images"]]) $(id).firstChild.insertAdjacentHTML("afterbegin", licon(name, 15));
 
 function renderTasks(pane) {
   // A copyable of an offer's text would repeat the question card's.
@@ -1408,7 +1650,7 @@ function renderTasks(pane) {
     node.innerHTML = '<div class="copy-heading"><strong></strong><button class="icon-button" aria-label="Copy text" title="Copy text">' + licon("clipboard") + '</button></div><pre></pre>';
     node.querySelector("button").onclick = () => copyText(node._value);
     return node;
-  }, (node, value) => { node._value = value.text; text(node.querySelector("strong"), value.label); text(node.querySelector("pre"), value.text); });
+  }, (node, value) => { node._value = node.querySelector("button")._asks = value.text; text(node.querySelector("strong"), value.label); text(node.querySelector("pre"), value.text); });
 }
 async function copyText(value, copied = () => notice("Copied to clipboard.")) {
   try { await navigator.clipboard.writeText(value); }
@@ -1450,13 +1692,15 @@ async function loadEvents(pane) {
   try {
     const events = await request(paneUrl(pane.pane_id, "events"), { signal });
     if (signal.aborted || active !== pane.pane_id || eventsKey !== key) return;
-    reconcile($("events"), events.slice(-30).reverse(), (e, i) => `${e.ts}:${i}`, () => {
-      const node = document.createElement("div"); node.className = "event"; node.innerHTML = "<time></time><p></p>"; return node;
-    }, (node, event) => {
-      text(node.firstChild, event.ts ? new Date(event.ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Recent");
-      html(node.lastChild, linkifyText(event.text || ""));
+    paintLive(() => {
+      reconcile($("events"), events.slice(-30).reverse(), (e, i) => `${e.ts}:${i}`, () => {
+        const node = document.createElement("div"); node.className = "event"; node.innerHTML = "<time></time><p></p>"; return node;
+      }, (node, event) => {
+        text(node.firstChild, event.ts ? new Date(event.ts * 1000).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "Recent");
+        html(node.lastChild, linkifyText(event.text || ""));
+      });
+      show("events-empty", !events.length); markLine($("events-empty"), "", pane, "No recent activity.");
     });
-    show("events-empty", !events.length); markLine($("events-empty"), "", pane, "No recent activity.");
   } catch {
     if (signal.aborted) return;
     eventsKey = null;
@@ -1489,11 +1733,15 @@ function restartDetail() {
 // daemon sizes a lone pane's window to so its app lays out at the screen's edge: reported
 // as the terminal opens, and again on zoom, resize or the toggle. The window keeps the
 // width after the view leaves (see the design note for why there is no restore).
-function termCols() {
+function cellWidth() {
   const probe = $("capture").appendChild(document.createElement("span"));
   probe.textContent = "0".repeat(100);
-  const char = probe.offsetWidth / 100, pad = parseFloat(getComputedStyle($("capture")).paddingLeft) * 2;
+  const width = probe.getBoundingClientRect().width / 100;
   probe.remove();
+  return width;
+}
+function termCols() {
+  const char = cellWidth(), pad = parseFloat(getComputedStyle($("capture")).paddingLeft) * 2;
   return char ? Math.max(0, Math.floor(($("terminal-scroll").clientWidth - pad) / char)) : 0;
 }
 // One at a time, in the order asked: a tick and untick must reach the daemon in that order.
@@ -1503,10 +1751,11 @@ let fitLine = Promise.resolve(), fitBusy = 0; // fitBusy: reports queued or in f
 // attached), else this browser's default. Picks are kept per pane incarnation.
 const FIT_DEFAULTS = { auto: "Auto", width: "Width only", off: "Off" };
 const FIT_PICKS = { "": "Default", width: "Width", tall: "Tall", off: "Off" };
-const stored = (k, fallback) => { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } };
-const store = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 let fitDefault = stored("tmuxrc-fit-default", "auto"), tallRows = Number(stored("tmuxrc-tall-rows", 500)) || 500;
-let fitPicks = {}; try { fitPicks = JSON.parse(stored("tmuxrc-fit-picks", "{}")) || {}; } catch {}
+// Desktop follows phone: opening a pane here focuses it in tmux on the host too. Per browser, on by default.
+let followPhone = stored("tmuxrc-desktop-follows", "on");
+const setFollowPhone = (v) => { followPhone = v; store("tmuxrc-desktop-follows", v); paintSettings(); };
+const fitPicks = storedMap("tmuxrc-fit-picks");
 const paneKey = (id) => `${id}:${panes.find((p) => p.pane_id === id)?.birth ?? ""}`;
 const fitMode = (id) => fitPicks[paneKey(id)] || fitDefault;
 function fitTo(id, cols) {
@@ -1548,7 +1797,10 @@ $("tall-rows").onchange = (e) => {
 };
 
 function clearCapture() { $("capture").replaceChildren(); captureLines = []; captureDirty = false; latestFrame = paintedFrame = ""; latestGeometry = [0, ""]; shownTop = 0; resetEarlier(); }
-const following = () => { const s = $("terminal-scroll"); return s.scrollTop + s.clientHeight >= s.scrollHeight - FOLLOW_SLACK_PX; };
+// At the tail, judged at the box's height before a shrink the ResizeObserver below has not
+// seen yet: a frame painted in between still follows, and the observer then keeps it there.
+let termHeight = 0;
+const following = () => { const s = $("terminal-scroll"); return s.scrollTop + Math.max(s.clientHeight, termHeight) >= s.scrollHeight - FOLLOW_SLACK_PX; };
 // One <span> per screen line, each ending in its own "\n" (except the last), so inside the
 // <pre>'s `white-space: pre` the layout and copied text are exactly what one innerHTML of
 // the whole frame gave — no extra CSS, and no block children to lose the newlines. The
@@ -1834,7 +2086,11 @@ async function pollState(signal) {
   let version = null;
   while (!signal.aborted) {
     try {
-      const data = await request(version ? `/api/state?v=${version}` : "/api/state", { signal }, LONG_POLL_TIMEOUT_MS);
+      const params = [];
+      if (version) params.push(`v=${version}`);
+      if (document.hidden) params.push("bg=1");
+      const url = params.length ? `/api/state?${params.join("&")}` : "/api/state";
+      const data = await request(url, { signal }, LONG_POLL_TIMEOUT_MS);
       if (signal.aborted) return;
       version = Number.isFinite(data.version) && data.version > 0 ? data.version : null;
       // A pane opened, closed or started an agent: which account each runs on may have changed
@@ -1844,17 +2100,24 @@ async function pollState(signal) {
       if (ids !== paneIds || Date.now() - accountsAt > 20000) { paneIds = ids; accountsAt = Date.now(); accounts.refresh(); }
       const wasRunning = loaded ? tmuxRunning : null; // null: the first answer always asks
       reportedWorkers = data.workers || []; workerSource = data.worker_source || null;
-      statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix || "C-b"; host = data.host || "";
+      scratchNews(data.scratch); nudged = data.nudge; recentScratch.seen(data.scratch_rev); statePanes = data.panes || []; showPanes(); loaded = true; booted = data.booted !== false; tmuxRunning = data.tmux_running !== false; prefix = data.prefix; host = data.host || ""; machines = data.machines || [];
+      const gone = machines.filter((m) => !m.online).map((m) => m.name).join(", ");
+      // The notice says which machines are down now: it changes as they do, and goes once all answer.
+      const said = ["notice", "viewer-notice"].some((id) => !$(id).hidden && $(id).textContent.startsWith("Can't reach ")); // notice() shows it in either
+      if (gone !== offline && (gone || said)) notice(gone ? `Can't reach ${gone}: its panes are back when it answers.` : "", 10000); // expires; the badge's title keeps saying so
+      offline = gone;
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
-      $("ctrl-b").hidden = data.prefix === "C-b"; // absent prefix: can't know it's C-b, so show it
+      const local = { ...data, panes: statePanes.filter((p) => !onPeer(p)) }; // Stop, Resume and comparisons act on this machine only
       if (!document.hidden) { refreshHistory(); refreshCached(); }
       pruneDrafts();
-      text($("connection"), data.stale ? "Stalled" : "Live");
-      $("connection").classList.toggle("online", !data.stale);
+      stateStale = !!data.stale;
+      const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
+      text($("connection"), data.stale || stalled ? "Stalled" : "Live");
+      $("app").classList.toggle("online", !data.stale && !stalled);
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
-      $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected")
+      $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
-      render();
+      showMoves(() => { stale.update(local); sideBySide.update(local); render(); })(); listShown = true; // their rows stand above the list
       // A push's focus is spent on the first fresh, classified state of its pane: its ask, or none.
       const pushed = panes.find((p) => p.pane_id === active);
       if (focusPushComposer && booted && !panePending(pushed)) {
@@ -1865,7 +2128,7 @@ async function pollState(signal) {
     } catch {
       if (signal.aborted) return;
       version = null;
-      text($("connection"), "Offline"); $("connection").classList.remove("online");
+      text($("connection"), "Offline"); $("app").classList.remove("online");
       await pause(1500, signal);
     }
   }
@@ -1876,10 +2139,11 @@ async function pollState(signal) {
 // reappears. The active pane's draft is the editor on screen, so it always stays.
 function pruneDrafts() {
   // Text already in a pane's draft when its password prompt appeared was likely typed for
-  // it: in any composer, active or not, it must not wait to be sent in the clear later.
+  // it: in any of its composers, active or not, it must not wait to be sent in the clear
+  // later. A scratch message is about its page, and stays (Send waits for the prompt to end).
   for (const p of panes) {
     if (!p.secret) continue;
-    for (const value of [drafts.get(p.pane_id), renderSidebar.drafts.get(p.pane_id), viewerDrafts.get(viewerKey(p))]) {
+    for (const value of [drafts.get(p.pane_id), renderSidebar.drafts.get(p.pane_id)]) {
       if (value?.segments().length) value.replace([]);
     }
   }
@@ -1892,8 +2156,7 @@ function pruneDrafts() {
 }
 function updateComposer() {
   if (!active) return;
-  const available = panes.some((p) => p.pane_id === active);
-  const value = draft();
+  const available = paneDeliverable(panes, active, launched, Date.now(), staleFor(active));
   // A pane at a password prompt (its tty stopped echoing) swaps the draft for a password
   // field. Its value lives only in that input: never a draft, never stored, cleared
   // when sent or when the prompt goes away.
@@ -1910,26 +2173,28 @@ function updateComposer() {
   const why = sendBlock({ sending, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
 }
-const online = () => $("connection").classList.contains("online");
+const online = () => $("app").classList.contains("online");
 // Why the open pane's Send can't go now ("" when it can), from live state: the submit asks
 // again rather than trusting the button's last look.
 function sendWhy() {
   const pane = panes.find((p) => p.pane_id === active), value = draft();
   const secret = !!pane?.secret, empty = secret ? !$("secret").value : !value.segments().length;
-  return sendBlock({ sending, available: !!pane, online: online(), secret, empty });
+  return sendBlock({ sending, available: paneDeliverable(panes, active, launched, Date.now(), staleFor(active)), online: online(), secret, empty });
 }
 // A greyed button (block()) says why when tapped. A submit is left to its form, which asks
 // afresh (sendWhy), so a stale look can never refuse a send that may go.
 document.addEventListener("click", (event) => {
   const button = event.target.closest?.('button[aria-disabled="true"]');
   if (!button || button.type === "submit" && button.form) return;
-  event.preventDefault(); event.stopPropagation(); notice(button.dataset.why, 4000);
+  event.preventDefault(); event.stopPropagation();
+  const line = button.closest("dialog")?.querySelector("[data-why-line]"); // a sheet covers the notice
+  if (line) text(line, button.dataset.why); else notice(button.dataset.why, 4000);
 }, true);
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
 async function sendKeys(body, id = active) {
-  if (sending || !panes.some((p) => p.pane_id === id)) return false;
+  if (sending || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
   sending = true;
   try {
@@ -1941,6 +2206,7 @@ async function sendKeys(body, id = active) {
     if (delivered && active === id) text($("draft-status"), "Sent");
     startState();
   } catch (error) {
+    if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // 409 on a cursor walk's step: nothing was sent, and the walk rereads and goes again.
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
@@ -1964,7 +2230,9 @@ function answerOptions(question, pane) {
 const isCommand = (offer) => offer.startsWith("! ");
 // What makes a question the same ask: its prompt, context, items and subject, and its options unless
 // it is a cursor list, whose walk redraws them (a long list scrolls) under one prompt.
-const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options]);
+// What a tap on a pane's card would answer: its session's `offer`, or its question, as worded on its card, and the link that is about.
+const asksOf = (pane, offer) => JSON.stringify([pane?.birth, ...(offer ? [offer] : [questionKey(pane?.question), pane?.question?.ask || pane?.question?.prompt, askLink(pane)?.href])]);
+const questionKey = (q) => JSON.stringify([q?.prompt, q?.context, q?.items, q?.subject, q?.answer_style === "cursor" ? null : q?.options, q?.keys]);
 // The tapped answer while its question is still the one on the card, else null. Once the
 // pane shows another question, or none, the answer has landed and is forgotten; a sent
 // offer, once the pane's state has moved on (a question-less turn keeps the same key).
@@ -1989,14 +2257,24 @@ function badgeOf(pane) {
 }
 // Holds pane `id`'s card under `pending` at once, "Sending…" and not Needs you. The returned
 // settle(sent) ends the send: delivered, "Sent, waiting for the agent" until the pane's next
-// state or ANSWER_PENDING_MS; not sent, the options are live again (the notice says why).
+// state or ANSWER_PENDING_MS (see there); not sent, the options are live again (the notice says why).
 function hold(id, pending) {
+  const frame = () => panes.find((p) => p.pane_id === id)?.frame;
   pending.note = "Sending…"; pendingAnswers.set(id, pending); render();
   return (sent) => {
     if (pendingAnswers.get(id) !== pending || sent && pending.sent) return; // moved on, or said already
     if (!sent) { pendingAnswers.delete(id); render(); return; }
     pending.sent = true; pending.note = "Sent, waiting for the agent"; render();
-    setTimeout(() => { if (pendingAnswers.get(id) === pending) { pendingAnswers.delete(id); render(); } }, ANSWER_PENDING_MS);
+    // Read at delivery, not the tap: a cursor walk's moves are parsed before its select lands.
+    // A wall-clock deadline, so a page woken from suspension lets go at once.
+    const unread = frame(), until = Date.now() + ANSWER_GIVE_UP_MS;
+    const expire = (ms) => setTimeout(() => {
+      if (pendingAnswers.get(id) !== pending) return;
+      const left = until - Date.now();
+      if (frame() === unread && left > 0) { expire(Math.min(ANSWER_PENDING_MS, left)); return; }
+      pendingAnswers.delete(id); render();
+    }, ms);
+    expire(ANSWER_PENDING_MS);
   };
 }
 // A tap holds its card at once: the tapped option spins, the rest go grey, and the card
@@ -2004,7 +2282,7 @@ function hold(id, pending) {
 // offer (index -1) is sent as typed text plus Enter, as a text answer is.
 async function answer(id, option, index, offer = false) {
   const current = panes.find((p) => p.pane_id === id);
-  if (!(offer ? offersOf(current).includes(option) : current?.question && needsYou(current)) || isAnswered(current) || sending) return;
+  if (!(offer ? offersOf(current).includes(option) : current?.question && rawNeedsYou(current)) || isAnswered(current) || sending) return;
   const settle = hold(id, { key: questionKey(current.question), option, index, ...offer && { since: current.state_since } });
   // A cursor list answers to neither of the other two styles: the row's text and a
   // digit both land in the picker's search box. It needs a verified walk, and the walk
@@ -2023,9 +2301,8 @@ async function answer(id, option, index, offer = false) {
 // way in to that picker too, since only the picker knows which row each title is. The
 // sessions and Resume only where the composer is proven empty (`resumable`): typed after a
 // draft, the command would go out with it as one prompt.
-const RESUME = { claude: "/resume", codex: "/resume", gemini: "/resume", antigravity: "/resume", opencode: "/sessions", omp: "/resume" };
 function renderFresh(pane) {
-  const resume = pane?.fresh === true && RESUME[pane.tool];
+  const resume = pane?.fresh === true && AGENTS[pane.tool]?.resume;
   // The welcome is the whole panel: a summary or history of a session that has not begun
   // would only restate "it started"; the model and context stay, small, under the title.
   show("fresh-section", !!resume); show("pane-summary", !resume); show("event-section", !resume);
@@ -2078,50 +2355,65 @@ function cursorIO(id, committed) {
     committed,
   };
 }
+const same = (a, b) => a.length === b.length && a.every((s, i) => (s.file || s.text) === (b[i].file || b[i].text));
 const KEPT = "Delivery could not be confirmed. Draft kept; check the terminal before retrying.";
 // Send a draft to pane `id`: the pane's own composer and a sidebar card's Reply both come
-// through here, so they share one endpoint and one confirmation. Resolves to delivered.
+// through here, so they share one endpoint and one confirmation. Resolves to delivered, or null when held.
 // `value` is a Composer, or the password input, whose text goes as the one "secret" field.
 // The draft is cleared as it goes, not when the reply lands: typing straight after Enter
 // is the next message, and clearing on the reply erased it. A failed send puts the sent
-// draft back in front of whatever was typed since (a password only into an empty field).
+// draft back in front of whatever was typed since (a password never: a new prompt may be up).
 // A reply to a pane that needs you holds its card as a tapped answer does.
 // `birth`: the pane's incarnation the user confirmed; the server types nothing into another.
+// A failure's notice stays with its draft (`failed`) until it is edited or sent, for the viewer's status line.
 // `fields`: from the scratch viewer, `scratch` (the folder, which the server names at the
 // message's start) and `shot` and `view` (the size, theme and page to attach a screenshot of).
 async function compose(id, value, birth, fields = {}) {
   const pane = panes.find((p) => p.pane_id === id);
-  const settle = pane && needsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
+  const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
   const secret = value === $("secret"), sent = secret ? value.value : value.segments();
-  const form = new FormData();
-  if (birth) form.append("birth", birth);
-  for (const [name, field] of Object.entries(fields)) form.append(name, field);
-  if (secret) form.append("secret", sent);
-  else for (const segment of sent) {
-    if (segment.file) form.append("file", segment.file);
-    else form.append("text", segment.text);
-  }
   if (secret) value.value = "";
   else value.replace([]);
+  let asked = false; // until then no key can have gone
   sending = true;
   try {
     notice(); render(); // inside the try, as sendKeys
-    await paneInput.run(id, () => request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000));
+    // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
+    // bound to the pane as Send saw it, so one recycled meanwhile gets nothing.
+    await paneInput.run(id, async () => {
+      const form = secret ? new FormData() : await draftForm(sent, (upload, slice) => request(paneUrl(id, `uploads/${upload}`), { method: "POST", body: slice }, 45000));
+      if (birth || pane?.birth) form.append("birth", birth || pane.birth);
+      for (const [name, field] of Object.entries(fields)) form.append(name, field);
+      if (secret) form.append("secret", sent);
+      asked = true;
+      return request(paneUrl(id, "compose"), { method: "POST", body: form }, 45000);
+    });
     // Not over a next draft typed while this one went: that one is unsent.
     if (active === id && !(secret ? value.value : draft(id).segments().length)) text($("draft-status"), "Sent");
     settle(true); startState();
     return true;
-  } catch {
-    if (secret) { if (active === id && !value.value) value.value = sent; } // the one field is the open pane's
+  } catch (error) {
+    // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
+    // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
+    // The viewer's composer keeps its own.
+    const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
+    if (!secret) owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+    if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
+    // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
+    // into the composer it came from (not a scratch message, whose page and screenshot can
+    // change meanwhile), one more tap sends it into the incarnation the server checked,
+    // unchecked only while it is still that draft unedited. Cancelling the Reply withdraws it.
+    // The server answers 4xx before it types, or a 409 with `typed`; anything else (an older
+    // machine's bare 409 too) can't tell.
+    if (!error?.held) notice(value.failed = secret ? "Delivery could not be confirmed. Check the terminal before typing the password again."
+      : error?.typed ? `At least part of this message was typed in the pane. Check there, and clear it, before sending again. ${error.detail}`
+        : !asked || error?.typed === false || error?.status < 500 && error.status !== 409 ? `Nothing was sent: ${error?.detail || "the request failed."}` : KEPT);
     else {
-      // Into whichever composer holds this pane's draft now: opening the pane mid-send moves
-      // a sidebar Reply's draft into the pane's own composer and detaches the Reply.
-      // The viewer's composer keeps its own.
-      const owner = [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = owner.segments();
-      owner.replace([...owner.adopt(sent), ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+      const offer = owner === value && !typed.length && !fields.scratch;
+      if (active === id) text($("draft-status"), "Held");
+      notice(`Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
-    notice(KEPT);
-    settle(false); return false; // last: it renders, and a render that throws must not lose the draft
+    settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { sending = false; render(); }
 }
 $("reply-form").onsubmit = (event) => {
@@ -2145,25 +2437,30 @@ $("secret").oninput = updateComposer;
 enterSubmits($("reply-form"), (target) => $("reply").contains(target));
 bindAttach($("attach"), $("attach-file"), () => active && !sending ? draft() : null);
 
-for (const [id, name] of Object.entries({ "menu-open": "menu", collapse: "panel", "dash-nav": "gauge", "graph-nav": "network", "scratch-nav": "images", "close-viewer": "back", "settings-open": "settings", "close-settings": "x", back: "back", "close-pane": "x", "pane-menu-button": "ellipsis", "new-window": "plus", "search-icon": "search", "clear-search": "x", send: "up", "viewer-send": "up", attach: "paperclip", keyboard: "keyboard", "close-launch": "x", "close-expunge": "x", "close-export": "x", "close-move": "x", "close-rename": "x", "zoom-in": "plus", "zoom-out": "minus", tail: "down", "view-summary": "fileText", "view-terminal": "terminal" })) icon(id, name);
+for (const [id, name] of Object.entries({ "menu-open": "menu", collapse: "panel", "dash-nav": "gauge", "prs-nav": "pullRequest", "graph-nav": "network", "scratch-nav": "images", "close-viewer": "back", "settings-open": "settings", "close-settings": "x", back: "back", "close-pane": "x", "pane-menu-button": "ellipsis", "new-window": "plus", "search-icon": "search", "clear-search": "x", send: "up", "viewer-send": "up", attach: "paperclip", keyboard: "keyboard", "close-launch": "x", "close-expunge": "x", "close-export": "x", "close-move": "x", "close-rename": "x", "close-snooze": "x", "zoom-in": "plus", "zoom-out": "minus", tail: "down", "view-summary": "fileText", "view-terminal": "terminal" })) icon(id, name);
 html($("viewer-out"), licon("external") + "<span>Open in browser</span>");
 // The phone's tab bar: Sessions, home, in the middle, Usage and Scratch either end. The gauge is Dashboard's
 // everywhere; the 2×2 grid is the layout picker's. Only Needs you carries a count. The ☰ drawer
 // lists the same five (below), so one list names them.
-const TABS = [["dashboard-tab", "Dashboard", "gauge"], ["usage-tab", "Usage", "pie"], ["all-tab", "Sessions", "layers"], ["attention-tab", "Needs you", "alert"], ["scratch-tab", "Scratch", "images"]];
+const TABS = [["dashboard-tab", "Dashboard", "gauge"], ["usage-tab", "Usage", "pie"], ["all-tab", "Sessions", "layers"], ["attention-tab", "Needs you", "alert"], ["prs-tab", "PRs", "pullRequest"], ["scratch-tab", "Scratch", "images"]];
 for (const [id, label, glyph] of TABS) {
   html($(id), `<span class="nav-icon">${licon(glyph)}${id === "attention-tab" ? '<span id="attention-count" class="count"></span>' : ""}</span><span>${label}</span>`);
 }
 // The keys worth a thumb on a phone.
 //
-// Ctrl-B is a LITERAL C-b, distinct from Prefix (which sends whatever tmux reports as its
-// prefix — C-a on some hosts). Nested tmux and Claude Code's "ctrl+b to run in background"
-// need the real byte. It starts hidden and the state poll
-// reveals it unless the prefix IS C-b, where it would just duplicate Prefix.
+// Ctrl-B is a LITERAL C-b, distinct from Prefix (which sends the pane's current tmux
+// prefix via send-prefix). Nested tmux and Claude Code's "ctrl+b to run in background"
+// need the real byte, so Ctrl-B stays available even after a prefix reload or per-session
+// override.
 //
 // Ctrl-D and Ctrl-O were missing here at first: this list was written fresh rather than
-// ported, so the two keys you need when a pane has dropped to a bare shell — EOF to
-// close it, and Claude Code's newline — were unreachable from a phone.
+// ported, so EOF to close a pane that has dropped to a bare shell, and Claude Code's
+// transcript viewer, were unreachable from a phone.
+//
+// The rest are the agents' own chords. Shift-Tab (tmux's BTab) cycles the permission or
+// approval mode in Claude Code and Gemini, and the agent in opencode. Ctrl-T shows the
+// task list (Claude Code, Gemini) or the transcript (Codex). Ctrl-K approves the pending
+// subagent action in Antigravity's agy without leaving the main conversation.
 //
 // S-Left is the mobile-only one that matters most: codex parks follow-up questions behind
 // "shift + ← to answer", which a hardware keyboard simply types. Here it is the
@@ -2181,11 +2478,10 @@ for (const [id, label, glyph] of TABS) {
 // with a glyph or an abbreviation needs one: a screen reader handed "⇧←" announces two arrow characters,
 // or nothing at all — useless for the very key you opened the row to press. The icon
 // buttons (Up/Down) already carry words, so they need nothing extra.
-for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
+for (const [label, key, name, aria = label] of [["Esc", "Escape"], ["Tab", "Tab"], ["\u21e7Tab", "BTab", null, "Shift+Tab"], ["Up", "Up", "up"], ["Down", "Down", "down"], ["PgUp", "PPage", null, "Page Up"], ["PgDn", "NPage", null, "Page Down"], ["\u21e7\u2190", "S-Left", null, "Shift+Left"], ["Enter", "Enter"], ["Ctrl-C", "C-c"], ["Ctrl-D", "C-d"], ["Ctrl-O", "C-o"], ["Ctrl-T", "C-t"], ["Ctrl-K", "C-k"], ["Ctrl-X", "C-x"], ["Ctrl-S", "C-s"], ["Ctrl-B", "C-b"], ["Prefix", "prefix"]]) {
   const button = document.createElement("button"); button.title = aria; button.setAttribute("aria-label", aria);
   if (name) html(button, licon(name, 18)); else text(button, label);
-  if (key === "C-b") { button.id = "ctrl-b"; button.hidden = true; }
-  button.onclick = () => sendKeys({ keys: key === "prefix" ? prefix : key, enter: false, literal: false });
+  button.onclick = () => sendKeys({ keys: key === "prefix" ? keyPrefix() || "C-b" : key, ...(key === "prefix" ? { prefix: true } : {}), enter: false, literal: false });
   $("keys").append(button);
 }
 // Fade the right edge only while the key row actually has more to scroll to. A mask
@@ -2231,11 +2527,12 @@ $("drawer").onclick = (e) => {
   if (row || e.target === drawer) settle(false, () => row?.dataset.via ? $(row.dataset.via).click() : row?.dataset.pane ? navigate(row.dataset.pane) : page && viewLink(row));
 };
 $("drawer").addEventListener("cancel", (e) => { e.preventDefault(); keyed = true; settle(false); });
-// Below the places, what you opened last (GET /api/recent, read as the drawer opens and as the
-// app or the viewer's page loads: never a poll), each with when it was opened. The panes paint at once, as
-// last read (before any visit, the list's most active, with their age), and again when the read
-// lands; scratch's pages then, beneath them and in the wide sidebar, each opening in the
-// viewer as the gallery's cards do.
+// Below the places, what you opened last (GET /api/recent, read as the drawer opens, as the
+// app or the viewer's page loads, and as /api/state's scratch_rev moves on: never a poll), each
+// with when it was opened. The panes paint at once, as last read (before any visit, the list's
+// most active, with their age), and again when the read lands; scratch's pages then, opened or
+// changed last, beneath them and in the wide sidebar, each opening in the viewer as the
+// gallery's cards do.
 let opened = [];
 const recentList = (label, rows) => rows.length ? `<h2>${label}</h2>${rows.join("")}` : "";
 function paintRecent() {
@@ -2246,13 +2543,6 @@ function paintRecent() {
   $("drawer-panes").querySelectorAll("img:first-child").forEach((img, i) => markWorking(img, recent[i][0], LOGOS));
 }
 function openRecent() { paintRecent(); loadPins(); loadRecent(); }
-function loadRecent() {
-  request("/api/recent").then((recent) => {
-    opened = recent.panes; paintRecent();
-    const rows = recentList("Recent scratch", recent.scratch.map((s) => `<a href="/scratch/${esc(s.href)}" title="${esc(s.title)}">${s.pending ? '<span class="pane-icon pending"></span>' : licon("images")}<span>${esc(s.title)}</span><time>${since({ state_since: s.at })}</time></a>`));
-    for (const id of ["drawer-scratch", "sb-recent"]) html($(id), rows);
-  }, () => {});
-}
 // It tracks the finger, as Gmail's does: dragged sideways while open, or in from the list's left
 // edge, it follows with its scrim fading in step, then settles open or shut, shut once a third of
 // it has gone or on a flick. A drag that starts vertical is left to scroll.
@@ -2363,7 +2653,7 @@ $("search").oninput = searched;
 $("clear-search").onclick = () => { $("search").value = ""; searched(); $("search").focus(); };
 function setUsageMode(mode) {
   usageMode = mode;
-  try { localStorage.setItem("tmuxrc-usage", usageMode); } catch {}
+  store("tmuxrc-usage", usageMode);
   paintUsage(); paintSettings();
 }
 // Wide, the strip's top edge is a seam like the fleet chart's: drag it taller to show more
@@ -2373,8 +2663,7 @@ function setUsageMode(mode) {
 // height is per screen, like the sidebar's width; unset (the default) is the natural height,
 // and CSS caps it so the pane list keeps most of the column.
 const USAGE_KEY = "tmuxrc-usage-height", USAGE_MIN = 72;
-let usageHeight = 0, usageDrag = 0;
-try { usageHeight = Number(localStorage.getItem(USAGE_KEY)) || 0; } catch {}
+let usageHeight = Number(stored(USAGE_KEY)) || 0, usageDrag = 0; // 0: natural
 function sizeUsage(px = usageHeight, persist = false) {
   const el = $("usage"), h = px && Math.max(USAGE_MIN, px);
   el.classList.toggle("sized", !!h);
@@ -2383,16 +2672,12 @@ function sizeUsage(px = usageHeight, persist = false) {
   if (persist) {
     usageHeight = h && el.offsetHeight; // what CSS let it be, not an over-drag
     el.style.setProperty("--usage-h", `${usageHeight}px`); // so a taller window later does not grow it past that
-    try { if (usageHeight) localStorage.setItem(USAGE_KEY, String(usageHeight)); else localStorage.removeItem(USAGE_KEY); } catch {}
+    store(USAGE_KEY, usageHeight);
   }
 }
-// The separator's value and range (a focusable one owes them), from the height
-// CSS let the strip be: capped at 60% of the sidebar, natural, or 0 while hidden. Observed, so
+// The separator's value and range, from the height CSS let the strip be: capped at 60% of the sidebar, natural, or 0 while hidden. Observed, so
 // they follow a paint showing or hiding it and a window resize moving the cap alike.
-const fitUsage = new ResizeObserver(() => {
-  const shown = $("usage").offsetHeight;
-  for (const [key, value] of Object.entries({ min: USAGE_MIN, max: Math.round($("sessions").clientHeight * 0.6), now: shown })) $("usage-handle").setAttribute(`aria-value${key}`, value);
-});
+const fitUsage = new ResizeObserver(() => seamValue($("usage-handle"), USAGE_MIN, Math.round($("sessions").clientHeight * 0.6), $("usage").offsetHeight));
 for (const el of ["usage", "sessions"]) fitUsage.observe($(el));
 sizeUsage(); // before the first meters arrive, so they draw at the chosen height
 // Only a release commits: a cancelled or lost capture (crossing the breakpoint) puts it back.
@@ -2406,10 +2691,7 @@ seam($("usage-handle"), (e) => sizeUsage(usageDrag = Math.max(1, $("usage").getB
   notice("Plan usage hidden. Turn it back on in Settings › Plan usage.", 8000, ["Undo", () => setUsageMode(was)]);
 });
 $("usage-handle").ondblclick = () => sizeUsage(0, true);
-$("usage-handle").onkeydown = (e) => {
-  const step = { ArrowUp: 16, ArrowDown: -16 }[e.key];
-  if (step) { e.preventDefault(); sizeUsage($("usage").offsetHeight + step, true); }
-};
+seamKeys($("usage-handle"), TALLER, (step) => sizeUsage($("usage").offsetHeight + step, true));
 // The strip is a glance; tapping it opens the usage view, where the trend and times read,
 // by way of the dashboard, so its Back lands on the Plan usage card.
 // An agent filter with no plan meters (it hides the card) is dropped, so the view has some.
@@ -2421,17 +2703,13 @@ $("usage").onclick = openUsage;
 $("usage").onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openUsage(); } };
 // Needs you is a one-of filter; Sessions leaves it for the list, keeping any the menu set.
 $("list-nav").querySelectorAll("[data-filter]").forEach((button) => { button.onclick = () => { filter = button.dataset.filter === "attention" ? ["attention"] : String(filter) === "attention" ? [] : filter; navigate(); }; }); // a tab is a request for the list
-// System follows the device, as index.html's boot script does with nothing stored.
+// paintTheme is index.html's boot script's, which paints the stored theme before this loads.
 function setTheme(theme) {
-  try { if (theme === "system") localStorage.removeItem("tmuxrc-theme"); else localStorage.setItem("tmuxrc-theme", theme); } catch {}
-  const light = theme === "light" || (theme === "system" && matchMedia("(prefers-color-scheme: light)").matches);
-  document.documentElement.classList.toggle("light", light);
-  document.querySelector('meta[name="theme-color"]').content = light ? "#f5f7f6" : "#101312";
-  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = light ? "default" : "black";
+  store("tmuxrc-theme", theme); paintTheme(theme);
   paintSettings(); tellScratch();
 }
 matchMedia("(prefers-color-scheme: light)").addEventListener?.("change", () => { if (savedTheme() === "system") setTheme("system"); });
-const savedTheme = () => { try { return localStorage.getItem("tmuxrc-theme") || "system"; } catch { return "system"; } };
+const savedTheme = () => stored("tmuxrc-theme", "system");
 
 // Settings (docs/design/sidebar.md): the things you set once. Each choice is a row of
 // buttons, one pressed; the accounts are listed, and Manage accounts… opens their sheet.
@@ -2450,6 +2728,7 @@ function paintSettings() {
   choices("sort", SORTS, sort, setSort);
   choices("pin-needs", { on: "On", off: "Off" }, pinNeeds ? "on" : "off", setPinNeeds);
   choices("fit-default", FIT_DEFAULTS, fitDefault, setFitDefault);
+  choices("desktop-follows", { on: "On", off: "Off" }, followPhone, setFollowPhone);
   $("tall-rows").value = tallRows;
   show("sort-row", !WIDE.matches); // wide, the filter menu's Sort by sets it
 }
@@ -2506,7 +2785,6 @@ $("tail").onclick = () => { $("terminal-scroll").scrollTop = $("terminal-scroll"
 // not asked for mouse reports (an inline Claude Code), after which this pane stops asking.
 // Touch takes the same path, since a fullscreen agent's phone view is one screen and nothing
 // else reaches older output.
-const WHEEL_TOOLS = new Set(["claude", "opencode", "gemini", "antigravity"]);
 function paintWheelCue() {
   const pull = wheel.net ? 0 : wheel.pull / RESIST_PX;
   $("capture").style.transform = pull ? `translateY(${Math.round(pull * 24)}px)` : "";
@@ -2555,7 +2833,7 @@ function wheelHome(id) {
 function overscrollPane(dy) {
   const box = $("terminal-scroll"), pane = panes.find((p) => p.pane_id === active);
   if (dy < 0 && box.scrollTop === 0 && (earlier.top > 0 || earlier.end < latestGeometry[0])) { earlier.asked = true; loadEarlier(); }
-  if (wheel.off || !dy || !WHEEL_TOOLS.has(pane?.tool) || (dy < 0 && earlier.top > 0)) return; // tmux history first
+  if (wheel.off || !dy || !AGENTS[pane?.tool]?.wheel || (dy < 0 && earlier.top > 0)) return; // tmux history first
   if (dy < 0 ? box.scrollTop > 0 : box.scrollTop + box.clientHeight < box.scrollHeight - 1) return;
   wheelQueued += overscroll(wheel, dy, performance.now());
   paintWheelCue(); flushWheel();
@@ -2564,6 +2842,9 @@ function overscrollPane(dy) {
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
 $("terminal-scroll").addEventListener("scroll", loadEarlier, { passive: true });
+// A box that shrinks (the chips wrapping to a second row, the keyboard opening) keeps its
+// scrollTop, so the tail would slide out of view and stop being followed: one at it stays.
+new ResizeObserver(([{ target: s }]) => { if (s.clientHeight < termHeight && following()) s.scrollTop = s.scrollHeight; termHeight = s.clientHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.
@@ -2576,11 +2857,10 @@ $("terminal-scroll").addEventListener("touchmove", (e) => {
 // A toolbar mode switch, on by default and persisted per browser as "on"/"off". `apply`
 // paints the button's label and tip and applies the mode; returns whether it is on.
 function modeSwitch(id, storageKey, apply) {
-  let on = true;
-  try { on = localStorage.getItem(storageKey) !== "off"; } catch {}
+  let on = stored(storageKey) !== "off";
   const paint = () => { $(id).setAttribute("aria-pressed", String(on)); $(id).ariaLabel = $(id).dataset.tip = apply(on); };
   paint();
-  $(id).onclick = () => { on = !on; paint(); try { localStorage.setItem(storageKey, on ? "on" : "off"); } catch {} };
+  $(id).onclick = () => { on = !on; paint(); store(storageKey, on ? "on" : "off"); };
   return () => on;
 }
 // Click mode: a tap on the terminal is a mouse click in the pane (the daemon drops it
@@ -2614,7 +2894,11 @@ $("key-mode").addEventListener("click", () => { if (keysOn()) $("terminal-scroll
 // Not sendKeys: a keystroke must not hold the global `sending` lock (which locks the
 // composer and refuses the next key), nor refresh the whole state on every press.
 const paneInput = inputQueue(({ pane, keys, literal }) => post(paneUrl(pane, "send"), { keys, literal, enter: false })
-  .then(() => true, () => { notice("A keystroke could not be delivered. Check the terminal before typing on."); return false; }));
+  .then(() => true, (error) => {
+    if (error?.status === 404) leaveMissingPane(pane);
+    notice("A keystroke could not be delivered. Check the terminal before typing on.");
+    return false;
+  }));
 const passing = () => keysOn() && WIDE.matches && active && terminalVisible();
 document.addEventListener("keydown", (e) => {
   if (!passing() || e.defaultPrevented) return;
@@ -2642,10 +2926,7 @@ $("terminal-scroll").addEventListener("paste", (e) => {
 $("capture").onclick = (event) => {
   const pre = $("capture");
   if (!active || !paintedFrame || captureDirty || !captureLines.length || !pre.classList.contains("clicks") || event.target.closest("a")) return;
-  const probe = pre.appendChild(document.createElement("span"));
-  probe.textContent = "0".repeat(100);
-  const cell = probe.getBoundingClientRect().width / 100;
-  probe.remove();
+  const cell = cellWidth();
   const style = getComputedStyle(pre), box = pre.getBoundingClientRect();
   const top = box.top + parseFloat(style.paddingTop);
   const row = Math.floor((event.clientY - top) / ((box.bottom - parseFloat(style.paddingBottom) - top) / captureLines.length));
@@ -2662,24 +2943,32 @@ $("capture").onclick = (event) => {
 const launchMode = () => {
   const fresh = !$("launch-session").value;
   show("launch-new", fresh); text($("launch-title"), "New session");
+  show("launch-teleport", !fresh); // a teleport opens a window in a session that exists
 };
-$("launch-session").onchange = launchMode;
+// The launchers and folders are the machine's the new window opens on: another session's, or
+// for a new session the Machine picked (shown with more than one).
+const launchMachine = () => $("launch-session").value ? machineOf($("launch-session").value) : $("launch-machine").value;
+let launchOn = null; // the machine the sheet's launchers came from
+const relaunch = () => { if (launchMachine() !== launchOn) loadLaunch(++launchLoad); };
+$("launch-session").onchange = () => { launchMode(); relaunch(); };
+$("launch-machine").onchange = relaunch;
 // The name defaults to the directory's basename, shown as the placeholder so typing a
 // name of your own simply overrides it.
 const sessionName = (dir) => (dir.replace(/\/+$/, "").split("/").pop() || "").replace(/^~$/, "home").replace(/[^\w-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 64) || "main"; // the API's limit
 $("launch-dir").oninput = () => { $("launch-name").placeholder = sessionName($("launch-dir").value.trim()); };
 document.querySelectorAll(".start-session").forEach((b) => { b.onclick = () => openLaunch(true, b); }); // docked beside the sidebar too
 $("new-window").onclick = () => openLaunch(false, $("new-window"));
-// A phone's New session floats over the list like Gmail's Compose: scrolling down folds it to
-// its +, scrolling up or reaching the top opens it out again.
-let listTop = 0;
-$("sessions").addEventListener("scroll", () => {
-  const y = $("sessions").scrollTop;
-  if (Math.abs(y - listTop) > 8 || y <= 0) { $("new-window").classList.toggle("folded", y > listTop && y > 0); listTop = y; }
+// A phone's floating action (style.css .fab) folds to its icon as its list scrolls down, like
+// Gmail's Compose, and opens out again scrolling up or at the top.
+const foldOnScroll = (scroller, button, last = 0) => scroller.addEventListener("scroll", () => {
+  const y = scroller.scrollTop;
+  if (Math.abs(y - last) > 8 || y <= 0) { button.classList.toggle("folded", y > last && y > 0); last = y; }
 }, { passive: true });
+foldOnScroll($("sessions"), $("new-window"));
 const LAST_DIR = "tmuxrc-last-dir";
 let launchPick = null, launchLoad = 0; // the account picker (accounts.js), with several accounts; the newest load
-const LAUNCH_DESC = { claude: "Claude Code", codex: "OpenAI Codex CLI", gemini: "Google Gemini CLI", antigravity: "Google Antigravity CLI", opencode: "OpenCode CLI", omp: "omp agent", shell: "A plain shell in the session's folder" };
+let launchAccounts = false; // the accounts loaded for this open: a teleport must know which one to ask
+const launchDesc = (icon) => icon === "shell" ? "A plain shell in the session's folder" : AGENTS[icon]?.desc;
 async function openLaunch(fresh, opener, kind) {
   launchPick?.remove(); launchPick = null;
   const load = ++launchLoad; // a second open, or a close, while this one loads makes it stale
@@ -2689,19 +2978,31 @@ async function openLaunch(fresh, opener, kind) {
   if (fresh || !sessions.length) $("launch-session").value = "";
   $("launch-name").value = ""; // the placeholder (the directory's name) is the default
   try { $("launch-dir").value = localStorage.getItem(LAST_DIR) || "~"; } catch { $("launch-dir").value = "~"; }
-  $("launch-dir").oninput(); launchMode();
+  $("launch-dir").oninput(); launchMode(); sideBySide.compare(false);
   // Chat and Voice start as their own buttons do; greyed, the line under them says why.
   kindHome(); // the Start row may still sit in a docked Chat panel (its pick moves it there)
   const kinds = [...$("launch-kind").querySelectorAll("[data-start]")];
   kinds.forEach((b) => { b.dataset.why = live.why(b.dataset.start === "chat"); });
   show("launch-kind", kinds.some((b) => !b.dataset.why)); text($("launch-sub"), "Start an agent or shell in a new tmux window.");
   if (kind) kindRow.querySelector(`[data-start=${kind}]`).click(); // the top bar's Chat or Voice
+  const online = machines.filter((m) => m.online);
+  $("launch-machine").replaceChildren(...online.map((m, i) => new Option(m.name, i ? m.name : "")));
+  show("launch-machine-row", online.length > 1);
+  return loadLaunch(load);
+}
+async function loadLaunch(load) {
+  launchPick?.remove(); launchPick = null;
+  text($("launch-error"), "Loading agents..."); $("launch-choices").replaceChildren(); $("launch-dirs").replaceChildren(); moreAgents([]);
+  const machine = launchOn = launchMachine();
+  show("launch-several", !machine); // a comparison's worktrees are this machine's
   // Suggestions only (open panes' and past agent sessions' directories); any path works.
-  request("/api/sessions/dirs").then((d) => $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))), () => {});
+  // Only this load's: a slower answer from the machine picked before must not land.
+  request(onMachine("/api/sessions/dirs", machine)).then((d) => { if (load === launchLoad && $("launch-dialog").open) $("launch-dirs").replaceChildren(...d.dirs.map((dir) => new Option(dir))); }, () => {});
   try {
     // The accounts too: the picker below draws from them, and on a first load they may not be in yet.
-    const [data] = await Promise.all([request("/api/launchers"), accounts.refresh()]);
+    const [data, loaded] = await Promise.all([request(onMachine("/api/launchers", machine)), accounts.refresh()]);
     if (load !== launchLoad || !$("launch-dialog").open) return;
+    launchAccounts = loaded !== false;
     text($("launch-error"), "");
     $("launch-choices").replaceChildren(...data.launchers.map((launcher) => {
       const button = document.createElement("button");
@@ -2712,7 +3013,7 @@ async function openLaunch(fresh, opener, kind) {
       // What it starts, one muted line: a variant's model (its label's parenthesis), else the
       // tool. No account here: one with several accounts asks for it in the next step.
       const desc = document.createElement("small");
-      desc.textContent = /\((.+)\)/.exec(launcher.label)?.[1] || LAUNCH_DESC[launcher.icon] || LAUNCH_DESC[launcher.provider] || "A configured launcher";
+      desc.textContent = /\((.+)\)/.exec(launcher.label)?.[1] || launchDesc(launcher.icon) || launchDesc(launcher.provider) || "A configured launcher";
       label.append(name, desc);
       // A launcher whose command the daemon can't find stays VISIBLE — the user
       // configured it, so hiding it would only be a second mystery — but is disabled and
@@ -2724,13 +3025,44 @@ async function openLaunch(fresh, opener, kind) {
       button.append(logo, label);
       if (!launcher.unavailable) button.insertAdjacentHTML("beforeend", licon("plus"));
       button.disabled = !!launcher.unavailable;
-      button.dataset.provider = launcher.provider || "";
-      button.onclick = () => launchPick.pick(launcher.provider, () => launchWindow(launcher.label, button));
+      button.dataset.provider = launcher.provider || ""; button.dataset.label = launcher.label;
+      if (launcher.solo) button.dataset.solo = launcher.solo; // greyed in compare mode; a tap says why
+      // Accounts are this machine's (accounts.js): another machine's agents start on its default.
+      button.onclick = () => sideBySide.add(launcher) || (machine ? launchWindow(launcher.label, button) : launchPick.pick(launcher.provider, () => launchWindow(launcher.label, button)));
       return button;
     }));
-    launchPick = accounts.picker($("launch-choices"), $("launch-session"));
+    if (!machine) launchPick = accounts.picker($("launch-choices"), $("launch-session"));
+    moreAgents(data.more || [], machine);
   } catch { if (load === launchLoad) text($("launch-error"), "Could not load launchers. Close and try again."); }
 }
+// Known agents missing here that can be installed now, folded under one row that opens closed
+// every time. A line opens to the command its Install runs, in a session of its own; only the
+// agent's name goes back.
+const SOURCES = { npm: "npm", uv: "uv", script: "official script" };
+function moreAgents(more, machine) {
+  const box = $("launch-more"), head = document.createElement("summary");
+  box.open = false; box.hidden = !more.length;
+  head.append("Try another agent…"); head.insertAdjacentHTML("beforeend", licon("chevronDown"));
+  box.replaceChildren(head, ...more.map((agent) => {
+    const line = document.createElement("details");
+    line.innerHTML = `<summary><img alt=""><span><strong></strong><small></small></span>${agent.login ? "<em>Account</em>" : ""}</summary><code></code><button type="button">${licon("download")}Install</button>`;
+    line.querySelector("img").src = agent.icon;
+    line.querySelector("strong").textContent = agent.label;
+    line.querySelector("small").textContent = `${agent.desc} · ${SOURCES[agent.source]}`;
+    line.querySelector("code").textContent = agent.command;
+    const install = line.querySelector("button");
+    install.onclick = async () => {
+      const load = launchLoad, current = () => load === launchLoad && $("launch-dialog").open; // a reply after a switch is dropped
+      install.disabled = true; text($("launch-error"), `Installing ${agent.label}...`);
+      try { const data = await post(onMachine(`/api/agents/${agent.name}/install`, machine), {}); if (current()) { $("launch-dialog").close(); openLaunched(data.pane_id, undefined, undefined, "terminal"); } }
+      catch (error) { if (current()) text($("launch-error"), error.detail || "The install could not be confirmed. Check sessions before retrying."); }
+      finally { install.disabled = false; }
+    };
+    return line;
+  }));
+}
+// Compare mode (side-by-side.js): the repository starts as the open pane's folder.
+$("launch-several").onclick = () => { launchPick?.back(); sideBySide.compare(!sideBySide.comparing(), panes.find((p) => p.pane_id === active)?.cwd || $("launch-dir").value); };
 $("close-launch").onclick = () => $("launch-dialog").close();
 // The Start row goes with the choice: Chat or Voice carries it to the top of their sheet,
 // pressed on the pick, so Session is one tap back (it reopens the sheet as its opener did).
@@ -2762,7 +3094,7 @@ let launching = false, launched = null;
 // navigating to it: startState only *starts* a fetch, so the hashchange this triggers
 // reaches render() while `panes` is still the previous poll's, without the pane that was
 // created a moment ago. See awaitingLaunch. `at` is when the daemon reported it.
-function openLaunched(id, at = Date.now()) {
+function openLaunched(id, at = Date.now(), draft, tab = "summary") {
   launched = { id, at };
   // The exemption expires on a clock, but only a render can act on it, and renders are
   // driven by /api/state — which may be parked on a 25s long poll. One scheduled render
@@ -2770,7 +3102,7 @@ function openLaunched(id, at = Date.now()) {
   // extra render is idempotent, and both the pane-appeared and user-moved-on cases are
   // already handled (by the pane being found, and by leaveMissingPane's stillOnPane).
   setTimeout(render, at + LAUNCH_GRACE_MS - Date.now());
-  startState(); navigate(id);
+  startState(); navigate(id, tab, { draft });
 }
 async function launchWindow(launcher, button) {
   const session = $("launch-session").value, name = $("launch-name").value.trim() || $("launch-name").placeholder;
@@ -2781,8 +3113,8 @@ async function launchWindow(launcher, button) {
   try {
     const account = launchPick?.account(button?.dataset.provider);
     const data = await (session ? post("/api/windows", { session, launcher, account })
-      : post("/api/sessions", { name, cwd: $("launch-dir").value.trim() || "~", launcher, account }));
-    if (!session) try { localStorage.setItem(LAST_DIR, $("launch-dir").value.trim()); } catch {}
+      : post(onMachine("/api/sessions", $("launch-machine").value), { name, cwd: $("launch-dir").value.trim() || "~", launcher, account }));
+    if (!session) store(LAST_DIR, $("launch-dir").value.trim());
     $("launch-dialog").close(); openLaunched(data.pane_id);
   } catch (error) {
     text($("launch-error"), error.detail || "Creation could not be confirmed. Check sessions before retrying.");
@@ -2797,6 +3129,38 @@ async function launchWindow(launcher, button) {
   }
   finally { launching = false; $("launch-choices").querySelectorAll("button").forEach((button) => { button.disabled = "unavailable" in button.dataset; }); }
 }
+
+// Teleport: a claude.ai/code session continued in a window here, in a fresh worktree of its
+// repository and under its own name; the daemon looks both up (docs/design/teleport.md).
+async function teleport() {
+  const cloud = $("teleport-id").value.trim();
+  if (launching || !cloud) return;
+  launching = true; text($("launch-error"), "Teleporting...");
+  try {
+    // No timeout: the daemon asks claude.ai first, and a request given up on here could
+    // still open its window, which a retry would then open twice.
+    const data = await post("/api/teleport", { cloud, session: $("launch-session").value, account: launchPick?.account("claude") }, NO_TIMEOUT);
+    $("teleport-id").value = ""; syncTeleportButton();
+    $("launch-dialog").close(); openLaunched(data.pane_id);
+    if (data.also?.length) notice(`Only ${data.repo} is checked out for this session. It also worked in ${data.also.join(", ")}.`, 10000);
+  } catch (error) { text($("launch-error"), error.detail || "The session could not be teleported. Check sessions before retrying."); }
+  finally { launching = false; }
+}
+// With several Claude accounts the account step comes first, as it does for a launcher.
+// Not before the accounts are in, nor after they failed to load: the session would be asked
+// of the wrong one. Another machine's session has no picker: its default account answers.
+$("teleport-go").onclick = () => {
+  if (!$("teleport-id").value.trim()) return;
+  if (launchOn) return teleport();
+  if (!launchPick) return;
+  if (!launchAccounts) return text($("launch-error"), "The accounts could not be loaded. Close and try again.");
+  launchPick.pick("claude", teleport);
+};
+function syncTeleportButton() {
+  $("teleport-go").disabled = !$("teleport-id").value.trim();
+}
+$("teleport-id").oninput = syncTeleportButton;
+$("teleport-id").onkeydown = (e) => { if (e.key === "Enter") $("teleport-go").click(); };
 
 const standalone = () => navigator.standalone || matchMedia("(display-mode: standalone)").matches; // installed, not a browser tab
 function fitViewport() {
@@ -2857,7 +3221,8 @@ function placeChrome() {
 // Plan usage follows none of them: it charts its own pick of accounts (usage-view.js), so its
 // head holds that pick's button instead, the one funnel there, and wide it sits by the range.
 function placePill() {
-  const phone = !WIDE.matches, bar = phone && $("dash-page").querySelector(":scope > .landing-head"), dash = phone && dashboard;
+  const phone = !WIDE.matches, viewHead = $("dash-page").querySelector(":scope > .landing-head"), bar = phone && viewHead, dash = phone && dashboard;
+  $("app").classList.toggle("view-bar", !!viewHead); // set wide too: style.css's media query picks the phone, with no lag on a resize
   const own = page === "usage" && (usageView._filter ||= usageView.querySelector(".uv-filter")), to = own && (bar || usageView.firstChild);
   if (own && own.parentElement !== to) to.append(own); // held by the view: another view drops the head it sat in
   const head = !own && CARDS[page] && bar;
@@ -2895,11 +3260,92 @@ const closePaneMenu = () => { const keyed = document.activeElement?.matches(":fo
 // The Layout picker's trigger: one fixed layout glyph (a grid, as Meet's "Adjust view"); its value says which layout is on.
 $("review-layout-picker").querySelector("summary").insertAdjacentHTML("afterbegin", licon("dashboard", 18));
 html($("kill-pane"), `${licon("power", 18)}<span>Kill window</span>`);
+// Pin or Unpin, as render() labels it: the pane's session to the top of the list, on every device
+// (openbus/session_pins.py; not the scratch pages' pins above).
+$("pin-pane").onclick = async () => {
+  closePaneMenu();
+  const { pane_id, birth, pinned } = panes.find((p) => p.pane_id === active);
+  try { await post(paneUrl(pane_id, "pin"), { birth: birth ?? "", unpin: pinned }); } // the state poll brings the list
+  catch (e) { notice(`Could not ${pinned ? "unpin" : "pin"} this session: ${e.detail || e.message}`, 6000); }
+};
 // Rename: the pane's own name (kept in tmux; it beats the title its agent sets, and empty
 // gives that back) and its tmux session's, both of which go stale as the work moves on.
 // No "name" in its fields' ids or labels: iOS takes such a field for a person's and offers a contact.
 html($("rename-pane"), `${licon("pencil", 18)}<span>Rename…</span>`);
 $("close-rename").onclick = () => $("rename-dialog").close();
+html($("question-snooze"), `${licon("clock", 15)}<span>Snooze</span>`);
+$("close-snooze").onclick = () => $("snooze-choices").inert || $("snooze-dialog").close();
+$("snooze-dialog").addEventListener("cancel", (e) => { if ($("snooze-choices").inert) e.preventDefault(); });
+function snoozePresets(nowMs = Date.now()) {
+  const at = (label, ms, day = "") => [label, `Until ${day}${new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`, Math.round(ms / 1000)];
+  const now = new Date(nowMs);
+  const tmrw9 = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 9, 0, 0, 0).getTime();
+  return [
+    at("30 minutes", nowMs + 1800e3), at("2 hours", nowMs + 7200e3), at("4 hours", nowMs + 14400e3),
+    at("Tomorrow 9:00 AM", tmrw9, "tomorrow "),
+    ["Until new ask", "Wakes when the prompt changes or you reply", null],
+  ];
+}
+function showSnoozeError(prefix, error) {
+  const msg = `${prefix}: ${error.detail || error.message}`;
+  const moved = [404, 409].includes(error.status); // gone, or asking something else now
+  if (!moved && $("snooze-dialog").open) return text($("snooze-error"), msg);
+  $("snooze-dialog").close(); notice(msg, 6000);
+  if (moved) startState();
+}
+async function submitSnooze(paneId, until, birth = "", askId = "") {
+  text($("snooze-error"), "");
+  $("snooze-choices").inert = true;
+  try {
+    const res = await post(paneUrl(paneId, "snooze"), { until, birth, ask_id: askId });
+    const target = panes.find((p) => p.pane_id === paneId);
+    if (target) target.snooze = res?.snooze ?? { until };
+    $("snooze-dialog").close();
+    if (res?.warning) notice(res.warning, 8000);
+    render(); startState();
+  } catch (error) {
+    showSnoozeError("Could not snooze", error);
+  } finally { $("snooze-choices").inert = false; }
+}
+async function wakePane(paneId, birth) {
+  const target = panes.find((p) => p.pane_id === paneId);
+  birth ??= target?.birth ?? "";
+  text($("snooze-error"), "");
+  if ($("snooze-dialog").open) $("snooze-choices").inert = true;
+  try {
+    await request(`${paneUrl(paneId, "snooze")}?birth=${encodeURIComponent(birth)}`, { method: "DELETE" });
+    if (target) delete target.snooze;
+    $("snooze-dialog").close();
+    render(); startState();
+  } catch (error) {
+    showSnoozeError("Could not wake", error);
+  } finally { $("snooze-choices").inert = false; }
+}
+function openSnooze(paneId = active) {
+  const pane = panes.find((p) => p.pane_id === paneId);
+  if (!pane || !rawNeedsYou(pane)) return;
+  const snoozed = isSnoozed(pane);
+  text($("snooze-title"), snoozed ? "Change snooze" : "Snooze");
+  text($("snooze-what"), `${paneName(pane)} · ${snoozed ? snoozeUntilText(pane.snooze?.until) : "Hides from Needs you and pauses push alerts until then."}`);
+  text($("snooze-error"), "");
+  const rows = [
+    ...(snoozed ? [["Wake now", "Return to Needs you right away", () => wakePane(pane.pane_id, pane.birth)]] : []),
+    ...snoozePresets().map(([label, sub, until]) => [label, sub, () => submitSnooze(pane.pane_id, until, pane.birth ?? "", pane.ask_id ?? "")]),
+  ];
+  $("snooze-choices").replaceChildren(...rows.map(([label, sub, go]) => {
+    const b = document.createElement("button"); b.type = "button";
+    html(b, `<span><strong>${esc(label)}</strong>${sub ? `<small>${esc(sub)}</small>` : ""}</span>`);
+    b.onclick = go; return b;
+  }));
+  $("snooze-dialog").showModal();
+}
+$("question-snooze").onclick = $("snooze-change").onclick = () => openSnooze(active);
+$("snooze-wake").onclick = () => wakePane(active);
+$("snooze-pane").onclick = () => {
+  closePaneMenu();
+  const pane = panes.find((p) => p.pane_id === active);
+  if (pane && isSnoozed(pane)) wakePane(active); else openSnooze(active);
+};
 let renaming; // the pane the sheet opened for: a newer one under its %N is refused (birth)
 $("rename-pane").onclick = () => {
   closePaneMenu();
@@ -2932,10 +3378,11 @@ $("rename-form").onsubmit = async (e) => {
 };
 // `birth` is the incarnation the menu or sheet was drawn for: a newer pane under its %N is refused.
 async function killWindow(pane, birth) {
-  if (!pane || !confirm("Kill this tmux window? Whatever is running in it will end.")) return;
+  if (!pane) return;
   try { await endPane(pane, `close?birth=${encodeURIComponent(birth ?? "")}`, "Closing…"); } catch (error) { if (error.status !== 404) notice(`Could not kill this window: ${error.detail || error.message}`, 6000); }
 }
-$("kill-pane").onclick = () => { closePaneMenu(); killWindow(active, panes.find((p) => p.pane_id === active)?.birth); };
+// Confirmed in the app's own sheet, like Expunge, rather than a native confirm().
+$("kill-pane").onclick = () => { closePaneMenu(); const pane = active, birth = panes.find((p) => p.pane_id === pane)?.birth; expungeSheet("Kill this tmux window? Whatever is running in it will end.", () => killWindow(pane, birth), true); };
 // Export all: the parts the server offers (openbus/export.py PARTS), sized once measured.
 let exportParts = [];
 const bytes = (n) => n < 1e6 ? `${Math.ceil(n / 1e3)} kB` : n < 1e9 ? `${Math.round(n / 1e6)} MB` : `${(n / 1e9).toFixed(1)} GB`;
@@ -2966,6 +3413,7 @@ $("close-expunge").onclick = $("expunge-cancel").onclick = () => $("expunge-dial
 // The sheet says what Expunge would delete, why it can't, or (a window with no saved
 // conversation, like a sign-in) offers to close the window instead. `act` is its one action.
 const expungeSheet = (what, act, kill) => {
+  text($("expunge-title"), kill ? "Kill window" : "Expunge session");
   text($("expunge-what"), what);
   $("expunge-caveat").hidden = !act || kill;
   $("expunge-confirm").hidden = !act;
@@ -2996,26 +3444,25 @@ $("expunge-pane").onclick = async () => {
 };
 // Move to another account: copy the pane's agent session into another account's dir and
 // resume it there in a new window; this pane and the original are left alone. Move to another
-// agent is the same sheet, carrying the conversation to the other agent (with its vendor's
-// consent step) rather than copying it (docs/design/agent-accounts.md).
+// agent is handoff.js's, in the same dialog (docs/design/agent-accounts.md).
 // Not while a choice runs: the sheet is where its outcome shows.
-const OTHER_AGENT = { claude: "codex", codex: "claude" }, AGENT = { claude: ["Claude Code", "Anthropic"], codex: ["Codex", "OpenAI"] };
+const AGENT_NAME = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
 $("close-move").onclick = () => $("move-choices").inert || $("move-dialog").close();
 $("move-dialog").addEventListener("cancel", (e) => { if ($("move-choices").inert) e.preventDefault(); });
-const moveSheet = (other) => async () => {
+$("move-pane").onclick = async () => {
+  handoff.reset();
   closePaneMenu();
   const pane = panes.find((p) => p.pane_id === active);
-  if (!pane) return;
-  const to = other ? OTHER_AGENT[pane.tool] : pane.tool, [name, vendor] = AGENT[to] || [];
+  if (!pane || onPeer(pane)) return;
   // Which account each pane runs on, fresh: a stale list offers the pane its own.
   if (!await accounts.refresh()) return notice("Could not load the accounts.", 6000);
-  const targets = accounts.moveTargets(pane.pane_id, pane.tool, to);
-  if (!targets.length) return notice(other ? `No signed-in ${name} account to move it to.` : "No other signed-in account to move it to.", 6000);
+  const targets = accounts.moveTargets(pane);
+  if (!targets.length) return notice("No other signed-in account to move it to.", 6000);
   // No status means no answer at all: the server may have done it, so never just "could not".
   const failed = (what, maybe, error) => notice(error.status === undefined ? `Connection lost; ${maybe}` : `Could not ${what}: ${error.detail || error.message}`, 6000);
   // The session it runs now, which every request below is bound to (Expunge's preview names it).
-  let session_id, size;
-  try { ({ session_id, size } = await request(`${paneUrl(pane.pane_id, "expunge")}?birth=${encodeURIComponent(pane.birth ?? "")}`)); }
+  let session_id;
+  try { ({ session_id } = await request(`${paneUrl(pane.pane_id, "expunge")}?birth=${encodeURIComponent(pane.birth ?? "")}`)); }
   catch (error) { return failed("move this session", "nothing was moved.", error); }
   if (!session_id) return notice("This window has no saved conversation to move.", 6000);
   const sheet = (what, choices) => {
@@ -3038,8 +3485,8 @@ const moveSheet = (other) => async () => {
   const go = (id) => { $("move-dialog").close(); openLaunched(id); };
   const move = async (p, flags = {}) => {
     try {
-      const r = await post(paneUrl(pane.pane_id, "move"), { dir: p.dir, birth: pane.birth, session_id, ...other && { agent: to }, ...flags }, NO_TIMEOUT);
-      sheet(other ? `${name} is running it on ${p.name} in a new window. This window still runs it here until it exits.` : `It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
+      const r = await post(paneUrl(pane.pane_id, "move"), { dir: p.dir, birth: pane.birth, session_id, ...flags }, NO_TIMEOUT);
+      sheet(`It is running on ${p.name} in a new window. This window still runs it on this account until it exits.`, [
         ["Go to the new window", "", () => go(r.pane_id)],
         ["Exit the old pane", "Types /exit here, then goes to the new window", async () => {
           try { await post(paneUrl(pane.pane_id, "exit"), { birth: pane.birth, session_id }); }
@@ -3054,34 +3501,91 @@ const moveSheet = (other) => async () => {
       failed("move the session", "the move may have completed. Look for its new window before trying again.", error);
     }
   };
-  // To another agent the conversation leaves its vendor, so the last step says so and what goes.
-  const consent = (p) => sheet(`Sends this conversation, tool output included (a ${bytes(size)} transcript), from ${AGENT[pane.tool][1]} to ${vendor}, and resumes it in ${name}${targets.length > 1 ? ` on ${p.name}` : ""}, in a new window in ${pane.session}. Messages carry over word for word; tool calls and their output as notes, each cut to 4,000 characters; reasoning stays behind.${to === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : ""} This window keeps running until you exit it.`,
-    [[`Send to ${vendor} and start`, "", () => move(p)]]);
-  text($("move-title"), other ? `Move to ${name}` : "Move to another account");
-  if (other && targets.length === 1) consent(targets[0]);
-  else sheet(other ? `Which ${name} account should it move to?` : `Copies this ${AGENT[pane.tool][0]} session to the account you pick and resumes it there, in a new window in ${pane.session}. It is a copy, never a move: the original stays readable on this account, and this window keeps running until you exit it. An account that has never opened this folder asks you to trust it first.`,
-    targets.map((p) => [accounts.chip(p), p.sub, () => other ? consent(p) : move(p)]));
+  text($("move-title"), "Move to another account");
+  sheet(`Copies this ${AGENT_NAME[pane.tool]} session to the account you pick and resumes it there, in a new window in ${pane.session}. It is a copy, never a move: the original stays readable on this account, and this window keeps running until you exit it. An account that has never opened this folder asks you to trust it first.`,
+    targets.map((p) => [accounts.chip(p), p.sub, () => move(p)]));
   $("move-dialog").showModal();
 };
-$("move-pane").onclick = moveSheet(false);
-$("move-agent").onclick = moveSheet(true);
+const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
+$("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
-// A push tapped while the app is open: sw.js names the address to show, and it is routed
-// here like any move. pushState, not location.hash, so the bare-list "/m" routes too.
-navigator.serviceWorker?.addEventListener("message", ({ data }) => {
-  if (data?.open) { history.pushState(null, "", data.open); route(); }
+// An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
+// through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the
+// screen already showing (a cold start opened at it) is replaced, as navigate() would.
+const openLink = (url) => {
+  const how = historyMode(location.hash, new URL(url, location.href).hash);
+  history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
+};
+// iOS opens a declarative push's address (push.py) only to start the app: tapped while the
+// home-screen app runs, in view or behind another app, it leaves the app on its screen, and
+// no worker code runs for the tap (sw.js). What a tap does leave is its notification gone from
+// the list. So a device that gets the pushes reads the list every second while in view, and
+// once back in view: a push whose notification was listed last time, or was sent while the
+// app was away, and is no longer listed (tapped, or swiped away: nothing tells the two apart)
+// opens, the newest first, unless the screen changed meanwhile (an iOS that did open it, or
+// the user). A failed lookup keeps the list and the time away for the next read to try again.
+const TAP_READ_MS = 1000;
+let away = null, retry = null, visit = 0, listed = { tags: [], at: -Infinity }, reading = Promise.resolve(), tapReads = 0;
+async function readTaps(left, seen) {
+  const current = () => seen === visit && !document.hidden; // a read from an earlier visit does nothing
+  const registration = await navigator.serviceWorker.ready, held = await registration.pushManager.getSubscription();
+  if (Notification.permission !== "granted" || !held || !current()) return;
+  const shown = { tags: (await registration.getNotifications()).map((n) => n.tag), at: Date.now() }, href = left?.href ?? location.href;
+  if (!current()) return;
+  if (!left && listed.tags.every((tag) => shown.tags.includes(tag))) { listed = shown; return; } // nothing left the list
+  // Only to a subscription the daemon still sends to: one it dropped never got the pushes.
+  const asked = Date.now(), answer = await request("/api/push/sent", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ endpoint: held.endpoint }) });
+  const { url, fresh } = tappedPush(answer, (asked + Date.now()) / 2, shown.tags, listed, left); // the answer's time, halfway
+  if (!current()) return;
+  listed = shown;
+  if (url && href === location.href) openLink(url);
+  else if (fresh) throw new Error("a push sent while away may still be on its way: read again");
+}
+// One read at a time, each on the list the last one left, and on a time away still to settle
+// as it stands when the read starts, not when it was queued.
+function checkTaps(left) {
+  if (navigator.standalone !== true || document.hidden) return; // iOS's home-screen app only: elsewhere a tap reaches sw.js
+  const seen = visit;
+  tapReads++;
+  reading = reading.then(async () => {
+    const pending = left ?? retry;
+    try { await readTaps(pending, seen); retry = null; } catch { retry = pending; } finally { tapReads--; }
+  });
+}
+document.addEventListener("visibilitychange", () => { // a read begun before is the last visit's
+  visit++; retry = null;
+  if (document.hidden) away = { at: Date.now(), href: location.href };
+  else { checkTaps(away && { ...away, back: Date.now() }); away = null; }
 });
+setInterval(() => tapReads || checkTaps(), TAP_READ_MS);
+checkTaps();
+// Pages that landed (push.py's news in /api/state), each told once: a notice with Open (a link
+// to the page itself, or to the gallery for several) and the Recent pages read again. A
+// notification is the push's alone, so a device that turned them off gets none, and two tabs
+// never show one twice. A first state's news is old.
+let newsAt = null;
+function scratchNews(news = []) {
+  const fresh = newsAt === null ? [] : news.filter((n) => n.at > newsAt);
+  newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
+  const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
+  const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
+  const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
+  if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
+}
 // Only catch up a frame that was held for a selection; composer keystrokes also fire this.
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
-document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done"
+document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
-window.addEventListener("pageshow", () => { startState(); restartDetail(); fitViewport(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
 window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
 // A draft link holds 500 characters (url-state.js linkDraft): a longer one is refused, not cut.
+// A scratch page's link opened in a tab of its own comes as /m?scratch=… (server.py), its
+// #fragment still on: the viewer opens the page at that fragment.
 const sharing = new URLSearchParams(location.search), link = sharing.get("url") || sharing.get("text") || sharing.get("title");
-if (link) history.replaceState(null, "", location.pathname + location.hash);
+const tabbed = sharing.get("scratch"), at = tabbed === null ? location.hash : `#${new URLSearchParams({ view: "scratch", open: `/scratch/${tabbed}${location.hash}` })}`;
+if (link || tabbed !== null) history.replaceState(null, "", location.pathname + at);
 fitViewport(); route(); startState();
 if (link?.length > 500) notice("That link is too long for a draft (over 500 characters). Copy and paste it instead.");
 else if (link) { notice(`Pick a pane for ${link.length > 80 ? `${link.slice(0, 80)}…` : link}`, 0, ["Cancel", renderList]); shared = link; }
@@ -3090,7 +3594,7 @@ setupPush($("push"), notice, licon("bell"));
 // /api/state; a stale one whose pane has since closed takes the normal gone-pane path.
 const openOffered = (id, at) => !panes.some((p) => p.pane_id === id) && awaitingLaunch({ id, at }, id)
   ? openLaunched(id, at) : navigate(id);
-const live = setupLiveMode({ request, session: liveSession, licon, wide: WIDE, open: openOffered, report: reportError, onVersion: observeVersion, onChat: () => renderList(), account: accounts.consent, panes: () => panes, logos: LOGOS });
+const live = setupLiveMode({ request, session: liveSession, licon, wide: WIDE, open: openOffered, onLink: openLink, report: reportError, onVersion: observeVersion, onChat: () => renderList(), account: accounts.consent, panes: () => panes, logos: LOGOS });
 // Wide, the top bar's Chat and Voice open New session on that tab, beside the sidebar; nothing
 // starts or docks until something is asked. A conversation already running is just brought back.
 for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
@@ -3098,7 +3602,7 @@ for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
   $(id).onclick = (e) => WIDE.matches && !live.kind() ? openLaunch(false, $("new-window"), kind) : own(e);
 }
 document.documentElement.classList.add("booted"); // icons in, chrome placed: unveil (style.css)
-let assetVersion = null;
+let assetVersion = loadedAssetVersion(import.meta.url);
 function hasDrafts() {
   return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some((value) => value.files.size || value.editor.textContent.length);
 }

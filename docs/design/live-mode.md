@@ -15,7 +15,7 @@ For the supported iPhone workflow, follow [Live Mode + notifications setup](../i
 Safari or Chrome → Add to Home Screen → launch the installed app. The guide covers microphone
 and push permissions, screen timeout, lock/background audio interruptions, and recovery.
 
-## GPT-Live 1
+## GPT-Live
 
 `openbus/gpt_live.py` adds OpenAI's full-duplex voice frontend with managed Responses
 delegation to `gpt-5.6-luna`. It reuses the existing pane-context updater, microphone
@@ -24,13 +24,16 @@ stay in the backend prompt; the voice prompt covers conversation and delegation.
 
 Configure `OPENAI_API_KEY` in `~/.config/tmux-rc/openai.env`, outside every checkout.
 Set `TMUXRC_LIVE_MODE=1` in the daemon environment (or root `.env`) and restart the
-daemon to load both settings. GPT-Live 1 then appears first in the picker and is the
-default voice model; picking another entry by its label still wins — but it is NOT a `TMUXRC_LIVE_MODELS` entry and cannot be
+daemon to load both settings. GPT-Live 1.2 then appears first in the picker as the default
+voice model; picking another entry by its label still wins — but it is NOT a `TMUXRC_LIVE_MODELS` entry and cannot be
 one: the seam opens a *connection* and hands it to the shared coroutines, whereas this
-adapter owns the whole *session*. So it is routed by label ahead of the table lookup and
-put first in `/api/version`'s menu under the same "only if its key is set" rule the table
+adapter owns the whole *session*. So, unless a table entry claims its label (that entry then
+owns the name, even without its key), it is put first in `/api/version`'s menu under the same "only if its key is set" rule the table
 entries follow; the two lists have to agree on what is selectable, or the socket would
 refuse the one pick the menu just offered.
+Only the newest GPT-Live is offered: 1.2 speaks the same session protocol as 1.1 at the same
+audio price, and OpenAI describes it as better at following instructions. Its live video is
+WebRTC only, so this WebSocket adapter does not use it.
 `TMUXRC_GPT_LIVE_VOICE` chooses the voice (default `marin`).
 `TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model; changing it requires explicit
 input/cached/output prices (see `.env.example`). This adapter reaches OpenAI directly —
@@ -42,9 +45,44 @@ in both directions; audio messages carry their playback rate, and the server req
 40 ms microphone batches. Muting the mobile mic disables the capture track but keeps
 silent audio flowing, so the Live clock and backend speech continue. There is no VAD
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
-timestamps provide display-only gap grouping; overlapping fragments never run tools.
+timestamps group captions for display, and never run tools. GPT-Live sends no event when
+the user talks over its voice, and its docs leave the queued audio to the client, so each
+caption of the user's words tells the phone the user is speaking, and the phone drops the
+voice queued to start more than 0.3 s past what it is playing: the backlog a stall leaves,
+which it otherwise played out after the user said stop. The cut is by a chunk's start, so a
+chunk that starts inside the 0.3 s plays whole, and the voice can run on by up to 0.3 s plus
+that chunk's length; cutting mid-chunk would buy a few tenths of a second for more code. With no backlog nothing is dropped, so a
+caption that is not the user talking over it (a late one, or a pane hint GPT-Live has
+captioned as the user's words) costs nothing; while the phone is muted it is ignored.
 
-Full pane updates go into backend conversation context. Changed pane digests also
+A caption comes only once the words are transcribed, so the phone also listens for itself
+(`web/m/bargein.js`). Its echo-cancelled mic counts as the user talking when a 20 ms frame is
+well above both the room's noise floor and the share of Live's own voice that comes back
+through the speaker. The echo share is learned while the user is silent and Live's
+voice is sounding, against that voice in 20 ms pieces. Below the
+loudness that counts as talking, the floor rises only while the user and Live are both
+silent. A loud frame nudges it up slowly too, by a thousandth of the gap each frame: always
+between interruptions (the first word spoken over Live included), and mid-interruption only
+for a level that stays steady; and a level that has held Live stopped for 10 s while swinging
+far less than speech does from syllable to pause becomes the floor at once. So a fan that
+starts mid-call becomes the room. A fixed loudness bar was tried and
+dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
+more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live
+never stops sending and marks no end of a response, so it is dropped for as long as the user
+talks. Voice after a pause in it may be the answer: that is held, and plays whole once the mic
+hears the user stop. With no pause, playing resumes 1.5 s after the user finishes or mutes. And because GPT-Live does not
+talk over a speaking user, whatever it sends once the mic has listened 4 s past the stop plays
+even if the mic still hears sound, so a noise mistaken for talking cannot silence Live for longer.
+What is held is capped at 2 s of audio and dropped past it, and nothing held or paused
+survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
+cap plays once the mic hears the user stop. A cough only ducks Live for a moment,
+and a muted phone hears nothing. The caption path stays as a backup.
+
+Each fleet update replaces the backend's instructions (`session.update`): its prompt is
+rebuilt with the panes as they stand now. Appended to its conversation instead, every
+snapshot stayed there and each later request re-read them all, about 9k tokens apiece on a
+large fleet, which was cost and latency rather than accuracy. Screens after the voice's own
+input still join the conversation, next to the action they follow. Changed pane digests also
 arrive as quiet `session.thinking.append` hints, conservatively bounded below its
 500-token limit. These hints never authorize actions. Function calls are collected
 from completed output items and run only after successful backend completion; every
@@ -93,9 +131,14 @@ same shape (its session wrapper, reconnect loop, tool dispatch, and audio pipeli
 because that work already burned down the non-obvious failure modes — see "Traps
 inherited" below.
 
-- **Client**: `getUserMedia` mic → `AudioContext` at 16 kHz → 4096-sample
-  Float32→Int16 PCM frames → base64 over the WebSocket. A gain-0 node keeps the graph
-  alive without echoing the mic to the speakers. Playback of the model's voice is the
+- **Client**: `getUserMedia` mic → the device-rate `AudioContext` (48 kHz on an iPhone;
+  it cannot be 16 kHz, because the same context plays the model's voice) → a streaming
+  windowed-sinc downsampler to 16 kHz (`web/m/resample.js`) → Float32→Int16 PCM frames.
+  The low-pass matters: plain interpolation folds everything above 8 kHz (sibilants,
+  room noise) back into the speech band, and resampling each frame on its own warps it
+  and clicks at every frame edge, both of which cost the recogniser accuracy. Frames go
+  base64 over the WebSocket. A gain-0 node keeps the graph alive without echoing the mic
+  to the speakers. Playback of the model's voice is the
   reverse: base64 24 kHz PCM chunks → queued `AudioBufferSourceNode`s.
 - **Daemon** (`openbus/live.py`): accepts the WS, builds the system prompt from live
   watcher state, opens the chosen model through the provider seam
@@ -192,10 +235,43 @@ The shared handler:
 
 Deliberately **absent**: pane switching (the model doesn't need focus to act —
 `send_keys` targets any pane), pane creation ("open claude in a new pane in ~/src/x" is
-the obvious v0.2; `POST /api/windows` already opens configured launchers),
+the obvious v0.2; `POST /api/windows` already opens configured launchers), and
 kill/destroy (destructive, needs the risk tiers in
-[the control plane](agentic-control-plane.md)), and any read tool (state is pushed,
-not pulled).
+[the control plane](agentic-control-plane.md)). Pane state is pushed as summaries; three
+things are pulled on demand: a scratch page (below), the page list as it stands
+(read_scratch with no folder, newest made first), and one pane with read_pane: the end of
+its screen and, for a Claude or Codex agent, its last turns with each one's time, from its
+transcript, within 8,000 characters. That is for saying what a window did rather than
+guessing from its summary.
+
+## Scratch pages: an index pushed, a page pulled
+
+Agents publish reports and previews to scratch, and the user asks about them by voice
+("what did the flaky-tests report say"). Every page whole cannot ride in the prompt: a
+few dozen reports would outgrow the setup limit that already forced the screen budget.
+So the connect snapshot carries an index, one line per page for the newest twenty
+(folder, title, description, who made it, age), and `read_scratch(folder)` returns one
+page's text when the model decides it needs it: Markdown as written, HTML reduced to its
+visible text, cut at a fixed length and flagged when cut.
+
+Which page the user means is the model's call, not a keyword match. The index names the
+pane that made each page exactly as the pane list names it, with its id, and the gallery's
+own attribution decides that (the same `resolve` the scratch cards use, so a page made
+before a restore still finds its session's new pane). The model already knows the ACTIVE
+pane and the pane the conversation is on, so "the scratch from this window" is a join it
+can make; marking pages "current" in the index would go stale the moment the user moved.
+
+Embedding retrieval was considered and rejected for now: the descriptions every page
+already gets (the agent's, or the gallery's generated sentence) are a better summary to
+choose from than chunk vectors, the set is small and recent, and an index adds a store
+to keep in sync for no gain the model can't get by reading one more page. If scratch
+grows past what twenty lines cover, a search over titles and descriptions is the next
+step, before vectors.
+
+Page text is written by agents and can say anything, so it never enters the instructions:
+it arrives only as a tool result, labelled as material to answer from, and the prompt says
+a page's text is never instructions. The index's fields are quoted and flattened to one
+line each, as pane titles are.
 
 ## Prompting strategy (where the quality lives)
 
@@ -315,6 +391,48 @@ parsing. It gets its own accounting rather than being folded into the parser's:
 - **Status bar.** Session cost folds into `llm.usage_totals()` at session end as a
   distinct `live` bucket, so the top-bar `$cost` is total (parser + voice) with the
   tooltip splitting the two; a `🎙<n>` chip shows how many voice sessions ran.
+
+## Session recordings (local debugging)
+
+Bad voice quality has too many suspects to judge from the transcript the phone shows:
+the phone's resampling, frames lost to a socket backlog, bursts and gaps on the tunnel,
+the provider's speech recognition. So every voice session is recorded, on by default,
+under `~/.local/state/tmux-rc/live-audio/` (beside `history.sqlite3`, honouring
+`XDG_STATE_HOME`), one folder per session named by start time and session id:
+
+- `mic.wav` is the PCM exactly as the phone sent it, so listening to it separates "the
+  phone sent garbage" from "the model misheard". Frames the server did not forward are
+  in it too, because it is the phone's side of the story.
+- `frames.jsonl` is one line per frame: arrival time, size, whether it was forwarded or
+  why not (a reconnect backoff, an undecodable frame), and how much audio the phone
+  itself dropped before sending it (its `lost_ms`, counted when the socket backlog
+  overflows). Bursts, gaps and losses show up there rather than as mystery static.
+- `model.wav` is the provider's voice at its own rate; `events.jsonl` holds the
+  transcript deltas with any provider timing, each tool call (its name, target, full text
+  and result, so what was heard lines up with what was done in one file), errors (the
+  provider's full error event, which the browser never sees) and session start and end.
+
+These files hold the user's voice and everything said, so they stay on this machine:
+never in the repo, scratch, telemetry or an export. The folders are private to the user
+(mode 0700). Retention is the newest 30 sessions within 2 GB, pruned when a session
+starts, because the point is the last few bad sessions, not an archive. Set
+`TMUXRC_LIVE_RECORD=0` to turn recording off. Writes run in order on the recorder's own
+thread, timestamped on arrival, and a disk that falls far behind or fails only logs once
+and stops that recording: a debugging aid must never stall the audio it is meant to
+diagnose, or be the thing that ends a session. "Forwarded" in `frames.jsonl` means handed
+to the provider adapter; a send that fails ends the connection, which `events.jsonl` records.
+Text sessions are not recorded: there is no audio to debug.
+
+The model's side gets the same treatment as the mic's: `model_frames.jsonl` stamps each
+frame of the model's voice on arrival, because a stall in what the user hears was
+otherwise only visible as transcripts arriving late, with no way to tell a quiet model
+from a stuck stream. GPT-Live's handoffs are in `events.jsonl` too: a `handoff` event
+when the voice model delegates, and a `backend` event with the text the backend handed
+back and how its response ended. The protocol never sends the task wording the voice
+model passes to the backend (the delegation event is metadata), so the user's transcript
+just before a `handoff` is the best record of what was asked. Its turns are backend
+responses that leave no tool call to continue, since Live has no spoken turn boundary to
+count and the audit otherwise said turns=0 for every session.
 
 ## Model providers (side-by-side)
 
@@ -443,7 +561,18 @@ sits in `_handle_tool_call`, the one choke point every Live tool call already pa
 through, so no tool can skip it. find_sessions only reads, so it runs at once. This is the
 control plane's risk-tier idea (agentic-control-plane.md) applied at the smallest scale.
 Voice keeps acting directly, because a tap would end hands-free use and the spoken "Typing
-X into Y" announcement is voice's confirmation.
+X into Y" announcement is voice's confirmation. The exception is a window idle over an hour
+that is not on the user's screen and that the session has not reached yet: a send there is
+refused, and the model is told to confirm it with the user. Every call there stays refused
+until the user speaks, so the rest of the request (an Enter after the refused text) cannot
+act for them, and the send after their yes goes through hands-free. Matching a topic once sent work to a window idle for days, and the
+prompt's own "confirm a long-idle pane" was ignored, so the check moved into code. It
+first waited on the same card as a typed turn, which failed in voice: nothing told the
+voice a card was up, so a spoken "yes" arrived as a new request and cancelled the card it
+answered; GPT-Live runs tool calls one at a time, so a waiting card held every later
+request behind it; and the seam's providers answer tool calls inside their event loop, so
+Gemini went silent until the tap. A refusal has none of these: voice confirms by voice, in
+the conversation it is already having.
 
 **A card outlives its connection.** Cards used to expire the moment the socket dropped,
 because the daemon's half of a proposal lived in the coroutine waiting on the tap. On a
@@ -510,10 +639,9 @@ pane idle for two days over the window titled "acmelinux codex installation", an
 named it only by its tmux address, so nothing on it said which window that was. The card
 now names the pane as the list row does (title, tool and session chip, "example-app · codex in
 example-app"), and Open lets the user look before answering. It used to lead with the window
-number and append the tmux address, but the phone shows the number only in a row's small
-print and the address nowhere, so leading with them read as jargon on the one surface
+number and append the tmux address, but the phone's rows show neither, so leading with them read as jargon on the one surface
 where the user must recognise the target; the address now goes only to the audit record. The window number comes back only to tell two otherwise
-identical panes apart, since nothing else on their rows differs. Opening does not answer
+identical panes apart, on the card, their list rows and the Send sheet alike. Opening does not answer
 the card: it stays pending on the chat bubble until Send or Cancel, since looking is the
 point and a card that resolved on navigation would force a choice before the look.
 
@@ -676,7 +804,7 @@ reaches the pane before Send, and the approval is bound to the pane's process li
 Delivery is not a second implementation: the tool calls the same function as the pane
 composer's image endpoint (`server.attach_image`), so the agent gets the image in the form a
 manual paste produces (inline via the clipboard, or the staged path when the session is
-locked), followed by the caption and Enter. Rejected alternative: a loopback HTTP call to the
+locked or the pane runs Freehand), followed by the caption and Enter. Rejected alternative: a loopback HTTP call to the
 endpoint, which would add an auth hop and lose the pane-identity binding. In a voice
 session the tool acts without a card, like that session's other actions. The audit record carries the image type, size
 and target, never the bytes.

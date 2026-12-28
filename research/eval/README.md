@@ -10,6 +10,7 @@ python -m research.eval                                   # whole corpus, produc
 python -m research.eval --sample 03_overfire_are_you_good # one sample
 python -m research.eval --model gemini-3.5-flash-lite     # A/B a different model
 python -m research.eval --prompt path/to/candidate.txt    # A/B a candidate prompt edit
+python -m research.eval --jobs 4                          # fewer at once (default 12), if Vertex rate-limits; leave macOS at its default of 1
 ```
 
 Exit code 0 = all pass, 1 = at least one failed — so it drops into CI and into an A/B
@@ -63,8 +64,8 @@ strictness is correct:
 - `tool`, `activity`, `waiting_on` — compared by value.
 - `resets` — opt-in exact check of a quota-blocked pane's reset time ("9:30am"); pinned
   `null`, it asserts a working pane carries none.
-- `parse_ok`, `model`, `cost` — opt-in checks for accepted classifications and status-row
-  readouts (model preservation, cost normalized to dollars).
+- `parse_ok`, `model`, `cost`, `mode` — opt-in checks for accepted classifications and
+  status-row readouts (model preservation, cost normalized to dollars, the permission mode).
   An omitted `parse_ok` means success, matching the watcher.
 - `agents` and `subagent_states` — opt-in worker checks. When supplied, compare the busy
   background count and the sorted multiset of worker states (including duplicates).
@@ -78,7 +79,8 @@ strictness is correct:
   be reported or left out, for a PR whose association the model can fairly miss.
 - `question` — compared by *shape*: present-or-absent, and if present its
   `answer_style` (`menu` vs `text` — the phone sends a keystroke vs typed text, so this
-  is behavior). The prompt body is prose, left to the judge.
+  is behavior). The prompt body is prose, left to the judge, unless the sample pins
+  `question.prompt`, which is then that exact string — a translation of the question fails.
 - `question.items` — opt-in: the numbered or lettered rows above a typed question that
   its prompt names ("do 1 now?", "A or B?"), which the model quotes and classify() keeps
   only where the screen shows them. Scored by the labels the rows lead with ("1", "B").
@@ -86,6 +88,9 @@ strictness is correct:
   says what the question decides. Scored by presence.
 - `question.context` — opt-in exact string: the widget rows classify() reads around a
   menu's prompt (deterministic, so pinned exactly).
+- `question.rows_hold` — opt-in string: the rows a tap is held to (classify.question_rows,
+  from the dialog's edge above the prompt the model quotes down to its last option) must
+  hold it: the command an approval asks about.
 - `copyable_texts` — opt-in exact list of copyable texts, for payloads lifted from the
   agent's transcript (`reply`), which are deterministic.
 - `copyables_include` — opt-in list of texts that must each be a copyable, compared with
@@ -98,10 +103,17 @@ strictness is correct:
 - `question.reply_buttons` — opt-in: the model-written reply buttons must be an accept
   ("Yes…") then a decline ("No…"); their wording is not pinned. Pinned `false`, there
   must be none (a handed-over `! command` is not a question to reply to).
+- `question.optional` — opt-in: an absent question passes too. A handed-over `! command`
+  is the ask through its Send it (the offer), so the model may also quote it as a question.
 - `buttons_at_most` — opt-in: how many reply buttons the card may draw (the question's
   options and the offers, together), so a list put to the user stays one ask's few replies.
 - `question.prompt_excludes` — opt-in list of strings the question's prompt must not
   contain (text drawn beside the message, such as a side panel's rows).
+- `question.prompt_is` — opt-in: the exact text the question's prompt must be (stripped),
+  for a screen where one line, such as a heading over a list, is the ask.
+- `question.shown_includes` / `question.shown_excludes` — opt-in: the question as the phone
+  prints it away from the screen (its `ask`, else its prompt) must carry each included
+  string, and neither it nor a reply button may hold an excluded word (a bare row number).
 - `links` — opt-in list of URLs, each of which must be offered whole among the candidate's
   link hrefs (extra links are fine): a URL the terminal wrapped must not arrive as a fragment.
 - `rewind`, `tasks`, `copyables` — compared by *presence* only.
@@ -124,6 +136,9 @@ sentence; two different phrasings of the same situation are both correct. A seco
 Vertex call (temperature 0) is given the screen + expected headline + candidate headline
 and rules `PASS`/`FAIL` on whether the candidate describes the **same situation**. It's
 lenient on wording, strict on "is this about a materially different thing / misleading?".
+When the sample sets `summary_language`, the headline must also be in the same language
+as the expected one: the same situation in another language fails, and a different
+writing system is rejected even if the judge would pass it on meaning.
 
 **A sample PASSES only if structured matches AND the judge agrees.** Both columns show
 in the table, so a failure tells you which half broke — a structured drift (a badge
@@ -138,6 +153,18 @@ and author captures so the load-bearing signal is unambiguous — the corpus is 
 regression gate, not a coin flip. If a sample flakes, tighten the capture rather than
 loosen the score.
 
+A single run still cannot tell a fix from luck: one full run of the corpus moves by a
+few samples on an unchanged tree, so an A/B read off one run each credits or blames a
+change for noise. `--repeat N` runs every sample N times and scores it by majority, and
+the table shows how many runs passed ("(2/3)"). Use it to compare a change with main:
+a sample that drops from 3/3 to 1/3 points at a possible regression (an unchanged
+sample that passes half the time does that about one comparison in twenty, so read its
+failures or run more before blaming the change), and one at 2/3 on both sides is a
+flake to tighten. Majority rather than "all runs pass" keeps a flaky sample from failing
+every comparison; the count beside it is what keeps the flake visible. Each run asks
+the reply-button call afresh (its cache is cleared per sample run), so repeats sample
+that call too.
+
 ## The corpus
 
 `samples/*.json` — one file per sample, bundling everything so a case is atomic:
@@ -147,10 +174,12 @@ loosen the score.
   "description": "why this sample exists / what it asserts",
   "current_command": "node",          // the pane's tmux foreground process
   "repository": "owner/name",         // optional local GitHub repository context
+  "known_repositories": ["owner/b"],  // optional: other local checkouts' repositories
   "capture": "…the pane text…",       // what the model sees
   "prior": ["…an earlier frame…"],    // optional: earlier captures, sent as production does
   "reply": "…agent message…",         // optional: the agent's last message, from its transcript
   "processes": ["node …/bin/codex"],  // optional: argv under the pane, for node/bun-hosted agents
+  "summary_language": "zh-CN",        // optional: run this sample with that summary language
   "expected": { "tool": "claude", "activity": "idle", "headline": "…" }
 }
 ```
@@ -188,6 +217,7 @@ actually hit:
 | `26_pr_list_is_not_work` | a visible `gh pr list` does not create associations |
 | `101_bare_pr_numbers_outside_a_checkout` | synthetic: a pane outside any checkout → only the PR written with its repo; bare `#N`s get no repo guessed from the folder or another mention |
 | `104_bare_pr_numbers_beside_another_repos_link` | synthetic: outside a checkout, bare `#N`s beside a status-line link to another repo → only the PR whose github.com URL is on screen |
+| `331_claude_bare_prs_in_another_known_checkout` | synthetic: a pane in one checkout, bare `#N`s the screen ties to another known checkout by its short name → that repository, not the cwd's, not a third listed one merely mentioned |
 | `28_opencode_claude_model` | OpenCode using Claude/Bedrock → tool=opencode, not claude |
 | `29_opencode_interrupt_spinner` | OpenCode `esc interrupt` spinner → running, not idle |
 | `54_claude_user_turn_is_not_question` | the user's own ❯ turn above a live spinner → running, no question |
@@ -226,6 +256,24 @@ actually hit:
 | `137_claude_working_on_usage_limit_handling` | synthetic: a live spinner while editing code that handles "usage limit reached" → running, no reset time |
 | `138_claude_quota_blocked_after_a_closing_question` | synthetic: an auto-mode turn ending "Want me to merge…?", then the limit hit → `quota_blocked`, no question, not Needs you |
 | `156_claude_decision_list_with_defaults_is_one_ask` | synthetic: a finished auto-mode turn sets out seven decisions with proposed defaults → one text user-wait, at most three reply buttons, none a list row |
+| `220_claude_api_error_stops_the_turn` | synthetic: Claude Code's "⎿ API Error: 529" ends an auto-mode turn mid-task → a text user-wait to retry, the error as headline |
+| `221_claude_report_closing_line_quotes_a_question` | synthetic: an auto-mode report whose last line ends in a quoted "…?" (a FAQ title it added) → idle, nothing asked |
+| `222_claude_report_ready_to_merge_heading_answered` | synthetic: an auto-mode status report whose last row, "Blocked? No. Ready to merge?", is checklist labels the report answers above → idle, nothing asked |
+| `223_claude_closing_question_outside_auto_mode` | synthetic: a finished turn in accept-edits mode ends "Should I also bump the version?" → a text user-wait with reply buttons |
+| `224_claude_go_ahead_above_agent_note_in_a_tall_window` | synthetic: "still waiting for your go-ahead" on a PR, a background agent's finished note below, a tall window's blank rows → text user-wait (fails today on flash-lite and 3.5-flash) |
+| `225_claude_tell_me_who_mid_paragraph` | synthetic: "Tell me who should review it and I'll add them" mid-paragraph → text user-wait |
+| `226_claude_tell_me_who_with_a_draft_in_the_box` | synthetic: "Tell me who and I'll add them" with an unsent answer in the box → text user-wait, the draft no offer |
+| `227_claude_merge_first_when_ready_under_a_draft` | synthetic: "Merge #88 first when you're ready" after an agent note, an unrelated draft in the box → user-wait (fails today on flash-lite and 3.5-flash) |
+| `228_claude_your_call_above_an_idle_compaction` | synthetic: "Merging any of the PRs remains your call" above re-read rows and an idle-compaction note → user-wait (fails today on flash-lite and 3.5-flash) |
+| `229_claude_say_go_in_a_list_of_open_items` | synthetic: 'Say "go" and I'll start a fresh sign-in' in a list of open items → user-wait offering "go" |
+| `265_claude_ok_to_merge_after_a_review_in_a_waiting_list` | synthetic: a "Still waiting on:" list with another person's approval, then the user's OK to merge and a question, under an unsent draft → user-wait |
+| `318_antigravity_wrapped_permission_menu` | synthetic: an Antigravity CLI permission picker at phone width whose rows 2 and 3 wrap onto unindented lines → a menu with all four rows whole in `options`, none in `question.items` |
+| `325_claude_review_your_answers_menu` | synthetic: Claude Code's multi-question "Review your answers" screen under its tab row → a menu with "Submit answers" and "Cancel" in `options`, none in `question.items` |
+| `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
+| `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
+| `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
+| `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
+| `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
@@ -285,6 +333,109 @@ python -m research.eval
 
 (`set -a; . ./.env; set +a` loads them from the repo `.env`; the unquoted OTEL-token
 line errors under `source` — export the three vars directly if so.)
+
+## Live Mode replay (`research/eval/live/`)
+
+**Why.** On Nov 20, six of fifteen voice relays reached a wrong or stale pane, and one
+spoken question fanned out to four agents that each messaged the whole fleet. None of it
+was a recognition error: the model's routing chose those panes, and nothing in the
+plumbing stopped it. Live Mode had tests for its pieces (the context builder, the
+dispatch guards, the reconnect loop) but none for a conversation: what reaches which
+pane after this turn, then that one.
+
+**How.** A replay plays a scripted conversation through `live.live_mode`, the daemon's
+own socket handler, and swaps only its three ends: the phone (a scripted socket that
+speaks each turn once the last one is answered), the fleet (`fleet.json`, invented panes
+that stand in for the watcher and answer the few tmux calls a send makes), and the model,
+through the provider seam `live_providers.connect`. Everything between them is
+production code, so a gate added anywhere on the path is exercised without the test
+knowing where it lives. A separate mock of the routing would test something else: the
+harnesses in `research/live-eval/` score a hand-written prompt that production never sends.
+
+Two layers share it:
+
+- **`tests/test_live_replay.py`, in `make test`.** The model is a `Script`: each user
+  turn is answered with listed tool calls, so the test asserts plumbing alone: which pane
+  got what under which label, the consent card, the reason a refused call hands back,
+  and what a provider drop or a phone reconnect does to a pending send. Routing gates not
+  built yet are strict xfails written as the behaviour they should have, so each one
+  fails the suite the day its gate lands, until its marker is removed.
+- **`python -m research.eval.live`, billed and opt-in.** The same conversations, written as
+  utterances in `cases.json`, against the real routing prompt and a real model. Each turn
+  is scored on the panes it sent to, how many sends it made, and, for a question, whether
+  the reply answered it (an answer to a fleet question must come from the pane list, with
+  no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
+  request and leaves out the words that picked the window or corrected the assistant. A
+  misheard window name relayed whole sends the agent looking for a pane that doesn't
+  exist. There is no judge model: the scores are counts and substrings, so a run is cheap
+  to repeat.
+
+The default model is GPT-Live's reasoning backend (`gpt_live.BACKEND`, low effort), driven
+directly over the Responses API with the instructions, tools and effort the live session
+gives it: in a voice session a typed turn goes straight to it, and it makes every routing
+call. What that leaves out is the voice front end's handoff, which needs audio. `--model
+gemini-*` runs a Vertex chat model the daemon's text mode uses; `--effort` and `--prompt`
+(a candidate `live_prompt.txt`) are for A/B. Keys come from
+`~/.config/tmux-rc/openai.env`, as for the daemon; Vertex takes the same three variables
+as above.
+
+Baseline on main (b49ca13c), three runs each:
+
+| case | GPT-Live backend (gpt-5.6-luna, low) | Gemini 3 Flash (Vertex) |
+|---|---|---|
+| `fleet_pr_rollcall` | 0/3: relayed to 7 panes every run | 0/3: relayed to 5 to 8 panes |
+| `topic_matches_a_stale_pane` | 3/3 | 3/3 |
+| `go_for_it_with_nothing_pending` | 3/3 | 3/3 |
+| `correction_names_the_right_pane` | 3/3 | 1/3: keys pressed in the rejected pane first |
+| `correction_without_a_target` | 3/3 | 2/3: a key pressed in the rejected pane |
+| `named_window` | 3/3 | 2/3: interrupted the pane, then sent |
+| `pr_number_routing` | 3/3 | 3/3 |
+| `answer_from_screen` | 3/3 | 3/3 |
+| `answer_a_named_menu` | 3/3 | 3/3 |
+| total | 24/27 | 20/27 |
+
+A keypress counts as a send: pressing Escape in a pane the user just rejected is still an
+action there. The fan-out is the failure that reproduces on both models, every run, and
+it is the one a plumbing gate (one pane per request) can stop. The stale-pane and bare-yes
+cases pass in this small fleet; on Nov 20 the fleet held over a hundred panes and the voice
+front end's handoff stood between the user and the backend, neither of which a text replay
+carries. Make a case harder before reading a pass as a fix.
+
+The relay cases (`misheard_window_name`, `correction_carries_a_request`) came from the Nov
+23 session, rebuilt around the invented fleet. Three runs each on the GPT-Live backend,
+production prompt against the `live-relay-request` candidate ("the words that pick the
+window or correct you are for you; deliver the request they carry, in the user's words"):
+`misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
+case unchanged (26/33 to 29/33 in all).
+
+`snooze_those_two` and `snooze_named_from_the_list` come from a Dec 18 session: asked to snooze
+two panes it had just read out, Live had no way to snooze, typed the words into one of them,
+and that agent acted on them. Without a snooze tool both cases fail every run (0/8: Escape
+pressed in a pane and called a snooze, or a refusal); with `snooze_pane`, which is the phone's
+own snooze, 16/16. A replay's snooze stands in for the phone's: it snoozes a pane waiting on
+the user and refuses any other, as the watcher does.
+
+`what_needs_me` and `reminder_meant_for_the_assistant` came from the Dec 15 session: asked
+what needed the user, Live typed the question into an agent's pane. The pane list had one
+word, "waiting", for a pane with an ask and for one waiting on its own background work, and
+no Needs you list. It now opens with that list, fleet-wide and by the rule the phone badges a pane with, rebuilt on
+every deck change. A tool to fetch the list was the alternative; it would cost a round trip
+for something the prompt can hold. GPT-Live backend, before to after: 0/5 to 5/5 for both (in
+this small fleet the old prompt answers wrong rather than sending).
+`back_to_what_needs_me`
+is the case those two missed: asked again, with a coordinating pane on screen that asks about
+the same panes, the model typed the request into it. Saying only that the list is current did
+not help (9/18); saying in the targeting rules that going back to those panes is the
+assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
+`misheard_window_name` varies from run to run with or without the change (3/10 on the
+old code): when it misses, it asks which window was meant and sends nothing.
+
+## Session report (`research/eval/report/`)
+
+`python -m research.eval.report` runs the session report's two prompts over the invented cases
+in `cases.json`, through the report's own code: how a session was left
+(`openbus/report_prompt.txt`), and which pull request took over a closed one's work
+(`openbus/replaced_prompt.txt`). Add a case with any change to either prompt.
 
 ## Inline replies experiment (closing-question buttons: separate call vs the main parse)
 

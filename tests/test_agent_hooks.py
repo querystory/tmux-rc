@@ -1,0 +1,205 @@
+"""The guard refuses the AGENTS.md mistakes, and install/check agree with each other."""
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+from functools import partial
+from pathlib import Path
+from unittest import mock
+
+import pytest
+
+from tests.helpers import executable
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
+
+
+spec = importlib.util.spec_from_file_location("agent_guard", SCRIPTS / "agent_guard.py")
+agent_guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agent_guard)
+
+
+def guard(event, root):
+    """The hook's exit code, run in this process: a Python start per case was most of the file."""
+    with mock.patch.dict(os.environ, TMUXRC_LIVE_ROOT=str(root)), \
+            mock.patch("sys.stdin", io.StringIO(json.dumps(event))):
+        return agent_guard.main()
+
+
+def test_the_installed_guard_blocks_with_its_exit_code():
+    event = {"tool_name": "Bash", "tool_input": {"command": "tmux kill-server"}, "cwd": "/"}
+    assert subprocess.run([sys.executable, SCRIPTS / "agent_guard.py"], input=json.dumps(event),
+                          text=True, capture_output=True).returncode == 2
+
+
+@pytest.mark.parametrize(("cmd", "code"), [
+    ("tmux kill-server", 2),
+    ("TMUX_TMPDIR=/tmp/x tmux kill-server", 2),
+    ("ls && tmux kill-session -t demo", 2),
+    (r"tmux list-sessions \; kill-server", 2),
+    ("tmux list-sessions ';' kill-server", 2),
+    ("env -u TMUX tmux -L t1 ls; tmux kill-server", 2),
+    ("env -u TMUX tmux -L t1 kill-server", 0),
+    ("env -u TMUX tmux -L t1 ls & tmux kill-server", 2),
+    ("env -u TMUX tmux -L t1 kill-server >/dev/null 2>&1", 0),
+    ("env -u TMUX tmux -L t1 kill-server &>/dev/null &", 0),
+    ("tmux \\\nkill-server", 2),
+    ('tmux "kill-\\\nserver"', 2),
+    ("env -u TMUX \\\ntmux -L t1 kill-server", 0),
+    ("echo 'tmux \\\nkill-server'", 0),
+    ("env -u TMUX tmux -S /tmp/sock kill-session -t a", 0),
+    ("tmux kill-pane -t %42", 0),
+    ("git status", 0),
+])
+def test_tmux_kill(tmp_path, cmd, code):
+    event = {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": "/"}
+    assert guard(event, tmp_path) == code
+
+
+@pytest.mark.parametrize(("start", "cmd", "code"), [
+    ("root", "git checkout some-pr", 2),
+    ("root", "git fetch && git reset --hard origin/main", 2),
+    ("root", "git fetch && git checkout --detach origin/integration", 0),
+    ("root", "git log --oneline -3", 0),
+    ("root/openbus", "git reset --hard origin/main", 2),
+    ("/", "cd {root} && git reset --hard origin/main", 2),
+    ("/", "git -C {root} checkout some-pr", 2),
+    ("/", "git -C {root} checkout --detach origin/integration", 0),
+    ("root", "git -c advice.detachedHead=false checkout some-pr", 2),
+    ("root", "git --no-pager reset --hard origin/main", 2),
+    ("/", "git --no-pager -C {root} -c a=b checkout some-pr", 2),
+    ("root", "git -c advice.detachedHead=false checkout --detach origin/integration", 0),
+    ("root", "cd /tmp/wt && git commit -m x", 0),
+    ("root", "git -C /tmp/wt commit -m x", 0),
+    ("root", "cd .claude/worktrees/x && git commit -m x", 0),
+])
+def test_live_root_git(tmp_path, start, cmd, code):
+    root = tmp_path / "root"
+    cwd = root / start.removeprefix("root").lstrip("/") if start.startswith("root") else start
+    event = {"tool_name": "Bash", "tool_input": {"command": cmd.format(root=root)}, "cwd": str(cwd)}
+    assert guard(event, root) == code
+
+
+@pytest.mark.parametrize(("rel", "code"), [
+    ("openbus/server.py", 2),
+    (".env", 0),
+    (".claude/worktrees/x/openbus/server.py", 0),
+])
+def test_live_root_edits(tmp_path, rel, code):
+    event = {"tool_name": "Edit", "tool_input": {"file_path": str(tmp_path / rel)}, "cwd": "/"}
+    assert guard(event, tmp_path) == code
+
+
+def test_edit_elsewhere_passes(tmp_path):
+    event = {"tool_name": "Write", "tool_input": {"file_path": "/tmp/elsewhere.py"}, "cwd": "/"}
+    assert guard(event, tmp_path / "root") == 0
+
+
+def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None):
+    moved = {"FREEHAND_HOME": freehand_home, "XDG_CONFIG_HOME": xdg_config_home}
+    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_CONFIG_DIR", *moved}}
+    env.update({k: str(v) for k, v in moved.items() if v is not None})
+    path = str(home / "bin") if path is None else path
+    return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
+                          text=True, env={**env, "HOME": str(home), "PATH": path})
+
+
+def test_install_is_idempotent_and_check_sees_it(tmp_path):
+    run = partial(agent_hooks, home=tmp_path)
+    settings = tmp_path / ".claude/settings.json"
+    settings.parent.mkdir()
+    existing = {"type": "command", "command": "agent-history hook"}  # another host's spelling
+    settings.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [existing]}]}}))
+
+    before = run("check")
+    assert before.returncode == 1
+    assert "no PreToolUse hook" in before.stdout
+    assert "no Stop hook" not in before.stdout  # an existing spelling counts
+    run("install")
+    run("install")
+    hooks = json.loads(settings.read_text())["hooks"]
+    assert {e: len(g) for e, g in hooks.items()} == {"Stop": 1, "PreToolUse": 1, "SessionEnd": 1,
+                                                     "SubagentStop": 1}
+    after = run("check").stdout
+    assert "settings.json" not in after
+    assert "tmux-rc-agent-guard is not installed" not in after
+
+
+def test_bash_only_guard_gets_the_edit_tools(tmp_path):
+    run = partial(agent_hooks, home=tmp_path)
+    settings = tmp_path / ".claude/settings.json"
+    settings.parent.mkdir()
+    guard_hook = {"type": "command", "command": "tmux-rc-agent-guard"}
+    settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash",
+                                                              "hooks": [guard_hook]}]}}))
+
+    assert "no PreToolUse hook (tmux-rc-agent-guard) for Edit, Write" in run("check").stdout
+    run("install")
+    run("install")
+    groups = json.loads(settings.read_text())["hooks"]["PreToolUse"]
+    assert [g["matcher"] for g in groups] == ["Bash", "Edit|Write|MultiEdit|NotebookEdit"]
+    assert "PreToolUse" not in run("check").stdout
+
+
+@pytest.mark.parametrize("timer", [0, 1, 4])  # systemctl is-enabled: enabled, disabled, no unit
+def test_check_reports_the_digest_timer(tmp_path, timer):
+    log = tmp_path / "systemctl.log"
+    stub = executable(tmp_path / "bin/systemctl", f'#!/bin/sh\necho "$@" >> {log}\n'
+                      f'case "$*" in *.timer) exit {timer};; esac\n')
+    # Never run: asking gh can refresh, and so rotate, its login.
+    executable(stub.with_name("gh"), f"#!/bin/sh\necho gh ran >> {log}\n")
+    (tmp_path / ".local/bin").mkdir(parents=True)
+    (tmp_path / ".local/bin/agent-history").touch()
+    path = str(stub.parent)
+    agent_hooks("install", tmp_path, path)
+    out = agent_hooks("check", tmp_path, path)
+    assert "--user is-enabled --quiet tmux-rc-digest.timer" in log.read_text()
+    assert "gh ran" not in log.read_text()
+    # Said but never a failure: the digest needs GitHub, which is optional.
+    assert ("optional: tmux-rc-digest.timer is not enabled" in out.stdout) == bool(timer)
+    assert out.returncode == 0 and "MISSING" not in out.stdout
+
+
+@pytest.mark.parametrize(("settings", "warned"), [(None, False), ({}, True),
+                                                  ({"useG1Credits": False}, True),
+                                                  ({"useG1Credits": True}, False)])
+def test_check_warns_while_agy_credits_are_off(tmp_path, settings, warned):
+    if settings is not None:
+        agy = tmp_path / ".gemini/antigravity-cli"
+        agy.mkdir(parents=True)
+        (agy / "settings.json").write_text(json.dumps(settings))
+    out = agent_hooks("check", tmp_path)
+    assert ("useG1Credits" in out.stdout) == warned
+    assert "Traceback" not in out.stderr
+
+
+@pytest.mark.parametrize("harness", ["opencode", "freehand"])
+@pytest.mark.parametrize(("installed", "configured"), [(False, False), (True, False), (True, True)])
+def test_other_history_hooks(tmp_path, harness, installed, configured):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    if installed:
+        executable(bin_dir / harness, "#!/bin/sh\nexit 0\n")
+    custom, xdg = tmp_path / "custom-freehand", tmp_path / "custom-config"
+    # A stale default-home hook must not satisfy a custom home's check.
+    if harness == "freehand":
+        default = tmp_path / ".freehand/config.json"
+        default.parent.mkdir()
+        default.write_text('{"hooks":{"post_turn":["agent-history hook freehand"]}}')
+        target = custom / "config.json"
+    else:
+        default = tmp_path / ".config/opencode/plugins/history.js"
+        default.parent.mkdir(parents=True)
+        default.write_text("const command = 'agent-history hook opencode';\n")
+        target = xdg / "opencode/plugins/history.js"
+    if configured:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        hook = f"agent-history hook {harness}"
+        target.write_text(json.dumps({"hooks": {"post_turn": [hook]}}) if harness == "freehand"
+                          else f"// synthetic plugin\nconst command = '{hook}';\n")
+    out = agent_hooks("check", tmp_path, freehand_home=custom, xdg_config_home=xdg)
+    assert (f"{harness} never runs" in out.stdout) == (installed and not configured)
+    if harness == "opencode" and installed:  # unset, the default ~/.config is searched
+        assert "opencode never runs" not in agent_hooks("check", tmp_path).stdout

@@ -5,9 +5,10 @@ from datetime import UTC, datetime
 
 import pytest
 
-from openbus import plan_usage
+from openbus import google_quota, plan_usage
 from openbus.history import History
 from openbus.plan_usage import PlanUsage, claude_samples, codex_samples, ended, project, read_codex
+from tests.helpers import jsonl
 
 NOW = datetime(2026, 10, 8, 12, tzinfo=UTC).timestamp()
 
@@ -34,12 +35,11 @@ def test_codex_names_windows_by_length_not_slot():
 
 def test_read_codex_takes_the_newest_logged_limits(tmp_path):
     day = tmp_path / "sessions/2026/10/08"
-    day.mkdir(parents=True)
     limits = {"primary": {"used_percent": 3, "window_minutes": 10080, "resets_at": NOW}}
     newer = {"primary": {"used_percent": 5, "window_minutes": 10080, "resets_at": NOW}}
     lines = [_event(limits, "2026-10-08T11:00:00Z"), _event(newer), _event(None),
              {"timestamp": "2026-10-08T12:01:00Z", "type": "response_item", "payload": {}}]
-    (day / "rollout.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
+    jsonl(day / "rollout.jsonl", lines)
     assert [s["pct"] for s in read_codex(tmp_path)] == [5.0]
     # A log touched later but holding an older event does not win.
     older = tmp_path / "sessions/2026/10/07"
@@ -82,7 +82,7 @@ def test_a_changed_claude_shape_is_an_error_not_zero():
 def test_expired_token_is_unavailable_without_a_request(tmp_path, monkeypatch):
     (tmp_path / ".credentials.json").write_text(json.dumps(
         {"claudeAiOauth": {"accessToken": "x", "expiresAt": (NOW - 1) * 1000}}))
-    monkeypatch.setattr(plan_usage._OPENER, "open", pytest.fail)
+    monkeypatch.setattr(plan_usage.OPENER, "open", pytest.fail)
     with pytest.raises(PermissionError):
         plan_usage.fetch_claude(tmp_path, NOW)
 
@@ -101,7 +101,7 @@ def _opener(monkeypatch, *errors):
         if len(calls) <= len(errors):
             raise errors[len(calls) - 1]
         return io.BytesIO(body)
-    monkeypatch.setattr(plan_usage._OPENER, "open", open_)
+    monkeypatch.setattr(plan_usage.OPENER, "open", open_)
     monkeypatch.setattr(plan_usage.time, "sleep", lambda s: None)
     return calls
 
@@ -146,6 +146,22 @@ def test_projection_extends_the_fitted_pace_to_the_reset():
     assert project([(start - hour, 90.0)], start + 5 * hour, 5 * hour, start)["projected"] == 0.0
 
 
+def test_projection_waits_for_a_fifth_of_the_window_before_trusting_a_fast_pace():
+    hour, start, week = 3600, NOW, 7 * 86400
+    # Just reset: 0 to 3% in the first 75 minutes of a week fits ~60%/day; over the
+    # 33.6h basis it is ~2%/day, so no false "full".
+    reset = [(start + m * 60, pct) for m, pct in ((25, 1.0), (35, 2.0), (60, 3.0), (74, 3.0))]
+    early = project(reset, start + week, week, start + 75 * 60)
+    assert early["limit_at"] is None and early["projected"] < 25
+    # Heavy use from the start still fills: 30% in 3h is 30% per 33.6h even at the floor.
+    heavy = [(start + h * hour, 10.0 * h) for h in (1, 2, 3)]
+    assert project(heavy, start + week, week, start + 3 * hour)["limit_at"] is not None
+    # Past the basis, the fitted pace stands: 15%/day reaches 100% on day 6.7, before the reset.
+    mid = [(start + d * 86400, 15.0 * d) for d in (0.5, 1, 1.5, 2)]
+    assert project(mid, start + week, week, start + 2 * 86400) == {
+        "projected": 105.0, "limit_at": start + 100 / 15 * 86400}
+
+
 def _claude_home(path, uuid, email):
     path.mkdir(parents=True)
     (path / ".claude.json").write_text(json.dumps(
@@ -154,7 +170,6 @@ def _claude_home(path, uuid, email):
 
 
 def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, monkeypatch):
-    tmp_path.chmod(0o700)
     home = tmp_path / "home"
     work = _claude_home(tmp_path / "claude-work", "u-work", "dev@example.com")
     _claude_home(home / ".claude", "u-home", "me@example.com")
@@ -183,7 +198,6 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
 
 
 def test_report_drops_a_reset_window_and_keeps_a_recent_reading_on_error(tmp_path, monkeypatch):
-    tmp_path.chmod(0o700)
     codex = tmp_path / ".codex"
     (codex / "sessions").mkdir(parents=True)
     monkeypatch.setattr(plan_usage.os, "environ", {"HOME": str(tmp_path)})
@@ -216,7 +230,6 @@ def test_without_history_an_account_reads_unavailable_not_limitless(tmp_path, mo
 
 
 def test_an_account_with_no_samples_yet_is_not_limitless(tmp_path, monkeypatch):
-    tmp_path.chmod(0o700)
     (tmp_path / ".codex/sessions").mkdir(parents=True)
     monkeypatch.setattr(plan_usage.os, "environ", {"HOME": str(tmp_path)})
     usage = PlanUsage(History(tmp_path / "h.sqlite3"), read=lambda home: [])
@@ -225,7 +238,6 @@ def test_an_account_with_no_samples_yet_is_not_limitless(tmp_path, monkeypatch):
 
 
 def test_each_codex_home_is_its_own_account_before_and_after_it_logs(tmp_path):
-    tmp_path.chmod(0o700)
     main, demo = tmp_path / ".codex", tmp_path / ".codex-demo"
     demo.mkdir()  # just signed in: no sessions dir until its first turn
     (main / "sessions/2026/10/08").mkdir(parents=True)
@@ -246,12 +258,11 @@ def test_each_codex_home_is_its_own_account_before_and_after_it_logs(tmp_path):
 
 def test_a_redirect_never_carries_the_token():
     request = plan_usage.urllib.request.Request(plan_usage.USAGE_URL)
-    assert plan_usage._NoRedirect().redirect_request(
+    assert google_quota._NoRedirect().redirect_request(
         request, None, 302, "Found", {}, "https://elsewhere.example/") is None
 
 
 def test_a_window_the_plan_dropped_is_not_shown(tmp_path):
-    tmp_path.chmod(0o700)
     history = History(tmp_path / "h.sqlite3")
     history.record_usage([("codex", "a", "5h", 18000, NOW, 10, NOW + 60),
                           ("codex", "a", "7d", 604800, NOW, 20, NOW + 60),
@@ -266,7 +277,6 @@ def test_a_stale_config_dir_does_not_shadow_a_working_one_for_the_same_account(t
 
 
 def test_a_failed_account_stays_unavailable_when_it_reappears_within_the_ttl(tmp_path, monkeypatch):
-    tmp_path.chmod(0o700)
     work = _claude_home(tmp_path / "claude-work", "u-work", "dev@example.com")
     monkeypatch.setattr(plan_usage.os, "environ", {"HOME": str(tmp_path / "nobody")})
     monkeypatch.setattr(plan_usage, "pane_env",
@@ -280,7 +290,6 @@ def test_a_failed_account_stays_unavailable_when_it_reappears_within_the_ttl(tmp
 
 
 def test_samples_past_eight_days_are_thinned_to_one_an_hour_not_deleted(tmp_path):
-    tmp_path.chmod(0o700)
     history = History(tmp_path / "h.sqlite3")
     old, reset = NOW - 10 * 86400, NOW - 10 * 86400 + 5400  # a window resets mid-hour
     # 5-minute samples over two hours: one window climbs to its limit at old + 4800 and
@@ -299,10 +308,14 @@ def test_samples_past_eight_days_are_thinned_to_one_an_hour_not_deleted(tmp_path
         *[r[4:] for r in raw]]  # within eight days: every sample
 
 
-def test_the_usage_view_reads_the_windows_ended_in_its_range(tmp_path):
-    tmp_path.chmod(0o700)
+def _one_account(tmp_path):
     usage = PlanUsage(History(tmp_path / "h.sqlite3"))
     usage.accounts = {("claude", "a"): {"homes": [], "panes": [], "error": None}}
+    return usage
+
+
+def test_the_usage_view_reads_the_windows_ended_in_its_range(tmp_path):
+    usage = _one_account(tmp_path)
     first, second = NOW - 30000, NOW - 5000  # two ended 5h windows' resets, then this one
     usage.history.record_usage([("claude", "a", "5h", 18000, t, p, r) for t, p, r in (
         (NOW - 3 * 86400, 50, NOW - 3 * 86400 + 60),  # three days back: out of a 1-day range
@@ -322,9 +335,7 @@ def test_the_usage_view_reads_the_windows_ended_in_its_range(tmp_path):
 
 
 def test_the_current_window_says_when_it_hit_the_limit_from_every_sample(tmp_path):
-    tmp_path.chmod(0o700)
-    usage = PlanUsage(History(tmp_path / "h.sqlite3"))
-    usage.accounts = {("claude", "a"): {"homes": [], "panes": [], "error": None}}
+    usage = _one_account(tmp_path)
     hit = NOW - 3000 * 60 + 7 * 60  # a minute the 120 thinned samples skip
     minutes = range(int(NOW) - 3000 * 60, int(NOW) + 1, 60)
     usage.history.record_usage([("claude", "a", "7d", 604800, t, 100 if t >= hit else 50,
@@ -421,3 +432,18 @@ def test_an_omp_pane_is_a_pane_of_each_claude_account_its_profile_holds(tmp_path
     assert {k: a["panes"] for (_, k), a in found.items()} == {"u-home": [], "u-omp": ["%1", "%2"]}
     assert found[("claude", "u-omp")]["homes"] == [work, again]
     assert sorted(p for *_, p in runs) == ["", "spare"]
+
+
+def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
+    # pid: comm, environ, pgrp, the terminal's foreground group (4: suspended behind vim)
+    tree = {"1": ("bash", "", 2), "2": ("agy", "", 2), "3": ("agy", "AGY_ADC_AUTH=true", 3),
+            "4": ("agy", "", 4)}
+
+    def read(pid, what):
+        comm, env, pgrp = tree[pid]
+        stat = f"{pid} ({comm}) S 1 {pgrp} 1 34816 {3 if pid == '3' else 2} 0"
+        return {"comm": comm, "environ": env, "cmdline": comm, "stat": stat}[what]
+    monkeypatch.setattr(plan_usage.tmux, "proc_read", read)
+    for kids, personal in ((["2"], True), (["3"], False), ([], False), (["4"], False)):
+        monkeypatch.setattr(plan_usage.tmux, "processes", lambda pid, k=kids: [pid, *k])
+        assert plan_usage.personal_agy("1") is personal
