@@ -417,7 +417,8 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         # Likewise "Do 1 now?" over a different row 1: the body shows the rows it names.
         "items": question.get("items") if question else None,
         "subject": question.get("subject") if question else None,
-        # The body is the restatement: one that arrives late (a retried call) re-notifies.
+        # The body is the restatement: one that arrives late (a retried call) re-notifies,
+        # unless it only repeats the prompt (_ask).
         "ask": _ask(question or {}),
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
