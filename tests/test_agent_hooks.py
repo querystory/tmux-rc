@@ -99,7 +99,8 @@ def test_edit_elsewhere_passes(tmp_path):
 
 def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None):
     moved = {"FREEHAND_HOME": freehand_home, "XDG_CONFIG_HOME": xdg_config_home}
-    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_CONFIG_DIR", *moved}}
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"CLAUDE_CONFIG_DIR", "CODEX_HOME", *moved}}
     env.update({k: str(v) for k, v in moved.items() if v is not None})
     path = str(home / "bin") if path is None else path
     return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
@@ -213,18 +214,33 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     mine.parent.mkdir(parents=True)
     mine.write_text("my own rules\n")
     claude.parent.mkdir()
-    claude.write_text("# mine\n")
+    claude.write_text("# mine\n@~/.config/agents/AGENTS.md.bak\n")
     (tmp_path / ".gemini").mkdir()
     (tmp_path / ".gemini/GEMINI.md").symlink_to(shared)  # the old setup: memories hit everyone
-    assert "optional: 5 agent instruction files" in agent_hooks("check", tmp_path).stdout
+    before = agent_hooks("check", tmp_path).stdout
+    assert before.count("(make link-instructions)") == 5 and "opencode/AGENTS.md: move" in before
     agent_hooks("link", tmp_path)
     out = agent_hooks("link", tmp_path).stdout
-    assert "skipped" in out and "opencode/AGENTS.md exists" in out and "linked" not in out
+    assert "skipped  " in out and "opencode/AGENTS.md: move" in out and "done" not in out
     for link in (".codex/AGENTS.md", ".gemini/AGENTS.md"):
         assert (tmp_path / link).resolve() == shared.resolve()
     assert mine.read_text() == "my own rules\n"
-    assert claude.read_text() == "# mine\n\n@~/.config/agents/AGENTS.md\n"
+    assert claude.read_text().endswith(".bak\n\n@~/.config/agents/AGENTS.md\n")
     gemini = json.loads((tmp_path / ".gemini/settings.json").read_text())
     assert gemini["context"]["fileName"] == ["GEMINI.md", "AGENTS.md"]
     check = agent_hooks("check", tmp_path).stdout
-    assert "optional: 1 agent instruction files" in check and "GEMINI.md is the shared" in check
+    assert "make link-instructions)" not in check and "GEMINI.md is the shared" in check
+    shared.unlink()
+    assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
+
+
+@pytest.mark.parametrize("context", [None, {"fileName": "AGENTS.md"}, {"fileName": 3}])
+def test_link_instructions_keeps_gemini_memories_out(tmp_path, context):
+    executable(tmp_path / "bin/gemini", "#!/bin/sh\nexit 0\n")
+    (tmp_path / ".gemini").mkdir()
+    (tmp_path / ".gemini/settings.json").write_text(json.dumps({"context": context}))
+    agent_hooks("link", tmp_path)
+    check = agent_hooks("check", tmp_path)
+    assert "Traceback" not in check.stderr
+    assert ("settings.json: context.fileName" in check.stdout) == (context is not None)
+    assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == (context != {"fileName": "AGENTS.md"})

@@ -92,8 +92,18 @@ def append_import(path: Path) -> None:
 
 def gemini_reads_agents(path: Path) -> None:
     settings = load(path)
-    settings.setdefault("context", {})["fileName"] = ["GEMINI.md", "AGENTS.md"]
+    names = {"fileName": ["GEMINI.md", "AGENTS.md"]}
+    settings["context"] = {**(settings.get("context") or {}), **names}
     path.write_text(json.dumps(settings, indent=2) + "\n")
+
+
+def gemini_names() -> list:
+    """Gemini CLI's context.fileName as a list: empty when unset, ["?"] when unreadable."""
+    try:
+        names = (load(GEMINI / "settings.json").get("context") or {}).get("fileName") or []
+    except (ValueError, AttributeError):
+        names = ["?"]
+    return [names] if isinstance(names, str) else names if isinstance(names, list) else ["?"]
 
 
 def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
@@ -103,37 +113,29 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
              "opencode": hook_dir("opencode") / "opencode/AGENTS.md",
              "omp": home / ".omp/agent/AGENTS.md", "freehand": hook_dir("freehand") / "AGENTS.md",
              "gemini": GEMINI / "AGENTS.md", "agy": GEMINI / "AGENTS.md"}
-    todo = []
+    todo = [] if SHARED.is_file() else [(SHARED, "create", lambda p: p.write_text(STARTER))]
+    names = gemini_names() if shutil.which("gemini") else []
     for path in dict.fromkeys(p for cli, p in paths.items() if shutil.which(cli)):
-        if not path.is_symlink() and not path.exists():
-            todo.append((path, "linked", lambda p: p.symlink_to(SHARED)))
-        elif path.resolve() != SHARED.resolve():
-            todo.append((path, f"exists: move what it says into {SHARED}, delete it, rerun", None))
+        if path.is_symlink() or path.exists():
+            if path.resolve() != SHARED.resolve():
+                todo.append((path, f"move what it says into {SHARED}, delete it, rerun", None))
+        elif path != GEMINI / "AGENTS.md" or names[:1] != ["AGENTS.md"]:  # Gemini's memory file
+            todo.append((path, f"link to {SHARED}", lambda p: p.symlink_to(SHARED)))
     if shutil.which("claude"):
-        todo += [(f, f"imports {SHARED}", append_import) for f in settings_files("CLAUDE.md")
-                 if not (f.exists() and IMPORT in f.read_text())]
-    settings = GEMINI / "settings.json"
-    try:
-        names = load(settings).get("context", {}).get("fileName")
-    except ValueError:
-        names = "unreadable"
-    names = [names] if isinstance(names, str) else names
-    if shutil.which("gemini") and "AGENTS.md" not in (names or [])[1:]:
-        how = None if names else gemini_reads_agents
-        todo.append((settings, "context.fileName: GEMINI.md (its memories), then AGENTS.md", how))
+        todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
+                 if not (f.exists() and IMPORT in f.read_text().split())]
+    if shutil.which("gemini") and "AGENTS.md" not in names[1:]:
+        todo.append((GEMINI / "settings.json", "context.fileName: GEMINI.md, then AGENTS.md",
+                     None if names else gemini_reads_agents))
     return todo
 
 
 def link() -> int:
-    if not SHARED.exists():
-        SHARED.parent.mkdir(parents=True, exist_ok=True)
-        SHARED.write_text(STARTER)
-        print(f"{SHARED}: created, edit it to taste")
     for path, what, how in instructions():
         if how:
             path.parent.mkdir(parents=True, exist_ok=True)
             how(path)
-        print(f"{'' if how else 'skipped  '}{path}: {what}")
+        print(f"{'done    ' if how else 'skipped '} {path}: {what}")
     return 0
 
 
@@ -190,9 +192,8 @@ def check() -> int:
     if not unit_is("is-enabled", "tmux-rc-digest.timer"):
         print("optional: tmux-rc-digest.timer is not enabled (make install-digest; needs gh "
               "signed in, docs/getting-started.md)")
-    if todo := instructions():
-        print(f"optional: {len(todo)} agent instruction files do not lead to one shared {SHARED} "
-              "(make link-instructions)")
+    for path, what, how in instructions():
+        print(f"optional: {path}: {what}{' (make link-instructions)' if how else ''}")
     if (GEMINI / "GEMINI.md").resolve() == SHARED.resolve():
         print(f"WARN     {GEMINI}/GEMINI.md is the shared file, so Gemini saves its memories into "
               "every agent's rules: delete the link and run make link-instructions")
