@@ -244,6 +244,9 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
 def test_a_codex_custom_provider_signs_in_elsewhere(tmp_path, monkeypatch):
     argv = ["codex\0"]
     monkeypatch.setattr(plan_usage.tmux, "proc_read", lambda pid, name: argv[0])
+    project = tmp_path / "home/project/sub"
+    project.mkdir(parents=True)
+    monkeypatch.setattr(plan_usage.os, "readlink", lambda path: str(project))  # its cwd
     def elsewhere(environ="HOME=/h") -> bool:
         return plan_usage._elsewhere("codex", "a1", environ, tmp_path)
     assert not elsewhere()  # no config.toml
@@ -256,6 +259,10 @@ def test_a_codex_custom_provider_signs_in_elsewhere(tmp_path, monkeypatch):
         (tmp_path / "config.toml").write_text(text)
         assert elsewhere() is out
     (tmp_path / "config.toml").write_text("")
+    (project.parent / ".codex").mkdir()  # a project's config, a folder above the cwd
+    (project.parent / ".codex/config.toml").write_text('model_provider = "custom"')
+    assert elsewhere()
+    (project.parent / ".codex/config.toml").write_text("")
     for flags in ("codex\0--oss\0", "codex\0-c\0k=v\0", "codex\0--config=k=v\0",
                   "codex\0--profile=x\0", "codex\0-px\0", "codex\0--remote\0h\0",
                   "codex\0cloud\0"):
@@ -563,6 +570,9 @@ def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, 
     assert usage.lifted("%2", "b2", since=1000, now=3000) is None  # on no metered account
     # %1 reborn since discovery: the account it was on says nothing of the new one.
     assert usage.lifted("%1", "b9", since=1000, now=3000) is None
+    # One user's homes in two organizations share this meter: it is neither's surely.
+    usage.accounts[("claude", "a")]["orgs"] = {"org-1", "org-2"}
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
 
 
 @pytest.mark.usefixtures("foreground")

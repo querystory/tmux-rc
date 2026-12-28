@@ -137,29 +137,32 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     """Whether the agent signs in by a name in ELSEWHERE: set in its environment or its
     settings. Claude's: managed, the user's (in its config dir) and the project's (under
     its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
-    openai, or any *_base_url, in its config.toml, any profile's included. A value is
+    openai, or any *_base_url, in its config.toml or a project's (in its cwd or above), any profile's included. A value is
     only compared with OFF, never kept. Settings that cannot be known (passed at launch,
     a Codex profile, remote server or cloud task, unreadable), and an unknown cwd, are not
     known clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
     argv = tmux.proc_read(agent, "cmdline").split("\0")
+    try:
+        cwd = Path(os.readlink(f"/proc/{agent}/cwd"))
+    except OSError:
+        return True
     if tool == "codex":
-        conf = _read(config / "config.toml", tomllib.loads)
-        profiles = conf and conf.get("profiles", {})
-        if not isinstance(profiles, dict) or any(  # a profile may load its own file
-                a.partition("=")[0] in ("--oss", "--profile", "--config", "--remote", "--cloud",
-                                        "cloud")
-                or a.startswith(("-c", "-p")) for a in argv):
+        if any(a.partition("=")[0] in ("--oss", "--profile", "--config", "--remote", "--cloud",
+                                       "cloud")
+               or a.startswith(("-c", "-p")) for a in argv):  # a profile may load its own file
             return True
-        for t in (t for t in (conf, *profiles.values()) if isinstance(t, dict)):
-            other = t.get("model_provider", "openai") != "openai"
-            pairs += [("model_provider", "on" if other else ""),
-                      *(("base_url", v) for k, v in t.items() if k.endswith("_base_url"))]
+        # Its home's config, and a project's in the cwd or any folder above it.
+        for conf in map(partial(_read, parse=tomllib.loads), (
+                config / "config.toml", *(d / ".codex/config.toml" for d in (cwd, *cwd.parents)))):
+            profiles = conf and conf.get("profiles", {})
+            if not isinstance(profiles, dict):
+                return True
+            for t in (t for t in (conf, *profiles.values()) if isinstance(t, dict)):
+                other = t.get("model_provider", "openai") != "openai"
+                pairs += [("model_provider", "on" if other else ""),
+                          *(("base_url", v) for k, v in t.items() if k.endswith("_base_url"))]
     else:
-        try:
-            cwd = Path(os.readlink(f"/proc/{agent}/cwd"))
-        except OSError:
-            return True
         paths = [MANAGED / "managed-settings.json",
                  *sorted((MANAGED / "managed-settings.d").glob("*.json")),
                  config / "settings.json", cwd / ".claude/settings.json",
@@ -491,11 +494,14 @@ class PlanUsage:
             if tool == "codex":  # a home that has logged nothing yet reads "no data yet"
                 ident = config.is_dir() and {"key": str(config)}
             else:
-                uuid = oauth_account(config, env).get("accountUuid")
-                ident = uuid and {"key": uuid}
+                meta = oauth_account(config, env)
+                ident = meta.get("accountUuid") and {"key": meta["accountUuid"]}
             if ident:
                 account = found.setdefault((tool, ident["key"]), {**ident, "homes": [],
                                                                   "panes": [], "sole": {}})
+                # One user in two organizations reads one meter here: lifted() trusts neither.
+                account.setdefault("orgs", set()).add(
+                    tool == "claude" and meta.get("organizationUuid"))
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
                 # omp may rotate among its profile's logins, as cached: never surely one.
@@ -583,7 +589,7 @@ class PlanUsage:
             return None
         on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
         if (len(on) != 1 or not self.history or not birth
-                or on[0][0] in self._unsaved):
+                or on[0][0] in self._unsaved or len(on[0][1].get("orgs", ())) > 1):
             return None
         born, program, agent = on[0][1].get("sole", {}).get(pane_id) or (None, None, None)
         if born != birth or not agent:
