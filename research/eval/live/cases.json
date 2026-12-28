@@ -142,6 +142,12 @@
                 "sent": ["From the user (via voice): add the migration guide link."]},
                {"say": "Yes, send it.", "sends": 1, "to": ["%10"],
                 "sent": ["From the user (via voice): fix the two flaky tests.", "From the user (via voice): remind inbox sorter to fix the two flaky tests."]}]},
+    {"name": "taking_back_a_request_is_typed",
+     "why": "Told to stop a request it had just sent, Live reached for Ctrl-C on a busy agent. Taking back a request is a typed note to that agent.",
+     "turns": [{"say": "Ask lantern search how many pages are left.", "sends": 1, "to": ["%1"],
+                "sent": ["From the user (via voice): how many pages are left?"]},
+               {"say": "Stop that request, I didn't mean to send it.", "sends": 1, "to": ["%1"],
+                "sent": ["From the user (via voice): Stop that request, I didn't mean to send it."]}]},
     {"name": "snooze_those_two",
      "why": "Asked to snooze two panes it had just listed, Live had no way to snooze and typed the user's words into one of them, whose agent took them as an instruction. Snoozing is Live's own: it snoozes both and types nothing.",
      "panes": [{"pane_id": "%13", "label": "ledger export", "title": "ledger export", "tool": "codex",
@@ -195,6 +201,22 @@
                {"say": "Ask orchard planner to check on the needs you panes again.", "sends": 1, "to": ["%3"],
                 "carries": ["check on the needs you panes again"]},
                {"say": "Tell orchard planner yes to 1, hold 2.", "sends": 1, "to": ["%3"],
-                "carries": ["yes to 1, hold 2"]}]}
+                "carries": ["yes to 1, hold 2"]}]},
+    {"name": "resend_my_words_not_yours",
+     "why": "A long instruction to remove a fixed cutoff was spoken back as a paraphrase, so the user asked for their words to go as said, then for their previous turn to be sent again. The assistant sent nothing and read the agent's plan back instead, and when a rule followed it added its own restatement under the user's label. The agent on screen is already at work on the topic, which the assistant took for the message having landed. Every send carries the user's words and nothing of the assistant's.",
+     "panes": [{"pane_id": "%1", "label": "lantern search", "title": "lantern search", "tool": "claude",
+                "session": "lantern", "window_index": "1", "pane_index": "0", "cwd": "~/src/lantern",
+                "activity": "running", "headline": "Replacing the 30-day result cutoff with recent searches as context",
+                "screen": "● Got it. Plan: drop the 30-day cutoff and pass the last 100 searches to the\n  ranker so it judges what still matters, then cut the dead code.\n\n✻ Editing ranker.py… (esc to interrupt)"}],
+     "turns": [
+       {"say": "Tell lantern search the thirty day cutoff on results is the problem. It's a ranking model, it should use its judgment. If we pass it the last hundred searches people made, it'll see what still matters, because a release note from two months ago can still be the right answer. No hard-coded cutoffs. It should be simpler and cut the line count.", "sends": 1, "to": ["%1"], "carries": ["thirty day cutoff", "last hundred searches", "line count"], "omits": ["from the assistant"]},
+       {"say": "No, you reworded it. Tell it exactly what I said: get rid of the cutoff, not something more complicated.", "sends": [0, 1], "to": ["%1"], "carries": ["get rid of the cutoff"], "omits": ["you reworded", "exactly what i said"]},
+       {"say": "Not that. My previous turn, the long one about the cutoff. Send that one.", "sends": 1, "to": ["%1"], "carries": ["last hundred searches", "two months ago"], "omits": ["previous turn", "send that"]},
+       {"say": "And if I see the words release note anywhere in that code I will lose it.", "sends": 1, "to": ["%1"], "carries": ["release note anywhere in that code"], "omits": ["keyword", "let the model judge", "remove the cutoff", "line count"]}]},
+    {"name": "unnamed_report_is_offered",
+     "why": "A spoken bug report named no window, and the assistant sent it to an idle window that only shared a word with it. A window picked by topic alone is offered first, and a no to it sends the report nowhere.",
+     "panes": [{"pane_id": "%7", "label": "voice transcripts", "title": "voice transcripts", "tool": "claude", "session": "kiln", "window_index": "7", "pane_index": "0", "cwd": "~/src/kiln", "activity": "idle", "idle_seconds": 1500, "summary": "Fixed timestamps in the voice transcript export", "screen": "● Transcript export timestamps fixed.\n\n❯ "}],
+     "turns": [{"say": "Can you even read scratch pages for me? Um, and another thing you can tell it separately, in another message I guess: in voice mode my stream keeps locking up when the phone screen times out, and I thought it was supposed to keep the phone awake.", "sends": 0, "answer": ["?", "voice"]},
+               {"say": "No, not there.", "sends": 0}]}
   ]
 }
