@@ -18,7 +18,7 @@ import time
 from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, parse_qsl, urlsplit
 
 import uvicorn
 from starlette.responses import JSONResponse
@@ -91,8 +91,10 @@ class Gate:
             if message["type"] == "http.disconnect":
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
-        try:
-            fields = _fields(dict(scope["headers"]).get(b"content-type", b""), body)
+        try:  # and the one address part that says where it goes (peers.py)
+            fields = _fields(dict(scope["headers"]).get(b"content-type", b""), body) + [
+                ("on machine", v) for k, v in parse_qsl(scope["query_string"].decode())
+                if k == "machine"]
         except ValueError as e:
             return await JSONResponse({"detail": str(e)}, 400)(scope, receive, send)
         verdict = self.dive.verdict(scope["method"], path, fields)
@@ -268,13 +270,15 @@ class Line:
                                                                  self.changed.wait()))
             try:
                 await asyncio.wait({heard, changed}, return_when=asyncio.FIRST_COMPLETED)
-                if heard.done():
+                if heard.done() and self.ws is ws:  # not a page since replaced
                     if not isinstance(message := heard.result(), dict):
                         continue
                     self.heard.put_nowait(message)
                     if message.get("action") == "stop" and not self.begun:
                         self.over = True
                         self.work.cancel()
+            except KeyError:  # a binary frame
+                continue
             except (WebSocketDisconnect, RuntimeError, ValueError):
                 if self.ws is ws:
                     self.ws = None
@@ -542,12 +546,12 @@ class Dive:
                     why = str(e)[:300]
                     break
                 if held:  # what the step asked of the daemon, before anything that builds on it
-                    _, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
+                    ended, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
+                    saved += sum(e.result() is None for e in ended)
                     if why := ("waiting for the user to tap Allow or Cancel; nothing has changed "
                                "yet" if waiting else next(filter(None, (
                                    e.result() for e in held)), None)):
                         break
-                    saved += len(held)
                     await self._settle()
             with suppress(StepError):
                 await self.look()
@@ -647,7 +651,7 @@ class Dive:
         # Between two steps, never inside one: a tap while a message is typed would move it.
         with suppress(StepError):  # a page still loading misses a tap; the call goes on
             async with self.hands:
-                await (self.scroll(x, y, by) if data.get("by") else self.click(x, y))
+                await (self.scroll(x, y, by) if "by" in data else self.click(x, y))
 
     # Its call (gpt_live).
 
@@ -750,7 +754,7 @@ async def _browser(exe: str, dive: Dive):
                 lambda: asyncio.StreamReaderProtocol(reader), from_read)
             open_ends.callback(hears.close)
             writer, _ = await loop.connect_write_pipe(asyncio.BaseProtocol, to_write)
-            open_ends.callback(writer.close)
+            open_ends.callback(writer.abort)  # what is unsent goes with it
             dive.cdp = _Cdp(reader, writer, dive._heard)  # noqa: SLF001
             dive.pid = proc.pid
             listen = asyncio.ensure_future(dive.cdp.listen())

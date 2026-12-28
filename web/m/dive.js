@@ -66,7 +66,7 @@ export function setupDive({ stage, licon, send, nameOf, stop }) {
   // The desktop point drawn at a screen point now, also while the picture is still gliding there.
   const under = (e) => { const r = canvas.getBoundingClientRect(); return { x: (e.clientX - r.left) * size.w / r.width, y: (e.clientY - r.top) * size.h / r.height }; };
   const spread = () => { const [a, b] = [...fingers.values()]; return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
-  const scroll = (p, by) => { owed += by; timer ||= setTimeout(() => { timer = 0; send({ action: "dive_hand", ...p, by: owed }); owed = 0; }, SEND_MS); };
+  const scroll = (p, by) => { owed += by; timer ||= setTimeout(() => { timer = 0; if (owed) send({ action: "dive_hand", ...p, by: owed }); owed = 0; }, SEND_MS); };
   stage.addEventListener("pointerdown", (e) => {
     if (!size || e.target.closest("button, .dive-ask")) return;
     stage.setPointerCapture(e.pointerId); fingers.set(e.pointerId, local(e));
