@@ -183,12 +183,16 @@ class Spend:
                     continue  # an idle Claude session's own is read only for its title
                 with suppress(OSError):
                     got.append((sid, *self._read(path, needles, read)))
-            up = {a["thread"]: a["parent"] for _, _, a in got if a.get("parent")}
+            up = {a.get("thread"): a.get("parent") for _, _, a in got}
+            where = {sid: path for path, sid in listed}
             for sid, calls, about in got:
-                run, walked = about.get("parent") or sid, set()
-                while run in up and run not in walked:  # a helper's helper is its top session's
+                run, walked = about.get("parent") or sid, {sid}
+                while about.get("parent") and run not in walked:  # a helper's helper: its top's
                     walked.add(run)
-                    run = up[run]
+                    if run not in up and run in where:  # a helper idle since before the range
+                        with suppress(OSError):
+                            up[run] = self._read(where[run], needles, read)[1].get("parent")
+                    run = up.get(run) or run
                 cwd, headless = about.get("cwd"), bool(about.get("headless"))
                 key = f"cwd:{cwd}" if headless else run
                 row = rows.setdefault(key, {"id": key, "title": None, "cwd": cwd, "runs": set(),

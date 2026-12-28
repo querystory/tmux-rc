@@ -133,7 +133,9 @@ def test_codex_threads_helpers_and_headless_runs(tmp_path):
           count(400, 10, out=100_000), count(2, 20, fresh=800_000, cached=8_000_000))
     write(tmp_path / f"archived_sessions/rollout-2027-01-15T08-00-00-{THREAD}2.jsonl",
           meta(THREAD + "2", parent=THREAD + "1"), count(3, 5, out=100_000))
-    write(rollout(THREAD + "6"), meta(THREAD + "6", THREAD + "2"), count(6, 2, out=50_000))
+    write(rollout(THREAD + "6"), meta(THREAD + "6", THREAD + "7"), count(6, 2, out=50_000))
+    old = write(rollout(THREAD + "7"), meta(THREAD + "7", THREAD + "2"))  # idle since before
+    os.utime(old, (START / 1000 - 60, START / 1000 - 60))
     for n in (3, 4):  # two `codex exec` runs in one folder, and a helper of one
         write(rollout(THREAD + str(n)), meta(THREAD + str(n), None, "/w/shed", "codex_exec"),
               count(4, 5, out=200_000))
