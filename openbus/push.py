@@ -22,7 +22,7 @@ import threading
 import time
 from collections import defaultdict, deque
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlencode, urlparse
 
@@ -37,6 +37,7 @@ from .history import snoozed
 logger = logging.getLogger(__name__)
 
 SETTLE_SECONDS = 5.0
+TICK_SECONDS = 1.0  # the loops' beat: every step runs a whole number of ticks apart
 RATE_WINDOW_SECONDS = 15 * 60.0
 RATE_MAX = 3
 NONCE_SECONDS = 10 * 60.0
@@ -181,10 +182,7 @@ class PushStore:
             os.replace(name, self.path)
             os.chmod(self.path, 0o600)
         except Exception:
-            try:
-                os.unlink(name)
-            except FileNotFoundError:
-                pass
+            Path(name).unlink(missing_ok=True)
             raise
 
     def keys(self) -> tuple[str, str]:
@@ -299,17 +297,10 @@ class PushSender:
             if self._closed:
                 return
             self._closed = True
-            try:
-                self._queue.put_nowait(None)
-            except queue.Full:
-                try:
+            if self._queue.full():  # room for the end: only this lock's holder ever adds
+                with suppress(queue.Empty):
                     self._queue.get_nowait()
-                except queue.Empty:
-                    pass
-                try:
-                    self._queue.put_nowait(None)
-                except queue.Full:
-                    return
+            self._queue.put_nowait(None)
         self._thread.join(timeout=2)
 
     def _run(self) -> None:
@@ -368,14 +359,10 @@ def renderable_options(question: dict) -> list[tuple[int, str]]:
     options = question.get("options")
     if not isinstance(options, list):
         return []
-    out = []
-    for index, option in enumerate(options):
-        # The row the model marks as opening the agent's own free-text field is left to
-        # the composer, which is always there.
-        if not isinstance(option, str) or not option.strip() or index == question.get("free_text"):
-            continue
-        out.append((index, option))
-    return out
+    # The row the model marks as opening the agent's own free-text field is left to the
+    # composer, which is always there.
+    return [(index, option) for index, option in enumerate(options)
+            if isinstance(option, str) and option.strip() and index != question.get("free_text")]
 
 
 def _same_ask(held: tuple, same: tuple, same_screen: bool) -> bool:
@@ -645,10 +632,8 @@ class PushManager:
         self._stopping.set()
         for task in self._tasks:
             task.cancel()
-            try:
+            with suppress(asyncio.CancelledError):
                 await task
-            except asyncio.CancelledError:
-                pass
         self.sender.close()
 
     def subscribe(self, subscription: dict, origin: str | None = None) -> None:
@@ -695,7 +680,7 @@ class PushManager:
     async def _loop(self, *steps: tuple) -> None:
         """Each (step, every n seconds) in turn, those after one not due skipped too."""
         for tick in itertools.count():
-            await asyncio.sleep(1)
+            await asyncio.sleep(TICK_SECONDS)
             for step, every in steps:
                 if tick % every:
                     break

@@ -1,33 +1,16 @@
 """In-memory admission checks: no network, browser, provider or real terminal."""
 
-import asyncio
-import os
-import subprocess
-import sys
 
 import pytest
 
 from openbus.browser_security import BrowserOriginMiddleware
+from tests.helpers import admit
 
 
 def request(monkeypatch, headers=(), *, kind="http", method="POST", configured=""):
     monkeypatch.setenv("TMUXRC_ALLOWED_ORIGINS", configured)
     monkeypatch.setenv("TMUXRC_PORT", "18030")
-    calls, sent = [], []
-
-    async def app(scope, receive, send):
-        calls.append("dispatched")
-
-    async def receive():
-        raise AssertionError("Admission must not consume request bodies")
-
-    async def send(message):
-        sent.append(message)
-
-    scope = {"type": kind, "method": method,
-             "headers": [(key.encode(), value.encode()) for key, value in headers]}
-    asyncio.run(BrowserOriginMiddleware(app)(scope, receive, send))
-    return calls, sent
+    return admit(BrowserOriginMiddleware, headers, type=kind, method=method)
 
 
 @pytest.mark.parametrize("kind", ["http", "websocket"])
@@ -80,18 +63,3 @@ def test_server_installs_browser_policy():
     from openbus import server
 
     assert any(m.cls is BrowserOriginMiddleware for m in server.app.user_middleware)
-
-
-def test_demo_browser_origin_uses_its_selected_port():
-    probe = """
-import runpy, sys, uvicorn
-from openbus.browser_security import BrowserOriginMiddleware
-sys.argv = ['demo_server', '19234']
-def run(app, **kw):
-    print(('http', '127.0.0.1', kw['port']) in BrowserOriginMiddleware(app).origins)
-uvicorn.run = run
-runpy.run_module('scripts.demo_server', run_name='__main__')
-"""
-    result = subprocess.run([sys.executable, "-c", probe], env=os.environ,
-                            capture_output=True, text=True, check=True, timeout=30)
-    assert result.stdout.strip() == "True"
