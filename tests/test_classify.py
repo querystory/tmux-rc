@@ -999,9 +999,11 @@ def test_session_without_status_chrome_skips_retry():
 
 def test_failed_identity_retry_preserves_valid_current_state():
     for retry in (None, {}, {"session": "Still another title"}):
-        read, _ = _reads({"tool": "codex", "session": "Other title", "activity": "idle",
-                          "headline": "Review complete", "model": "gpt-6-sol"}, retry)
+        read, calls = _reads({"tool": "codex", "session": "Other title", "activity": "idle",
+                              "headline": "Review complete", "model": "gpt-6-sol"}, retry)
         result = classify(_pane("codex"), "› input\nReview 4955 · gpt-6-sol · ~/src/app", read)
+        # Both reads carry the pane's notes ahead of the screen.
+        assert [c.index("Reviewing approval") < c.index("Review 4955") for c in calls] == [True] * 2
         assert "session" not in result
         assert result.get("parse_ok") is not False
         assert result["activity"] == "idle"

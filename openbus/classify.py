@@ -1041,8 +1041,8 @@ def _with_prior(text: str, prior: list[str]) -> str:
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
     material to describe what JUST happened. Prompt tokens are cheap, so this is nearly
     free. The LAST block is the current screen — the one to report state for. A frame
-    identical to the one after it adds nothing (an idle pane repeats itself), so it is left
-    out; any other frame goes whole, so a scrolled-back pane keeps what was live."""
+    identical to the one after it adds nothing and is left out; any other goes whole, so a
+    scrolled-back pane keeps what was live."""
     frames = [*prior, text]
     blocks = [f"[earlier frame -{len(prior) - i}]\n{p}"
               for i, p in enumerate(prior) if p != frames[i + 1]]
@@ -1406,7 +1406,7 @@ def classify(  # noqa: PLR0913
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
     payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}"
-               f"{_pane_hints(process_tool, text, visible)}\n\n{payload}"
+               f"{_pane_hints(process_tool, text, visible) if llm_fn else ''}\n\n{payload}"
                f"{_auto_mode_trailer(visible)}")
     result = None
     prompt = ""

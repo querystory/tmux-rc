@@ -40,9 +40,8 @@ def test_system_prompt_is_byte_identical_across_panes_and_hints_move_to_payload(
 def test_codex_notes_come_before_the_screen_in_a_labelled_block():
     calls = []
     classify(_pane("codex"), "› ", lambda system, payload: calls.append(payload) or {})
-    notes, screen = calls[0].split("]\n\n› ")[0], calls[0].rsplit("\n\n", 1)[-1]
-    assert "[notes on reading this pane, not on its screen:" in notes
-    assert "Reviewing approval request" in notes
+    notes, screen = calls[0].split("]\n\n")[1:]
+    assert notes.startswith("[notes on reading this pane, not on its screen:\nCodex can hand")
     assert screen == "› "
 
 
