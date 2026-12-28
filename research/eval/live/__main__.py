@@ -149,13 +149,12 @@ def main() -> int:
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be at least 1")
-    require_eval_env(google=_backend(args.model) == "vertex-chat")
-    if _backend(args.model) != "vertex-chat":  # a Gemini key there must not outrank the project
-        load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
-
     selected = [c for c in cases() if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
+    require_eval_env(google=_backend(args.model) == "vertex-chat")
+    if _backend(args.model) != "vertex-chat":  # a Gemini key there must not outrank the project
+        load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
     rates, unpriced = _rates(args.model)
     model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
     load = live._load_prompt

@@ -145,7 +145,9 @@ def _coerce(e: dict) -> LiveModel:
     if backend not in _NEEDS:
         raise ValueError(f"unknown backend {backend!r}")
     given = e.get("rates") or {}
-    known = _RATES_25 if model.strip() == _DEFAULT[0].model else list_rates(model.strip(), backend)
+    d = _DEFAULT[0]  # its card is 2.5's on its own backend; elsewhere the name is an alias
+    known = _RATES_25 if (model.strip(), backend) == (d.model, d.backend) else list_rates(
+        model.strip(), backend)
     rates = {k: float(given.get(k, d)) for k, d in (known or _RATES_25)._asdict().items()}
     rates.update({c: rates[full] for c, full in _CACHED.items()
                   if c not in given and (full in given or not known)})

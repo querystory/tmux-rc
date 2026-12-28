@@ -316,6 +316,7 @@ def test_a_live_session_at_a_guessed_rate_is_flagged(monkeypatch):
     assert not used(model="example-voice", rates={"audio_in": 3, "audio_out": 9})
     assert not used(model="example-voice", rates={"audio_in": 0, "audio_out": 9})  # free
     assert not used(model="gemini-live-2.5-flash-native-audio")
+    assert used(model="gemini-live-2.5-flash-native-audio", backend="azure-openai")  # an alias
 
 
 def test_cached_input_with_its_own_rate_needs_no_full_one(monkeypatch):
