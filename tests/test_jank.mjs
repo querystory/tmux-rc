@@ -53,6 +53,9 @@ test("time away from the page is no stutter; a long stall in sight is one", () =
   const { p, sent, frames, scroll, idle, at, now } = probe();
   p.scrolled(); scroll(16, 150, 16); frames(16); p.mark("render", now(), "", now() + 600); frames(600); idle(); // work once it stopped
   assert.deepEqual([sent[0].totals, sent[0].ms], [{}, 182]);
+  sent.length = 0; at(now() + EVERY_MS);
+  p.scrolled(); scroll(16, 150); p.mark("render", now() - 10, "", now() + 190); scroll(16); idle(); // runs on past the last scrolling frame
+  assert.deepEqual(sent[0].totals.render, [1, 26, 26]);
   at(now() + EVERY_MS);
   p.scrolled(); scroll(16, 150, 16); idle(() => { p.cancel(); assert.equal(sent.length, 2); }); // a report waiting when the page went goes at once
   assert.equal(sent.length, 2); // and only once
@@ -80,9 +83,12 @@ test("a stall once scrolling has stopped is not counted", () => {
 });
 
 test("a stall that ends between scroll events is confirmed by the next", () => {
-  const { p, sent, frames, scroll, idle } = probe();
+  const { p, sent, frames, scroll, idle, at, now } = probe();
   p.scrolled(); scroll(16); frames(16); scroll(16); frames(160); scroll(16); frames(16); scroll(16); idle(); // events every other frame
   assert.deepEqual(sent.map((r) => r.worst[0].ms), [160]);
+  at(now() + EVERY_MS);
+  p.scrolled(); scroll(16); frames(400); scroll(16); idle(); // however long, past the quiet that ends an episode
+  assert.deepEqual(sent.map((r) => r.worst[0].ms), [160, 400]);
 });
 
 test("timing starts with the scroll, though the frame's time came first", () => {
