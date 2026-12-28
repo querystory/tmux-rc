@@ -1,6 +1,8 @@
 """Each metrics line names its feature, and scripts/llm_costs.py prices features from them."""
 import asyncio
 import json
+import subprocess
+import sys
 from contextlib import suppress
 from types import SimpleNamespace
 
@@ -224,11 +226,13 @@ def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
 
 
 @pytest.mark.parametrize(("env", "google", "error"), [
-    ({}, True, "set GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY and TMUXRC_METRICS_LOG:"),
-    ({"GEMINI_API_KEY": "k"}, True, "set TMUXRC_METRICS_LOG:"),
+    ({}, True, "set GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY and TMUXRC_METRICS_LOG "),
+    ({"GEMINI_API_KEY": "k"}, True, "set TMUXRC_METRICS_LOG "),
     ({"GOOGLE_CLOUD_PROJECT": " ", "TMUXRC_METRICS_LOG": "log"}, True, "set GOOGLE_CLOUD_"),
     ({"GEMINI_API_KEY": "k", "TMUXRC_METRICS_LOG": "."}, True, "can't be written"),
-    ({"TMUXRC_METRICS_LOG": "log"}, False, None),
+    ({"GEMINI_API_KEY": "k", "TMUXRC_METRICS_LOG": "log", "TMUXRC_LLM_API": "openai"}, True,
+     "^unset TMUXRC_LLM_API"),
+    ({"TMUXRC_METRICS_LOG": "log", "TMUXRC_LLM_API": "openai"}, False, None),
     ({"GOOGLE_CLOUD_PROJECT": "", "GEMINI_API_KEY": "k", "TMUXRC_METRICS_LOG": "log"}, True, None)])
 def test_an_eval_names_who_pays_and_its_log_or_stops(monkeypatch, tmp_path, env, google, error):
     monkeypatch.chdir(tmp_path)
@@ -242,6 +246,13 @@ def test_an_eval_names_who_pays_and_its_log_or_stops(monkeypatch, tmp_path, env,
     assert evals.os.environ == {**{k: v for k, v in env.items() if v.strip()},
                                 "TMUXRC_METRICS_LOG": log}  # a blank project routes nowhere
     assert metrics_log() == log  # read at each write, so the calls go there
+
+
+def test_a_replay_loads_no_env_file():
+    """openbus.server loads the daemon's .env at import; the replay package must not let it."""
+    code = ("import dotenv; dotenv.load_dotenv = lambda *a, **k: exit('loaded ' + str(a)); "
+            "import research.eval.live")
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):

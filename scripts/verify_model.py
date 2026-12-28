@@ -7,8 +7,9 @@ Vertex calls, not mocks — whether it still returns well-formed, sensible class
 for the pane shapes the watcher actually sends. It reuses the SAME prompt and classify()
 seam the daemon uses, so a pass here means the daemon would behave.
 
+    export GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file>  # it reads no .env
     TMUXRC_GEMINI_MODEL=gemini-3.5-flash uv run python -m scripts.verify_model
-    uv run python -m scripts.verify_model --model gemini-3.5-flash --live   # sample live panes
+    TMUXRC_GEMINI_MODEL=gemini-3.5-flash uv run python -m scripts.verify_model --live
 
 Cases are the canonical states the classifier must get right: an agent asking a question
 (⇒ waiting/user), a busy agent (⇒ running/working), an idle shell, and a placeholder in an

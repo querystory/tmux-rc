@@ -126,11 +126,11 @@ def main() -> int:
                     help="samples in flight at once (macOS defaults to 1: its proxy lookup can "
                          "crash a forked process)")
     args = ap.parse_args()
-    require_eval_env()
     if args.repeat < 1:
         ap.error("--repeat must be at least 1")
     if args.jobs < 1:
         ap.error("--jobs must be at least 1")
+    require_eval_env()
 
     samples = load_corpus(args.sample)
 
