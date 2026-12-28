@@ -344,6 +344,19 @@ def test_a_page_drawn_for_an_earlier_run_is_not_saved_over_a_new_one(run, sample
     assert go(sample, "http://app", "2026-12-01T09:05:00+00:00") is None
 
 
+def test_a_folder_made_again_for_a_new_run_is_not_taken_over(run, sample, monkeypatch):
+    # Archived from under this render, made again by it, and a new run first to the lock.
+    folder, go = run
+    locked = help_page.scratch.locked
+
+    def tapped(path):
+        help_page.note(folder, "%7", held=True, made_by="help", created="2026-12-01T09:05:00+00:00")
+        return locked(path)
+    monkeypatch.setattr(help_page.scratch, "locked", tapped)
+    assert "new Catch up run began" in go(sample, "http://app", "2026-12-01T09:00:00+00:00")
+    assert not (folder / "index.html").exists()
+
+
 def test_bad_data_writes_nothing_and_says_where(run, sample):
     folder, go = run
     sample["decisions"][0]["colour"] = "red"
@@ -392,9 +405,11 @@ def test_a_pull_request_the_app_has_waiting_is_placed_or_left_out_by_name(run, s
     assert 'why they are not here</h3><p class="cap">Held with the poster. ' in page
     assert 'href="https://github.com/example-org/lending/pull/20">lending #20</a>' in page
     assert "has no list of them" not in page
-    go.listed["prs"][1]["held"] = {"kind": "held", "reason": "after the poster"}
-    assert go() == ("example-org/lending#15 is held (after the poster), so it is not ready: make "
-                    "it a decision or leave it out")
+    go.listed.update(failed="the export could not be read")  # holds stand all the same
+    for i, ref in ((1, "example-org/lending#15"), (0, "example-org/lending#12")):  # ready, decision
+        go.listed["prs"][i]["held"] = {"kind": "held", "reason": "after the poster"}
+        assert go() == f"{ref} is held (after the poster): put it in left_out with that reason"
+        del go.listed["prs"][i]["held"]
 
 
 def test_without_a_list_to_compare_with_the_page_says_so(run):

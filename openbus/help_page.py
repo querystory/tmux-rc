@@ -255,14 +255,15 @@ def deciding(url: str) -> tuple[dict[str, str], dict[str, str], str | None]:
             got = json.load(reply)
     except (OSError, ValueError):
         return {}, {}, none
+    # Every hold stands, from a list behind or not: the person's word, not GitHub's.
+    held = {f"{p['repo']}#{p['number']}".lower(): h.get("reason") or "for later"
+            for p in got.get("prs", []) if (h := p.get("held"))}
     if not (got["configured"] and got["complete"]) or got["failed"]:
-        return {}, {}, none
+        return {}, held, none
     old = sorted({p["repo"] for p in got["prs"] if p.get("stale") is not None})
     return {f"{p['repo']}#{p['number']}": f"{p['why']}, {p['pane'] or 'its session is closed'}"
             for p in got["prs"] if p["group"] != "more" and p.get("stale") is None
-            }, {f"{p['repo']}#{p['number']}".lower(): h.get("reason") or "for later"
-                for p in got["prs"] if (h := p.get("held"))
-                }, f"Pull requests in {', '.join(old)}: the app could not fetch them lately." \
+            }, held, f"Pull requests in {', '.join(old)}: the app could not fetch them lately." \
         if old else None
 
 
@@ -720,15 +721,15 @@ def main(args: list[str]) -> str | None:
         states = json.load(reply)["panes"]
     panes = {s["pane_id"]: s for s in states if s.get("tool") in AGENTS}
     listed, held, unsure = deciding(url)
-    if wrong := problems(data, panes, run.get("pane")) + unplaced(data, listed):
+    if wrong := problems(data, panes, run.get("pane")) + unplaced(data, listed) + [
+            f"{p.ref} is held ({held[p.ref.lower()]}): put it in left_out with that reason"
+            for p in pulls(data) if p.ref.lower() in held]:
         return "\n".join(wrong)
     prs = {p.ref: pull(p.ref) for p in pulls(data)}
     if wrong := [f"{ref} is {p['state'].lower()} now: check what still needs the person"
                  for ref, p in prs.items() if p and p["state"] != "OPEN"] + [
                      f"{r.pr.ref} {why}, so it is not ready: make it a decision or leave it out"
-                     for r in data.ready if (why := (f"is held ({held[r.pr.ref.lower()]})"
-                                                     if r.pr.ref.lower() in held else
-                                                     (p := prs[r.pr.ref]) and blocked(p)))]:
+                     for r in data.ready if (p := prs[r.pr.ref]) and (why := blocked(p))]:
         return "\n".join(wrong)
     data.unchecked += [unsure] if unsure else []
     page = Page(data, panes, said(panes), prs, time.time()).html()
@@ -747,7 +748,7 @@ def main(args: list[str]) -> str | None:
                 if not (made_here(folder) or (fresh and not any(folder.iterdir()))):
                     return f"{folder} holds a page that Catch up did not make"
                 now = scratch.load(folder / "meta.json", {})
-                if not fresh and now.get("created") != run.get("created"):
+                if (now or not fresh) and now.get("created") != run.get("created"):
                     return "A new Catch up run began while this page was drawn: not saved"
                 if fresh:  # made here (Archive took the last one): it carries on that run
                     note(folder, run.get("pane"), held=True, made_by="help",
