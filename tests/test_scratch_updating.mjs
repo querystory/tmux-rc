@@ -151,7 +151,7 @@ for (const kind of ["placeholder", "edit", "offer"]) test(`a ${kind}'s reload wa
   await tick(); await tick(); // a draft, left
   assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
   assert.equal(await box.textContent(), "hello");
-  if (kind !== "placeholder") { await auto(false); assert.ok(await page.locator("#viewer-reload").isVisible(), "held, Auto-reload off: offered instead"); await auto(true); }
+  if (kind !== "placeholder") { await auto(false); assert.ok(await page.locator("#viewer-reload").isVisible(), "held, Auto-reload off: offered instead"); await auto(true); assert.equal(await page.locator("#viewer-reload").isVisible(), false); } // on again: Auto-reload's
   await box.click(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace");
   await page.evaluate(() => document.activeElement.blur());
   for (let i = 0; i < 6 && await frame() === shown; i++) await tick();

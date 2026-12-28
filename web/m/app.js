@@ -1027,8 +1027,9 @@ const reloadOrHold = (what) => {
 let viewerVersion = null, viewerHeld = false;
 $("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
-  if (available && $("viewer-auto").checked) return reloadOrHold("update");
-  $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
+  const auto = available && $("viewer-auto").checked; // Auto-reload's to take, so no offer
+  $("viewer-reload").hidden = !available || auto; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
+  if (auto) reloadOrHold("update");
 }
 // Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
 // It spins only while that is known: not once its agent has stopped, nor after two asks
