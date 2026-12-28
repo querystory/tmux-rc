@@ -2135,16 +2135,40 @@ class Watcher:
         return self._pane_locks.setdefault(pane_id, threading.RLock())
 
     def _likely_reused(self, pane, listed_at: float | None = None) -> bool:
-        """The silent-pane skip will most likely reuse this pane's last capture: the same
-        activity and geometry as then, captured clear of that activity's second, not due its
-        periodic reread before a worker gets to it (within a poll), and a pane listing
-        (`listed_at`) still young enough to trust. A pane it does not reuse after all is
-        read alone."""
-        prev, now = self._captured.get(pane.id), time.time()
-        return (prev is not None and prev[0] == _capture_key(pane)
-                and _past_activity(prev[0], prev[1], now)
-                and 0 <= now - prev[1] < IDLE_RECAPTURE_SECONDS - POLL_SECONDS
+        """The silent-pane skip will most likely reuse this pane's last capture: its cached
+        checks hold (_cached_capture), it is not due its periodic reread before a worker
+        gets to it (within a poll), and a pane listing (`listed_at`) is still young enough
+        to trust. A pane it does not reuse after all is read alone."""
+        return (self._cached_capture(pane, _capture_key(pane), time.time(),
+                                     IDLE_RECAPTURE_SECONDS - POLL_SECONDS) is not None
                 and (listed_at is None or time.monotonic() - listed_at < POLL_SECONDS))
+
+    def _cached_capture(self, pane, cap_key, now: float, horizon: float) -> tuple | None:
+        """The pane's last capture (`_captured`), if every in-memory reason to trust it
+        holds: a valid parsed card with frame and snapshot from it, no forced reparse, the
+        same activity and geometry, no password prompt, started clear of the activity's
+        second and younger than `horizon`."""
+        prev = self._captured.get(pane.id)
+        cached = self._state.get(pane.id)
+        fp = self._seen_fp.get(pane.id)
+        if (
+            cap_key is None
+            or prev is None
+            or cached is None
+            or fp is None
+            or pane.id in self._forced_this_tick
+            or self._prev_fp.get(pane.id) != fp
+            or "frame" not in cached
+            or not self._parse_valid.get(pane.id, False)
+            or not self.snapshots.get(pane.id)
+            or cap_key != prev[0]
+            or not prev[3]  # its password check passed
+            or cached.get("secret")
+            or not 0 <= now - prev[1] < horizon
+            or not _past_activity(cap_key, prev[1], now)
+        ):
+            return None
+        return prev
 
     def _reuse_capture(
         self, pane, since: float, now: float, captured: float,
@@ -2170,35 +2194,13 @@ class Watcher:
           unchanged — probed only after cheap in-memory checks pass so active panes are
           never probed twice, with listing age rechecked after the probe."""
         if (
-            cap_key is None
-            or pane.id in self._forced_this_tick
-            or (listed_at is not None and captured - listed_at >= POLL_SECONDS)
-        ):
-            return None
-        prev = self._captured.get(pane.id)
-        cached = self._state.get(pane.id)
-        fp = self._seen_fp.get(pane.id)
-        if (
-            prev is None
-            or cached is None
-            or fp is None
-            or self._prev_fp.get(pane.id) != fp
-            or "frame" not in cached
-            or not self._parse_valid.get(pane.id, False)
-            or not self.snapshots.get(pane.id)
+            (listed_at is not None and captured - listed_at >= POLL_SECONDS)
+            or (prev := self._cached_capture(pane, cap_key, now, IDLE_RECAPTURE_SECONDS)) is None
             or self._parsed_capture_at.get(pane.id, 0.0) < since
             or fit.just_resized(pane.id, captured, consume=False)
         ):
             return None
-        prev_key, prev_cap_at, prev_quiet, prev_secret_ok, prev_text = prev
-        if (
-            cap_key != prev_key
-            or not prev_secret_ok
-            or cached.get("secret")
-            or not 0 <= now - prev_cap_at < IDLE_RECAPTURE_SECONDS
-            or not _past_activity(cap_key, prev_cap_at, now)
-        ):
-            return None
+        _, _, prev_quiet, _, prev_text = prev
         tty = getattr(pane, "tty", "")
         quiet = (pane.quiet if hasattr(pane, "quiet")
                  else tmux.quiet_reader(tty, getattr(pane, "pid", "") or ""))

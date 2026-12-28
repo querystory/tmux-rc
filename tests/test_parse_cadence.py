@@ -809,16 +809,20 @@ def test_a_batch_overlapping_an_input_driven_read_is_read_again(monkeypatch):
     assert [W._snap_text(s) for s in w.snapshots[pane.id]] == ["$ newer"]
 
 
-def test_a_capture_from_its_activitys_own_second_is_not_expected_to_be_reused(monkeypatch):
-    w, _ = _harness(monkeypatch, ["unused"])
+def test_the_batch_expects_reuse_only_where_the_skip_will_reuse(monkeypatch):
+    w, _ = _harness(monkeypatch, ["$ quiet"])
     pane = W.tmux.Pane("work", "0", "agent", "0", "%1", "bash", "Task",
                        window_activity="100", width="80", height="24")
     monkeypatch.setattr(W.time, "time", lambda: 103.0)
+    w._forced_this_tick = set()
+    w._tick_pane(pane)  # a parsed card from a capture
     likely = []
     for cap_at in (100.4, 101.5):  # may have missed the rest of a burst; clear of it
-        w._captured[pane.id] = (W._capture_key(pane), cap_at, True, True, "$ quiet")
+        w._captured[pane.id] = (*w._captured[pane.id][:1], cap_at, *w._captured[pane.id][2:])
         likely.append(w._likely_reused(pane))
-    assert likely == [False, True]
+    w._parse_valid[pane.id] = False  # its parse failed: the skip reads it again
+    likely.append(w._likely_reused(pane))
+    assert likely == [False, True, False]
 
 
 def test_a_batch_left_unused_leaves_the_prompt_check_to_the_fresh_read(monkeypatch):
