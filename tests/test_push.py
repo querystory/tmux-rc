@@ -1316,7 +1316,7 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     assert len(rig.payloads) == 18
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # two short rows, the first given an edge space
     for first, pushes in (("1. Dust the shelf", 19), ("1. Dust the shelf ", 19),
-                          ("1. Dust the\n   shelf", 19), ("1. Dust the  shelf", 20)):
+                          ("1. Dust the\n   shelf", 19), ("1. Dust the shelves", 20)):
         settle({"prompt": "Do 1 now?", "answer_style": "text", "items": [first, "2. Sweep"]},
                first + "-short")
         assert len(rig.payloads) == pushes

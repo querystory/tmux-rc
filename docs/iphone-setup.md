@@ -70,7 +70,8 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
 - A valid, non-stale pane must be **waiting for the user**, not running, idle, or
   waiting on an external agent/CI. Structured questions use their prompt/options;
   questionless user-waits (such as a rewind picker) use the headline.
-- The same answer contract must remain stable for **five seconds**. The notifier
+- The same answer contract, turn and notification (for a wait with no question, its
+  offered commands and rewind entries too) must remain stable for **five seconds**. The notifier
   checks roughly once per second, so this is not a five-second delivery guarantee.
 - Each contract buzzes once per turn of its pane, subject to the cooldown and cap
   below. Its identity includes the pane incarnation, wait state, question text, option list/order, and answer style.
