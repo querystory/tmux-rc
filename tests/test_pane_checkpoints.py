@@ -110,18 +110,24 @@ def test_changed_screen_or_recycled_pid_falls_back(monkeypatch, tmp_path, change
 @pytest.mark.parametrize("bump", [0, 1])
 def test_a_card_version_bump_keeps_the_clocks_and_prs(monkeypatch, tmp_path, bump, state):
     """A new parser reads the card again; the screen is the same, so the pane has not
-    moved since: tmux's activity (a resize or footer redraw at 19000) is not its age. The
-    PRs a pane worked on are its own record, not the parser's reading, so they stand."""
+    moved since: tmux's activity (a resize or footer redraw at 19000) is not its age, nor
+    is the new parser's own wording of the same ask. The PRs a pane worked on are its own
+    record, not the parser's reading, so they stand. A later new ask restarts the clock."""
     db = tmp_path / "h.db"
     pr = {"repo": "acme/demo", "number": 212}  # a guessed repo
-    first, _ = daemon(monkeypatch, db, parsed={"activity": state, "working_prs": [pr]})
+    first, _ = daemon(monkeypatch, db, parsed={"activity": state, "working_prs": [pr],
+                                                "question": {"prompt": "Run the suite?"}})
     since = card(first)["state_since"]  # tmux's 9000 when idle, else when first seen
     monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + bump)
-    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000",
-                      parsed={"activity": state})
+    read = {"activity": state, "question": {"prompt": "Shall I run the whole suite?"}}
+    w, calls = daemon(monkeypatch, db, now=20_000.0, activity="19000", parsed=read)
     assert calls == (["parse"] if bump else [])  # the session's name stands too (#739)
     assert w._prs["%1"] == [pr]
     assert (card(w)["last_activity_at"], card(w)["state_since"]) == (9000.0, since)
+    read["question"] = {"prompt": "Push the fix?"}
+    w.request_reparse("%1")
+    w._tick()
+    assert card(w)["state_since"] == 20_000.0
 
 
 @pytest.mark.parametrize("state", ["idle", "waiting"])

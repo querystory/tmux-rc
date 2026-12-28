@@ -87,6 +87,8 @@ IDLE_RECAPTURE_SECONDS = 30.0
 # their hash once and every pane is re-read, instead of restoring an older parser's card.
 # Its clocks stand while its screen does.
 CARD_VERSION = 217
+# A restored clock whose screen the new parser has yet to read (_restore).
+_REREAD = object()
 # LLM parse cadence. We poll pane metadata every tick and reuse the previous capture on
 # settled silent panes between periodic reconciliations (IDLE_RECAPTURE_SECONDS),
 # capturing whenever activity, geometry/mode, tty echo state, or input may have changed
@@ -1931,11 +1933,13 @@ class Watcher:
         same = row is not None and row["fp"] == fp
         card, pid = (row or {}).get("card") or {}, pane.id
         state = card.get("state") if same else None
-        if state:  # an older parser's reading too: a new one that agrees keeps its clock
-            self._state_key[pid] = self._pending_key(state)
+        current = card.get("version") == self._card_version
+        if state:  # an older parser's too: a new one's first reading of this screen, however
+            # it words the ask, is no new state, so it keeps the clock (_state_since_for)
+            self._state_key[pid] = self._pending_key(state) if current else (_REREAD, fp)
             self._state_since[pid] = min(row["idle_since"] or state.get("state_since") or now,
                                          now)
-        if state and card.get("version") == self._card_version:
+        if state and current:
             state.pop("last_activity_at", None)  # the row's column is the source of truth
             state.pop("input_generation", None)  # the last run's counter, not this one's
             self._state[pid], self._prev_fp[pid], self._parse_valid[pid] = state, fp, True
@@ -2032,8 +2036,10 @@ class Watcher:
         or retires a vanished question — keys it as usual (a fallback can move it)."""
         if not self._parse_valid.get(pane_id) and state.get("activity") == "unknown":
             return self._state_since.setdefault(pane_id, now)
-        key = self._pending_key(state)
-        if self._state_key.get(pane_id) != key:
+        key, held = self._pending_key(state), self._state_key.get(pane_id)
+        if held == (_REREAD, self._seen_fp.get(pane_id)):  # see _restore
+            self._state_key[pane_id] = key
+        elif held != key:
             # Restart amnesia (#129): these clocks live in daemon memory, so a restart
             # used to stamp every long-parked pane "went idle just now" — the whole
             # fleet flashed recent and the dock unfolded for PARKED_IDLE_SECS after

@@ -212,7 +212,9 @@ of every unchanged screen and fell back to `window_activity`, which our own resi
 and the agents' footer redraws keep fresh: after a deploy, a fleet of panes untouched
 for days all showed the age of the last status-line refresh. The hash answers "has
 the screen moved", the version answers "can this card be reused", and only the first
-decides the clocks.
+decides the clocks. The new parser's first reading of an unchanged screen keeps the clock even where
+it words the ask differently: the model rewords freely, and a reworded ask read off the
+same screen is no new ask.
 
 ## Failure modes
 
