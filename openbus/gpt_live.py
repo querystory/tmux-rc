@@ -570,10 +570,10 @@ class Relayed(Session):
 
     # Captions trail the voice: a request's are in once none has landed for this long.
     SETTLED_SECONDS = 0.4
-    REQUEST = ("[Voice conversation since the last request, as transcribed, with the milliseconds "
-               "each line was spoken at. Do what the user asks for in it. When the voice "
-               "assistant talks over the user, the user's sentence, or even a word or path, goes "
-               "on in their next line: read the two as one, joined exactly as quoted.]")
+    REQUEST = ("[Voice conversation since the last request, as transcribed: a caption a line, "
+               "with the milliseconds it was spoken at. Do what the user asks for in it. A "
+               "sentence, a word or a path often runs over into the same speaker's next line, "
+               "also when the other talks over it: read those as one, joined exactly as quoted.]")
     UNHEARD = ("This request was not heard clearly, so nothing was done. If the one before it "
                "doesn't cover it, ask the user to say it again.")
     APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
@@ -641,20 +641,13 @@ class Relayed(Session):
         mine = [line for line in self.dialog if line[0] < at]
         self.dialog = [line for line in self.dialog if line[0] >= at]
         self.taken = max(self.taken, at)
-        # Which words belong together across a talk-over is the model's to judge, so it gets
-        # the exact text and times. Only one speaker's own run is joined, up to a pause.
-        lines = []  # [role, began, ended, words]
-        for start, role, words, _, end in sorted(mine, key=lambda line: line[0]):
-            last = lines[-1] if lines else None
-            if last and last[0] == role and (last[2] is None or start - last[2] <= 1500):
-                last[2:] = end, last[3] + words
-            else:
-                lines.append([role, start, end, words])
+        # Which captions belong together, after a pause or a talk-over, is the model's to judge.
         return self.REQUEST + "".join(
-            f"\n[{began}-{'?' if ended is None else ended}] "
+            f"\n[{start}-{'?' if end is None else end}] "
             f"{'User' if role == 'user' else 'Voice assistant'}: "
             f"{json.dumps(words, ensure_ascii=False)}"
-            for role, began, ended, words in lines) if whole else None
+            for start, role, words, _, end in sorted(mine, key=lambda line: line[0])
+        ) if whole else None
 
     async def _say(self, delegation, text):
         for part in textwrap.wrap(text, self.APPEND_CHARS):

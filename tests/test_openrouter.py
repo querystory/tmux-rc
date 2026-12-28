@@ -194,10 +194,10 @@ def heard(words, role="input", at=0):
             "end_ms": at}
 
 
-def lines(message):
-    """The speaker and the exact words of each line of a request."""
-    return [(who.rpartition("] ")[2], json.loads(words)) for who, _, words in (
-        line.partition(": ") for line in message.split("\n")[1:])]
+def spoken(message):
+    """The user's words in a request, or a typed turn as it is."""
+    return "".join(json.loads(line.partition("User: ")[2]) for line in message.split("\n")
+                   if "User: " in line) or message
 
 
 def handed(id_, at):
@@ -234,8 +234,7 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
         worker.cancel()
         await asyncio.gather(worker, *L._tasks, return_exceptions=True)
     asyncio.run(go())
-    assert lines(client.messages(0)[1]["content"][0]["text"]) == [
-        ("User", "Tell the shell to run make.")]
+    assert spoken(client.messages(0)[1]["content"][0]["text"]) == "Tell the shell to run make."
     assert [args[:2] for args in typed] == [("%1", "make")]
     said = [e for e in s.ws.sent if e["type"] == "session.commentary.append"]
     assert [e["delegation_id"] for e in said] == ["d1"] * (len(said) - 1) + [None]
@@ -277,15 +276,15 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
     s.ws.send = sent
     asyncio.run(go())
     asked = [m["content"][0]["text"] for m in client.messages() if m["role"] == "user"]
-    assert [lines(a) or a for a in asked] == [
-        [("User", "check the shell")], [("User", "read the report")], "which one was it?"]
+    assert [spoken(a) for a in asked] == [
+        "check the shell", "read the report", "which one was it?"]
     assert [(e["delegation_id"], e["content"]) for e in s.ws.sent] == [
         ("d1", "Done."), ("d2", "Done."), (None, "Done."), ("d3", s.UNHEARD)]
 
 
 def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
-    """Cut off by late captions, it isn't run. Whole, the model gets each line in the order it
-    was spoken, its exact words and times, and judges for itself what a talk-over split."""
+    """Cut off by late captions, it isn't run. Whole, the model gets each caption in the order
+    it was spoken, its exact words and times, and judges for itself what a talk-over split."""
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
     s.said("user", heard("run the check"))
@@ -299,21 +298,19 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
         s.ws.events = [
             heard(" in staging", at=500),  # late, and not the next one's
             *({**heard(words, role, at), "end_ms": end} for role, words, at, end in (
-                ("input", "Read /tmp/pro", 1000, None), ("output", "Sure.", 1500, 2800),
-                ("input", "ject/", 2700, None), ("input", "report", 4700, 5000),
-                ("output", "Draft?", 5050, 5160), ("input", "No, the final", 5180, 5900),
-                ("input", " one", 5900, 6000), ("input", "Then stop", 9000, 9500)))]
+                ("input", "Read /tmp/pro", 1000, None), ("input", "ject/report", 2700, 5000),
+                ("output", "Hm.", 1500, 1650), ("output", " Draft?", 5050, 5160),
+                ("input", "No, the final one", 5180, 6000)))]
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
         s.SETTLED_SECONDS = 0
         return await s._request(9800)
     assert asyncio.run(go()) == s.REQUEST + (
         '\n[1000-?] User: "Read /tmp/pro"'
-        '\n[1500-2800] Voice assistant: "Sure."'
+        '\n[1500-1650] Voice assistant: "Hm."'
         '\n[2700-5000] User: "ject/report"'
-        '\n[5050-5160] Voice assistant: "Draft?"'
-        '\n[5180-6000] User: "No, the final one"'
-        '\n[9000-9500] User: "Then stop"')
+        '\n[5050-5160] Voice assistant: " Draft?"'
+        '\n[5180-6000] User: "No, the final one"')
 
 
 @pytest.mark.parametrize("event", [
@@ -395,8 +392,8 @@ def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(
         asyncio.run(asyncio.wait_for(G.run_session(Phoneless(), Watcher(), meter), 10))
     asked = [m["content"][0]["text"] for m in client.messages() if m["role"] == "user"
              ] if client.bodies else []
-    assert [lines(a) or a for a in asked] == (
-        [] if lost else [[("User", "run the check in staging")], "which one?"])
+    assert [spoken(a) for a in asked] == (
+        [] if lost else ["run the check in staging", "which one?"])
     assert [args[:2] for args in typed] == ([] if lost else [("%1", said)])
 
 
