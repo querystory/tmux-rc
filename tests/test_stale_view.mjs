@@ -7,8 +7,8 @@ import "./helpers/web.mjs";
 const focused = [], scrolled = [], bar = { clientWidth: 250, scrollLeft: 0 }; // the action bar, a control 300px along it
 const node = () => ({ dataset: {}, listeners: {}, kids: [], html: "", addEventListener(t, fn) { this.listeners[t] = fn; }, append(...k) { this.kids = k; },
   contains: (el) => !!el && el === document.activeElement, set innerHTML(html) { this.html = html; },
-  // focus is recorded only when it scrolls nothing itself; the bar's top is at 750
-  querySelector: (sel) => ({ focus: (how) => focused.push(how?.preventScroll && sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => ({ top: 750 }),
+  // focus is recorded only when it scrolls nothing itself; the bar's top is at 750, the filter's bottom at 116
+  querySelector: (sel) => ({ focus: (how) => focused.push(how?.preventScroll && sel), scrollIntoView: (how) => scrolled.push([sel, how]), getBoundingClientRect: () => (sel.includes("find-row") ? { top: 60, bottom: 116 } : { top: 750 }), // the pinned filter, at the scroller's top
     closest: () => sel.startsWith("[data-act") && bar, offsetLeft: 300, offsetWidth: sel.includes("stop") ? 400 : 100 }),
   querySelectorAll() { return [...this.html.matchAll(/data-go="([^"]*)"/g)].map(([, go]) => ({ dataset: { go } })); } });
 globalThis.document = { createElement: node, activeElement: null, getElementById: () => ({ getBoundingClientRect: () => ({ top: 60, bottom: innerHeight }) }) }; // the scroller, under a 60px header
@@ -58,9 +58,9 @@ test("a redraw keeps the ticked checkbox focused", () => {
   assert.deepEqual(focused, ['[data-pane="%4 100 s-1"]']);
   // in sight, so kept in sight (a taller bar could cover it)
   assert.deepEqual(scrolled, [['[data-pane="%4 100 s-1"]', near]]);
-  // scrolled away, under the header, behind the bar, or below a short window's fold with the bar further down:
-  // a background update leaves the list still
-  for (const [top, id, h] of [[-500, "%5", 800], [30, "%8", 800], [760, "%6", 800], [650, "%7", 600]]) {
+  // scrolled away, under the header, behind the pinned filter or the bar, or below a short window's fold with the
+  // bar further down: a background update leaves the list still
+  for (const [top, id, h] of [[-500, "%5", 800], [30, "%8", 800], [80, "%10", 800], [760, "%6", 800], [650, "%7", 600]]) {
     globalThis.innerHeight = h; document.activeElement = at(top); update({ panes: [pane("100"), pane("200", id)] });
   }
   assert.equal(scrolled.length, 1);
