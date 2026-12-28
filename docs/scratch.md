@@ -296,7 +296,7 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   (Codex, Gemini and other agents, a pane closed before tmux-rc saw the page, a page from
   another machine) is left to [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history),
   asked which session was active when the folder appeared and mentioned its path; the
-  answer is written the same way, so each folder is searched once. Mentioning is weaker
+  answer is written the same way (its `"agent_pane"` null), so each folder is searched once. Mentioning is weaker
   evidence than the pane, since a session that only read the folder mentions it too, so
   the search saves no author until those ten minutes have passed: the pane goes first. For a page being updated, the session asked for is the
   reviser's, active when the `updating` mark was written. The pane named in `meta.json`

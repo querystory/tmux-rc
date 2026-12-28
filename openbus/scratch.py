@@ -50,7 +50,8 @@ _LOCK = threading.Lock()
 _first: dict[tuple, tuple] = {}  # (name, inode) -> (pane, when seen, when named) as it landed
 _making: set[tuple] = set()  # (name, inode) record saw in progress, or appear
 _ineligible: set[tuple] = set()  # (name, inode) restored by act, or seen revised: the search's
-landed: set[tuple] = set()  # (name, inode) witness has seen with its page landed
+_finished: set[tuple] = set()  # (name, inode) witness has seen with its page landed
+_named: dict[tuple, tuple] = {}  # (name, inode) -> (pane, page, its time, when pane named)
 _paged: set[tuple] = set()  # (name, inode) witness has seen with a page and no update mark
 _bare: set[tuple] = set()  # (name, inode) witness has seen with no page yet
 _shown: set[tuple] = set()  # (name, inode) witness has seen with a page, meta.json read or not
@@ -618,11 +619,12 @@ def _save(i: dict) -> None:
     """Save the author a search found into meta.json, once the page has landed and the
     recorder can no longer say (_recordable), nor is still to look (a page written in the
     last _RETRY it has not read yet): its pane is the stronger word, and goes first. Never
-    into a folder rebuilt during the search."""
+    into a folder rebuilt during the search. Its "agent_pane" is null: no pane, but a page
+    that landed (scratch_publish.stamp)."""
     if not (i["updating"] or i["pending"] or _recordable(i)) and (
             (i["name"], i["inode"]) in _first or time.time() - i["updated"] >= _RETRY):
         annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                 i["session_id"], i["inode"])
+                 i["session_id"], i["inode"], also={"agent_pane": None})
 
 
 def _recordable(i: dict) -> bool:
@@ -777,19 +779,24 @@ def witness(item: dict, arrived: bool) -> None:
         _making.discard(key)
         _first.pop(key, None)
         return
+    # When meta.json named the pane, as of the page now there: a later edit of meta.json alone
+    # (a title) is no later naming, while a page that changed meanwhile (a worker's) is.
+    if pane and _named.get(key, ())[:3] != (at := (pane, item["page"], item["updated"])):
+        _named[key] = (*at, item["named"])
+    named = _named[key][3] if pane else item["named"]
     if item["pending"]:
-        if key not in landed and (item["page"] or key in _bare):  # never a page removed
+        if key not in _finished and (item["page"] or key in _bare):  # never a page removed
             _making.add(key)
         return
-    if arrived and key not in landed:
+    if arrived and key not in _finished:
         _making.add(key)
-    landed.add(key)
+    _finished.add(key)
     if key not in _making:
         return
     if (seen := _first.get(key)) is None:
-        _first[key] = (pane, time.time(), item["named"])
+        _first[key] = (pane, time.time(), named)
     elif not seen[0] and pane:
-        _first[key] = (pane, seen[1], item["named"])
+        _first[key] = (pane, seen[1], named)
 
 
 def record(items: list[dict], states: list[dict] | None) -> set[str]:

@@ -126,7 +126,7 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
     # The author is kept in its meta.json, so a restarted daemon never searches again.
     meta = json.loads((tmp_path / "gone" / "meta.json").read_text())
     assert meta == {"pane": "%3", "session": "forged", "agent_session": "s1",
-                    "generated": ["agent_session"]}
+                    "agent_pane": None, "generated": ["agent_session", "agent_pane"]}
     (tmp_path / "gone" / "index.html").write_text("rewritten")
     items, _ = _resolved(tmp_path)
     assert items["gone"]["where"] == "Billing"
@@ -403,7 +403,7 @@ def test_a_session_started_after_its_pane_was_named_is_not_the_writer(tmp_path, 
     # which reads the page: well inside the allowance for a handoff, yet never its writer.
     monkeypatch.setattr(scratch.expunge, "identify", lambda *_: SimpleNamespace(
         session_id="s-next", start="0", harness="claude"))
-    monkeypatch.setattr(scratch, "written", lambda _s: {"tide-chart", "map", "next"})
+    monkeypatch.setattr(scratch, "written", lambda _s: {"tide-chart", "map", "next", "pdf"})
     states, now = [{"pane_id": "%7", "tool": "claude", "birth": "1"}], time.time()
     monkeypatch.setattr(scratch.tmux, "started_at", lambda _start: now - 30)
     for name, named, writer in (("tide-chart", now - 60, None), ("map", now - 20, "s-next")):
@@ -422,27 +422,33 @@ def test_a_session_started_after_its_pane_was_named_is_not_the_writer(tmp_path, 
     (tmp_path / "next" / "index.html").write_text("<title>Next</title>")
     scratch.record([_landed(tmp_path, "next", arrived=False)], states)
     assert scratch.named(tmp_path, "next")["session_id"] == "s-next"
+    # Not so a page still to land (a PDF settling) whose title alone is rewritten meanwhile.
+    _folder(tmp_path, "pdf", now - 60, {"pane": "%7"})
+    scratch.witness({**scratch.named(tmp_path, "pdf"), "pending": True}, arrived=True)
+    (tmp_path / "pdf" / "meta.json").write_text(json.dumps({"pane": "%7", "title": "PDF"}))
+    scratch.record([_landed(tmp_path, "pdf", arrived=False)], states)
+    assert scratch.named(tmp_path, "pdf")["session_id"] is None
 
 
 def test_a_recorded_writer_outlasts_a_page_pending_again(tmp_path):
     # A PDF just replaced, or an index removed for a moment, reads as a page still to land,
-    # its writer recorded, or a search's on a page seen landed.
+    # its writer recorded or a search's.
     recorded = {"pane": "%7", "agent_session": "s-writer", "agent_pane": "%7",
                 "generated": ["agent_session", "agent_pane"]}
-    searched = {"pane": "%7", "agent_session": "s-writer", "generated": ["agent_session"]}
+    searched = {**recorded, "agent_pane": None}
     for name, file, meta in (("pdf", "doc.pdf", searched), ("gone", None, recorded)):
         (tmp_path / name).mkdir()
         (tmp_path / name / "meta.json").write_text(json.dumps(meta))
         if file:
             (tmp_path / name / file).write_bytes(b"%PDF")
-        scratch.landed.add(((card := scratch.named(tmp_path, name))["name"], card["inode"]))
-        assert card["pending"]
+        assert scratch.named(tmp_path, name)["pending"]
         scratch_publish.stamp(tmp_path / name / "meta.json", {"pane": "%8"})
         assert json.loads((tmp_path / name / "meta.json").read_text()) == {**meta, "pane": "%8"}
     # A search's guess an older tmux-rc saved into a placeholder goes to its worker.
     (tmp_path / "bare").mkdir()
     (tmp_path / "bare" / "map.png").write_bytes(b"png")
-    (tmp_path / "bare" / "meta.json").write_text(json.dumps(searched))
+    (tmp_path / "bare" / "meta.json").write_text(json.dumps(
+        {"pane": "%7", "agent_session": "s-guess", "generated": ["agent_session"]}))
     scratch_publish.stamp(tmp_path / "bare" / "meta.json", {"pane": "%8"})
     assert json.loads((tmp_path / "bare" / "meta.json").read_text()) == {"pane": "%8"}
 
