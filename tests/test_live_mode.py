@@ -1754,11 +1754,12 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
 
 
 def test_a_blank_caption_makes_no_line(monkeypatch):
-    """OpenAI Realtime captions silence too: an utterance with no words gets no mark."""
+    """OpenAI Realtime captions silence too: an utterance with no words gets no mark, while a
+    space within a caption stays."""
     class Session(_Session):
         async def events(self):
-            for text in ("", " ", "rerun it"):
-                yield P.Event("transcript", role="user", text=text)
+            for text, new in [("", True), (" ", True), ("rerun", True), (" ", False), ("it", False)]:
+                yield P.Event("transcript", role="user", text=text, new=new)
 
     meter = L._Meter("s", "a", P._DEFAULT[0])
     monkeypatch.setattr(L.telemetry, "emit_live_turn", lambda **k: None)

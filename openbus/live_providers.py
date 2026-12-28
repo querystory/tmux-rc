@@ -576,7 +576,7 @@ class _GeminiSession:
                 sc = r.server_content
                 if sc:
                     if heard := sc.input_transcription:  # words, each to the end of the user's turn
-                        if heard.text and heard.text.strip():  # a blank keeps the line's start
+                        if heard.text and (heard.text.strip() or not fresh):  # not one first
                             yield Event("transcript", role="user", text=heard.text, new=fresh)
                         fresh = bool(getattr(heard, "finished", False)) or (
                             fresh and not (heard.text or "").strip())
