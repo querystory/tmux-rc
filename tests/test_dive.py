@@ -243,7 +243,7 @@ def test_whether_a_message_goes_asks_or_is_refused(means, state):
     assert (got.status_code, len(cards), len(through.shown)) == (means[0], *means[2:]), got.text
     assert means[1] in got.text
     assert len(ran) == (means[1] == "real")
-    assert all(f"\r\n\r\n{text}\r\n--".encode() in one[2] for one in ran)
+    assert all(f'name="text"\r\n\r\n{text}\r\n--'.encode() in one[2] for one in ran)
     assert through.shown == [typed] * means[3]  # whole
 
 
@@ -264,16 +264,17 @@ def test_what_picked_an_agent_or_was_typed_is_used_up():
         assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
     assert not cards
     # Asked for, if not sent: "tell docs" picks no one for what comes next.
-    for tool in ({"tool": "claude"}, {"tool": "shell"}, {"tool": "unknown"}, {}):
-        send, _ = through(answer=False, typed="typed")
+    for told, tool in ((False, {"tool": "claude"}), (True, {"tool": "shell"}),
+                       (True, {"tool": "unknown"}), (True, {})):
+        send, cards = through(answer=False, typed="typed")
         dive = through.dive
-        dive.told_to, dive.panes = False, {"%1": {"pane_id": "%1", **tool}}
+        dive.told_to, dive.panes = told, {"%1": {"pane_id": "%1", **tool}}
         dive.heard("User", "tell docs", new=True)
         dive.upto = 9  # as it was typed, and then they went on
         dive.heard("User", ", and shorter", new=False)
         dive.draft, dive.order = ("typed", dive.said_at), (None, dive.said_at)
         assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
-        assert dive.passed == (0, 9)
+        assert (len(cards), dive.passed) == (1, (0, 9))
 
 
 @pytest.mark.parametrize(("then", "read", "goes"), [
@@ -324,8 +325,8 @@ def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
     monkeypatch.setattr(through.dive, "unsaid", moved)
     sent = send("POST", "/api/panes/%1/send", json={"keys": "1", "question": "7"})
     assert (sent.status_code, sent.json()["detail"]) == (409, "%1 no longer asks that")
-    assert [(r["kind"], r["to"], r["words"], r["result"]) for r in kept] == [
-        ("request", "%1", "1", "nothing was sent: %1 no longer asks that")]
+    assert [(r["kind"], r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
+        ("request", "dive", "%1", "1", "nothing was sent: %1 no longer asks that")]
     assert "no longer asks that" in through.dive.past[-1][1]
     assert not cards
     assert not ran
