@@ -615,7 +615,7 @@ def _claude_model(path: Path, _stat: tuple) -> str | None:
 def _reply(path: Path, _stat: tuple) -> str | None:
     reply = None
     for e in _entries(path, _stat):
-        who, content = spoken(e)
+        who, content = _spoken(e)
         if who == "assistant":
             reply = _words(content) or reply
         elif who == "user":
@@ -629,7 +629,7 @@ _CODEX_WHO = {"AgentMessage": "assistant", "agent_message": "assistant",
               "UserMessage": "user", "user_message": "user"}
 
 
-def spoken(e: dict) -> tuple[str | None, object]:
+def _spoken(e: dict) -> tuple[str | None, object]:
     """Who said a Claude, Codex or agy entry, and its content: "user" for a person, "assistant"
     for the agent, "message" for other text sent in. (None, None) for anything else."""
     if e.get("type") == "USER_INPUT":  # agy wraps what the person typed, then adds context
@@ -755,7 +755,7 @@ def _unclosed(text: str) -> str:
 def _turns(entries: tuple[dict, ...], reader: bool, merge: bool = True) -> list[list]:
     out: list[list[str]] = []
     for e in entries:
-        who, content = spoken(e)
+        who, content = _spoken(e)
         if not who or e.get("isMeta"):
             continue
         text = _words(content)

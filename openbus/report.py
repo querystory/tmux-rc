@@ -61,7 +61,7 @@ def _agy_typed(path: Path) -> list[str] | None:
             return {}
     try:
         with path.open(encoding="utf-8", errors="replace") as f:
-            said = [transcript.spoken(e) for line in f
+            said = [transcript._spoken(e) for line in f  # noqa: SLF001 - one reading of a record
                     if '"USER_INPUT"' in line and isinstance(e := record(line), dict)]
     except OSError:
         return None
