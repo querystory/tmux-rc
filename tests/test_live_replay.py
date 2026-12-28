@@ -8,6 +8,7 @@ marker comes off with it."""
 
 import asyncio
 import os
+import time
 
 import pytest
 
@@ -152,6 +153,8 @@ def test_a_pane_the_replay_snoozes_leaves_needs_you_until_its_deadline():
     flags = lambda: {p["pane_id"]: (p["needs_you"], p["snoozed"]) for p in fleet.digest()}  # noqa: E731
     assert flags()["%4"] == (True, False)
     fleet.panes["%4"]["snooze"] = {"until": None}  # until the question changes
+    assert flags()["%4"] == (False, True)
+    fleet.panes["%4"]["snooze"] = {"until": time.time() + 3600}  # an hour from now
     assert flags()["%4"] == (False, True)
     fleet.panes["%4"]["snooze"] = {"until": 1.0}  # long past
     assert flags()["%4"] == (True, False)
