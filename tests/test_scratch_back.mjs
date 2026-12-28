@@ -33,6 +33,11 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.tap("#close-viewer");
     },
     "its Back, after a reload": async (page) => { await page.reload(); await reading(page); await page.tap("#close-viewer"); } };
+  const noNav = (p) => p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); }); // a browser without the Navigation API
+  const openRestore = async (page) => { // by its button, as the list shows an offer
+    await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+    await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+  };
   const pin = async (page) => { await page.waitForSelector("#pin-checkout-variants", { state: "attached" }); await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); };
   const left = async (page, hash) => { await reading(page, false); await page.waitForFunction((h) => location.hash === h, hash); };
   try {
@@ -44,7 +49,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.context().close();
     });
     await t.test("its Back, without the Navigation API", async () => {
-      const page = await open(PANE, (p) => p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); }));
+      const page = await open(PANE, (p) => noNav(p));
       const before = await tap(page);
       await page.tap("#close-viewer"); await left(page, before.hash);
       assert.deepEqual(await at(page), before);
@@ -73,14 +78,12 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     for (const way of ["its Back", "the browser's Back", "the browser's Back, without the Navigation API, offline"]) await t.test(`a Restore offer spent under it leaves the page open, over the dashboard: ${way}`, async () => {
       let spent = false, offline = false;
       const page = await open("#view=dashboard", async (p) => {
-        if (way.includes("without")) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
+        if (way.includes("without")) await noNav(p);
         await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
         await p.route("**/api/restore", (route) => offline ? route.abort() : spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
       });
-      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
-      await page.evaluate(() => document.getElementById("restore").click());
-      await page.waitForFunction(() => location.hash === "#view=restore");
+      await openRestore(page);
       await pin(page); await frame(page).waitFor();
       spent = true; await refresh(page);
       await page.waitForFunction(() => location.hash.startsWith("#view=dashboard"));
@@ -94,13 +97,12 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     for (const nav of ["", ", without the Navigation API"]) await t.test(`a Restore offer spent after another view was opened from it turns into the dashboard, and Forward still reaches that view${nav}`, async () => {
       let spent = false;
       const page = await open(PANE, async (p) => {
-        if (nav) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
+        if (nav) await noNav(p);
         await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
         await p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
       });
-      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
-      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      await openRestore(page);
       await pin(page); await frame(page).waitFor();
       await page.evaluate(() => history.back()); await left(page, "#view=restore");
       await page.evaluate(() => document.getElementById("prs-tab").click()); await page.waitForFunction(() => location.hash === "#view=prs"); // drops the page ahead
@@ -113,7 +115,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     for (const way of ["its Back", "its Back, once its page moved, without the Navigation API"]) await t.test(`a page over a pane pauses its activity until it closes: ${way}`, async () => {
       let seq = 0, asked = 0;
       const page = await open(PANE, async (p) => {
-        if (way.endsWith("API")) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
+        if (way.endsWith("API")) await noNav(p);
         await edited((state) => ({ ...state, panes: state.panes.map((q) => q.pane_id === "%5" ? { ...q, events_seq: seq, headline: `Step ${seq}` } : q) }))(p);
       });
       await tap(page);
@@ -128,12 +130,11 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     for (const nav of ["", ", without the Navigation API"]) await t.test(`a Restore offer spent with nothing ahead goes Back to where Restore was opened${nav}`, async () => {
       let spent = false;
       const page = await open("#view=dashboard", async (p) => {
-        if (nav) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
+        if (nav) await noNav(p);
         await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
         await p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
       });
-      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
-      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      await openRestore(page);
       const length = await page.evaluate(() => history.length);
       spent = true; await refresh(page);
       await page.waitForFunction(() => location.hash === "#view=dashboard");
@@ -151,8 +152,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
         await p.route("**/api/restore", async (route) => { await hold; await route.continue().catch(() => {}); });
       });
-      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
-      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      await openRestore(page);
       await pin(page); await frame(page).waitFor();
       hold = new Promise((r) => { release = r; }); await page.reload(); await reading(page);
       await page.evaluate(() => history.back()); await left(page, "#view=restore"); // its reply held
@@ -187,11 +187,10 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     for (const nav of ["", ", without the Navigation API"]) await t.test(`a Restore offer spent while another site was open turns into the dashboard on the way Back${nav}`, async () => {
       let spent = false;
       const page = await open("#view=dashboard", async (p) => {
-        if (nav) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
+        if (nav) await noNav(p);
         await p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
       });
-      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
-      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      await openRestore(page);
       await page.goto("about:blank"); spent = true;
       await page.goBack();
       await page.waitForFunction(() => location.hash === "#view=dashboard"); // reloaded or from the cache: in place
@@ -201,8 +200,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     await t.test("a page back from the back/forward cache asks Restore again at once", async () => {
       let spent = false;
       const page = await open("#view=dashboard", (p) => p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue()));
-      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
-      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      await openRestore(page);
       spent = true;
       await page.evaluate(() => { dispatchEvent(new PageTransitionEvent("pagehide", { persisted: true })); dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })); });
       await page.waitForFunction(() => location.hash === "#view=dashboard", null, { timeout: 5000 }); // not at the next minute's recheck
