@@ -33,7 +33,7 @@ entries follow; the two lists have to agree on what is selectable, or the socket
 refuse the one pick the menu just offered.
 Only the newest GPT-Live is offered: 1.2 speaks the same session protocol as 1.1 at the same
 audio price, and OpenAI describes it as better at following instructions. Its live video is
-WebRTC only, so this WebSocket adapter does not use it.
+WebRTC only: [Dive mode](dive-mode.md) uses it, this WebSocket adapter does not.
 `TMUXRC_GPT_LIVE_VOICE` chooses the voice (default `marin`).
 `TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model; changing it requires explicit
 input/cached/output prices (see `.env.example`). This adapter reaches OpenAI directly —

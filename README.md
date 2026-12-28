@@ -80,7 +80,8 @@ digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
   terminal, tappable answers to its questions, and the keys a phone keyboard lacks.
 - **Talk to your fleet.** A plain-English summary of every pane, and a chat or voice
   conversation that relays your instructions and reports back
-  ([Live Mode](docs/design/live-mode.md)).
+  ([Live Mode](docs/design/live-mode.md)). In a [Dive](docs/design/dive-mode.md) the voice
+  works the whole desktop app itself while you watch from your phone.
 - **Reboot without losing your fleet.** Sessions, windows, splits and names come back, and
   each agent resumes its own conversation, in one tap
   ([below](#reboot-without-losing-your-fleet)).

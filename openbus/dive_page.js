@@ -59,7 +59,8 @@ globalThis.divePage ||= (() => {
   function find(id, name) {
     const known = byRef.get(id) || refuse(`${id} is not on this page now`), now = nameOf(known.el);
     if (!known.el.isConnected || !seen(known.el)) refuse(`${id} is gone`);
-    if (known.name !== null && lasting(name ?? known.name) !== lasting(now)) refuse(`${id} is "${now}", not "${flat(name ?? known.name)}"`);
+    // The step may give the start of a long name; the row must still be the one that was listed.
+    if (known.name !== null && (lasting(known.name) !== lasting(now) || !lasting(now).startsWith(lasting(name ?? "")))) refuse(`${id} is "${now}", not "${flat(name ?? known.name)}"`);
     return known.el;
   }
   // Where to point for a step on `id`, brought into view first; or why it can't be done.
