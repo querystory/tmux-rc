@@ -9,10 +9,11 @@ const source = html.slice(html.indexOf("let asking ="), html.indexOf("setInterva
 test("one check at a time, given up on after a minute, whose late answer still reloads", () => {
   const asks = []; let now = 1e6, reloads = 0;
   class Image { constructor() { asks.push(this); } }
-  const check = new Function("Image", "Date", "document", "location", "box", "root", "archived", `${source}; return check;`)(
-    Image, { now: () => now }, { visibilityState: "visible" }, { reload: () => reloads++ }, { value: "" }, { classList: { contains: () => false } }, false);
+  const check = new Function("Image", "Date", "document", "location", "box", "root", "archived", "from", `${source}; return check;`)(
+    Image, { now: () => now }, { visibilityState: "visible" }, { reload: () => reloads++ }, { value: "" }, { classList: { contains: () => false } }, false, "%5");
   check(); now += 5000; check();
   assert.equal(asks.length, 1); // unanswered: no second
+  assert.match(asks[0].src, /^\.\/\?pane=%255&seen=/); // opened on a pane: its check says which
   now += 60000; check();
   assert.equal(asks.length, 2); // given up on
   asks[0].onload();
