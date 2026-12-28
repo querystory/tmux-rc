@@ -922,20 +922,20 @@ def _options(shown: list[tuple[bool, str, int, int]]) -> list[tuple[bool, str, s
     """The `_drawn_row`s opening on the marker or on a number ("3. Dark") no deeper than the
     row above: (marked, the number or "", its text after the number, and the screen column
     that text starts at). Rows indented past the option's start go on it: one starting at
-    its text's column wraps the text on, one starting elsewhere (and all after it) is a
-    description, left out. A blank row or a shallower one ends it."""
+    its text's column wraps the text on, one starting elsewhere or on a marker (and all
+    after it) is a description, left out. A blank row or a shallower one ends it."""
     found, start, described = [], None, False
     for marked, row, ink, col in shown:
         num, dot, rest = row.partition(". ")
         if not (dot and len(num) <= 3 and num.isascii() and num.isdigit()):  # rows 1 to 999
             num, rest = "", row
         inside = row and start is not None and col > start
-        if marked or (num and not inside):
+        if (marked or num) and not inside:
             found.append((marked, num, rest.lstrip(), col + len(row) - len(rest.lstrip())))
             start, described = col if num else ink, False
         elif inside:
             last = found[-1]
-            described = described or col != last[3]
+            described = described or marked or col != last[3]
             if not described:
                 found[-1] = (*last[:2], f"{last[2]}\n{row}", last[3])
         else:
@@ -1633,7 +1633,7 @@ def classify(  # noqa: PLR0913
         shown = [_drawn_row(r) for r in tail.split("\n")]
         options = _options(shown)
         drawn = [o for o in options if o[1]]
-        markers = sum(m for m, *_ in shown)
+        markers = sum(o[0] for o in options)
         one = next((o for o in options if o[0]), None) if markers == 1 else None
         mark = next((i for i, o in enumerate(drawn) if o is one), None) if [
             o[1] for o in drawn] == [str(i) for i in range(1, len(drawn) + 1)] else None

@@ -428,6 +428,15 @@ CASES = [
         {"sent": ["six", "Enter"], "selected": 5, "notes": []},
     ),
     (
+        # The marker is on row 1 though the model read no row: far, so searched for, and a
+        # search the list ignores ends it, with no arrows sent after.
+        "an ignored search on a numbered picker sends nothing more",
+        {"options": SIX, "selected": 0, "misread": None, "numbered": True, "keymap": FULL_KM,
+         "reads": True},
+        "six", 5,
+        {"sent": ["six"], "selected": 0, "notes": 1},
+    ),
+    (
         "the row the marker is on already is committed with Enter alone",
         {"options": SIX, "selected": 3, "misread": 1, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True},

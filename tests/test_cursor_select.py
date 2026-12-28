@@ -265,6 +265,8 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     assert "picker" not in _cursor(fast, "Pick one", ["Fast", "Slow"], 1, CODEX_PANE)
     lone = "  Pick one\n\n› 1. Fast    Runs in the background\n  2. Slow\n\n  enter"
     assert "picker" in _cursor(lone, "Pick one", ["Fast", "Slow"], 0, CODEX_PANE)
+    quoted = "  Pick one\n\n› 1. Preview\n     › example output\n  2. Skip\n\n  enter"
+    assert _cursor(quoted, "Pick one", ["Preview", "Skip"], 0, CODEX_PANE)["pointed"] == 0
     hundred = "  Pick one\n\n  99. Birch\n› 100. Cedar\n\n  enter"
     assert "picker" in _cursor(hundred, "Pick one", ["Birch", "Cedar"], 1, CODEX_PANE)
     assert "picker" in _cursor(ROAST, asked, rows[1:], 1, CODEX_PANE)
