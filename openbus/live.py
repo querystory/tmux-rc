@@ -180,6 +180,7 @@ class _Meter:
         self.seen: set[int] = set()  # the numbers of those the model was shown with their marks
         self.saw: frozenset[int] | None = None  # those the reply making a call was shown
         self.echoes: deque[str] = deque(maxlen=50)  # hints a provider may caption as speech
+        self.typed: set[int] = set()  # the numbers of lines they typed, which no hint echoes
         self.speaking: int | None = None  # the index of their spoken line still captioning
         self.spoke = 0.0  # when the user last said something (monotonic)
         self.started = time.monotonic()
@@ -201,6 +202,8 @@ class _Meter:
         provider marks a new one (`new`), else goes on its own line, past any typed since."""
         if typed or new or self.speaking is None:
             self.said.append(words)
+            if typed:
+                self.typed.add(len(self.said))
             self.speaking = self.speaking if typed else len(self.said) - 1
         else:
             self.said[self.speaking] += words
@@ -211,10 +214,11 @@ class _Meter:
         `said` from, and their numbers: whoever shows them adds those to `seen`."""
         marked, size = [], 0
         for n in range(len(self.said), start, -1):
-            marked.insert(0, (n, f"{relay.mark(n)}: {_flat(self.said[n - 1])}"))
-            size += len(marked[0][1])
-            if size > SAID_CHARS:
+            line = f"{relay.mark(n)}: {_flat(self.said[n - 1])}"
+            size += len(line) + 1
+            if marked and size > SAID_CHARS:  # the newest goes, whatever its length
                 break
+            marked.insert(0, (n, line))
         return "\n".join(line for _, line in marked), [n for n, _ in marked]
 
     def show(self, start: int = 0) -> str:
@@ -1124,7 +1128,7 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
     if said is None and not (isinstance(text, str) and text.lstrip().startswith("From the user")):
         return fc, None
     seen = meter.seen if meter.saw is None else meter.saw
-    if text or len(meter.said) not in seen or said not in {relay.mark(n) for n in seen}:
+    if text or len(meter.said) not in seen or said not in [relay.mark(n) for n in seen]:
         return fc, {"status": "rejected", "reason": (
             "the model's own words under the user's label" if text else
             "said names no line you were shown, or they said more since") + "; give said alone, "
@@ -1139,8 +1143,8 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
         _pane_name(d, digest), d.get("label"), d.get("title"), d.get("window_name"),
         *(f"{pr['repo']}#{pr['number']}" for pr in d.get("prs") or ()))]
     hints = "\n".join(_flat(hint).casefold() for hint in meter.echoes)
-    lines = ["" if len(line) > ECHO_CHARS and _flat(line).casefold() in hints else line
-             for line in meter.said]
+    lines = ["" if n not in meter.typed and len(line) > ECHO_CHARS
+             and _flat(line).casefold() in hints else line for n, line in enumerate(meter.said, 1)]
     try:
         text = relay.message(lines, said, sees, [name for name in names if name])
     except relay.RelayError as e:
@@ -1879,6 +1883,7 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
     so audio and the user's lines a relay quotes (_quoted) keep arriving
     meanwhile; a typed turn's words are in before its calls, and its frames keep order."""
     meter.superseded = False  # a reconnect drops the turn it belonged to
+    meter.seen.clear()  # and the new connection has been shown none of the user's lines
     meter.answered = True
     me, turn, failed = asyncio.current_task(), None, []  # turn: its latest step, run in order
     steps: set[asyncio.Task] = set()  # every step not yet done: one not started can't pass on

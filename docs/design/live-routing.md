@@ -71,7 +71,7 @@ where a send leaves the daemon:
   were theirs. Now the user's caption lines are numbered (u1, u2, ...) in GPT-Live's
   backend instructions, and on typed turns; Gemini and OpenAI Realtime see spoken lines
   only in a refusal or before a typed turn, so a relay with spoken lines they have not seen
-  takes them two tries. The model names only the line to start from, and code sends everything
+  takes them two tries, or more while the captions lag. The model names only the line to start from, and code sends everything
   from there to the newest line, quoted, with the windows and PRs it points at named
   from the app's own list. A start and an end were tried in Dive: the model picked an
   end that dropped a closing "not today". Text the model writes under the user's label

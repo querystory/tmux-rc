@@ -116,7 +116,8 @@ def test_a_provider_drop_reconnects_with_a_fresh_prompt_and_replays_no_send():
                              [ASK, "anything else?"])
     assert len(trace.sends()) == 1 and len(trace.keys) == 2
     assert ("status", "reconnecting") in [(f["type"], f.get("status")) for f in trace.frames]
-    assert len(script.prompts) == 2 and script.heard == [f"u1: {ASK}", "u2: anything else?"]
+    assert len(script.prompts) == 2 and script.heard == [  # shown again on the new connection
+        f"u1: {ASK}", f"u1: {ASK}\nu2: anything else?"]
     assert trace.reply(2) == "Nothing more to send."
 
 

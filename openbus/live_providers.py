@@ -589,7 +589,6 @@ class _GeminiSession:
                     if sc.interrupted:
                         yield Event("interrupted")
                     if sc.turn_complete:
-                        fresh = True  # in case no caption said it was finished
                         yield Event("turn_complete")
 
 

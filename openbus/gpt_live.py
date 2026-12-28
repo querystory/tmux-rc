@@ -402,10 +402,11 @@ class Session:
                 role = "user" if kind == "session.input_transcript.delta" else "model"
                 start = event.get("start_ms", 0)
                 # Grouping (shown, and the user's lines); never a trigger for a tool.
-                new = start - self.caption_end.get(role, start) > 1500
+                gap = start - self.caption_end.get(role, start)
+                new = gap > 1500
                 self.caption_end[role] = event.get("end_ms", start)
-                if role == "user":
-                    self.meter.hear(event["delta"], new or self.handed)
+                if role == "user":  # after a handoff, any gap: a late word's rest has none
+                    self.meter.hear(event["delta"], new or (self.handed and gap > 0))
                     self.handed = False
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
@@ -448,7 +449,8 @@ class Session:
                                          text=self.replies.pop(delegation, ""))
                     if nk == "response.completed" and calls:
                         try:
-                            self.work.put_nowait((delegation, calls))
+                            saw = self.saw.pop(delegation, None)  # what its calls go by
+                            self.work.put_nowait((delegation, calls, saw))
                         except asyncio.QueueFull:
                             # Keep receiving voice while tools run; do not block
                             # the audio receiver or leave a long delayed-action queue.
@@ -476,8 +478,7 @@ class Session:
 
     async def execute(self):
         while True:
-            delegation, calls = await self.work.get()
-            saw = self.saw.pop(delegation, None)
+            delegation, calls, saw = await self.work.get()
             for item in calls:
                 if self.closing:
                     return
@@ -545,6 +546,7 @@ async def run_session(browser, watcher, meter):
     async with _connect(key) as ws:
         session = Session(ws, browser, watcher, meter)
         session.fleet = fleet
+        meter.seen.clear()  # a new connection has been shown none of the user's lines yet
         session.instructions = instructions = session.prompt()[0]  # a reconnect keeps the lines
         await session.send(
             {
