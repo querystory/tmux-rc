@@ -384,8 +384,8 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
                  if d.get("snoozed") else "waiting, but not on the user")
     head = f"{_handle(d, digest)} — {state}"
     # Idle AGE, not just the state: "idle for 2d" and "idle for 40s" are different routing
-    # candidates: the prompt's targeting ladder has voice ask before typing into an
-    # unnamed window idle far longer than the user's others.
+    # candidates: the prompt counts an unnamed window idle far longer than the user's
+    # others as a guess, to ask about first.
     idle = d.get("idle_seconds")
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
