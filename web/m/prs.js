@@ -110,8 +110,8 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   const merge = (p) => p.head ? `merge ${p.url} with --match-head-commit ${p.head}, once you have checked the review that made it ready (an approval, a clean review round or a Copilot review) is of that commit, or of one it has since only merged its base into cleanly; if not, or its head has moved, stop and tell me` : `merge ${p.url} only once you have checked its head is the commit that was reviewed, or has since only merged its base in cleanly`;
   // With anything outstanding (pr-entry's list, drawn above the button) Merge becomes Merge anyway,
   // which says what the user saw and overrides, so its session doesn't stop on it. It pins the head
-  // the user saw, so none is offered before the head is known; nor where GitHub can't merge as is.
-  const anyway = (p) => p.head && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
+  // the user saw, so none is offered before the head is known; nor while GitHub and the clone are on two heads, nor where GitHub can't merge as is.
+  const anyway = (p) => p.head && !p.pushed && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
   const override = (p) => `merge ${p.url} with --match-head-commit ${p.head} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
   const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : p.people.length ? ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`] : null; // with no review yet, its move is Merge anyway
   // Not while the user holds it: nothing asks to merge a held PR until it is released (AGENTS.md).

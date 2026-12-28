@@ -6,8 +6,9 @@ import re
 
 import pytest
 
-from openbus import merge_nudge, pr_export, pr_github, pr_titles
+from openbus import merge_nudge, pr_export, pr_github, pr_titles, server
 from openbus.pr_github import FULL, LOOK, MISSING, SIGNED_OUT, GitHub
+from openbus.pull_requests import facts, status
 from tests.test_pull_requests import REPO, ROUND_TEXT, template, world  # noqa: F401 - fixtures
 
 SAM, QS = {"__typename": "User", "login": "sam"}, {"__typename": "Bot", "login": "qs-review"}
@@ -18,8 +19,11 @@ def pull(number, **over):
     return {"title": f"Bed {number}", "url": f"https://github.com/{REPO}/pull/{number}",
             "state": "OPEN", "isDraft": False, "createdAt": "2020-01-01T00:00:00Z",
             "updatedAt": "2020-01-02T00:00:00Z", "headRefOid": "", "headRefName": f"bed-{number}",
-            "baseRefName": "main", "additions": 5, "deletions": 1, "reviewDecision": None,
-            "author": SAM, "asked": [], "ci": "SUCCESS", "threads": [], "body": "",
+            "baseRefName": "main",
+            "baseRepository": {"defaultBranchRef": {"name": "main"}}, "additions": 5,
+            "deletions": 1, "reviewDecision": None, "author": SAM, "mergeable": "MERGEABLE",
+            "asked": [], "wrote": "2020-01-02T00:00:00Z", "ci": "SUCCESS", "threads": [],
+            "body": "",
             "comments": [], "reviews": [said(ROUND_TEXT)], "found": [], **over}
 
 
@@ -66,10 +70,10 @@ class Fake:
             more = len(nodes) > at + 100
             return {"nodes": nodes[at:at + 100],
                     "pageInfo": {"hasNextPage": more, "endCursor": str(at + 100)}}
-        return {**pr, "comments": {"nodes": pr["comments"]}, "reviews": page(pr["reviews"]),
+        return {**pr, "comments": page(pr["comments"]), "reviews": page(pr["reviews"]),
                 "reviewThreads": page([{"isResolved": r} for r in pr["threads"]]),
                 "reviewRequests": {"nodes": [{"requestedReviewer": a} for a in pr["asked"]]},
-                "commits": {"nodes": [{"commit": {
+                "commits": {"nodes": [{"commit": {"committedDate": pr["wrote"],
                     "statusCheckRollup": pr["ci"] and {"state": pr["ci"]}}}]}}
 
 
@@ -125,11 +129,14 @@ def page(world, gh, monkeypatch):  # noqa: F811 - the fixture
         ROUND_TEXT.replace("P1 0", "P1 1"))]}, "fix", "isn't clean"),
     ({"reviewDecision": "APPROVED", "reviews": [said("", {**SAM, "login": "ana"}, "APPROVED")]},
      "ready", "approved by ana"),
-    ({"headRefOid": "f" * 40}, "wait", "just pushed to")])
+    ({"headRefOid": "f" * 40}, "wait", "just pushed to"),
+    ({"ci": "PENDING", "reviews": [said("", {**SAM, "login": "ana"}, at="2020-01-01T00:00:00Z")]},
+     "wait", "CI is still running")])
 def test_the_page_works_with_gh_alone(page, over, state, why):
     page.gh.prs[1].update(over)
     card = page.look()[1]
     assert (card["title"], card["state"]) == ("Bed 1", state) and why in card["why"]
+    assert card["pushed"] is ("headRefOid" in over)  # then no merge is offered
     answer = page.client.get("/api/prs").json()
     assert answer["failed"] == "" and answer["read_at"] == page.gh.now
 
@@ -209,16 +216,21 @@ def test_reviews_are_read_again_only_when_it_changed_and_a_merged_one_never(page
     page.gh.now += 1e6
     page.look()
     assert len(page.gh.queries) == 7
+    states, page.states = page.states, []
+    page.board.export.look_up(set())
+    page.states = states
+    assert page.look() == {} and len(page.gh.queries) == 8  # listed again: known merged again
 
 
 def test_the_last_of_the_allowance_is_left_to_the_user(page):
-    page.gh.remaining = 40
     assert page.look()[1]["state"] == "ready"
+    page.gh.prs[1]["updatedAt"] = "2020-01-03T00:00:00Z"
+    asked, page.gh.remaining = len(page.gh.queries), 40
+    for _ in range(9):
+        page.gh.now += LOOK
+        assert page.look()[1]["state"] == "ready"  # as last read whole
     assert page.client.get("/api/prs").json()["failed"] == FULL
-    page.gh.now += 10 * LOOK
-    asked = len(page.gh.queries)
-    page.look()
-    assert len(page.gh.queries) == asked
+    assert len(page.gh.queries) == asked + 1  # the reply that said so is the last
     page.gh.now, page.gh.remaining = 1.9e9, 4000  # past its reset
     page.look()
     assert page.client.get("/api/prs").json()["failed"] == ""
@@ -232,6 +244,35 @@ def test_a_number_that_is_none_goes_and_one_out_of_sight_says_so(page):
     got = page.look()
     assert sorted(got) == [1, 5] and "can't see this repository" in got[5]["why"]
     assert (got[1]["state"], got[1]["ci"]) == ("ready", "unread")
+
+
+def test_with_no_clone_github_says_what_git_would(gh):
+    gh.prs[1] = pull(1, reviews=[], headRefOid="c9", wrote="2030-01-01T00:00:00Z", comments=[
+        *[{"author": SAM, "body": "Nice."}] * 100,
+        {"author": QS, "body": f"{pr_export.CI_SHOTS}\n| shot | changed |\n|---|---|\n"
+                               "| beds | 9% |"}])
+    source = GitHub()
+    source.look_up({KEY, (REPO, 2 ** 31)})  # one no query can carry
+    assert source.ruled_out(REPO, 2 ** 31) and source.failed == ""
+    f = facts(source.prs[KEY], None)
+    assert (f["head"], f["moved"], *status(f)) == ("c9", ["beds"], "call", "CI passed, no review")
+    assert f["since"] == pr_export.when("2030-01-01T00:00:00Z")
+    for over, state in (({"mergeable": "CONFLICTING"}, "fix"), ({"baseRefName": "bed-2"}, "wait")):
+        gh.prs[1].update(over)
+        gh.now += LOOK
+        source.look_up({KEY})
+        assert status(facts(source.prs[KEY], None))[0] == state
+        gh.prs[1] |= {"mergeable": "MERGEABLE"}
+
+
+def test_a_nudge_weighs_what_its_own_look_found(page, monkeypatch):
+    checked = []
+    monkeypatch.setattr(server.app.state.nudge, "check", checked.append)
+    assert page.look()[1]["state"] == "ready"
+    page.gh.prs[1]["ci"], page.board._looked = "FAILURE", 0.0
+    page.gh.now += LOOK
+    server._nudge()
+    assert [p["state"] for p in checked[0]["prs"]] == ["fix"]
 
 
 def test_what_is_too_much_for_one_reply_is_asked_in_smaller_ones(gh):

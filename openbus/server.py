@@ -1015,15 +1015,18 @@ def _adc_launcher(command: str) -> bool:
     return google_quota.adc("antigravity", env) and Path((rest or [""])[0]).name == "agy"
 
 
+def _nudge() -> None:
+    get_prs()  # maybe nobody looked since: this starts a look, and what it finds is weighed
+    app.state.pr_board.settle()
+    app.state.nudge.check(get_prs())
+
+
 async def _nudging() -> None:
     """The merge nudge's look at the Ready list (merge_nudge.py): reading it keeps it fresh."""
     while True:
         await asyncio.sleep(app.state.pr_board.export.nudge)
         try:
-            if app.state.pr_board.export.nudge > merge_nudge.EVERY:  # maybe nobody looked since
-                await asyncio.to_thread(get_prs)
-                await asyncio.sleep(60)
-            await asyncio.to_thread(lambda: app.state.nudge.check(get_prs()))
+            await asyncio.to_thread(_nudge)
         except Exception:
             logger.warning("merge nudge failed", exc_info=True)
 

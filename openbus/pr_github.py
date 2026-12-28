@@ -30,12 +30,15 @@ SIGNED_OUT = "GitHub CLI isn't signed in. On the machine tmux-rc runs on, run: g
 
 # Read every time: resolving a thread or finishing a check may not count as an update.
 _NOW = """title url state isDraft createdAt updatedAt headRefOid headRefName baseRefName additions
- deletions reviewDecision author { __typename login } reviewRequests(first: 100) { nodes {
+ deletions reviewDecision mergeable author { __typename login }
+ baseRepository { defaultBranchRef { name } } reviewRequests(first: 100) { nodes {
  requestedReviewer { __typename ... on User { login } ... on Bot { login } } } }
- commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }"""
+ commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }"""
 _THREADS = "reviewThreads(first: 100%s) { pageInfo { hasNextPage endCursor } nodes { isResolved } }"
-# Read when the PR has changed. CI posts its screenshot comment early and edits it in place.
-_SAID = "body comments(first: 30) { nodes { author { __typename login } body } }"
+# Read when the PR has changed.
+_COMMENTS = """comments(first: 100%s) { pageInfo { hasNextPage endCursor } nodes {
+ body author { __typename login } } }"""
+_SAID = "body " + _COMMENTS % ""
 _REVIEWS = """reviews(first: 100%s) { pageInfo { hasNextPage endCursor } nodes {
  id state submittedAt body author { __typename login } } }"""
 _FOUND = """node(id: %s) { ... on PullRequestReview { comments(first: 100) { nodes {
@@ -77,6 +80,11 @@ class GitHub:
         now, self.asked = time.time(), refs
         self.prs = {k: row for k, row in self.prs.items() if k in refs}
         self._said = {k: said for k, said in self._said.items() if k in refs}
+        self._due = {k: at for k, at in self._due.items() if k in refs}  # one that returns is read
+        for key in refs:
+            if key[1] >= 2 ** 31:  # no number GitHub takes: one would fail the whole request
+                self._none.add(key)
+                self._due[key] = math.inf
         self._left &= refs
         if not refs:
             self.failed = ""
@@ -93,7 +101,7 @@ class GitHub:
             self.failed = FULL if self._full else left if self._left else ""
         except _UnreadError as e:
             self.failed, self._tries = str(e), self._tries + 1
-            self._wait = now + (60 if self.failed in (MISSING, SIGNED_OUT)
+            self._wait = self._full or now + (60 if self.failed in (MISSING, SIGNED_OUT)
                                 else min(30 * 2 ** self._tries, 1800))
         if self.failed and self.failed != was:  # once, not at each look while it lasts
             logger.warning("pull requests: %s", self.failed)
@@ -170,16 +178,23 @@ class GitHub:
         """What the reviews and comments of each come to, less those whose latest round's
         findings, the only ones shown, can't be read."""
         out, last = {}, []
+        def shots(pr: dict) -> list[str]: return [
+            c["body"] for c in pr["comments"]["nodes"]
+            if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
+        long = [k for k, pr in prs.items()
+                if pr["comments"]["pageInfo"]["hasNextPage"] and not shots(pr)]
+        rest = self._whole(long, "", _COMMENTS, 10)
         for key, pr in prs.items():
+            if key in long and key not in rest:
+                continue
+            ci = shots(rest.get(key, pr))
             author = _login(got[key]["author"])
             reviews = sorted(({"id": r["id"], **reviewed(
                 _login(r["author"]), r["state"], r["submittedAt"], r["body"])}
                 for r in pr["reviews"]["nodes"] if r["state"] != "PENDING"),  # the user's draft
                 key=lambda r: r["at"])
-            shots = [c["body"] for c in pr["comments"]["nodes"]
-                     if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
             out[key] = {"body": pr["body"], "reviews": reviews, "findings": [],
-                        "moved": moved(shots[-1]) if shots else None}
+                        "moved": moved(ci[-1]) if ci else None}
             last += [(key, r) for r in reviews
                      if r["round"] and (bot(r["who"]) or r["who"] == author)][-1:]
         for at in range(0, len(last), 10):
@@ -195,7 +210,8 @@ class GitHub:
         return out
 
     def _row(self, key: tuple[str, int], pr: dict) -> dict:
-        checks = [c["commit"]["statusCheckRollup"] for c in pr["commits"]["nodes"]]
+        tip = ([c["commit"] for c in pr["commits"]["nodes"]] or [{}])[-1]
+        main = ((pr["baseRepository"] or {}).get("defaultBranchRef") or {}).get("name")
         asked = [r["requestedReviewer"] or {} for r in pr["reviewRequests"]["nodes"]]
         said = self._said.get(key, (None, {"body": "", "reviews": [], "findings": [],
                                            "moved": None}))[1]
@@ -208,12 +224,19 @@ class GitHub:
             # A team's name takes a permission of its own to read, that it was asked doesn't.
             "asked": [_login(r) if r.get("login") else "a team" for r in asked],
             "decision": pr["reviewDecision"], "tip": pr["headRefOid"],
-            "ci": "unread" if pr["blind"] else CI.get(((checks or [None])[-1] or {}).get("state"),
-                                                      "unread"), **said}
+            # Local git says these three where there is a clone.
+            "wrote_at": when(tip.get("committedDate")),
+            "conflicts": pr["mergeable"] == "CONFLICTING",
+            "stacked": bool(main) and pr["baseRefName"] != main,
+            "ci": "unread" if pr["blind"] else CI.get(
+                (tip.get("statusCheckRollup") or {}).get("state"), "unread"), **said}
 
     def _ask(self, parts: list[str]) -> tuple[dict, list[dict]]:
         """GitHub's answers to `parts` and its errors: none of either when it didn't answer these,
-        as it may still answer others. _UnreadError when it would answer nothing."""
+        as it may still answer others. _UnreadError when it would answer nothing, or little is
+        left of the allowance."""
+        if self._full:
+            raise _UnreadError(FULL)
         if self.stopping.is_set():
             raise _UnreadError("stopping")
         reply = ask(parts, "rateLimit { remaining resetAt }", self.stopping)

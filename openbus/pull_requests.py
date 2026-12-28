@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 from pathlib import Path
 from threading import Event
 
@@ -61,6 +61,7 @@ def facts(row: dict, git: dict | None) -> dict:
     # Anyone can write the marker: a round is its app's, or the author's own run of it.
     rounds = [r for r in reviews if r["round"] and (bot(r["who"]) or r["who"] == author)]
     last = rounds[-1] if rounds else {"impact": None}
+    wrote_at = git["wrote_at"] if git else row.get("wrote_at", 0)
     copilot = [r for r in reviews if r["who"] == COPILOT]
     fix = bool(rounds) and covers(last) and last["fix"]  # the latest round, on these commits
     return {
@@ -80,12 +81,14 @@ def facts(row: dict, git: dict | None) -> dict:
             and abs(c["at"] - last["at"]) <= FINDINGS]} if rounds else None,
             "copilot": {"behind": behind(copilot[-1])} if copilot else None},
         # How long the user has been waited on: since anyone wrote or reviewed.
-        "since": max([row["opened_at"], git["wrote_at"] if git else 0]
-                     + [r["at"] for r in reviews]),
-        # With no clone to count by kind, GitHub's totals, and its head where it gave one.
+        "since": max([row["opened_at"], wrote_at] + [r["at"] for r in reviews]),
+        # GitHub and the clone are on two commits: what one says is not of the other's.
+        "pushed": bool(git) and row.get("tip", git["head"]) != git["head"],
+        # With no clone to count by kind, GitHub's totals, and the rest where it says.
         **(git or {"at": "", "head": row.get("tip", ""), "size": {"all": row["lines"]},
                    "files": [], "areas": [], "flags": [],
-                   "conflicts": False, "stacked": False}), "local": bool(git)}
+                   "conflicts": row.get("conflicts", False),
+                   "stacked": row.get("stacked", False)}), "local": bool(git)}
 
 
 def unlisted(repo: str, number: int, title: str | None = None, *, hidden: bool = False) -> dict:
@@ -111,9 +114,9 @@ def status(f: dict) -> tuple[str, str]:
     state, why = _status(f)
     if state == "ready" and f["threads"] is None:
         return "call", "over 100 review threads; can't tell if all are resolved"
-    if state in DECIDE and f["local"] and f.get("tip", f["head"]) != f["head"]:
-        return "wait", "just pushed to; its new commits are still being fetched"
-    if state == "ready" and f.get("ci") == "running":
+    if state in DECIDE and f.get("pushed"):
+        return "wait", "just pushed to; its new commits are still being read"
+    if state in DECIDE and f.get("ci") == "running":
         return "wait", "CI is still running"
     return state, why
 
@@ -240,7 +243,6 @@ class Board:
 
     def _look(self, states: list[dict], rows: list[dict]) -> None:
         try:
-            self._failed = ""
             tracked = {(key.partition("#")[0], int(key.partition("#")[2])): sid
                        for key, sid in load(self.store, {}).items()}
             for key, q in _refs(states).items():
@@ -262,6 +264,10 @@ class Board:
             logger.warning("pull requests: can't be read", exc_info=True)
             self._failed = "the pull requests can't be read"
         self._looked = time.time()
+
+    def settle(self) -> None:
+        """Wait for the look under way, if any."""
+        wait([self._looking] if self._looking else [])
 
     def diff(self, repo: str, number: int, at: str, path: str) -> dict | None:
         """A file's changed lines (patch): only of a PR kept here, and a file it changes."""
@@ -392,6 +398,7 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
                     "review": f.get("review"), "changes": changes(f, asked=True), "ci": f.get("ci"),
+                    "pushed": f.get("pushed", False),
                     **{k: f.get(k, False) for k in ("draft", "conflicts")},
                     # Not before the index was read: a lister would pass for its session.
                     **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])
