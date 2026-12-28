@@ -221,13 +221,13 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
         await p.route("**/api/panes/*/send", async (route) => {
           if (++sends === 1) await new Promise((done) => { release = done; stepped(); }); // the walk's first step, held
-          sel++; parsed++; await route.fulfill({ json: { ok: true } });
+          sel++; parsed++; await route.fulfill({ json: { ok: true, picker: `bed-${sel}` } }); // the screen the step made
         });
       });
       await page.click('#options button:has-text("East")');
-      await out; // the walk's first step is out
+      await Promise.race([out, page.waitForTimeout(10000).then(() => assert.fail("the walk sent no first step"))]);
       await pin(page); await frame(page).waitFor();
-      release(); await refresh(page); await page.waitForTimeout(2500); // a walk left going would send its next step within this
+      release(); await refresh(page); await page.waitForTimeout(5000); // a walk left going reads its step's frame and sends the next well within this
       assert.equal(sends, 1);
       await page.context().close();
     });
