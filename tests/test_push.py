@@ -1399,6 +1399,16 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     clock[0] += push.ASK_COOLDOWN_SECONDS + push.READY_QUIET_SECONDS
     settle(None, "t7")
     assert len(rig.payloads) == 4
+    # Its cooldown runs from when the ask left the screen, not from its push.
+    clock[0] += push.RATE_WINDOW_SECONDS
+    for minute in range(5):
+        settle(held(), f"t8-{minute}")
+        clock[0] += 60
+    for gone, pushes in ((push.ASK_COOLDOWN_SECONDS - 120, 5), (push.ASK_COOLDOWN_SECONDS, 6)):
+        rig.settle(waiting(held()), turn=f"gone{gone}", activity="working")
+        clock[0] += gone
+        settle(held(), f"back{gone}")
+        assert len(rig.payloads) == pushes
 
 
 def test_a_screen_s_turn_is_the_same_under_any_card_version_or_width(monkeypatch):
