@@ -381,7 +381,7 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
   const current = location.hash.slice(1);
   // Replaced, it is the app's move (a pane closed, an offer came): the page being read over it stays
   // open, and closing it shows this view, not the entry it was opened from.
-  const { open } = parseHash(current), reading = mode === "replace" && scratchUrl(open, location.href) ? open : null; // a page the viewer refused is no page
+  const reading = mode === "replace" && viewer.open && parseHash(current).open; // open now: not refused, nor closing
   if (reading) next = formatHash({ ...parseHash(next), open: reading });
   if (next !== current) {
     // A replaced entry keeps its state (a card's view stays "from its card"); a new screen starts bare.
