@@ -1934,9 +1934,10 @@ class Watcher:
         card, pid = (row or {}).get("card") or {}, pane.id
         state = card.get("state") if same else None
         current = card.get("version") == self._card_version
-        if state:  # an older parser's too: a new one's first reading of this screen, however
-            # it words the ask, is no new state, so it keeps the clock (_state_since_for)
-            self._state_key[pid] = self._pending_key(state) if current else (_REREAD, fp)
+        if state:  # an older parser's too: a new one's first reading of this screen in the
+            # same activity, however it words the ask, keeps the clock (_state_since_for)
+            self._state_key[pid] = (self._pending_key(state) if current
+                                    else (_REREAD, fp, state.get("activity")))
             self._state_since[pid] = min(row["idle_since"] or state.get("state_since") or now,
                                          now)
         if state and current:
@@ -2037,7 +2038,7 @@ class Watcher:
         if not self._parse_valid.get(pane_id) and state.get("activity") == "unknown":
             return self._state_since.setdefault(pane_id, now)
         key, held = self._pending_key(state), self._state_key.get(pane_id)
-        if held == (_REREAD, self._seen_fp.get(pane_id)):  # see _restore
+        if held == (_REREAD, self._seen_fp.get(pane_id), state.get("activity")):  # _restore
             self._state_key[pane_id] = key
         elif held != key:
             # Restart amnesia (#129): these clocks live in daemon memory, so a restart

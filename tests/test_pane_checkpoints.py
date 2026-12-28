@@ -130,6 +130,16 @@ def test_a_card_version_bump_keeps_the_clocks_and_prs(monkeypatch, tmp_path, bum
     assert card(w)["state_since"] == 20_000.0
 
 
+def test_a_card_version_bump_that_reads_another_activity_restarts_the_clock(monkeypatch,
+                                                                              tmp_path):
+    db = tmp_path / "h.db"
+    daemon(monkeypatch, db)
+    monkeypatch.setattr(W, "CARD_VERSION", W.CARD_VERSION + 1)
+    w, _ = daemon(monkeypatch, db, now=20_000.0, activity="19000",
+                  parsed={"activity": "waiting", "question": {"prompt": "Run the suite?"}})
+    assert card(w)["state_since"] == 20_000.0
+
+
 @pytest.mark.parametrize("state", ["idle", "waiting"])
 def test_a_failed_first_read_leaves_the_restored_clock(monkeypatch, tmp_path, state):
     """The new parser's first reads fail (a timeout): they are no reading, so the retry
