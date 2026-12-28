@@ -170,6 +170,6 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     if (!data?.complete) for (const ms of due) setTimeout(repaint, ms); // to ask again when each is due
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
-  const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
+  const forget = () => { for (const had of known.values()) Object.assign(had, { until: 0, by: null }); repaint(); }; // and drop what was asked before
   return { paint, at, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
 }

@@ -133,9 +133,10 @@ test("an answer to an ask made before a forget doesn't overwrite the newer one",
   const entries = setupPrEntries({ repaint() {}, request: () => new Promise((done) => pending.push(done)) });
   const settle = () => new Promise((done) => setTimeout(done, 10));
   entries.at(link); await settle();
-  entries.forget(); entries.at(link); await settle(); // a merge sent: asked again
-  pending[1]({ prs: [pr("merging")], states: {}, complete: true }); await settle();
+  entries.forget(); // a merge sent, and the old answer comes before anything asks again
   pending[0]({ prs: [pr("ready")], states: {}, complete: true }); await settle();
+  assert.equal(entries.at(link), undefined); await settle();
+  pending[1]({ prs: [pr("merging")], states: {}, complete: true }); await settle();
   assert.equal(entries.at(link).state, "merging");
 });
 
