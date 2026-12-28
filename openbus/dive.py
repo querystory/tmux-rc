@@ -883,9 +883,9 @@ class Dive:
         while len(reads) < 8 and (len(reads) < 2 or reads[-1] != reads[-2]):
             await asyncio.sleep(0.25)
             with suppress(StepError):
-                now = await self._run(self.ui, "document.documentElement.matches("
-                                      "'.booted:not(.unstyled)')") and await self.look()
-                reads = [*reads, now] if now else []
+                now = await self.look()  # checked after, as it may be reloading
+                reads = [*reads, now] if await self._run(
+                    self.ui, "document.documentElement.matches('.booted:not(.unstyled)')") else []
 
     async def _meant(self, step: dict, frames: list[str]) -> tuple[tuple[int, str], str]:
         """The control a step is for, what it is called, and its frame: the one with its number,

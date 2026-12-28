@@ -354,7 +354,7 @@ def test_a_browser_that_never_shows_the_app_is_a_failed_start(monkeypatch):
     monkeypatch.setattr(D, "LOAD_SECONDS", 0.5)
     monkeypatch.setattr(D.Dive, "_page", stuck)
     with pytest.raises(D.live_providers.Unreachable, match="could not load"):
-        asyncio.run(go())
+        asyncio.run(asyncio.wait_for(go(), 10))
 
 
 def test_no_phone_is_told_it_listens_before_sound_and_picture_connect(tmp_path):

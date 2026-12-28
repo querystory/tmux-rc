@@ -337,10 +337,10 @@ def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet()
     assert shot == [1]
 
 
-@pytest.mark.parametrize("screens", ["aabb", "abcdefghi"])  # the second never holds still
+@pytest.mark.parametrize("screens", ["xaabb", "xaabcdefghi"])  # the second never holds still
 def test_a_dive_is_ready_once_the_app_has_started_and_been_read(screens):
     dive, reads, says = D.Dive(None), [], iter(screens)
-    started = iter([False, True, False, *[True] * 9])
+    started = iter([False, True, False, *[True] * 8])
 
     async def run(*_):
         return next(started)
