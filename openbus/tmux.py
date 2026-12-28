@@ -2028,7 +2028,7 @@ def click(pane_id: str, from_bottom: int, col: int, *,
         if old:  # its frame unchanged, this screen the end of it, and no link to shift columns
             visible = _materialize_links(physical)
             fresh = (frame_id(*old) == expected_frame and f"\n{old[0]}".endswith(f"\n{visible}")
-                     and "](" not in _ANSI.sub("", _materialize_links(tapped)))
+                     and not _md_link_tail(_ANSI.sub("", _materialize_links(tapped))))
         else:
             fresh = (_ANSI.sub("", _materialize_links(tapped)) == expected_text
                      and _ANSI.sub("", tapped) == expected_shown)
@@ -2038,6 +2038,12 @@ def click(pane_id: str, from_bottom: int, col: int, *,
         check_pane(pane_id, expected_pid)
         _report(pane_id, f"\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m")
         return True
+
+
+def _md_link_tail(text: str) -> bool:
+    """Whether `text` holds the "](http(s)://" the phone renders as a link, label only."""
+    low = text.lower()
+    return "](http://" in low or "](https://" in low
 
 
 def _report(pane_id: str, seq: str) -> None:

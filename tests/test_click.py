@@ -285,6 +285,7 @@ def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, row, shown):
     ("\n\n", "old output\n", False),  # history above a blank screen is no screen row
     ("menu\nx \x1b]8;;https://example.org/a(1)\x07Guide\x1b]8;;\x07 [A][B]", "", False),
     ("menu\nx [Guide]\x1b[34m(https://example.org) [A][B]", "", False),  # a styled literal one
+    ("menu\nhandlers[key](event) [A]\n", "", True),  # no link: shown as it is
 ])
 def test_an_older_tab_clicks_only_its_unchanged_frame(monkeypatch, screen, history, fresh):
     # A tab opened before this daemon names only its frame. It cannot say how it showed a
