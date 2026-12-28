@@ -168,9 +168,12 @@ def _invalid(every: list) -> str | None:
         own = c.get("panes", [])
         if not isinstance(own, list):
             return f"case {name}: panes must be a list of panes"
-        if bad := next((p for p in own if not _pane(p)), None):
-            return (f"case {name}: panes must each have a pane_id, text for a screen and a "
-                    f"snooze.until that renders as a time; {bad!r:.80} does not")
+        for p in own:
+            if not _pane(p):
+                d = p if isinstance(p, dict) else {}
+                return (f"case {name}: panes must each have a pane_id, text for a screen and a "
+                        f"snooze.until that renders as a time; pane {d.get('pane_id')!r} "
+                        f"(snooze {d.get('snooze')!r:.40}) does not")
         known = panes | {p["pane_id"] for p in own}  # a case's own panes replay too
         for n, t in enumerate(c["turns"], 1):
             where = f"case {name}, turn {n}"
