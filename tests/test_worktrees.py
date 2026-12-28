@@ -43,9 +43,23 @@ def test_a_failed_git_listing_keeps_the_previous_rows(monkeypatch):
     assert scan(["/wt/drift/src"], Event(), before) == before[:1]
 
 
+def test_a_path_listed_now_is_not_also_kept_from_a_failed_listing(monkeypatch, tmp_path):
+    path = str(tmp_path)  # moved from repository a, whose listing fails, to c
+
+    def git(*a):
+        if "rev-parse" in a:
+            return "/c/.git\n" if a[1] == path else None
+        return f"worktree {path}\nbranch refs/heads/new\n" if a[1] == "/c/.git" else None
+    monkeypatch.setattr(worktrees, "_git", git)
+    old = [{"key": "/a/.git", "repo": "a", "path": path, "branch": "old"},
+           {"key": "/a/.git", "repo": "a", "path": "/gone", "branch": "x"}]
+    rows = scan([path, "/gone/src"], Event(), old)
+    assert [(w["key"], w["path"]) for w in rows] == [("/c/.git", path), ("/a/.git", "/gone")]
+
+
 def test_holding_names_the_innermost_worktree():
     app, fix = ({"path": p} for p in ("/w/app", "/w/app/.worktrees/fix"))
-    places = by_path([app, fix, {"path": "/w/app", "kept": True}])  # a fresh row before a kept one
+    places = by_path([app, fix])
     assert holding(places, "/w/app/src") is app
     assert holding(places, "/w/app/.worktrees/fix/a") is fix
     assert holding(places, "/w/apple") is None
