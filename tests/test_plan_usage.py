@@ -8,7 +8,7 @@ import pytest
 from openbus import google_quota, plan_usage
 from openbus.history import History
 from openbus.plan_usage import PlanUsage, claude_samples, codex_samples, ended, project, read_codex
-from tests.helpers import jsonl
+from tests.helpers import codex_signed_in, jsonl
 
 NOW = datetime(2026, 10, 8, 12, tzinfo=UTC).timestamp()
 
@@ -254,6 +254,34 @@ def test_each_codex_home_is_its_own_account_before_and_after_it_logs(tmp_path):
     (demo / "sessions/2026/10/08/b.jsonl").write_text(json.dumps(_event(week(30))))
     usage.poll([], lambda _: None, now=NOW + 60)
     assert shown() == [([str(main)], None, [9.0]), ([str(demo)], None, [30.0])]
+
+
+def test_a_codex_meter_follows_the_login_not_its_home(tmp_path):
+    main, demo = tmp_path / ".codex", tmp_path / ".codex-demo"
+    logs = {}  # home -> its latest reading, as read_codex would find it
+
+    def log(home, pct, t):
+        logs[home] = [{"window": "7d", "seconds": 604800, "t": t, "pct": pct,
+                       "resets_at": NOW + 86400}]
+    usage = PlanUsage(History(tmp_path / "h.sqlite3"), read=lambda home: logs.get(home, []),
+                      profiles=lambda: [("codex", main), ("codex", demo)])
+    shown = lambda now: [(a["dirs"], [w["pct"] for w in a["windows"]])  # noqa: E731
+                         for a in usage.report(now=now)]
+    # Two homes on one login are one meter, at the newest reading of either.
+    codex_signed_in(main, "user-a", "ws-1", at=NOW - 100)
+    codex_signed_in(demo, "user-a", "ws-1", at=NOW - 100)
+    log(main, 100.0, NOW - 50)
+    log(demo, 90.0, NOW - 10)
+    usage.poll([], lambda _: None, now=NOW)
+    assert shown(NOW) == [([str(main), str(demo)], [90.0])]
+    # ~/.codex signs in to another login: it starts its own meter, empty until it logs a
+    # turn, rather than carrying the last login's 90% on (or its own old 100%).
+    codex_signed_in(main, "user-b", "ws-2", at=NOW + 10)
+    usage.poll([], lambda _: None, now=NOW + 20)
+    assert shown(NOW + 20) == [([str(main)], []), ([str(demo)], [90.0])]
+    log(main, 19.0, NOW + 30)
+    usage.poll([], lambda _: None, now=NOW + 40)
+    assert shown(NOW + 40) == [([str(main)], [19.0]), ([str(demo)], [90.0])]
 
 
 def test_a_redirect_never_carries_the_token():

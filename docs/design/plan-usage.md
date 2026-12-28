@@ -254,9 +254,14 @@ request:
 - **Claude** is keyed by `oauthAccount.accountUuid` from the config's `.claude.json`
   (inside an overridden config dir, else `~/.claude.json`). Two config dirs logged into
   one account collapse to one row.
-- **Codex** is keyed by its home directory. Its
-  account id lives only inside `auth.json`'s tokens, and keeping the Codex path entirely
-  credential-free was worth more than merging the rare case of two homes on one login.
+- **Codex** is keyed by its login: a digest of the user and workspace ids in `auth.json`'s
+  id_token, read for those two claims alone. It was keyed by its home at first, to keep the
+  Codex path away from the file holding its tokens, but a home changes hands: when
+  `~/.codex` was signed in to another login, that login's readings carried on the old
+  one's line, so a full meter seemed to fall to 19%, while two homes on one login showed
+  as two meters. Homes on one login now fold into one meter with the newest reading, and
+  a reading logged before a home's `auth.json` was last written is dropped, since it may
+  be the previous login's. A keyring login has no readable id, so its home still names it.
 
 **omp** can sign in to a Claude plan too, and its use counts against the same 5h and 7d as
 Claude Code's. Without it, an account used only from omp panes read as idle, so the strip

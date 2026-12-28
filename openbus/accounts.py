@@ -99,15 +99,17 @@ def tilde(path: str) -> str:
 
 def identity(provider: str, config: Path, codex_says: bool = False) -> dict | None:
     """Who is signed in to this dir, from non-secret files only; None when nobody is.
-    Codex keeps no such file, so only its login's presence is checked, never read: its
-    auth.json, else what `codex login status` said (codex_says, asked by the caller). agy's
+    Codex keeps no such file: it is signed in when its auth.json exists, else when `codex
+    login status` said so (codex_says, asked by the caller), and its key is a digest of the
+    ids in that auth.json (plan_usage.codex_login). agy's
     is its login's email, from the same store its meter reads (google_quota)."""
     if provider == "antigravity":
         email = (google_quota.agy_login_at(config) or {}).get("email")
         return email and {"who": email, "plan": "", "_key": [email]}
     if provider == "codex":
         signed_in = (config / "auth.json").exists() or codex_says
-        return {"who": "", "plan": ""} if signed_in else None
+        key = plan_usage.codex_login(config)
+        return {"who": "", "plan": "", "_key": key and [key]} if signed_in else None
     account = plan_usage.oauth_account(config, plan_usage.env_for("claude", config))
     if not account.get("accountUuid"):
         return None

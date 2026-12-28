@@ -1,9 +1,10 @@
 """Claude and Codex plan limits: how much of each account's 5h and 7d windows is used.
 
-One account per config dir: a pane's agent reads CLAUDE_CONFIG_DIR or CODEX_HOME (else
-HOME) from its environment, so two panes may draw on two plans. Codex writes its limits
-into its own session logs, so reading them needs no credential. Claude publishes them
-only through an undocumented OAuth endpoint, polled at most every CLAUDE_TTL per account.
+One meter per login: a pane's agent reads CLAUDE_CONFIG_DIR or CODEX_HOME (else HOME) from
+its environment, so two panes may draw on two plans, and dirs on one login share a meter.
+Codex writes its limits into its own session logs, so reading them needs no token. Claude
+publishes them only through an undocumented OAuth endpoint, polled at most every CLAUDE_TTL
+per account.
 An omp pane counts toward the Claude accounts its omp profile is signed in to, as omp's own
 usage report names them. Antigravity CLI and Gemini CLI logins come from google_quota.
 See docs/design/plan-usage.md.
@@ -11,6 +12,8 @@ See docs/design/plan-usage.md.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import heapq
 import json
 import logging
@@ -270,6 +273,35 @@ def oauth_account(config: Path, env: dict) -> dict:
     return account if isinstance(account, dict) else {}
 
 
+def codex_login(config: Path) -> str | None:
+    """The Codex login in this dir, as a digest of its user and workspace ids; None for an
+    API key, a keyring login or anything unreadable. auth.json holds the tokens, so this
+    decodes the id_token's claims (unverified: they only name the login) for those two ids
+    and keeps only their digest. Both, like Claude's person plus organisation: a workspace
+    is shared by a team, and one person in two workspaces is two plans. No email: the user
+    id names the person and outlives an email change."""
+    with suppress(OSError, ValueError, AttributeError, TypeError, LookupError):
+        tokens = json.loads((config / "auth.json").read_text()).get("tokens") or {}
+        payload = tokens["id_token"].split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
+        login = claims.get("https://api.openai.com/auth") or {}
+        user = login.get("chatgpt_user_id") or login.get("user_id") or claims.get("sub")
+        account = tokens.get("account_id") or login.get("chatgpt_account_id")
+        if all(isinstance(x, str) and x for x in (user, account)):
+            return hashlib.sha256(f"codex:{user}:{account}".encode()).hexdigest()
+    return None
+
+
+def read_login(read, codex_home: Path) -> list[dict]:
+    """The home's latest limits, if logged since its login was written: an older event may
+    be another login's (a token refresh rewrites it too, so a meter can blank until the
+    next turn, which beats showing the last login's numbers)."""
+    with suppress(OSError):
+        since = (codex_home / "auth.json").stat().st_mtime
+        return [s for s in read(codex_home) if s["t"] >= since]
+    return read(codex_home)
+
+
 def token(config: Path, now: float) -> str:
     """The OAuth token of this config dir, read in-process only. An expired one raises rather
     than refreshing: Claude Code owns that file."""
@@ -387,8 +419,10 @@ class PlanUsage:
             panes, birth, [d for t, d in listed if t == "claude"], fresh=True)
         for tool, env, pane_id in sources:
             config = home(tool, env)
-            if tool == "codex":  # a home that has logged nothing yet reads "no data yet"
-                ident = config.is_dir() and {"key": str(config)}
+            if tool == "codex":  # keyed by its login, like Claude: a dir can change hands
+                # (a keyring login has no readable id: its dir stands in). A home that has
+                # logged nothing yet reads "no data yet".
+                ident = config.is_dir() and {"key": codex_login(config) or str(config)}
             else:
                 uuid = oauth_account(config, env).get("accountUuid")
                 ident = uuid and {"key": uuid}
@@ -419,7 +453,10 @@ class PlanUsage:
             account["error"] = self._errors.get((tool, key))
             try:
                 if tool == "codex":
-                    samples, account["error"] = self.read(account["homes"][0]), None
+                    # Homes on one login: the newest reading among them.
+                    samples = max((read_login(self.read, h) for h in account["homes"]),
+                                  key=lambda r: max((x["t"] for x in r), default=0))
+                    account["error"] = None
                 elif tool not in ENV:  # a Google login: at most every CLAUDE_TTL too
                     samples = []
                     if now - self._fetched.get(f"{tool} {key}", 0) >= CLAUDE_TTL:
