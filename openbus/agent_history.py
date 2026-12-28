@@ -171,9 +171,9 @@ def indexed(session_ids: list[str]) -> dict[str, dict]:
 def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> None:
     """Bring the index up to date with every transcript (of Codex's, every account the binary
     scans, or `codex_home` alone; of Claude's, those in `claude_home`, for a config dir it does
-    not look in unasked: scans): about a second cold, a fraction warm. Without Claude Code's hook installed, nothing else
-    refreshes it for hours, and a restore judged on it saw sessions from that morning as days
-    idle, or not at all."""
+    not look in unasked: scans): about a second cold, a fraction warm. Without Claude Code's hook
+    installed, nothing else refreshes it for hours, and a restore judged on it saw sessions from
+    that morning as days idle, or not at all."""
     exe = binary()
     if exe:
         try:  # a stale index judges worse, but must not fail the offer
