@@ -74,7 +74,7 @@ def main(argv=None) -> None:
         ap.error(f"no metrics log at {path}")
     with path.open(errors="replace") as lines:  # streamed: the ledger only grows
         days, per, unpriced = costs(lines, a.days, time.time())
-    print(f"{path}, last {a.days:g} days\n")
+    print(f"{path}, last {a.days:g} days: metered tokens only, not Gemini's cache storage\n")
     print(f"{'kind':<14}{'days':>6}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
     for kind, (n, c, seen) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
         print(f"{kind:<14}{seen:>6.1f}{n / seen:>11.0f}{c / n * 1000:>12.3f}"
@@ -85,8 +85,8 @@ def main(argv=None) -> None:
     print(f"{'total':<14}{days:>6.1f}{'':>23}{total:>10.2f}")
     if unpriced:
         print(f"\nsome calls unpriced, so the total is off: {', '.join(sorted(unpriced))} (a "
-              "compatible endpoint's tokens log at $0 unless both TMUXRC_IN_PER_M and "
-              "TMUXRC_OUT_PER_M are set, a Gemini model unless openbus/llm.py lists its price, "
+              "compatible endpoint's input or output logs at $0 while TMUXRC_IN_PER_M or "
+              "TMUXRC_OUT_PER_M is unset, a Gemini model unless openbus/llm.py lists its price, "
               "a Live Mode model without its own rates is at Gemini 2.5's)")
     if a.like:
         if a.like not in per:

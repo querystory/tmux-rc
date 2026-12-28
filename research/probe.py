@@ -54,7 +54,8 @@ def _capture_ansi(pane_id: str) -> str:
 def _parse(parts, model: str | None = None) -> dict:
     """Run one parse and return quality + tokens + latency + cost estimate.
 
-    `model` defaults to the daemon's configured model, at the daemon's price; the
+    `model` defaults to this environment's TMUXRC_GEMINI_MODEL (else the built-in one) at
+    its TMUXRC_IN_PER_M/OUT_PER_M (else list): export the daemon's to match it. The
     head-to-head mode passes each id under test. Everything else (prompt, temp 0, JSON
     mime, out-token cost) matches the daemon's classify_text call so results are
     apples-to-apples with production."""
