@@ -88,7 +88,8 @@ def test_no_tmux_server_is_quiet_and_the_one_the_daemon_starts_has_it(tmp_path, 
     out = tmp_path / "env"
 
     async def start():
-        async with server.lifespan(server.app):
+        async with server.lifespan(server.app):  # and one started by hand, on a tick
+            assert server.app.state.watcher._on_server is server._advertise_scratch
             return tmux.new_session("work", str(tmp_path),
                                     ["sh", "-c", 'env > "$0"; exec sleep 30', str(out)])
 
