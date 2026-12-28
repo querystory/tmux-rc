@@ -1342,12 +1342,13 @@ def test_a_snooze_on_either_pane_showing_one_agent_alerts_once_as_it_ends(rig, s
                                                                           monkeypatch):
     both = showing_one_agent(rig)
     rig.settle(*both, scans=3)
-    store, save = rig.service.store, rig.service.store._save
-    if fails:  # the snooze's save fails once: memory still forgets, keep() saves it later
-        monkeypatch.setattr(store, "_save", MagicMock(side_effect=OSError("full")))
-    with pytest.raises(OSError) if fails else contextlib.nullcontext():
+    key = f"{snoozed}:{rig.watcher.births[snoozed]}"
+    with monkeypatch.context() as m, pytest.raises(OSError) if fails else contextlib.nullcontext():
+        if fails:  # the snooze's save fails: memory still forgets, and keep() saves it later
+            m.setattr(push.os, "replace", MagicMock(side_effect=OSError("full")))
         rig.service.forget_turn(snoozed, rig.watcher.births[snoozed])
-    monkeypatch.setattr(store, "_save", save)
+    rig.service.store.keep({f"{p}:{rig.watcher.births[p]}" for p in ("%1", "%2")})
+    assert key not in json.loads(rig.service.store.path.read_text())["turns"]
     # the other stays quiet meanwhile
     rig.settle(*(s for s in both if s["pane_id"] != snoozed), scans=3)
     assert len(rig.payloads) == 1
