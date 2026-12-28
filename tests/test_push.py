@@ -1284,6 +1284,14 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
         settle(held(command, ask=None), command)
     assert [p["actions"] for p in rig.payloads[8:]] == [[], []]
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # a plain wait offering another command
+    for command in ("! make tea", "! make coffee"):
+        rig.settle({**waiting(), "offers": [command]}, turn=command)
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # rows that differ past what the body fits
+    for tail in ("atlas", "globe"):
+        settle({"prompt": "Do 1 now?", "answer_style": "text",
+                "items": ["1. " + "x" * push.PUSH_BODY_MAX + tail]}, tail + "-row")
+    assert len(rig.payloads) == 14
 
 
 def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
