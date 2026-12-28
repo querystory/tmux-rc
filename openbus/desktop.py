@@ -82,16 +82,19 @@ def notify(title: str, body: str) -> str | None:
             body = html.escape(body, quote=False)
         # The token, the click and a close can all arrive before Notify's reply.
         with bus.filter(signals, bufsize=16) as queue:
-            (ours,) = unwrap_msg(bus.send_and_get_reply(new_method_call(
+            reply = bus.send_and_get_reply(new_method_call(
                 NOTIFICATIONS, "Notify", "susssasa{sv}i",
-                ("tmux-rc", 0, str(ICON), title, body, ["default", "Show"], {}, -1)), timeout=5))
+                ("tmux-rc", 0, str(ICON), title, body, ["default", "Show"], {}, -1)), timeout=5)
+            (ours,) = unwrap_msg(reply)
+            server = reply.header.fields.get(HeaderFields.sender)  # a restarted one reuses ids
             token = ""
             deadline = time.monotonic() + WAIT_SECONDS  # another app's signals don't extend it
             while True:
                 signal = bus.recv_until_filtered(queue, timeout=deadline - time.monotonic())
                 if time.monotonic() > deadline:  # jeepney hands over a queued one past it
                     raise TimeoutError
-                if signal.body[0] != ours:
+                if signal.body[0] != ours or signal.header.fields.get(
+                        HeaderFields.sender) != server:
                     continue
                 member = signal.header.fields[HeaderFields.member]
                 if member == "ActivationToken":

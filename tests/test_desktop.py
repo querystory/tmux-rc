@@ -128,41 +128,59 @@ def test_click_passes_over_a_client_running_inside_a_pane(host):
 
 @pytest.fixture
 def bus(monkeypatch):
-    """A session bus whose notification server answers id 5; `signals` are what it then
-    sends, as (seconds later, member, *body)."""
-    state = SimpleNamespace(calls=[], signals=[], can=["actions", "body-markup"], clock=0.0)
+    """A session bus whose notification server (:1.5) answers id 5; `signals` are what it
+    then sends, as (seconds later, member[@other sender], *body), and `early` what it sends
+    before Notify's reply, as (member, *body), which only an open filter keeps."""
+    state = SimpleNamespace(calls=[], signals=[], early=[], queue=None,
+                            can=["actions", "body-markup"], clock=0.0)
 
-    def call(message, **_):
-        member = message.header.fields[HeaderFields.member]
-        state.calls.append((member, message.body))
-        return {"GetCapabilities": (state.can,), "Notify": (5,)}.get(member, ())
+    def message(body, member="", sender=":1.5"):
+        return SimpleNamespace(body=body, header=SimpleNamespace(
+            fields={HeaderFields.member: member, HeaderFields.sender: sender}))
 
-    def receive(_queue, timeout):
+    def call(sent, **_):
+        member = sent.header.fields[HeaderFields.member]
+        state.calls.append((member, sent.body))
+        if member == "Notify" and state.queue is not None:
+            state.queue.extend(message(body, member) for member, *body in state.early)
+        return message({"GetCapabilities": (state.can,), "Notify": (5,)}.get(member, ()))
+
+    def receive(queue, timeout):
+        if queue:
+            return queue.popleft()
         after, member, *body = state.signals.pop(0)
         if timeout > 0 and after > timeout:  # past it, jeepney still hands over a queued one
             raise TimeoutError
         state.clock += after
-        return SimpleNamespace(body=body, header=SimpleNamespace(
-            fields={HeaderFields.member: member}))
+        return message(body, *member.split("@"))
 
-    monkeypatch.setattr(desktop, "unwrap_msg", lambda body: body)
+    def listen(_rule, bufsize=1):
+        state.queue = deque(maxlen=bufsize)
+        return nullcontext(state.queue)
+
+    monkeypatch.setattr(desktop, "unwrap_msg", lambda reply: reply.body)
     monkeypatch.setattr(desktop, "Proxy",
                         lambda *_, **__: SimpleNamespace(AddMatch=lambda _rule: None))
     monkeypatch.setattr(desktop.time, "monotonic", lambda: state.clock)
     monkeypatch.setattr(desktop, "open_dbus_connection", lambda **_: nullcontext(SimpleNamespace(
-        send_and_get_reply=call, filter=lambda _rule, **_: nullcontext(deque()),
+        send_and_get_reply=call, filter=listen,
         recv_until_filtered=receive)))
     return state
 
 
 def test_a_click_answers_its_token_and_the_body_is_never_markup(bus):
-    bus.signals = [(1, "NotificationClosed", 4, 2), (1, "ActivationToken", 5, "token-1"),
-                   (0, "ActionInvoked", 5, "default")]
+    bus.signals = [(1, "NotificationClosed", 4, 2), (1, "ActionInvoked@:1.9", 5, "default"),
+                   (1, "ActivationToken", 5, "token-1"), (0, "ActionInvoked", 5, "default")]
     assert desktop.notify("api", 'Run <a href="http://example.com">a</a> && b?') == "token-1"
     assert bus.calls[-1][1][4] == 'Run &lt;a href="http://example.com"&gt;a&lt;/a&gt; &amp;&amp; b?'
     bus.can, bus.signals = ["actions"], [(1, "NotificationClosed", 5, 2)]
     assert desktop.notify("api", "a && b") is None
     assert bus.calls[-1][1][4] == "a && b"  # a server without markup shows it as sent
+
+
+def test_a_click_before_notify_answers_keeps_its_token(bus):
+    bus.early = [("ActivationToken", 5, "token-1"), ("ActionInvoked", 5, "default")]
+    assert desktop.notify("api", "Go?") == "token-1"
 
 
 def test_other_apps_notifications_do_not_extend_the_wait(bus):
