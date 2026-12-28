@@ -55,12 +55,6 @@ where a send leaves the daemon:
   ended or was talked over, not at every transcript fragment. A response that called a
   tool does not end the turn: its result starts a continuation of the same request, which
   keeps that request's one pane;
-- a send to a window idle for more than a day, not on the user's screen and not
-  reached earlier in this session, is refused once with its idle age and a reason that
-  sends the model to ask the user. Every call to that window stays refused until the user
-  next speaks, so an Enter queued behind the refused text cannot act alone; after they
-  speak, the next send there goes through. An agent parked on a question is waiting, not
-  idle, and passes;
 - the bare-"yes" rule moves into the shared prompt, so voice and text say the same thing;
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
@@ -278,7 +272,5 @@ step 2 if a controller turn proves too slow for a voice conversation.
 
 - How the controller's result reaches the voice session before conversation threads
   exist: a watcher event on the controller pane's next idle summary may be enough.
-- Whether "idle for a day" is the right staleness line, or whether it should be
-  the pane's last activity relative to the conversation's start.
 - How the replay suite scores a hand-off to the controller, whose outcome is not a single
   send.
