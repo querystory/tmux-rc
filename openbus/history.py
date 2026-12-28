@@ -622,8 +622,9 @@ class History:
         collection that stops every thread for as long as the daemon's whole heap takes: a
         voice call, which sends audio ten times a second, hears that."""
         args = json.dumps({"window": window, "lead": lead, "now": now})
-        done = subprocess.run([sys.executable, "-m", __name__, str(self.path), args],
-                              capture_output=True, timeout=30, check=False)
+        done = subprocess.run([sys.executable, "-m", __name__, str(self.path.resolve()), args],
+                              capture_output=True, timeout=30, check=False,
+                              cwd=Path(__file__).parents[1])  # -m looks here first
         if done.returncode == BAD_RANGE:
             raise ValueError(args)
         if done.returncode or not done.stdout:  # empty: a checkout whose module answers nothing

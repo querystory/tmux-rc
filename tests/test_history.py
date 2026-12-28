@@ -1,5 +1,6 @@
 """History must distinguish no panes from no evidence."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -460,6 +461,16 @@ def test_a_chart_whose_process_fails_says_why_and_is_never_empty(tmp_path, monke
     monkeypatch.setattr("openbus.history.sys.executable", "true")  # answers nothing
     with pytest.raises(RuntimeError, match="failed"):
         h.chart("24h")
+
+
+def test_a_chart_started_from_another_checkout_runs_this_one(tmp_path, monkeypatch):
+    (tmp_path / "openbus").mkdir()  # an older checkout, whose module answers nothing
+    (tmp_path / "openbus" / "__init__.py").write_text("")
+    (tmp_path / "openbus" / "history.py").write_text("")
+    monkeypatch.chdir(tmp_path)
+    h = History(Path("h.db"))  # relative, as an override may give it
+    h.record([pane()], "server", 600)
+    assert json.loads(h.chart("24h", now=700)) == json.loads(json.dumps(h.query("24h", now=700)))
 
 
 def _seed_pre_hash_db(path, payloads: list[str]) -> None:

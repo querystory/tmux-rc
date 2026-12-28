@@ -24,6 +24,11 @@ def _git(*args: str, timeout: float = 10) -> str | None:
         return None
 
 
+def by_path(rows: list[dict]) -> dict[str, dict]:
+    """Each worktree by its path; of two at one, the first listed: a fresh scan's, not one kept."""
+    return {w["path"]: w for w in reversed(rows)}
+
+
 def holding(places: dict[str, dict], cwd: str | None) -> dict | None:
     """The innermost worktree holding cwd; `places`: each worktree by its path."""
     while cwd:
@@ -38,7 +43,7 @@ def scan(cwds: list[str], stopping: Event, previous: list[dict] = ()) -> list[di
     matter, and each repository's own list finds worktrees wherever they live. A row names
     its repository by GitHub's name, else its folder, and keys it by its git common dir,
     which no two repositories share. Where git fails, the previous scan's rows stand in."""
-    keys, out, placed = set(), [], {w["path"]: w for w in previous}
+    keys, out, placed = set(), [], by_path(previous)
     for cwd in filter(None, set(cwds)):
         if stopping.is_set():  # each git call can take seconds; shutdown makes no more
             return out

@@ -133,7 +133,7 @@ from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # 
 from .scratch_watch import ScratchIndex  # noqa: E402
 from .shared import Shared  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
-from .worktrees import Worktrees, holding  # noqa: E402
+from .worktrees import Worktrees, by_path, holding  # noqa: E402
 
 # One standard, human-readable log format for ALL loggers (uvicorn included — main()
 # passes log_config=None so its loggers propagate here instead of using its own):
@@ -1164,7 +1164,7 @@ def _state() -> dict:
         fleet.peers = {name: replace(peer) for name, peer in fleet.peers.items()}
     panes = [dict(s) for s in w.states]
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
-        places = {t["path"]: t for t in held.rows}
+        places = by_path(held.rows)
         for s in panes:
             s["worktree"] = holding(places, s.get("cwd"))
     # Each question carries what a push nonce binds: its contract digest and the input
