@@ -29,7 +29,7 @@ export function jankProbe({ send, during, after, observe, now = () => performanc
     e.prev = Math.max(t, e.start); e.frames++; e.down = finger; e.seen = e.last; // a frame's time may be before its scroll event's
     if (fresh) e.moved = { t, frames: e.frames, mutations: e.mutations }; // the last frame that scrolled bounds the report: what follows is idle
     if (gap > SLOW_MS && began) { if (fresh) e.slow.push([t - gap, gap, down]); else e.maybe = [t - gap, gap, down]; }
-    if (e.slow.length && !e.scene) { e.scene = during(); mark("scene", t); } // at the first stall that counts; its own cost marked
+    if (e.slow.length && !e.scene) { const look = now(); e.scene = during(); mark("scene", look); } // at the first stall that counts; its own cost marked
     if (t - e.last > IDLE_MS && !e.maybe) finish(); else frame(tick(e)); // a stall waits its frame for confirmation
   };
   // `now`: the page is going, so the report goes at once rather than waiting for late long tasks.
