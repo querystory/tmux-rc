@@ -221,6 +221,7 @@ class Context {
   createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
   // Playback: each source records when it was scheduled and whether it was stopped.
   createBuffer(_channels, length, rate) {
+    if (!length) throw new DOMException("no frames", "NotSupportedError");  // as browsers do
     return {duration: length / rate, getChannelData: () => new Float32Array(length)};
   }
   createBufferSource() {
