@@ -3,7 +3,8 @@
 This is a deliberate reimplementation of the small slice of the main app's
 `backend.genai.llm` we need, so tmux-rc stays standalone (no FastAPI/SQLAlchemy/
 WorkOS pull-in). Vertex credentials come from Google ADC, with GOOGLE_CLOUD_PROJECT and an
-optional region from the environment; without a project, GEMINI_API_KEY selects AI Studio.
+optional region from the environment; without a project, GEMINI_API_KEY selects AI Studio;
+with no provider of the user's own at all, OPENROUTER_API_KEY reaches the same models.
 A configured Chat Completions or Messages endpoint replaces that route for classification,
 summaries and the digest; Live Mode keeps its own providers.
 """
@@ -247,6 +248,13 @@ def provider() -> str:
     return "vertex" if os.environ.get("GOOGLE_CLOUD_PROJECT") else "gemini-api"
 
 
+def endpoint(model: str | None = None) -> llm_compatible.ClassifierEndpoint | None:
+    """The Chat Completions or Messages endpoint a call goes to, or None for Gemini's own API.
+    A configured one answers with its own model; OpenRouter with `model`, else the panes'."""
+    return (llm_compatible.classifier_endpoint()
+            or llm_compatible.openrouter_endpoint(model or _MODEL))
+
+
 # google-genai 3 moved AI Studio's default API version to v1, which lacks some of v1beta's
 # surface (the -latest model aliases; Live is documented on v1beta). Every AI Studio client
 # here (the parse client below, Gemini Live in live_providers) pins what 2.x spoke.
@@ -271,9 +279,11 @@ def _build_client():
         where = {"vertexai": False, "api_key": key}  # beats GOOGLE_GENAI_USE_* env
         http["api_version"] = AI_STUDIO_API_VERSION
     else:
+        unused = llm_compatible.direct_provider() if os.environ.get("OPENROUTER_API_KEY") else None
         raise RuntimeError(
             "Neither GOOGLE_CLOUD_PROJECT (Vertex) nor GEMINI_API_KEY (AI Studio) is set; "
             "cannot reach Gemini."
+            + (f" OPENROUTER_API_KEY is unused while {unused} is set." if unused else "")
         )
     # Per-request timeout on EVERY call. Without it, a hung ADC token refresh or a stalled
     # Vertex socket blocks the parse thread forever — the watcher loop awaits that thread
@@ -370,15 +380,17 @@ def _handle_llm_error(e: Exception, t0: float | None = None, backend: str = "Goo
     elif isinstance(e, llm_compatible.ClassifierHTTPError):
         if e.status == 429:
             return _rate_limited(t0)
-        short = f"{backend} classifier returned HTTP {e.status}"
+        said = llm_compatible.OPENROUTER_SAYS.get(e.status) if backend == "openrouter" else None
+        short = said or f"{backend} classifier returned HTTP {e.status}"
         if e.status < 300:
             short += " with a body that is not JSON"
-        if e.status in (401, 403, 404, 408) or e.status < 400 or e.status >= 500:
+        if said or e.status in (401, 403, 404, 408) or e.status < 400 or e.status >= 500:
             _arm_backoff(short, t0)
     elif isinstance(e, TimeoutError) or "Timeout" in type(e).__name__:
         short = "Vertex request timed out" if google else f"{backend} request timed out"
         _arm_backoff(short, t0)
-    elif backend in ("openai", "anthropic") and isinstance(e, (OSError, HTTPException)):
+    elif (backend in ("openai", "anthropic", "openrouter")
+            and isinstance(e, (OSError, HTTPException))):
         short = f"{backend} classifier connection failed"
         _arm_backoff(short, t0)
     elif (getattr(e, "code", None) == 429 or "RESOURCE_EXHAUSTED" in message
@@ -896,13 +908,14 @@ def _complete(
     # A `timeout` other than the panes' (the client's own) moves the overall deadline too.
     deadline = timeout and timeout + 10
     if endpoint is not None:
-        def priced(in_tok, cached, out_tok):
-            return in_tok, cached, out_tok, (
+        def priced(in_tok, cached, out_tok, cost=None):
+            return in_tok, cached, out_tok, cost if cost is not None else (
                 in_tok * _COMPAT_IN_PER_M + out_tok * _COMPAT_OUT_PER_M) / 1e6
         try:
             answer, usage = _with_deadline(partial(
                 llm_compatible.complete, endpoint, system, text, image_png=image_png,
                 timeout=timeout or _TIMEOUT_MS / 1000,
+                thinking=_thinking_level(thinking) if endpoint.api == "openrouter" else None,
             ), endpoint.api, deadline, slots)
         except llm_compatible.InvalidCompletionError as e:
             e.usage = e.usage and priced(*e.usage)
@@ -985,16 +998,21 @@ def _unwrap_json_fence(text: str) -> str:
 _THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high"})
 
 
-def _thinking_config(thinking: str | None, types):
+def _thinking_level(thinking: str | None) -> str | None:
     """A Gemini thinking level from `thinking`, else TMUXRC_LLM_THINKING; unset sends none.
     No zero budget: Google warns it can fail Gemini 3 calls, and minimal is the floor."""
     raw = os.environ.get("TMUXRC_LLM_THINKING") if thinking is None else thinking
     val = (raw or "").strip().lower()
     if val in _THINKING_LEVELS:
-        return types.ThinkingConfig(thinking_level=val)
+        return val
     if val:
         logger.warning("Ignoring unknown thinking setting %r", raw)
     return None
+
+
+def _thinking_config(thinking: str | None, types):
+    level = _thinking_level(thinking)
+    return level and types.ThinkingConfig(thinking_level=level)
 
 
 def classify_text(
@@ -1026,11 +1044,11 @@ def classify_text(
     who = pane_label
     backend, model, usage = "configuration", None, None
     try:
-        endpoint = llm_compatible.classifier_endpoint()
-        backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
+        to = endpoint()
+        backend, model = (to.api, to.model) if to else (provider(), _MODEL)
         who = f"{pane_label} {pane_uid} {hashlib.sha256(text.encode()).hexdigest()[:12]}"
-        answer, usage = _complete(endpoint, system, text, image_png=image_png, thinking=thinking)
-        if endpoint is not None and endpoint.api == "anthropic":
+        answer, usage = _complete(to, system, text, image_png=image_png, thinking=thinking)
+        if to is not None and to.api == "anthropic":
             answer = _unwrap_json_fence(answer)
         result = _parse_json(answer, epoch)
         _trace(epoch, f"IN{'+img' if image_png else ''} [{who}]: {text[-500:]!r}",
@@ -1067,12 +1085,11 @@ def ask(system: str, text: str, *, kind: str, model: str | None = None,
     t0, epoch = time.time(), _trace_epoch
     backend, used, usage = "configuration", model, None
     try:
-        endpoint = llm_compatible.classifier_endpoint()
-        backend, used = (endpoint.api, endpoint.model) if endpoint else (provider(),
-                                                                         model or _MODEL)
-        answer, usage = _complete(endpoint, system, text, thinking=thinking, model=model,
+        to = endpoint(model)
+        backend, used = (to.api, to.model) if to else (provider(), model or _MODEL)
+        answer, usage = _complete(to, system, text, thinking=thinking, model=model,
                                   timeout=timeout, slots=_ask_slots)
-        if endpoint is not None and endpoint.api == "anthropic":
+        if to is not None and to.api == "anthropic":
             answer = _unwrap_json_fence(answer)
         result, msg = _parse_json(answer, epoch, redact=True), None
     except Exception as e:  # noqa: BLE001 - whatever it was, the person is told
@@ -1117,9 +1134,9 @@ def one_sentence(prompt: str, kind: str = "summary") -> str | None:
     epoch = _trace_epoch
     backend = "configuration"
     try:
-        endpoint = llm_compatible.classifier_endpoint()
-        backend, model = (endpoint.api, endpoint.model) if endpoint else (provider(), _MODEL)
-        answer, usage = _complete(endpoint, None, prompt)
+        to = endpoint()
+        backend, model = (to.api, to.model) if to else (provider(), _MODEL)
+        answer, usage = _complete(to, None, prompt)
     except Exception as e:  # noqa: BLE001
         if billed := getattr(e, "usage", None):
             _record(billed, backend, model, kind)

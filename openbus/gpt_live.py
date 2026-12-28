@@ -15,12 +15,13 @@ import logging
 import math
 import os
 import re
+import textwrap
 import time
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 
 import websockets
 
-from . import live, live_providers
+from . import live, live_chat, live_providers, llm_compatible
 
 # GPT-Live's stand-in table entry. The adapter owns a whole SESSION, not the connection the
 # seam knows how to open, so it is deliberately not in the configured table — but
@@ -35,6 +36,23 @@ ENTRY = live_providers.LiveModel(
 )
 BACKEND = "gpt-5.6-luna"
 URL = "wss://api.openai.com/v1/live/sessions"
+# The same voice through OpenRouter, while its key is in use. Same label, so a remembered pick
+# holds whichever way it is reached. Its backend is our own chat model (Relayed).
+VIA_OPENROUTER = live_providers.LiveModel(
+    label=ENTRY.label, model="openai/gpt-live-1.2", backend="openrouter",
+    flags={"hint": "OpenRouter · $0.05/min + backend"},
+)
+OPENROUTER_URL = f"wss://openrouter.ai/api/alpha/realtime?model={VIA_OPENROUTER.model}"
+# What stops a session there, in words the user can act on, by ProviderError code.
+OPENROUTER_SAYS = {
+    "invalid_api_key": llm_compatible.OPENROUTER_SAYS[401],
+    "payment_required": llm_compatible.OPENROUTER_SAYS[402],
+    "permission_denied": "OpenRouter does not allow this key to use voice: it needs realtime "
+                         "access, in the Global data region",
+    "credit_balance_exhausted": "Voice is out of credits at OpenAI, which serves it. If your "
+                                "OpenRouter account has your own OpenAI key attached, top that "
+                                "key up or remove it",
+}
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
 # A socket can outlive its phone: a relay held one open for minutes after the uplink died,
@@ -88,6 +106,13 @@ The voice reads your results aloud: name each pane by its title, never its id.
 """
 
 
+def entry() -> live_providers.LiveModel | None:
+    """GPT-Live as this machine's keys reach it, or None."""
+    if os.environ.get("OPENAI_API_KEY"):
+        return ENTRY
+    return VIA_OPENROUTER if llm_compatible.openrouter_key() else None
+
+
 def backend_instructions(watcher):
     """The backend's whole prompt, fleet state included. Blocking: run it off the loop."""
     return live._system_prompt(watcher, spoken=False) + "\n\n" + BACKEND_PROMPT  # noqa: SLF001 - shared Live adapter internals
@@ -106,10 +131,10 @@ class ProviderError(RuntimeError):
 
 
 @asynccontextmanager
-async def _connect(key):
+async def _connect(key, url=URL):
     try:
         async with websockets.connect(
-            URL,
+            url,
             additional_headers={"Authorization": "Bearer " + key},
             open_timeout=15,
             close_timeout=3,
@@ -119,6 +144,7 @@ async def _connect(key):
     except websockets.exceptions.InvalidStatus as exc:
         code = {
             401: "invalid_api_key",
+            402: "payment_required",
             403: "permission_denied",
             404: "endpoint_not_found",
             429: "rate_limit_exceeded",
@@ -198,6 +224,11 @@ class Usage:
             ) / 1e6
             self.in_tokens += incoming
             self.out_tokens += outgoing
+
+    def relayed(self, split, cost):
+        """A chat backend's totals so far (gpt_live.Relayed), priced by who served it."""
+        self.in_tokens, self.out_tokens = split.text_in + split.text_cached, split.text_out
+        self.backend_cost = cost
 
     def cost(self):
         return self.seconds * 0.05 / 60 + self.backend_cost
@@ -296,10 +327,7 @@ class Session:
         if snapshot:
             text = await asyncio.to_thread(backend_instructions, self.watcher)
         if text != self.last_context.get(snapshot):
-            await self.send({"type": "session.update", "session": {"delegation": {
-                "type": "responses", "responses": {"instructions": text}}}} if snapshot
-                else {"type": "response.item.create",
-                      "item": live_providers.openai_message("user", text)})
+            await self._tell_backend(text, snapshot=snapshot)
             self.last_context[snapshot] = text
         # Changed digests keep every pane represented without feeding full screens
         # into the voice model's small context window or repeating unchanged panes.
@@ -310,6 +338,12 @@ class Session:
         for pane in self.pane_hints.keys() - hints.keys():
             await self._hint(f"[tmux update] Pane {pane} is no longer present.")
         self.pane_hints = hints
+
+    async def _tell_backend(self, text, *, snapshot):
+        await self.send({"type": "session.update", "session": {"delegation": {
+            "type": "responses", "responses": {"instructions": text}}}} if snapshot
+            else {"type": "response.item.create",
+                  "item": live_providers.openai_message("user", text)})
 
     def _hints(self):
         # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane
@@ -378,6 +412,7 @@ class Session:
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
+                self.said(role, event["delta"], new=new)
                 # The user speaking: the phone drops the voice it has queued beyond what it
                 # is playing now. GPT-Live stops its own speech when talked over but sends no
                 # event for it, and its docs leave the queue to the client, which played out
@@ -389,6 +424,7 @@ class Session:
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
                 self.meter.rec.event("handoff", provider_event=event)
+                self.handed_off(event)
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")
@@ -438,6 +474,12 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
+    def said(self, role, words, *, new):
+        """Words of the conversation: the managed backend is given them by GPT-Live itself."""
+
+    def handed_off(self, event):
+        """A delegation: the managed backend has already begun on it."""
+
     async def execute(self):
         while True:
             delegation, calls = await self.work.get()
@@ -483,22 +525,123 @@ class Session:
         )
 
 
+class Relayed(Session):
+    """GPT-Live with the work done here (client delegation), by a chat model (live_chat): how
+    it runs through OpenRouter, whose managed backend holds 16,384 characters of instructions,
+    less than the prompt and one screen, and keeps the panes as they stood at the start.
+
+    A handoff carries no task text, so the request is what was said since the last one; the
+    chat model keeps the rest as its own history."""
+
+    # Captions trail the voice, so a handoff can come before the request's last words. They
+    # are in once none has landed for this long.
+    SETTLED_SECONDS = 0.4
+    REQUEST = ("[Voice conversation since the last request, as transcribed. Do what the user "
+               "asks for in it.]")
+    APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
+
+    def __init__(self, ws, browser, watcher, meter, chat):
+        super().__init__(ws, browser, watcher, meter)
+        self.chat = chat
+        self.dialog, self.said_at = [], 0.0
+
+    async def send_text(self, text, images=()):
+        if not self.closing:
+            self.work.put_nowait((None, text, images))
+
+    async def send_tool_result(self, call, payload):
+        await self.chat.send_tool_result(call, payload)
+
+    async def _tell_backend(self, text, *, snapshot):
+        if snapshot:
+            self.chat.system = text
+        else:
+            await self.chat.send_context(text)
+
+    def said(self, role, words, *, new):
+        if new or not self.dialog or self.dialog[-1][0] != role:
+            self.dialog.append((role, ""))
+        self.dialog[-1] = (role, self.dialog[-1][1] + words)
+        if role == "user":
+            self.said_at = time.monotonic()
+
+    def handed_off(self, event):
+        try:
+            self.work.put_nowait((event["delegation"]["id"], None, ()))
+        except asyncio.QueueFull:
+            raise ProviderError({"code": "terminal_queue_full"}) from None
+
+    async def _request(self):
+        deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
+        while (not any(role == "user" for role, _ in self.dialog)
+               or time.monotonic() - self.said_at < self.SETTLED_SECONDS):
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(0.05)
+        dialog, self.dialog = self.dialog, []
+        names = {"user": "User", "model": "Voice assistant"}
+        return self.REQUEST + "".join(
+            f"\n{names[role]}: {words.strip()}" for role, words in dialog)
+
+    async def execute(self):
+        events = self.chat.events()
+        while True:
+            delegation, text, images = await self.work.get()
+            if delegation is None:  # typed: a request of its own (live._Meter.asking)
+                self.meter.answered = True
+            await self.chat.send_text(text or await self._request(), images)
+            reply = []
+            async for event in events:
+                if event.kind == "tool_call":
+                    self.meter.note(f"[typed] {event.call.args}")
+                    await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
+                        self.browser, self, event.call, self.watcher, self.meter, delegation)
+                elif event.kind == "transcript":
+                    reply.append(event.text)
+                elif event.kind == "usage":
+                    self.meter.usage.relayed(event.usage, self.chat.cost)
+                elif event.kind == "turn_complete":
+                    break
+            said = "".join(reply)
+            self.meter.rec.event("backend", delegation_id=delegation, text=said)
+            for part in textwrap.wrap(said, self.APPEND_CHARS):
+                await self.send({"type": "session.commentary.append",
+                                 "delegation_id": delegation, "content": part})
+            self.meter.end_turn()
+
+
 async def run_session(browser, watcher, meter):
+    """One session, however it is reached: OpenRouter's own refusals in plain words."""
+    try:
+        await _run(browser, watcher, meter)
+    except ProviderError as e:
+        if meter.model is VIA_OPENROUTER and e.code in OPENROUTER_SAYS:
+            raise live_providers.Unreachable(OPENROUTER_SAYS[e.code]) from None
+        raise
+
+
+async def _run(browser, watcher, meter):
     """Stop on connection loss; don't silently replay a terminal action after reconnect."""
-    key = os.environ.get("OPENAI_API_KEY")
+    relayed = meter.model is VIA_OPENROUTER
+    key = llm_compatible.openrouter_key() if relayed else os.environ.get("OPENAI_API_KEY")
     if not key:  # an error, not a stop: the user's parked cards outlive it
         raise live_providers.Unreachable(
             "Set OPENAI_API_KEY in ~/.config/tmux-rc/openai.env and restart.")
-    backend = os.environ.get("TMUXRC_GPT_LIVE_BACKEND", BACKEND)
+    worker = live_providers.OPENROUTER_CHAT
+    backend = worker.model if relayed else os.environ.get("TMUXRC_GPT_LIVE_BACKEND", BACKEND)
     # meter.model is already the picked entry (live.live_mode built the meter from it), and the
     # provider it names is what the shared emit path reports — passing "provider" here
     # too would collide with that keyword argument.
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
-    meter.usage = Usage(backend)
+    meter.usage = Usage(BACKEND if relayed else backend)  # a relayed one is priced for us
     await browser.send_json({"type": "status", "status": "connecting"})
     instructions = await asyncio.to_thread(backend_instructions, watcher)
-    async with _connect(key) as ws:
-        session = Session(ws, browser, watcher, meter)
+    async with (
+        live_chat.open_session(worker, instructions) if relayed else nullcontext() as chat,
+        _connect(key, OPENROUTER_URL if relayed else URL) as ws,
+    ):
+        session = (Relayed(ws, browser, watcher, meter, chat) if relayed
+                   else Session(ws, browser, watcher, meter))
         await session.send(
             {
                 "type": "session.start",
@@ -511,7 +654,7 @@ async def run_session(browser, watcher, meter):
                             "voice": os.environ.get("TMUXRC_GPT_LIVE_VOICE", "marin")
                         },
                     },
-                    "delegation": {
+                    "delegation": {"type": "client"} if relayed else {
                         "type": "responses",
                         "responses": {
                             "model": backend,

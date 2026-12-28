@@ -24,7 +24,7 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
-from . import agent_history, llm, scratch
+from . import agent_history, llm, llm_compatible, scratch
 from .config import json_list
 
 logger = logging.getLogger(__name__)
@@ -48,10 +48,11 @@ _BACKEND_NAME = {
     "azure-openai": "Azure",
     "vertex-chat": "Vertex",
     "anthropic": "Anthropic",
+    "openrouter-chat": "OpenRouter",
 }
 # Request/response chat models (live_chat.py): they answer typed turns and nothing else,
 # while every other backend is a voice session.
-_CHAT = {"vertex-chat", "anthropic"}
+_CHAT = {"vertex-chat", "anthropic", "openrouter-chat"}
 
 
 class Split(NamedTuple):
@@ -92,7 +93,7 @@ class LiveModel:
 
     @property
     def needs(self) -> tuple[str, ...]:
-        return _NEEDS[self.backend]
+        return _NEEDS.get(self.backend, ())  # OpenRouter's entries exist only while it is in use
 
     @property
     def hint(self) -> str:
@@ -184,13 +185,21 @@ _CHAT_DEFAULT = [
 ]
 
 
+# What takes both defaults' place on an OpenRouter key alone: the same chat model, there. Its
+# voice is GPT-Live, which is never in the table (live.offered).
+OPENROUTER_CHAT = LiveModel("Gemini 3 Flash", "google/gemini-3-flash-preview", "openrouter-chat",
+                            _CHAT_DEFAULT[0].rates)
+
+
 def models() -> list[LiveModel]:
     """The configured table. Re-read per call (cheap) so it tracks env like enabled()."""
-    table = json_list("TMUXRC_LIVE_MODELS", _DEFAULT, _coerce)
+    default, chat = (([], [OPENROUTER_CHAT]) if llm_compatible.openrouter_key()
+                     else (_DEFAULT, _CHAT_DEFAULT))
+    table = json_list("TMUXRC_LIVE_MODELS", default, _coerce)
     if len({m.label for m in table}) != len(table):
         logger.warning("TMUXRC_LIVE_MODELS has duplicate labels; using defaults")
-        table = _DEFAULT
-    return table if any(m.text for m in table) else table + _CHAT_DEFAULT
+        table = default
+    return table if any(m.text for m in table) else table + chat
 
 
 # Named keys press_key can send — a fixed whitelist, mapped to the tmux key names

@@ -38,6 +38,7 @@ from . import (
     live_providers,
     live_record,
     llm,
+    llm_compatible,
     plan_usage,
     push,
     scratch,
@@ -58,13 +59,14 @@ router = APIRouter()
 
 
 def enabled() -> bool:
-    """Whether Live Mode (voice) is turned on. OFF by default: the voice UX is still
+    """Whether Live Mode (voice) is turned on. OFF by default, but on when OpenRouter's key is
+    what runs tmux-rc, since that one line is meant to be the whole setup: the voice UX is still
     being tuned, so it ships dark — the classify/marking improvements it rides in with
     (dim/placeholder markers, window_index) help the phone cards regardless. Flip on with
     TMUXRC_LIVE_MODE=1, then restart the daemon: .env is loaded once at process start
     (python-dotenv), so a StatReload does NOT re-read it — a full restart does. Read from
     os.environ per-call (not cached) so an env change is picked up without a code edit."""
-    return env_flag("TMUXRC_LIVE_MODE")
+    return env_flag("TMUXRC_LIVE_MODE", "1" if llm_compatible.openrouter_key() else "")
 
 
 # Ambient [tmux update] messages: at most one per this many seconds, and only when the
@@ -1964,8 +1966,8 @@ def offered() -> list[live_providers.LiveModel]:
     # is two chances for the halves to disagree.
     table = live_providers.models()
     menu = [m for m in table if m.available()]
-    if os.environ.get("OPENAI_API_KEY") and all(m.label != gpt_live.ENTRY.label for m in table):
-        menu.insert(0, gpt_live.ENTRY)
+    if (voice := gpt_live.entry()) and all(m.label != voice.label for m in table):
+        menu.insert(0, voice)
     return menu
 
 
@@ -2009,7 +2011,7 @@ async def live_mode(websocket: WebSocket) -> None:
     # Which runner, decided by identity rather than by re-reading the label: `offered()`
     # already settled who owns this pick, including a table entry that claimed the
     # adapter's label.
-    use_gpt = model is gpt_live.ENTRY
+    use_gpt = model is gpt_live.ENTRY or model is gpt_live.VIA_OPENROUTER
     await websocket.accept()
     watcher = websocket.app.state.watcher
     # Per-session UUID — the summable key that ties this voice session's cost (emit_live_turn)

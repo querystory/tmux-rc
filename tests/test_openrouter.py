@@ -1,0 +1,227 @@
+"""One OpenRouter key runs everything, and only where no provider of the user's own is set."""
+
+import asyncio
+import json
+from types import SimpleNamespace as Ns
+
+import httpx
+import pytest
+
+from openbus import gpt_live as G
+from openbus import handoff, live_chat, llm, llm_compatible, quick_read
+from openbus import live as L
+from openbus import live_providers as P
+from tests.test_gpt_live import Browser, Connection, Watcher, Wire, typed  # noqa: F401 - a fixture
+
+DIRECT = {name: {name: "example"} for name in llm_compatible._DIRECT} | {
+    "TMUXRC_LLM_*": {"TMUXRC_LLM_API": "openai", "TMUXRC_LLM_MODEL": "example-model",
+                     "TMUXRC_LLM_BASE_URL": "https://api.example.test/v1"}}
+
+
+@pytest.fixture(autouse=True)
+def keyed(monkeypatch):
+    """OPENROUTER_API_KEY alone, as the two lines leave it."""
+    for name in (*llm_compatible._DIRECT, *llm_compatible._ENV, "TMUXRC_NO_LLM",
+                 "TMUXRC_LIVE_MODE", "TMUXRC_LIVE_MODELS"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "example-router-key")
+    monkeypatch.setattr(llm, "last_error", {"msg": None})
+    monkeypatch.setattr(llm, "_totals", dict.fromkeys(llm._totals, 0))
+
+
+def answer(message, **usage):
+    message = message if isinstance(message, dict) else {"role": "assistant", "content": message}
+    return httpx.Response(200, json={"choices": [{"message": message}], "usage": usage})
+
+
+@pytest.fixture
+def posts(monkeypatch):
+    """The panes' calls, each answered by the next of `answers`."""
+    seen = Ns(calls=[], answers=[])
+
+    def post(url, *, json, headers, **_):
+        seen.calls.append((url, headers, json))
+        return seen.answers.pop(0)
+    monkeypatch.setattr(llm_compatible.httpx, "post", post)
+    return seen
+
+
+def test_a_pane_read_reaches_the_same_gemini_with_its_prompt_cached_and_its_real_price(posts):
+    posts.answers = [answer('{"activity": "idle"}', prompt_tokens=9000, completion_tokens=70,
+                            cost=0.00033, prompt_tokens_details={"cached_tokens": 8900})]
+    assert llm.classify_text("Return JSON", "$ make") == {"activity": "idle"}
+    url, headers, body = posts.calls[0]
+    assert url == "https://openrouter.ai/api/v1/chat/completions"
+    assert headers == {"Authorization": "Bearer example-router-key"}
+    assert body["model"] == f"google/{llm._MODEL}" and "reasoning" not in body
+    assert body["messages"][0]["content"][0]["cache_control"] == {"type": "ephemeral"}
+    assert llm.usage_totals()["parser_cost"] == 0.00033  # not the rate card's
+
+
+def test_a_call_keeps_the_model_and_effort_it_asked_for(posts):
+    posts.answers = [answer('{"findings": []}')]
+    llm.ask("Compare", "pages", kind="compare", model=llm.QUALITY, thinking="low")
+    body = posts.calls[0][2]
+    assert (body["model"], body["reasoning"]) == (f"google/{llm.QUALITY}", {"effort": "low"})
+    assert quick_read.unset() is None and quick_read.cents() >= 1
+    assert "openrouter.ai" in handoff.daemon_vendor()  # the consent line names where text goes
+
+
+@pytest.mark.parametrize("reply, says", [
+    (httpx.Response(402, json={}), "openrouter.ai/settings/credits"),
+    (httpx.Response(401, json={}), "check OPENROUTER_API_KEY"),
+    (httpx.Response(200, json={"error": {"code": 503}}), "openrouter classifier returned HTTP 503"),
+])
+def test_a_refusal_every_pane_would_get_pauses_them_and_says_what_to_do(posts, reply, says):
+    posts.answers = [reply]
+    assert llm.classify_text("Return JSON", "$ make") is None
+    assert says in llm.last_error["msg"] and llm.backing_off()
+
+
+@pytest.mark.parametrize("name", DIRECT)
+def test_a_provider_of_the_users_own_keeps_everything_off_openrouter(monkeypatch, name):
+    def without(key):
+        if key:
+            monkeypatch.setenv("OPENROUTER_API_KEY", key)
+        else:
+            monkeypatch.delenv("OPENROUTER_API_KEY")
+        return (llm.endpoint(), llm.endpoint(llm.QUALITY), P.models(), L.offered(), L.enabled(),
+                quick_read.unset(), handoff.daemon_vendor())
+
+    assert llm.endpoint() and L.enabled()
+    for var, value in DIRECT[name].items():
+        monkeypatch.setenv(var, value)
+    ignored = without("example-router-key")
+    assert llm_compatible.openrouter_key() is None
+    assert ignored == without("")  # as if the key were not there at all
+    assert "openrouter" not in repr(ignored[:5])
+
+
+def test_an_unused_key_says_what_keeps_it_unused(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "example")
+    llm._build_client.cache_clear()
+    with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY is unused while ANTHROPIC_API_KEY"):
+        llm._client()
+
+
+def test_the_key_alone_turns_on_chat_and_voice(monkeypatch):
+    assert L.enabled()
+    assert L.pick(None) is G.VIA_OPENROUTER and L.pick(None, text=True) is P.OPENROUTER_CHAT
+    monkeypatch.setenv("TMUXRC_LIVE_MODE", "0")
+    assert not L.enabled()
+
+
+CALL = {"role": "assistant", "content": None, "reasoning_details": [{"data": "signed"}],
+        "tool_calls": [{"id": "c1", "type": "function", "function": {
+            "name": "type_in_pane", "arguments": json.dumps({"pane_id": "%1", "text": "make"})}}]}
+
+
+class Client:
+    """OpenRouter's Chat Completions, answering from a script."""
+
+    def __init__(self, *answers):
+        self.answers, self.bodies = list(answers), []
+
+    async def post(self, _route, *, json):
+        self.bodies.append(httpx.Request("POST", "http://x", json=json).read())
+        return self.answers.pop(0)
+
+    def messages(self, n=-1):
+        return json.loads(self.bodies[n])["messages"]
+
+
+def test_chat_wire_shapes():
+    client = Client(answer(CALL, prompt_tokens=100, completion_tokens=9, cost=0.5,
+                           prompt_tokens_details={"cached_tokens": 60}), answer("Done.", cost=0.25))
+    chat = live_chat._OpenRouter(P.OPENROUTER_CHAT, "sys", client)
+    chat._user("run it", [("image/png", b"PNG")])
+    reply, calls, split = asyncio.run(chat._complete())
+    assert (reply, split) == ("", P.Split(40, 9, 0, 0, 60, 0))
+    assert calls == [P.ToolCall("c1", "type_in_pane", {"pane_id": "%1", "text": "make"})]
+    chat._results([(calls[0], {"status": "sent"})])
+    assert asyncio.run(chat._complete(tools=False))[0] == "Done."
+    body = json.loads(client.bodies[-1])
+    assert body["tool_choice"] == "none" and body["tools"][0]["function"].keys() == {
+        "name", "description", "parameters"}
+    assert body["messages"][1]["content"][0]["image_url"]["url"] == "data:image/png;base64,UE5H"
+    assert body["messages"][2] == CALL  # whole: the model's signed reasoning goes back with it
+    assert body["messages"][3] == {"role": "tool", "tool_call_id": "c1",
+                                   "content": '{"status": "sent"}'}
+    assert chat.cost == 0.75
+
+
+def test_chat_out_of_credits_ends_it_in_plain_words():
+    chat = live_chat._OpenRouter(P.OPENROUTER_CHAT, "sys", Client(httpx.Response(402)))
+
+    async def turn():
+        await chat.send_text("hi")
+        return [event async for event in chat.events()]
+    with pytest.raises(P.Unreachable, match="out of credits"):
+        asyncio.run(turn())
+
+
+def heard(words, role="input", at=0):
+    return {"type": f"session.{role}_transcript.delta", "delta": words, "start_ms": at,
+            "end_ms": at}
+
+
+HANDOFF = {"type": "session.delegation.created", "delegation": {"id": "d1", "target": "client"}}
+
+
+def relayed(client, events=()):
+    meter = L._Meter("test", "test", G.VIA_OPENROUTER)
+    meter.usage = G.Usage(G.BACKEND)
+    chat = live_chat._OpenRouter(P.OPENROUTER_CHAT, "sys", client)
+    return G.Relayed(Wire(events), Browser(), Watcher(), meter, chat)
+
+
+def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typed):  # noqa: F811
+    """The request is what was said, last words after the handoff included; the tool runs
+    through the shared handler, under voice's rules; the result names its delegation."""
+    client = Client(answer(CALL, cost=0.5), answer("It is running. " * 40, cost=0.25))
+    s = relayed(client, [heard("Tell the shell to "), HANDOFF, heard("run make.")])
+    s.spoke, end_turn = asyncio.Queue(), s.meter.end_turn
+    s.meter.end_turn = lambda: end_turn() or s.spoke.put_nowait(1)
+
+    async def go():
+        worker = asyncio.create_task(s.execute())
+        with pytest.raises(G.ProviderError, match="connection_closed"):
+            await s.receive()
+        await asyncio.wait_for(s.spoke.get(), 5)
+        await s.send_text("and now?")  # typed: the next request, on the same conversation
+        client.answers.append(answer("Passed."))
+        await asyncio.wait_for(s.spoke.get(), 5)
+        worker.cancel()
+        await asyncio.gather(worker, *L._tasks, return_exceptions=True)
+    asyncio.run(go())
+    assert "User: Tell the shell to run make." in client.messages(0)[1]["content"][0]["text"]
+    assert [args[:2] for args in typed] == [("%1", "make")]
+    said = [e for e in s.ws.sent if e["type"] == "session.commentary.append"]
+    assert [e["delegation_id"] for e in said] == ["d1"] * (len(said) - 1) + [None]
+    assert len(said) > 2 and all(len(e["content"]) <= 300 for e in said)
+    assert "and now?" in client.messages()[-1]["content"][0]["text"] and len(client.messages()) > 5
+    assert s.meter.usage.cost() == 0.75
+
+
+def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):
+    s = relayed(Client())
+    monkeypatch.setattr(G, "backend_instructions", lambda _watcher: "the panes now")
+    asyncio.run(s.send_context("[tmux update] current pane state:\n\nx"))
+    asyncio.run(s.send_context("[tmux update] pane %1 screen"))
+    assert s.chat.system == "the panes now"
+    assert list(s.chat._context) == ["[tmux update] pane %1 screen"]
+    assert not s.ws.sent  # OpenRouter refuses a change to the delegation
+
+
+@pytest.mark.parametrize("code, says", [
+    ("credit_balance_exhausted", "out of credits at OpenAI"), ("other_code", "other_code")])
+def test_a_voice_session_starts_in_client_mode_and_its_refusal_is_readable(monkeypatch, code, says):
+    wire, opened = Connection({"type": "error", "error": {"code": code}}), []
+    monkeypatch.setattr(G.websockets, "connect", lambda url, **kw: opened.append((url, kw)) or wire)
+    meter = L._Meter("test", "test", G.VIA_OPENROUTER)
+    with pytest.raises((P.Unreachable, G.ProviderError), match=says):
+        asyncio.run(G.run_session(Browser(), Watcher(), meter))
+    url, how = opened[0]
+    assert url == "wss://openrouter.ai/api/alpha/realtime?model=openai/gpt-live-1.2"
+    assert how["additional_headers"] == {"Authorization": "Bearer example-router-key"}
+    assert wire.sent[0]["session"]["delegation"] == {"type": "client"}
