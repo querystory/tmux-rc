@@ -261,8 +261,8 @@ own. Caching its past buckets instead would be faster, but one long window outgr
 cache. What the daemon holds once it has listed the panes is left out of later collections.
 
 What is left is the watcher, which looks at every pane every tick. An unchanged pane should
-cost it a capture and little else, so anything it derives from a screen or a file is kept
-until that screen or file changes.
+cost it a capture and little else, so what it reads from the last few hundred screens is
+kept; a screen over 64 KB is read afresh each time.
 
 ## Rejected alternatives
 

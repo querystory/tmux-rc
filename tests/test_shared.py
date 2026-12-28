@@ -81,11 +81,10 @@ def test_every_tab_a_change_wakes_gets_the_one_answer(monkeypatch):
             all_held.set()
         await changed.wait()
 
-    def state():
-        made.append(version[0])
-        return {"version": version[0]}
-
-    monkeypatch.setattr(server, "_state", state)  # the daemon's own sharing, around it
+    encoded, compress = server._encoded, server.compress
+    monkeypatch.setattr(server, "_state", lambda: {"version": version[0]})
+    monkeypatch.setattr(server, "_encoded", lambda d: made.append(d["version"]) or encoded(d))
+    monkeypatch.setattr(server, "compress", lambda b, n: made.append("gzip") or compress(b, n))
     monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
         note_deck_poll=lambda: None, state_version=lambda: version[0],
         wait_for_state_change=wait), raising=False)
@@ -103,4 +102,4 @@ def test_every_tab_a_change_wakes_gets_the_one_answer(monkeypatch):
             return [t.result().json() for t in tabs]
 
     assert asyncio.run(main()) == [{"version": 4}] * 12
-    assert made == [4]
+    assert made == [4, "gzip"]  # encoded and compressed once for all twelve
