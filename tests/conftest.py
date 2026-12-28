@@ -37,18 +37,21 @@ class _NoLoginShell:
 def _stubs(tmp_path_factory):
     """Stand before the real programs, for everything a test starts, whatever environment the
     app gives it: a gh that fails, so a run of the suite makes no API call, a tmux whose new
-    servers ignore the dev's tmux.conf, and a git without the dev's configuration."""
+    servers ignore the dev's tmux.conf, and a git without the dev's configuration. PATH holds
+    only these and the system's folders: the daemon passes its own PATH on (tmux.widened), so
+    the agents installed on the dev's machine would otherwise run in place of a test's stubs."""
     bin_dir = tmp_path_factory.mktemp("bin")
     executable(bin_dir / "gh", "#!/bin/sh\nexit 1\n")
     for name, first in {
             "git": "export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null "
                    "XDG_CONFIG_HOME=/dev/null",  # where a personal ignore file is
             # A test with a home of its own keeps the tmux.conf it put there.
-            "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"'}.items():
+            "tmux": f'[ "$HOME" = {quote(str(Path.home()))} ] && set -- -f /dev/null "$@"',
+            "node": ""}.items():
         if real := shutil.which(name):
             executable(bin_dir / name, f'#!/bin/sh\n{first}\nexec {quote(real)} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+        patch.setenv("PATH", os.pathsep.join([str(bin_dir), "/usr/bin", "/bin"]))
         for key in [k for k in os.environ if k.startswith("GIT_")]:
             patch.delenv(key)  # a git hook's GIT_DIR would turn every git here on its repository
         for who in ("AUTHOR", "COMMITTER"):
