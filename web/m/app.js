@@ -281,15 +281,17 @@ const most = (keys) => Object.fromEntries(Object.entries(keys.reduce((n, k) => {
 const layered = (s) => [s.position === "fixed" || s.position === "sticky" ? s.position : "", (s.backdropFilter || s.webkitBackdropFilter || "none") === "none" ? "" : "blur", s.willChange === "auto" ? "" : "will-change"].filter(Boolean);
 const jank = jankProbe({ send: (line) => reportError("jank", { message: line }),
   during: () => { const running = document.getAnimations?.() || [];
-    return { shown: document.visibilityState, voice: !!$("live-mode")?.classList.contains("active"), still: still.matches, animating: running.length, svgs: document.querySelectorAll('img[src$="/omp-working.svg"]').length,
+    return { shown: document.visibilityState, voice: !!$("live-mode")?.classList.contains("active"), still: still.matches, animating: running.length, svgs: still.matches ? 0 : [...document.querySelectorAll('img[src$="/omp-working.svg"]')].filter((img) => img.getClientRects().length).length, // style.css stills them
       anims: most(running.map((a) => `${a.animationName || a.transitionProperty || "script"} ${named(a.effect?.target)}${a.effect?.pseudoElement || ""}`)) }; },
   after: (mutations) => { const all = [...document.getElementsByTagName("*")]; // once per report, after the scroll: a style read per element
     return { rowsAfter: scrolledList.children.length, nodesAfter: all.length, changed: most(changed.slice(0, mutations)), // up to the last frame that scrolled, as `mutations`
       layers: most(all.flatMap((el) => { const kinds = layered(getComputedStyle(el)); return kinds.length && el.getClientRects().length ? kinds : []; })) }; },
   observe: (count) => {
     changed = [];
-    const seen = new MutationObserver((records) => { count(records.length); for (const r of records) changed.push(`${r.attributeName || r.type} ${named(r.type === "characterData" ? r.target.parentElement : r.target)}`); });
-    seen.observe(scrolledList = sessionList(), { childList: true, subtree: true, characterData: true, attributes: true });
+    // A write of the value already there queues a record too: "=" marks one whose value is unchanged (as it stands when read).
+    const current = (r) => r.type === "attributes" ? r.target.getAttribute(r.attributeName) : r.target.data;
+    const seen = new MutationObserver((records) => { count(records.length); for (const r of records) changed.push(`${r.attributeName || r.type}${r.type !== "childList" && r.oldValue === current(r) ? "=" : ""} ${named(r.type === "characterData" ? r.target.parentElement : r.target)}`); });
+    seen.observe(scrolledList = sessionList(), { childList: true, subtree: true, characterDataOldValue: true, attributeOldValue: true });
     return () => { count(seen.takeRecords().length); seen.disconnect(); };
   } });
 addEventListener("scroll", (e) => {
