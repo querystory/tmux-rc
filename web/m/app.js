@@ -203,7 +203,8 @@ let viewerTo = null; const viewerDrafts = new Map(); // the scratch viewer's mak
 // page: a dashboard card's own view (url-state.js PAGES), which replaces the page; leaving
 // it lands on its card (CARDS).
 let dashboard = false, page = null;
-const SEARCHED = ["prs", "scratch", "stale"]; // the pages of what search finds beside panes
+const SEARCHED = ["prs", "scratch", "stale"]; // the pages of what search finds beside panes, which it narrows: selecting there takes only what it found
+const searchFor = () => $("search").value.trim();
 const CARDS = { heat: "heat-card", usage: "usage-panel", graph: "graph-card" };
 const dashboardVisible = () => !active && (WIDE.matches || dashboard);
 let panes = [], statePanes = [], paneIds = null, accountsAt = 0, active = null, view = "summary", filter = [], loaded = false, booted = false, tmuxRunning = true, nudged = null;
@@ -329,7 +330,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: () => { if (page === "restore") closePage(); } });
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
-const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
+const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), query: searchFor, request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
@@ -363,7 +364,7 @@ const writeHash = (next, how = "replace", state = history.state) => history[`${h
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
   const nextPage = PAGES.includes(nextView) ? nextView : null;
   return formatHash({ pane: id, view: nextView, dashboard: nextView === "dashboard" || !!nextPage, page: nextPage, filter, acct, agent: scope.tools,
-    q: (nextPage || nextView === "dashboard") && !WIDE.matches ? "" : $("search").value }); // only a phone's list shows results, so only it names a search
+    q: (nextPage || nextView === "dashboard") && !SEARCHED.includes(nextPage) && !WIDE.matches ? "" : $("search").value }); // a phone's other pages show no search
 };
 // Such a link's plain click routes in place instead.
 const plainClick = (e) => !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey); // a modified click opens a tab
@@ -395,7 +396,7 @@ const kids = (box, which = "*") => [...$(box).children].filter((node) => node.ma
 const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list"), ...kids("found")], listShown], [kids("overview"), active],
   [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
 const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
-const prs = setupPrs({ searching: () => !!$("search").value.trim() && !$("sessions").hidden, repaint: () => renderList(), showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
+const prs = setupPrs({ query: searchFor, searching: () => !!searchFor() && !$("sessions").hidden, repaint: () => renderList(), showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
   pane: (id) => panes.find((p) => p.pane_id === id && AGENT_TOOLS.has(p.tool)), send: (pane, line, repo, here) => askSend({ pane: !here && mergeTo(repo) || pane, text: line }, "the pull request's button",
     here ? null : (p) => { if (!repo) return; mergeTos[repo] = viewerKey(p); store(MERGE_KEY, JSON.stringify(mergeTos)); }) });
@@ -640,13 +641,19 @@ function renderFound(query) {
   if (scratch && !lookingIn) readPages();
   lookingIn = scratch;
   const pages = (scratch && everyPage || []).filter((p) => hasWords(p.words, query)).map((p) => ({ key: p.href, row: scratchRow(p, licon("images")) }));
-  const rows = Object.entries({ "Stopped sessions": stale.hits(query), "Pull requests": found || [], Scratch: pages })
-    .flatMap(([heading, hits]) => hits.length ? [{ heading, n: hits.length }, ...hits] : []);
+  const rows = (query ? [["Idle for days", "stale", [], stale.idle()], ["Stopped sessions", "stale", stale.hits()], ["Pull requests", "prs", found || []], ["Scratch", "scratch", pages]] : [])
+    .flatMap(([heading, to, hits, n = hits.length]) => n ? [{ heading, to, n }, ...hits] : []);
   reconcile($("found"), rows, (r) => r.heading || r.key || r.url, (r) => document.createElement(r.heading ? "h2" : r.row ? "div" : "article"), (node, r) =>
-    r.heading ? text(node, `${r.heading} · ${r.n}`) : r.row ? html(node, r.row) : prEntries.paint(node, r, "found", { from: prs.merge(r), acts: prs.below(r) }));
+    r.heading ? html(node, `<button type="button" data-to="${r.to}">${r.heading} · ${r.n}${licon("chevron", 14)}</button>`) : r.row ? html(node, r.row) : prEntries.paint(node, r, "found", { from: prs.merge(r), acts: prs.below(r) }));
   return !found || scratch && !everyPage;
 }
-$("found").onclick = (e) => { const key = e.target.closest("[data-read]")?.dataset.read; if (key) { openPage("stale"); stale.read(key); } };
+// A heading opens its page, narrowed to what was found, to select among it.
+$("found").onclick = (e) => {
+  const { read, to } = e.target.closest("[data-read], [data-to]")?.dataset || {};
+  if (to === "stale") stale.show(e.target.closest("h2").textContent.startsWith("Idle") ? "idle" : "stopped");
+  if (read || to) openPage(to || "stale");
+  if (read) stale.read(read);
+};
 // Needs-you rows are cards answerable in place (the sidebar's answers and Reply), left in their
 // sorted place: pinning them on top shoved the list around whenever a pane started asking.
 // Picking a pane for a shared link (boot) is the exception: Needs you first, as the sidebar has
@@ -691,6 +698,7 @@ const steady = (paint) => (...args) => {
 };
 const renderLanding = steady(() => {
   const own = { restore: restore.card, stale: stale.card, compare: sideBySide.card }[page]; // a view that keeps its own body
+  if (page === "stale") stale.render(); // the search may have changed
   if (own) { if (!$("dash-page").contains(own)) $("dash-page").replaceChildren(own); return own; }
   if (page === "heat") return renderHeatView($("dash-page"), $("session-atlas")._scope || {}, licon, closePage);
   if (page === "usage") return paintUsage();
@@ -965,6 +973,8 @@ let scratchView = stored("tmuxrc-scratch-view", "grid");
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
 const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
+// The app's search, which narrows the gallery: only it is told, on its hello and on each change.
+const narrowScratch = () => scratchFrame.contentWindow?.postMessage({ q: searchFor() }, "*");
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
@@ -983,6 +993,7 @@ addEventListener("message", (e) => {
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
   if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
   if (e.source !== scratchFrame.contentWindow) return;
+  if (e.data?.hello) { tellScratch(); narrowScratch(); }
   if (["grid", "list"].includes(view)) { scratchView = view; store("tmuxrc-scratch-view", view); }
   if (href) viewScratch(href, title);
   if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
@@ -1004,6 +1015,7 @@ let scratchFrom = null;
 function scratchPage() {
   const src = scratchFrom ? `/scratch/?pane=${encodeURIComponent(scratchFrom)}` : "/scratch/";
   if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
+  narrowScratch();
   return cardView("Scratch", scratchFrame);
 }
 // A gallery page, full screen over the app in a frame of its own (sandboxed by the daemon's CSP
@@ -1652,7 +1664,7 @@ function renderRichContent(pane) {
 }
 
 // The rest of the Links: this pane's pages open in Scratch, filtered to it; its PRs unfold here.
-$("more-pages").onclick = () => { scratchFrom = active; openPage("scratch"); };
+$("more-pages").onclick = () => { scratchFrom = active; $("search").value = ""; openPage("scratch"); };
 $("more-prs").onclick = () => foldPrs($("more-prs").getAttribute("aria-expanded") !== "true");
 // Merge, on a PR in a pane's overview, asks the agent you are with, and no other.
 for (const id of ["link-section", "found"]) $(id).addEventListener("click", (e) => { const node = e.target.closest("[data-act]")?.closest(".pr-entry"), of = id === "found" ? node?._pr.pane : active; const here = panes.find((p) => p.pane_id === of && AGENT_TOOLS.has(p.tool)); if (node) prs.ask(node._pr, here, id !== "found" && !!here, e.target.closest("[data-act]")); });
@@ -2670,8 +2682,8 @@ addEventListener("touchend", (e) => {
   edge = drag = null;
 });
 // Typing only rewrites the URL's q (url-state.js) in place: a whole route() per keystroke would refetch the pane.
-// On a phone's dashboard and pages it goes to the list, where what it finds shows; Back returns.
-const searched = () => { if (dashboardVisible() && !WIDE.matches) return navigate(); writeHash(formatHash({ ...parseHash(location.hash), q: $("search").value })); renderList(); };
+// On a phone's dashboard and pages it goes to the list, where what it finds shows; Back returns. Clearing one widens the page.
+const searched = () => { if (searchFor() && dashboardVisible() && !WIDE.matches) return navigate(); writeHash(formatHash({ ...parseHash(location.hash), q: $("search").value })); renderList(); if (SEARCHED.includes(page)) { showMoves.forget(2); renderLanding(); } };
 $("search").oninput = searched;
 $("clear-search").onclick = () => { $("search").value = ""; searched(); $("search").focus(); };
 function setUsageMode(mode) {

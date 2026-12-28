@@ -44,7 +44,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 .framed header { display: contents; }
 .framed header > :not(.seg, .act) { display: none; }
 .framed :is(.seg, .act) { order: 1; height: 44px; margin-bottom: 12px; }
-.framed :is(#cards, #empty) { order: 2; flex-basis: 100%; }
+.framed :is(#cards, #empty, #none) { order: 2; flex-basis: 100%; }
 /* The pane's own pages (?pane=, from its Links), or an agent's or account's (?by=, a tap on its chip): a chip to drop the filter, its newest raised. */
 #from { margin: 0 0 16px; color: var(--muted); font-size: 13px; }
 #from button { display: inline-flex; align-items: center; gap: 6px; margin-right: 8px; padding: 3px 10px; font: inherit; font-weight: 600; color: var(--accent); background: var(--accent-bg); border: 0; border-radius: 999px; cursor: pointer; }
@@ -96,6 +96,7 @@ document.documentElement.classList.toggle("light", !matchMedia("(prefers-color-s
 <header><h1>Scratch</h1><button type="button" class="act" id="select" data-icon="select" title="Select"><span>Select</span></button><a class="act" id="shelf" href="?archived" target="_self" data-icon="archive" title="Archived"><span>Archived</span></a><span class="seg" role="group" aria-label="View"><button type="button" data-view="grid" aria-label="Grid" title="Grid"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg><span>Grid</span></button><button type="button" data-view="list" aria-label="List" title="List"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h.01M3 12h.01M3 18h.01M8 6h13M8 12h13M8 18h13"/></svg><span>List</span></button></span><a href="DOCS_URL">About</a><a href="/m/">tmux-rc</a></header>
 <div id="bar" hidden><button type="button" id="cancel" data-icon="x" aria-label="Cancel" title="Cancel"></button><b id="count"></b><button type="button" id="all">All</button><button type="button" data-act="archive" data-icon="archive">Archive</button><button type="button" data-act="unarchive" data-icon="restore">Restore</button><button type="button" data-act="delete" data-icon="trash">Delete</button><button type="button" data-act="publish" data-icon="upload">Publish</button><button type="button" data-act="unpublish" data-icon="cloudoff">Unpublish</button></div>
 <p id="from" hidden><button type="button" aria-label="Show every page"><b>From this pane</b> <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><span></span></p>
+<p id="none" hidden>No page here matches the search.</p>
 <section id="cards"><!--cards--></section>
 <section id="empty" hidden>
 <h2>Nothing here yet</h2>
@@ -150,7 +151,7 @@ for (const el of document.querySelectorAll("[data-icon]")) el.insertAdjacentHTML
   `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[el.dataset.icon]}</svg>`);
 // Select, then Archive, Restore, Delete, Publish or Unpublish. The app does the deed (the sandbox can't), so outside
 // it Select opens the app's Scratch, where Delete asks first and Archive offers an Undo.
-const bar = document.getElementById("bar"), picked = () => [...document.querySelectorAll("article.picked")];
+const bar = document.getElementById("bar"), picked = () => [...document.querySelectorAll("article.picked:not([hidden])")]; // a pick the search hides stays, and is left alone
 let busy = false; // a batch sent and not yet answered: no second one
 const count = () => { const n = picked().length; document.getElementById("count").textContent = `${n} selected`;
   for (const b of bar.querySelectorAll("[data-act]")) b.disabled = busy || !n; };
@@ -172,7 +173,7 @@ document.getElementById("cards").addEventListener("click", (e) => { // a tap pic
   const card = root.classList.contains("selecting") && e.target.closest("article");
   if (!card) return;
   e.preventDefault(); e.stopPropagation(); pick(card, !card.classList.contains("picked"));
-  if (!picked().length) selecting(false); // the last one let go: done, as Photos and Gmail do
+  if (!document.querySelector("article.picked")) selecting(false); // the last one let go: done, as Photos and Gmail do
   count(); }, true);
 document.getElementById("cards").addEventListener("contextmenu", (e) => root.classList.contains("selecting") && e.preventDefault());
 document.getElementById("select").onclick = () => framed ? selecting(true) : location.assign("/m/#view=scratch");
@@ -193,6 +194,9 @@ show(saved || location.hash.slice(1) || "grid"); // big thumbnails first; List i
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
   if (e.data?.reload) location.reload();
   if (e.data?.idle) { busy = false; count(); } // nothing done (Delete not confirmed, or it failed): the bar again
+  if (typeof e.data?.q === "string") { const words = e.data.q.toLowerCase().split(/\s+/); // the app's search
+    for (const a of mine) a.hidden = !words.every((w) => a.dataset.q.includes(w));
+    document.getElementById("none").hidden = !e.data.q || mine.some((a) => !a.hidden); count(); }
   if (["grid", "list"].includes(e.data?.view)) show(e.data.view);
   if (typeof e.data?.light === "boolean") document.documentElement.classList.toggle("light", e.data.light); });
 // Inside the app, the pane that made a page opens there, not as a second app in this frame,
@@ -200,6 +204,7 @@ addEventListener("message", (e) => { if (e.source !== parent) return; // the app
 // Every other link opens a tab of its own, so this frame only ever holds the gallery: the app
 // trusts what it posts, and never what the viewer's page does.
 if (framed) {
+  parent.postMessage({ hello: true }, "*"); // its search, view and theme
   document.head.append(Object.assign(document.createElement("base"), { target: "_blank" }));
   for (const a of document.querySelectorAll('.where a[href^="/m/#pane="]'))
     a.onclick = (e) => { e.preventDefault(); parent.postMessage({ pane: decodeURIComponent(a.getAttribute("href").slice(9)) }, "*"); };

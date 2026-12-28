@@ -29,9 +29,10 @@ function view(answer = { stopped: [], refused: [] }) {
     if (!init) { asked.push(url); return { turns: [["user", "Sort **these**."], ["assistant", "> Write list.md\n\nSorted **2** into `list.md`:\n- one\n- two"]], more: true }; }
     sent.push([url, JSON.parse(init.body)]); return answer;
   };
-  const v = setupStale({ mount: node(), warning: node(), request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
+  let query = "";
+  const v = setupStale({ mount: node(), warning: node(), query: () => query, request, licon: () => "", logos: {}, notice: (m) => notices.push(m), open() {}, link: (a, id) => linked.push(id) });
   const html = () => v.card.html;
-  return { ...v, html, sent, asked, linked, notices, fail: () => { failing = true; } };
+  return { ...v, html, search: (q) => { query = q; v.render(); }, sent, asked, linked, notices, fail: () => { failing = true; } };
 }
 
 const tick = (card, id) => card.listeners.change({ target: { dataset: { pane: id }, checked: true } });
@@ -139,10 +140,12 @@ test("a stopped one reads with Resume and Forget, and shows earlier turns on a t
 });
 
 test("the app's search finds a stopped session by any of its words, and opens it", async () => {
-  const { update, html, hits, read } = view();
+  const { update, html, hits, idle, read, search } = view();
   update({ panes: [pane("100")], stopped: [gone] });
-  for (const [query, n] of [["notes", 1], ["SORTING list", 1], ["dusting", 0], ["", 0]]) assert.equal(hits(query).length, n, query);
-  read(hits("notes")[0].key);
+  for (const [query, n] of [["notes", 1], ["SORTING list", 1], ["dusting", 0]]) { search(query); assert.equal(hits().length, n, query); }
+  assert.equal(idle(), 0);
+  search("notes");
+  read(hits()[0].key);
   await settle();
   assert.match(html(), /Saved the list/);
 });
@@ -178,6 +181,22 @@ test("an answer overtaken by a later ask is dropped", async () => {
   tap(card, { read: "s-1" });
   await settle();
   assert.match(html(), /Sort \*\*these\*\*\./);
+});
+
+test("Select all and Stop take only what the search shows; a pick it hides stays picked", () => {
+  const { card, update, sent, search, html } = view();
+  update({ panes: [pane("100"), { ...pane("100", "%7"), title: "Queue notes" }], stopped: [gone] });
+  tick(card, "%7 100 %7");
+  search("tidy");
+  assert.match(html(), /Idle <span>1<\/span>.*Stopped <span>0<\/span>/s);
+  tap(card, { act: "all" });
+  tap(card, { act: "stop" });
+  assert.deepEqual(sent.at(-1), ["/api/stale/stop", { panes: [["%4", "100", "s-1"]] }]);
+  search("nothing like it");
+  assert.match(html(), /No idle sessions match the search/);
+  search("");
+  tap(card, { act: "stop" });
+  assert.deepEqual(sent.at(-1)[1].panes.map(([id]) => id), ["%7"]);
 });
 
 test("focus goes into the reader and back to the row it was opened from", () => {

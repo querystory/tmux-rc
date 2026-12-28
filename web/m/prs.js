@@ -70,12 +70,12 @@ export const task = (p, reason, until) => until
   : `The user held ${p.url} (#${p.number}): ${oneLine(reason)}. Fix it, push, rerun qs-review.`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
-// `searching` says whether the app's search shows them, `repaint` draws what it found anew.
-export function setupPrs({ searching, repaint, showMoves, licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
+// `query` is the app's search, which narrows the page; `searching` says whether its results show, `repaint` draws what it found anew.
+export function setupPrs({ query, searching, repaint, showMoves, licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
   const card = document.createElement("section"), nodes = new Map();
   card.className = "prs-view";
   card.innerHTML = `<div class="pr-bar"><p class="pr-fresh" role="status"></p><select id="prs-sort" aria-label="Sort by">${Object.entries(SORTS).map(([key, [name]]) => `<option value="${key}">${name}</option>`).join("")}</select></div><p class="pr-late pr-behind" role="status"></p><div class="pr-head" aria-hidden="true"><span>State</span><span>Pull request</span><span>Code</span><span>Tests</span><span>Docs</span><span>Impact</span><span>Screen</span><span>Touched</span></div>${GROUPS.map(([g, title]) =>
-    `<details class="pr-group" data-group="${g}"${g === "more" ? "" : " open"} hidden><summary><h3>${title}</h3> <span class="pr-n"></span></summary><div></div></details>`).join("")}<p class="pr-none muted" hidden>No pull requests from your open panes.</p>
+    `<details class="pr-group" data-group="${g}"${g === "more" ? "" : " open"} hidden><summary><h3>${title}</h3> <span class="pr-n"></span></summary><div></div></details>`).join("")}<p class="pr-none muted" hidden></p>
     <div class="pr-pick" hidden><button type="button" data-pick="cancel">Cancel</button><span></span><button type="button" class="primary" data-pick="merge"></button></div>
     <dialog class="pr-confirm" aria-labelledby="pr-confirm-title"><div class="sheet-handle"></div><div class="dialog-heading"><h2 id="pr-confirm-title"></h2></div><p class="muted">Each session is sent "merge" and the link of each of its own, one at a time.</p><div class="pr-sessions"></div><button type="button" class="primary" data-pick="go"></button><button type="button" data-pick="close">Cancel</button></dialog>`;
   const $ = (sel) => card.querySelector(sel);
@@ -206,11 +206,12 @@ export function setupPrs({ searching, repaint, showMoves, licon, picker, entries
         : `${data.failed ? `Not refreshed: ${data.failed}. ` : ""}${data.read_at ? `As of ${span(now - data.read_at)} ago` : ""}`);
     text($(".pr-behind"), stale(data?.prs || []));
   }
+  const match = (prs, q) => find(prs, q, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; });
   function render() {
     const want = wanted && data?.prs.find((p) => p.url === wanted && p.state === "ready");
     if (want || (data?.complete && !data.failed && reads > wantedAt)) wanted = null; // a PR gone from Ready since the tap opens nothing
     if (want) { entries.reveal(`page ${want.url}`); holding.has(want.url) || holding.set(want.url, { kind: "held", head: want.head }); }
-    const old = new Map(nodes), sorted = data?.prs.toSorted(SORTS[sort.value][1]) || [];
+    const old = new Map(nodes), sorted = match(data?.prs.toSorted(SORTS[sort.value][1]) || [], query());
     if (want) $(`[data-group="${want.group}"]`).open = true;
     nodes.clear();
     for (const url of picked) if (!data?.prs.some((p) => p.url === url && p.state === "ready")) picked.delete(url); // merged meanwhile
@@ -228,6 +229,7 @@ export function setupPrs({ searching, repaint, showMoves, licon, picker, entries
       if (cards.length !== into.children.length || cards.some((c, i) => c !== into.children[i])) into.replaceChildren(...cards);
     }
     $(".pr-none").hidden = !data?.complete || sorted.length > 0;
+    text($(".pr-none"), query() ? "No pull requests match the search." : "No pull requests from your open panes.");
     tick();
     paintPicks();
     if (want) requestAnimationFrame(() => nodes.get(want.url)?.querySelector(".pr-hold textarea")?.scrollIntoView({ block: "center" })); // after the view's own scroll keeping (steady)
@@ -298,7 +300,7 @@ export function setupPrs({ searching, repaint, showMoves, licon, picker, entries
   const hits = (query) => {
     if (!query) return [];
     if (!timer && !asking) refresh();
-    return data && find(data.prs, query, (p) => { const live = pane(p.pane); return live ? paneName(live) : ""; });
+    return data && match(data.prs, query);
   };
   return { card, render, refresh, ask, hits, want: (url) => { wanted = url; wantedAt = asks; refresh(); },
     merge: (p) => p.state === "ready" ? button(p) : anywayButton(p),

@@ -41,7 +41,7 @@ shows it as **Scratch**: a tab in the phone's tab bar, a place in the wide sideb
   overview lists, under Links, its pages still in progress and its newest one, and
   **Scratch pages** opens the gallery filtered to that pane.
 - **Search** with the app's own box, which finds pages (archived ones too), sessions and pull
-  requests together. Tap an agent's chip to see only its pages; **Grid** and **List** switch between full
+  requests together; its **Scratch** heading opens the gallery on just those, to select. Tap an agent's chip to see only its pages; **Grid** and **List** switch between full
   cards and compact rows.
 - **Select** (on a phone, press and hold a card), then **Archive**. An archived folder
   moves to the **Archived** shelf, where it is restored or deleted for good; its link keeps

@@ -3,7 +3,7 @@
 // with its Resume. Nothing stops but the panes ticked here, and none is ticked for you.
 // `mount` is the list's row that opens the view, `warning` the dashboard's memory warning;
 // `card` is the view's body, which app.js places, as Restore's (restore.js); `link` makes
-// an anchor open a pane, as the list's rows do.
+// an anchor open a pane, as the list's rows do; `query` is the app's search, which narrows both tabs.
 // Two tabs, Idle and Stopped. Each row says where its session ended and,
 // once the daemon has judged it (stale.verdict), whether anything is left: Done rows list
 // first, and "Select them" ticks just those. A tap on a row opens the reader: its overview
@@ -33,7 +33,7 @@ export const prRow = (p, licon) => `<a class="stale-pr" href="https://github.com
 const WHO = { user: "You", assistant: "Claude" };
 const TURNS = 6, MORE = 20, MOST = 200; // the turns the reader opens on, how many more each tap shows, and the server's limit
 
-export function setupStale({ mount, warning, request, slow, licon, logos, notice, open, link }) {
+export function setupStale({ mount, warning, query, request, slow, licon, logos, notice, open, link }) {
   let panes = [], stopped = [], memory = {}, drawn = "", busy = false, tab = "idle", reading = null, aim = null;
   const picked = new Set(), said = {}, asking = {}, card = document.createElement("div");
   card.className = "restore-card";
@@ -44,15 +44,16 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   const title = (x) => (x.stale ? paneName(x) : x.title || "claude");
   const ended = (x) => x.headline || x.session_summary;
   const when = (x) => (x.stale ? `idle ${since(x)} · ${bytes(x.stale.rss)}` : `stopped ${since({ state_since: x.stopped_at })} ago`);
+  const hit = (x) => hasWords([title(x), facts(x).cwd, x.headline, x.session_summary, facts(x).verdict?.about].join(" "), query());
   const find = () => [...panes, ...stopped].find((y) => keyOf(y) === reading);
 
   function render() {
     for (const id of picked) if (!panes.some((p) => ident(p) === id)) picked.delete(id);
     const x = reading && find();
     if (!x) reading = null; // resumed or forgotten: back to the list
-    const chosen = panes.filter((p) => picked.has(ident(p)));
-    const done = lookDone(panes), allDone = done.length && done.every((p) => picked.has(ident(p)));
-    const key = JSON.stringify([panes.map((p) => [p.pane_id, p.stale, paneName(p), p.headline, p.session_summary]), stopped, memory, [...picked], busy, tab, reading, said[reading]]);
+    const shown = panes.filter(hit), gone = stopped.filter(hit), chosen = shown.filter((p) => picked.has(ident(p)));
+    const done = lookDone(shown), allDone = done.length && done.every((p) => picked.has(ident(p)));
+    const key = JSON.stringify([panes.map((p) => [p.pane_id, p.stale, paneName(p), p.headline, p.session_summary]), stopped, memory, [...picked], busy, tab, query(), reading, said[reading]]);
     if (key === drawn) return;
     drawn = key;
     // A redraw keeps the reader's place: the control they were on keeps focus.
@@ -88,16 +89,17 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
         ${t?.error ? `<p class="muted">${esc(t.error)}</p>` : ""}${!t ? '<p class="muted">Reading its transcript...</p>'
           : `<div class="stale-turns">${t.turns.map(([who, text]) => `<div class="stale-turn ${esc(who)}"><b>${WHO[who] || esc(who)}</b>${who === "assistant" ? `<div class="chat-markdown">${renderChatMarkdown(text)}</div>` : esc(text)}</div>`).join("")}</div>`}`;
     } else {
+      const none = (what) => `<p class="muted">No ${what} sessions${query() ? " match the search" : ""}.</p>`;
       const seg = (k, label, n) => `<button type="button" data-tab="${k}" aria-pressed="${tab === k}">${label} <span>${n}</span></button>`;
       card.innerHTML = `<div class="landing-head"><h2>Old sessions</h2></div>
-        <div class="stale-tabs">${seg("idle", "Idle", panes.length)}${seg("stopped", "Stopped", stopped.length)}</div>${tab === "stopped"
-        ? `<p class="muted">Stopped here; the conversation is kept. Tap one to read it, then Resume or Forget.</p>${stopped.map(row).join("") || '<p class="muted">No stopped sessions.</p>'}`
+        <div class="stale-tabs">${seg("idle", "Idle", shown.length)}${seg("stopped", "Stopped", gone.length)}</div>${tab === "stopped"
+        ? `<p class="muted">Stopped here; the conversation is kept. Tap one to read it, then Resume or Forget.</p>${gone.map(row).join("") || none("stopped")}`
         : `<p class="muted">Claude sessions with no work, sub-agents, input or messages for days. Tap one to read it; tick it to stop it and keep it resumable.</p>
       ${done.length ? `<div class="stale-done">${licon("circleCheck", 16)}<span><b>${done.length} look done</b><small>Nothing left to do in them</small></span>
         <button type="button" data-act="done"${busy ? " disabled" : ""}>${allDone ? "Clear" : "Select them"}</button></div>` : ""}
-      ${panes.length ? `${panes.map(row).join("")}<div class="restore-actions">
+      ${shown.length ? `${shown.map(row).join("")}<div class="restore-actions">
         <button type="button" class="primary fab" data-act="stop"${chosen.length && !busy ? "" : " disabled"}>${chosen.length ? `Stop ${chosen.length}<span> and keep resumable (${total(chosen)})</span>` : "Stop and keep resumable"}</button>
-        <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === panes.length ? "Select none" : "Select all"}</button></div>` : '<p class="muted">No idle sessions.</p>'}`}`;
+        <button type="button" data-act="all"${busy ? " disabled" : ""}>${chosen.length === shown.length ? "Select none" : "Select all"}</button></div>` : none("idle")}`}`;
     }
     card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
     // Into the reader, focus is on its way back; out of it, on the row it was opened from.
@@ -151,15 +153,16 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
   card.addEventListener("click", (e) => {
     const b = e.target.closest("button");
     if (!b) return;
-    const tap = b.dataset.act;
+    const shown = panes.filter(hit), tap = b.dataset.act;
     if (b.dataset.tab) { tab = b.dataset.tab; render(); }
     if (b.dataset.read) read(b.dataset.read);
     if (tap === "back") { tab = find()?.stale ? "idle" : "stopped"; aim = `[data-read="${CSS.escape(reading)}"]`; reading = null; render(); }
     if (tap === "more") load(reading, said[reading].n + MORE);
     if (tap === "stop1") stop([find()]);
-    if (tap === "done") flip(lookDone(panes));
-    if (tap === "all") flip(panes);
-    if (tap === "stop") { const chosen = panes.filter((p) => picked.has(ident(p))); stop(chosen); chosen.forEach((p) => picked.delete(ident(p))); }
+    if (tap === "done") flip(lookDone(shown));
+    // Select all and Stop act on the rows the search shows; a pick it hides stays picked.
+    if (tap === "all") flip(shown);
+    if (tap === "stop") { const chosen = shown.filter((p) => picked.has(ident(p))); stop(chosen); chosen.forEach((p) => picked.delete(ident(p))); }
     if (b.dataset.resume) act("/api/stale/resume", { session_id: b.dataset.resume }, () => "Resuming.");
     if (b.dataset.forget) act("/api/stale/forget", { session_id: b.dataset.forget });
   });
@@ -169,8 +172,9 @@ export function setupStale({ mount, warning, request, slow, licon, logos, notice
     stopped = data.stopped || []; memory = data.memory || {};
     render();
   };
-  // What the app's search finds among those stopped (the idle are panes, in its list).
-  const hits = (query) => stopped.filter((x) => query && hasWords([title(x), x.cwd, x.headline, x.session_summary, x.verdict?.about].join(" "), query))
+  // What the app's search finds: the stopped as rows, the idle as a count, as they are panes in its list.
+  const hits = () => stopped.filter(hit)
     .map((x) => ({ key: keyOf(x), row: `<button type="button" data-read="${esc(keyOf(x))}">${licon("history")}<span>${esc(title(x))}</span><time>${since({ state_since: x.stopped_at })}</time></button>` }));
-  return { card, update, hits, read };
+  const show = (to) => { tab = to; reading = null; render(); };
+  return { card, update, render, hits, idle: () => panes.filter(hit).length, read, show };
 }

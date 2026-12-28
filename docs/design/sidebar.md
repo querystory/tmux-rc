@@ -105,6 +105,10 @@ query, and lists them together: a box per page meant knowing what kind of thing 
 phone screen but a pane leads with it; typed off the list, it goes there, and Back returns.
 Filters are about panes, so they narrow only those.
 
+Selecting stays on each thing's own page, where its actions are: a heading over the results opens
+that page narrowed to them, so Select all never takes a row out of sight. At the desk an open page
+narrows as you type.
+
 The phone has the same filter button beside its search, opening the menu as a bottom sheet
 with State, Account, Sort by and Clear all. It used to have a sideways-scrolling row of every
 account under search, which hid the one that was on: a list of one account's panes showed no

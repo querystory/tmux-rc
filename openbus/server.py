@@ -3510,8 +3510,10 @@ if _scratch_dir:
         """Every page, the archived ones last, for the app's search. Those by their own words
         only: finding who made each takes seconds, which a search would wait for."""
         _redraw()  # as now, which finds who made each open one
-        return _gallery.get("found", []) + scratch.searched(
-            _scratch_listing(archived=True), f"{scratch_markdown.ARCHIVE}/")
+        shelf = []
+        with suppress(PermissionError):  # `.archive` is no folder of ours: nothing is archived
+            shelf = _scratch_listing(archived=True)
+        return _gallery.get("found", []) + scratch.searched(shelf, f"{scratch_markdown.ARCHIVE}/")
 
     # The gallery as last drawn, kept so a visit never waits seconds for who made each page,
     # and saved, so the first visit after a restart doesn't wait for the first draw either.

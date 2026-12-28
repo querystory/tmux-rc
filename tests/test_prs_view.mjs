@@ -252,6 +252,57 @@ test("a question's pull request opens where it is asked, and reads a file's chan
   } finally { await demo.close(); }
 });
 
+test("what the search finds is selected on its own page: Stop, Archive and Merge take only that", { skip: !browser && "no Playwright", timeout: 180000 }, async () => {
+  const demo = await browser.startDemo(); // its own: the archive is a real one, of the demo's copies
+  try {
+    for (const size of [browser.PHONE, browser.WIDE]) {
+      const sent = [], page = await demo.open(size, "light", "", undefined, (p) => p.on("request", (r) => r.method() === "POST" && /stale\/stop|api\/scratch$|compose$/.test(r.url()) && sent.push(r.postData())));
+      const box = page.locator("#search"), open = async (query, heading) => { // from the list, by the heading over what it found
+        if (size === browser.PHONE) await page.goto(page.url().replace(/#.*/, "#"));
+        await box.fill(query);
+        await page.locator("#found h2 button", { hasText: heading }).click();
+      };
+      await open("/work/infra", "Idle for days"); // a folder: 2 of the 5
+      assert.equal(await page.locator(".stale-row").count(), 2);
+      await page.click('[data-act="all"]');
+      await page.click('[data-act="stop"]');
+      await page.waitForFunction(() => !document.querySelector(".stale-row :checked"));
+      assert.equal(JSON.parse(sent.at(-1)).panes.length, 2);
+      const gallery = page.frameLocator(".scratch-frame"), cards = gallery.locator("article:visible"), name = size === browser.PHONE ? "empty csv" : "csv edge";
+      await open(name, "Scratch");
+      await gallery.locator("article[hidden]").first().waitFor({ state: "attached" });
+      const names = await cards.evaluateAll((all) => all.map((a) => a.dataset.name)), all = await gallery.locator("article").count();
+      assert.ok(names.length && names.length < all);
+      await gallery.locator("#select").dispatchEvent("click"); // a long press on a phone
+      await gallery.locator("#all").click();
+      await gallery.locator('[data-act="archive"]').click();
+      await page.getByText(/^Archived \d page/).waitFor();
+      assert.deepEqual(JSON.parse(sent.at(-1)), { action: "archive", names });
+      await gallery.locator("#none").waitFor(); // reloaded, and still narrowed
+      assert.equal(await cards.count(), 0);
+      if (size === browser.WIDE) { // typed on beside the page: a pick it hides stays, and is left alone
+        await box.fill("");
+        await gallery.locator("#select").click();
+        await gallery.locator("#all").click();
+        await box.fill("checkout");
+        await gallery.locator("#count", { hasText: /^1 selected/ }).waitFor();
+        await box.fill("");
+        await gallery.locator("#count", { hasText: `${await gallery.locator("article").count()} selected` }).waitFor();
+      }
+      await open("example-org/shop-api", "Pull requests");
+      const ready = page.locator('.prs-view [data-group="ready"] article');
+      await ready.nth(1).waitFor();
+      for (const line of (await ready.all()).slice(0, 2)) await line.locator(".pr-name").click({ modifiers: ["Shift"] });
+      await page.locator(".prs-view [data-pick=merge]", { hasText: "Merge 2" }).click();
+      const urls = await ready.evaluateAll((all) => all.slice(0, 2).map((a) => a._pr.url)), before = sent.length;
+      await page.click("[data-pick=go]");
+      await page.waitForFunction(() => !document.querySelector(".pr-picked"));
+      while (sent.length < before + 2) await page.waitForTimeout(50); // one at a time
+      assert.deepEqual(sent.slice(before).map((s) => s.match(/https:\S*/)[0]).sort(), urls.sort());
+    }
+  } finally { await demo.close(); }
+});
+
 test("Not yet and Later open a form on a Ready line, and Later holds it until the time typed", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
