@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
 from openbus import live, server
@@ -33,17 +34,13 @@ def test_version_reports_flag(monkeypatch):
 
 
 def test_live_ws_refused_when_disabled(monkeypatch):
-    import starlette.websockets
-
     monkeypatch.delenv("TMUXRC_LIVE_MODE", raising=False)
     c = TestClient(server.app)
     # Disabled: the server closes with policy-violation 1008 before accepting a session,
     # so the connect itself raises rather than yielding a usable socket.
-    try:
-        with c.websocket_connect("/api/live-mode"):
-            raise AssertionError("expected the disabled route to close the socket")
-    except starlette.websockets.WebSocketDisconnect as e:
-        assert e.code == 1008
+    with pytest.raises(WebSocketDisconnect) as closed, c.websocket_connect("/api/live-mode"):
+        pass
+    assert closed.value.code == 1008
 
 
 def test_version_reports_docs_only_when_served():
@@ -52,13 +49,15 @@ def test_version_reports_docs_only_when_served():
     assert c.get("/api/version").json()["docs"] is (c.get("/docs/").status_code == 200)
 
 
-@pytest.mark.parametrize("built", [False, True])
-def test_docs_mounted_needs_index(tmp_path, built):
+def test_docs_mounted_needs_index(tmp_path):
     """An empty build dir must not count: it would mount yet 404 at /docs/. The mount is
-    decided at import, so check it in a fresh interpreter with TMUXRC_DOCS_DIR set."""
-    if built:
-        (tmp_path / "index.html").write_text("docs")
-    probe = "from openbus import server; print(server.DOCS_MOUNTED)"
-    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True, check=True,
+    decided at import, so check it in a fresh interpreter with TMUXRC_DOCS_DIR set, before
+    and after the build lands (a reload re-decides it without a second interpreter)."""
+    probe = ("import importlib, pathlib, sys; from openbus import server; "
+             "print(server.DOCS_MOUNTED); "
+             "pathlib.Path(sys.argv[1], 'index.html').write_text('docs'); "
+             "print(importlib.reload(server).DOCS_MOUNTED)")
+    out = subprocess.run([sys.executable, "-c", probe, str(tmp_path)], capture_output=True,
+                         text=True, check=True,
                          env={**os.environ, "TMUXRC_DOCS_DIR": str(tmp_path)}).stdout
-    assert out.strip() == str(built)
+    assert out.split() == ["False", "True"]
