@@ -174,6 +174,19 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.tap("#close-viewer"); await resumed;
       await page.context().close();
     });
+    await t.test("a page over the PR board pauses its refresh until it closes", async () => {
+      let board = 0;
+      const page = await open("#view=prs", (p) => p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] })));
+      page.on("request", (r) => { if (new URL(r.url()).pathname === "/api/prs") board++; });
+      await pin(page); await frame(page).waitFor();
+      const before = board;
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // the board's own cue to ask again
+      await page.evaluate(() => new Promise(requestAnimationFrame));
+      assert.equal(board, before);
+      const resumed = page.waitForRequest((r) => new URL(r.url()).pathname === "/api/prs");
+      await page.tap("#close-viewer"); await resumed;
+      await page.context().close();
+    });
     await t.test("the gallery's page, and a link's, return to the gallery", async () => {
       const page = await open(GALLERY);
       await page.frameLocator(".scratch-frame").locator('article[data-name="checkout-variants"] h2 a').click();
