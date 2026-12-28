@@ -44,9 +44,15 @@ size. That is the largest that still read right: at 1600 by 1200 and 1.1 times, 
 1200 and normal size, the voice misread numbers and made up what the sidebar said. At 1120 by 700
 it read as well, but with a search typed the one match lay below the edge.
 
-Smaller print than the app's own, as in a chart on a scratch page, wants a sharp close-up of that
-area beside the whole page. In tests on an invented table it read right where each whole-page size
-misread some, for a tenth of a second and half as many picture tokens again. It is not built yet.
+The provider hands the call's video to the backend only as a request starts, so by itself the
+backend would never see what its own steps opened: asked for the last line on an agent's screen, it
+gave a heading from the list. So each call of its tool ends with a picture of the screen it left.
+
+For smaller print than the app's own, as in a chart on a scratch page, the backend can ask for a
+sharp close-up of one area. In tests on an invented table it read right where each whole-page size
+misread some, for a tenth of a second and half as many picture tokens again. Only the backend gets
+it. Pointing the voice's own video at an area made the voice answer by itself, at once and with
+wrong numbers, where it would have asked the backend.
 
 The outline is why a click lands where it was meant to. Each control has a number, never given
 twice in a call, and a step gives the number and the name. The number is resolved again at the

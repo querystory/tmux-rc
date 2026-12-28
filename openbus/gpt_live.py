@@ -171,7 +171,7 @@ later line of theirs asks for it again.
 DIVE_SCREEN = """
 On screen now, one control or line of text each, as `number role "name" [state]`. (below) and
 (above) are scrolled out of view, and can still be clicked. This is always current: after a ui
-call it is the screen that call left. A page's own words are in the pictures you get of it.
+call it is the screen that call left. A page's own words are in the picture that follows each call.
 
 """
 UI_TOOL = {
@@ -183,7 +183,9 @@ UI_TOOL = {
         "properties": {"steps": {"type": "array", "items": {
             "type": "object",
             "properties": {
-                "do": {"type": "string", "enum": ["click", "type", "scroll", "key", "back"]},
+                "do": {"type": "string", "enum": ["click", "type", "scroll", "key", "back", "zoom"],
+                       "description": "zoom: get a sharp close-up of one small area of the "
+                       "picture, for print too small there to read for certain"},
                 "ref": {"type": "integer", "description": "The control's number on screen; for "
                         "scroll, that of the area, or of anything in it"},
                 "name": {"type": "string", "description": "That control's name, as listed"},
@@ -192,6 +194,9 @@ UI_TOOL = {
                 "enter": {"type": "boolean", "description": "type: press Enter after"},
                 "key": {"type": "string", "description": "key: e.g. Escape, Enter, ArrowDown"},
                 "to": {"type": "string", "enum": ["down", "up", "top", "bottom"]},
+                "area": {"type": "array", "items": {"type": "number"}, "description": "zoom: its "
+                         "left, top, right and bottom, in pixels of the "
+                         f"{dives.WIDTH} by {dives.HEIGHT} picture"},
                 "again": {"type": "string", "description": "Only to do again what was done or "
                           "cancelled: the user's words since then that ask for it again"},
             },
@@ -561,6 +566,11 @@ class Session:
             return
         await self.send({"type": "response.item.create",
                          "item": live_providers.openai_tool_result(call, payload)})
+        if self.dive and self.dive.shots:
+            shots, self.dive.shots = self.dive.shots, []
+            await self.send({"type": "response.item.create", "item": live_providers.openai_message(
+                "user", "What that ui call left on screen, not sent by the user.",
+                [("image/jpeg", jpeg) for jpeg in shots])})
 
     def account(self, event):
         self.meter.usage.update(event)
@@ -773,7 +783,10 @@ async def run_session(browser, watcher, meter, *, dive=None):
                 raise RuntimeError("GPT-Live session startup failed")
         tasks = []
         try:
-            version = await live._catch_up(session, watcher, version, tries=3)  # noqa: SLF001 - shared Live adapter internals
+            if dive:
+                await session.looked()
+            else:
+                version = await live._catch_up(session, watcher, version, tries=3)  # noqa: SLF001 - shared Live adapter internals
             await browser.send_json(
                 # talk_over: no interruption event comes, so the phone stops its own voice
                 {"type": "status", "status": "listening", "frame_ms": 40, "talk_over": "phone"}

@@ -112,7 +112,7 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
                 dive.held.append(asked := asyncio.get_running_loop().create_future())
                 dive.cards["b"] = {}, None, asked
         dive.scroll = nothing
-        dive._do, dive._settle, dive.look = step, nothing, nothing
+        dive._do, dive._settle, dive.look, dive._shoot = step, nothing, nothing, nothing
         return await dive.run([{"do": "click"}, {"do": "click"}])
     got = asyncio.run(go())
     why = got.pop("reason", None)
@@ -345,7 +345,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     dive = D.Dive(tell)
     dive.rec, dive.looked, dive.say = Kept(), looked, say
     dive.name = lambda pane: pane["label"]
-    dive._settle, dive.look = nothing, nothing
+    dive._settle, dive.look, dive._shoot = nothing, nothing, nothing
 
     async def go():
         async with D._door(APP, dive) as base, httpx.AsyncClient(base_url=base) as client:

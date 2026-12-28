@@ -33,6 +33,7 @@ from .scratch_sidecars import _isolated, _shell, browser
 logger = logging.getLogger(__name__)
 # The largest at which the voice still read every name and number (docs/design/dive-mode.md).
 WIDTH, HEIGHT = 1440, 1300
+ZOOM = 2.5  # a close-up, at most
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
@@ -475,6 +476,7 @@ class Dive:
         self.turn = 0  # moves on when the user takes over, which drops the steps left
         # Held for the user: how it was put to them, their answer, and how it ends (Gate).
         self.cards: dict[str, tuple[dict, asyncio.Future, asyncio.Future]] = {}
+        self.shots: list[bytes] = []  # what the steps left to see, for the model alone (gpt_live)
         self.picture, self.seen = asyncio.Event(), asyncio.Event()
         self.jpeg = ""
         self.frames = deque(maxlen=8)  # the last sent to the user, by number: a tap names its own
@@ -810,6 +812,8 @@ class Dive:
                     break
             with suppress(StepError):
                 await self.look()
+                if any(step.get("do") != "zoom" for step in steps):
+                    await self._shoot()  # the call's own video reaches the model once an order
             return {"status": "stopped" if why else "ok", "steps_done": done,
                     # Let through and done by tmux-rc: 0 after a send means it did not go.
                     "requests_done": saved,
@@ -943,8 +947,42 @@ class Dive:
             await self._key(step["key"], KEYS[step["key"]])
         elif what == "back":
             await self._run(self.ui, "history.back()")
+        elif what == "zoom":
+            await self._zoom(step.get("area"))
         else:
             raise StepError("unknown step")
+
+    async def _zoom(self, area) -> None:
+        """A sharp picture of one area, given in pixels as the model saw it, and a little round
+        it. The live picture stops for it: Chromium draws the page that way for both."""
+        try:
+            left, top, right, bottom = map(float, area)
+        except (TypeError, ValueError):
+            left = right = 0
+        if not (0 <= left < right <= WIDTH and 0 <= top < bottom <= HEIGHT):
+            raise StepError("area is four numbers: left, top, right and bottom, in pixels of the "
+                            f"{WIDTH} by {HEIGHT} picture")
+        x, y = max(left - 40, 0), max(top - 40, 0)
+        wide, high = min(right + 40, WIDTH) - x, min(bottom + 40, HEIGHT) - y
+        await self.cdp.call("Page.stopScreencast", self.ui)
+        try:
+            near = await self._shoot(clip={
+                "x": x, "y": y, "width": wide, "height": high,
+                "scale": min(ZOOM, WIDTH / wide, HEIGHT / high)})
+        finally:
+            await self.cast()
+        self.rec.event("zoom", picture=self.rec.picture(near))
+
+    async def _shoot(self, **what) -> str:
+        shot = (await self.cdp.call("Page.captureScreenshot", self.ui, format="jpeg", quality=80,
+                                    **what))["data"]
+        self.shots.append(base64.b64decode(shot))
+        return shot
+
+    async def cast(self) -> None:
+        """Its live picture, from now on."""
+        await self.cdp.call("Page.startScreencast", self.ui, format="jpeg", quality=60,
+                            maxWidth=WIDTH, maxHeight=HEIGHT)
 
     async def _mouse(self, kind: str, x: float, y: float, **more) -> None:
         await self.cdp.call("Input.dispatchMouseEvent", self.ui, type=kind, x=x, y=y, **more)
@@ -1107,8 +1145,7 @@ async def _browser(exe: str, dive: Dive):
                 dive.peer = await dive._page("about:blank")  # noqa: SLF001
                 await dive._run(dive.peer, _PEER.replace(  # noqa: SLF001
                     "WIDTH", str(WIDTH), 1).replace("HEIGHT", str(HEIGHT), 1))
-                await dive.cdp.call("Page.startScreencast", dive.ui, format="jpeg", quality=60,
-                                    maxWidth=WIDTH, maxHeight=HEIGHT)
+                await dive.cast()
                 work += [asyncio.ensure_future(dive._show()),  # noqa: SLF001
                          asyncio.ensure_future(dive._watch())]  # noqa: SLF001
                 dive.work = work

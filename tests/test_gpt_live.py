@@ -710,6 +710,43 @@ User: there
 User: No, go on""")
 
 
+def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, monkeypatch):
+    made, wire, news = dive.Dive(None), connect(Connection()), iter(range(9))
+    monkeypatch.setattr(Watcher, "state_version", lambda _: next(news))
+    monkeypatch.setattr(L, "_pane_context", lambda *_, **__: "ordinary Live's")
+
+    async def call(*_):
+        made.screen = "as it is now"
+        return "wss://example.org"
+    monkeypatch.setattr(G, "_call", call)
+
+    async def go():
+        made.work = [asyncio.ensure_future(asyncio.Event().wait())]
+        phone = Browser()
+        phone.receive_json = asyncio.Event().wait
+        await G.run_session(phone, Watcher(), L._Meter("test", "test", G.ENTRY), dive=made)
+    with pytest.raises(G.ProviderError, match="closed"):
+        asyncio.run(go())
+    prompts = [e["session"]["delegation"]["responses"]["instructions"] for e in wire.sent
+               if e["type"] == "session.update"]
+    assert len(prompts) == 1
+    assert prompts[0].endswith("as it is now")
+
+
+def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
+    s = session()
+    s.dive = dive.Dive(None)
+    s.dive.shots = [b"jpeg"]
+
+    async def go():
+        for _ in range(2):
+            await s.send_tool_result(G.live_providers.ToolCall("c1", "ui", {}), {"status": "ok"})
+    asyncio.run(go())
+    result, shot, again = (e["item"] for e in s.ws.sent)
+    assert result["type"] == again["type"] == "function_call_output"
+    assert shot["content"][0]["image_url"] == "data:image/jpeg;base64,anBlZw=="
+
+
 def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():
     made, meter = dive.Dive(None), L._Meter("test", "test", G.ENTRY)
     meter.usage = G.Usage(G.BACKEND)

@@ -17,7 +17,7 @@ SHELL = browser()  # here, since conftest hides it from tests
 pytestmark = pytest.mark.skipif(not SHELL, reason="no headless browser (Playwright's) here")
 ROOT = Path(__file__).parents[1]
 START = """
-import asyncio, json, logging, os, re
+import asyncio, base64, json, logging, os, re
 if os.environ.get("DEMO"):  # first, as its scratch pages are mounted with the server
     from scripts import demo_server
 from openbus import dive as D, server
@@ -179,6 +179,28 @@ async def main():
         await d._run(d.ui, "location.href = 'http://example.org/'; 1")
         await asyncio.sleep(0.5)
         out["at"] = await d._run(d.ui, "location.pathname")
+        # Steps leave a picture of the whole page. A close-up is sharp, and in no live picture,
+        # which goes on as it was.
+        size = '''(async (jpeg) => { const i = await createImageBitmap(new Blob([
+            Uint8Array.from(atob(jpeg), (c) => c.charCodeAt(0))]));
+            return [i.width, i.height]; })'''
+        d.shots.clear()
+        await d.run([{"do": "key", "key": "ArrowDown"}])
+        page = base64.b64encode(d.shots.pop()).decode()
+        assert await d._run(d.peer, f'{size}("{page}")') == [D.WIDTH, D.HEIGHT]
+        casts, d.jpeg = [], ""
+        d.cdp.heard = lambda *a: (a[1] == "Page.screencastFrame" and casts.append(a[2]["data"]),
+                                  d._heard(*a))
+        assert (await d.run([{"do": "zoom", "area": [144, 260, 576, 650]}]))["status"] == "ok"
+        near = base64.b64encode(d.shots.pop()).decode()
+        assert min(await d._run(d.peer, f'{size}("{near}")')) > 1100
+        await asyncio.sleep(0.5)
+        assert casts
+        for cast in casts:
+            assert await d._run(d.peer, f'{size}("{cast}")') == [D.WIDTH, D.HEIGHT]
+        for area in (None, [1, 2, 3], [40, 20, 10, 50], ["a", 1, 2, 3], [0, 0, 1e3, 1e9]):
+            assert "four numbers" in (await d.run([{"do": "zoom", "area": area}]))["reason"]
+        assert not d.shots
         # What a password or sign-in field holds is in no outline and no log.
         kept = []
         d.rec.event = lambda kind, /, **fields: kept.append([kind, fields])
