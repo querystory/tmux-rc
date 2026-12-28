@@ -49,6 +49,7 @@ ELSEWHERE = {"claude": {"CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROP
              "codex": {"OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL", "model_provider",
                        "openai_base_url"}}
 OFF = {"", "0", "false", "no", "off"}
+SETTINGS_MAX = 1 << 20  # a settings file is a few KB; a bigger one is not one
 MANAGED = Path("/etc/claude-code")  # Claude's system-wide policy and its drop-ins
 # The Google CLIs' processes, and the variables that pick their login (google_quota).
 GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
@@ -112,16 +113,24 @@ def _held(pid: str, tool: str) -> str | None:
 
 def _read(path: Path, parse) -> dict | None:
     """The settings file parsed, {} if missing, or None if it cannot be known: unreadable,
-    malformed, or not a plain file (reading a FIFO would stall every account's poll)."""
+    malformed, over SETTINGS_MAX, or not a plain file. Opened without blocking, and checked
+    once open: reading a FIFO would stall every account's poll."""
     try:
-        if not stat.S_ISREG(path.stat().st_mode):
-            return None
-        data = parse(path.read_text())
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     except FileNotFoundError:
         return {}
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        raw = os.read(fd, SETTINGS_MAX + 1)
+        data = parse(raw.decode()) if len(raw) <= SETTINGS_MAX else None
     except (OSError, ValueError, RecursionError):
         return None
-    return data if isinstance(data, dict) else {}
+    finally:
+        os.close(fd)
+    return data if isinstance(data, dict) or data is None else {}
 
 
 def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
@@ -130,14 +139,16 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
     openai, or an openai_base_url, in its config.toml, any profile's included. A value is
     only compared with OFF, never kept. Settings that cannot be known (passed at launch,
-    a Codex profile or remote server, unreadable), and an unknown cwd, are not known clear."""
+    a Codex profile, remote server or cloud task, unreadable), and an unknown cwd, are not
+    known clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
     argv = tmux.proc_read(agent, "cmdline").split("\0")
     if tool == "codex":
         conf = _read(config / "config.toml", tomllib.loads)
         profiles = conf and conf.get("profiles", {})
         if not isinstance(profiles, dict) or any(  # a profile may load its own file
-                a.partition("=")[0] in ("--oss", "--profile", "--config", "--remote")
+                a.partition("=")[0] in ("--oss", "--profile", "--config", "--remote", "--cloud",
+                                        "cloud")
                 or a.startswith(("-c", "-p")) for a in argv):
             return True
         for t in (t for t in (conf, *profiles.values()) if isinstance(t, dict)):

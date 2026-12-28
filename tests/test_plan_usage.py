@@ -224,7 +224,8 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
                        (project / ".claude/settings.json", "{"),
                        (plan_usage.MANAGED / "managed-settings.d/a.json",
                         '{"env": {"CLAUDE_CODE_USE_BEDROCK": "true"}}'),
-                       (work / "settings.json", "[" * 100000)):
+                       (work / "settings.json", "[" * 100000),
+                       (work / "settings.json", " " * (1 << 20) + "{}")):
         path.write_text(text)
         assert not sole()
         path.write_text("{}")
@@ -255,7 +256,8 @@ def test_a_codex_custom_provider_signs_in_elsewhere(tmp_path, monkeypatch):
         assert elsewhere() is out
     (tmp_path / "config.toml").write_text("")
     for flags in ("codex\0--oss\0", "codex\0-c\0k=v\0", "codex\0--config=k=v\0",
-                  "codex\0--profile=x\0", "codex\0-px\0", "codex\0--remote\0h\0"):
+                  "codex\0--profile=x\0", "codex\0-px\0", "codex\0--remote\0h\0",
+                  "codex\0cloud\0"):
         argv[0] = flags
         assert elsewhere()
 
