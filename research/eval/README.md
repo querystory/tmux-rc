@@ -9,7 +9,7 @@ gives a pass/fail signal for a **prompt edit** or a **model swap**.
 python -m research.eval                                   # whole corpus, production prompt + model
 python -m research.eval --sample 03_overfire_are_you_good # one sample
 python -m research.eval --model gemini-3.5-flash-lite     # A/B a different model
-python -m research.eval --prompt path/to/candidate.txt    # A/B a candidate prompt edit
+python -m research.eval --prompt path/to/candidate.txt    # A/B a parser prompt edit
 python -m research.eval --jobs 4                          # fewer at once (default 12), if Vertex rate-limits; leave macOS at its default of 1
 ```
 

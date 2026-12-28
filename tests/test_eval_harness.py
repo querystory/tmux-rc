@@ -10,6 +10,7 @@ import sys
 import time
 from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -499,7 +500,17 @@ def test_a_summary_in_another_writing_system_fails():
     sample = Sample(name="t", description="", current_command="codex", capture="x",
                     expected={"summary": "构建失败"}, bootstrap=True, summary_language="zh-CN")
     model = lambda system, text: {"summary": "the build broke"}  # noqa: E731
-    assert not evaluate(sample, model, lambda system, text: {"verdict": "PASS"}).passed
+    systems = []
+    judge = lambda system, text: systems.append(system) or {"verdict": "PASS"}  # noqa: E731
+    assert not evaluate(sample, model, judge).passed
+    assert "same language" in systems[0]  # the judge's job where the alphabet is shared
+
+
+def test_a_blocked_reply_is_no_verdict(monkeypatch):
+    blocked = SimpleNamespace(text=None, usage_metadata=None)
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **_: blocked))
+    monkeypatch.setattr(cli.llm, "_client", lambda: client)
+    assert cli._vertex_caller("m")("system", "text") is None
 
 
 def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
