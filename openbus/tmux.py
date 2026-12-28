@@ -1975,10 +1975,10 @@ def _paste(pane_id: str, text: str, ready: Callable[[], None], *flags: str) -> N
 
 def click(pane_id: str, from_bottom: int, col: int, *,
           expected_pid: str, expected_text: str | None,
-          expected_shown: str | None) -> bool:
+          expected_shown: str | None, expected_frame: str | None = None) -> bool:
     """Left-click the cell `from_bottom` lines above the last line of the live frame, at
     1-based `col`. Returns False (nothing sent) when the pane's app has not asked for
-    SGR mouse reports — a shell would echo the bytes as garbage — or the line has
+    mouse reports, SGR-encoded — a shell would echo the bytes as garbage — or the line has
     scrolled off the visible screen into history, where the app has no cell to hit.
 
     The client counts lines from the BOTTOM because that is the one edge its frame
@@ -1989,14 +1989,17 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     guessing could click another action.
 
     Freshness is the tapped row's plain text as the live frame carries it, links as
-    Markdown (`expected_text`, None from an app too old to send it), not the whole frame:
+    Markdown (`expected_text`), not the whole frame:
     a working agent's spinner and timers repaint the screen several times a second, so
     the frame a phone painted is always gone by the time its tap arrives. What must not
     change is the row under the finger, trailing spaces included. A line wrapped in from
     history reads longer on the phone than its screen row, so it is refused, as is a tap
     on history above a blank screen. The row as the phone shows it (`expected_shown`, links
     as their label) must also read as tmux shows it, or its columns are not tmux's: a
-    Markdown link printed as text, say, shows shorter on the phone.
+    Markdown link printed as text, say, shows shorter on the phone. A tab opened before
+    this daemon names only its frame (`expected_frame`), which must then be unchanged, and
+    the row free of links (a hyperlink, or Markdown it would show as one), since it cannot
+    say how it showed them.
 
     tmux can't synthesize a mouse event (`send-keys -M` only replays the one that
     triggered a binding), so we write the report bytes the app would have received:
@@ -2006,24 +2009,33 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     nonce = os.urandom(16).hex()
     screen = ("-t", pane_id, "-S", "-0")
     with _pane_lock(pane_id):
+        old = capture_live(pane_id) if expected_text is None and expected_frame else None
         # One command list, so the spinner cannot repaint between the looks. A screen that
         # wraps has joined lines unlike its physical rows (-N -T keeps the same trailing
         # positions as -J without joining), so it is refused.
-        out = _run(["display-message", "-p", "-t", pane_id, "#{pane_width} #{mouse_sgr_flag}",
+        out = _run(["display-message", "-p", "-t", pane_id,
+                    "#{pane_width} #{mouse_sgr_flag} #{mouse_any_flag}",
                     ";", "capture-pane", "-p", "-e", "-J", *screen,
                     ";", "display-message", "-p", nonce,
                     ";", "capture-pane", "-p", "-e", "-N", "-T", *screen])
         meta, _, out = out.partition("\n")
         joined, _, physical = out.partition(f"{nonce}\n")
-        width, sgr = meta.split()
+        width, *mouse = meta.split()
         physical = physical.rstrip("\n")
         rows = physical.split("\n")
         row = len(rows) - from_bottom
-        if sgr != "1" or col > int(width) or joined.rstrip("\n") != physical or row < 1:
+        if mouse != ["1", "1"] or col > int(width) or joined.rstrip("\n") != physical or row < 1:
             return False
         tapped = rows[row - 1]
-        if (_ANSI.sub("", _materialize_links(tapped)) != expected_text
-                or _ANSI.sub("", tapped) != expected_shown):
+        if old:  # its frame unchanged, this screen the end of it, and no link to shift columns
+            visible, plain = _materialize_links(physical), _ANSI.sub("", tapped).lower()
+            fresh = (frame_id(*old) == expected_frame and f"\n{old[0]}".endswith(f"\n{visible}")
+                     and _materialize_links(tapped) == tapped
+                     and "](http://" not in plain and "](https://" not in plain)
+        else:
+            fresh = (_ANSI.sub("", _materialize_links(tapped)) == expected_text
+                     and _ANSI.sub("", tapped) == expected_shown)
+        if not fresh:
             return False
         # tmux cannot atomically compare output and inject input.
         check_pane(pane_id, expected_pid)
