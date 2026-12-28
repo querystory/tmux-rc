@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import openbus.server as S
-from openbus import fit, watcher
+from openbus import classify, fit, watcher
 from openbus import tmux as T
 
 pytestmark = pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
@@ -240,7 +240,8 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     real = watcher.screen_offers
     monkeypatch.setattr(watcher, "screen_offers", lambda *a: offered.append(1) or real(*a))
     held = (app.w._seen_fp[app.id], app.w._prev_fp[app.id])
-    app.w._state[app.id].update(input_below=2, input_row="gone")  # counted at the old width
+    # Counted at the old width, under a row that holds at the new one (the 50-wide rule).
+    app.w._state[app.id].update(input_below=9, input_row=classify._row_key("\u2500" * 50, app.id))
     resize_and_wait(app, 50)
     assert app.tick()["last_activity_at"] == before  # mid-redraw: excused
     assert not offered
@@ -251,14 +252,17 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     state = app.tick()  # settled: the same content, reflowed
     assert (len(app.parses), len(app.w.snapshots[app.id])) == (1, 1)
     assert state["last_activity_at"] == before
-    assert "input_below" not in state  # counted again: its row is not on screen
+    assert state["input_below"] == 3  # counted again: the text folded to three rows under it
     deck = watcher.Watcher._deck_fp
-    assert deck([state]) != deck([{**state, "input_below": 2}])
+    assert deck([state]) != deck([{**state, "input_below": 9}])
+    resize_and_wait(app, 40)  # the row itself rewraps, as a draft does: the screen is read
+    app.tick()
+    assert len(app.parses) == 2
     T._run(["resize-window", "-x", "60", "-t", app.id])  # not ours: the app's own change
     while len(app.screen().split("\n")[0]) != 60:
         pass
     app.tick()
-    assert len(app.parses) == 2
+    assert len(app.parses) == 3
 
 
 def test_something_new_during_the_redraw_is_still_read(app, monkeypatch):

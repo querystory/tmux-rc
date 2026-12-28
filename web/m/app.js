@@ -227,7 +227,7 @@ const pendingAnswers = new Map();
 // to it (_html). Set when a frame was held back for a selection, so selectionchange
 // knows there is something to catch up on.
 let captureLines = [], captureDirty = false;
-let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0, end: 0 }; // the painted frame's rows (frameLines)
+let latestFrame = "", paintedFrame = "", shown = { kept: [], count: 0 }; // the painted frame's rows (frameLines)
 // Earlier history (docs/design/live-view.md): tmux rows above the live frame, fetched as you
 // near the top and kept, since a history row never changes. Rows are counted from the
 // oldest one tmux keeps, so new output (which only adds rows below) never renumbers a row
@@ -1816,8 +1816,9 @@ function clearCapture() { $("capture").replaceChildren(); captureLines = []; cap
 // holds back moves nothing yet.
 let termHeight = 0, termTop = 0, footerRows = 0, paintedRows = 0, rowsPast = 0;
 function tailTop(rows, height) {
-  const s = $("terminal-scroll"), row = rows > 0 && captureLines[shown.kept.filter((i) => i < shown.end).length - rows];
-  return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().top - s.getBoundingClientRect().top : s.scrollHeight) - height);
+  // The pane read counts rows with text, as blank ones may be squeezed or styled here.
+  const s = $("terminal-scroll"), texts = captureLines.filter((line) => line.textContent.trim()), row = rows > 0 && texts[texts.length - 1 - rows];
+  return Math.max(0, (row ? s.scrollTop + row.getBoundingClientRect().bottom - s.getBoundingClientRect().top : s.scrollHeight) - height);
 }
 // "input", or reading the rows below it: "end" at the last one, "rows" on the way there,
 // `rowsPast` px past the input, which a frame or a resize then keeps.
@@ -1867,11 +1868,7 @@ function paintLines(lines) {
 // screen (capture_live), so no row of it ever lands in #earlier, which shows rows as they are.
 function frameLines() {
   const all = renderCaptureLines(latestCapture, { color: true }), kept = fitAlt ? keptRows(all) : [...all.keys()];
-  // `end`: past the last row with text, where the pane read's count of rows under the input
-  // starts (it reads the screen with its trailing blank rows dropped, and a full-screen app's
-  // blank runs squeezed as keptRows does, so that count is of kept rows: tailTop).
-  const end = all.findLastIndex((line) => !/^(?:<[^>]*>|\s)*$/.test(line)) + 1;
-  return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length, end });
+  return Object.assign(lineMarkup(kept.map((i) => all[i])), { kept, count: all.length });
 }
 const selecting = () => getSelection()?.isCollapsed === false;
 const selectionHolds = (lines) => selecting() && selectionDirty(getSelection(), lines);
@@ -2879,7 +2876,8 @@ function overscrollPane(dy) {
   wheelSpring = setTimeout(() => { if (!wheel.net) wheel.pull = 0; paintWheelCue(); }, IDLE_MS);
 }
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
-$("terminal-scroll").addEventListener("scroll", (e) => { termTop = e.currentTarget.scrollTop; loadEarlier(); }, { passive: true });
+// termTop: the last position at the settled height, which a clamp before the observer runs leaves be.
+$("terminal-scroll").addEventListener("scroll", (e) => { if (e.currentTarget.clientHeight === termHeight) termTop = e.currentTarget.scrollTop; loadEarlier(); }, { passive: true });
 new ResizeObserver(() => { const { clientHeight, scrollTop } = $("terminal-scroll"), at = clientHeight !== termHeight && following(clientHeight > termHeight ? Math.max(scrollTop, termTop) : scrollTop); if (at) toTail(at); termHeight = clientHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });

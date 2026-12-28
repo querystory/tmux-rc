@@ -1448,9 +1448,8 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     else:
         out = _materialize_links(out)
     out = _ANSI.sub("", out)
-    # Squeezed last, past all row math, by the rule of keptRows (web/terminal.js): a row of
-    # spaces is blank too, so the rows counted under the input are the rows the phone keeps.
-    return (re.sub(r"\n(?: *\n){2,}", "\n\n", out) if alt == ["1"] else out).rstrip("\n") + tail
+    # Squeezed last, past all row math, by the rule of keptRows (web/terminal.js).
+    return (re.sub("\n\n\n+", "\n\n", out) if alt == ["1"] else out).rstrip("\n") + tail
 
 
 _PANE_ID = re.compile(r"%[0-9]+")

@@ -179,10 +179,9 @@ def test_short_screen_is_unchanged(monkeypatch):
 
 
 def test_blank_runs_reach_the_model_as_one_blank_row(monkeypatch):
-    # A short conversation in a tall window: the input box sits far below the reply, past
-    # blank rows, some of spaces.
+    # A short conversation in a tall window: the input box sits far below the reply.
     box = ["─" * 20, "❯ ", "─" * 20, "  ⏵⏵ auto mode on"]
-    screen = ["Shipped the fix.", "", "  ", "Want a test too?", *["", "   "] * 80, *box]
+    screen = ["Shipped the fix.", "", "", "Want a test too?", *[""] * 160, *box]
     def run(alt):
         rows = "\n".join(screen)
         monkeypatch.setattr(tmux, "_run", lambda args: f"{args[9]}\n{rows}\n-3 80 {alt}\n")

@@ -1136,12 +1136,14 @@ def test_claude_title_above_status_bar_is_preserved():
 def test_stale_question_is_reread_from_visible_screen_only():
     read, calls = _reads(
         {"tool": "codex", "activity": "waiting", "question": {"prompt": "Update now?"}},
-        {"tool": "codex", "activity": "idle", "headline": "Ready for a request"})
-    capture = "Update now?\n\x1e[visible screen]\x1f\n› Ask Codex to do anything"
+        {"tool": "codex", "activity": "idle", "headline": "Ready for a request",
+         "input_row": "› Ask Codex to do anything"})
+    capture = "Update now?\n\x1e[visible screen]\x1f\n› Ask Codex to do anything\n\n  gpt-5 high"
     result = classify(_pane("node"), capture, read)
     assert len(calls) == 2 and "Update now?" not in calls[1]
     assert "question" not in result and "waiting_on" not in result
     assert result["activity"] == "idle"
+    assert result["input_below"] == 1  # the re-read's input row, its blank row aside
 
 
 @pytest.mark.parametrize("row", [

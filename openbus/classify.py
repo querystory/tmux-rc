@@ -682,7 +682,7 @@ def _ground_visible_fields(
         if retry and isinstance(retry.get("links"), list) and retry["links"]:
             result["links"] = retry["links"]
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
-                        "offers", "copyables", "fresh", "recent_sessions")
+                        "offers", "copyables", "fresh", "recent_sessions", "input_row")
         if bad_question and result.get("tool") == "omp":
             state_fields += ("tables", "tasks")
         for key in state_fields:
@@ -1347,16 +1347,20 @@ def _row_key(row, pane: str) -> str:
         return ""
 
 
-def place_input(card: dict, text: str, pane: str) -> None:
-    """Count the rows this screen draws under the card's input_row (a _row_key), the last of
-    its bottom INPUT_ROWS that is that row, as `input_below`: never the model's own count, and
-    the row dropped where the screen does not show it."""
+def place_input(card: dict, text: str, pane: str) -> bool:
+    """Count the rows with text this screen draws under the card's input_row (a _row_key),
+    the last of its bottom INPUT_ROWS that is that row, as `input_below`: never the model's
+    own count, and blank rows aside, which the phone may squeeze or style. The row is dropped
+    where the screen does not show it; False when it had one to drop."""
     card.pop("input_below", None)
-    rows = [_row_key(r, pane) for r in _visible(text).rstrip().split("\n")[-INPUT_ROWS:]][::-1]
-    if (key := card.get("input_row")) and key in rows and (below := rows.index(key)):
-        card["input_below"] = below
-    else:
-        card.pop("input_row", None)
+    rows = [_row_key(r, pane) for r in _visible(text).split("\n") if r.strip()][-INPUT_ROWS:][::-1]
+    if not (key := card.pop("input_row", None)):
+        return True
+    if key not in rows:
+        return False
+    if below := rows.index(key):
+        card.update(input_row=key, input_below=below)
+    return True
 
 
 def _ground_fresh(result: dict, text: str, visible: str) -> None:
