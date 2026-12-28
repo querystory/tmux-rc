@@ -151,9 +151,8 @@ answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate 
 pane that stops waiting, takes an answer, moves to another prompt or sends a push
 without buttons ends that hold, as does a new screen whose list heading differs from the
 held one (the model reads a heading only now and then, so on one screen it decides
-nothing). A later read is then a push of its own: the same ask, as defined above, buzzes
-only after ten minutes off the screen, and a different one (a new heading among them)
-buzzes at once.
+nothing). A later read is then a push of its own, under the rules above: the same ask
+still needs ten minutes off the screen.
 Snoozing a pane
 clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
 are kept in memory, not in the push store, to keep the store a plain told-turn map:
