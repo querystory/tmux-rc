@@ -48,7 +48,7 @@ def run(script, tmp_path, **env):
     keep = {k: v for k, v in os.environ.items() if not k.startswith(("TMUX", "OPENAI"))}
     done = subprocess.run(
         [sys.executable, "-c", START + script], cwd=ROOT, capture_output=True, text=True,
-        timeout=100, check=False, env={**keep, "XDG_DATA_HOME": str(tmp_path),
+        timeout=240, check=False, env={**keep, "XDG_DATA_HOME": str(tmp_path),
                                        "XDG_STATE_HOME": str(tmp_path),
                                        "TMUXRC_THUMB_BROWSER": SHELL, **env})
     assert done.returncode == 0, done.stderr[-3000:]

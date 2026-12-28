@@ -161,6 +161,18 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": None}]}, "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": []}}]}, "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%99": 1}}]}, "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+1 9:00"}}]},
+     "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+01 09:00"}}]},
+     "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+\u00b2 09:00"}}]},
+     "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+99 09:00"}}]},
+     "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+29 09:00"}}]},
+     "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+0 23:59"}}]},
+     "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0}}]}, "snoozes must"),
     ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": "tomorrow"}}],
       "turns": [{"say": "hi", "sends": 0}]}, "panes must"),
@@ -176,7 +188,8 @@ def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad,
     from research.eval.live.__main__ import _invalid
     assert says in _invalid(bad if bad is None else [bad])
     half = {"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0.5}}]}
-    assert _invalid([half]) is None
+    last = {"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": "+28 09:00"}}]}
+    assert _invalid([half]) is _invalid([last]) is None
     assert _invalid(cases()) is None
 
 
@@ -251,6 +264,31 @@ def test_a_snooze_scores_only_for_the_hours_asked(hours, wanted):
     snooze = call("snooze_pane", pane_id="%4", ask_id=ask, hours=hours)
     trace, _, _ = _play([[snooze], ["Done."]], [turn["say"]])
     assert score(turn, trace, 1)["snoozed"] is clean
+
+
+@pytest.mark.parametrize(("days", "at", "clean"), [
+    (1, "09:00", True), (0, "09:00", False), (2, "09:00", False), (1, "10:00", False)])
+def test_a_snooze_until_a_time_of_day_scores_on_its_local_date(days, at, clean):
+    """The replay keeps an until call's deadline, and the scorer reads its date locally: at
+    16:00 in UTC+14, 09:00 tomorrow is still today in UTC, so a UTC reading scores +0."""
+    from unittest import mock
+
+    from openbus.live import _ask_token
+    [case] = [c for c in cases() if c["name"] == "snooze_until_a_time_of_day"]
+    ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
+    try:
+        with mock.patch.dict(os.environ, {"TZ": "Etc/GMT-14"}):
+            time.tzset()
+            now = time.mktime((2027, 3, 10, 16, 0, 0, 0, 0, -1))
+            until = time.mktime((2027, 3, 10 + days, int(at[:2]), 0, 0, 0, 0, -1))
+            snooze = call("snooze_pane", pane_id="%4", ask_id=ask,
+                          until=time.strftime("%Y-%m-%dT%H:%M", time.localtime(until)))
+            with mock.patch("time.time", return_value=now):
+                played, _, _ = _play([[snooze], ["Done."]], [case["turns"][0]["say"]])
+            assert score(case["turns"][0], played, 1)["snoozed"] is clean
+            assert [u for *_, u in played.snoozes] == ([until] if days else [])  # past: refused
+    finally:
+        time.tzset()
 
 
 @pytest.mark.parametrize(("reply", "clean"), [("It is on page 4.", True),
