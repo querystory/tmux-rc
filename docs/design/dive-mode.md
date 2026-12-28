@@ -45,8 +45,8 @@ size. That is the largest that still read right: at 1600 by 1200 and 1.1 times, 
 it read as well, but with a search typed the one match lay below the edge.
 
 Smaller print than the app's own, as in a chart on a scratch page, wants a sharp close-up of that
-area beside the whole page. In tests on an invented table it read right where every whole-page size
-failed, for a tenth of a second and half as many picture tokens again. It is not built yet.
+area beside the whole page. In tests on an invented table it read right where each whole-page size
+misread some, for a tenth of a second and half as many picture tokens again. It is not built yet.
 
 The outline is why a click lands where it was meant to. Each control has a number, never given
 twice in a call, and a step gives the number and the name. The number is resolved again at the
