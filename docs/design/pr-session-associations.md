@@ -73,8 +73,8 @@ code to know where it begins.
   or a longer number; the transcript's own numeric fields (token counts) are not text. A small number can still turn up by
   chance, which leaves things as they were before the check.
 - A first look reads only the last 500 records of each of the session's files (its
-  transcript, Codex rollouts, then subagents' newest first), then only what was added since,
-  and one check reads no more than 8 MB across them. The screen the model read holds just the
+  transcript, Codex rollouts and subagents', all newest first), then only what was added
+  since, and one check reads no more than 8 MB across them. The screen the model read holds just the
   latest turns, so the agent's own mention of a number on it is there, while reading whole
   transcripts (one ran to 819 MB, another session had hundreds of subagent files) per link
   froze the daemon. Records rather than bytes, so a screenshot after the mention leaves it in

@@ -283,6 +283,7 @@ def test_a_number_another_repository_is_named_with_is_that_ones(homes):
              False),
             (["merged example-org/seed-swap#4", "now fix #4"], False),
             (["review #4", "branch example-org/seed-swap#4-backup"], True),
+            (["review #4", "example-org/seed-swap#4.2 is out"], True),
             (["review #4 next", "opened PR #4"], True),
             (["seed-swap PR #4 is in", "example-org/garden#4 too"], True),
             (["see\nhttps://github.com/example-org/seed-swap/pull/4", "and #4"], False),
@@ -328,8 +329,9 @@ def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeyp
 def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     path.parent.mkdir(parents=True)
-    path.write_text(_line("fix PR 418") + _line("iVBO+418/" + "A" * 300) + _line(f"and {GARDEN}#7"))
-    monkeypatch.setattr(transcript, "_RECORDS", 2)  # a screenshot is one, and no words
+    path.write_text(_line("fix PR 418") + _line("iVBO+418/" + "A" * 300)
+                    + _line("data:image/png;base64,+418+" + "A" * 300) + _line(f"and {GARDEN}#7"))
+    monkeypatch.setattr(transcript, "_RECORDS", 3)  # a screenshot is one, and no words
     assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is False  # long ago
     assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
     cap = transcript._CAP

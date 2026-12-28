@@ -444,8 +444,10 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
-            seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
-            if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
+            seen, pos, names = _named.get((path, number), (None, 0, None))
+            if names is None and (seen, pos) == (ino, size):  # cut short before, unchanged
+                return None, 0
+            if names is None or seen != ino or size < pos:  # first, or replaced (copied over)
                 pos, data, short, used = _tail(f, size, cap)
                 names, unsure = frozenset(), short  # cut short: only this repo's link decides
             else:
@@ -465,7 +467,7 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
                 continue
             if _alone(text, want.decode()):
                 names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
-                                if int(m[3]) == number and text[m.end():m.end() + 1] not in _WORD)}
+                                if int(m[3]) == number and _ends(text, m.end()))}
                 if repo in names:
                     break
     else:
@@ -474,10 +476,10 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
             pos, names = pos + _CAP, names | {"?"}  # a record over _CAP alone is skipped
     with _named_lock:
         _named.pop((path, number), None)  # to the end: the one looked for longest ago goes first
-        if not short:  # the next look after a cut-short one starts afresh
-            if len(_named) >= 1024:
-                del _named[next(iter(_named))]
-            _named[path, number] = ino, pos, names
+        if len(_named) >= 1024:
+            del _named[next(iter(_named))]
+        # A cut-short look is redone in full once the file changes.
+        _named[path, number] = (ino, size, None) if short else (ino, pos, names)
     return None if (unsure or "?" in names) and repo not in names else names, used
 
 
@@ -508,7 +510,8 @@ def _strings(value) -> list[str]:
         value = list(value.values())
     if isinstance(value, list):
         return [s for v in value for s in _strings(v)]
-    return [value] if isinstance(value, str) and (len(value) < 256 or value.strip(_BLOB)) else []
+    return [value] if isinstance(value, str) and not value.startswith("data:") and (
+        len(value) < 256 or value.strip(_BLOB)) else []
 
 
 def _alone(text: str, number: str) -> bool:
@@ -516,14 +519,21 @@ def _alone(text: str, number: str) -> bool:
     (with dashes or slashes) or a time."""
     at = text.find(number)
     while at >= 0:
-        before, after = text[max(0, at - 2):at], text[at + len(number):at + len(number) + 2]
-        if not ((after[:1] and after[0] in _WORD)
-                or (after[:1] in (".", ":", "/") and after[1:].isdigit() and before[-1:] != "#")
-                or (before[-1:] and before[-1] in _WORD)
-                or (before[-1:] in (".", ":", "/") and before[:1].isdigit())):
+        before = text[max(0, at - 2):at]
+        end = at + len(number)
+        if ((_ends(text, end) or (before[-1:] == "#" and text[end:end + 1] not in _WORD))
+                and not (before[-1:] and before[-1] in _WORD)
+                and not (before[-1:] in (".", ":", "/") and before[:1].isdigit())):
             return True
         at = text.find(number, at + 1)
     return False
+
+
+def _ends(text: str, at: int) -> bool:
+    """Whether a number ends at `at`: no word goes on, nor a version, time or date part."""
+    after = text[at:at + 2]
+    return not ((after[:1] and after[0] in _WORD)
+                or (after[:1] in (".", ":", "/") and after[1:].isdigit()))
 
 
 def _text(blocks) -> str | None:
