@@ -17,7 +17,6 @@ import logging
 import os
 import re
 import subprocess
-import threading
 import time
 import urllib.error
 import urllib.request
@@ -380,9 +379,10 @@ class PlanUsage:
         self._fetched: dict[str, float] = {}
         self._errors: dict[tuple[str, str], str | None] = {}
         self._unsaved: set[tuple[str, str]] = set()  # fetched, but the write failed
-        # poll() publishes accounts and writes their samples under it, and lifted() reads
-        # both under it: a cleared error must not meet the samples it replaced.
-        self._lock = threading.Lock()
+        # Odd while poll() publishes accounts and writes their samples: lifted() reads
+        # neither then, nor across a change, so a cleared error never meets the samples it
+        # replaced, and readers never wait on each other or on the write.
+        self._writes = 0
 
     def discover(self, panes: list[dict], birth) -> dict[tuple[str, str], dict]:
         """Every account a live agent pane uses, plus the known profiles' (accounts.py)."""
@@ -397,7 +397,7 @@ class PlanUsage:
         def born(pane_id: str) -> str | None:
             if pane_id not in seen:
                 pid, tool = birth(pane_id), tools.get(pane_id)
-                seen[pane_id] = pid, tool, pid and tool and _agent(pid, tool)
+                seen[pane_id] = pid, tool, pid and tool and next(_iter_agents(pid, tool), None)
             return seen[pane_id][0]
         sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
             panes, born, [d for t, d in listed if t == "claude"], fresh=True)
@@ -457,7 +457,8 @@ class PlanUsage:
             self._errors[(tool, key)] = account["error"]
             rows += [(tool, key, s["window"], s["seconds"], s["t"], s["pct"], s["resets_at"])
                      for s in samples]
-        with self._lock:
+        self._writes += 1
+        try:
             self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
             if rows and self.history:
                 # Until its samples land, an account's published verdict is newer than
@@ -466,6 +467,8 @@ class PlanUsage:
                 self._unsaved |= written
                 self.history.record_usage(rows)
                 self._unsaved -= written
+        finally:
+            self._writes += 1
 
     def lifted(self, pane_id: str, birth: str | None, since: float, now: float) -> float | None:
         """When the limit a pane has read as quota-blocked since `since` reset, or None
@@ -482,25 +485,24 @@ class PlanUsage:
         "resets 3pm" is not matched: it is free text, which code must not read (AGENTS.md, Parser).
         So a limit the meter has no window for stays blocked unless one of its windows hit
         and reset after the notice too."""
-        if not self._lock.acquire(blocking=False):  # a meter write under way: next tick
+        if (writes := self._writes) % 2:  # a meter write under way: next tick
             return None
-        try:
-            on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
-            if (len(on) != 1 or not self.history or not birth
-                    or on[0][0] in self._unsaved):
-                return None
-            born, program, agent = on[0][1].get("sole", {}).get(pane_id) or (None, None, None)
-            if born != birth or not program:
-                return None
-            rows = self._readings(*on[0][0], on[0][1], now)
-            if not rows or any(pct >= 100 and not (resets and resets <= now)  # still at it
-                               for *_, pct, resets in rows):
-                return None
-            at = self.history.limit_reset(*on[0][0], since, now)
-            # In the foreground: a second client suspended behind another shows no notice.
-            return at if at and _agent(birth, program) == agent and _foreground(agent) else None
-        finally:
-            self._lock.release()
+        on = [(k, a) for k, a in self.accounts.items() if pane_id in a["panes"]]
+        if (len(on) != 1 or not self.history or not birth
+                or on[0][0] in self._unsaved):
+            return None
+        born, program, agent = on[0][1].get("sole", {}).get(pane_id) or (None, None, None)
+        if born != birth or not agent:
+            return None
+        rows = self._readings(*on[0][0], on[0][1], now)
+        if not rows or any(pct >= 100 and not (resets and resets <= now)  # still at it
+                           for *_, pct, resets in rows):
+            return None
+        at = self.history.limit_reset(*on[0][0], since, now)
+        # Still the agent discovered, in the foreground: a second client suspended behind
+        # another shows no notice, and a shell the agent exited to has no account.
+        still = next(_iter_agents(birth, program), None) == agent and _foreground(agent)
+        return at if at and still and self._writes == writes else None
 
     def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
         """The latest reading, or none once a failed read leaves it older than STALE_OK:

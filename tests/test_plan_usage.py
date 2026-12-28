@@ -460,8 +460,9 @@ def test_personal_agy_is_agy_under_the_pane_without_adc(monkeypatch):
 
 @pytest.fixture
 def foreground(monkeypatch):
-    """The made-up agent processes hold their panes' terminals."""
+    """The made-up agents are their panes' own processes, holding their terminals."""
     monkeypatch.setattr(plan_usage, "_foreground", lambda pid: True)
+    monkeypatch.setattr(plan_usage, "_iter_agents", lambda pid, tool: iter([pid]))
 
 
 def _blocked(tmp_path, readings, error=None):
@@ -564,10 +565,14 @@ def test_a_client_started_since_discovery_is_not_lifted_by_the_last_ones_reset(t
     with monkeypatch.context() as m:
         m.setattr(plan_usage, "_foreground", lambda pid: False)
         assert usage.lifted("%1", "b1", since=1000, now=3000) is None
-    with usage._lock:  # a meter write under way: retried next tick, never waited on
-        assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    usage._writes = 1  # a meter write under way: retried next tick, never waited on
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    usage._writes = 2
     # Same shell, another claude: maybe on another account, until discovery reads it.
-    monkeypatch.setattr(plan_usage, "_agent", lambda pid, tool: "newer")
+    monkeypatch.setattr(plan_usage, "_iter_agents", lambda pid, tool: iter(["newer"]))
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+    # Exited to its shell: no agent, so no account to speak for.
+    monkeypatch.setattr(plan_usage, "_iter_agents", lambda pid, tool: iter([]))
     assert usage.lifted("%1", "b1", since=1000, now=3000) is None
 
 
