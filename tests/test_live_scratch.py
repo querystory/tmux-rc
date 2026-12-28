@@ -71,6 +71,7 @@ def test_an_open_pane_the_gallery_is_unsure_made_a_page_is_named_nowhere(root, m
     monkeypatch.setattr(scratch, "maker", lambda *_a, **_k: pytest.fail("a summary looked up"))
     assert "window" not in _read({"folder": "flaky-report"})  # a summary looks up no one
     monkeypatch.setattr(scratch, "maker", maker)
+    monkeypatch.setattr(scratch, "daemon_panes", set)  # no real daemon's panes leak in
     assert _read({"folder": "flaky-report", "to_send": True})["window"] == {  # where it goes
         "name": "work · claude in dev", "pane_id": "%1"}
     monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%1"})
