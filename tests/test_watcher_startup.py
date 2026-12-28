@@ -131,6 +131,11 @@ def test_each_tmux_server_that_appears_is_told_once(inventory, monkeypatch):
     w._tick()
     w._tick()
     assert told == ["boot:100", "boot:200", "boot:200"]
+    server = None  # gone, and its successor reuses the pid: told again
+    w._tick()
+    server = "boot:200"
+    w._tick()
+    assert told == ["boot:100", "boot:200", "boot:200", "boot:200"]
 
 
 def test_failed_discovery_stays_loading_then_recovers(inventory, monkeypatch):

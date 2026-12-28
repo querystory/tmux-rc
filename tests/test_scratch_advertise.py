@@ -82,6 +82,7 @@ def test_no_tmux_server_is_quiet_and_the_one_the_daemon_starts_has_it(tmp_path, 
     async def stop(_self):
         pass
     monkeypatch.setattr(server.Watcher, "stop", stop)
+    monkeypatch.setattr(server.Watcher, "_pane_event", lambda *_a, **_k: None)  # no telemetry
     assert not tmux.server_running()
     assert server._advertise_scratch() is False  # the watcher tells the next server
     assert "Could not advertise" not in caplog.text
