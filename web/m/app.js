@@ -1780,8 +1780,8 @@ function fitTo(id, cols) {
   if (mode === "off" && !pick) { fitCols = cols; return; } // nothing to send: the window is left as it is
   const body = { cols, mode, rows: tallRows, force: !!pick }, signal = detailController?.signal;
   const current = () => !signal?.aborted && id === active; // a reply to a stream since replaced is stale
-  fitBusy++; // queued behind another, it may be stale by its turn: then it is not sent
-  fitLine = fitLine.then(() => current() && !unseen() ? post(paneUrl(id, "fit"), body) : Promise.reject()).finally(() => fitBusy--).then((r) => {
+  fitBusy++;
+  fitLine = fitLine.then(() => post(paneUrl(id, "fit"), body)).finally(() => fitBusy--).then((r) => {
     if (!current() || !terminalVisible()) return fitDue();
     fitCols = cols;
     refit(); // resized while this was in flight: the last size wins
