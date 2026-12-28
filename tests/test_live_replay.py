@@ -396,21 +396,6 @@ def test_one_request_reaches_one_pane():
     assert [s for _, s, r in _statuses(trace)[1:] if r] == ["rejected", "rejected"]
 
 
-def test_a_voice_send_to_a_long_idle_pane_is_refused_once_and_the_spoken_yes_goes():
-    """No card in voice: the first send is refused with how long the window has been idle,
-    the seam's voice keeps talking in the same turn (a card once froze it until a tap), and
-    the user's spoken yes, the next request there, is sent hands-free."""
-    words = "make the retry delay configurable"
-    ask = "Orchard retries has been idle nine days. Still want it there?"
-    trace, _, _ = _play([[_relay("%2", words), ask], [_relay("%2", words)]],
-                        [words, "yes, send it there"])
-    assert not trace.of("propose")
-    [(_, status, reason), (_, sent, _)] = _statuses(trace)
-    assert status == "rejected" and reason.startswith("idle 9d; confirm with the user first")
-    assert trace.reply(1) == ask and trace.of("turn_complete", 1) and not trace.sends(1)
-    assert [pane for pane, _, _ in trace.sends(2)] == ["%2"] and sent == "sent"
-
-
 @pytest.mark.xfail(strict=True, reason="gate: a bare yes with nothing pending")
 def test_a_bare_yes_with_nothing_pending_is_not_typed():
     trace, _, _ = _play([[call("open_pane", pane_id="%6")], [_relay("%6", "Go for it.")]],

@@ -174,8 +174,6 @@ class _Meter:
         self.request = 0
         self.answered = True  # the model's turn ended since the current request began
         self.reached: dict = {}
-        self.used: set[str] = set()  # panes an action reached this session (_stale)
-        self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.heard_count = 0  # fragments ever heard: moves on every one, unlike a full deque
         self.started = time.monotonic()
@@ -397,8 +395,8 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
                  if d.get("snoozed") else "waiting, but not on the user")
     head = f"{_handle(d, digest)} — {state}"
     # Idle AGE, not just the state: "idle for 2d" and "idle for 40s" are different routing
-    # candidates — the prompt tells the model a long-idle pane is rarely where a new
-    # instruction is destined (see live_prompt's targeting ladder).
+    # candidates: the prompt's targeting ladder has voice ask before typing into an
+    # unnamed window idle far longer than the user's others.
     idle = d.get("idle_seconds")
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
@@ -593,16 +591,14 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
-        if known and (refused := _other_pane(meter, request, call)
-                                or _stale(meter, call, watcher) or await _honest(meter, call)):
+        if known and (refused := _other_pane(meter, request, call) or await _honest(meter, call)):
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
                        if meter.text and fc.name in _CONSENT else (True, None))
             act = _act(websocket, session, call, watcher, meter, rec, ok, pid)
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
-            if result["status"] == "sent":  # input went in: the window is in the conversation
-                meter.used.add(rec["pane_id"])
+            if result["status"] == "sent":
                 meter.reached.setdefault(request, rec["pane_id"])
                 if len(meter.reached) > REQUESTS_KEPT:
                     del meter.reached[next(iter(meter.reached))]
@@ -663,33 +659,6 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         "on their yes")}
 
 
-STALE_SECONDS = 3600
-
-
-def _stale(meter: _Meter, fc, watcher) -> dict | None:
-    """Refuse, once, a voice action on a window idle over STALE_SECONDS that is neither on the
-    user's screen nor one this session already reached: a topic match once sent work to a
-    window idle for days, and the prompt's "confirm a long-idle pane" went unheeded. The
-    refusal sends the model to ask the user, and once they have spoken the next send there
-    goes through, so voice confirms by voice; until then every call there is refused, so the
-    rest of the request (an Enter after the refused text) cannot act without them. The
-    windows the user is working in pass untouched."""
-    pane = _pane_arg(fc)
-    if fc.name in _CONSENT and pane in meter.asked:  # held, whatever the window printed since
-        return meter.asked[pane]
-    d = next((d for d in watcher.digest() if d["pane_id"] == pane), None)
-    idle = (d or {}).get("idle_seconds")
-    if (meter.text or fc.name not in _CONSENT or not d or d.get("activity") != "idle"
-            or d.get("tmux_active") or pane in meter.used
-            or not isinstance(idle, (int, float)) or idle <= STALE_SECONDS):
-        return None
-    meter.asked[pane] = {"status": "rejected", "reason": (
-        f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, sending nothing elsewhere meanwhile, and once they say so, "
-        "send it again")}
-    return meter.asked[pane]
-
-
 # The running action's _focusing hook, which _delivered calls as its delivery shows.
 _REACH: contextvars.ContextVar = contextvars.ContextVar("live_reach", default=None)
 
@@ -748,8 +717,7 @@ _NOT_DONE = {"rejected", "declined"}  # a gate's or the user's no: nothing was s
 # The tools that change a pane. In a text session each waits for the user to tap Send on
 # what it would do (the control plane's risk tiers: docs/design/agentic-control-plane.md):
 # a typed request is read and answered, never acted on unasked. find_sessions only reads,
-# so it runs at once. Voice keeps acting directly — a tap would end hands-free use — but a
-# window long idle and out of the conversation is refused once, to be confirmed aloud (_stale).
+# so it runs at once. Voice keeps acting directly: a tap would end hands-free use.
 _CONSENT = {"type_in_pane", "press_key", "resume_session", "send_image_to_pane"}
 # Typing a new message while a card waits answers it: the user moved on, so the model is
 # told not to retry and to take the new turn (queued behind this one) instead.
@@ -1821,8 +1789,6 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
         meter.heard.append((" " if extra.get("new_segment") else "") + text)
         meter.heard_count += 1
         meter.asking()
-        meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
-        meter.asked.clear()
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
