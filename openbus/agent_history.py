@@ -69,11 +69,11 @@ def resolve(query: str) -> list[dict] | None:
 
 
 def get(session_id: str, account: str | None = None) -> dict | None:
-    """One session by id, with `running` when a process has it open; None if unknown. Only
-    the threads of one CODEX_HOME are seen open, and of Claude's those of the dirs `scans`
-    says, so one elsewhere is asked after in its own, and is `running_unknown` when that
-    fails. With `account`, the copy there is meant: one open in another account is not it.
-    Without, the thread is: the copy the index names if that is open, else one seen open in
+    """One session by id, with `running` when a process has it open; None if unknown. Codex
+    threads are seen open in every account the binary scans (_every_codex), Claude's in the
+    dirs `scans` says, so one elsewhere is asked after in its own, and is `running_unknown`
+    when that fails. With `account`, the copy there is meant: one open in another account is
+    not it. Without, the thread is: the copy the index names if that is open, else one seen open in
     another account, as starting it again would run it twice."""
     found = _run("get", session_id) or {}
     home = (account or account_of(found)) if found else None
@@ -169,9 +169,9 @@ def indexed(session_ids: list[str]) -> dict[str, dict]:
 
 
 def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> None:
-    """Bring the index up to date with every transcript (of Codex's, those of one account,
-    and of Claude's those in `claude_home`, for a config dir it does not look in unasked: scans):
-    about a second cold, a fraction warm. Without Claude Code's hook installed, nothing else
+    """Bring the index up to date with every transcript (of Codex's, every account the binary
+    scans, or `codex_home` alone; of Claude's, those in `claude_home`, for a config dir it does
+    not look in unasked: scans): about a second cold, a fraction warm. Without Claude Code's hook installed, nothing else
     refreshes it for hours, and a restore judged on it saw sessions from that morning as days
     idle, or not at all."""
     exe = binary()
