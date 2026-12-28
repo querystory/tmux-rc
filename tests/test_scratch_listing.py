@@ -25,6 +25,7 @@ def _fresh_cache(monkeypatch, tmp_path):
     # scratch's search lock for seconds into the next test that waited on it.
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
     monkeypatch.setattr(scratch, "_missed", {})
+    monkeypatch.setattr(scratch, "_refused", {})
     monkeypatch.setattr(scratch, "_found", {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
@@ -601,7 +602,10 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     # the agent in %29 revises is in %29.
     # A search that ends as an update begins, or after a quick one, saves nothing: it may
     # have found the reviser.
-    def writers(_p, _d):
+    asked = []
+
+    def writers(_p, d):
+        asked.extend(d)
         meta = tmp_path / "new" / "meta.json"
         meta.write_text(json.dumps({**json.loads(meta.read_text()), "updating": "it"}))
         os.utime(tmp_path / "quick" / "meta.json", (time.time() + 5,) * 2)
@@ -615,6 +619,7 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     os.utime(tmp_path / "marked" / "meta.json", (time.time() - 30,) * 2)
     scratch._writers(listed, wait=True)
     assert ("marked", (tmp_path / "marked").stat().st_ino) not in scratch._found
+    assert "marked" not in asked  # its mark read again before the search
     for name in ("new", "quick", "marked"):
         assert "agent_session" not in json.loads((tmp_path / name / "meta.json").read_text())
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})
@@ -629,6 +634,8 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     _folder(tmp_path, "shell", time.time(), {"pane": "%30", "updating": "the start"})
     _folder(tmp_path, "unsure", time.time(), {"pane": "%32", "agent_session": "b",
                                               "updating": "the rest"})
+    _folder(tmp_path, "taken", time.time(), {"pane": "%33", "agent_session": "b",
+                                             "updating": "a note"})
     _folder(tmp_path, "theirs", time.time(), {"pane": "%29", "agent_session": "b",
                                               "updating": "the middle"})
     _folder(tmp_path, "rebuilt", time.time(), {"pane": "%29", "agent_session": "b",
@@ -638,6 +645,7 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
               {"pane_id": "%9", "tool": "codex", "session": "s"},
               {"pane_id": "%30", "tool": "shell", "session": "s"},
               {"pane_id": "%32", "tool": "unknown", "session": "s"},
+              {"pane_id": "%33", "tool": "claude", "session": "s"},
               {"pane_id": "%31", "tool": "claude", "session": "s", "activity": "running"}]
     items, _ = _resolved(tmp_path, states,
                          pane_of=lambda e: e.get("running", {}).get("tmux_pane"))
@@ -646,6 +654,8 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     assert (items["left"]["pane"], items["left"]["state"], items["left"]["sure"]) == (
         "%31", "working", False)  # b, back in a pane: as a link (another may have revised)
     assert items["unsure"]["pane"] == "%31"  # an unidentified pane gives way to b's
+    assert (items["taken"]["pane"], items["taken"]["sure"]) == ("%33", False)  # b is in
+    # %31: the Claude in %33 may have taken the pane since
     assert (items["shell"]["pane"], items["shell"]["sure"], items["shell"]["state"]) == (
         None, False, "stopped")  # no author
     assert items["theirs"]["pane"] == items["rebuilt"]["pane"] == "%29"  # its reviser's,

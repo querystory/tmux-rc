@@ -35,6 +35,7 @@ def anyio_backend():
 def _clean_scratch_caches(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))  # never this host's
     monkeypatch.setattr(scratch, "_missed", {})
+    monkeypatch.setattr(scratch, "_refused", {})
     monkeypatch.setattr(scratch, "_found", {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)

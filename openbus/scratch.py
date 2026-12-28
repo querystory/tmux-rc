@@ -56,6 +56,7 @@ _INDEX_LOCK = threading.Lock()
 _INDEXES: dict[str, object] = {}  # scratch root path -> active ScratchIndex
 _FIND = shutil.which("find") or "find"  # resolved once: avoid PATH execve probes per call
 _missed: dict[tuple, float] = {}  # when each (name, inode) was last not found
+_refused: dict[tuple, float] = {}  # when one's author found could last not be saved
 _BASIS: dict[tuple, tuple] = {}  # (name, inode): what its card's state was read from (resolve)
 _found: dict[tuple, str] = {}  # for a refusing meta.json, or a listing older than it
 _reconciled = [0.0]
@@ -622,15 +623,17 @@ def _key(i: dict) -> tuple:
 def _due(todo: list[dict]) -> list[dict]:
     """Those of `todo` whose author is still to be searched for, the authors already found
     filled in. Searched once, then again only while young: an old miss's retry grepped weeks
-    of transcripts for seconds, every _RETRY."""
+    of transcripts for seconds, every _RETRY. One whose author could not be saved, again
+    after _RETRY, however old."""
     now = time.time()
     for i in todo:
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     # not while updated: the reviser's mentions would be taken, and saved, for the author's
-    return [i for i in todo if not i["session_id"] and not i["revising"] and (
-        (key := _key(i)) not in _missed
-        or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
+    return [i for i in todo if not i["session_id"] and not i["revising"]
+            and now - _refused.get(key := _key(i), 0) > _RETRY and (
+                key not in _missed
+                or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
 
 def _writers(todo: list[dict], *, wait: bool) -> set[str]:
@@ -674,7 +677,9 @@ def _work() -> None:
 def _search(todo: list[dict]) -> None:
     """Search the transcripts for each item's author, saving the one found."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
-        if not (due := _due(todo)):
+        due = [i for i in _due(todo)  # (an update begun since it was queued)
+               if not ((_meta(i["folder"]) or {}).get("updating") or "").strip()]
+        if not due:
             return
         now = time.time()
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
@@ -687,7 +692,7 @@ def _search(todo: list[dict]) -> None:
                             hit["session_id"], i["inode"], unless="updating",
                             since=now) is None:  # an update under way, or rewritten during
                     # the search (one begun and over: the hit may be its reviser), or
-                    _missed[_key(i)] = now  # unreadable: a miss, not asked again at once
+                    _refused[_key(i)] = now  # unreadable: asked again after a while
                     continue
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
@@ -984,8 +989,9 @@ def _revision(i: dict, panes: dict, daemon: bool, named: str | None, author: str
     pane = i["pane"]
     tool = (panes.get(pane) or {}).get("tool")
     here = pane if pane and tool not in ("codex", "shell") else None
-    if here and not daemon and (tool in AGENTS or not author):
-        i["sure"] = tool in AGENTS and harness in (None, tool)
+    if here and not daemon and (tool in AGENTS or not author):  # (an author found in
+        # another pane may be the reviser, resumed: another agent took this one)
+        i["sure"] = tool in AGENTS and harness in (None, tool) and author in (None, pane)
     elif author:  # a reply target only in the pane named, its own daemon's or not
         here, i["sure"] = author, author == pane and not daemon
     else:
