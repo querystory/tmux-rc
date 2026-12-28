@@ -419,6 +419,13 @@ def test_restored_tool_lines_give_way_to_turns():
     assert 'ok 39"' in text and 'ok 0"' not in text and kept < 42
 
 
+def test_restored_rows_that_exactly_fit_are_all_kept():
+    tool = {"role": "tool", "text": "read_scratch orchard-plan: ok"}
+    room = C.RESTORED_CHARS - len(C._line(tool)) - 1 - len(C._line({"role": "user", "text": ""}))
+    text, kept = C.restored([{"role": "user", "text": "u" * room}, tool])
+    assert kept == 2 and "orchard-plan" in text
+
+
 def test_a_bare_yes_is_the_chat_models_call_and_still_carded(monkeypatch):
     """No word list judges a reply: whether "yes" asks for an action is the chat model's
     call, and the consent card still puts what it would send before the user."""

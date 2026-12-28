@@ -88,7 +88,7 @@ def restored(rows) -> tuple[str, int]:
     # turns; the oldest left keeps its longest tail that fits, quoted. Each row is measured
     # once and the tail found by bisection: this runs on the event loop.
     kept = [(r, _line(r)) for r in rows]
-    total, cut = sum(len(line) + 1 for _, line in kept), ""
+    total, cut = sum(len(line) + 1 for _, line in kept) - 1, ""  # newlines go between rows
     for pair in [p for p in kept if p[0]["role"] == "tool"]:
         if total <= RESTORED_CHARS:
             break
