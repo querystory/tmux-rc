@@ -1061,9 +1061,12 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
             meter.relays = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
             return None
         others = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
-        if not held and (fc.args.get("confirmed") is not True or len(others) == len(meter.relays)):
-            # a new version replaces the one held for that window (a stale yes for another does
-            # not): the yes is its own
+        if fc.args.get("confirmed") is True and not held and len(others) < len(meter.relays):
+            return {"status": "rejected", "reason": (  # a yes for a version since replaced
+                "that is not the message last read back for this window; send the one the user "
+                "should hear, without confirmed, and ask again")}
+        if fc.args.get("confirmed") is not True or not held:
+            # A proposal (anew, or the same asked again) wants a yes after it: the yes is its own.
             meter.relays = {**others, key: (request, meter.spoken)}
         why = ("it adds words in brackets, so it waits for a yes; read the user the whole "
                "message word for word, the bracketed words too, paths, links and numbers included "
