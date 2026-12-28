@@ -82,7 +82,7 @@ test("the session list's strip draws a ring card per window, the account by its 
   renderStrip(el, [{ provider: "claude", label: "Work", chip: '<span class="acct-badge">Work</span>', windows: [win] }], { now });
   assert.match(el.innerHTML, /class="usage-card " [^>]*style="--p:40"><i class="usage-ring">/);
   assert.ok(el.innerHTML.includes(`<small>· resets ${clock(win.resets_at, now)}</small>`));
-  assert.match(el.innerHTML, /<span><span class="acct-badge">Work<\/span> · Weekly<\/span>/); // the window in words: "7d" beside a 5h card read as the week
+  assert.match(el.innerHTML, /<span><span class="acct-badge">Work<\/span> · Weekly<\/span>/); // the window in words: a lone "5h" card at 99% read as the week
   renderStrip(el, [{ provider: "claude", windows: [{ ...win, window: "5h", limit_at: now + H }] }], { now });
   const fill = `may fill ~${clock(now + H, now)}`, reset = `resets ${clock(win.resets_at, now)}`;
   assert.ok(el.innerHTML.includes(`<small class="out">· ${fill}</small>`)); // the forecast, and the reset still beside the window

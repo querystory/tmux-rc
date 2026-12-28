@@ -15,7 +15,7 @@ export function countdown(ms) {
 
 // A clock time with its day, "Thu 8:00 PM", and its date once that weekday comes round again (7 days on).
 export const clock = (t, now) => new Date(t).toLocaleString([], { weekday: 'short', ...(t >= new Date(now).setHours(7 * 24, 0, 0, 0) && { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' });
-// A window said plainly ("5h" as "5-hour", "7d Fable" as "Weekly Fable"): "7d" beside a 5-hour card at 99% read as the week.
+// A window said plainly ("5h" as "5-hour", "7d Fable" as "Weekly Fable"): a lone "5h" card at 99% leading the strip read as the week.
 export const windowName = name => name.replace(/^5h\b/, '5-hour').replace(/^1d\b/, 'Daily').replace(/^7d\b/, 'Weekly');
 // What a window's use reads as: 100% only once it is full, so never beside a forecast that it may fill.
 export const percent = pct => pct < 100 ? Math.min(99, Math.round(pct)) : 100;
