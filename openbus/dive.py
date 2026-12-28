@@ -28,7 +28,7 @@ import uvicorn
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
-from . import live_providers, relay, scratch, scratch_markdown
+from . import live_providers, relay, scratch_markdown
 from .agents import AGENTS
 from .live_record import Recorder
 from .scratch_sidecars import _isolated, _shell, browser
@@ -159,6 +159,8 @@ class Gate:
         async def noted(message):
             nonlocal status, reply
             status = message.get("status", status)
+            if (at := dict(message.get("headers", ())).get(scratch_markdown.CHANGED)):
+                dive.dated[path] = float(at)
             if verdict != "read":
                 reply += message.get("body", b"")
             await send(message)
@@ -552,8 +554,7 @@ class Dive:
         self.held: list[asyncio.Future] = []
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.used = 0  # the last number given: none is given twice
-        self.loaded = 0.0  # when the page last listed was
-        self.dated = None, 0.0  # the scratch page last listed, and when it had last changed
+        self.dated: dict[str, float] = {}  # scratch page -> when what was served had last changed
         self.moves = 0  # how often a page or a frame of it went elsewhere
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
@@ -933,7 +934,7 @@ class Dive:
 
     async def _outline(self, frame: str) -> str:
         got = await self._on(frame, f"outline({self.used})")
-        self.used, self.loaded = got["used"], got["loaded"]
+        self.used = got["used"]
         return got["text"]
 
     def day(self, at: float) -> str:
@@ -942,23 +943,6 @@ class Dive:
         with suppress(ValueError, KeyError, OSError):  # no such zone
             zone = ZoneInfo(self.zone or "")
         return f"{datetime.fromtimestamp(at, zone).astimezone(zone):%A, %B %-d, %Y, %-I:%M %p}"
-
-    def _changed(self, path: str, loaded: float) -> str:
-        """When a scratch folder's page last changed, as it stood when loaded: it reads as if of
-        today, however old."""
-        root, parts = scratch.configured(), unquote(urlsplit(path).path).split("/")[2:]
-        cut = 2 if parts[0] == scratch_markdown.ARCHIVE else 1
-        name, rest = "/".join(parts[:cut]), "/".join(parts[cut:])
-        with suppress(OSError):  # going as we look
-            if not (root and (card := scratch.viewed(Path(root), name))) or (
-                    rest not in ("", card["page"].name)):
-                return ""
-            at = card["page"].stat().st_mtime
-            if self.dated[0] != (path, loaded):
-                self.dated = (path, loaded), at
-            return f", last changed {self.day(self.dated[1])}" + (
-                "; a newer one is there since" if at != self.dated[1] else "")
-        return ""
 
     async def look(self) -> str:
         """The outline of all that shows, sent on when it is news."""
@@ -971,8 +955,9 @@ class Dive:
                 except StepError as e:
                     page = f"({e})"
                 at = inner["url"].removeprefix(self.base)
-                changed = await asyncio.to_thread(self._changed, at, self.loaded)
-                screen += f"\n\nInside the scratch page {at}{changed}:\n{page}"
+                since = self.dated.get(unquote(urlsplit(at).path))  # it reads as if of today
+                since = f", last changed {self.day(since)}" if since else ""
+                screen += f"\n\nInside the scratch page {at}{since}:\n{page}"
         if screen != self.screen:
             self.screen = screen
             self.rec.event("screen", page=self.at, text=screen)

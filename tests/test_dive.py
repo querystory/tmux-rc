@@ -11,10 +11,11 @@ import pytest
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Route
+from starlette.routing import Mount, Route
 from starlette.websockets import WebSocketDisconnect
 
 from openbus import dive as D
+from openbus import scratch_markdown, server
 
 ran = []
 
@@ -792,24 +793,39 @@ def test_no_browser_greys_it_out_with_the_reason(monkeypatch):
     assert "playwright install" in D.unavailable()
 
 
-def test_a_scratch_page_says_how_old_it_is(tmp_path, monkeypatch):
-    monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path))
-    (page := tmp_path / "beans" / "index.html").parent.mkdir()
-    page.write_text("<title>Beans</title>")
-    os.utime(page, (1_700_000_000,) * 2)
-    (page.parent / "notes.txt").write_text("written since")
+def test_a_scratch_page_says_how_old_it_is(tmp_path):
+    made = 1_700_000_000
+    for name in ("beans/index.html", "peas/index.md", ".archive/figs/index.html"):
+        (page := tmp_path / name).parent.mkdir(parents=True)
+        page.write_text("<title>Beans</title>")
+        os.utime(page, (made, made))
+    (tmp_path / "beans/notes.txt").write_text("written since")
+    files = scratch_markdown.Files(directory=tmp_path, html=True, web=server.WEB_DIR)
+    send, _ = through(app=Starlette(routes=[Mount("/scratch", files)]))
+    pages = ("beans/", "beans/index.html", "peas/", "peas/index.html", "figs/", ".archive/figs/")
+    for page in (*pages, "gone/"):
+        assert send("GET", f"/scratch/{page}").is_success == (page != "gone/")
+    assert through.dive.dated == {f"/scratch/{page}": made for page in pages}
     dive = D.Dive(None, "America/New_York")
-    old = ", last changed Tuesday, November 14, 2023, 5:13 PM"
-    for at in ("/scratch/beans/index.html?bare", "/scratch/beans/"):
-        assert dive._changed(at, 1) == old
-    os.utime(page, (1_800_000_000,) * 2)  # the text on screen is still the old one's
-    assert dive._changed(at, 1) == f"{old}; a newer one is there since"
-    assert "2027" in dive._changed(at, 2)  # loaded anew
-    (tmp_path / ".archive").mkdir()
-    page.parent.rename(tmp_path / ".archive" / "beans")
-    assert "2027" in dive._changed("/scratch/.archive/beans/", 3)
-    for no in ("", "gone/", ".archive/beans/notes.txt", ".archive/../../x"):
-        assert dive._changed(f"/scratch/{no}", 4) == ""
+    assert dive.day(made) == "Tuesday, November 14, 2023, 5:13 PM"
     dive.zone = "Nowhere/None"
-    assert dive.day(1_700_000_000).startswith(
-        f"{dt.datetime.fromtimestamp(1_700_000_000).astimezone():%A, %B %-d, %Y}")
+    assert dive.day(made).startswith(
+        f"{dt.datetime.fromtimestamp(made).astimezone():%A, %B %-d, %Y}")
+
+
+def test_a_page_opened_within_a_report_is_seen_too():
+    dive, shots = D.Dive(None), []
+    dive.ui = "ui"
+
+    async def go(step):  # in the frame alone: the app's own address stays
+        if step["do"] == "back":
+            dive._heard("ui", "Page.frameNavigated", {"frame": {"parentId": "app", "url": "/x"}})
+
+    async def shoot():
+        shots.append(1)
+
+    async def nothing(*_):
+        pass
+    dive._do, dive._settle, dive.look, dive._shoot = go, nothing, nothing, shoot
+    asyncio.run(dive.run([{"do": "back"}, {"do": "scroll"}, {"do": "scroll"}]))
+    assert len(shots) == 2
