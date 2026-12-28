@@ -86,8 +86,8 @@ def facts(row: dict, git: dict | None) -> dict:
         "pushed": bool(git) and row.get("tip", git["head"]) != git["head"],
         # With no clone to count by kind, GitHub's totals, and the rest where it says.
         **(git or {"at": "", "head": row.get("tip", ""), "size": {"all": row["lines"]},
-                   "files": [], "areas": [], "flags": [],
-                   "stacked": row.get("stacked", False)}), "local": bool(git),
+                   "files": [], "areas": [], "flags": []}), "local": bool(git),
+        "stacked": row.get("stacked", bool(git and git["stacked"])),  # a clone's default can be old
         # Either may know of a newer base than the other.
         "conflicts": bool(git and git["conflicts"]) or row.get("conflicts", False)}
 
@@ -258,6 +258,8 @@ class Board:
                     tracked = {**opened, **tracked}
                     self._fill(tracked, rows, states)
             self._complete = True
+            if self.export.pictures():
+                self._fill(tracked, rows, states)
             # The network after all of that, so nothing known here waits for it.
             for _ in self._fetched(states):
                 self._fill(tracked, rows, states)

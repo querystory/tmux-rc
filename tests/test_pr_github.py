@@ -201,26 +201,26 @@ def test_threads_not_read_to_the_end_are_never_taken_for_resolved(page, monkeypa
 
 def test_reviews_are_read_again_only_when_it_changed_and_a_merged_one_never(page):
     page.look()
-    assert len(page.gh.queries) == 3  # its state and threads, its reviews, the round's findings
+    assert len(page.gh.queries) == 4  # its state, its reviews, the round's findings, its comments
     page.look()
-    assert len(page.gh.queries) == 3  # within LOOK
+    assert len(page.gh.queries) == 4  # within LOOK
     page.gh.prs[1]["threads"] = [False]  # no update, as far as GitHub promises
     page.gh.now += LOOK
-    assert page.look()[1]["state"] == "fix" and len(page.gh.queries) == 4
+    assert page.look()[1]["state"] == "fix" and len(page.gh.queries) == 5
     page.gh.prs[1] |= {"threads": [], "updatedAt": "2020-01-03T00:00:00Z", "reviews": []}
     page.gh.now += LOOK
-    assert page.look()[1]["why"] == "CI passed, no review" and len(page.gh.queries) == 6
+    assert page.look()[1]["why"] == "CI passed, no review" and len(page.gh.queries) == 8
     page.gh.prs[1]["state"] = "MERGED"
     page.gh.now += LOOK
     assert page.look() == {}
     page.gh.now += 1e6
     page.look()
-    assert len(page.gh.queries) == 7
+    assert len(page.gh.queries) == 9
     states, page.states = page.states, []
     page.board.export.look_up(set())
     page.states, page.gh.reply = states, "<html>"
     assert page.look() == {}  # listed again while GitHub is out of reach: still over
-    assert len(page.gh.queries) == 7
+    assert len(page.gh.queries) == 9
 
 
 def test_the_last_of_the_allowance_is_left_to_the_user(page):
@@ -249,12 +249,13 @@ def test_a_number_that_is_none_goes_and_one_out_of_sight_says_so(page):
 
 def test_with_no_clone_github_says_what_git_would(gh):
     gh.prs[1] = pull(1, reviews=[], headRefOid="c9", wrote="2030-01-01T00:00:00Z", comments=[
-        *[{"author": SAM, "body": "Nice."}] * 40,
+        *[{"author": SAM, "body": "Nice."}] * 100,
         {"author": QS, "body": f"{pr_export.CI_SHOTS}\n| shot | changed |\n|---|---|\n"
                                "| beds | 9% |"}])
     source = GitHub()
     source.look_up({KEY, (REPO, 2 ** 31)})  # one no query can carry
     assert source.ruled_out(REPO, 2 ** 31) and source.failed == ""
+    assert source.prs[KEY]["moved"] is None and source.pictures() and not source.pictures()
     f = facts(source.prs[KEY], None)
     assert (f["head"], f["moved"], *status(f)) == ("c9", ["beds"], "call", "CI passed, no review")
     assert f["since"] == pr_export.when("2030-01-01T00:00:00Z")
@@ -266,15 +267,25 @@ def test_with_no_clone_github_says_what_git_would(gh):
         gh.prs[1] |= {"mergeable": "MERGEABLE"}
 
 
-def test_a_nudge_weighs_what_its_own_look_found(page, monkeypatch):
-    checked = []
+@pytest.mark.parametrize("pictures", ["none", "out"])  # their read gets no answer, or the last
+def test_a_nudge_weighs_what_its_own_look_found_with_or_without_pictures(
+        page, monkeypatch, pictures):
+    checked, ask = [], pr_github.ask
+
+    def asked(parts, *a):
+        if "comments(first: 100) { pageInfo" not in parts[0]:
+            return ask(parts, *a)
+        page.gh.remaining = 40
+        return ask(parts, *a) if pictures == "out" else {}
+    monkeypatch.setattr(pr_github, "ask", asked)
     monkeypatch.setattr(server.app.state.nudge, "check", checked.append)
     assert page.look()[1]["state"] == "ready"
-    page.gh.prs[1]["ci"], page.board._looked, page.gh.remaining = "FAILURE", 0.0, 40
-    page.gh.now += LOOK
+    page.gh.prs[1] |= {"ci": "FAILURE", "updatedAt": "2020-01-03T00:00:00Z"}
+    page.board._looked, page.gh.remaining, page.gh.now = 0.0, 4000, 1.95e9
+    page.board.export._wait = 0
     server._nudge()
     assert [p["state"] for p in checked[0]["prs"]] == ["fix"]
-    assert checked[0]["failed"] == ""  # whole, if the last before the allowance renews
+    assert checked[0]["failed"] == ""  # whole, whatever became of the pictures
 
 
 def test_what_is_too_much_for_one_reply_is_asked_in_smaller_ones(gh):
@@ -303,9 +314,10 @@ def test_the_users_own_draft_review_and_a_strangers_marker_count_for_nothing(gh)
                      comments=[{"author": SAM, "body": f"{pr_export.CI_SHOTS}\nNo changes."}])
     source = GitHub()
     source.look_up({KEY})
+    source.pictures()
     row = source.prs[KEY]
     assert [r["who"] for r in row["reviews"]] == ["other-app[bot]"] and row["moved"] is None
-    assert len(gh.queries) == 2  # no round, so no findings to ask for
+    assert len(gh.queries) == 3  # no round, so no findings to ask for
 
 
 def test_the_daemon_asks_gh_only_with_no_export_set(world, monkeypatch, gh):  # noqa: F811

@@ -35,9 +35,9 @@ _NOW = """title url state isDraft createdAt updatedAt headRefOid headRefName bas
  requestedReviewer { __typename ... on User { login } ... on Bot { login } } } }
  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }"""
 _THREADS = "reviewThreads(first: 100%s) { pageInfo { hasNextPage endCursor } nodes { isResolved } }"
-# Read when the PR has changed. The comments are for CI's screenshots only, which it posts early
-# and edits in place: posted after a hundred others, the page says nothing of them.
-_SAID = "body comments(first: 100) { nodes { body author { __typename login } } }"
+# Read when the PR has changed; the comments, for CI's screenshots alone, once the rest is shown.
+_COMMENTS = """comments(first: 100%s) { pageInfo { hasNextPage endCursor } nodes {
+ body author { __typename login } } }"""
 _REVIEWS = """reviews(first: 100%s) { pageInfo { hasNextPage endCursor } nodes {
  id state submittedAt body author { __typename login } } }"""
 _FOUND = """node(id: %s) { ... on PullRequestReview { comments(first: 100) { nodes {
@@ -68,6 +68,8 @@ class GitHub:
         self._due: dict[tuple[str, int], float] = {}  # when to read each again
         self._none: set[tuple[str, int]] = set()  # numbers GitHub says are no pull request
         self._said: dict[tuple[str, int], tuple] = {}  # (what it was read at, reviews and body)
+        self._moved: dict[tuple[str, int], tuple] = {}  # (as in _said, the screenshots moved)
+        self._unshot: set[tuple[str, int]] = set()  # those pictures() is to read
         self._left: set[tuple[str, int]] = set()  # GitHub didn't answer for these
         self._wait, self._tries, self._full = 0.0, 0, 0.0
 
@@ -81,6 +83,7 @@ class GitHub:
         now, self.asked = time.time(), refs
         self.prs = {k: row for k, row in self.prs.items() if k in refs}
         self._said = {k: said for k, said in self._said.items() if k in refs}
+        self._moved = {k: at for k, at in self._moved.items() if k in refs}
         # One that returns is read anew, but for one that is over. A number too large for GitHub's
         # integers is none, and would fail the whole request.
         self._due = {k: at for k, at in self._due.items() if k in refs or at == math.inf} | {
@@ -118,7 +121,7 @@ class GitHub:
         stamps = {k: (pr["updatedAt"], pr["headRefOid"]) for k, pr in got.items()}
         changed = {k for k, pr in got.items() if pr["state"] == "OPEN"
                    and self._said.get(k, ("",))[0] != stamps[k]}
-        heard = self._heard(self._whole(sorted(changed), _SAID, _REVIEWS, 10), got)
+        heard = self._heard(self._whole(sorted(changed), "body", _REVIEWS, 10), got)
         for key, said in heard.items():
             fresh = when(got[key]["updatedAt"]) > now - 60
             self._said[key] = (None if fresh else stamps[key], said)
@@ -134,6 +137,27 @@ class GitHub:
                 self.prs = {**self.prs, key: {**self._row(key, got[key]), "read": now}}
                 self._due[key] = {"MERGED": math.inf, "CLOSED": now + ENDED}.get(
                     got[key]["state"], now + LOOK)
+                stamp = self._said.get(key, (None,))[0]
+                if got[key]["state"] == "OPEN" and (
+                        stamp is None or stamp != self._moved.get(key, (None,))[0]):
+                    self._unshot.add(key)
+
+    def pictures(self) -> bool:
+        """Read which screenshots CI says the PRs just read moved, and say whether that changed a
+        row. Apart from look_up(), as they are extra: one that fails is tried at the next read."""
+        keys, self._unshot, left = sorted(self._unshot & self.prs.keys()), set(), set(self._left)
+        try:
+            got = self._whole(keys, "", _COMMENTS, 10)
+        except _UnreadError:
+            got, self._left = {}, left
+        self._wait = self._full or self._wait
+        was = self.prs
+        for key, pr in got.items():
+            shots = [c["body"] for c in pr["comments"]["nodes"]
+                     if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
+            self._moved[key] = (self._said[key][0], moved(shots[-1]) if shots else None)
+            self.prs = {**self.prs, key: {**self.prs[key], "moved": self._moved[key][1]}}
+        return self.prs != was
 
     def _whole(self, keys: list[tuple[str, int]], fields: str, pages: str, batch: int) -> dict:
         """{PR: `fields` and every page of the list `pages`} of those that could be read whole."""
@@ -187,10 +211,7 @@ class GitHub:
                 _login(r["author"]), r["state"], r["submittedAt"], r["body"])}
                 for r in pr["reviews"]["nodes"] if r["state"] != "PENDING"),  # the user's draft
                 key=lambda r: r["at"])
-            shots = [c["body"] for c in pr["comments"]["nodes"]
-                     if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
-            out[key] = {"body": pr["body"], "reviews": reviews, "findings": [],
-                        "moved": moved(shots[-1]) if shots else None}
+            out[key] = {"body": pr["body"], "reviews": reviews, "findings": []}
             last += [(key, r) for r in reviews
                      if r["round"] and (bot(r["who"]) or r["who"] == author)][-1:]
         for at in range(0, len(last), 10):
@@ -209,8 +230,7 @@ class GitHub:
         tip = ([c["commit"] for c in pr["commits"]["nodes"]] or [{}])[-1]
         main = ((pr["baseRepository"] or {}).get("defaultBranchRef") or {}).get("name")
         asked = [r["requestedReviewer"] or {} for r in pr["reviewRequests"]["nodes"]]
-        said = self._said.get(key, (None, {"body": "", "reviews": [], "findings": [],
-                                           "moved": None}))[1]
+        said = self._said.get(key, (None, {"body": "", "reviews": [], "findings": []}))[1]
         return {
             "repo": "/".join(pr["url"].split("/")[3:5]), "number": key[1], "title": pr["title"],
             "url": pr["url"], "state": pr["state"], "author": _login(pr["author"]),
@@ -220,7 +240,7 @@ class GitHub:
             # A team's name takes a permission of its own to read, that it was asked doesn't.
             "asked": [_login(r) if r.get("login") else "a team" for r in asked],
             "decision": pr["reviewDecision"], "tip": pr["headRefOid"],
-            # Local git says the first and third where there is a clone.
+            "moved": self._moved.get(key, (None, None))[1],
             "wrote_at": when(tip.get("committedDate")),
             "conflicts": pr["mergeable"] == "CONFLICTING",
             "stacked": bool(main) and pr["baseRefName"] != main,

@@ -48,6 +48,7 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(draft=True), clone(), "wait", "draft"),
     (row(), clone(conflicts=True), "fix", "conflicts with main"),
     (row(conflicts=True), clone(), "fix", "conflicts with main"),  # GitHub has a newer base
+    (row(stacked=True), clone(), "wait", "goes into main, which merges first"),
     (row(threads=3), clone(), "fix", "3 unresolved threads"),
     (row(reviews=[review("CHANGES_REQUESTED")]), clone(), "fix", "changes requested by ana"),
     (row(reviews=[review("CHANGES_REQUESTED")], asked=["ana"]), clone(), "wait", "review by ana"),
