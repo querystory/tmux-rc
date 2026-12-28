@@ -71,7 +71,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
     });
     for (const way of ["its Back", "the browser's Back", "the browser's Back, without the Navigation API, offline"]) await t.test(`a Restore offer spent under it leaves the page open, over the dashboard: ${way}`, async () => {
       let spent = false, offline = false;
-      const page = await open("#view=dashboard", async (p) => {
+      const page = await open(PANE, async (p) => { // Restore opened from a pane, so a Back to it shows
         if (way.includes("without")) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
         await edited((state) => spent ? { ...state, tmux_running: !state.tmux_running } : state)(p);
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
@@ -88,6 +88,7 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await (ways[way] || ways["the browser's Back"])(page);
       await left(page, "#view=dashboard");
       if (way !== "its Back") { await page.evaluate(() => history.forward()); await reading(page); } // past the spent offer's entry
+      else { await page.evaluate(() => history.back()); await page.waitForFunction((h) => location.hash === h, PANE); } // no page ahead now: one Back to the pane
       await page.context().close();
     });
     for (const nav of ["", ", without the Navigation API"]) await t.test(`a Restore offer spent after its page was left for another view closes back to where Restore was opened${nav}`, async () => {
@@ -139,17 +140,17 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.context().close();
     });
     await t.test("a page over a terminal pauses its stream until it closes", async () => {
-      let live = 0, held = null, polled;
-      const out = new Promise((resolve) => { polled = resolve; });
+      let live = 0, held = false, first;
       const page = await open(`${PANE}&view=terminal`, async (p) => {
+        first = p.waitForRequest((r) => r.url().includes("/live?"));
         await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
-        await p.route(/\/live\?/, (route) => { live++; if (held) return route.continue(); held = route; polled(); }); // the first poll is held open
+        await p.route(/\/live\?/, (route) => { live++; if (held) return route.continue(); held = true; }); // the first poll is held open
       });
-      await out;
+      await first;
       const stopped = page.waitForEvent("requestfailed", (r) => r.url().includes("/live")); // the held poll, cancelled
       await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor(); await stopped;
-      const covered = live; await page.waitForTimeout(1500); // a stream restarted would ask again at once
-      assert.equal(live, covered);
+      await page.waitForTimeout(1500); // a stream restarted would ask again at once
+      assert.equal(live, 1);
       const resumed = page.waitForRequest((r) => r.url().includes("/live"));
       await page.tap("#close-viewer"); await resumed;
       await page.context().close();

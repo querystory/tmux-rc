@@ -324,8 +324,12 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: leaveRestore });
-// A spent offer leaves Restore: in place when a page was opened over it (setUrl), so Forward still reaches that page.
-function leaveRestore() { if (page === "restore") history.state?.under ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
+// A spent offer leaves Restore: in place while the page opened over it (setUrl) is still ahead, so Forward
+// reaches it. The Navigation API sees whether it is; without it, the mark is all there is.
+function leaveRestore() {
+  const nav = globalThis.navigation, ahead = nav?.entries()[nav.currentEntry.index + 1]?.url;
+  if (page === "restore") history.state?.under && (!nav || ahead && parseHash(new URL(ahead).hash).open) ? navigate(null, "dashboard", { mode: "replace" }) : closePage();
+}
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -1731,7 +1735,7 @@ function restartDetail() {
   eventsKey = null;
   // Leaving the terminal, by pane, view or hidden page, sends a scrolled app home first, so the
   // watcher never keeps parsing old history nobody is looking at.
-  if (detailId !== active || document.hidden || !viewer.open && !terminalVisible()) wheelHome(detailId); // under a page it stays where you were, for when the page closes (scratch-previews.md)
+  if (detailId !== active || !terminalVisible() || unseen()) wheelHome(detailId);
   fitCols = 0; fitAlt = undefined; // a terminal stream reports afresh: attachment, or the pane's app, may have changed
   if (detailId !== active) {
     $("events").replaceChildren(); text($("events-empty"), "Loading activity..."); show("events-empty", true);
