@@ -186,6 +186,19 @@ def test_a_summary_is_the_descriptions_opening_sentence(body, said):
     assert pr_export.summary(body) == said
 
 
+def test_the_decisions_are_the_bullets_under_their_heading():
+    body = ("Beds water at dawn.\r\n\r\n```\r\n### Decided without asking\r\n- An example\r\n"
+            "```\r\n\r\n### Decided without asking\r\n\r\n- Kept the old file: `jobs` read it\r\n"
+            "  - only on main\r\nA note.\r\n- \r\n- " + "long " * 80 + "\r\n#12 is prose\r\n"
+            "- Named it\r\n\r\n## Testing\r\n\r\n- Ran it")
+    assert pr_export.decided(body) == [
+        "Kept the old file: `jobs` read it", "only on main", "long " * 59 + "long…", "Named it"]
+    many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
+    assert pr_export.decided(many) == [f"Choice {n}" for n in range(10)] + [
+        "2 more in its description"]
+    assert pr_export.decided("Beds water at dawn.\n\n- Not a decision") == []
+
+
 def test_the_screenshots_ci_moved_largest_first():
     table = "| shot | changed |\n|---|---|\n"
     assert pr_export.moved(
@@ -314,3 +327,12 @@ def test_a_number_the_export_passed_is_ruled_out(bucket):
     assert bucket.export.ruled_out(garden, 1)
     assert not bucket.export.ruled_out(garden, 2)
     assert not bucket.export.ruled_out("example-org/unknown", 1)
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("**[P2] Water the new bed**\n\nIt dries out by noon.",
+     {"level": "P2", "title": "Water the new bed", "text": "It dries out by noon."}),
+    ("**[P3] Label the rows**", {"level": "P3", "title": "Label the rows", "text": ""}),
+    ("Looks good to me.", None), ("**[P9] Not a level**\n\nwhy", None), ("**[P1] **", None)])
+def test_a_finding_is_a_comment_headed_by_its_level(text, found):
+    assert pr_export.finding(text) == found
