@@ -379,9 +379,9 @@ test("the usage meters take no tap meant for what stood where they appear", { sk
       await page.addInitScript(watch);
       await page.route("**/api/usage*", async (route) => { await ready; await route.fallback().catch(() => {}); });
     });
-    await page.locator("#restore").waitFor(); await pause(3500);
-    const early = page.evaluate(() => {
-      const r = document.querySelector("#restore").getBoundingClientRect(), spot = [r.x + r.width / 2, r.y + r.height / 2];
+    await page.locator("#screens-strip").waitFor(); await pause(3500);
+    const early = page.evaluate(() => { // the live screens' first tile, which the meters come down over
+      const r = document.querySelector("#screens-strip .sw-head").getBoundingClientRect(), spot = [r.x + r.width / 2, r.y + r.height / 2];
       return tapWhen(() => document.elementFromPoint(...spot)?.closest("#usage"), true, spot);
     });
     await page.evaluate(() => {}); go(); // it is watching
@@ -441,7 +441,7 @@ for (const [what, viewport, hash, url, start, below] of [
   try {
     let go, asked;
     const ready = new Promise((r) => { go = r; });
-    const page = await api.open({ ...demo[viewport], height: 2000 }, "light", hash, undefined, async (page) => {
+    const page = await api.open({ ...demo[viewport], height: 3200 }, "light", hash, undefined, async (page) => {
       await page.emulateMedia({ reducedMotion: "no-preference" });
       await page.addInitScript(watch);
       asked = page.waitForRequest(url, { timeout: 20000 });

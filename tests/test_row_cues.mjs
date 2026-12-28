@@ -40,7 +40,7 @@ test("a row says its state, session and account once, each where there are sever
       assert.deepEqual(await state("older"), [[false, false], "Idle 2h", ""]);
       for (const [title, words] of [["delegating", "Working"], ["finished", "Just finished"]]) { // the words are a screen reader's
         assert.equal((await row(title).locator(".badge").boundingBox()).width, 1);
-        await page.getByRole("link", { name: new RegExp(`${title}.*${words}`) }).waitFor();
+        await page.locator("#pane-list").getByRole("link", { name: new RegExp(`${title}.*${words}`) }).waitFor();
       }
       assert.deepEqual(await state("unread"), [[false, false], "", "Unknown"]);
 

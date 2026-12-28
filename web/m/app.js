@@ -366,6 +366,9 @@ const plainClick = (e) => !(e.button || e.metaKey || e.ctrlKey || e.shiftKey || 
 const inApp = (go) => (e) => { if (!plainClick(e)) return; e.preventDefault(); go(); };
 // A pane's row (either layout's) or rail icon, as its link.
 const paneLink = (a, id) => { a.href = `#${hashFor(id)}`; a.onclick = inApp(() => { leaveChatFull(); navigate(id); }); };
+// Live screens (screens.js): a card heading the dashboard at the desk, a strip atop a phone's list.
+const screensCtx = { post, reconcile, badge: (p) => badgeOf(p), link: paneLink, logos: LOGOS };
+const deskScreens = setupScreens(screensCtx), phoneScreens = setupScreens(screensCtx);
 // A full-screen chat (live.js) covers the work column: going somewhere, even the pane under it, leaves it.
 const leaveChatFull = () => $("voice-dialog").classList.contains("max") && $("voice-max").click();
 // Every user-driven move goes through here: the URL is written first, then the view is
@@ -384,12 +387,12 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 }
 
 // Paints nobody asked for go through showMoves(): what they move is seen to move. The sidebar and the
-// phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's sessions.
+// phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's live screens and sessions.
 let listShown = false; // the first list to load is not news
 const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
 // (forget() takes a list by its place here.)
-const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
-  [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
+const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), $("screens-strip"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
+  [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[$("screens-card"), ...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
 const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
 const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
@@ -574,6 +577,7 @@ function renderList() {
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
   renderSidebar.answers.prune(subset);
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
+  if (WIDE.matches) $("screens-strip").hidden = true; else phoneScreens($("screens-strip"), subset, true); // the list's own filters
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
@@ -691,7 +695,8 @@ const renderLanding = steady(() => {
     $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
   }, licon, [$("screens-card"), $("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
-  liveScreens(WIDE.matches, $("screens-card"), deskScreens);
+  if (WIDE.matches) deskScreens($("screens-card"), panes.filter((p) => accounts.matches(p) && ofAgent(p) && (!scope.session || p.session === scope.session)), false); // the dashboard's filters
+  else $("screens-card").hidden = true;
 });
 
 // Drag the seam between the sidebar and the main column. Width is a CSS variable the
@@ -937,10 +942,6 @@ $("digest-card").onclick = (e) => { if (!e.target.closest("a")) $("digest-card")
 const graphView = Object.assign(document.createElement("section"), { className: "fg-view", ariaLabel: "Fleet graph" });
 const graphCtx = { icon: licon, logos: LOGOS, open: (id) => navigate(id), owner: accounts.owner, several: accounts.any };
 detailCard($("graph-card"), "Fleet graph", "", () => openPage("graph"));
-// Live screens (screens.js): a card heading the dashboard at the desk, a strip atop a phone's list.
-const screensCtx = { post, reconcile, badge: (p) => badgeOf(p), link: paneLink, logos: LOGOS };
-const deskScreens = setupScreens(screensCtx), phoneScreens = setupScreens(screensCtx);
-const liveScreens = (on, root, paint) => on ? paint(root, panes.filter(accounts.matches), !WIDE.matches) : root.hidden = true;
 // The scratch gallery, in the content area so the app stays put (the page is sandboxed, so a frame).
 const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/scratch/", title: "Scratch", className: "scratch-frame" });
 // Its Grid/List sits on its filter's line. The sandboxed page cannot keep the choice, or read
@@ -1354,7 +1355,6 @@ function drawPage(moved = false) {
   show("graph-card", panes.length > 0); show("graph-nav", panes.length > 0); // and its ☰ row with it, wherever the app is
   show("divider", wide); show("fleet", wide); show("fleet-handle", wide);
   renderList();
-  liveScreens(!wide, $("screens-strip"), phoneScreens);
   if (!inPane) { if (dashboardVisible()) renderLanding(); return; }
   // The pane you were looking at is gone (you sent Ctrl-D, or it closed on the host).
   // Leaving you on it is a dead end: the header reads "Pane unavailable", the terminal

@@ -8,7 +8,7 @@
 import { newestFirst, paneName } from './pane-model.js';
 
 export const REFRESH_MS = 4000;
-const groupOf = cls => cls === 'waiting' ? 'need' : ['idle', 'snoozed', 'unknown'].includes(cls) ? 'idle' : 'busy';
+const groupOf = cls => cls === 'waiting' ? 'need' : cls === 'running' || cls === 'compacting' ? 'busy' : 'idle'; // a quota block waits, as idle
 
 // The tiles, Needs you then working, each newest first; the idle are only counted. `badge` is app.js's badgeOf.
 export function wallOf(panes, badge) {
@@ -19,12 +19,15 @@ export function wallOf(panes, badge) {
 
 // The panes a read asks for: every tile at the desk; on a phone the one in view and its neighbours.
 export const wanted = (ids, at, phone) => phone ? ids.slice(Math.max(0, at - 1), at + 2) : ids;
+// Which tile a phone's strip shows: the first whose middle is past the strip's left edge (the one
+// before it only peeks, if at all), from each tile's measured middle, gaps and all.
+export const inView = (middles, left) => Math.max(0, middles.findIndex(x => x > left));
 
 // ctx: { post, reconcile, badge, link, logos }. Returns render(root, panes, phone), called on every
-// repaint; while the wall is off screen (another page, a hidden tab) its refresh reads nothing.
+// repaint; while the wall is off screen (scrolled away, another page, a hidden tab) it reads nothing.
 export function setupScreens(ctx) {
   const screens = new Map();
-  let wall = null, rows = 0, timer = null, phone = false, settle = null;
+  let wall = null, rows = 0, phone = false, seen = false, settle = null, queue = Promise.resolve();
   const paint = () => {
     for (const tile of wall.querySelectorAll('.sw-tile')) {
       const s = screens.get(tile._key), pre = tile.querySelector('pre');
@@ -33,26 +36,24 @@ export function setupScreens(ctx) {
       if (pre.textContent !== text) pre.textContent = text;
     }
   };
-  const read = async () => {
+  const get = async () => {
     const tiles = [...wall.querySelectorAll('.sw-tile')];
-    if (!tiles.length || document.hidden || !wall.getClientRects().length) return;
+    if (!tiles.length || document.hidden || !seen) return;
     const line = parseFloat(getComputedStyle(tiles[0].querySelector('pre')).lineHeight);
     const fit = Math.ceil(Math.max(...tiles.map(t => t.querySelector('.sw-screen').clientHeight)) / line);
     if (fit !== rows) { rows = fit; screens.clear(); } // taller tiles need every screen again
-    const at = Math.round(wall.lastChild.scrollLeft / (tiles[0].offsetWidth || 1));
+    const middle = (r) => r.left + r.width / 2, at = inView(tiles.map(t => middle(t.getBoundingClientRect())), wall.lastChild.getBoundingClientRect().left);
     const ids = wanted(tiles.map(t => t._key), at, phone);
     const have = Object.fromEntries(ids.filter(id => screens.has(id)).map(id => [id, screens.get(id).id]));
     const got = await ctx.post('/api/screens', { rows, panes: ids, have });
     for (const [id, s] of Object.entries(got)) screens.set(id, s);
     paint();
   };
-  const tick = async () => {
-    if (!wall.isConnected) { timer = null; return; }
-    await read().catch(() => {}); // a missed read waits for the next
-    timer = setTimeout(tick, REFRESH_MS);
-  };
+  // One read at a time, so an older reply never lands over a newer one; a missed read waits for the next.
+  const read = () => { queue = queue.then(get).catch(() => {}); };
+  const tick = () => { read(); setTimeout(tick, REFRESH_MS); };
   // A swipe reads the screens it lands on at once, not on the next tick.
-  const swiped = () => { clearTimeout(settle); settle = setTimeout(() => read().catch(() => {}), 150); };
+  const swiped = () => { clearTimeout(settle); settle = setTimeout(read, 150); };
   const tile = () => {
     const a = document.createElement('a');
     a.className = 'sw-tile';
@@ -73,17 +74,18 @@ export function setupScreens(ctx) {
   return (root, panes, onPhone) => {
     const w = wallOf(panes, ctx.badge);
     root.hidden = panes.length < 2 || !w.tiles.length;
+    wall = root; phone = onPhone;
     if (!root.firstChild) {
       root.innerHTML = '<div class="sw-title"><h3>Live screens</h3><span></span></div><div class="sw-grid"></div>';
       root.lastChild.addEventListener('scroll', swiped, { passive: true });
+      new IntersectionObserver(([e]) => { seen = e.isIntersecting; if (seen) read(); }).observe(root);
+      tick();
     }
-    wall = root; phone = onPhone;
     const counts = [w.need.length && `<b>${w.need.length} need you</b>`, w.busy.length && `${w.busy.length} working`, w.idle && `${w.idle} idle`];
     root.querySelector('.sw-title span').innerHTML = counts.filter(Boolean).join(' · ');
     ctx.reconcile(root.lastChild, w.tiles, p => p.pane_id, tile, fill);
     for (const id of screens.keys()) if (!w.tiles.some(p => p.pane_id === id)) screens.delete(id); // gone, or gone idle
     paint();
-    if (!timer) { timer = -1; tick(); } // one loop, however many repaints land during its first read
     return root;
   };
 }

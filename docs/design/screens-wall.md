@@ -8,8 +8,8 @@ change.
 
 The screens of the panes doing something, small, so "who is stuck, what is it doing" is
 answered by looking rather than by opening panes one at a time. At the desk a Live screens
-card heads the dashboard, under its filters: Needs-you tiles twice as large and ringed amber,
-then the working panes, the idle ones only counted in the heading. On a phone the same tiles
+card heads the dashboard, under its filters: Needs-you tiles taller and ringed amber,
+then the working panes; the idle and quota-blocked ones are only counted in the heading. On a phone the same tiles
 form a strip atop the Sessions list that snaps a screen to a swipe, the next one peeking. A
 tile opens its pane. Under two panes, or with nothing working or waiting, it is not drawn.
 
@@ -37,7 +37,8 @@ the tunnel the bandwidth is the risk. The wall makes one batched read instead:
 
 - **No new capture and no LLM call.** The watcher already captures every pane each tick and
   keeps a snapshot each time a screen really changes (spinner and timer churn excluded).
-  `/api/screens` reads the newest snapshot of each pane asked for. The snapshots are plain
+  `/api/screens` reads the visible screen of the newest snapshot of each pane asked for, never
+  its scrollback, so an old prompt never passes for the current one. The snapshots are plain
   text, so tiles are monochrome; color would mean capturing again.
 - **Only what a tile shows.** The client measures how many rows its tallest tile holds and
   asks for that many from the bottom; each row is cut at 100 columns, wider than any tile.
@@ -46,8 +47,8 @@ the tunnel the bandwidth is the risk. The wall makes one batched read instead:
   stamped at capture and appended after, so a `since` time could miss one. A POST, since the
   lists grow with the fleet.
 - **Only what is seen.** At the desk the tiles on the card; on a phone the screen in view and
-  its neighbours, read again as soon as a swipe settles. Every 4 seconds, and nothing while
-  the wall is off screen or the tab hidden.
+  its neighbours, read again as soon as a swipe settles. Every 4 seconds, one read at a time,
+  and nothing while the wall is scrolled out of view, on another page or in a hidden tab.
 
 Measured on the demo fleet (49 panes, 16 busy or asking): the desk card's first read is about
 12KB, and a phone's about 2KB. A full 12-row agent screen is about 750 bytes, so a desk with

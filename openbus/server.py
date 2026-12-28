@@ -1284,14 +1284,14 @@ SCREEN_COLS = 100
 
 class ScreensRead(BaseModel):
     rows: int = Field(12, ge=1, le=SCREEN_ROWS_MAX)
-    panes: list[str]
+    panes: list[str] = Field(max_length=2000)
     have: dict[str, str] = {}
 
 
 @app.post("/api/screens")
 def screens(body: ScreensRead):
     out = {}
-    for pane_id in body.panes:
+    for pane_id in dict.fromkeys(body.panes):
         got = app.state.watcher.screen(pane_id)
         if got and body.have.get(pane_id) != got[0]:
             tail = got[1].rstrip().split("\n")[-body.rows:]
