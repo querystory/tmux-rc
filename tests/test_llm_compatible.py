@@ -34,7 +34,6 @@ def endpoint(monkeypatch):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("TMUXRC_LLM_API_KEY", raising=False)
     monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
-    monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
     monkeypatch.setattr(llm, "last_error", {"msg": None})
     monkeypatch.setattr(llm, "_totals", dict.fromkeys(llm._totals, 0))
 
@@ -356,7 +355,6 @@ def test_blank_settings_keep_the_vertex_route(monkeypatch, key):
         return "{}", (0, 0, 0, 0.)
 
     monkeypatch.setattr(llm, "_complete", complete)
-    monkeypatch.setattr(llm, "_backoff", {"delay": 0., "until": 0., "armed": 0., "reason": ""})
     monkeypatch.setattr(llm, "last_error", {"msg": None})
     monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
     assert llm.classify_text("JSON", "Grow mint.") == {}

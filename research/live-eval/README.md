@@ -73,7 +73,7 @@ path `smoke_live_ws.py` covers and gets its own smoke. It speaks "In window one,
 echo hello and press enter." to a fake one-pane terminal and asserts speech, delegation,
 exactly one guarded action, a spoken confirmation after it, final usage, and returned
 audio, then prints the cost. Run it after changing `openbus/gpt_live.py`. Needs
-`OPENAI_API_KEY` and `ffmpeg`; roughly 20 seconds of billable Live audio. An optional
+`OPENAI_API_KEY`; roughly 20 seconds of billable Live audio. An optional
 path saves the model's reply as a WAV.
 
     uv run python research/live-eval/smoke_gpt_live.py [/tmp/live-smoke.wav]
