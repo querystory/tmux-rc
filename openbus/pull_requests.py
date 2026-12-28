@@ -82,9 +82,9 @@ def facts(row: dict, git: dict | None) -> dict:
         # How long the user has been waited on: since anyone wrote or reviewed.
         "since": max([row["opened_at"], git["wrote_at"] if git else 0]
                      + [r["at"] for r in reviews]),
-        # With no clone to count by kind, the export's totals.
-        **(git or {"at": "", "head": row.get("tip", ""), "size": {"all": row["lines"]}, "files": [], "areas": [],
-                   "flags": [],
+        # With no clone to count by kind, GitHub's totals, and its head where it gave one.
+        **(git or {"at": "", "head": row.get("tip", ""), "size": {"all": row["lines"]},
+                   "files": [], "areas": [], "flags": [],
                    "conflicts": False, "stacked": False}), "local": bool(git)}
 
 

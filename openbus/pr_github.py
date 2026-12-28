@@ -2,10 +2,10 @@
 the source where no export is set (pr_export.py), with the same rows, so the page works as soon
 as `gh` is signed in.
 
-It reads only the PRs it is asked for, and only when someone looks: each open one every LOOK
-seconds at most, its reviews again only once GitHub says it changed. A PR is kept whole or not at
-all: while a page of its threads or reviews can't be read, what was read before stands and
-`failed` says why, so an unread thread never passes for a resolved one."""
+It reads only the PRs it is asked for, when someone looks or, twice an hour, for the merge nudge:
+each open one every LOOK seconds at most, its reviews again only once GitHub says it changed. A
+PR is kept whole or not at all: while a page of its threads or reviews can't be read, what was
+read before stands and `failed` says why, so an unread thread never passes for a resolved one."""
 from __future__ import annotations
 
 import json

@@ -97,6 +97,8 @@ def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
         "qs": {"behind": 2, "fix": True, "findings": [shown]}, "copilot": {"behind": 1}}
     assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
     assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
+    alone = facts(row(reviews=[], tip="c9", ci="passed"), None)  # Merge pins the head CI passed on
+    assert (alone["head"], *status(alone)) == ("c9", "call", "CI passed, no review")
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
