@@ -169,14 +169,6 @@ class _Meter:
             maxlen=TURNS_KEPT + TURNS_QUEUED + 1)
         self.usage = _LiveUsage(model.rates)
         self.turns = 0
-        # Which user request this is, and the pane each recent request's voice actions
-        # reached, by request: GPT-Live's delegations can interleave. On the seam the first
-        # of the user's words or a tool call after the model's turn ended starts the next
-        # one (asking): a provider's transcript keeps no order against its tool calls, so
-        # words arriving after or between the calls of one turn are still its request.
-        self.request = 0
-        self.answered = True  # the model's turn ended since the current request began
-        self.reached: dict = {}
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
         self.heard_count = 0  # fragments ever heard: moves on every one, unlike a full deque
         self.started = time.monotonic()
@@ -186,12 +178,6 @@ class _Meter:
         # providers, which report everything through `usage`.
         self.details: dict = {}
         self.rec = live_record.Recorder()  # off until live_mode starts one for a voice session
-
-    def asking(self) -> int:
-        """The request being made now, the next one if the model's turn ended since."""
-        if self.answered:
-            self.request, self.answered = self.request + 1, False
-        return self.request
 
     def keep_images(self, images: list[tuple[str, bytes]]) -> None:
         """Number a delivered turn's images (a turn without any still ages the older ones)."""
@@ -606,16 +592,13 @@ def _audit(meter: _Meter, action: str, pane_id: str = "-", **kw) -> None:
     )
 
 
-async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _Meter,
-                            request=None) -> None:
+async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _Meter) -> None:
     """Run one tool call, audit it, and answer the model tersely. The ONE place every
     Live tool call is recorded: the handler notes what it touched in `rec` (pane, detail,
     content, ids) and the outcome comes from its answer, so no path goes unaudited — a
     call that raises (say, the socket dropping after the keys went in) is audited too,
-    with whatever `rec` already shows it did. `request` names the user request the call
-    serves, when the provider knows it better than the latest transcript does."""
+    with whatever `rec` already shows it did."""
     started, rec = time.monotonic(), {}
-    request = meter.asking() if request is None else request
     # Pin an omitted image_number to the latest image NOW: the user approves the thumbnail
     # on the card, and a turn pasted while it waits must not change which image is sent.
     call = fc
@@ -629,17 +612,13 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
     result = {"status": "error", "reason": "aborted"} if known else {
         "status": "rejected", "reason": "unknown tool"}
     try:
-        if known and (refused := _other_pane(meter, request, call) or await _honest(meter, call)):
+        if known and (refused := await _honest(meter, call)):
             result = refused
         elif known:
             ok, pid = (await _approved(websocket, session, call, watcher, meter, rec)
                        if meter.text and fc.name in _CONSENT else (True, None))
             act = _act(websocket, session, call, watcher, meter, rec, ok, pid)
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
-            if result["status"] == "sent":
-                meter.reached.setdefault(request, rec["pane_id"])
-                if len(meter.reached) > REQUESTS_KEPT:
-                    del meter.reached[next(iter(meter.reached))]
     finally:
         _audit_call(meter, fc.name if known else "unknown_tool", result, started, rec)
     if known and not meter.text:
@@ -677,24 +656,6 @@ async def _not_sent(websocket, watcher, call, result: dict) -> None:
         name = _labels(watcher).get(_pane_arg(call)) or "a window"
         await websocket.send_json({"type": "transcript", "role": "note", "text": (
             f"Not sent to {name}: {result['reason'].split(';')[0]}")})
-
-
-REQUESTS_KEPT = 32  # requests whose pane is remembered: far more than can still be running
-
-
-def _other_pane(meter: _Meter, request, fc) -> dict | None:
-    """Refuse a voice action on a second pane in one user request. Voice acts without a card,
-    and one spoken question once fanned out to several agents, each of which then messaged
-    the whole fleet; the user, not the model, says when one request should reach two windows.
-    A resume only opens a window, idle: it goes, and typing into it is what this holds."""
-    held = meter.reached.get(request)
-    if meter.text or fc.name not in _CONSENT - {"resume_session"} or held in (None, _pane_arg(fc)):
-        return None
-    return {"status": "rejected", "reason": (
-        f"one window per request; this one already reached id={held}, so send nothing more for "
-        "it: tell the user it goes to one window per request; if they asked for this send, end "
-        "your reply with one yes-or-no question naming what it would send where, and send it "
-        "on their yes")}
 
 
 # The running action's _focusing hook, which _delivered calls as its delivery shows.
@@ -1133,15 +1094,14 @@ MATCH_SECONDS = 0.5  # the least any one match is given, however late it starts
 async def _honest(meter: _Meter, fc) -> dict | None:
     """Refuse a voice relay that does not carry the user's words, before any card, with what
     they did say, so a retry has their words to send. Words not transcribed yet get a moment
-    to arrive; a label or note of the model's own is refused at once."""
+    to arrive."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
-    if not _labelled(text):  # a shell command or a menu choice: nothing to hold to their words
+    if _labelled(text) is None:  # a shell command or a menu choice: nothing to hold to their words
         return None
     deadline, seen, last = time.monotonic() + HEARD_WAIT_SECONDS, None, False
-    foreign = _foreign(text)
-    while not foreign:
+    while True:
         # Off the event loop (a long relay against a long transcript takes a while), on a
         # snapshot (fragments keep arriving meanwhile), and only again once more of the
         # user's words are in; past the deadline, newer words get one last look, no more.
@@ -1168,49 +1128,23 @@ async def _honest(meter: _Meter, fc) -> dict | None:
         'after "From the user (via voice):"')}
 
 
-def _labelled(text: str) -> tuple[str, str] | None:
-    """A relay's label and words, the label casefolded with typographic apostrophes folded,
-    or None for an unlabelled send (a literal command, a menu digit)."""
+def _labelled(text: str) -> str | None:
+    """A relay's words after its "From the ...:" label, or None for an unlabelled send (a
+    literal command, a menu digit)."""
     label, colon, said = text.strip().partition(":")
-    label = label.casefold().replace("\u2019", "'")
-    return (label, said) if colon and label.startswith("from the ") else None
-
-
-def _foreign(text: str) -> bool:
-    """Whether a labelled voice relay carries words of the model's own: a label other than the
-    user's ("From the assistant", which the voice once used for its own requests), or a note
-    (spelled any way). An unlabelled send, a literal command, is never read for either."""
-    return bool(labelled := _labelled(text)) and (
-        not _users(labelled[0]) or _noted(text))
-
-
-def _users(label: str) -> bool:
-    """The user's own label, exactly: nothing added to it can pass for theirs."""
-    return label.strip() in ("from the user", "from the user (via voice)")
-
-
-def _noted(text: str) -> bool:
-    """Whether a relay holds an "(assistant's note" marker, label or words, spelled any way,
-    as the marker alone ("(Assistant's Notebook)" is a title, not a note)."""
-    plain, mark = text.casefold().replace("\u2019", "'"), "(assistant's note"
-    at = plain.find(mark)
-    while at >= 0:
-        if not plain[at + len(mark):at + len(mark) + 1].isalpha():
-            return True
-        at = plain.find(mark, at + 1)
-    return False
+    return said if colon and label.casefold().startswith("from the ") else None
 
 
 def _not_theirs(meter: _Meter, text: str, heard: list[str] | None = None) -> bool:
-    """Whether a relay labelled "From the user" holds anything but words the user said, in the
-    order they said them. Agents take the label as the user's authority, and the voice once
+    """Whether a labelled relay ("From the ...:") holds anything but words the user said, in
+    the order they said them. Agents take the label as the user's authority, and the voice once
     padded the user's words with its own: their words must be most of an ordered match
     (the longest common subsequence) against what they said, fragments joined both ways,
     since some providers stream words split. Unlabelled text, a menu digit or a command, is
     the model's to judge; so is whether the words keep the user's meaning."""
-    if not (labelled := _labelled(text)) or not labelled[0].startswith("from the user"):
+    if (said := _labelled(text)) is None:
         return False
-    words = _words(labelled[1])
+    words = _words(said)
     # Against the most recent words only: a relay is of what the user just said, and the
     # match costs heard x words.
     heard = list(meter.heard) if heard is None else heard  # `heard`: a snapshot of them
@@ -1858,7 +1792,6 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
         # across fragments rejoins while "...run tests" and a following "yes" stay apart.
         meter.heard.append((" " if extra.get("new_segment") else "") + text)
         meter.heard_count += 1
-        meter.asking()
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 
@@ -1983,7 +1916,6 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
     so audio and the transcript a relay is checked against (_honest) keep arriving
     meanwhile; a typed turn's words are in before its calls, and its frames keep order."""
     meter.superseded = False  # a reconnect drops the turn it belonged to
-    meter.answered = True
     me, turn, failed = asyncio.current_task(), None, []  # turn: its latest step, run in order
     steps: set[asyncio.Task] = set()  # every step not yet done: one not started can't pass on
 
@@ -2014,8 +1946,7 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                 meter.usage.set(ev.usage)
             elif ev.kind == "tool_call":
                 meter.note(f"[typed] {ev.call.args}")
-                await then(_handle_tool_call(  # the request it came in, however long it waits
-                    websocket, session, ev.call, watcher, meter, meter.asking()))
+                await then(_handle_tool_call(websocket, session, ev.call, watcher, meter))
             elif ev.kind == "audio":
                 meter.rec.model(ev.data, 24000)  # the seam's providers all speak 24 kHz
                 await websocket.send_json(
@@ -2024,10 +1955,8 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                 await _transcript(websocket, meter, ev.role, ev.text,
                                   **({"new_segment": True} if ev.new_segment else {}))
             elif ev.kind == "turn_complete":  # sent once its calls are answered
-                meter.answered = True
                 await then(_turn_complete(websocket, meter))
-            elif ev.kind == "interrupted":  # the user talked over it: their next words are new
-                meter.answered = True
+            elif ev.kind == "interrupted":  # the user talked over it
                 await websocket.send_json({"type": "interrupted"})
         if turn:  # the stream ended: its last calls finish, and one that raises fails this
             await asyncio.wait([turn])
