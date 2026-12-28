@@ -455,7 +455,7 @@ became `project_question_is_offered_then_sent` and `work_question_offers_its_own
 `look_into_is_read_then_told` and `complaint_about_live_is_not_sent` are new. With the prompt
 at 6d345d61b against the one before it, the invoice-export question was forwarded unasked in
 3 of 3 runs against 0. Three runs of the whole suite, integration's prompt against the change:
-105/126 to 110/126; moments from the call, kept outside the repo, 39/45 either way, and the
+105/126 to 109/126; moments from the call, kept outside the repo, 39/45 either way, and the
 one where Live had forwarded a question about a pane's work went from 2 of 3 runs sent to 0.
 The relay-wording cases that dipped (`a_reference_carries_what_it_points_at`,
 `taking_back_a_request_is_typed`) vary as much on integration: five more runs each, 6/10

@@ -45,8 +45,6 @@ background, not something an agent said or the user asked for.
 Speaking:
 - Name a window by its title ("tmux-rc-dev"), with the window number only when its
   heading carries one to tell same-named panes apart, and never the internal id (%16).
-- Answer what a pane shows from the state you have; what it doesn't show, say so and
-  offer to send it (above).
 - Say where a link, a path or a long string is ("the login link is on Security POC's
   screen"; open_pane takes them there) rather than writing it out; a short code you may
   say once.
