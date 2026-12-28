@@ -254,29 +254,36 @@ test("a question's pull request opens where it is asked, and reads a file's chan
 
 test("on a list card a question's PR the export doesn't know is a plain PR row, and a scratch page's link carries its icon", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await browser.startDemo();
-  try {
-    const page = await demo.open(browser.WIDE, "light", "#pane=%2548", undefined, async (p) => {
-      await p.route("**/api/prs?**", async (route) => {
-        const response = await route.fetch(), data = await response.json();
-        await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
-      });
-      await p.route("**/api/state*", async (route) => { // the refunds question now links a scratch page; the preview's keeps its own link
-        try {
-          const response = await route.fetch({ timeout: 0 }), data = await response.json(), href = new URL("/scratch/catalog-demo/", route.request().url()).href;
-          for (const pane of data.panes || []) if (pane.question && pane.prs?.some((pr) => pr.number === 413)) Object.assign(pane, { question: { ...pane.question, link: href }, links: [...pane.links || [], { href, text: "Catalog page" }] });
-          await route.fulfill({ json: data });
-        } catch (e) { if (!/closed|disposed/.test(e.message)) throw e; }
-      });
+  // The list with each question's link swapped by `link(pane, base)` (null: kept), the export not knowing #414.
+  const open = (link) => demo.open(browser.WIDE, "light", "#pane=%2548", undefined, async (p) => {
+    await p.route("**/api/prs?**", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
     });
+    await p.route("**/api/state*", async (route) => {
+      try {
+        const response = await route.fetch({ timeout: 0 }), data = await response.json();
+        for (const pane of data.panes || []) {
+          const href = pane.question && link(pane, route.request().url());
+          if (href) Object.assign(pane, { question: { ...pane.question, link: href }, links: [...pane.links || [], { href, text: "Linked page" }] });
+        }
+        await route.fulfill({ json: data });
+      } catch (e) { if (!/closed|disposed/.test(e.message)) throw e; }
+    });
+  });
+  const pr414 = "https://github.com/example-org/shop-api/pull/414", replies = (page, name) => page.locator(".sb-replies .link-pair a", { hasText: name });
+  try {
+    let page = await open((pane) => pane.prs?.some((pr) => pr.number === 414) && pr414); // the refunds question links #414 itself
     const card = page.locator(".sb-prs", { hasText: "#413" });
     await card.locator(".pr-entry", { hasText: "#414" }).waitFor();
     assert.match(await card.innerText(), /Refund button on the order page/);
-    assert.equal(await card.locator("xpath=..").locator(".link-pair a[href*='/pull/']").count(), 0);
-    const scratch = page.locator(".sb-replies .link-pair a", { hasText: "Catalog page" }), other = page.locator(".sb-replies .link-pair a", { hasText: "Preview link" });
-    await scratch.waitFor();
-    await other.waitFor();
-    assert.equal(await scratch.locator("svg").count(), 1);
-    assert.equal(await other.locator("svg").count(), 0); // any other link: words only
+    assert.equal(await card.locator("xpath=..").locator(".link-pair").count(), 0); // its row, and no box beside it
+    await replies(page, "Preview link").waitFor();
+    assert.equal(await replies(page, "Preview link").locator("svg").count(), 0); // any other link: words only
+    await page.close();
+    page = await open((pane, base) => pane.question.link?.endsWith("/deployments/preview") && new URL("/scratch/catalog-demo/", base).href);
+    await replies(page, "Linked page").waitFor();
+    assert.equal(await replies(page, "Linked page").locator("svg").count(), 1);
   } finally { await demo.close(); }
 });
 
