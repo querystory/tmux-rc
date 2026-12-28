@@ -566,8 +566,8 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         words[-1].append(k)
     long = {k for word in words if len(word) >= 24 or any(quote[k][0] == "/" for k in word)
             for k in word}
-    # A quoted link whose label is its own address: the capture has that address bare, and
-    # all of it: the address characters (RFC 3986) around it are sentence punctuation at
+    # A quoted link whose label is its own address: the capture may have that address bare,
+    # and then all of it: the address characters (RFC 3986) around it are sentence punctuation at
     # most ("…/draft" is in none of "…/draft/", "…/draft?mode=1" and "…?next=https://…/draft",
     # but is in "“Open …/draft?”" and "…/draft—or wait?").
     bare_runs = [[k for k in range(len(asked)) if m.start() <= quote[k][1] < m.end()]
@@ -598,7 +598,7 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
                   and all(x.isalnum() or x == "_" for x in (screen[i - 1], screen[i]))
                   for i in (at, end)) or any(
             glued(pos[run[0]] - 1, -1, joined) or glued(pos[run[-1]] + 1, 1, joined)
-            for run in bare_runs if run)
+            for run in bare_runs if run and not seen[pos[run[0]]][2])
         # Words break where the quote's do (a program may wrap one after its hyphen, or the
         # punctuation after an address the quote leaves out), a link it quotes is the one
         # there, and an address it spells out is spelled the same, case included.

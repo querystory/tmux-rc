@@ -2523,6 +2523,7 @@ def test_an_address_a_quote_spells_out_is_the_one_on_screen():
     assert found(f"Open [{u}]({u})?", f"“Open {u}?”")
     assert found(f"Open [{u}]({u})—or wait?", f"Open {u}—or wait?")
     assert not found(f"Open [{u}]({u})/?", f"Open {u}/?")
+    assert found(f"Open [{u}]({u})/?", f"Open [{u}]({u})/?")  # a captured link ends itself
     assert not found(f"Open [{u}]({u})-preview?", f"Open {u}\n-preview?")  # wrapped on
     assert found(f"Open [plan]({u}) [{u}]({u})?", f"Open [plan]({u}) {u}?")
     assert not found(f"Open [https://example.org/ Plan]({u})?", "Open https://example.org/ Plan?")
