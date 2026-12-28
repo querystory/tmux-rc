@@ -19,23 +19,24 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
 
   const tick = (e) => (t) => {
     if (episode !== e) return; // cancelled
-    // A finger down at any time in the gap; the list scrolling as it began and again by its end (a
-    // scroll event since the last frame: this frame's come before its callbacks), so no stall in a pause counts.
+    // A finger down at any time in the gap; the list scrolling as it began (a scroll event within
+    // SLOW_MS: a browser may send one only every other frame) and by its end (one since the frame
+    // before: a frame's come before its callbacks), so no stall in a pause counts.
     const gap = t - e.prev, down = e.down, fresh = e.last > e.seen, moving = e.seen >= e.prev - SLOW_MS && fresh;
     e.prev = Math.max(t, e.start); e.frames++; e.down = finger; e.seen = e.last; // a frame's time may be before its scroll event's
-    if (fresh) e.moved = t; // the last frame that scrolled bounds the report: what follows is idle
+    if (fresh) e.moved = { t, frames: e.frames, mutations: e.mutations }; // the last frame that scrolled bounds the report: what follows is idle
     if (gap > SLOW_MS && moving) e.slow.push([t - gap, gap, down]);
     if (t - e.last > IDLE_MS) finish(); else frame(tick(e));
   };
   // `now`: the page is going, so the report goes at once rather than waiting for late long tasks.
   const finish = (now = false) => {
-    const e = episode, stop = e.moved;
+    const e = episode, { t: stop, frames, mutations } = e.moved;
     episode = null; e.stop();
     const { slow } = e;
     const lost = slow.reduce((sum, [, gap]) => sum + gap, 0);
     if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
     sent++; sentAt = stop;
-    const size = { mutations: e.mutations, rows: rows(), nodes: nodes() }; // the list that scrolled, whatever comes next
+    const size = { mutations, rows: rows(), nodes: nodes() }; // the list that scrolled, whatever comes next
     flush = () => { // with the long tasks the browser tells of after the frame they delayed
       flush = null; release();
       const ms = (v) => Math.round(v), took = ([, start, until]) => ms(until - start);
@@ -47,7 +48,7 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
         did: during.map((m) => [m, Math.min(m[2], at + gap) - Math.max(m[1], at)]).filter(([, overlap]) => overlap >= 0)
           .sort((a, b) => b[1] - a[1]).slice(0, 6).map(([m]) => `${m[0]} ${took(m)}ms${m[3] ? ` ${m[3]}` : ""}`), // what filled the frame most
       }));
-      send(JSON.stringify({ ms: ms(stop - e.start), frames: e.frames, slow: slow.length, lost: ms(lost), worst, totals,
+      send(JSON.stringify({ ms: ms(stop - e.start), frames, slow: slow.length, lost: ms(lost), worst, totals,
         ...size, up: ms(stop / 1000) }));
     };
     if (now) flush(); else later(() => flush?.());
@@ -65,7 +66,7 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
       const t = now();
       if (episode) { episode.last = t; return; }
       if (sent >= MOST) return; // nothing more to send this load
-      const e = episode = { start: t, last: t, seen: t, prev: t, moved: t, frames: 0, slow: [], mutations: 0, down: finger };
+      const e = episode = { start: t, last: t, seen: t, prev: t, moved: { t, frames: 0, mutations: 0 }, frames: 0, slow: [], mutations: 0, down: finger };
       held = Math.min(held, t);
       e.stop = observe((n) => { e.mutations += n; });
       frame(tick(e));

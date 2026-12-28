@@ -43,7 +43,7 @@ test("a stutter reports its slowest frames, with what the app did during each", 
     { at: 212, ms: 70, finger: false, did: [] },
   ]);
   assert.deepEqual(r.totals, { state: [1, 170, 170], render: [1, 70, 70] });
-  assert.equal(r.mutations, 5);
+  assert.equal(r.mutations, 3); // up to the last frame that scrolled, not the 2 in the quiet after
   assert.deepEqual([r.rows, r.nodes], [42, 900]);
 });
 
@@ -71,6 +71,7 @@ test("a stall once scrolling has stopped is not counted", () => {
   p.scrolled(); scroll(16, 16); frames(140); idle(); // a refresh blocked the page in the quiet after the last scroll
   p.scrolled(); scroll(16); frames(...Array(15).fill(16)); scroll(140, 16); idle(); // or in a pause, though the scroll went on after it
   p.scrolled(); scroll(16, 16); frames(120); frames(16); scroll(150, 16); idle(); // or in a short one
+  p.scrolled(); scroll(16); frames(16, 16, 16, 16); scroll(160, 16); idle(); // or one the scroll resumed out of
   at(now() + 1000); p.scrolled(); at(now() + 100); p.scrolled(); at(now() - 68); frames(0); // the last event ran late in its frame
   frames(116); idle(); // and none came since
   assert.deepEqual(sent, []);

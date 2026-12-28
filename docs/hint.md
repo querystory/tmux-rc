@@ -329,7 +329,8 @@ a parse.
   query on `tmux-rc.live`, a client-error query on `tmux-rc.client`.
 - **`kind`** — on `tmux-rc.live` voice-turn records it is `'live_turn'` (absent on watch-time
   rounds — the discriminator between the two `.live` shapes); on `tmux-rc.client` records it
-  is the failure site (`'mic'`/`'ws'`/…). Also `parse`/`bootstrap` on classify records.
+  is the failure site (`'mic'`/`'ws'`/…) or the timing report `'jank'`, no failure (count
+  failures with `kind <> 'jank'`). Also `parse`/`bootstrap` on classify records.
 - **`timestamp`, `observed_timestamp`** — Unix nanoseconds when the record was emitted
   (the parse, action, lifecycle event, or live round). Divide to seconds for time-series;
   both are usually equal.
