@@ -240,6 +240,9 @@ def test_a_page_the_run_knows_its_agent_made_is_answered_in_that_pane(client, re
     gallery = scratch.page(scratch_dir, both, [], S.WEB_DIR / "m/style.css",
                            owner=sbs.owners(both, "%5"))
     assert 'data-name="rye" data-pane="%5"' in gallery
+    was = sbs.claimed()  # what that open gallery's check holds: a new claim reloads it
+    sbs.change(run["id"], lambda r: r["entries"][0]["made"].update(rolls=1))
+    assert sbs.claimed() != was
     (scratch_dir / "rye").rename(scratch_dir.parent / "archived")
     page(scratch_dir / "rye", 4, pane=claude["pane"], agent_session="conv-1")  # another folder
     assert to("rye", [{"pane_id": "%5", "birth": "7"}]) is None
@@ -285,6 +288,12 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
     asked.clear()
     assert sbs.owners(states)({**pages[0], "session_id": "conv", "writer": {
         "running": {"pid": 0}}}) and asked == [f"dead {e['pane']}"]
+    for stat in (["T", "1", "7", "0", "0", "7"], ["S", "1", "7", "0", "0", "9"]):
+        # in its pane, but stopped (Ctrl-Z) or in the background: the shell has the keys
+        monkeypatch.setattr(sbs.tmux, "proc_stat", lambda _pid, stat=stat: stat)
+        monkeypatch.setattr(sbs.agent_history, "get", lambda _sid: {
+            "running": {"pid": int(e["birth"]), "tmux_pane": e["pane"]}})
+        assert not sbs.owners(states)(pages[0])
     asked.clear()
     assert not sbs.owners([])(pages[0])
     assert "live conv" not in asked  # its pane closed: no process scan
@@ -296,6 +305,9 @@ def test_a_fresh_continue_takes_the_conversation_begun_since(client, repo, scrat
     monkeypatch.setattr(sbs, "_work", lambda _e: None)  # the later one's transcript is invented
     launched = datetime.fromisoformat("2026-01-02T12:00:00Z").timestamp()  # between its two
     sbs.change(run["id"], lambda r: r["entries"][0].update(fresh=launched))
+    # a stamp in whole seconds counts within its second; a finer one exactly
+    assert sbs.agent_history.begun_since("2026-01-02T12:00:00Z", launched + 0.5)
+    assert not sbs.agent_history.begun_since("2026-01-02T12:00:00.25Z", launched + 0.5)
     spoke(tmp_path, run["entries"][0], "Salted.")
     sbs.observe([])
     assert sbs.get(run["id"])["entries"][0]["session"] == "1"  # not the first one there
@@ -616,7 +628,6 @@ def test_continuing_stays_on_the_entrys_account(client, repo, logins, monkeypatc
     assert carry_on(client, run).json()["how"] == "started"  # no session was found
     now = sbs.get(run["id"])["entries"][0]
     assert before <= now["fresh"] <= now["started"]  # taken before its agent started
-    assert now["fresh"] == int(now["fresh"])  # an index that keeps whole seconds is not before it
     assert ran_on(e)[0] == str(rye)
     close()
     # The name now starts another vendor's agent: never on this account.

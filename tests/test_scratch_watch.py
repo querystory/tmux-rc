@@ -254,6 +254,15 @@ def test_a_reply_goes_by_the_folder_on_disk_not_the_index(tmp_path, monkeypatch)
         return real(*args, **kw)
     monkeypatch.setattr(scratch, "resolve", replaced)
     assert scratch.maker(tmp_path, "plan", [], owner=lambda _i: to) is None
+    real_named = scratch.named
+    def mid_read(*args, **kw):  # or while its meta.json is read
+        monkeypatch.setattr(scratch, "named", real_named)
+        (tmp_path / "plan").rename(tmp_path / "plan-later")
+        _folder(tmp_path, "plan")
+        return real_named(*args, **kw)
+    monkeypatch.setattr(scratch, "resolve", real)
+    monkeypatch.setattr(scratch, "named", mid_read)
+    assert scratch.maker(tmp_path, "plan", [], owner=lambda _i: to) is None
 
 
 async def test_fallback_when_not_started_or_watcher_fails(tmp_path, monkeypatch):

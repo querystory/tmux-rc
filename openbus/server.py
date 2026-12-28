@@ -3476,9 +3476,10 @@ if _scratch_dir:
         origin "null", which every agent page shares, or the app's own origin, for a page
         that renders agent-written text."""
         is_archived = archived is not None
-        if seen is not None:
+        if seen is not None:  # opened on a pane, also when a run claims a page (claimed)
             now = await asyncio.to_thread(lambda: scratch.tag(
-                _scratch_listing(archived=is_archived), list(app.state.watcher.states)))
+                _scratch_listing(archived=is_archived), list(app.state.watcher.states))
+                + (side_by_side.claimed() if pane else ""))
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
         def gallery() -> str:
@@ -3488,7 +3489,8 @@ if _scratch_dir:
                 "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
                 archived=is_archived, publishing=scratch_publish.configured(),
                 listed=_scratch_listing(archived=is_archived),
-                **({"owner": side_by_side.owners(who[0], pane)} if pane else {}))
+                **({"owner": side_by_side.owners(who[0], pane),
+                    "claims": side_by_side.claimed()} if pane else {}))
         return HTMLResponse(await asyncio.to_thread(gallery))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")

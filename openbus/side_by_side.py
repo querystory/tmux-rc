@@ -649,9 +649,7 @@ async def carry_on(run_id: str, n: int, launchers: list[dict], watcher) -> tuple
             await asyncio.to_thread(account, e["label"], e.get("account"),
                                     launcher.get("provider", ""))  # as the launcher is now
             args = ["--conversation", e["session"]] if e.get("session") else []  # Antigravity's
-            # Before it starts: a fresh conversation begins after. In whole seconds, as Freehand
-            # writes when one began: one begun within this second would look older than that.
-            launched = int(time.time())
+            launched = time.time()  # before it starts: a fresh conversation begins after
             opened = await asyncio.to_thread(_window, launcher, e["model"], e, str(n + 1),
                                              run["repo"], *args)
             if not opened.get("birth"):
@@ -842,8 +840,8 @@ def _sessions(entries: list[dict]) -> dict[str, dict]:
         kept = Path.home() / ".gemini/antigravity-cli/cache/last_conversations.json"
         ids = scratch.load(kept, {})
         found |= {cwd: {"session": ids[cwd]} for cwd in due if isinstance(ids.get(cwd), str)
-                  and agent_history._when((agent_history.indexed([ids[cwd]]).get(  # noqa: SLF001
-                      ids[cwd]) or {}).get("started")) >= since.get(cwd, 0)}
+                  and agent_history.begun_since((agent_history.indexed([ids[cwd]]).get(
+                      ids[cwd]) or {}).get("started"), since.get(cwd, 0))}
     return found
 
 
@@ -860,6 +858,14 @@ def _made(e: dict, begun: float, pages: list[dict], taken: set[tuple]) -> dict[s
     return {p["name"]: p["inode"] for p in pages if (p["created"] or 0) >= begun
             and p["by"] not in taken
             and any(f"/scratch/{name}/" in told for name in (p["name"], quote(p["name"])))}
+
+
+def claimed() -> str:
+    """A short tag of the runs' claims on scratch folders (owner goes by them), for a gallery
+    opened on a pane to reload when one changes: read from the runs alone, no lookup."""
+    made = sorted((n, *map(str, (e.get(k) for k in ("pane", "birth", "session", "fresh"))))
+                  for r in runs() for e in everyone(r) for n in e.get("made") or {})
+    return hashlib.sha1(repr(made).encode()).hexdigest()[:12]
 
 
 def owners(states: list[dict], pane: str | None = None):
@@ -909,8 +915,8 @@ def owner(page: dict, states: list[dict], entries: list[dict], tree: dict[str, s
     # after a fresh Continue, its conversation is the new one: one lookup for those to check
     renewed = list({e["session"] for e in claims if e.get("fresh")})
     fresh = agent_history.indexed(renewed) if renewed else {}
-    claims = [e for e in claims if not (e.get("fresh") and agent_history._when(  # noqa: SLF001
-        (fresh.get(e["session"]) or {}).get("started")) < e["fresh"])]
+    claims = [e for e in claims if not e.get("fresh") or agent_history.begun_since(
+        (fresh.get(e["session"]) or {}).get("started"), e["fresh"])]
     if len(claims) != 1 or (e := claims[0])["server"] != tmux.server_uid():
         return None
     at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
@@ -928,7 +934,10 @@ def _left(entry: dict, pane: str, birth: str) -> bool:
     if running := entry.get("running"):
         # By its process, where one is named (pid 0: Codex's daemon holds the thread): another
         # tmux server has a pane of the same id, and one outside tmux names no pane at all.
-        return bool(running.get("pid")) and tmux.running_pane(running, birth) != pane
+        # In the pane, it is the pane's foreground, not stopped behind a shell (Ctrl-Z).
+        stat = tmux.proc_stat(running["pid"]) if running.get("pid") else None
+        return stat is not None and (tmux.running_pane(running, birth) != pane
+                                     or stat[:1] == ["T"] or stat[2:3] != stat[5:6])
     return bool(entry) and not entry.get("running_unknown")
 
 

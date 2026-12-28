@@ -584,13 +584,18 @@ def maker(root: Path, name: str, states: list[dict],
     restart, and a Codex daemon hands its own to every session it serves. No writer found
     in a pane, its `owner` (a side-by-side run's agent, side_by_side.owner) if any, else no
     target: the viewer offers the pane chooser."""
-    # from disk: the index may still hold the folder one now under this name replaced
-    if not (item := named(root, name, fresh=True)):
+    def folder() -> int | None:  # which folder has the name now
+        with suppress(OSError):
+            return (root / name).stat().st_ino
+        return None
+    # From disk (the index may still hold one since replaced), and only while one folder
+    # has the name, from before its meta.json is read until after the writer's lookup.
+    first = folder()
+    if not (item := named(root, name, fresh=True)) or item["inode"] != first:
         return None
     # waits for the author's search: a message must not go to the wrong agent
     pane = _target(item, resolve([item], states, [], pane_of, wait=True), owner)
-    # and only for the folder looked up: another may have taken its name during that wait
-    return pane if (named(root, name, fresh=True) or {}).get("inode") == item["inode"] else None
+    return pane if folder() == first else None
 
 
 def _target(i: dict, panes: dict, owner) -> dict | None:
@@ -1020,20 +1025,21 @@ def page(root: Path, states: list[dict], profiles: list[dict],  # noqa: PLR0913 
          style: Path,
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
          *, archived: bool = False, publishing: bool = False,
-         listed: list[dict] | None = None, owner=lambda _item: None) -> str:
+         listed: list[dict] | None = None, owner=lambda _item: None, claims: str = "") -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
     `publishing`, with Publish and Unpublish (scratch_publish.configured); `owner` as for
-    made_by, so the cards a pane's Links opens it on are that pane's."""
+    made_by, so the cards a pane's Links opens it on are that pane's, and `claims` what its
+    owners go by (side_by_side.claimed), which its tag then holds too."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
     panes = resolve(listed, states, profiles, pane_of)
     for i in listed:
         i["listed"] = _under(i, panes, owner)
-    seen = tag(unresolved, states)  # by the panes resolve read each card from
+    seen = tag(unresolved, states) + claims  # by the panes resolve read each card from
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]

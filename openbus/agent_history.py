@@ -293,13 +293,20 @@ def _when(stamp) -> float:
         return 0.0
 
 
+def begun_since(stamp, cutoff: float) -> bool:
+    """Whether a session that began at `stamp` began at or after `cutoff`. A stamp in whole
+    seconds (Freehand's) counts within that second, as it cannot tell; a finer one exactly."""
+    when = _when(stamp)
+    return when >= (cutoff if when % 1 else int(cutoff))
+
+
 def first_in(dirs: dict[str, str], since: dict[str, float] | None = None) -> dict[str, dict]:
     """{dir: the first top-level session started there} for each dir of `dirs` (dir -> the
-    harness) that has one, at or after its time in `since` if any."""
+    harness) that has one, begun since its time in `since` if any (begun_since)."""
     found: dict[str, dict] = {}
     for e in sorted(_entries(), key=lambda e: _when(e.get("started"))):
         if (not e.get("parent_session") and e.get("harness") == dirs.get(e.get("cwd"), "")
-                and _when(e.get("started")) >= (since or {}).get(e.get("cwd"), 0)):
+                and begun_since(e.get("started"), (since or {}).get(e.get("cwd"), 0))):
             found.setdefault(e["cwd"], e)
     return found
 
