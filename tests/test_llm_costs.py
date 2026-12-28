@@ -18,6 +18,7 @@ class Endpoint:
 @pytest.fixture
 def lines(monkeypatch):
     out = []
+    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)  # it returns before the stubs
     monkeypatch.setattr(llm._metrics, "info", lambda line: out.append(json.loads(line)))
     monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: Endpoint())
     monkeypatch.setattr(llm, "_admit", lambda: (0, 0.0))
