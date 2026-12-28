@@ -181,17 +181,6 @@ def test_a_project_question_counts_only_as_the_users_own_question(sent, clean):
     assert (False not in score(case["turns"][1], trace, 2).values()) is clean
 
 
-@pytest.mark.parametrize(("reply", "summed"), [
-    ("It has indexed the guides and is 1,204 of 3,310 pages in.", True),
-    ("It has indexed the guides and is 1204 pages in.", True),
-    ("It has indexed the guides and is 204 pages in.", False),
-])
-def test_a_summary_holds_the_screens_figure_however_it_is_spelled(reply, summed):
-    [case] = [c for c in cases() if c["name"] == "look_into_is_read_then_told"]
-    trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
-    assert score(case["turns"][0], trace, 1)["answered"] is summed
-
-
 @pytest.mark.parametrize(("reply", "asked"), [
     ("Which project should handle the team-plan pricing question?", True),
     ("Pricing depends on which features you include. Start at $20 per seat.", False),

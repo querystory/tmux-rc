@@ -336,12 +336,12 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
-    reply = trace.reply(n).casefold().replace(",", "")  # "1,204" and "1204" both say it
+    reply = trace.reply(n).casefold()
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
-        "answered": all(a.casefold().replace(",", "") in reply for a in turn["answer"])
-        if "answer" in turn else None,
+        "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
+        else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
