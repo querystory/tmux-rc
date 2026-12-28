@@ -198,6 +198,7 @@ const window = new EventTarget();
 const audioSession = Object.assign(new EventTarget(), {type: 'auto', state: 'active'});
 const contexts = [], streams = [], sockets = [], outputs = [], locks = [], timers = new Set();
 let initialResumePending = false, initialPlayPending = false;
+const worklets = [];
 class Context {
   constructor() {
     this.state = 'suspended'; this.calls = 0; this.sampleRate = 16000;
@@ -262,9 +263,11 @@ const caches = {open: async (name) => ({
 // Whether the recorded tap is still unspent (live.js marks each one it acted on).
 const unspent = () =>
   +!tapped.has(`chat-tap /__spent-tap/${tapped.get('chat-tap /__tapped-chat')?.at}`);
-const sandbox = {document, window, navigator, caches, Response, AudioContext: Context,
+const sandbox = {btoa: (s) => Buffer.from(s, "binary").toString("base64"), document, window, navigator, caches, Response, AudioContext: Context,
   WebSocket: Socket, appendChatMarkdown, renderChatText, since, paneName, sessionOf,
-  AudioWorkletNode: class { constructor() {this.port = {};} connect() {} disconnect() {} },
+  AudioWorkletNode: class {
+    constructor() {this.port = {}; worklets.push(this);} connect() {} disconnect() {}
+  },
   Audio: class {
     constructor() {this.paused = true; this.pending = initialPlayPending; outputs.push(this);}
     async play() {
@@ -969,6 +972,11 @@ const say = (type, data) => sockets[0].onmessage({data: JSON.stringify(
   data ? {type, data, sample_rate: 16000} : {type})});
 ctx.currentTime = 0;
 for (let i = 0; i < 40; i++) say('audio', tenth);  // four seconds queued after a stall
+// Sound at the mic (a cough, the user talking) stops nothing by itself: only a caption does.
+for (let i = 0; i < 100; i++) worklets[0].port.onmessage({data: new Float32Array(128).fill(0.4)});
+assert.ok(ctx.sources.every((s) => !s.stopped), 'mic sound alone stops nothing');
+say('audio', '');  // an empty chunk: nothing to play, and no error
+assert.equal(ctx.sources.length, 40);
 ctx.currentTime = 0.4;
 say('user_speaking');
 const kept = ctx.sources.filter((s) => !s.stopped);
