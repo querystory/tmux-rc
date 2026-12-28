@@ -1661,14 +1661,15 @@ def test_a_voice_relay_with_a_reference_waits_for_the_users_yes(monkeypatch):
     """The user decided context of the model's waits for them: a relay with a [...] reference
     is refused once, to be read to them, and the same text goes once they have spoken."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
-    text = "From the user (via voice): merge those [the snooze and talk-over fixes]"
+    text = "From the user (via voice): merge those [the Snooze and talk-over fixes]"
     call = _FC(args={"pane_id": "%1", "text": text})
     _, ws, session, typed = _dispatch(call, monkeypatch, meter=meter)
     assert not typed and "waits for a yes" in session.responses[0][1]["reason"]
     assert any("Not sent" in m.get("text", "") for m in ws.sent)  # the phone says so
     _run(L._transcript(_WS(), meter, "user", "yes"))
-    _, _, _, typed = _dispatch(call, monkeypatch, meter=meter)
-    assert typed
+    edited = _FC(args={"pane_id": "%1", "text": text.replace("Snooze", "snooze") + "\n"})
+    assert not _dispatch(edited, monkeypatch, meter=meter)[3]  # not what they heard: held
+    assert _dispatch(call, monkeypatch, meter=meter)[3]
 
 
 def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):
