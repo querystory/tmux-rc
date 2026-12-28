@@ -1581,7 +1581,7 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     _run(L._receiver(_WS(), Session(), _Watcher(), meter))
     assert typed[3][0] == "%1"
     refused = session.responses[1][1]
-    assert refused["status"] == "rejected" and "its own request" in refused["reason"]
+    assert refused["status"] == "rejected" and "yes-or-no question" in refused["reason"]
     assert {"type": "transcript", "role": "note",
             "text": "Not sent to shell: one window per request"} in ws.sent
     resume = _FC("resume_session", {"session_id": "s-1"})  # opens a window, typing nothing

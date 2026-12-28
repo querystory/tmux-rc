@@ -584,8 +584,8 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         return None
     return {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so send nothing more for "
-        "it: tell the user it goes to one window per request and ask them to say the next one "
-        "as its own request")}
+        "it: tell the user it goes to one window per request and end your reply with one "
+        "yes-or-no question naming what this would send where; their yes sends it")}
 
 
 STALE_SECONDS = 3600
