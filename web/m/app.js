@@ -951,7 +951,8 @@ addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
   if (e.data?.hello && e.source === shown?.contentWindow) return tellScratch();
-  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : viewerWriting() || reloadViewer(); // an updating page or a placeholder (viewerFrame), which asks again
+  if (reload === "offer" && e.source === shown?.contentWindow) { viewerVersion = ""; return paintUpdate(true); } // an updating page; "": offered again by checkUpdate if a message is being written
+  if (reload && e.source === shown?.contentWindow) return viewerWriting() || reloadViewer(); // a placeholder (viewerFrame), which asks again
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
