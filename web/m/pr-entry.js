@@ -23,11 +23,9 @@ export const lastFetched = (p) => p.stale ? `last ${span(Date.now() / 1000 - p.s
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up" }, Performance: { better: "Faster", worse: "Slower" } };
 const TONE = { Simpler: "good", "AI cost down": "good", Faster: "good", "More complex": "warn", "AI cost up": "warn", Slower: "warn", "Can't be undone": "warn" };
-// Who approved it: {login: whether that was before its latest commit} (pull_requests.api).
-const approvals = ({ approved = {} }) => {
-  const [now, before] = [false, true].map((older) => Object.keys(approved).filter((w) => approved[w] === older).join(", "));
-  return [...now ? [`Approved by ${now}`] : [], ...before ? [`${before} approved an earlier version`] : []];
-};
+// Who approved it, a tag each: {login: whether a commit came after, null with no clone to tell} (pull_requests.api).
+const APPROVAL = { false: (w) => `Approved by ${w}`, true: (w) => `${w} approved an earlier version`, null: (w) => `${w} approved, version unchecked` };
+const approvals = ({ approved = {} }) => Object.entries(approved).map(([who, older]) => APPROVAL[older](who));
 export const chips = (p) => [...approvals(p), ...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
 // How little it touches.
 export function footprint({ files, areas }) {

@@ -379,8 +379,8 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "state": state, "why": why, "group": group,
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
-                    # Each approver, and whether a commit came after (known only with a clone).
-                    "approved": {who: f["local"] and who not in f["stands"]
+                    # Each approver, and whether a commit came after: None with no clone to tell.
+                    "approved": {who: (who not in f["stands"]) if f["local"] else None
                                  for who, said in f["people"].items() if said == "APPROVED"},
                     "review": f.get("review"), "changes": changes(f, asked=True),
                     **{k: f.get(k, False) for k in ("draft", "conflicts")},
