@@ -58,6 +58,25 @@ export function chat(ask, until) {
   };
 }
 
+// Pinned sessions over the demo fleet, whose server answers a mutation without running it: `pins`
+// (pane id -> when pinned) is published on every /api/state, and a tap on Pin changes it (and is
+// noted in `sent`). Read afresh, never held: the demo's version doesn't move.
+export async function servePins(page, pins, sent = []) {
+  await page.route(/\/api\/panes\/[^/]+\/pin$/, async (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split("/")[3]), { birth, unpin } = route.request().postDataJSON();
+    sent.push([id, birth, unpin]);
+    if (unpin) pins.delete(id); else pins.set(id, Math.max(0, ...pins.values()) + 1);
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.route(/\/api\/state/, async (route) => {
+    try {
+      const state = await (await route.fetch({ url: new URL("/api/state", route.request().url()).href })).json();
+      await new Promise((r) => setTimeout(r, 100)); // a poll, not a spin
+      await route.fulfill({ json: { ...state, panes: state.panes.map((p) => ({ ...p, birth: p.birth ?? `born-${p.pane_id}`, pinned: pins.get(p.pane_id) ?? null })) } });
+    } catch { /* page gone */ }
+  });
+}
+
 // Frames a beat apart, as live. Sent in one burst, rows lay out in one frame or several at
 // random, and the text of one lands a pixel higher or lower.
 export function pace(socket, frames) {
@@ -179,8 +198,10 @@ export async function startDemo(tree = process.cwd(), env = {}, browse = launch)
   };
   process.on("exit", stop);
   const close = async () => {
-    await browser?.close();
-    stop();
+    try { // a route still answering a poll would throw into the test once its page is gone
+      for (const page of browser?.contexts().flatMap((c) => c.pages()) ?? []) await page.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
+      await browser?.close();
+    } finally { stop(); }
   };
   try {
     await waitUp(`${base}/api/version`, server);
