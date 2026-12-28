@@ -69,6 +69,11 @@ def test_a_claude_session_outside_the_default_folders_is_asked_after_in_its_own(
         assert agent_history.get("s-1", account)["running"] == account
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/work/one")  # the daemon's own: all it looks in
     assert agent_history.get("s-1")["running"] == f"{Path.home()}/.claude"
+    # Its own account answering clears a scan of the daemon's that could not tell.
+    entry = {"session_id": "s-1", "harness": "claude", "source": "/work/rye/projects/p/s-1.jsonl"}
+    monkeypatch.setattr(agent_history, "_run", lambda *_, env=None: entry if env else {
+        **entry, "running_unknown": True})
+    assert agent_history.get("s-1") == entry
 
 
 def test_a_codex_session_its_own_account_cannot_answer_for_is_unknown(monkeypatch):
