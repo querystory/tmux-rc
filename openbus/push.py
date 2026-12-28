@@ -828,6 +828,10 @@ class PushManager:
         if turn and ":" in turn and (turn, offered) not in self._sent:
             self._sent.append((turn, offered))
 
+    def _snoozed(self, pane_id: str) -> bool:
+        is_snoozed = getattr(self.watcher, "is_snoozed", None)
+        return callable(is_snoozed) and is_snoozed(pane_id, self.wall_clock())
+
     def forget_turn(self, pane_id: str, birth: str | None) -> None:
         """Forget any sent push for this pane's current turn (used on snooze)."""
         if birth:
@@ -980,8 +984,9 @@ class PushManager:
                 with self.snooze_lock:
                     # from another pane showing the same agent, unless only this one has buttons
                     if (turn, True) in self._sent or (turn, bool(offered)) in self._sent:
-                        self.store.tell(key, turn)
-                        self._asked[asked] = now
+                        if not self._snoozed(pane_id):  # one since this scan keeps its reminder
+                            self.store.tell(key, turn)
+                            self._asked[asked] = now
                         continue
                 if len(rate) >= RATE_MAX:
                     continue
@@ -1020,8 +1025,7 @@ class PushManager:
                 # so a concurrent snooze never loses its forget_turn or gets a stray buzz.
                 # An answer from the app since this scan sampled the pane defers the push
                 # too: its generation moved, and the next scan starts its quiet window.
-                is_snoozed = getattr(self.watcher, "is_snoozed", None)
-                if ((callable(is_snoozed) and is_snoozed(pane_id, self.wall_clock()))
+                if (self._snoozed(pane_id)
                         or self.watcher.pane_input_generation(pane_id) != inputs[key][0]):
                     if nonce:
                         with self._lock:
