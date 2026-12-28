@@ -304,6 +304,7 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     down, other = {**payload, "nonce": "d"}, {**payload, "tag": "block:%8", "nonce": "o"}
     devices = [*manager.store.subscriptions(), missed]
     sender = push.PushSender(Store(devices[0]))
+    sender.retain({"n", "d", "o"})  # the alerts a re-send may still refresh
     try:
         for body in (payload, *quiet):
             for item in devices:
@@ -315,8 +316,11 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
         for item in devices[:3]:
             sender._deliver(item, chat, "test-key")
         delivered = [len(sender.delivered(item["endpoint"])) for item in devices[:3]]
-        sender.retain({"o"})  # receipts last only while their alert and device do
-        assert sender._shown == {(devices[0]["endpoint"], "block:%8"): "o"}
+        sender.retain({"n", "o"})  # receipts last only while their alert and device do
+        assert sender._shown == {(devices[0]["endpoint"], "block:%7"): "n",
+                                 (devices[0]["endpoint"], "block:%8"): "o"}
+        sender.retain({"o"})  # and a re-send queued for an ended alert reaches no iPhone
+        assert not sender._deliver(missed, {**quiet[0], "alert": "n"}, "test-key")
     finally:
         sender.close()
     declarative = {"web_push": 8030, "notification": {

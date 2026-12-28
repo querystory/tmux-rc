@@ -84,7 +84,9 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
 - The cap is **three buzzing notifications per pane incarnation per rolling fifteen
   minutes**. Those limits are on buzzes: while a question stays held, its notification
   is sent again silently whenever its buttons need updating (new wording) or restoring
-  (a misread voided them), and those quiet updates are not capped. Being at the
+  (a misread voided them), and those quiet updates are not capped. An iPhone that got
+  the first notification gets none of them (iOS shows every push as a new banner, and
+  shows no buttons), so it keeps the first wording. Being at the
   keyboard, viewing that pane, or having another browser tab open does **not**
   suppress notifications.
 - Every subscribed device receives the push. The title uses the pane title, then

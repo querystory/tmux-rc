@@ -273,8 +273,10 @@ class PushSender:
         # a tap brings forward without opening its address (/api/push/sent, app.js): as many
         # as a phone is likely to still be showing.
         self._delivered: deque[dict] = deque(maxlen=200)
-        # (endpoint, tag) -> the alert with buttons that Apple relay last took (_deliver)
+        # (endpoint, tag) -> the alert with buttons that Apple relay last took (_deliver),
+        # and the alerts a re-send may still refresh (retain)
         self._shown: dict[tuple, str] = {}
+        self._live: set = set()
         self._thread = threading.Thread(target=self._run, name="tmux-rc-push", daemon=True)
         self._thread.start()
 
@@ -332,7 +334,8 @@ class PushSender:
         # took the alert it refreshes keeps that alert's wording rather than get it again.
         shown, alert = (subscription["endpoint"], payload.get("tag")), payload.get("alert")
         apple = _apple(subscription) and alert
-        if apple and payload.get("silent") and self._shown.get(shown) == alert:
+        if apple and payload.get("silent") and (
+                self._shown.get(shown) == alert or alert not in self._live):
             return False
         sent = self._webpush(subscription, {k: v for k, v in payload.items() if k != "alert"},
                              private)
@@ -346,6 +349,7 @@ class PushSender:
         devices still subscribed."""
         endpoints = {item["endpoint"] for item in self.store.subscriptions()}
         with self._state_lock:
+            self._live = alerts  # a re-send still queued for an ended one is no news
             self._shown = {key: alert for key, alert in self._shown.items()
                            if alert in alerts and key[0] in endpoints}
 
