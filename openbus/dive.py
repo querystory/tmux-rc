@@ -20,6 +20,7 @@ from collections import deque
 from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
+from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
@@ -36,7 +37,7 @@ WIDTH, HEIGHT = 1440, 1300
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
-QUIET_SECONDS = 1.5  # with no word from the user, and they have finished: few pauses are longer
+QUIET_SECONDS = 2.5  # with no word from the user, and they have finished: few pauses are longer
 TALK_SECONDS = 8  # for them to finish, before what waits for it is asked about instead
 UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
 CARD = 500  # characters of a request shown on its card
@@ -146,9 +147,8 @@ class Gate:
         (dive.asked if verdict == "read" else dive.held).append(end)
         to, _, stale = dive.who(pane, fields)
         to = to or asks
-        # An answer to a menu names its question, and a message is the same in other punctuation.
-        same = hash((asks, *((k, _plain(v) if k == "text" else v) for k, v in fields)))
-        settled = verdict != "read" and dive.already(same)
+        same, order = hash((asks, *fields)), dive.order  # an answer to a menu names its question
+        by_hand, settled = dive.by_hand, ""
         status, reply, began, over = 500, b"", time.monotonic(), None
 
         async def noted(message):
@@ -165,18 +165,15 @@ class Gate:
             if stale:
                 end.set_result(f"nothing was sent: {to} no longer asks that")
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
+            if verdict != "read" and not by_hand:
+                settled = await dive.unsaid(verdict == "typed", asks, same, receive)
+                if settled is None:  # they talk on and on, so only they can say
+                    verdict = kept["verdict"] = "ask"
             if settled:
                 end.set_result(f"nothing was sent: {settled}")
                 return await answer({"detail": settled.partition(", and ")[0]}, 403)
             if verdict != "read":
                 dive.settled[same] = None
-                if not dive.by_hand and (more := await dive.finished()) is not None:
-                    if more:
-                        end.set_result("nothing was sent: the user said more after you chose this. "
-                                       "Do now what all of it asks for, typing it anew: "
-                                       f'"{more[-300:]}"')
-                        return await answer({"detail": "you were still talking"}, 403)
-                    verdict = kept["verdict"] = "ask"
             if verdict == "ask" and not (ok := await dive.allowed(
                     scope["method"], path, fields, receive, end)):
                 no = "the page stopped waiting" if ok is None else "the user tapped Cancel"
@@ -187,6 +184,7 @@ class Gate:
             await self.app(scope, replay, noted)
             if status < 300 and verdict == "typed":
                 said = _said(fields)
+                dive.sent[asks] = order, dive.said_at
                 await dive.tell({"type": "typed", "pane_id": pane, "label": pane,
                                  "text": said, "payload": said, "submitted": True})
         finally:
@@ -237,11 +235,6 @@ def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
         return [(k, str(v)) for k, v in json.loads(body).items() if v is not None]
     except (ValueError, AttributeError):
         return [("body", body.decode(errors="replace"))] if body else []
-
-
-def _plain(words: str) -> str:
-    """The words alone, each between spaces."""
-    return f" {' '.join(''.join(c if c.isalnum() else ' ' for c in words.casefold()).split())} "
 
 
 def _said(fields: list[tuple[str, str]]) -> str:
@@ -443,9 +436,11 @@ class Dive:
         self.past: deque[list[str]] = deque(maxlen=16)
         self.spoken: list[list[str]] = []
         self.settled: dict[int, tuple[str, int] | None] = {}
-        # The user's captions so far, when the last came, and how many of them the model had been
-        # given when it chose the steps under way (gpt_live).
-        self.captions, self.spoke, self.read = 0, 0.0, 0
+        # Where on the call's clock the user's last word began, when it came, up to where the
+        # order now carried out goes (gpt_live), and by which one each agent was last messaged.
+        self.said_at, self.spoke, self.order = 0, 0.0, SimpleNamespace(until=0)
+        self.sent: dict[str, tuple[SimpleNamespace, int]] = {}
+        self.half: int | None = None  # the message held back last, which is still in its box
         self.again = ""  # the user's words that ask for one of those again, as a step quotes them
         self.late: set[asyncio.Future] = set()
         self.say = None  # tells the voice what came late
@@ -569,11 +564,11 @@ class Dive:
                        picture=self.rec.picture(self.jpeg))
         return self.rec.on()
 
-    def heard(self, who: str, words: str, new: bool) -> None:
+    def heard(self, who: str, words: str, new: bool, at: int | None = None) -> None:
         """A caption, on the end of its speaker's line; both may be talking at once. What comes
         after a request's end is a line below it, and asks for it anew."""
         if who == "User" and words.strip():
-            self.captions, self.spoke = self.captions + 1, time.monotonic()
+            self.said_at, self.spoke = at or self.said_at + 1, time.monotonic()
         since = itertools.takewhile(lambda line: line[0], reversed(self.past))
         line = None if new else next((line for line in since if line[0] == who), None)
         if line:
@@ -583,26 +578,46 @@ class Dive:
             if who == "User":
                 self.spoken.append(line)
 
-    async def finished(self) -> str | None:
-        """Wait for the user to stop talking: a step may be chosen on half an order. None if its
-        choice took in all they said, else their last words; empty if they talk on and on."""
-        read, by = self.read, time.monotonic() + TALK_SECONDS
-        while (wait := self.spoke + QUIET_SECONDS - time.monotonic()) > 0:
-            if time.monotonic() > by:
-                return ""
-            await asyncio.sleep(wait)
-        return None if self.captions == read else " ".join(self.spoken[-1][1].split())
+    async def unsaid(self, typed: bool, asks: str, same: int, receive) -> str | None:
+        """Why a step's request may not go, once the user has stopped talking: an order is handed
+        over while they still speak it, in parts, and more than once. Empty if it may; None if
+        they talk on."""
+        order, again, by = self.order, self.again, time.monotonic() + TALK_SECONDS
+        gone, wait = asyncio.ensure_future(receive()), 0
+        try:
+            while True:
+                await asyncio.wait({gone}, timeout=max(wait, 0))
+                if gone.done():
+                    return "the page stopped waiting"
+                wait = self.spoke + QUIET_SECONDS - time.monotonic()
+                if wait <= 0 or time.monotonic() > by:
+                    break
+        finally:
+            gone.cancel()
+        if wait <= 0 and self.said_at > order.until:
+            order.until, self.half = self.said_at, same if typed else None  # it is told now
+            return ("the user said more after this order was handed over, and it goes only whole. "
+                    "Do now what all of it asks for, typing it anew: "
+                    f'"{" ".join(self.spoken[-1][1].split())[-300:]}"')
+        if same == self.half and not typed:
+            return "that message is from before they finished: type it anew first"
+        by_order, then = self.sent.get(asks, (order, 0))
+        if by_order is not order and then == self.said_at:
+            return "this agent has been sent a message for these same words, and that one stands"
+        return self.already(same, again) or (None if wait > 0 else "")
 
-    def already(self, same: int) -> str:
+    def already(self, same: int, again: str) -> str:
         """Why not to make this very request again: it was made, or cancelled, and only the user's
         words since, which the step has to quote, ask for it anew. Empty if it may go."""
-        if self.by_hand or same not in self.settled:
+        if same not in self.settled:
             return ""
         if not (end := self.settled[same]):
             return "this still waits for the user's Allow"
         how, before = end
         said = " ".join(" ".join(words for _, words in self.spoken[before:]).split())
-        if (quoted := _plain(self.again)).strip() and quoted in _plain(said):
+        quoted, heard = (f" {' '.join(''.join(c if c.isalnum() else ' ' for c in words).split())} "
+                         for words in (again.casefold(), said.casefold()))
+        if quoted.strip() and quoted in heard:
             return ""
         return f"this was {how} before, and " + (
             "goes again only if the user has since asked for it: then give this step their words "

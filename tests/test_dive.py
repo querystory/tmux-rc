@@ -197,10 +197,9 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     assert not cards
     assert through.shown == ["Merge PR #7"]
     # Once: the same words again, from a button, are the button's, if the user has spoken since.
-    for same in ("Merge PR #7", "Merge. PR 7!"):
-        assert "done before" in send("POST", "/api/panes/%1/compose", **message(same)).text
+    assert "done before" in send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).text
     through.dive.heard("User", "again", new=True)
-    through.dive.again, through.dive.read = "again", 1
+    through.dive.again, through.dive.order.until = "again", 1
     assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 403
     for body in (message("Merge PR #8"), message("typed", birth=(None, "43")),  # since restarted
                  message("typed", secret=(None, "typed")),
@@ -237,7 +236,7 @@ def test_nothing_goes_while_the_user_is_still_saying_what_they_want(
 
     async def go():
         dive.heard("User", "merge both", new=True)
-        dive.read, dive.by_hand = read, by_hand
+        dive.order.until, dive.by_hand = read, by_hand
         async with D._door(APP, dive) as base, httpx.AsyncClient(base_url=base) as client:
             sending = asyncio.ensure_future(client.post("/api/panes/%1/compose", files={
                 "text": (None, "merge both"), "birth": (None, "42")}))
@@ -252,6 +251,38 @@ def test_nothing_goes_while_the_user_is_still_saying_what_they_want(
     if not ran:  # and the backend is told all of it, and may do it over
         assert ended[-1]["result"].endswith(': "merge both, but only the first"')
         assert not dive.settled
+
+
+def test_an_order_handed_over_twice_is_sent_once_and_one_whose_dive_has_ended_never(monkeypatch):
+    _, cards = through()
+    dive, order = through.dive, D.SimpleNamespace
+
+    async def go():
+        async with D._door(APP, dive) as base, httpx.AsyncClient(base_url=base) as client:
+            async def sends(words, by, typed=None):
+                dive.typed, dive.order = words if typed is None else typed, by
+                return (await client.post("/api/panes/%1/compose", files={
+                    "text": (None, words), "birth": (None, "42")})).status_code
+            dive.heard("User", "rerun the tests", new=True, at=100)
+            first, second = order(until=100), order(until=200)
+            assert await sends("rerun the tests", first) == 200
+            assert await sends("Rerun the tests.", second) == 403
+            assert await sends("and be quick", first) == 200  # one order may take two messages
+            dive.heard("User", "and lint", new=True, at=300)
+            assert await sends("and lint", order(until=300)) == 200
+            # One held back goes once it is typed again, not from what is left in its box.
+            for typed, code in (("now", 403), ("", 403), ("now", 200)):
+                dive.said_at += code == 403 and bool(typed)
+                assert await sends("now", second, typed) == code
+            monkeypatch.setattr(D, "QUIET_SECONDS", 0.2)
+            dive.heard("User", "and stop", new=True, at=400)
+            ran.clear()
+            with pytest.raises(TimeoutError):  # as when its browser is closed
+                await asyncio.wait_for(sends("and stop", order(until=400)), 0.05)
+            await asyncio.sleep(0.3)
+    asyncio.run(go())
+    assert not ran
+    assert not cards
 
 
 def test_one_order_makes_a_thing_once_and_may_read_or_press_a_key_again():
@@ -323,7 +354,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
             for keys, ok in (("Yes, merge", True), ("Yes, merge", False), ("1", True)):
                 dive.heard("User", " merge ", new=False)
                 dive.heard("User", "it", new=False)
-                dive.read = dive.captions
+                dive.order.until = dive.said_at
                 got = await dive.run([{"do": "click", "name": keys, "again": "Merge it!"}])
                 assert next(iter(dive.cards.values()))[0]["asks"] == "Merge?"
                 assert "waiting for the user" in got["reason"]
@@ -339,7 +370,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                     assert "cancelled before" in (await again()).text or ok
                     assert events[-1][1]["result"].endswith("the user has not spoken since")
                     dive.heard("User", "Okay.", new=True)
-                    dive.read = dive.captions
+                    dive.order.until = dive.said_at
                     for dive.again in ("", "merge it", "Oka"):  # their words, and from since
                         assert (await again()).status_code == 403
                         assert events[-1][1]["result"].endswith('They said: "Okay."')

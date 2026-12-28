@@ -88,11 +88,14 @@ One function decides each request:
   done, in order. A message put in other words is another request, which only the prompt covers.
 - **Waits for the user to finish:** anything a step sends or changes. The voice hands an order over
   while it is still being spoken, so that finding the agent starts early, and the model sent the
-  first half on its own. An action therefore goes only once the user has been quiet for a second
-  and a half, and only if the model had been given all they said by then when it chose it. If not,
-  nothing goes and the model chooses again. No wording is judged. By the time a message is ready
-  the user has mostly been quiet that long, so it is seldom held up. With someone who talks on, or
-  a radio, it becomes a card. A longer pause in mid-order still passes for its end.
+  first half on its own. An action therefore goes only once the user has been quiet for two and a
+  half seconds, and only if they said nothing after its order was handed over, by the call's own
+  clock. If they did, nothing goes until the model, told all of it, chooses again. That the model
+  had the later words in its prompt was not enough: it still sent just the half it was handed. No
+  wording is judged. By the time a message is ready the user has mostly been quiet that long, so
+  an ordinary order is not held up. With someone who talks on, or a radio, it becomes a card.
+  The second handoff of an order may not message an agent the first has, unless the user has
+  spoken since. A longer pause in mid-order still passes for its end.
 - **Waits for Allow on the user's device:** all the rest, key presses into a pane included,
   whether or not anyone thought of it. No answer, no device or an ended Dive means no.
 

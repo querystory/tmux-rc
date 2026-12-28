@@ -18,6 +18,7 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
+from types import SimpleNamespace
 
 import httpx
 import websockets
@@ -346,6 +347,17 @@ class Usage:
         return voice / 60 + self.backend_cost
 
 
+class _Phone:
+    """A Dive's phone, sent to in order but never waited for: a slow link would hold up the
+    user's next words, and what they correct would go ahead."""
+
+    def __init__(self, dive, browser):
+        self.dive, self.browser = dive, browser
+
+    async def send_json(self, message):
+        self.dive._soon(self.browser.send_json(message))  # noqa: SLF001 - its own tasks
+
+
 class Session:
     def __init__(self, ws, browser, watcher, meter, dive=None):
         self.ws, self.browser, self.watcher = ws, browser, watcher
@@ -370,7 +382,8 @@ class Session:
         self.pane_hints = {} if dive else self._hints()
         self.last_context = {}
         self.prompt, self.telling = "", None  # what was last sent as a Dive's backend's
-        self.told, self.read = 0, {}  # the captions in it (Dive.captions), and in each response's
+        self.orders = {}  # delegation id -> up to where on the call's clock it goes (Dive.order)
+        self.phone = _Phone(dive, browser) if dive else browser
         if dive:
             dive.looked, dive.say = self.looked, self.say
         self.context_lock = asyncio.Lock()
@@ -424,7 +437,7 @@ class Session:
         # refused rather than reached.
         if self.dive:
             self.dive.heard("User", text, new=True)
-            await self.looked()
+            self.orders[None] = SimpleNamespace(until=self.dive.said_at)
         if not self.composing:
             self.meter.answered = True
         self.composing += 1
@@ -477,12 +490,11 @@ class Session:
     async def looked(self, _screen=None) -> None:
         """What a Dive's backend goes by changed: the screen, or what was said or done. Sent
         before a ui call's result is, so it goes on with what that call left."""
-        text, said = dive_instructions(self.dive), self.dive.captions
+        text = dive_instructions(self.dive)
         if not self.closing and text != self.prompt:
             self.prompt = text
             await self.send({"type": "session.update", "session": {"delegation": {
                 "type": "responses", "responses": {"instructions": text}}}})
-            self.told = max(self.told, said)
 
     async def say(self, news: str) -> None:
         """Have the voice tell the user something the backend is no longer waiting for."""
@@ -557,7 +569,7 @@ class Session:
                 # Live streams continuous audio; it has no Realtime speech-start /
                 # output-done events (the user's words are the only sign of them below).
                 self.meter.rec.model(base64.b64decode(event["delta"]), self.rate)
-                await self.browser.send_json(
+                await self.phone.send_json(
                     {"type": "audio", "data": event["delta"], "sample_rate": self.rate}
                 )
             elif kind in (
@@ -570,11 +582,12 @@ class Session:
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
                 if self.dive:  # before the phone, which may be slow to take it
-                    self.dive.heard("User" if role == "user" else "You, aloud", event["delta"], new)
+                    self.dive.heard("User" if role == "user" else "You, aloud", event["delta"], new,
+                                    start)
                     if role == "user" and (not self.telling or self.telling.done()):
                         self.telling = asyncio.create_task(self._tell())
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
-                    self.browser, self.meter, role, event["delta"], new_segment=new,
+                    self.phone, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
                 # The user speaking: the phone drops the voice it has queued beyond what it
                 # is playing now. GPT-Live stops its own speech when talked over but sends no
@@ -582,17 +595,19 @@ class Session:
                 # seconds of backlog after the user said stop. With no backlog nothing is
                 # dropped, so a caption that is not the user talking over it costs nothing.
                 if role == "user" and event["delta"].strip():
-                    await self.browser.send_json({"type": "user_speaking"})
+                    await self.phone.send_json({"type": "user_speaking"})
             elif kind == "session.delegation.created":
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
                 self.meter.rec.event("handoff", provider_event=event)
+                self.orders[event.get("delegation", {}).get("id")] = SimpleNamespace(
+                    until=event.get("offset_ms", 0))
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")
                 nk = nested.get("type")
                 if nk == "response.created":
-                    self.calls[delegation], self.read[delegation] = [], self.told
+                    self.calls[delegation] = []
                 elif nk == "response.output_text.delta":
                     self.replies[delegation] = self.replies.get(delegation, "") + nested.get(
                         "delta", "")
@@ -619,7 +634,7 @@ class Session:
                     elif delegation is None:  # a composer turn is over
                         self.composing = max(0, self.composing - 1)
                     if nk != "response.completed":
-                        await self.browser.send_json(
+                        await self.phone.send_json(
                             {
                                 "type": "error",
                                 "message": ("Voice backend did not finish; "
@@ -641,7 +656,7 @@ class Session:
         while True:
             delegation, calls = await self.work.get()
             if self.dive:
-                self.dive.read = self.read.get(delegation, 0)
+                self.dive.order = self.orders.setdefault(delegation, SimpleNamespace(until=0))
             for item in calls:
                 if self.closing:
                     return

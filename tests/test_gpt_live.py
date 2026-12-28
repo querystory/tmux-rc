@@ -671,11 +671,8 @@ def test_a_dives_backend_has_what_was_said_and_done_in_order():
         async def hear(*events):
             s.ws.events = [*events, {"type": "session.closed"}]
             await drain(s)
-        begun = {"type": "response.event", "delegation_id": "d",
-                 "event": {"type": "response.created"}}
-        await hear(said("input", "Press the", 0), begun, said("output", "Pressing", 200),
+        await hear(said("input", "Press the", 0), said("output", "Pressing", 200),
                    said("input", " merge button", 400))
-        assert s.read == {"d": 0}  # begun before it could be given these words
         made.past.append(["", "Not done: cancelled"])
         await hear(said("input", " there", 800))
         send = s.ws.send
@@ -686,8 +683,6 @@ def test_a_dives_backend_has_what_was_said_and_done_in_order():
             await send(event)
         s.ws.send = slow
         await asyncio.sleep(0.5)
-        await hear(begun)
-        assert s.read == {"d": made.captions}
         return s.ws.sent[-1]["session"]["delegation"]["responses"]["instructions"]
     assert asyncio.run(go()).endswith("""
 User: Press the merge button
@@ -695,6 +690,27 @@ You, aloud: Pressing
 Not done: cancelled
 User: there
 User: No, go on""")
+
+
+def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():
+    made, meter = dive.Dive(None), L._Meter("test", "test", G.ENTRY)
+    meter.usage = G.Usage(G.BACKEND)
+
+    async def go():
+        s = G.Session(Wire(), Browser(), Watcher(), meter, made)
+
+        async def never(_):
+            await asyncio.Event().wait()
+        s.browser.send_json = never
+        s.ws.events = [
+            {"type": "session.input_transcript.delta", "delta": "run it", "start_ms": 400},
+            {"type": "session.delegation.created", "offset_ms": 600, "delegation": {"id": "d"}},
+            {"type": "session.input_transcript.delta", "delta": " later", "start_ms": 900},
+            {"type": "session.closed"}]
+        async with asyncio.timeout(1):
+            await drain(s)
+        return s.orders["d"].until, made.said_at
+    assert asyncio.run(go()) == (600, 900)
 
 
 def test_a_page_coming_back_to_an_ended_dive_does_not_start_another(monkeypatch, app):
