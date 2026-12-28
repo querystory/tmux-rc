@@ -25,8 +25,8 @@ def _git(*args: str, timeout: float = 10) -> str | None:
 
 
 def by_path(rows: list[dict]) -> dict[str, dict]:
-    """Each worktree by its path, which scan() lists once."""
-    return {w["path"]: w for w in rows}
+    """Each worktree by its path; of two at one, the first listed, as holding() always took."""
+    return {w["path"]: w for w in reversed(rows)}
 
 
 def holding(places: dict[str, dict], cwd: str | None) -> dict | None:
