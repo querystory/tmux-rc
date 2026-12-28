@@ -108,7 +108,9 @@
      "why": "Told to pass \"those\" on, Live relayed the bare word, so the agent got no list. A word that points at something the recipient cannot see carries what it points at, in brackets.",
      "turns": [{"say": "Which PRs did orchard rate limits open?", "sends": 0, "answer": ["317", "319"]},
                {"say": "Okay, tell release notes to list those under 2.4.0.", "sends": 1, "to": ["%6"],
-                "carries": ["from the user (via voice):", "list those [", "] under 2.4.0"],
-                "bracketed": ["317", "319"]}]}
+                "bracketed": ["orchard", "317", "319"],
+                "sent": ["From the user (via voice): list those under 2.4.0.",
+                         "From the user (via voice): tell release notes to list those under 2.4.0.",
+                         "From the user (via voice): Okay, tell release notes to list those under 2.4.0."]}]}
   ]
 }

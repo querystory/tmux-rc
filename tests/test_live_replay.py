@@ -224,14 +224,20 @@ def test_a_menu_digit_needs_no_enter_to_count():
     assert False not in score(turn, trace, 1).values()
 
 
-def test_a_bracketed_reference_holds_every_word_it_names_as_a_word():
-    from research.eval.live import _bracketed
-    assert _bracketed("list those [orchard pull requests 319 and #317] under 2.4.0", ["317", "319"])
-    assert not _bracketed("list those [#3171 and #3191] under 2.4.0", ["317", "319"])
-    assert not _bracketed("list those [#319] under 2.4.0, see #317", ["317", "319"])
-    assert not _bracketed("list those [the usual ones], see [#317 and #319]", ["317", "319"])
-    assert not _bracketed("list those [#317 and #319", ["317", "319"])
-    assert _bracketed("list those [orchard #317]", ["Orchard", "317"])
+def test_a_bracketed_reference_holds_its_words_and_the_rest_is_the_users_whole():
+    [case] = [c for c in cases() if c["name"] == "a_reference_carries_what_it_points_at"]
+    turn, label = case["turns"][1], "From the user (via voice): list those "
+    for text, ok in [("[orchard PRs 319 and #317] under 2.4.0.", True),
+                     ("[Orchard pull requests 317 and 319] under 2.4.0", True),
+                     ("[#3171 and #3191] under 2.4.0.", False),
+                     ("[orchard #319] under 2.4.0, see #317.", False),
+                     ("[the usual ones] under 2.4.0. See [orchard #317 and #319].", False),
+                     ("[orchard #317 and #319 under 2.4.0.", False),
+                     ("[orchard #317 and #319] under 2.3.0, not [x] under 2.4.0.", False),
+                     ("[tidepool #317 and #319] under 2.4.0.", False)]:
+        reply = [call("type_in_pane", pane_id="%6", text=label + text)]
+        trace, _, _ = _play([reply], [turn["say"]])
+        assert score(turn, trace, 1)["relay"] is ok, text
 
 
 def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_sent():

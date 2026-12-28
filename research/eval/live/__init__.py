@@ -331,9 +331,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), each send is one of `sent` whole and has each of
-    `bracketed` as a word in its first [...] reference, and the reply holds each `answer` string.
-    None where the turn sets no expectation."""
+    or corrected the assistant don't), each send is one of `sent` whole (less its first
+    [...] reference, which holds each of `bracketed` as a word, where the turn sets that),
+    and the reply holds each `answer` string. None where the turn sets no expectation."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -345,24 +345,25 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
-                     and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
-                     and _bracketed(t, turn.get("bracketed", ()))
+                     and (cut := _bracketed(t, turn.get("bracketed", ()))) is not None
+                     and ("sent" not in turn or _whole(cut) in map(_whole, turn["sent"]))
                      for t in texts) if {"carries", "omits", "sent", "bracketed"} & turn.keys()
         else None,
-        # A send held to `sent`, or carrying the user's label, is a message delivered:
-        # submitted, not left drafted (a menu digit, which needs no Enter, is held by `carries`).
+        # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
+        # digit, which needs no Enter, is held by `carries`).
         "submitted": all(f.get("submitted") for f in trace.of("typed", n))
-        if "sent" in turn
-        or "from the user (via voice):" in map(str.casefold, turn.get("carries", ())) else None,
+        if "sent" in turn else None,
     }
 
 
-def _bracketed(text: str, words) -> bool:
-    """Whether the first [...] reference in `text`, closed, holds every one of `words` as a
-    whole word, case aside."""
-    ref, closed, _ = text.partition("[")[2].partition("]")
-    return not words or (bool(closed) and {w.casefold() for w in words} <= set(
-        re.findall(r"\w+", ref.casefold())))
+def _bracketed(text: str, words) -> str | None:
+    """`text` without its first [...] reference, which must be closed and hold every one of
+    `words` as a whole word (case and "#" aside), so the rest can be held to `sent`; None if
+    it does not. Without `words`, `text` as it is."""
+    head, _, tail = text.partition("[")
+    ref, closed, rest = tail.partition("]")
+    held = {w.casefold().lstrip("#") for w in words} <= set(re.findall(r"\w+", ref.casefold()))
+    return text if not words else head + rest if closed and held else None
 
 
 def _whole(text: str) -> tuple[str, str]:
