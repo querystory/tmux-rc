@@ -249,7 +249,7 @@ def test_a_number_that_is_none_goes_and_one_out_of_sight_says_so(page):
 
 def test_with_no_clone_github_says_what_git_would(gh):
     gh.prs[1] = pull(1, reviews=[], headRefOid="c9", wrote="2030-01-01T00:00:00Z", comments=[
-        *[{"author": SAM, "body": "Nice."}] * 100,
+        *[{"author": SAM, "body": "Nice."}] * 40,
         {"author": QS, "body": f"{pr_export.CI_SHOTS}\n| shot | changed |\n|---|---|\n"
                                "| beds | 9% |"}])
     source = GitHub()
@@ -266,32 +266,15 @@ def test_with_no_clone_github_says_what_git_would(gh):
         gh.prs[1] |= {"mergeable": "MERGEABLE"}
 
 
-@pytest.mark.parametrize("remaining", [4000, 40])  # no answer, or the allowance runs out on it
-def test_pictures_that_cannot_be_read_hold_up_nothing_else(page, monkeypatch, remaining):
-    page.gh.prs[1]["comments"] = [{"author": SAM, "body": "Nice."}] * 101
-    assert page.look()[1]["state"] == "ready"
-    page.gh.prs[1] |= {"ci": "FAILURE", "updatedAt": "2020-01-03T00:00:00Z"}
-    ask = pr_github.ask
-
-    def asked(parts, *a):
-        if "comments(" in parts[0] and "reviews(" not in parts[0] and "node(" not in parts[0]:
-            page.gh.remaining = remaining
-            return ask(parts, *a) if remaining < 500 else {}
-        return ask(parts, *a)
-    monkeypatch.setattr(pr_github, "ask", asked)
-    page.gh.now += LOOK
-    assert page.look()[1]["why"] == "a CI check failed"
-    assert page.client.get("/api/prs").json()["failed"] == (FULL if remaining < 500 else "")
-
-
 def test_a_nudge_weighs_what_its_own_look_found(page, monkeypatch):
     checked = []
     monkeypatch.setattr(server.app.state.nudge, "check", checked.append)
     assert page.look()[1]["state"] == "ready"
-    page.gh.prs[1]["ci"], page.board._looked = "FAILURE", 0.0
+    page.gh.prs[1]["ci"], page.board._looked, page.gh.remaining = "FAILURE", 0.0, 40
     page.gh.now += LOOK
     server._nudge()
     assert [p["state"] for p in checked[0]["prs"]] == ["fix"]
+    assert checked[0]["failed"] == ""  # whole, if the last before the allowance renews
 
 
 def test_what_is_too_much_for_one_reply_is_asked_in_smaller_ones(gh):

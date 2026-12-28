@@ -35,10 +35,9 @@ _NOW = """title url state isDraft createdAt updatedAt headRefOid headRefName bas
  requestedReviewer { __typename ... on User { login } ... on Bot { login } } } }
  commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }"""
 _THREADS = "reviewThreads(first: 100%s) { pageInfo { hasNextPage endCursor } nodes { isResolved } }"
-# Read when the PR has changed.
-_COMMENTS = """comments(first: 100%s) { pageInfo { hasNextPage endCursor } nodes {
- body author { __typename login } } }"""
-_SAID = "body " + _COMMENTS % ""
+# Read when the PR has changed. The comments are for CI's screenshots only, which it posts early
+# and edits in place: posted after a hundred others, the page says nothing of them.
+_SAID = "body comments(first: 100) { nodes { body author { __typename login } } }"
 _REVIEWS = """reviews(first: 100%s) { pageInfo { hasNextPage endCursor } nodes {
  id state submittedAt body author { __typename login } } }"""
 _FOUND = """node(id: %s) { ... on PullRequestReview { comments(first: 100) { nodes {
@@ -92,14 +91,17 @@ class GitHub:
         # Those nearly due go along, so the open ones stay in one request.
         due = sorted((k for k in refs if self._due.get(k, 0) <= now + LOOK / 4),
                      key=lambda k: (k in self._left, k))
-        if now < self._wait or not any(self._due.get(k, 0) <= now for k in due):
+        if not any(self._due.get(k, 0) <= now for k in due):
+            return
+        if now < self._wait:
+            self.failed = FULL if self._full else self.failed
             return
         was, self._full = self.failed, 0.0
         try:
             self._read(due, now)
             self._tries, self._wait = 0, self._full
-            left = f"GitHub didn't answer for {len(self._left)} of them; trying again"
-            self.failed = FULL if self._full else left if self._left else ""
+            self.failed = f"GitHub didn't answer for {len(self._left)} of them; trying again" \
+                if self._left else ""
         except _UnreadError as e:
             self.failed, self._tries = str(e), self._tries + 1
             self._wait = self._full or now + (60 if self.failed in (MISSING, SIGNED_OUT)
@@ -119,7 +121,6 @@ class GitHub:
         heard = self._heard(self._whole(sorted(changed), _SAID, _REVIEWS, 10), got)
         for key, said in heard.items():
             fresh = when(got[key]["updatedAt"]) > now - 60
-            fresh |= said.pop("partly")
             self._said[key] = (None if fresh else stamps[key], said)
         for key in due:
             self._left.discard(key)
@@ -186,7 +187,10 @@ class GitHub:
                 _login(r["author"]), r["state"], r["submittedAt"], r["body"])}
                 for r in pr["reviews"]["nodes"] if r["state"] != "PENDING"),  # the user's draft
                 key=lambda r: r["at"])
-            out[key] = {"body": pr["body"], "reviews": reviews, "findings": []}
+            shots = [c["body"] for c in pr["comments"]["nodes"]
+                     if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
+            out[key] = {"body": pr["body"], "reviews": reviews, "findings": [],
+                        "moved": moved(shots[-1]) if shots else None}
             last += [(key, r) for r in reviews
                      if r["round"] and (bot(r["who"]) or r["who"] == author)][-1:]
         for at in range(0, len(last), 10):
@@ -199,24 +203,7 @@ class GitHub:
                 out[key]["findings"] = [
                     {**said, "who": r["who"], "at": r["at"], "path": c["path"], "url": c["url"]}
                     for c in found["comments"]["nodes"] if (said := finding(c["body"]))]
-        self._pictures(prs, out)
         return out
-
-    def _pictures(self, prs: dict, out: dict) -> None:
-        """Note in `out` what CI's screenshot comment says moved. Read last, and `partly` where
-        it can't be: only pictures wait for it."""
-        def ci(pr: dict) -> list[str]: return [
-            c["body"] for c in pr["comments"]["nodes"]
-            if c["body"].startswith(CI_SHOTS) and bot(_login(c["author"]))]
-        long = [k for k in out if prs[k]["comments"]["pageInfo"]["hasNextPage"] and not ci(prs[k])]
-        try:
-            rest = self._whole(long, "", _COMMENTS, 10)
-        except _UnreadError:
-            rest = {}
-        for key, said in out.items():
-            shots = ci(rest.get(key, prs[key]))
-            said |= {"moved": moved(shots[-1]) if shots else None,
-                     "partly": key in long and key not in rest}
 
     def _row(self, key: tuple[str, int], pr: dict) -> dict:
         tip = ([c["commit"] for c in pr["commits"]["nodes"]] or [{}])[-1]
