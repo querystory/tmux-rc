@@ -189,14 +189,19 @@ def test_check_warns_while_an_account_animates(tmp_path, monkeypatch, capsys, st
     config.mkdir()
     (config / ".claude.json").write_text('{"oauthAccount": {"accountUuid": "u-side"}}')
     (config / "settings.json").write_text(json.dumps({"prefersReducedMotion": still}))
-    codex = tmp_path / ".codex"  # signed in through the OS keyring: no auth.json
-    codex.mkdir()
-    (codex / "config.toml").write_text("[tui]\nanimations = false\nwhimsy = false\n" * still)
-    monkeypatch.setattr(accounts, "_codex_status", lambda config: config == codex)
+    codex, filed = tmp_path / ".codex", tmp_path / ".codex-file"  # .codex: the OS keyring
+    for d in (codex, filed):
+        d.mkdir()
+        (d / "config.toml").write_text("[tui]\nanimations = false\nwhimsy = false\n" * still)
+    (filed / "auth.json").write_text("{}")
+    asked = []
+    monkeypatch.setattr(accounts, "_codex_status",
+                        lambda config: asked.append(config) or config == codex)
     hooks.check()
     out = capsys.readouterr().out
-    for config in (".claude-side", ".codex"):
+    for config in (".claude-side", ".codex", ".codex-file"):
         assert (f"WARN     ~/{config} has animations on" in out) != still
+    assert asked == ([] if still else [codex])  # auth.json already says signed in
     assert not (tmp_path / "state").exists()  # it only looks
 
 

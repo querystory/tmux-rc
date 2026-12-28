@@ -132,7 +132,8 @@ def check() -> int:
         print("WARN     agy leaves Google One AI credits unused on its personal login: set "
               f'"useG1Credits": true in {google_quota.settings()}')
     animated = {Path(c): p for c, p in accounts.in_home().items() if animations.on(p, c)}
-    codex_says = accounts.codex_logins([c for c, p in animated.items() if p == "codex"])
+    codex_says = accounts.codex_logins([c for c, p in animated.items()
+                                         if p == "codex" and not (c / "auth.json").exists()])
     for config, provider in animated.items():
         if accounts.identity(provider, config, codex_says.get(config, False)):
             print(f"WARN     {accounts.tilde(str(config))} has animations on, which can cost "
