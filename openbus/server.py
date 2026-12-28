@@ -1002,8 +1002,8 @@ async def get_usage(past: float = 0):
 
 
 def _local_usage(usage, past: float) -> list[dict]:
-    """This machine's meters. A spent agy login's carries its way on: the launcher that signs
-    agy in by gcloud ADC, if one is set up."""
+    """The meters on this machine. A spent agy login's carries its way on: the launcher that
+    signs agy in by gcloud ADC, if one is set up."""
     first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
     adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
     return [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
