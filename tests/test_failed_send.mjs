@@ -71,11 +71,14 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
 // folder mid-rewrite) is asked again, and the message goes to the To chip's pane once it answers,
 // rather than waiting to be sent again. Meanwhile an edit, a screenshot toggled, a pick (even one
 // that fails) or leaving drops the send, till a fresh tap; an answer naming another pane moves the
-// chip; no pane for ten tries offers the picker; a daemon that stays down releases Send; a page
+// chip; no pane for ten tries offers the picker; a daemon that stays down, or a refusal at once,
+// releases Send; a page
 // gone for ten tries hides the box. Nothing goes in any of those.
 const down = { status: 503, json: { detail: "the daemon is starting; try again" } }, none = { json: { pane: null, about: "Re scratch x: " } };
 const CHECKS = {
   "": [[down, none], "Sent", 3],
+  "connection dropped": [["abort", none], "Sent", 3],
+  refused: [[{ status: 403, json: { detail: "not yours" } }], "Could not check where this page goes. Your message is kept: send again.", 1],
   moved: [[down, none], "This page was moved: check the To chip, then send again.", 3],
   edited: [[down, none], "Sent", 3],
   "screenshot toggled": [[down, none], "Sent", 3],
@@ -100,7 +103,7 @@ for (const [kind, [answers, said, lookups]] of Object.entries(CHECKS)) demoTest(
       if (route.request().method() === "PUT") return route.fulfill({ status: 500, json: { detail: "the move failed" } });
       if (asked === 0 && drop) await held; // Send's first answer waits for what drops it
       const answer = asked !== null && answers[asked++];
-      if (answer) return route.fulfill(answer);
+      if (answer) return answer === "abort" ? route.abort() : route.fulfill(answer);
       const json = await (await route.fetch()).json();
       return route.fulfill({ json: asked && kind === "moved" ? { ...json, pane: other.pane_id, birth: other.birth } : json });
     }));
@@ -134,7 +137,7 @@ for (const [kind, [answers, said, lookups]] of Object.entries(CHECKS)) demoTest(
     assert.equal(composed.length, 0);
     if (kind === "moved") assert.equal(await page.inputValue("#viewer-move"), `${other.pane_id}@${other.birth}`);
     if (kind === "no pane") assert.equal(await page.inputValue("#viewer-move"), ""); // Choose a pane
-    if (kind === "down") assert.equal(await page.getAttribute("#viewer-send", "aria-disabled"), "false");
+    if (kind === "down" || kind === "refused") assert.equal(await page.getAttribute("#viewer-send", "aria-disabled"), "false");
   } else {
     assert.deepEqual(composed.map((r) => r.url()), [`${api.base}/api/panes/${encodeURIComponent(to)}/compose`]);
     assert.match(composed[0].postDataBuffer().toString(), kind === "edited" ? /, please/ : /Use the stepped one/); // the edit, sent
