@@ -257,6 +257,27 @@ def test_a_replay_loads_no_env_file():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
+def test_the_digest_takes_only_its_own_stated_rates(monkeypatch):
+    from scripts import digest
+    monkeypatch.setattr(digest, "load_dotenv", lambda *_a: None)
+    monkeypatch.setattr(llm, "_IN_PER_M", None)
+    monkeypatch.setattr(llm, "_OUT_PER_M", None)
+    monkeypatch.setenv("TMUXRC_GEMINI_MODEL", "")
+    monkeypatch.setenv("TMUXRC_DIGEST_MODEL", "example-digest")
+    for v in ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_NO_LLM",
+              "TMUXRC_LLM_TIMEOUT_MS"):  # and restored after the one it sets
+        monkeypatch.delenv(v, raising=False)
+
+    def digest_rates(**entry):
+        monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
+            {"label": "x", "model": "example-digest", "backend": "vertex-chat", **entry}]))
+        digest.model()
+        return llm._IN_PER_M, llm._OUT_PER_M
+    assert digest_rates() == (None, None)  # Gemini 2.5's guess is no price of its own
+    assert digest_rates(rates={"text_in": 2}) == (2, None)
+    assert digest_rates(backend="anthropic", rates={"text_in": 7, "text_out": 9}) == (2, None)
+
+
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):
     monkeypatch.setattr(llm, "_COMPAT_IN_PER_M", 2)  # and no output price
     monkeypatch.setattr(llm, "_COMPAT_OUT_PER_M", 0)
@@ -377,7 +398,9 @@ def test_a_cut_off_replay_reply_is_billed_and_not_acted_on(monkeypatch):
     class Client:
         async def post(self, *_a, **_k):
             return SimpleNamespace(raise_for_status=lambda: None, json=lambda: {
-                "status": "incomplete", "output": [], "usage": {
+                "status": "incomplete", "output": [{  # a cut-off call is never made
+                    "type": "function_call", "call_id": "c1", "name": "send", "arguments": "{}"}],
+                "usage": {
                     "input_tokens": 100, "output_tokens": 40,
                     "input_tokens_details": {"cached_tokens": 30}}})
 
@@ -389,6 +412,8 @@ def test_a_cut_off_replay_reply_is_billed_and_not_acted_on(monkeypatch):
             seen.append(ev)
             if ev.kind == "turn_complete":
                 return seen
-    usage, reply, _ = asyncio.run(turn())
+    seen = asyncio.run(turn())
+    assert [ev.kind for ev in seen] == ["usage", "transcript", "turn_complete"]
+    usage, reply, _ = seen
     assert usage.usage == (70, 40, 0, 0, 30, 0)
     assert reply.text == live_chat._FAILED

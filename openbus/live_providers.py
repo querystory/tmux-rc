@@ -39,7 +39,7 @@ _NEEDS = {
     "openai": ("OPENAI_API_KEY",),
     "azure-openai": ("AZURE_OPENAI_API_KEY", "AZURE_OPENAI_ENDPOINT"),
     "vertex-chat": ("GOOGLE_CLOUD_PROJECT|GEMINI_API_KEY",),  # either: llm._client() takes both
-    "anthropic": ("ANTHROPIC_API_KEY",),
+    "anthropic": ("ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN",),  # either: its SDK takes both
 }
 _BACKEND_NAME = {
     "vertex": "Vertex",

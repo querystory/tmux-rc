@@ -134,8 +134,8 @@ def test_version_lists_offered_labels_with_hints(monkeypatch):
         {"label": "Gemini 3 Flash", "hint": "Vertex · $0.5/$3 per 1M text", "text": True},
         {"label": "Gemini 3.1", "hint": "No credentials: set GEMINI_API_KEY", "text": False,
          "unavailable": True},
-        {"label": "Claude Sonnet 5.5", "hint": "No credentials: set ANTHROPIC_API_KEY",
-         "text": True, "unavailable": True},
+        {"label": "Claude Sonnet 5.5", "hint": "No credentials: set ANTHROPIC_API_KEY or "
+         "ANTHROPIC_AUTH_TOKEN", "text": True, "unavailable": True},
     ]
 
 

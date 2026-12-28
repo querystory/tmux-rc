@@ -74,7 +74,8 @@ def main(argv=None) -> None:
         ap.error(f"no metrics log at {path}")
     with path.open(errors="replace") as lines:  # streamed: the ledger only grows
         days, per, unpriced = costs(lines, a.days, time.time())
-    print(f"{path}, last {a.days:g} days: recorded usage, not Gemini's cache storage\n")
+    print(f"{path}, last {a.days:g} days: recorded usage; not Gemini's cache storage nor "
+          "Claude's cache-write surcharge\n")
     print(f"{'kind':<14}{'days':>6}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
     for kind, (n, c, seen) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
         print(f"{kind:<14}{seen:>6.1f}{n / seen:>11.0f}{c / n * 1000:>12.3f}"
@@ -92,7 +93,8 @@ def main(argv=None) -> None:
         if a.like not in per:
             ap.error(f"no {a.like!r} calls in the window; kinds: {', '.join(sorted(per))}")
         if a.like in unpriced:
-            ap.error(f"{a.like!r} has unpriced calls in the window: its cost per call is short")
+            ap.error(f"{a.like!r} has unpriced calls in the window: "
+                     "its cost per call is unreliable")
         n, c, _ = per[a.like]
         print(f"\nnew feature at {a.calls_per_day:g} calls/day, priced like {a.like}: "
               f"${c / n * a.calls_per_day * DAYS_PER_MONTH:.2f}/month")

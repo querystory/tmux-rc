@@ -23,7 +23,6 @@ any case fails — usable in CI to gate a model bump.
 from __future__ import annotations
 
 import argparse
-import os
 
 from openbus import llm, tmux
 from openbus.classify import classify
@@ -69,16 +68,11 @@ def _pane(cmd: str) -> tmux.Pane:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--model", help="override TMUXRC_GEMINI_MODEL for this run")
     ap.add_argument("--live", action="store_true",
                     help="also classify the current tmux panes as a real-world sanity pass")
     args = ap.parse_args()
     require_eval_env()
-    if args.model:
-        os.environ["TMUXRC_GEMINI_MODEL"] = args.model
-    # Read AFTER the override — llm._MODEL is import-time, so report what will actually run.
-    model = os.environ.get("TMUXRC_GEMINI_MODEL", "gemini-3.1-flash-lite")
-    print(f"model: {model}\n")
+    print(f"model: {llm._MODEL}\n")  # noqa: SLF001 - read at import: TMUXRC_GEMINI_MODEL picks it
 
     real_llm = lambda system, text: llm.classify_text(system, text)  # noqa: E731
     failures = 0
