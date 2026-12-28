@@ -642,7 +642,10 @@ function app({
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
     request,
-    notice: (value, _ms, action) => { notices.push(value); actions.push(action); },
+    notice: (value, _ms, action) => {
+      const [said, act] = Array.isArray(value) ? value.at(-1) : [value, action];
+      notices.push(said); actions.push(act);
+    },
     render: () => context.updateComposer(),
     location: { hash: "#pane=%257" }, ending: new Map(),
     navigate: (id, view, options) => navigations.push([id, view, { ...options }]),
