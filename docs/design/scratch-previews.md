@@ -96,7 +96,7 @@ leaves the list, and a spent Restore offer leaves the dashboard. Without a page 
 spent offer goes Back to where Restore was opened, unless something is ahead of it in
 history, when it too turns into the dashboard in place so Forward still leads on. A browser
 without the Navigation API can't say what is ahead of an entry it went back or forward to,
-so there a spent offer reached that way always turns into the dashboard. The browser's own
+so there a spent offer on such an entry always turns into the dashboard. The browser's own
 Back does the same, after undoing any links followed inside the page.
 
 What the view beneath asks for itself (a pane's terminal stream, activity and report, pull
