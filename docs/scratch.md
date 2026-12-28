@@ -293,7 +293,9 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   searched once. A page is never searched for while it is being updated: the reviser's
   mentions would be taken for its author's, and the latest-started session to mention the
   folder wins (an agent that maps everyone's work mentions every folder). The mark is read
-  as the search starts, and an answer is dropped if `meta.json` changed since. A search after an
+  as the search starts, and an answer is dropped if `meta.json` changed since; an agent's edit
+  landing in the instant the answer is saved (agents take no lock) can still be overwritten,
+  as with every generated field. A search after an
   update can still take a reviser active when the page appeared for its author, as the
   mentions it finds are not dated. An update follows
   the pane named with its `updating` mark while an agent runs there and that pane can
