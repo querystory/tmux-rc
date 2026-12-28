@@ -692,7 +692,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #find .search-clear svg { width: 15px; height: 15px; }
 /* The filter: a bordered button the box's height; on, it is tinted and counts its filters. */
 #side-list { flex: none; padding-bottom: 8px; font-size: 13px; }
-#side-list + .empty { flex: none; padding: 16px; font-size: 13px; }
+#side-list + #found + .empty { flex: none; padding: 16px; font-size: 13px; }
 /* The Sessions title's counts, muted (green is the +'s): the panes beside the title, and the
    sub-agents with the eye that says whether those are listed, right-aligned just left of the +.
    They give way, so the + never moves. */
