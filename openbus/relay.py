@@ -29,7 +29,9 @@ def message(lines: Sequence[str], said: object, sees: object = (),
         raise RelayError("sees is a list of names")
     known = {name.casefold(): name for name in map(_flat, names)}
     seen = [known[name] for name in (_flat(name).casefold() for name in sees) if name in known]
-    words = "\n".join(map(_flat, lines[marks.index(said):]))
+    # A line that opens on a space goes on from the one before.
+    words = "".join((" " if line[:1].isspace() else "\n") + _flat(line)
+                    for line in lines[marks.index(said):]).strip()
     return f'From the user (via voice): "{words}"' + (
         f" [the assistant sees: {', '.join(seen)}]" if seen else "")
 

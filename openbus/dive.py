@@ -651,8 +651,9 @@ class Dive:
         """A caption, on the end of its speaker's line; both may be talking at once. What comes
         after a request's end is a line below it, and asks for it anew. So are the user's next words
         once a message is typed or asked for, but never the rest of a word."""
-        new = new or (who == "User" and words[:1].isspace()
-                      and len(self.speech()) in (self.upto, self.passed[1]))
+        if who == "User" and self.spoken and words[:1].isspace():
+            began = len(self.speech()) - len(self.spoken[-1][1])
+            new = new or began < max(self.upto, self.passed[1])
         if who == "User" and words.strip():
             self.said_at, self.spoke = at or self.said_at + 1, time.monotonic()
         since = itertools.takewhile(lambda line: line[0], reversed(self.past))

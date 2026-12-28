@@ -189,19 +189,20 @@ async def main():
         d.heard("User", "tell refunds to see openbus/", new=True)
         again = {"do": "type", "ref": box, "said": f"u{len(d.spoken)}", "told": "tell refunds"}
         await d.run([again])
-        d.heard("User", "dive.py, and could it be shorter", new=False)
+        for words in ("dive.py", ", and", " could it be shorter"):
+            d.heard("User", words, new=False)
         await tap(d, '''document.querySelector('#reply-form [aria-label="Send message"]')''')
         await asyncio.sleep(0.5)
         assert len(out["typed"]) == 2, out
         d.spoke, d.order = 0, (None, d.said_at)
         held = await d.run([again, {"do": "click", "name": "Send message"}])
         assert "tapped Cancel" in held["reason"], held
-        assert "openbus/dive.py, and" in out["cards"].pop()
+        assert "openbus/dive.py, and could it be shorter" in out["cards"].pop()
         # Words that follow it are a line of their own, to pass on alone; the rest of one is not.
         await d.run([{**again, "told": "tell refunds"}])
         d.heard("User", " then rest", new=False)
         assert [words for _, words in d.spoken[-2:]] == [
-            "tell refunds to see openbus/dive.py, and could it be shorter", " then rest"]
+            " could it be shorter", " then rest"]
         await d.run([{"do": "type", "ref": box, "text": ""}])
         # A Send that sends nothing, as when the app finds why not, is told.
         await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
