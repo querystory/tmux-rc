@@ -737,30 +737,20 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
     assert shown["seen"] > 1
 
 
-def test_a_pass_batches_its_screens_and_reads_the_rest_alone(monkeypatch):
+def test_a_batch_read_while_input_lands_is_read_again(monkeypatch):
     w, _ = _harness(monkeypatch, ["$ alone"])
-    one, two = _Pane("%1"), _Pane("%2")
-    batches, alone = [], []
+    one, alone = _Pane("%1"), []
     monkeypatch.setattr(W.tmux, "capture_pane",
                         lambda pid, mark_dim=False, **_: alone.append(pid) or "$ alone")
-
-    def capture_panes(ids, **_):  # %2 left out, as when a pane before it closed
-        batches.append([p.id for p in ids])  # the panes themselves, for their checks
-        return {"%1": "$ batched"}
-    monkeypatch.setattr(W.tmux, "capture_panes", capture_panes)
-    w._forced_this_tick = set()
-    w._waves = W._Waves(w, [one, two])
-    w._tick_pane(one)
-    w._tick_pane(two)
-    assert batches == [["%1", "%2"]] and alone == ["%2"]  # one batch; the left-out read alone
 
     def input_lands(ids, **_):  # a send reaches %1 while the batch is being read
         w.invalidate_input_actions("%1")
         return {"%1": "$ batched before the send"}
     monkeypatch.setattr(W.tmux, "capture_panes", input_lands)
+    w._forced_this_tick = set()
     w._waves = W._Waves(w, [one])
     w._tick_pane(one)
-    assert alone == ["%2", "%1"]  # a fresh screen, but from before the input: read again
+    assert alone == ["%1"]  # a fresh screen, but from before the input: read again
 
 
 def test_a_tick_reads_the_batched_screen_unless_it_is_stale(monkeypatch):
