@@ -487,7 +487,7 @@ check stay low (1/3 here), because the case also requires the user's complaint t
 the relay, which is separate work. Dropping the "being worked on" line also made the backend
 more willing to send a report that named no window to an idle window sharing a word with it
 (a private case: 4/15 runs, from 0/9). `unnamed_report_is_offered` rebuilds that; it asks
-first in 4/6 runs on the old prompt, 1/6 without the fix and 6/6 with targeting rule 5 now
+first in 4/6 runs on the old prompt, 1/6 without the fix and 6/6 with the targeting rule for a different window's work now
 saying a window picked by topic alone always gets the offer first (the private case 9/9).
 
 ## Session report (`research/eval/report/`)
