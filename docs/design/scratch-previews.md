@@ -128,10 +128,10 @@ which can be undone.
 
 **The daemon keeps the gallery drawn, and saved.** Drawing it means finding who made each
 of hundreds of pages, seconds of work, so the daemon draws it ahead of any visit, again
-only when what it shows changes. Each drawn page is saved beside tmux-rc's state, so the
+when what it shows changes and every five minutes for what it cannot see change. Each drawn page is saved beside tmux-rc's state, so the
 first visit after a restart doesn't wait for the first draw either. The saved copy is
 served only under the same tmux server, since another one reuses the pane ids its cards
-link. For those seconds it may be stale; the fresh draw changes the tag (below), so an open
+link; otherwise that first visit waits for the draw. For those seconds it may be stale; the fresh draw changes the tag (below), so an open
 copy reloads to it.
 
 **The open gallery checks for changes, by image.** A gallery left open used to miss a
