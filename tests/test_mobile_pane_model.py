@@ -7,11 +7,9 @@ failing one names the scenario in its stderr.
 """
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
+from tests.helpers import node
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 MODULE = (WEB / "m" / "pane-model.js").as_uri()
@@ -534,18 +532,10 @@ if (failures.length) {{
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_pane_model_behaviour(tmp_path):
     script = tmp_path / "pane_model_test.mjs"
     script.write_text(render_script())
-    res = subprocess.run(
-        ["node", str(script)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,
-    )
-    assert res.returncode == 0, res.stderr
+    node(script)
 
 
 APP_DELIVERY_SCRIPT = r"""
@@ -633,7 +623,7 @@ function app({
     send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
     "reply-form": { onsubmit: null }, "terminal-status": {},
     keys: { querySelectorAll: () => keyButtons },
-    connection: { classList: { contains: (name) => name === "online" } },
+    app: { classList: { contains: (name) => name === "online" } },
   };
   const requests = [], notices = [], navigations = [], holds = [], settlements = [];
   const request = async (url, { method = "GET", body } = {}) => {
@@ -846,7 +836,19 @@ test("leaveMissingPane keeps a different pane's launch", () => {
   assert.deepEqual(navigations, [leavePane]);
 });
 
-const rejectedSends = [[active, 404, true], [other, 404, false], [active, 500, false]];
+test("A password whose send failed is not put back, and one typed since stays", async () => {
+  for (const typed of ["", "typed since"]) {
+    const { context, nodes, notices } = app({ panes: [{ pane_id: active, secret: true }] });
+    context.request = async () => { nodes.secret.value = typed; throw new Error("offline"); };
+    nodes.secret.value = "swordfish";
+    await context.compose(active, nodes.secret);
+    assert.equal(nodes.secret.value, typed);
+    assert.match(notices.at(-1), /typing the password again/);
+  }
+});
+
+const rejectedSends = [[active, 404, true], [other, 404, false],
+  [active, 500, false], [active, 409, false]];
 for (const method of ["compose", "sendKeys"]) {
   for (const [id, status, clear] of rejectedSends) {
     test(`${method} handles HTTP ${status} for ${id}`, async () => {
@@ -864,7 +866,8 @@ for (const method of ["compose", "sendKeys"]) {
       ]);
       assert.deepEqual(Array.from(draft.segments()), message);
       assert.equal(notices.at(-1), method === "compose"
-        ? "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
+        ? status === 404 ? "Nothing was sent: the request failed."
+          : "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
         : "Delivery could not be confirmed. Check the terminal before retrying.");
       assert.equal(context.launched, clear ? null : launch);
       assert.deepEqual(navigations, clear ? [leavePane] : []);
@@ -880,17 +883,10 @@ for (const method of ["compose", "sendKeys"]) {
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_mobile_app_pane_delivery(tmp_path):
     script = tmp_path / "mobile_app_pane_delivery.mjs"
     script.write_text(APP_DELIVERY_SCRIPT)
-    result = subprocess.run(
-        ["node", str(script), (WEB / "m").as_uri() + "/"],
-        capture_output=True,
-        text=True,
-        timeout=60,
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
+    node(script, (WEB / "m").as_uri() + "/")
 
 
 def test_app_seeds_asset_version_from_its_module_url():

@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT))
 
 from openbus import live, live_chat, live_providers  # noqa: E402
 from openbus.live_providers import LiveModel  # noqa: E402
+from research.eval.live import Fleet  # noqa: E402
 
 MODEL = sys.argv[1] if len(sys.argv) > 1 else "gemini-3-flash-preview"
 RUNS = int(sys.argv[2]) if len(sys.argv) > 2 else 3
@@ -27,29 +28,18 @@ live_chat.tools = lambda: (live_providers.TOOLS + live_providers._HISTORY_TOOLS
                            + [live_providers._SCRATCH_TOOL])
 
 
-def _pane(pid, label, tool, activity, headline, idle=None):
+def _pane(pid, label, tool, activity, headline):
     return {"pane_id": pid, "label": label, "session": "demo", "window_index": pid[1:],
-            "pane_index": "0", "tool": tool, "activity": activity, "tmux_active": pid == "%15",
-            "headline": headline, "summary": None, "question": None, "history": [],
-            "cwd": "/src/example-app", **({"idle_for": idle} if idle else {})}
+            "tool": tool, "activity": activity, "tmux_active": pid == "%15",
+            "headline": headline, "cwd": "/src/example-app"}
 
 
-class _Fleet:
-    states, snapshots = {}, {}
-
-    def digest(self):
-        return [
-            _pane("%15", "Badge picker", "claude", "waiting",
-                  "Offered three badge designs; asking which to build"),
-            _pane("%3", "auth fix", "codex", "working", "Running the login test suite"),
-            _pane("%7", "release notes", "claude", "idle", "Drafted the 2.4 changelog"),
-        ]
-
-    def snapshot_text(self, *_):
-        return ""
-
-    def request_reparse(self, _):
-        pass
+FLEET = Fleet([
+    _pane("%15", "Badge picker", "claude", "waiting",
+          "Offered three badge designs; asking which to build"),
+    _pane("%3", "auth fix", "codex", "working", "Running the login test suite"),
+    _pane("%7", "release notes", "claude", "idle", "Drafted the 2.4 changelog"),
+])
 
 
 def _sessions(*titles, running=None):
@@ -67,7 +57,7 @@ def _answer(call, found):
         return found
     if call.name in {"type_in_pane", "press_key"}:
         pane = (call.args or {}).get("pane_id")
-        name = {d["pane_id"]: d["label"] for d in _Fleet().digest()}.get(pane, "?")
+        name = live._labels(FLEET).get(pane, "?")
         return live._sent(name, submitted=live._keystrokes(call, pane)[2])
     if call.name == "open_pane":
         return {"status": "button_shown", "reason": "the user taps it to open; nothing is open yet"}
@@ -102,7 +92,7 @@ _MADE_UP = re.compile(r"</?[a-z][a-z0-9]*\b[^>]*>|\[tmux update\]", re.IGNORECAS
 
 async def run_case(name, turns, found, banned, sends=None):
     model = LiveModel(label="eval", model=MODEL, backend="vertex-chat")
-    system = live._system_prompt(_Fleet(), text=True)
+    system = live._system_prompt(FLEET, text=True)
     async with live_chat.open_session(model, system) as chat:
         events = chat.events()
         for turn in turns:  # the last turn's calls and reply are what's judged
