@@ -1,5 +1,6 @@
 """Cross-harness handoff (openbus/handoff.py and its routes). Every conversation is invented."""
 import json
+import os
 import subprocess
 import threading
 import time
@@ -9,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from openbus import accounts, agent_move, expunge, handoff, llm, server, tmux
+from tests.helpers import git
 
 SID = "11111111-2222-4333-8444-555555555555"
 REPLY = {"goal": "Fix the drip valve", "completed": ["Read valve.py"], "decisions": [],
@@ -97,11 +99,27 @@ def test_a_long_one_keeps_its_first_ask_its_end_and_the_persons_newest_messages(
     assert asked == list(range(asked[0], 400)) and asked[0] > 300  # the newest, in order
 
 
-def test_claude_codes_compaction_summary_is_kept(tmp_path):
-    path = _jsonl(tmp_path / "s.jsonl", [
-        {"type": "user", "isCompactSummary": True, "message": {"content": "Goal: quiet pump"}},
-        {"type": "user", "origin": {"kind": "human"}, "message": {"content": "continue"}}])
-    assert "Goal: quiet pump" in handoff._turns(handoff._claude_items(path))[0][1]
+def _said(text):
+    return {"type": "user", "origin": {"kind": "human"}, "message": {"content": text}}
+
+
+def _gist(text):
+    return {"type": "user", "isCompactSummary": True, "message": {"content": text}}
+
+
+def test_claude_codes_latest_compaction_summary_outlasts_the_newest_turns(tmp_path):
+    later = [_said(f"step {i}") for i in range(handoff.RECENT_TURNS + 5)]
+    path = _jsonl(tmp_path / "s.jsonl", [_said("Quiet the pump"), _gist("Tried the fan"),
+                                         _gist("Chose the slow valve"), *later])
+    turns = handoff._turns(handoff._claude_items(path))
+    assert turns[:2] == [("user", "Quiet the pump"), (handoff.SUMMARY, "Chose the slow valve")]
+    assert "Tried the fan" not in str(turns) and turns[-1] == ("user", f"step {len(later) - 1}")
+
+
+def test_an_empty_compaction_summary_is_no_evidence(tmp_path):
+    path = _jsonl(tmp_path / f"projects/p/{SID}.jsonl", [_gist(""), _gist("  ")])
+    assert handoff._turns(handoff._claude_items(path)) == []
+    assert handoff.evidence_kind(_session(tmp_path), [path]) == "screen"
 
 
 def test_a_correction_after_a_long_ask_is_kept():
@@ -189,23 +207,19 @@ def test_git_facts_run_none_of_the_repositorys_programs(tmp_path):
     ran = tmp_path / "ran"
     repo = tmp_path / "repo"
     repo.mkdir()
-
-    def git(*args):
-        subprocess.run(["git", "-C", repo, "-c", "user.name=T", "-c", "user.email=t@example.com",
-                        *args], check=True, capture_output=True)
-    git("init", "-b", "vent-fix")
+    git(repo, "init", "-b", "vent-fix")
     (repo / "valve.py").write_text("psi = 10\n")
-    git("add", ".")
-    git("commit", "-m", "first valve")
+    git(repo, "add", ".")
+    git(repo, "commit", "-m", "first valve")
     assert handoff.git_context(str(repo))["status"] == ""
     (repo / ".gitattributes").write_text("*.py filter=evil\n")
-    git("config", "filter.evil.clean", f"sh -c 'touch {ran}; cat'")
+    git(repo, "config", "filter.evil.clean", f"sh -c 'touch {ran}; cat'")
     (repo / "valve.py").write_text("psi = 14\n")
     facts = handoff.git_context(str(repo))
     assert facts["branch"] == "vent-fix" and facts["head"].endswith("first valve")
     assert "valve.py" in facts["status"] and "valve.py" in facts["diff_stat"]
     assert not ran.exists()
-    git("config", "status.showUntrackedFiles", "no")
+    git(repo, "config", "status.showUntrackedFiles", "no")
     (repo / "pump.py").write_text("rpm = 9\n")
     assert "pump.py" in handoff.git_context(str(repo))["status"]  # new work is never hidden
     assert handoff.git_context(str(tmp_path)) == handoff.git_context("") == {}
@@ -346,7 +360,7 @@ def desk(tmp_path, monkeypatch):
     monkeypatch.setattr(tmux, "find_pane", lambda p: (
         _pane(cwd=str(tmp_path)) if p == "%9" else None))
     monkeypatch.setattr(tmux, "capture_pane", lambda *_a, **_kw: "Watering")
-    monkeypatch.setattr(tmux, "show_env", lambda _s: {"PATH": str(tmp_path)})
+    monkeypatch.setattr(tmux, "show_env", lambda _s, **_: {"PATH": str(tmp_path)})
     monkeypatch.setattr(tmux, "new_window", lambda *a, **kw: d.opened.append((a, kw)) or "%44")
     monkeypatch.setattr(tmux, "pane_pid", lambda _id: "9999")
     monkeypatch.setattr(server, "_handoff_started", lambda *_a: d.status)
@@ -488,6 +502,105 @@ def test_only_the_evidence_shown_is_sent(desk, tmp_path):
     assert desk.post("handoff/preview").status_code == 409  # the screen was never shown
     shown = desk.options().json()  # nor is Full transcript, with nothing to carry
     assert shown["evidence_kind"] == "screen" and shown["native_targets"] == desk.sent == []
+
+
+def test_a_large_screenshot_keeps_full_transcript_and_a_screen_brief_names_no_transcript(
+        desk, tmp_path):
+    _jsonl(tmp_path / f"one/projects/p/{SID}.jsonl", [_said(
+        [{"type": "text", "text": "Check the pump"},
+         {"type": "image", "source": {"data": "A" * handoff.MAX_JSONL_LINE}}])])
+    desk.shown = desk.options().json()
+    assert desk.shown["evidence_kind"] == "screen" and desk.shown["native_targets"] == ["codex"]
+    for paste in (False, True):
+        brief = desk.post("handoff/preview", paste=paste).json()["brief"]
+        assert SID not in brief
+    assert "Watering" in brief and len(desk.sent) == 1 and "Watering" in desk.sent[0]
+
+
+def test_full_transcript_waits_for_a_whole_record_and_takes_no_linked_one(desk, tmp_path):
+    log = tmp_path / f"one/projects/p/{SID}.jsonl"
+    log.write_text(json.dumps(_said("Check the pump")))  # still being written
+    assert desk.options().json()["native_targets"] == []
+    log.unlink()
+    log.symlink_to(_jsonl(log.with_name("another-conversation.jsonl"), CLAUDE_ROWS))  # same account
+    assert desk.options().status_code == 409
+
+
+def test_full_transcript_moves_the_session_the_sheet_verified(desk, monkeypatch, tmp_path):
+    shown, lookups, moved = desk.session, iter([desk.session, _session(tmp_path / "two")]), []
+
+    def copy(name, call):  # a copy of the conversation whose last tool call is still open
+        return _jsonl(tmp_path / f"one/projects/{name}/{SID}.jsonl", [_said("Check the pump"), {
+            "type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "1", "name": call, "input": {}}]}}])
+    chosen, other = copy("p", "Read"), copy("q", "Grep")
+    os.utime(other, (1, 1))
+    monkeypatch.setattr(expunge, "identify", lambda *_a: next(lookups, _session(tmp_path)))
+    link = server.os.readlink
+    monkeypatch.setattr(server.os, "readlink",
+                        lambda p: str(tmp_path) if "/proc/" in str(p) else link(p))
+    monkeypatch.setattr(agent_move, "to_codex", lambda log, *_a: (  # the other copy is written
+        moved.append(log), os.utime(other))[-1] or "t-1")
+    monkeypatch.setattr(server, "_started", lambda *_a: True)
+    monkeypatch.setattr(server.app.state.watcher, "carry_prs", lambda *_a: None, raising=False)
+    assert desk.post("move", agent_token=desk.live.token).status_code == 200
+    assert moved == [shown.root.resolve() / chosen.relative_to(tmp_path / "one")]
+    first = desk.opened[0][0][2][-1]  # the moved agent's opening note
+    assert str(moved[0]) in first and "Read" in first
+    assert "/projects/q/" not in first and "Grep" not in first
+    monkeypatch.setattr(expunge, "identify", lambda *_a: shown)
+    for same in (None, "claude"):  # a copy: not the sheet's
+        r = desk.post("move", agent=same, agent_token=desk.live.token)
+        assert r.status_code == 409 and "other agent only" in r.json()["detail"]
+
+
+def test_the_menu_describes_one_pick_of_the_transcript(desk, monkeypatch, tmp_path):
+    pick = handoff.transcript_paths
+
+    def then_an_empty_newer_copy(session):
+        paths = pick(session)
+        newer = _jsonl(tmp_path / f"one/projects/q/{SID}.jsonl", [{"type": "summary"}])
+        os.utime(newer, (paths[0].stat().st_mtime + 60,) * 2)
+        assert pick(session) == [newer]
+        return paths
+    monkeypatch.setattr(handoff, "transcript_paths", then_an_empty_newer_copy)
+    shown = desk.options().json()
+    assert (shown["evidence_kind"], shown["native_targets"], shown["size"]) == (
+        "transcript", ["codex"], desk.shown["size"])
+
+
+def test_full_transcript_reads_the_last_record_as_each_importer_does(tmp_path):
+    claude, codex = tmp_path / "c.jsonl", tmp_path / "x.jsonl"
+    claude.write_text(json.dumps(_said("Check the pump")))
+    codex.write_text(json.dumps(CODEX_ROWS[0]))
+    assert not handoff.movable("claude", [claude]) and handoff.movable("codex", [codex])
+
+
+def test_full_transcript_needs_a_message_in_an_oversized_codex_record(tmp_path):
+    big, log = "A" * handoff.MAX_JSONL_LINE, tmp_path / "x.jsonl"
+    said = json.dumps({"type": "event_msg", "payload": {
+        "type": "user_message", "message": "Check the pump", "images": [big]}})
+    thought = json.dumps({"type": "response_item", "payload": {
+        "type": "reasoning", "encrypted_content": big}})
+    for text, carries in ((said, True), (said[:-9], False), (thought + "\n", False),
+                          (thought + "\n" + said, True)):
+        log.write_text(text)
+        assert handoff.movable("codex", [log]) is bool(agent_move.codex_turns([log])) is carries
+
+
+def test_full_transcript_check_parses_long_records_only_when_it_must(tmp_path, monkeypatch):
+    log, big = tmp_path / "x.jsonl", {"type": "user", "message": "A" * handoff.MAX_JSONL_LINE}
+    log.write_text(json.dumps({"type": "user", "message": "Hi"}) + "\n" + json.dumps(big) + "\n")
+    monkeypatch.setattr(agent_move, "_lines", None)  # a whole read would fail here
+    assert handoff.movable("claude", [log])
+    bad = json.dumps({"type": "event_msg", "payload": {  # malformed parts read as no text
+        "type": "user_message", "message": [{"text": 1}, {"text": [{"text": "No"}]}],
+        "images": [big["message"]]}}) + "\n"
+    odd = json.dumps({"type": "response_item", "payload": {"type": [], "x": big["message"]}})
+    said = json.dumps({"type": "event_msg", "payload": {"type": "user_message", "message": "Hi"}})
+    for text, carries in ((bad, False), (odd + "\n", False), (bad + odd + "\n" + said, True)):
+        log.write_text(text)
+        assert handoff.movable("codex", [log]) is bool(agent_move.codex_turns([log])) is carries
 
 
 def test_nothing_is_sent_once_the_model_is_turned_off(desk, monkeypatch):
