@@ -438,15 +438,16 @@ def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
     written with (a PR link, "owner/name#N"), stopping once that is `repo`. A first look takes
     the last _RECORDS records; the next goes on where it ended, so each record is read once,
     and no look reads more than _CAP. None when it can't tell: unreadable, a record with the
-    number broken or not yet whole, or records out of this look's reach."""
+    number broken or not yet whole, or records out of reach ("?" marks those skipped for good:
+    a broken one, one over _CAP, or a first look the cap cut short)."""
     want = str(number).encode()
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
             seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
             if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
-                pos, data, unsure = _tail(f, size)
-                names = frozenset()
+                pos, data, short = _tail(f, size)
+                names, unsure = frozenset({"?"} if short else ()), False
             else:
                 f.seek(pos)
                 data = f.read(_CAP)
@@ -470,7 +471,7 @@ def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
     else:
         unsure |= want in rest  # still being written
         if not lines and len(rest) == _CAP:
-            pos, unsure = pos + _CAP, True  # a record over _CAP alone is skipped
+            pos, names = pos + _CAP, names | {"?"}  # a record over _CAP alone is skipped
     with _named_lock:
         _named.pop((path, number), None)  # to the end: the one looked for longest ago goes first
         if len(_named) >= 1024:
@@ -486,7 +487,8 @@ def _tail(f, size: int) -> tuple[int, bytes, bool]:
     while len(buf) < min(size, _CAP) and lines <= _RECORDS:
         step = min(size, _CAP) - len(buf)
         f.seek(size - len(buf) - min(step, 1 << 20))
-        block = f.read(min(step, 1 << 20))
+        if not (block := f.read(min(step, 1 << 20))):  # cut short while being read
+            break
         buf, lines = block + buf, lines + block.count(b"\n")
     end = len(buf) - 1  # before the last record's own line break
     for _ in range(_RECORDS):

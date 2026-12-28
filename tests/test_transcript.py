@@ -329,6 +329,12 @@ def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     monkeypatch.setattr(transcript, "_RECORDS", 2)  # a screenshot is one, and no words
     assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is False  # long ago
     assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
+    cap = transcript._CAP
+    monkeypatch.setattr(transcript, "_CAP", 200)  # the screenshot alone is past the cap
+    transcript._named.clear()
+    assert [transcript.mentions(_pane("7"), SID, 418, GARDEN) for _ in "ab"] == [None, None]
+    monkeypatch.setattr(transcript, "_CAP", cap)
+    transcript._named.clear()
     old = path.with_suffix("") / "subagents/agent-a.jsonl"
     old.parent.mkdir(parents=True)
     old.write_text(_line("PR 9"))
