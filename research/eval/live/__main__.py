@@ -146,6 +146,11 @@ def _invalid(every: list) -> str | None:
             return f"case {name!r}: needs a name of its own"
         if not isinstance(c.get("turns"), list) or not c["turns"]:
             return f"case {name}: needs a list of turns"
+        own = c.get("panes", [])
+        if not (isinstance(own, list) and all(isinstance(p, dict) and words(p.get("pane_id"))
+                                              for p in own)):
+            return f"case {name}: panes must be a list of panes, each with a pane_id"
+        known = panes | {p["pane_id"] for p in own}  # a case's own panes replay too
         for n, t in enumerate(c["turns"], 1):
             where = f"case {name}, turn {n}"
             if not isinstance(t, dict) or not words(t.get("say")):
@@ -160,13 +165,16 @@ def _invalid(every: list) -> str | None:
                 return f"{where}: sends must be a count or [min, max]"
             if extra := set(t) - _CHECKS - {"say", "sends"}:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
+            snoozes = t.get("snoozes", {})
+            if not (isinstance(snoozes, dict) and set(snoozes) <= known
+                    and all(h is None or count(h) for h in snoozes.values())):
+                return f"{where}: snoozes must map the replay's windows to hours or null"
             for key in _CHECKS & set(t) - {"snoozes"}:  # a {pane: hours} map, not a list
                 if key in ("sent", "to") and not t[key] and (sends if count(sends) else sends[0]):
                     return f"{where}: {key} needs an entry when the turn must send"
                 if not (isinstance(t[key], list) and all(map(words, t[key]))):
                     return f"{where}: {key} must be a list of strings"
-                own = {p.get("pane_id") for p in c.get("panes", ()) if isinstance(p, dict)}
-                if key == "to" and set(t[key]) - panes - own:  # a case's own panes replay too
+                if key == "to" and set(t[key]) - known:
                     return f"{where}: to names a window the replay fleet lacks"
     return None
 
