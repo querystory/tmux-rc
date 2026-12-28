@@ -113,3 +113,34 @@ test("an open page says it is being updated until it is done, its agent stops or
     await page.close();
   });
 });
+
+// A reload the page asks for (a placeholder's, again and again; an updating page's offer, once) waits
+// while a message is being written in the viewer's box: a fresh frame took the box's focus mid-word.
+// Once the box is left empty, it reloads.
+for (const [kind, ask] of [["placeholder", "setInterval(() => parent.postMessage({ reload: true }, '*'), 500)"],
+  ["offer", "setTimeout(() => parent.postMessage({ reload: 'offer' }, '*'), 300)"]]) {
+  test(`a ${kind} reload waits for the message being written`, { skip: !demo && "no Playwright" }, async (t) => {
+    const api = await demo.startDemo();
+    t.after(() => api.close());
+    const page = await api.open(demo.WIDE, "light", "#view=scratch&open=/scratch/t/r.html", undefined, async (p) => {
+      await p.route("**/scratch/t/r.html", (route) => route.fulfill({ contentType: "text/html", body: `<script>${ask}</script>R`,
+        headers: { "content-security-policy": "sandbox allow-scripts; connect-src 'none'" } })); // as openbus/scratch.py serves it
+      await p.route("**/api/scratch/t/pane*", (route) => route.fulfill({ json: { pane: "%1", birth: null, about: "From t:" } })); // the demo fleet's first claude pane
+      await p.route("**/api/scratch/t/version*", (route) => route.fulfill({ json: { version: "same" } })); // its files unchanged
+    });
+    await page.evaluate(() => { const auto = document.getElementById("viewer-auto"); auto.checked = true; auto.dispatchEvent(new Event("change")); });
+    const box = page.locator("#viewer-reply");
+    await box.waitFor();
+    const frame = () => page.evaluate(() => { const f = document.querySelector("#scratch-viewer iframe"); return (f.tag ??= Math.random()); });
+    await box.click(); await page.keyboard.type("hel");
+    const typing = await frame();
+    await page.waitForTimeout(1500);
+    await page.keyboard.type("lo");
+    assert.equal(await frame(), typing);
+    assert.equal(await box.textContent(), "hello");
+    assert.equal(await page.evaluate(() => document.activeElement.id), "viewer-reply");
+    await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace");
+    await page.evaluate(() => document.activeElement.blur());
+    await page.waitForFunction((tag) => document.querySelector("#scratch-viewer iframe").tag !== tag, typing, { timeout: 15000 });
+  });
+}

@@ -1050,7 +1050,7 @@ async function checkUpdate() {
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
   if (!version) return; // no answer
   paintPublish(answer);
-  if (!$("viewer-reload").hidden) return; // an update already shown
+  if (!$("viewer-reload").hidden) return paintUpdate(true); // an update already shown, which Auto-reload takes once no message is being written
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }
 setInterval(checkUpdate, 5000);
