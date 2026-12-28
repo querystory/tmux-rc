@@ -9,15 +9,15 @@ const source = html.slice(html.indexOf("let asking ="), html.indexOf("setInterva
 function gallery(spread = 0) { // spread: a pinch under way
   const asks = [], at = { now: 1e6, reloads: 0 };
   class Image { constructor() { asks.push(this); } }
-  const check = new Function("Image", "Date", "document", "location", "box", "root", "archived", "spread", `${source}; return check;`)(
+  const [check, later] = new Function("Image", "Date", "document", "location", "box", "root", "archived", "spread", `let later = false; ${source}; return [check, () => later];`)(
     Image, { now: () => at.now }, { visibilityState: "visible" }, { reload: () => at.reloads++ }, { value: "" }, { classList: { contains: () => false } }, false, spread);
-  return { asks, at, check };
+  return { asks, at, check, later };
 }
 
 test("a change found mid-pinch waits for the pinch to end", () => {
-  const { asks, at, check } = gallery(140);
+  const { asks, at, check, later } = gallery(140);
   check(); asks[0].onload();
-  assert.equal(at.reloads, 0);
+  assert.deepEqual([at.reloads, later()], [0, true]); // queued: the pinch's end reloads
 });
 
 test("one check at a time, given up on after a minute, whose late answer still reloads", () => {

@@ -145,7 +145,7 @@ const check = () => { if (document.visibilityState !== "visible" || asking && Da
   const img = asking = new Image(); asked = Date.now();
   const answered = () => asking === img && !(asking = null);
   img.onerror = answered;
-  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || spread || location.reload(); }; // however late, it changed (and not mid-pinch)
+  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || (spread ? later = true : location.reload()); }; // however late, it changed (mid-pinch: once it ends)
   img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);
@@ -219,11 +219,11 @@ show(kept("view") || (hash.has("list") ? "list" : "grid")); // big thumbnails fi
 const cards = document.getElementById("cards"), back = document.querySelector(".find-back"), phone = matchMedia("(max-width: 599px) and (pointer: coarse)");
 let shown = 2, spread = 0, later = false; // later: a reload asked for mid-pinch
 const across = (n) => { shown = n; cards.classList.toggle("c1", n === 1); cards.classList.toggle("c3", n === 3); };
-across(+kept("across") || 2);
+across([1, 3].includes(+kept("across")) ? +kept("across") : 2);
 const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 // Only a pinch the grid takes holds a cancelable move listener, so scrolling never waits on this page's script.
 // Every touch is heard, so a finger landing anywhere ends a pinch.
-const move = (e) => { if (e.touches.length !== 2) return;
+const move = (e) => { if (e.touches.length !== 2 || !apart(e.touches)) return; // two fingers at one point measure nothing
   e.preventDefault();
   const steps = Math.trunc(Math.log(apart(e.touches) / spread) / Math.log(4 / 3)), n = Math.min(3, Math.max(1, shown - steps)); // every third crossed, however few events carried it
   if (steps) { if (n !== shown) { across(n); keep("across", n); } spread *= (4 / 3) ** steps; } }; // past the thresholds crossed, at the limit too, so a reversal counts
