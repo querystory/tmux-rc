@@ -290,8 +290,8 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   session was active when the folder appeared and mentioned its path, and writes the
   answer into `meta.json` as `"agent_session"`, marked generated, so each folder is
   searched once. A page is never searched for while it is being updated: the reviser's
-  mentions would be taken for its author's, and the latest is whoever last mentioned the
-  folder (an agent that maps everyone's work mentions every folder). It follows its author
+  mentions would be taken for its author's, and the latest-started session to mention the
+  folder wins (an agent that maps everyone's work mentions every folder). It follows its author
   while that session runs in a pane, and otherwise the agent pane named with the `updating`
   mark when that pane can vouch for itself (below). The pane named in `meta.json` stands only until the session is found, or when nobody can say
   where it runs (no agent-history), and never for Codex: its shared app server stamps

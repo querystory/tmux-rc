@@ -563,12 +563,13 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
     # Codex session a made the page and revises it now from %44, but its daemon named %6,
     # and the latest transcript to mention the folder is Claude's c in %9, reading it: a's
     # pane has it. A new page its daemon named is searched for among Codex sessions only,
-    # though %6 runs Claude now; one whose pane id was dealt to Codex after it is not. An
+    # though %6 runs Claude now or its pane has closed; one whose pane id was dealt to Codex
+    # after it is not. An
     # update with no author is not searched, and %6 does not stand for its reviser.
     searched = []
     monkeypatch.setattr(agent_history, "writers", lambda _p, d, codex=(): searched.append(
         (sorted(d), codex)) or {"page": {"session_id": "c"}})
-    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%6"})
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%6", "%8"})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
         "a": {"session_id": "a", "harness": "codex", "running": {"harness": "codex"}},
         "c": {"session_id": "c", "harness": "claude", "running": {"tmux_pane": "%9"}}})
@@ -576,6 +577,7 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
                                             "updating": "the intro"})
     _folder(tmp_path, "fresh", time.time(), {"pane": "%6"})
     _folder(tmp_path, "old", 1000, {"pane": "%7"})  # this test's process began long after
+    _folder(tmp_path, "closed", time.time(), {"pane": "%8"})  # its daemon outlived the pane
     _folder(tmp_path, "redone", time.time(), {"pane": "%6", "updating": "all of it"})
     states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"},
               {"pane_id": "%9", "tool": "claude", "session": "s"},
@@ -584,7 +586,7 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
     pane_of = lambda e: {"a": "%44", "c": "%9"}[e["session_id"]]  # noqa: E731
     items, _ = _resolved(tmp_path, states, pane_of=pane_of)
     assert (items["page"]["pane"], items["page"]["state"]) == ("%44", "working")
-    assert searched == [(["fresh", "old"], {"fresh"})]
+    assert searched == [(["closed", "fresh", "old"], {"closed", "fresh"})]
     assert (items["redone"]["pane"], items["redone"]["state"]) == (None, "working")
     assert scratch.bar(tmp_path, "page", states, pane_of)[0] == "Updating"  # its bar too
     assert [p["href"] for p in scratch.made_by(tmp_path, "%44", states, [], pane_of)] == ["page/"]
@@ -595,6 +597,15 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
     # The agent in %29 revises a page whose author a has exited, naming its own pane; a Codex
     # session in %9 that maps everyone's work mentioned the folder later: it stays in %29.
     # Author b, who began an update in %30 and left it for a shell, is followed to %31.
+    # A search that ends as an update begins saves nothing: it may have found the reviser.
+    def writers(_p, _d, _codex=()):
+        meta = tmp_path / "new" / "meta.json"
+        meta.write_text(json.dumps({**json.loads(meta.read_text()), "updating": "it"}))
+        return {"new": {"session_id": "c"}}
+    _folder(tmp_path, "new", time.time(), {"pane": "%29"})
+    monkeypatch.setattr(agent_history, "writers", writers)
+    scratch._writers(scratch.items(tmp_path), wait=True)
+    assert "agent_session" not in json.loads((tmp_path / "new" / "meta.json").read_text())
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
         "a": {"session_id": "a", "harness": "claude"},
@@ -604,6 +615,7 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
                                             "updating": "the intro"})
     _folder(tmp_path, "left", time.time(), {"pane": "%30", "agent_session": "b",
                                             "updating": "the end"})
+    _folder(tmp_path, "shell", time.time(), {"pane": "%30", "updating": "the start"})
     states = [{"pane_id": "%29", "tool": "antigravity", "session": "s", "activity": "running"},
               {"pane_id": "%9", "tool": "codex", "session": "s"},
               {"pane_id": "%30", "tool": "shell", "session": "s"},
@@ -612,6 +624,7 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
                          pane_of=lambda e: e.get("running", {}).get("tmux_pane"))
     assert (items["page"]["pane"], items["page"]["state"]) == ("%29", "working")
     assert (items["left"]["pane"], items["left"]["state"]) == ("%31", "working")
+    assert not items["shell"]["sure"]  # no author known: the shell %30 takes no reply
 
 
 def test_one_find_lists_scratch_and_none_means_an_empty_gallery(tmp_path, monkeypatch):
