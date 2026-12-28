@@ -407,27 +407,31 @@ _HEX = frozenset(string.hexdigits.encode())
 # holds only the conversation's latest turns, so its own words are there; one long session's
 # whole transcript ran to 819 MB, and reading it per link froze the daemon.
 _TAIL = 1 << 20
-_FILES = 8  # a long session's hundreds of subagent files: the newest hold the screen's turns
+_WORKERS = 8  # of a long session's hundreds of subagent files, the newest hold the screen's turns
 
 
 def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
     """Whether the recent conversation of `session`, a Claude or Codex one, names `repo`'s PR
-    `number` in its newest files, a Claude subagent's included (a background agent writes only
-    there): with that repository, or as a bare number no other repository is written with (a
-    "#4" beside another repo's PR 4 link is that one's). None when no transcript of it can be
-    read. An agent's status line is never written there, so a number only that shows is
-    nowhere in it."""
+    `number`, its newest subagents' included (a background agent writes only there): with that
+    repository, or as a bare number no other repository is written with (a "#4" beside another
+    repo's PR 4 link is that one's). None when no transcript of it can be read. An agent's
+    status line is never written there, so a number only that shows is nowhere in it."""
     claude = _home(pane, "claude") / "projects"
     codex, rollout = _home(pane, "codex"), f"rollout-*-{session}*.jsonl"
-    files = [*claude.glob(f"*/{session}.jsonl"), *claude.glob(f"*/{session}/subagents/**/*.jsonl"),
-             *(codex / "sessions").glob(f"*/*/*/{rollout}"),
-             *(codex / "archived_sessions").glob(rollout)]
-    files.sort(key=lambda p: _stamp(p)[0], reverse=True)
-    read = [_names(path, number) for path in files[:_FILES]]
-    names = set().union(*filter(None, read))
-    if repo.lower() in names or names == {""}:
+    workers = sorted(claude.glob(f"*/{session}/subagents/**/*.jsonl"),
+                     key=lambda p: _stamp(p)[0], reverse=True)
+    files = [*claude.glob(f"*/{session}.jsonl"), *(codex / "sessions").glob(f"*/*/*/{rollout}"),
+             *(codex / "archived_sessions").glob(rollout), *workers[:_WORKERS]]
+    names, unread = set(), False
+    for path in files:
+        found = _names(path, number)
+        if found is not None and repo.lower() in found:
+            return True
+        names |= found or set()
+        unread |= found is None
+    if names == {""}:
         return True
-    return False if names or (files and None not in read) else None
+    return False if names or (files and not unread) else None
 
 
 def _names(path: Path, number: int) -> frozenset[str] | None:
@@ -439,14 +443,13 @@ def _names(path: Path, number: int) -> frozenset[str] | None:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
             seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
             if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
-                pos, names = max(0, size - _TAIL), frozenset()
-                f.seek(pos)
-                pos += len(f.readline()) if pos else 0  # from the first whole line
+                pos, names = max(0, size - _TAIL), frozenset()  # mid-record: its end counts
             f.seek(pos)
             while chunk := f.read(1 << 24) + f.readline():
                 whole = chunk[:chunk.rfind(b"\n") + 1]  # the last line may still be being written
                 if _alone(whole, str(number).encode()):
-                    text = whole.decode(errors="replace").replace("\\n", "\n")
+                    # JSON escapes decoded, so a link after an escaped quote is still one
+                    text = whole.decode("unicode_escape", errors="replace")
                     names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
                                     if int(m[3]) == number)}
                 pos += len(whole)

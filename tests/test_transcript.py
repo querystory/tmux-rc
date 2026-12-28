@@ -279,6 +279,7 @@ def test_a_number_another_repository_is_named_with_is_that_ones(homes):
             (["review #4 next", "opened PR #4"], True),
             (["seed-swap PR #4 is in", "example-org/garden#4 too"], True),
             (["see\nhttps://github.com/example-org/seed-swap/pull/4", "and #4"], False),
+            (["see \u201chttps://github.com/example-org/seed-swap/pull/4\u201d", "#4"], False),
             (["https://github.com/example-org/garden/pull/4/files", "and seed-swap#4"], True)):
         transcript._named.clear()
         path.write_text("".join(map(_line, lines)))
@@ -320,8 +321,11 @@ def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     old.parent.mkdir(parents=True)
     old.write_text(_line("PR 9"))
     os.utime(old, (1, 1))
-    monkeypatch.setattr(transcript, "_FILES", 1)  # only the newest file
+    new = old.with_name("agent-b.jsonl")
+    new.write_text(_line("plan the beds"))
+    monkeypatch.setattr(transcript, "_WORKERS", 1)  # the transcript, and the newest subagent's
     assert transcript.mentions(_pane("7"), SID, 9, GARDEN) is False
+    assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
 
 
 def test_a_full_memory_of_missing_numbers_drops_only_the_oldest(homes, monkeypatch):
