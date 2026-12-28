@@ -726,11 +726,15 @@ def _ground_visible_fields(
         # is on screen only exactly (a login code differs by case or a dash), as a hidden
         # target or as text the terminal wrapped, and in the conversation: a URL in the
         # unsent draft or the footer below the input box is no offer. A hyperlink goes with
-        # its label as the screen shows it, so two opaque URLs stay told apart.
+        # its label as the screen shows it (each wrapped row's piece), so two opaque URLs
+        # stay told apart.
         said = _below_turn(visible, 0)
-        above = [next((m[0] for m in _LINK_TARGET_RE.finditer(said)
-                       if m[0].endswith(f"]({link['href']})")), link["href"])
-                 for link in _links(result) if _quoted(link["href"], said, url=True)
+        def shown(href):
+            label = " ".join(m[1] for m in _LINK_TARGET_RE.finditer(said)
+                             if m[0].endswith(f"]({href})"))
+            return f"[{label}]({href})" if label else href
+        above = [shown(link["href"]) for link in _links(result)
+                 if _quoted(link["href"], said, url=True)
                  and not _quoted(link["href"], superseded, url=True)]
         evidence = (f"[Links on screen above the agent's last message; put one in \"links\" "
                     f"only if that message still points the user to it: {' '.join(above)}]\n"

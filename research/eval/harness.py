@@ -46,6 +46,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 from openbus import classify as classify_mod
 from openbus import tmux
@@ -370,12 +371,17 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         ))[:3] if isinstance(links, list) else []
         if missing := [href for href in expected.get("links", []) if href.rstrip("/") not in hrefs]:
             diffs.append(f"links: missing {missing!r}")
-        # A withdrawn URL counts anywhere in the list, its scheme in any case.
-        every = {link["href"].strip().rstrip("/").casefold() for link in links
+        # A withdrawn URL counts anywhere in the list, its scheme and host in any case (the
+        # rest is case-sensitive: a fresh code may differ from the old one only in case).
+        def site_folded(url):
+            parts = urlsplit(url.strip())
+            return parts._replace(scheme=parts.scheme.lower(),
+                                  netloc=parts.netloc.lower()).geturl().rstrip("/")
+        every = {site_folded(link["href"]) for link in links
                  if isinstance(link, dict) and isinstance(link.get("href"), str)
                  } if isinstance(links, list) else set()
         if offered := [href for href in expected.get("links_exclude", [])
-                       if href.rstrip("/").casefold() in every]:
+                       if site_folded(href) in every]:
             diffs.append(f"links: offered {offered!r}")
     for k, got in presence.items():
         c, e = bool(got), bool(expected.get(k))

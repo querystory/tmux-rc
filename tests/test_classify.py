@@ -2507,7 +2507,7 @@ def test_superseded_ask_link_is_the_rereads_to_keep():
     first = [{"href": ["x"]}, {"href": 3}, {"text": "https://old.example.com/x", "href": KILN_URL}]
     assert _handed_on(capture, links=first, kept=[{"href": ["x"]}, SIGN_IN]) == (
         KILN_URL, [SIGN_IN])
-    capture = _kiln_screen(f"{_ASK} [fresh sign-in]({KILN_URL})", _NEWEST)
+    capture = _kiln_screen(f"{_ASK} [fresh]({KILN_URL})\n  [sign-in]({KILN_URL})", _NEWEST)
     assert _handed_on(capture, links=first)[0] == f"[fresh sign-in]({KILN_URL})"
 
 

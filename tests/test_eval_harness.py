@@ -157,8 +157,10 @@ def test_links_require_each_expected_url_whole():
         assert not score_structured(malformed, want)[0]
     banned = {"links_exclude": want["links"]}
     assert score_structured({"links": [whole["links"][0]]}, banned)[0]
-    for offered in (whole, hidden, {"links": [{"href": want["links"][0].upper()}]}):
+    loud = want["links"][0].replace("https://auth.example", "HTTPS://AUTH.EXAMPLE")
+    for offered in (whole, hidden, {"links": [{"href": loud}]}):
         assert not score_structured(offered, banned)[0]
+    assert score_structured({"links": [{"href": want["links"][0].upper()}]}, banned)[0]
 
 
 def test_copyable_texts_pin_the_exact_payload():
