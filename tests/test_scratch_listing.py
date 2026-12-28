@@ -353,15 +353,12 @@ def test_indexed_walks_the_index_again_only_for_an_entry_not_where_it_was(tmp_pa
     assert len(walks) == 3
     assert agent_history.indexed(["sub"])["sub"]["entry"] == str(index / "codex/c/sub.md")
     assert len(walks) == 3
-    stamp = iter(range(1, 9))  # a new parent dir stamps its harness dir, however coarse the clock
-    def new_parent() -> None:
-        os.utime(index / "codex", (next(stamp), next(stamp)))  # whole seconds apart
     _entry(index, "codex", "sub", "/copy", when, when, parent="d")  # a copy, under a new parent
-    new_parent()
+    os.utime(index / "codex", (2, 2))  # what a new parent dir does, however coarse the clock
     assert {e["source"] for e in agent_history._entries(only={"sub"})} == {"/none", "/copy"}
     assert len(walks) == 4
     _entry(index, "codex", "other", "/none", when, when, parent="e")
-    new_parent()
+    os.utime(index / "codex", (4, 4))
     assert {e["source"] for e in agent_history._entries(only={"sub"})} == {"/none", "/copy"}
     assert len(walks) == 5
     _entry(index, "codex", "sub", "/again", when, when, parent="e")  # into a dir already there
