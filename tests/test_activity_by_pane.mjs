@@ -48,7 +48,7 @@ test("a row focused by a click becomes the one tab stop", { skip: !demo && "no P
   } finally { await api.close(); }
 });
 
-demoTest("a focused row the rebuild drops hands focus and the tab stop to the first row", async (api) => {
+demoTest("a focused row the rebuild drops hands focus and the tab stop to the first row, or the slider", async (api) => {
   const page = await api.open({ width: 1440, height: 900 }, "light", "#view=panes");
   await page.waitForSelector("#dash-page .af-row");
   const tool = await page.evaluate(() => {
@@ -59,6 +59,8 @@ demoTest("a focused row the rebuild drops hands focus and the tab stop to the fi
   await page.evaluate((t) => { location.hash = `view=panes&agent=${t}`; }, tool);
   await page.waitForFunction(() => document.activeElement.dataset.row === "0");
   assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("#dash-page .af-row")].flatMap((n) => n.tabIndex ? [] : [n.dataset.row])), ["0"]);
+  await page.evaluate(() => { location.hash = "view=panes&agent=none-such"; }); // no row left: the slider takes it
+  await page.waitForFunction(() => document.activeElement.className === "af-range");
 });
 
 test("leaving the view focuses By pane, though the card had folded to its strip", { skip: !demo && "no Playwright" }, async () => {
