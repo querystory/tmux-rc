@@ -881,12 +881,18 @@ def test_a_page_whose_meta_json_is_a_link_loop_is_still_searched_for(tmp_path, m
 def test_a_panes_pages_ask_once_where_sessions_run(tmp_path, monkeypatch, fails):
     """A liveness scan can take seconds to fail: resolve asks for none made_by asked for,
     a writer known only in memory included (a pending page's, its author), never one of an
-    earlier update."""
-    asked = []
-    monkeypatch.setattr(agent_history, "get_many", lambda ids: asked.append(ids) or (
-        None if fails else {sid: {"session_id": sid, "running": {"tmux_pane": "%9"}}
-                            for sid in ids}))
-    monkeypatch.setattr(agent_history, "indexed", lambda _ids: {})
+    earlier update, and one found meanwhile joins at the next ask."""
+    asked, indexed = [], []
+
+    def get_many(ids):
+        asked.append(ids)
+        scratch._found[late] = "s9"  # another ask's search ends meanwhile: joins at the next
+        return None if fails else {sid: {"session_id": sid, "running": {"tmux_pane": "%9"}}
+                                   for sid in ids}
+    monkeypatch.setattr(agent_history, "get_many", get_many)
+    monkeypatch.setattr(agent_history, "indexed", lambda ids: indexed.extend(ids) or {})
+    _folder(tmp_path, "late", time.time() - 20, {"pane": "%4"})
+    late = scratch._key(scratch.read(tmp_path, tmp_path / "late"))
     _folder(tmp_path, "mine", time.time() - 60, {"pane": "%9", "agent_session": "s1"})
     _folder(tmp_path, "revised", time.time() - 90, {  # its reviser's while updating
         "pane": "%9", "agent_session": "s0", "updating": "the chart"})
@@ -902,14 +908,15 @@ def test_a_panes_pages_ask_once_where_sessions_run(tmp_path, monkeypatch, fails)
     hrefs = ["rebuilt/"] * (not fails) + ["mine/", "revised/"]
     assert [m["href"] for m in made] == hrefs
     assert asked == [["s1", "s2", "s4"]]
+    assert "s9" not in indexed
     # With the watcher's listing in memory, every folder is taken from it, none read again.
     listing = scratch.items(tmp_path, fresh=True)
     monkeypatch.setattr(scratch, "_active_index", lambda _root: SimpleNamespace(
         try_listing=lambda: listing))
     monkeypatch.setattr(scratch, "makers", None)
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert [m["href"] for m in made] == hrefs
-    assert asked[1:] == [["s1", "s2", "s4"]]
+    assert [m["href"] for m in made] == ["late/"] * (not fails) + hrefs
+    assert asked[1:] == [["s1", "s2", "s4", "s9"]]
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
