@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import uuid
+from contextlib import suppress
 from pathlib import Path
 from shlex import quote
 
@@ -33,6 +34,16 @@ class _NoLoginShell:
         return subprocess.run(argv, *args, **kwargs)
 
 
+def _node_itself(found):
+    """The node a version manager's shim `found` runs, or `found` if it can't say."""
+    with suppress(OSError, subprocess.SubprocessError):
+        said = subprocess.run([found, "-p", "process.execPath"], capture_output=True, text=True,
+                              timeout=30, check=False).stdout.splitlines()
+        if said and os.access(said[-1], os.X_OK):  # last: a NODE_OPTIONS preload may print first
+            return said[-1]
+    return found
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _stubs(tmp_path_factory):
     """Stand before the real programs, for everything a test starts, whatever environment the
@@ -50,8 +61,7 @@ def _stubs(tmp_path_factory):
             "node": "", "python3": ""}.items():
         if real := sys.executable if name == "python3" else shutil.which(name):
             if name == "node":  # a version manager's shim needs the PATH dropped below
-                real = subprocess.run([real, "-p", "process.execPath"], capture_output=True,
-                                      text=True, check=False, timeout=30).stdout.strip() or real
+                real = _node_itself(real)
             executable(bin_dir / name, f'#!/bin/sh\n{first}\nexec {quote(real)} "$@"\n')
     with pytest.MonkeyPatch.context() as patch:
         patch.setenv("PATH", os.pathsep.join([str(bin_dir), "/usr/bin", "/bin"]))
