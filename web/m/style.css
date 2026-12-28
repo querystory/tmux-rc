@@ -516,7 +516,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 .dive:not([hidden]) { position: relative; flex: none; height: min(46dvh, 460px); overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--line); touch-action: none; user-select: none; -webkit-user-select: none; }
 .dive.full:not([hidden]) { position: fixed; inset: 0; z-index: 5; height: auto; border: 0; border-radius: 0; }
 .dive canvas { display: block; transform-origin: 0 0; }
-#voice-dialog.diving .voice-kinds, #voice-dialog.diving #voice-compose { display: none; }
+#voice-dialog.diving #launch-kind, #voice-dialog.diving #voice-compose { display: none; }
 .dive-pointer { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border: 3px solid var(--accent); border-radius: 50%; pointer-events: none; }
 .dive-pointer.press { background: color-mix(in srgb, var(--accent) 35%, transparent); }
 @media (prefers-reduced-motion: no-preference) { .dive.moving canvas, .dive.moving .dive-pointer { transition: transform .25s ease-out; } }

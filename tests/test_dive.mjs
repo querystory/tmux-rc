@@ -42,6 +42,7 @@ async function dived(api) {
 demoTest("a phone sees where Dive acts, answers its card, takes over with a finger, and stops it", async (api) => {
   const { page, say, told } = await dived(api);
   assert.equal((await told("dive_seen")).length, 1); // so the next picture may come
+  assert.ok(await page.locator("#launch-kind").isHidden()); // the picture gets its room
   say({ type: "dive_at", x: 1000, y: 600, press: true });
   const stage = page.locator("#dive"), box = await stage.boundingBox();
   const seen = async () => { const p = await page.locator(".dive-pointer").boundingBox(); return p.x >= box.x && p.x + p.width <= box.x + box.width && p.y >= box.y && p.y + p.height <= box.y + box.height; };
