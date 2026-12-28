@@ -18,7 +18,7 @@ import time
 from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
-from urllib.parse import parse_qs, parse_qsl, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
 from starlette.responses import JSONResponse, Response
@@ -94,9 +94,10 @@ class Gate:
             body, more = body + message.get("body", b""), message.get("more_body", False)
         try:
             # What an address says beside its path: which machine acts, and that it is a file.
-            query = dict(parse_qsl(scope["query_string"].decode(), keep_blank_values=True))
-            fields = [*([("on machine", query["machine"])] if query.get("machine") else ()),
-                      *([("download", "")] if query.get("download") else ()),
+            query = parse_qs(scope["query_string"].decode(), keep_blank_values=True)
+            machine = query.get("machine", [""])[-1]
+            fields = [*([("on machine", machine)] if machine else ()),
+                      *([("download", "")] if any(query.get("download", ())) else ()),
                       *_fields(dict(scope["headers"]).get(b"content-type", b""), body)]
         except ValueError as e:
             return await answer({"detail": str(e)}, 400)
@@ -363,7 +364,8 @@ class Dive:
         if what in _VIEWS or path.startswith(_DEVICE):
             return "pretend"
         if method in ("GET", "HEAD"):  # a file has nowhere to go here, all of tmux-rc's least
-            return "refuse" if path == "/api/export" or ("download", "") in fields else "read"
+            return "refuse" if path == "/api/export" or (
+                ("download", "") in fields and path.startswith("/scratch/")) else "read"
         # A message in the very words this Dive just typed into the box (_do), which the user
         # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
         # and is asked about, as are a password, a file, and any key press.
@@ -462,6 +464,8 @@ class Dive:
             with suppress(StepError):  # a zone Chromium does not know
                 await self.cdp.call("Emulation.setTimezoneOverride", session,
                                     timezoneId=self.zone)
+        await self.cdp.call("Page.addScriptToEvaluateOnNewDocument", session,
+                            source="globalThis.inDive = true")  # for the app, wherever it goes
         await self.cdp.call("Page.addScriptToEvaluateOnNewDocument", session, source=_PAGE,
                             worldName="dive")
         await self.cdp.call("Fetch.enable", session, patterns=[{"resourceType": "Document"}])
@@ -771,7 +775,7 @@ async def _browser(exe: str, dive: Dive):
             listen = asyncio.ensure_future(dive.cdp.listen())
             work = [listen]
             try:
-                await dive._page(f"{dive.base}/m/?dive")  # noqa: SLF001
+                await dive._page(f"{dive.base}/m/")  # noqa: SLF001
                 dive.peer = await dive._page("about:blank")  # noqa: SLF001
                 await dive._run(dive.peer, _PEER.replace(  # noqa: SLF001
                     "WIDTH", str(WIDTH), 1).replace("HEIGHT", str(HEIGHT), 1))

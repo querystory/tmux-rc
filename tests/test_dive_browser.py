@@ -102,12 +102,13 @@ async def main():
         await click(d, 'button "Merge"')
         await refused('button "Send"')        # the app's own sheet
         await d.run([{"do": "key", "key": "Escape"}])
+        await click(d, "link", "tmux-rc sessions")  # which loads the app afresh
         await click(d, 'button "Settings')
+        await d._run(d.ui, "document.getElementById('export-open').scrollIntoView()")
         export = await d.run([{"do": "click", "ref": await at(d, "Export all: only from",
                                                                  "disabled")}])
         assert "greyed out" in export["reason"], export
         assert await d._run(d.ui, "fetch('/api/export').then((r) => r.status)") == 204
-        await d._run(d.ui, "document.getElementById('export-open').scrollIntoView()")
         await tap(d, "document.getElementById('export-open')")
         assert not await d._run(d.ui, "document.getElementById('export-dialog').open")
         await d.run([{"do": "key", "key": "Escape"}])
@@ -122,7 +123,8 @@ async def main():
         await click(d, "link", "refunds")
         told = await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
                              "text": "Hold until Friday\\nthen ask"},
-                            {"do": "click", "ref": await at(d, 'button "Send message"')}])
+                            {"do": "click", "ref": await at(d, 'button "Send message"',
+                                                            "disabled")}])  # until it is typed
         assert told == {"status": "ok", "steps_done": 2, "requests_done": 1}
         assert len(out["cards"]) == asked, out
         # A Send that sends nothing, as when the app finds why not, is told.
@@ -147,7 +149,7 @@ print(json.dumps(out))
     for card, words in zip(got["cards"], asked, strict=True):
         assert words in card, got
     assert got["typed"] == ["Hold until Friday\nthen ask"], got
-    assert got["at"] == "/m/"
+    assert got["at"] == "/m"
     assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]

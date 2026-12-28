@@ -145,7 +145,7 @@ def test_reads_run_as_no_one_looking_and_view_changes_only_seem_to():
     assert ran == [("GET", "/api/state", b"", True)]
     assert send("GET", "/scratch/report/?download=").json() == {"real": True}  # still a page
     ran.pop()
-    for path in ("/api/export?part=state", "/scratch/report/?download=1"):  # files
+    for path in ("/api/export?part=state", "/scratch/report/?download=1&download="):  # files
         assert send("GET", path).status_code == 204
     for path in ("/api/panes/%1/select", "/api/panes/%1/fit", "/api/push/subscribe"):
         assert send("POST", path).json()["ok"] is True
