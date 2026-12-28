@@ -132,7 +132,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     for (const d of node.querySelectorAll("details")) keep(node, d);
     node._pr = p; node._paint = () => paint(node, p, place, own); node._fold = `${place} ${p.url}`;
     node.classList.add("pr-entry");
-    const isOpen = open.has(node._fold), [ask, box] = p.head ? explainHtml(told.get(p.url) || {}, p.at, licon) : [];
+    const isOpen = open.has(node._fold), [ask, box] = p.head && p.files ? explainHtml(told.get(p.url) || {}, p.at, licon) : [];
     // Explain joins the opened line's moves (the PR view's, even with none), or else the line holding its counts and age.
     const go = !isOpen || !ask ? {} : own.acts || own.from === undefined && own.acts !== undefined ? { acts: own.acts + ask } : { from: (own.from || "") + ask };
     html(node, draw(p, isOpen, { ...own, ...go, said: box }));
