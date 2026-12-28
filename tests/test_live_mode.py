@@ -318,6 +318,16 @@ def test_a_tool_line_survives_a_name_that_is_not_utf8():
     assert ws.tools == ["read_scratch plan?: no_match"]
 
 
+def test_a_tool_line_names_a_window_given_as_a_name_or_by_its_name():
+    """read_scratch gives its page's window as {name, pane_id}: joining that whole once
+    raised TypeError and ended the call."""
+    ws = _WS()
+    for window in ("plan writer", {"name": "plan writer", "pane_id": "%42"}):
+        _run(L._history(ws, _Watcher(), _FC("read_scratch", {}), {}, {"status": "ok",
+                                                                   "window": window}))
+    assert ws.tools == ["read_scratch plan writer: ok"] * 2
+
+
 def test_a_send_to_a_window_that_closed_names_it_by_id(monkeypatch):
     """A window that closes under a send is gone from the list when its tool line goes out:
     named by its id for a reconnect, not by the error."""

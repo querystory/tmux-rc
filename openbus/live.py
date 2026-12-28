@@ -582,7 +582,9 @@ async def _history(websocket, watcher, call, rec: dict, result: dict) -> None:
     digest, pane = watcher.digest(), rec.get("pane_id") or _pane_arg(call)
     d = next((d for d in digest if d["pane_id"] == pane), None)
     asked = (call.args if isinstance(call.args, dict) else {}).get("name")
-    where = _pane_name(d, digest) if d else (result.get("pane") or result.get("window") or pane
+    window = result.get("window")  # a name, or read_scratch's page window {name, pane_id}
+    window = window.get("name") if isinstance(window, dict) else window
+    where = _pane_name(d, digest) if d else (result.get("pane") or window or pane
                                              or str(asked or "") or rec.get("detail") or "")
     text = " ".join(filter(None, (call.name, where))) + f": {result['status']}"
     await websocket.send_json({"type": "tool",  # a model-made name may not encode as UTF-8
