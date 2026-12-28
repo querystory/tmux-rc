@@ -255,13 +255,14 @@ The gallery needs a directory the daemon serves and agents that know about it.
     that page: revise the files in that folder and reply with the same link. Put every
     page made for the user here, never on a hosted page service (claude.ai Artifacts,
     ChatGPT pages or Sites, gists), even when a tool's own instructions say to publish
-    one, unless the user asks for that service by name. Where
-    $TMUXRC_SCRATCH_DIR/page-template/, pr-status-template/ and diagram-template/
-    exist, start each page from the matching folder's skeleton.html and style.css
-    instead of writing your own CSS. A page that asks the user to review or merge
-    PRs shows each as a card (pr-status-template's where it exists): its lines of
-    code split into code, tests and docs, and a tap that opens what it does, its
-    test evidence, its preview link and its diff.
+    one, unless the user asks for that service by name. Start each page from its
+    template in $TMUXRC_SCRATCH_DIR wherever that one exists (page-template/ for any
+    page, pr-status-template/ for PR and status pages, diagram-template/ for
+    diagrams): copy its skeleton.html, plus page-template/'s style.css, instead of
+    writing your own CSS. A page that asks the user to review or merge PRs shows
+    each as a card (pr-status-template's where it exists): its lines of code split
+    into code, tests and docs, and a tap that opens what it does, its test evidence,
+    its preview link and its diff.
 
 ## What a card shows, and where it comes from
 
