@@ -139,8 +139,8 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     its cwd), their env block and apiKeyHelper. Codex's: a model_provider other than
     openai, or any *_base_url, in its config.toml or a project's (in its cwd or above),
     any profile's included. A value is only compared with OFF, never kept. Settings that
-    cannot be known (passed at launch, a Codex profile, remote server or cloud task,
-    unreadable), and an unknown cwd, are not known clear."""
+    cannot be known (passed at launch, a Codex profile, folder, remote server or cloud
+    task, unreadable), and an unknown cwd, are not known clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
     argv = tmux.proc_read(agent, "cmdline").split("\0")
     try:
@@ -149,8 +149,8 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
         return True
     if tool == "codex":
         if any(a.partition("=")[0] in ("--oss", "--profile", "--config", "--remote", "--cloud",
-                                       "cloud")
-               or a.startswith(("-c", "-p")) for a in argv):  # a profile may load its own file
+                                       "cloud", "--cd")
+               or a.startswith(("-c", "-p", "-C")) for a in argv):  # a profile: its own file
             return True
         # Its home's config, and a project's in the cwd or any folder above it.
         for conf in map(partial(_read, parse=tomllib.loads), (

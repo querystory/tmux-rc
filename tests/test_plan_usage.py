@@ -268,7 +268,7 @@ def test_a_codex_custom_provider_signs_in_elsewhere(tmp_path, monkeypatch):
     (project.parent / ".codex/config.toml").write_text("")
     for flags in ("codex\0--oss\0", "codex\0-c\0k=v\0", "codex\0--config=k=v\0",
                   "codex\0--profile=x\0", "codex\0-px\0", "codex\0--remote\0h\0",
-                  "codex\0cloud\0"):
+                  "codex\0cloud\0", "codex\0-C\0/elsewhere\0", "codex\0--cd=/elsewhere\0"):
         argv[0] = flags
         assert elsewhere()
 
