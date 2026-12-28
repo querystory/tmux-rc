@@ -1045,10 +1045,11 @@ async function checkUpdate() {
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
   if (!version) return; // no answer
-  if (frame.loads < 2) text($("viewer-when"), `Updated ${ago(answer.updated)}`); // as its gallery card says it
   paintPublish(answer);
   if (!$("viewer-reload").hidden) return; // an update already shown
-  if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
+  if (viewerVersion !== null && version !== viewerVersion) return paintUpdate(true);
+  viewerVersion = version; // the page shown, so its age, as its gallery card says it (an old daemon's says none)
+  if (frame.loads < 2) text($("viewer-when"), answer.updated ? `Updated ${ago(answer.updated)}` : "");
 }
 setInterval(checkUpdate, 5000);
 // The viewer's Publish, where the host publishes (the answer's `publishing`): the gallery's own
