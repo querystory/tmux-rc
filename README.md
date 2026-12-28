@@ -540,7 +540,8 @@ classifier error and uses heuristics. Live Mode uses its own settings.
 
 The scheduled digest uses the same configured endpoint and model, and defaults to a
 600-second HTTP timeout when `TMUXRC_LLM_TIMEOUT_MS` is unset. Its Gemini-only model
-and thinking overrides apply on the legacy route. An empty `TMUXRC_LLM_API=` (or any
+and thinking overrides, and its own default model, apply on the Vertex, AI Studio and
+OpenRouter routes. An empty `TMUXRC_LLM_API=` (or any
 other blank value) leaves the Vertex, AI Studio or OpenRouter route in place.
 
 ### What it costs

@@ -6,12 +6,20 @@ from types import SimpleNamespace as Ns
 
 import httpx
 import pytest
+from fastapi import WebSocketDisconnect
 
 from openbus import gpt_live as G
 from openbus import handoff, live_chat, llm, llm_compatible, quick_read
 from openbus import live as L
 from openbus import live_providers as P
-from tests.test_gpt_live import Browser, Connection, Watcher, Wire, typed  # noqa: F401 - a fixture
+from tests.test_gpt_live import (  # noqa: F401 - two are fixtures
+    Browser,
+    Connection,
+    Watcher,
+    Wire,
+    app,
+    typed,
+)
 from tests.test_live_chat import _Browser as ChatBrowser
 
 DIRECT = {name: {name: "example"} for name in llm_compatible._DIRECT} | {
@@ -266,7 +274,7 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
 def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypatch):
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
-    s.said("user", heard("run the check"), new=True)
+    s.said("user", heard("run the check"))
 
     async def late(_seconds, sleep=asyncio.sleep):
         await sleep(0.5)  # a busy loop wakes past both the deadline and the settling time
@@ -274,21 +282,27 @@ def test_a_request_cut_off_by_late_captions_is_asked_for_again_not_run(monkeypat
 
     async def go():
         assert await s._request(900) is None  # not settled by the deadline
-        s.said("user", heard(" in staging", at=500), new=False)  # late, and not the next one's
-        s.said("user", heard("what changed?", at=1000), new=True)
+        s.said("user", heard(" in staging", at=500))  # late, and not the next one's
+        s.said("user", heard("what changed?", at=1000))
         s.SETTLED_SECONDS = 0
         return await s._request(1900)
     assert asyncio.run(go()) == s.REQUEST + "\nUser: what changed?"
 
 
 @pytest.mark.parametrize("event", [
-    handed("d1", None), handed("d1", -1), handed("d1", float("nan")),
-    {"type": "session.input_transcript.delta", "delta": "run it"}])
-def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call(event):
-    s = relayed(Client(), [event])
-    with pytest.raises(G.ProviderError, match="voice_time_missing"):
-        asyncio.run(s.receive())
-    assert s.work.empty() and "say it again" in G.OPENROUTER_SAYS["voice_time_missing"]
+    handed("d1", None), handed("d1", -1), handed("d1", float("nan")), heard("run it", at=None)])
+def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(
+        monkeypatch, app, event):  # noqa: F811
+    """As the caller gets it. The voice's own caption without one is only left out."""
+    wire = Connection()
+    wire.events = [{"type": "session.output_transcript.delta", "delta": "Sure."}, event]
+    monkeypatch.setattr(G.websockets, "connect", lambda *_a, **_kw: wire)
+    got = []
+    with app.websocket_connect("/api/live-mode") as ws, pytest.raises(WebSocketDisconnect):
+        while True:
+            got.append(ws.receive_json())
+    assert [m["text"] for m in got if m["type"] == "transcript"] == ["Sure."]
+    assert "Start a new call and say it again" in got[-1]["message"]
 
 
 def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):

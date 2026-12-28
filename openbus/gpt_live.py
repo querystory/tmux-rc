@@ -410,14 +410,14 @@ class Session:
                 "session.output_transcript.delta",
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
-                start = event.get("start_ms", 0)
+                self.said(role, event)
+                start = event.get("start_ms") or 0
                 # Display grouping only: never use transcript timing to trigger tools.
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self.meter, role, event["delta"], new_segment=new,
                     start_ms=start, end_ms=self.caption_end[role])
-                self.said(role, event, new=new)
                 # The user speaking: the phone drops the voice it has queued beyond what it
                 # is playing now. GPT-Live stops its own speech when talked over but sends no
                 # event for it, and its docs leave the queue to the client, which played out
@@ -479,7 +479,7 @@ class Session:
         # Normal WebSocket EOF is a dropped Live session too. Never silently report a stop.
         raise ProviderError({"code": "connection_closed_without_session_closed"})
 
-    def said(self, role, event, *, new):
+    def said(self, role, event):
         """Words of the conversation: the managed backend is given them by GPT-Live itself."""
 
     def handed_off(self, event):
@@ -578,10 +578,14 @@ class Relayed(Session):
             raise ProviderError({"code": "voice_time_missing"})
         return at
 
-    def said(self, role, event, *, new):
-        start, words = self._at(event, "start_ms"), event["delta"]
+    def said(self, role, event):
+        if role == "model" and event.get("start_ms") is None:
+            return  # the voice's own words are only context
+        start = self._at(event, "start_ms")
         if start >= self.taken:  # else a straggler: its request has gone without it
-            self.dialog.append((start, role, f"\n{words}" if new else words, time.monotonic()))
+            pause = self.dialog and start - self.dialog[-1][0] > 1500
+            self.dialog.append(
+                (start, role, "\n" * bool(pause) + event["delta"], time.monotonic()))
 
     def handed_off(self, event):
         at = self._at(event, "offset_ms")
