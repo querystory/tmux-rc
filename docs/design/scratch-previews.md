@@ -103,11 +103,12 @@ its link `?bare` to stay a plain tab. The redirect names the page in the app's q
 its fragment: a browser keeps a link's own `#section` across a redirect only when the new
 address has none, and the app moves it onto the page it opens.
 
-A page in progress, or one being updated, reloads itself as it changes, in a tab of its own.
-The viewer denies script to every document after a frame's first, so that only the page it
-opened can ask to send a message. So in the viewer the reload script only says the page changed,
-and the viewer answers with a fresh frame at the page it opened, held while a message is being
-written below it, since a fresh frame takes the box's focus mid-word. That stays safe: whatever a page claims, the
+A page in progress reloads itself as it changes in a tab of its own, as does a rendered
+Markdown page being updated. The viewer denies script to every document after a frame's first,
+so that only the page it opened can ask to send a message. So in the viewer the reload script
+only says the page changed: a page landing gets a fresh frame at the page opened, and a revision
+is offered as Update available, taken at once only with Auto-reload. Either is held while a
+message is being written below it, since a fresh frame takes the box's focus mid-word. That stays safe: whatever a page claims, the
 fresh frame loads the address the viewer chose, never where the page went. Other links in the gallery still open a tab, so the gallery's frame only ever holds
 the gallery. On a phone the gallery drops the app's page head and runs under the tab bar,
 and its own filter row carries Grid/List. A strip down the left edge is kept for the
