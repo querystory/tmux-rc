@@ -1303,7 +1303,8 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     for entry, pushes in (({"text": "Continue"}, 15), ({"text": "Continue", "note": " "}, 15),
                           ({"text": "Continue", "note": "2 files"}, 16),
                           ({"text": "Continue", "note": "2 files", "selected": True}, 16),
-                          ({"text": "Continue ", "note": " 2\n   files"}, 16)):
+                          ({"text": "Continue ", "note": " 2\n   files"}, 16),
+                          ({"text": "Rename", "note": "2 files"}, 17)):
         rig.settle({**waiting(), "rewind": {"entries": [entry]}}, turn=str(entry))
         assert len(rig.payloads) == pushes
     rig.settle({**waiting(), "rewind": {"entries": 3}}, turn="bad")  # a malformed read: no crash
@@ -1420,6 +1421,9 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
         clock[0] += 60
     for tick in range(150):  # then faster than it settles, for longer than the cooldown
         rig.settle(waiting(held()), scans=1, turn=f"r{tick}")
+    # then still for longer than the cooldown, before it writes again
+    rig.settle(waiting(held()), scans=int(push.ASK_COOLDOWN_SECONDS / push.SETTLE_SECONDS) + 2,
+               turn="still")
     settle(held(), "r")
     assert len(rig.payloads) == 1
     settle(held("rm"), "t3")  # a different ask is news at once
