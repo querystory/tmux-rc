@@ -143,7 +143,9 @@ buttons went out on, unanswered,
 each change to them is sent again silently under the same tag: the phone's buttons
 answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate cap.
 A restatement that only repeats the prompt, spacing aside, is no change: the model
-drops and restores one between reads, and the body shows the prompt either way.
+drops and restores one between reads, and the body shows the prompt either way. A
+menu approval is the exception: its restatement is what vouches for its buttons, so
+losing it voids them.
 A subscription on Apple's relay gets none of these re-sends, since iOS banners every
 push and Safari shows no buttons, so it keeps the first alert's wording. That is best
 effort: an iPhone whose relay refused the first alert misses the updates too, a rare
