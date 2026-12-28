@@ -3,7 +3,7 @@
 // Needs the Makefile's Playwright (make screenshots installs it); skipped without it.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { demo as browser, shared } from "./helpers/demo.mjs";
+import { demo as browser, edit, shared } from "./helpers/demo.mjs";
 
 test("a ready PR with no session open sends nothing until one is chosen, which is kept for its repository", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
@@ -78,11 +78,12 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
 test("with a mouse, a Ready line's tick shows on hover and starts select mode; a click or shift-click then picks", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
-    const page = await demo.open(browser.WIDE, "light", "#view=prs");
+    const page = await demo.open(browser.WIDE, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).approved = { platformreleaseengineeringmaintainer: true }; }));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.ok(await line(414).locator(".pr-tick").isHidden());
     await line(414).locator("[data-pr-open]").click();
+    assert.ok(await line(414).locator(".pr-chips span").first().evaluate((s) => s.scrollWidth <= s.clientWidth)); // opened, a long login wraps whole
     await line(414).hover();
     await line(414).locator(".pr-tick").click();
     await line(414).locator(".pr-file summary").first().click(); // reading a file draws the line anew
