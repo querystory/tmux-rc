@@ -59,7 +59,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.routing import Mount
 
-from openbus import accounts, expunge, live, live_providers, restore, server, tmux
+from openbus import accounts, classify, expunge, live, live_providers, restore, server, tmux
 
 try:  # absent on a base that predates plan limits: screenshots_diff runs these scripts there
     from openbus.plan_usage import PlanUsage
@@ -83,6 +83,10 @@ def _no_tmux(args, *_a, **_kw):
 
 
 FLEET = {p["pane_id"]: p for p in demo.fleet()}
+for card in FLEET.values():  # the input row the pane read quotes, kept as classify() keeps it
+    if row := card.get("input_row"):
+        card["input_row"] = classify._row_key(row, card["pane_id"])  # noqa: SLF001
+        classify.place_input(card, tmux._ANSI.sub("", demo.capture(card)), card["pane_id"])  # noqa: SLF001
 # The add-account shots: once one opens the sign-in window, its pane joins the fleet and the
 # new account signs in a few seconds later (demo_fleet.accounts).
 SIGN_IN = demo.sign_in_pane()

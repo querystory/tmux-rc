@@ -117,7 +117,7 @@ from . import (  # noqa: E402
 )
 from .agents import AGENTS  # noqa: E402
 from .browser_security import BrowserOriginMiddleware  # noqa: E402
-from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
+from .classify import _host_tool, picker_digest, place_input, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
@@ -1278,8 +1278,9 @@ def get_snapshot(pane_id: str, snap_id: str):
 # a page that refreshes every few seconds over the tunnel. Only the rows a tile shows, each cut
 # at a width no tile reaches, and only the screens that moved since the wall's last read: `have`
 # is that read's snapshot id per pane. A POST, as the lists grow with the fleet. A tile ends at
-# the input as the open terminal rests on it: the card's `input_below` status rows are cut
-# (docs/design/live-view.md, "Resting at the input"), and a new count is a new screen.
+# the input as the open terminal rests on it (docs/design/live-view.md, "Resting at the input"):
+# the card's input row, where this snapshot shows it, and the status rows under it cut. A
+# snapshot newer than the card (a menu in its place) shows whole; a new cut is a new screen.
 SCREEN_ROWS_MAX = 60
 SCREEN_COLS = 100
 
@@ -1292,12 +1293,16 @@ class ScreensRead(BaseModel):
 
 @app.post("/api/screens")
 def screens(body: ScreensRead):
-    out, below = {}, {s.get("pane_id"): s.get("input_below") for s in app.state.watcher.states}
+    out, inputs = {}, {s.get("pane_id"): s.get("input_row") for s in app.state.watcher.states}
     for pane_id in dict.fromkeys(body.panes):
         got = app.state.watcher.screen(pane_id)
-        cut = below.get(pane_id) or 0
-        sid = got and (f"{got[0]}-{cut}" if cut else got[0])
-        if got and body.have.get(pane_id) != sid:
+        if not got:
+            continue
+        card = {"input_row": inputs.get(pane_id)}  # found again on this very screen, or no cut
+        place_input(card, got[1], pane_id)
+        cut = card.get("input_below", 0)
+        sid = f"{got[0]}-{cut}" if cut else got[0]
+        if body.have.get(pane_id) != sid:
             rows = got[1].rstrip().split("\n")
             tail = rows[:len(rows) - cut][-body.rows:]
             out[pane_id] = {"id": sid, "text": "\n".join(line[:SCREEN_COLS] for line in tail)}
