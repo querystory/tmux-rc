@@ -337,6 +337,21 @@ def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet()
     assert shot == [1]
 
 
+def test_what_still_waits_out_a_pause_as_the_call_ends_is_not_sent(monkeypatch):
+    monkeypatch.setattr(D, "QUIET_SECONDS", 0.2)
+
+    async def go(ends):
+        dive = D.Dive(None)
+        dive.heard("User", "tell it to go", new=True)
+        waits = asyncio.ensure_future(dive.unsaid(
+            ("one", dive.said_at), "%1", "go", 1, asyncio.Event().wait))
+        await asyncio.sleep(0.05)
+        dive.hung_up = ends
+        return await waits
+    assert asyncio.run(go(ends=False)) == ""
+    assert asyncio.run(go(ends=True)) == "the call has ended"
+
+
 @pytest.mark.parametrize("screens", ["xaabb", "xaabcdefghi"])  # the second never holds still
 def test_a_dive_is_ready_once_the_app_has_started_and_been_read(screens):
     dive, reads, says = D.Dive(None), [], iter(screens)

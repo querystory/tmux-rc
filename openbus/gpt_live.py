@@ -804,6 +804,8 @@ async def run_session(browser, watcher, meter, *, dive=None):
                 task.result()
         finally:
             session.closing = True
+            if dive:
+                dive.hung_up = True
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

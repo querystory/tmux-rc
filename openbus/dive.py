@@ -471,6 +471,7 @@ class Dive:
         self.again = ""  # the user's words that ask for one of those again, as a step quotes them
         self.late: set[asyncio.Future] = set()
         self.say = None  # tells the voice what came late
+        self.hung_up = False  # the call has ended, and its page is about to
         self.by_hand = False  # the user's own tap, not a step, is what asks now
         self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
         self.typed_for = ""  # the run of the agent whose page that was
@@ -624,6 +625,8 @@ class Dive:
                     break
         finally:
             gone.cancel()
+        if self.hung_up:
+            return "the call has ended"
         if wait <= 0 and self.said_at > order[1]:
             self.more = self.said_at
             return ("the user said more after this order was handed over, and it goes only whole. "

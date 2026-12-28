@@ -730,6 +730,7 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
                if e["type"] == "session.update"]
     assert len(prompts) == 1
     assert prompts[0].endswith("as it is now")
+    assert made.hung_up
 
 
 def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
