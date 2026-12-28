@@ -26,6 +26,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -101,8 +102,9 @@ class Trace:
     keys: list[tuple] = field(default_factory=list)
     results: list[tuple] = field(default_factory=list)
     audits: list[dict] = field(default_factory=list)
-    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours asked) each snooze
+    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours asked, until) each one
     turn: int = 0
+    started: float = field(default_factory=lambda: time.time())  # "tomorrow" counts from here
     owners: dict[str, int] = field(default_factory=dict)  # card id -> its turn, across sockets
 
     def of(self, kind: str, turn: int | None = None) -> list[dict]:
@@ -304,7 +306,11 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             async def answered(fc, payload: dict) -> None:
                 trace.results.append((fc, payload))
                 if fc.name == "snooze_pane" and payload.get("status") == "snoozed":
-                    trace.snoozes.append((trace.turn, fc.args["pane_id"], fc.args.get("hours")))
+                    pane = fc.args["pane_id"]
+                    until = fleet.panes[pane]["snooze"]["until"]  # the deadline it kept
+                    hours = fc.args.get("hours") if fc.args.get("until") is None else (
+                        (until - time.time()) / 3600)
+                    trace.snoozes.append((trace.turn, pane, hours, until))
                 await send(fc, payload)
             session.send_tool_result = answered
             yield session
@@ -363,6 +369,16 @@ def cases(path: Path = HERE / "cases.json") -> list:
 _LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant)[ \t]*:(?!.*[\r\n])")
 
 
+def snoozed(turn: dict, trace: Trace, n: int) -> list[tuple]:
+    """Turn n's snoozes as (pane, hours), or, where the turn asks for a time of day, (pane,
+    its local end as days from the replay's start and "HH:MM": "+1 09:00" is 9 tomorrow)."""
+    clock = lambda p, u: isinstance(turn.get("snoozes", {}).get(p), str) and u  # noqa: E731
+    start = date(*time.localtime(trace.started)[:3])
+    day = lambda u: (date(*time.localtime(u)[:3]) - start).days  # noqa: E731
+    return [(p, f"+{day(u)} " + time.strftime("%H:%M", time.localtime(u)) if clock(p, u) else h)
+            for t, p, h, u in trace.snoozes if t == n]
+
+
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
@@ -370,8 +386,9 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     or corrected the assistant don't) and, under a label of ours, is word for word one of
     `whole`, or is one of `sent` whole (every check set must pass), and the reply holds each
     `answer` string and no `unsaid` one. None where the turn sets no expectation.
-    `snoozes`: each pane it must snooze and for how many hours (null: until the question
-    changes), no more; a turn without it snoozes nothing."""
+    `snoozes`: each pane it must snooze and for how many hours, or until what local time
+    ("+1 09:00", 9 tomorrow; null: until the question changes), no more; a turn without it
+    snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -380,8 +397,7 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
         # Every turn is held to its snoozes, none where it names none.
-        "snoozed": _same_snoozes([(p, h) for c, p, h in trace.snoozes if c == n],
-                                 turn.get("snoozes", {})),
+        "snoozed": _same_snoozes(snoozed(turn, trace, n), turn.get("snoozes", {})),
         "answered": all(a.casefold() in reply for a in turn.get("answer", ())) and not any(
             u.casefold() in reply for u in turn.get("unsaid", ()))
         if {"answer", "unsaid"} & turn.keys() else None,
@@ -402,10 +418,11 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
 
 def _same_snoozes(got: list, want: dict) -> bool:
     """Each pane in `want` snoozed once, for its hours to within a second (0.3333 hours is
-    a third of one), or None for until its question changes; no other snooze."""
+    a third of one), until its local time ("+1 09:00"), or None for until its question
+    changes; no other snooze."""
     return sorted(p for p, _ in got) == sorted(want) and all(
-        (h is None) == (want[p] is None) and (h is None or abs(h - want[p]) * 3600 < 1)
-        for p, h in got)
+        h == want[p] if h is None or isinstance(want[p], str) else
+        want[p] is not None and abs(h - want[p]) * 3600 < 1 for p, h in got)
 
 
 def _whole(text: str) -> tuple[str, str]:

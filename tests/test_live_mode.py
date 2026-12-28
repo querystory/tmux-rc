@@ -2133,9 +2133,21 @@ def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypa
     assert not sent
 
 
+def test_tool_times_carry_the_local_offset(monkeypatch):
+    """"Until 9 tomorrow" was reckoned from a UTC clock and ended at 1 AM: tool times say
+    the user's own offset."""
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        assert L._iso(0) == "1969-12-31T16:00:00.000000-08:00"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
 @pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
-        monkeypatch, tmp_path, agent):
+        monkeypatch, tmp_path, agent, utc):
     """Asked what a window did, Live had only its one-line summary. read_pane gives its screen
     and its agent's last messages, each apart with its own timestamp (or "unknown" where it
     has none), read by the transcript reader from a Claude or Codex file, each capped and the

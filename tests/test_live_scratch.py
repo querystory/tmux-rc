@@ -47,7 +47,7 @@ def _read(args):
     return session.responses[0][1]
 
 
-def test_prompt_lists_pages_with_the_pane_that_made_them(root):
+def test_prompt_lists_pages_with_the_pane_that_made_them(root, utc):
     _folder(root, "flaky-report", "index.md", "# Flaky tests\n\nThree fail.",
             {"title": "Flaky tests", "description": "Which tests fail and why", "pane": "%1"},
             at=2000)
@@ -63,7 +63,7 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root):
     assert len(pages) == 2 and "made in" not in pages[1]
 
 
-def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root):
+def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root, utc):
     """An overview led with pages a timer refreshes, which the list showed only by their last
     update, the same as pages just made. Each now says when it was created too."""
     now = time.time()
@@ -167,7 +167,7 @@ def test_pages_refreshed_since_cannot_crowd_a_new_page_out_of_the_lookup(root):
     assert _read({})["pages"][0].startswith('- folder "new-report"')
 
 
-def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root):
+def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root, utc):
     _folder(root, "far", "index.md", "# Far", {"created": "9999-12-31T23:59:59.999999Z"})
     _folder(root, "epoch", "index.md", "# Epoch", {"created": "1970-01-01T00:00:00Z"})
     prompt = L._system_prompt(_W())
@@ -175,7 +175,7 @@ def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root):
     assert "created 1970-01-01T00:00:00.000000+00:00 (" in prompt  # a stamp of 0 is a stamp
 
 
-def test_an_edit_seconds_after_publishing_shows_and_an_earlier_file_time_does_not(root):
+def test_an_edit_seconds_after_publishing_shows_and_an_earlier_file_time_does_not(root, utc):
     _folder(root, "fixed", "index.md", "# Fixed", {"created": "2026-01-02T03:04:05Z"},
             at=1767323075.0)  # 30 s after its creation stamp
     _folder(root, "stamped", "index.md", "# Stamped", {"created": "2026-01-02T03:04:05Z"},
