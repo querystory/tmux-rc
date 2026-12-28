@@ -158,16 +158,16 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`, {}, ASK_MS).catch(() => null);
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));
-    const due = new Set();
+    const failed = !data || !!data.failed, done = data?.complete && !failed, due = new Set(); // a read that failed counts as one, whole or not
     for (const key of links) {
       const p = found.get(key), full = p && Object.keys(p.size).length ? p : null, had = known.get(key);
       if (had.by !== links) continue;
-      const failed = !data || !!data.failed, wait = !data?.complete && !(had.failed && failed) ? FIRST_MS : KEPT_MS; // one that failed is asked again soon, once
+      const wait = !done && !(had.failed && failed) ? FIRST_MS : KEPT_MS; // one that failed is asked again soon, once
       due.add(wait);
       known.set(key, { p: full || (data?.complete ? null : had.p ?? (data ? undefined : null)), until: Date.now() + wait, failed });
     }
     repaint();
-    if (!data?.complete) for (const ms of due) setTimeout(repaint, ms); // to ask again when each is due
+    if (!done) for (const ms of due) setTimeout(repaint, ms); // to ask again when each is due
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) Object.assign(had, { until: 0, by: null }); repaint(); }; // and drop what was asked before

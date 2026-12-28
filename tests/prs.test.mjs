@@ -123,9 +123,13 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   await tick(5000); await tick(0); // #8's quick retry
   await tick(55000); await tick(0); // and #7's a minute on, though #8's came between
   assert.deepEqual(down.seen.asked, ["7", "7", "7,8", "8", "7"]);
-  const unread = pane(Infinity, () => ({ prs: [], states: {}, complete: false, failed: "the pull requests can't be read" }));
-  for (let i = 0; i < 4; i++) await tick(5000);
-  assert.equal(unread.seen.waits.length, 2); // a failure the server reports backs off the same
+  for (const complete of [false, true]) { // a failure the server reports, on a first read or a later one, backs off the same
+    const unread = pane(Infinity, () => ({ prs: [], states: {}, complete, failed: "the pull requests can't be read" }));
+    await tick(0); for (let i = 0; i < 4; i++) await tick(5000);
+    assert.equal(unread.seen.waits.length, 2);
+    await tick(45000); await tick(0);
+    assert.equal(unread.seen.waits.length, 3, complete);
+  }
 });
 
 test("an answer to an ask made before a forget doesn't overwrite the newer one", async () => {
