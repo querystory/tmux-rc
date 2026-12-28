@@ -1247,9 +1247,11 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     def text(prompt, ask="Which shelf gets the new atlas?"):
         return {"prompt": prompt, "answer_style": "text", "ask": ask}
 
-    settle(text("I sorted the maps. Which shelf gets the new atlas?"), "t0")
-    settle(text("I sorted the [maps](https://example.org/maps). Which shelf?"), "t1")
-    settle(text("Which shelf gets the new atlas?"), "t2")
+    for minute in range(12):  # re-read every minute, for longer than the cooldown
+        settle(text(("I sorted the maps. Which shelf gets the new atlas?",
+                     "I sorted the [maps](https://example.org/maps). Which shelf?",
+                     "Which shelf gets the new atlas?")[minute % 3]), f"t{minute}")
+        rig.clock[0] += 60
     assert [p["body"] for p in rig.payloads] == ["Which shelf gets the new atlas?"]
     settle(text("Which shelf?", ask="Which shelf gets the old globe?"), "t3")
     assert len(rig.payloads) == 2
