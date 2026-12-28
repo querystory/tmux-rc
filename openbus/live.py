@@ -1275,14 +1275,17 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
             or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))
             or not (until is None or isinstance(until, str))):
         return {"status": "rejected", "reason": "malformed call"}
-    if until:  # a local clock time ("until 9 tomorrow"): the daemon's clock, not the model's
+    if until is not None:  # a local clock time ("until 9 tomorrow"), kept exactly
         try:
             end = datetime.fromisoformat(until)
-        except ValueError:
+            end = (end if end.tzinfo else end.astimezone()).timestamp()
+        except (ValueError, OverflowError, OSError):
             return {"status": "rejected", "reason": "until is not an ISO date and time"}
-        hours = ((end if end.tzinfo else end.astimezone()).timestamp() - time.time()) / 3600
+        hours = (end - time.time()) / 3600
     if hours is not None and not 0 < hours <= MAX_SNOOZE_SECONDS / 3600:
         return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
+    if until is None:
+        end = None if hours is None else time.time() + hours * 3600
     digest = watcher.digest()
     d = next((d for d in digest if d["pane_id"] == pane), {})
     rec.update(pane_id=d.get("pane_id", "-"),  # never the raw arguments: model-written text
@@ -1296,7 +1299,6 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
     if ask != _ask_token(d):
         return {"status": "rejected", "reason": "the question changed; read its new one to the "
                 "user before snoozing it"}
-    end = None if hours is None else time.time() + hours * 3600
     status = snooze(watcher, push, pane, end, d.get("birth") or "", d["ask_id"], stop=stop)
     warn = {"note": "its notification could not be reset, so it may not notify again when "
                     "the snooze ends: tell the user"} if status == "unreset" else {}

@@ -26,6 +26,7 @@ import uuid
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -358,10 +359,11 @@ def cases() -> list[dict]:
 
 
 def snoozed(turn: dict, trace: Trace, n: int) -> list[tuple]:
-    """Turn n's snoozes as (pane, hours), or (pane, its local end "HH:MM") where the turn
-    asks for a time of day."""
+    """Turn n's snoozes as (pane, hours), or, where the turn asks for a time of day, (pane,
+    its local end as days from today and "HH:MM": "+1 09:00" is 9 tomorrow)."""
     clock = lambda p, u: isinstance(turn.get("snoozes", {}).get(p), str) and u  # noqa: E731
-    return [(p, time.strftime("%H:%M", time.localtime(u)) if clock(p, u) else h)
+    day = lambda u: (date(*time.localtime(u)[:3]) - date(*time.localtime()[:3])).days  # noqa: E731
+    return [(p, f"+{day(u)} " + time.strftime("%H:%M", time.localtime(u)) if clock(p, u) else h)
             for t, p, h, u in trace.snoozes if t == n]
 
 
@@ -371,8 +373,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     string and none of `omits` (the request rides through, the words that picked the window
     or corrected the assistant don't), and the reply holds each `answer` string and no
     `unsaid` one. None where the turn sets no expectation. `snoozes`: each pane it must snooze
-    and for how many hours, or until what local time ("09:00"; null: until the question
-    changes), no more; a turn without it snoozes nothing."""
+    and for how many hours, or until what local time ("+1 09:00", 9 tomorrow; null: until
+    the question changes), no more; a turn without it snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
