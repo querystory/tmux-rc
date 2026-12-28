@@ -797,6 +797,7 @@ dialog.beside, #voice-dialog.beside { position: fixed; inset: 0 auto 0 var(--sid
 .sb-replies a { display: inline-flex; align-items: center; color: var(--fg); text-decoration: none; }
 .sb-replies .sb-quiet { display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; border: 0; background: none; color: var(--muted); font-weight: 500; }
 .sb-replies .sb-quiet:hover { color: var(--fg); }
+@media (forced-colors: active) { .sb-replies .sb-quiet { border: 1px solid ButtonText; } } /* plain text elsewhere; a button there */
 .sb-replies .link-copy { width: 40px; height: 40px; padding: 0; }
 .sb-tail { display: inline-flex; gap: inherit; } /* Reply and Snooze wrap as a pair */
 .sb-offer { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font: 12px/1.35 var(--mono); }
