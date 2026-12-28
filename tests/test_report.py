@@ -302,20 +302,24 @@ def test_a_gh_out_of_time_is_stopped_with_its_helpers():
 
 
 def exported(monkeypatch, rows, *, covers=True, failed=False):
-    export = SimpleNamespace(titles=lambda refs: ({r: rows[r[1]] for r in refs if rows[r[1]]},
-                                                  not failed), covers=lambda _: covers)
+    def titles(refs):
+        export.asked.append(refs)
+        return {r: rows[r[1]] for r in refs if rows[r[1]]}, not failed
+    export = SimpleNamespace(titles=titles, covers=lambda _: covers, asked=[])
     monkeypatch.setattr(report, "pr_export", SimpleNamespace(
         configured=lambda: True, shared=lambda: export))
+    return export
 
 
 def test_with_githubs_export_its_states_cost_no_gh(world, monkeypatch):
     rows = {1: {"title": "Bed 1", "state": "MERGED", "draft": False},
             2: {"title": "Bed 2", "state": "OPEN", "draft": True},
+            3: {"title": "Bed 3", "state": "", "draft": False},  # a state it can't tell
             4: None}  # newer than the export
     exported(monkeypatch, rows)
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(n) for n in rows])
     assert [(p["number"], p["state"], p["draft"]) for p in world.build()["prs"]] == [
-        (2, "OPEN", True), (4, None, False), (1, "MERGED", False)]
+        (2, "OPEN", True), (3, None, False), (4, None, False), (1, "MERGED", False)]
     assert not any(refs for refs, _ in world.read)
 
 
@@ -325,6 +329,13 @@ def test_an_old_copy_of_the_export_vouches_only_for_merged_prs(world, monkeypatc
     entry(world.root, f"claude/{SID}.md", session_id=SID, prs=[url(1), url(2)])
     assert [(p["number"], p["state"]) for p in world.build()["prs"]] == [(2, None), (1, "MERGED")]
     assert not any(refs for refs, _ in world.read)
+
+
+def test_a_report_with_no_prs_asks_no_export(world, monkeypatch):
+    export = exported(monkeypatch, {})
+    entry(world.root, f"claude/{SID}.md", session_id=SID)
+    assert world.build()["prs"] == []
+    assert export.asked == []  # a stalled bucket would hold it up for nothing
 
 
 def test_github_is_asked_about_a_repository_the_export_does_not_cover(world, monkeypatch):

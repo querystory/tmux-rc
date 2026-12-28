@@ -25,6 +25,7 @@ SAMPLE, CHARS = 10, 400  # what it reads of the person's messages: how many, how
 GITHUB = 5  # seconds a report gives GitHub; what it hasn't said by then reads "Can't tell"
 LATE = 20  # seconds after which the model isn't asked a second thing: the relay allows a minute
 CLOSED = 40  # the most recent closed PRs whose replacement is looked for
+STATES = ("OPEN", None, "CLOSED", "MERGED")  # in the order listed: what still needs someone first
 FIELDS = "title state isDraft"
 CANDIDATE = "number title state isDraft bodyText repository { nameWithOwner }"
 MENTIONS = f"""title repository {{ nameWithOwner }} comments(last: 3) {{ nodes {{ bodyText }} }}
@@ -133,7 +134,7 @@ def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
     def ask() -> None:
         left = [r for r in refs if r not in found]
         read = {}
-        if pr_export.configured():  # as fetch_pr: GitHub is asked only of what it doesn't cover
+        if left and pr_export.configured():  # as fetch_pr: GitHub asked only of what it lacks
             export = pr_export.shared()
             rows, fresh = export.titles(left)  # a copy from before: only merged is sure to stand
             left = [r for r in left if r not in rows and not export.covers(r[0])]
@@ -155,13 +156,14 @@ def became(refs: list[tuple[str, int]], sid: str) -> Callable[[], list[dict]]:
         states, by = dict(found), replaced(dict(rivals), sid, late=late)
         prs = [{**_shown(r, states.get(r, {})), **({"by": by[r]} if r in by else {})}
                for r in refs]
-        return sorted(prs, key=lambda p: ("OPEN", None, "CLOSED", "MERGED").index(p["state"]))
+        return sorted(prs, key=lambda p: STATES.index(p["state"]))
     return listed
 
 
 def _shown(ref: tuple[str, int], pr: dict) -> dict:
     return {"repo": ref[0], "number": ref[1], "title": pr.get("title"),
-            "state": pr.get("state"), "draft": pr.get("isDraft") is True}
+            "state": state if (state := pr.get("state")) in STATES else None,
+            "draft": pr.get("isDraft") is True}
 
 
 def candidates(closed: list[tuple[str, int]], until: float = float("inf")) -> dict[int, tuple]:

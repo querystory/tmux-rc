@@ -58,7 +58,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
   function render() {
     const working = !!pane && isRunning(pane);
     if (got && queued.get(key)?.session !== got.session_id) queued.delete(key); // another conversation now
-    const q = queued.get(key), naming = q ? { title: q.title, waiting: !q.failed, names: [pane.agent_title] } : { title: sent || undefined, names: [paneName(pane), pane.agent_title] };
+    const q = queued.get(key), naming = q ? { title: q.title, waiting: !q.failed, names: [pane.agent_title] } : { names: [paneName(pane), pane.agent_title] };
     const html = !open ? "" : got ? reportHtml(got, { licon, working, all, sent, byHand: pane.name, why: blocked(pane), ...naming }) + failed()
       : failed() || `<p class="muted">Reading this ${AGENTS[pane.tool]} session...</p>`;
     // Drawn apart: the spinner would start over with every change to the report under it.
@@ -75,9 +75,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     try { next = await request(`/api/panes/${encodeURIComponent(pane.pane_id)}/report?birth=${encodeURIComponent(pane.birth)}`, {}, slow); }
     catch (err) { why = err.detail || "the report didn't arrive."; } // not "Request failed (504)"
     if (mine === loads) loading = false;
-    if (asked !== ask || mine !== loads) return;
-    if (next?.left?.title !== got?.left?.title || next?.session_id !== got?.session_id) sent = ""; // "Sent" was of the last suggestion
-    got = next; error = why; live(render);
+    if (asked === ask && mine === loads) { got = next; error = why; live(render); }
   }
   function send(at, title, session) {
     queued.delete(at);
