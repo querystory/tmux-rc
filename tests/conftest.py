@@ -23,14 +23,15 @@ if sys.platform == "linux":
 
 
 class _NoLoginShell:
-    """subprocess, but a `shell -lc cmd` runs as `shell -c cmd`."""
+    """subprocess, but a `shell -lc cmd` runs as `/bin/sh -c cmd`, which reads no startup file
+    (zsh -c still reads .zshenv, which may put the dev's agents back on PATH)."""
 
     def __getattr__(self, name):
         return getattr(subprocess, name)
 
     def run(self, argv, *args, **kwargs):
         if argv[1:2] == ["-lc"]:
-            argv = [argv[0], "-c", *argv[2:]]
+            argv = ["/bin/sh", "-c", *argv[2:]]
         return subprocess.run(argv, *args, **kwargs)
 
 
@@ -73,7 +74,7 @@ def _stubs(tmp_path_factory):
             patch.setenv(f"GIT_{who}_EMAIL", "ada@example.org")
         # Nor the dev's login profile: a server tmux-rc starts asks `$SHELL -lc` for PATH
         # (tmux.server_env), and a profile can take a second or more, every time. That one
-        # call runs as `$SHELL -c`; $SHELL itself, and so the server and its panes, is untouched.
+        # call runs as `/bin/sh -c`; $SHELL itself, and so the server and its panes, is untouched.
         patch.setattr(tmux, "subprocess", _NoLoginShell())
         # Nor the agents installed on the dev's machine: a test that wants some names its own.
         patch.setattr(tmux, "AGENT_DIRS", ())
