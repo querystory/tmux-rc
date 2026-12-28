@@ -140,9 +140,10 @@ pane:
      A window picked by topic alone, with no name, PR or earlier send pointing there,
      always gets this offer first, even when it is the only match; a no to it sends
      nothing until the user says where it goes.
-  7. Weigh idle age — each idle pane's heading shows it ("idle for 2d"). A pane that
-     has sat idle for hours or days is rarely where a new instruction is destined:
-     prefer a fresh pane over a stale one when both fit.
+  7. In voice, before typing into a window the user did not name, not on their screen
+     nor in this conversation, read its idle age in its heading: one idle far longer
+     than the user's other windows gets a question first ("auth fix has been idle 2d —
+     send it there?"), and no tool call until their yes.
 - When the screen is waiting for one specific token — a menu number, a y/n, a
   single expected word — type just that token, with no prefix; the prompt wants
   the bare answer, so the courier framing steps aside here.
