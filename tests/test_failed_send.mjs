@@ -69,17 +69,26 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
 
 // A lookup of where the page goes that fails (a 503, or no panes yet as the daemon starts) is
 // asked again, and the message goes to the To chip's pane once it answers, rather than waiting to
-// be sent again; an answer naming another pane (moved meanwhile) moves the chip and sends nothing,
-// an edit meanwhile drops the send till a fresh tap, which sends the edited draft, and a daemon
-// that stays down lets Send go after ten tries, nothing sent.
-for (const kind of ["", "moved", "edited", "down"]) demoTest(`Send waits out a failed lookup of where the page goes${kind && `, ${kind} meanwhile`}`, async (api) => {
+// be sent again. Meanwhile an edit, a screenshot toggled or leaving drops the send (a fresh tap sends the edit); an
+// answer naming another pane moves the chip; no pane for ten tries offers the picker; a daemon
+// that stays down releases Send; a page gone hides the box. Nothing goes in any of those.
+const down = { status: 503, json: { detail: "the daemon is starting; try again" } }, none = { json: { pane: null, about: "Re scratch x: " } };
+const CHECKS = {
+  "": [[down, none], "Sent", 3],
+  moved: [[down, none], "This page was moved: check the To chip, then send again.", 3],
+  edited: [[down, none], "Sent", 3],
+  "screenshot toggled": [[down, none], "Sent", 3],
+  left: [[down, none], null, 1],
+  "no pane": [Array(10).fill(none), "No open pane takes this page now: choose one in the To chip.", 10],
+  down: [Array(10).fill(down), "Could not check where this page goes. Your message is kept: send again.", 10],
+  gone: [[{ json: { pane: null, about: null } }], null, 1],
+};
+for (const [kind, [answers, said, lookups]] of Object.entries(CHECKS)) demoTest(`Send waits out a failed lookup of where the page goes${kind && `: ${kind}`}`, async (api) => {
   const { panes } = await (await fetch(`${api.base}/api/state`)).json();
-  const busy = [{ status: 503, json: { detail: "the daemon is starting; try again" } }, { json: { pane: null, about: "Re scratch x: " } }];
   let asked = null, to, other; // counted from the tap: the page's opening may ask more than once
   const page = await api.open(demo.PHONE, "light", "#view=scratch", undefined, (page) =>
     page.route("**/api/scratch/*/pane*", async (route) => {
-      const answer = asked !== null && busy[kind === "down" ? 0 : asked++];
-      if (answer && kind === "down") asked++;
+      const answer = asked !== null && answers[asked++];
       if (answer) return route.fulfill(answer);
       const json = await (await route.fetch()).json();
       return route.fulfill({ json: asked && kind === "moved" ? { ...json, pane: other.pane_id, birth: other.birth } : json });
@@ -92,26 +101,31 @@ for (const kind of ["", "moved", "edited", "down"]) demoTest(`Send waits out a f
   page.on("request", (r) => r.url().endsWith("/compose") && composed.push(r));
   asked = 0;
   await page.click("#viewer-send");
-  if (kind === "edited") {
+  const drop = { edited: () => page.type("#viewer-reply", ", please"), "screenshot toggled": () => page.click("#viewer-shot"), left: () => page.click("#close-viewer") }[kind];
+  if (drop) {
     await page.waitForFunction(() => document.querySelector("#viewer-status").textContent.startsWith("Checking"));
-    await page.type("#viewer-reply", ", please");
-    await page.waitForFunction(() => document.querySelector("#viewer-send").getAttribute("aria-disabled") === "false");
-    await page.waitForTimeout(3000); // past the retry's pause: nothing goes without a tap
+    await drop();
+    await page.waitForTimeout(3000); // past the retry's pause: nothing goes, nor is asked again, without a tap
     assert.equal(composed.length, 0);
-    assert.equal(asked, 1); // nor is anything asked again
-    await page.click("#viewer-send");
+    assert.equal(asked, 1);
+    if (kind !== "left") {
+      assert.equal(await page.textContent("#viewer-status"), "");
+      await page.click("#viewer-send");
+    }
   }
-  const said = { moved: "This page was moved: check the To chip, then send again.", down: "Could not check where this page goes. Your message is kept: send again." }[kind] || "Sent";
-  await page.waitForFunction((said) => document.querySelector("#viewer-status").textContent === said, said, { timeout: 60000 });
-  assert.equal(asked, kind === "down" ? 10 : 3);
-  if (kind === "down") {
+  if (said) await page.waitForFunction((said) => document.querySelector("#viewer-status").textContent === said, said, { timeout: 60000 });
+  if (kind === "gone") {
+    await page.waitForSelector("#viewer-form", { state: "hidden" });
+    assert.match(await page.textContent("#viewer-notice"), /no longer in scratch/);
+  }
+  assert.equal(asked, lookups);
+  if (said !== "Sent") {
     assert.equal(composed.length, 0);
-    assert.equal(await page.getAttribute("#viewer-send", "aria-disabled"), "false");
-  } else if (kind === "moved") {
-    assert.equal(await page.inputValue("#viewer-move"), `${other.pane_id}@${other.birth}`);
-    assert.equal(composed.length, 0);
+    if (kind === "moved") assert.equal(await page.inputValue("#viewer-move"), `${other.pane_id}@${other.birth}`);
+    if (kind === "no pane") assert.equal(await page.inputValue("#viewer-move"), ""); // Choose a pane
+    if (kind === "down") assert.equal(await page.getAttribute("#viewer-send", "aria-disabled"), "false");
   } else {
     assert.deepEqual(composed.map((r) => r.url()), [`${api.base}/api/panes/${encodeURIComponent(to)}/compose`]);
-    assert.match(composed[0].postDataBuffer().toString(), kind ? /, please/ : /Use the stepped one/); // the edit, sent
+    assert.match(composed[0].postDataBuffer().toString(), kind === "edited" ? /, please/ : /Use the stepped one/); // the edit, sent
   }
 });
