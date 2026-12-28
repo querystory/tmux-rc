@@ -35,13 +35,18 @@ Live mode guards its sends: the words must be the user's own, the window recentl
 window a request. Those rules exist because the model could not see where it was typing, and they
 refuse good requests along with bad ones. A Dive opens the agent first, so the target is on
 screen, and then writes what the user said in quotes plus what those words point at, marked as
-added, so that the agent can act on the message alone.
+added, so that the agent can act on the message alone. What is added is a list of names and no
+sentence: given room for one, the model wrote orders there the user never gave ("do not merge").
 
 The model reads the screen, so the text must be large enough to read, and the window large enough
 that a list shows more than its first rows. The window is 1440 by 1300, drawn at 1.25 times its
 size. That is the largest that still read right: at 1600 by 1200 and 1.1 times, and at 1920 by
 1200 and normal size, the voice misread numbers and made up what the sidebar said. At 1120 by 700
 it read as well, but with a search typed the one match lay below the edge.
+
+Smaller print than the app's own, as in a chart on a scratch page, wants a sharp close-up of that
+area beside the whole page. In tests on an invented table it read right where every whole-page size
+failed, for a tenth of a second and half as many picture tokens again. It is not built yet.
 
 The outline is why a click lands where it was meant to. Each control has a number, never given
 twice in a call, and a step gives the number and the name. The number is resolved again at the

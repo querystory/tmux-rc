@@ -168,8 +168,11 @@ async def main():
         assert len(out["cards"]) == asked, out
         # A Send that sends nothing, as when the app finds why not, is told.
         await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
-            (e) => { e.preventDefault(); e.stopImmediatePropagation(); }, { capture: true }); 1''')
-        await d.run([{"do": "type", "ref": await at(d, "field", "Message"), "text": "hi"}])
+            (e) => { document.title += " sent"; e.preventDefault(); e.stopImmediatePropagation(); },
+            { capture: true }); 1''')
+        await d.run([{"do": "type", "ref": await at(d, "field", "Message"), "text": "hi",
+                      "enter": "false"}])
+        assert " sent" not in await d._run(d.ui, "document.title")  # "false" presses no Enter
         out["unsent"] = await click(d, "Send message")
         await d._run(d.ui, "location.href = 'http://example.org/'; 1")
         await asyncio.sleep(0.5)

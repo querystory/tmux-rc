@@ -864,7 +864,7 @@ class Dive:
                 pane = self._pane((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")
                 await self.cdp.call("Input.insertText", self.ui, text=self.typed)
-                if step.get("enter"):
+                if step.get("enter") is True:
                     await self._key("Enter", 13)
         elif what == "scroll":
             if (to := "down" if step.get("to") is None else str(step["to"])) not in SCROLLS:
