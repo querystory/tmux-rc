@@ -285,35 +285,26 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     manager.subscribe(subscription("https://web.push.apple.com/Q2/no-origin"))
     payload = {"title": "Question", "body": "Ship it?", "tag": "block:%7", "url": "/m#pane=%257",
                "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
-    sender = object.__new__(push.PushSender)
-    for item in manager.store.subscriptions():
-        sender._deliver(item, payload, "test-key")
-        sender._deliver(item, {**payload, "chat": "card"}, "test-key")
+    # A quiet re-send refreshes buttons: Safari shows none and an iPhone banners every
+    # push, so it reaches only the device that shows buttons.
+    quiet, sender = {**payload, "silent": True}, push.PushSender(Store())
+    try:
+        for item in manager.store.subscriptions():
+            for body in (payload, {**payload, "chat": "card"}, quiet):
+                sender._deliver(item, body, "test-key")
+        delivered = [len(sender.delivered(item["endpoint"]))
+                     for item in manager.store.subscriptions()]
+    finally:
+        sender.close()
     declarative = {"web_push": 8030, "notification": {
         "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
+    fcm, bare = "https://fcm.googleapis.com/fcm/send/x", "https://web.push.apple.com/Q2/no-origin"
     assert sent == [(subscription()["endpoint"], declarative),
                     (subscription()["endpoint"], {**payload, "chat": "card"})] + [
-        (endpoint, body) for endpoint in ("https://fcm.googleapis.com/fcm/send/x",
-                                          "https://web.push.apple.com/Q2/no-origin")
-        for body in (payload, {**payload, "chat": "card"})]
-
-
-def test_a_quiet_button_refresh_skips_apple_devices(monkeypatch):
-    """Safari shows no buttons to refresh, and an iPhone banners every push it gets, so a
-    held ask's quiet re-sends reached it as the same ask over and over. They go only to
-    devices that show buttons; every push delivered is recorded for its tap."""
-    monkeypatch.setattr(push, "webpush", lambda **_kwargs: None)
-    apple, fcm = subscription(), subscription("https://fcm.googleapis.com/fcm/send/x")
-    sender = push.PushSender(Store())
-    payload = {"title": "Question", "body": "Water the ferns?", "tag": "block:%7",
-               "url": "/m#pane=%257", "actions": [{"action": "answer:0", "title": "Yes"}]}
-    try:
-        assert [sender._deliver(item, {**payload, "silent": silent}, "test-key")
-                for silent in (False, True) for item in (apple, fcm)] == [True, True, False, True]
-        assert [len(sender.delivered(item["endpoint"])) for item in (apple, fcm)] == [1, 2]
-    finally:
-        sender.close()
+        (fcm, body) for body in (payload, {**payload, "chat": "card"}, quiet)] + [
+        (bare, body) for body in (payload, {**payload, "chat": "card"})]
+    assert delivered == [1, 2, 1]  # each push a tap may come back from is recorded
 
 
 def test_option_mapping_matches_card_semantics():
