@@ -560,9 +560,7 @@ const paneBindings = Object.fromEntries(
     return [name, paneModel[name]];
   }),
 );
-const functionNames = [
-  "updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane", "warn",
-];
+const functionNames = ["updateComposer", "sendWhy", "sendKeys", "compose", "leaveMissingPane"];
 const functions = functionNames.map((name) => {
   const match = source.match(new RegExp(`^(?:async )?function ${name}\\(.*\\n[\\s\\S]*?^}`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -570,7 +568,7 @@ const functions = functionNames.map((name) => {
 });
 const consts = [
   "KEPT", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
-  "staleFor", "sending", "same", "sentTo",
+  "staleFor", "sending", "same", "sentTo", "warn",
 ];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
@@ -637,16 +635,12 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    block, sendBlock, draftForm, warned: [],
-    drafts: new Map([[active, draft], [other, draft]]),
+    block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
     request,
-    notice: (value, _ms, action) => {
-      const [said, act] = Array.isArray(value) ? value.at(-1) : [value, action];
-      notices.push(said); actions.push(act);
-    },
+    notice: (value, _ms, action) => { notices.push(value); actions.push(action); },
     render: () => context.updateComposer(),
     location: { hash: "#pane=%257" }, ending: new Map(),
     navigate: (id, view, options) => navigations.push([id, view, { ...options }]),
@@ -838,25 +832,6 @@ test("a held draft offers Send anyway, which sends it unchecked", async () => {
   assert.equal(label, "Send anyway");
   assert.equal(await go(), true);
   assert.equal(requests.at(-1).body.get("anyway"), "1");
-});
-
-test("a Reply's Send anyway does nothing once its draft has moved into the pane", async () => {
-  const { context, requests, actions, notices } = app({ panes: [{ pane_id: active }] });
-  let segments = message;
-  const reply = {
-    segments: () => segments, replace: (value) => { segments = value; }, adopt: (value) => value,
-  };
-  context.renderSidebar.drafts.set(active, reply);
-  const { request } = context;
-  context.request = async () => {
-    context.request = request;
-    throw Object.assign(new Error("held"), { held: true, detail: "A picker is up.", birth: "b" });
-  };
-  assert.equal(await context.compose(active, reply), null);
-  context.renderSidebar.drafts.delete(active); // the pane opened: its composer took the draft
-  actions.at(-1)[1]();
-  assert.equal(requests.length, 0);
-  assert.match(notices.at(-1), /moved/);
 });
 
 test("a failed send's warning tells apart panes that share a name", async () => {

@@ -23,35 +23,6 @@ test("a send in flight blocks only its own pane", () => {
   assert.equal(sendBlock({ sending, pane: "%2", empty: false }), "");
 });
 
-test("overlapping sends' warnings share the bar, each with its own named button, until their pane sends again or is gone", () => {
-  const app = read("m/app.js"), box = { hidden: true, children: [], append(...nodes) { this.children.push(...nodes); } };
-  const sandbox = { $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text: (node, said) => { node.children = [said]; },
-    clearTimeout() {}, setTimeout() {}, noticeTimer: 0, warned: [], panes: ["%1", "%2", "%3"].map((pane_id) => ({ pane_id })), document: { createElement: (tagName) => ({ tagName }) } };
-  vm.runInNewContext(`${cut(app, "function notice(", "const accounts = ")}${cut(app, "function warn(", "async function sendKeys(")}
-    this.notice = notice; this.warn = warn;`, sandbox);
-  const said = () => box.children.map((n) => n.textContent ?? n).join("");
-  const retried = [], retry = (id) => ["Send anyway", () => retried.push(id)];
-  sandbox.warn("%1", "Build", "Held, not sent.", retry("%1"));
-  sandbox.warn("%2", "Build (b, %2)", "Held, not sent.", retry("%2"));
-  sandbox.warn("%3", "Docs", "Nothing was sent.");
-  sandbox.warn("%3", "Docs", "Delivery could not be confirmed.");
-  assert.equal(said(), "Build: Held, not sent. Send anyway Build (b, %2): Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
-  const buttons = box.children.filter((n) => n.tagName);
-  assert.deepEqual(buttons.map((b) => b.ariaLabel), ["Send anyway: Build", "Send anyway: Build (b, %2)"]);
-  buttons[0].onclick();
-  assert.deepEqual(retried, ["%1"]);
-  sandbox.warn("%1"); // its send starts
-  sandbox.warn(); // another pane opens
-  assert.equal(said(), "Build (b, %2): Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
-  sandbox.notice("Copied"); // a passing word, then the warnings again
-  assert.equal(said(), "Copied");
-  sandbox.notice();
-  assert.equal(said(), "Build (b, %2): Held, not sent. Send anyway Docs: Delivery could not be confirmed.");
-  sandbox.panes.splice(1, 1); // %2 closes
-  sandbox.warn();
-  assert.equal(said(), "Docs: Delivery could not be confirmed.");
-});
-
 test("a cursor pick waits for another pane's pick before it opens its pane", async () => {
   const navigated = [], noticed = [], pane = { pane_id: "%2", question: { prompt: "Pick", answer_style: "cursor" } };
   const sandbox = { panes: [pane], active: "%1", sending: new Map(), offersOf: () => [], rawNeedsYou: () => true,
