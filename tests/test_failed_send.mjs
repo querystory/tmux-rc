@@ -66,3 +66,17 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
     assert.equal(await page.evaluate(() => window.said.includes("Sent")), !left);
   }
 });
+
+// The check of where the page goes failing (a 503 while the daemon starts) still sends to the
+// To chip's open pane, rather than asking for the message to be sent again.
+demoTest("a failed lookup of where the page goes still sends", async (api) => {
+  let asked = 0;
+  const page = await api.open(demo.PHONE, "light", "#view=scratch", undefined, (page) =>
+    page.route("**/api/scratch/*/pane*", (route) => asked++
+      ? route.fulfill({ status: 503, json: { detail: "the daemon is starting; try again" } }) : route.continue()));
+  await open(page);
+  await page.fill("#viewer-reply", "Use the stepped one");
+  await Promise.all([page.waitForRequest("**/compose"), page.click("#viewer-send")]);
+  await page.waitForFunction(() => document.querySelector("#viewer-status").textContent === "Sent");
+  assert.ok(asked > 1); // the send's own lookup was the one that failed
+});
