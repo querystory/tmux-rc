@@ -103,7 +103,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     if (!e.target.closest("[data-retitle]") || blocked(pane)) return;
     const [title, session] = [got.left.title, got.session_id];
     if (!asking(pane)) send(key, title, session);
-    else { queued.set(key, { title, session, read: -1 }); render(); }
+    else { queued.set(key, { title, session, read: pane.parsed_at ?? 0 }); render(); }
   });
 
   // Each render of the pane on screen; `fresh`, one with no conversation to report on yet.

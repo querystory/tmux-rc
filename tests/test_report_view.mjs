@@ -138,7 +138,7 @@ test("the button renames the pane on screen, and stays when nothing went out or 
 });
 
 test("under a question the title waits for it to end, past a visit elsewhere, and a refusal leaves the button", async () => {
-  const went = [], asking = pane({ activity: "waiting", waiting_on: "user" }), byHand = { name: "my beds" };
+  const went = [], asking = pane({ activity: "waiting", waiting_on: "user", parsed_at: 1 }), byHand = { name: "my beds" };
   let ok = false; // the first /rename finds a draft in the box
   const later = report({ left: { asked: "Plan the beds.", left: "Planted.", state: "done", title: "Watering rota" }, session_id: "s1" });
   const v = view([titled({ session_id: "s1" }), later], { rename: async (...a) => { went.push(a); return ok; } });
@@ -148,8 +148,9 @@ test("under a question the title waits for it to end, past a visit elsewhere, an
   assert.match(v.body(), /Garden bed plan.*Sent when the question is answered/s);
   v.update(pane({ pane_id: "%9" })); // another pane meanwhile
   for (const unsure of [{ unconfirmed: "Which bed?" }, { activity: "unknown" }]) v.update(pane({ ...byHand, ...unsure })); // back: a next question not yet confirmed, or no read since a restart
+  v.update(pane({ ...byHand, parsed_at: 1 })); await settle(); // the card cleared before a newer reading (an answer's drop_question)
   assert.deepEqual(went, []);
-  v.update(pane(byHand)); await settle(); // the question is gone
+  v.update(pane({ ...byHand, parsed_at: 2 })); await settle(); // a newer reading: the question is gone
   assert.deepEqual(went.map(([p, ...a]) => [p.pane_id, p.name, ...a]), [["%4", "my beds", "Garden bed plan", "s1"]]); // the name set by hand untouched
   v.open(); await settle(); // a newer suggestion came
   assert.match(v.body(), /Watering rota<\/b><button[^>]*data-retitle/); // the refused one does not stand in its way
