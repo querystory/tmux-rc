@@ -106,8 +106,9 @@ two that are about meaning (what a bare yes answers, when to relay a question) g
 prompt, where the model owns them. The only new UI is the note row, which the phone
 already draws.
 
-**Latency:** none added on the common path; a stale-window send waits for a spoken yes,
-which is the point. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
+**Latency:** none added on the common path; a stale-window send, and a relay that adds a
+[...] reference, waits for a spoken yes, which is the point. **Cost:** none on the common
+path; a bracketed relay costs one more model reply and the user's confirming turn. **Failure mode:** a gate refuses a send the user wanted; the
 model says why and the user names the pane. That is recoverable; a misplaced instruction
 in a live agent is not. **What it leaves open:** the backend can still pick the wrong
 fresh pane, and it still cannot run a multi-step dispatch (open a window, start an agent,

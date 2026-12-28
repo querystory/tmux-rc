@@ -1051,16 +1051,18 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
         why = "no request after the label: send the user's words for this window after it"
     elif "]" in said.partition("[")[2]:
         pane, enter = fc.args.get("pane_id"), fc.args.get("press_enter", True) is not False
-        key = text.strip(), pane if isinstance(pane, str) else None, enter  # exactly as sent
+        key = text, pane if isinstance(pane, str) else None, enter  # exactly as it would go
         held = meter.relays.get(key)
         if (held and fc.args.get("confirmed") is True and request != held[0]
                 and held[1] < meter.spoken):
-            del meter.relays[key]  # one send
+            # One yes, one send: every version held for that window goes with it.
+            meter.relays = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
             return None
         meter.relays.setdefault(key, (request, meter.spoken))
         why = ("it adds words in brackets, so it waits for a yes; read the user the whole "
-               "message, the bracketed words too (paths and numbers included), ask whether to "
-               "send it, and once they say yes send it again unchanged with confirmed true")
+               "message word for word, the bracketed words too, paths and numbers included (this "
+               "readback is the exception to keeping it brief), ask whether to send it, and once "
+               "they say yes send it again unchanged with confirmed true")
     else:
         return None
     return {"status": "rejected", "reason": why}
