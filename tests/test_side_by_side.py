@@ -765,8 +765,10 @@ def test_a_reviewer_a_mac_saved_before_its_boot_id_is_still_running(client, repo
     sbs.change(run["id"], lambda r: r.update(review=r["entries"][0] | {"server": old}))
     got = client.get("/api/side-by-side").json()
     assert got["server"] == now == got["runs"][0]["review"]["server"]
-    sbs.observe([])
-    assert sbs.get(run["id"])["review"]["server"] == old
+    e = sbs.get(run["id"])["review"]
+    sbs.observe([{"pane_id": e["pane"], "birth": e["birth"], "headline": "Kneading"}])
+    assert sbs.get(run["id"])["review"] | {"server": old, "said": "Kneading"} == sbs.get(
+        run["id"])["review"]
     with pytest.raises(ValueError, match="already reviewing"):
         sbs.review(run["id"], {"label": "Claude", "icon": "claude"}, None, None, transcripts=False)
 
