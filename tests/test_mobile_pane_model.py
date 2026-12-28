@@ -570,7 +570,7 @@ const functions = functionNames.map((name) => {
 });
 const consts = [
   "KEPT", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
-  "staleFor",
+  "staleFor", "sending",
 ];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
@@ -637,7 +637,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    sending: new Map(), block, sendBlock, draftForm,
+    block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
@@ -817,6 +817,13 @@ test("a send in flight holds only its own pane", async () => {
   assert.equal(await context.sendKeys(keys, other), true);
   assert.deepEqual(requests.map((r) => r.url), ["/api/panes/%257/compose",
     "/api/panes/%258/compose", "/api/panes/%258/compose", "/api/panes/%258/send"]);
+});
+
+test("a failed send's warning tells apart panes that share a name", async () => {
+  const panes = [active, other].map((pane_id, i) => ({ pane_id, title: "Test", session: "ab"[i] }));
+  const { context, notices } = app({ panes, status: 500 });
+  assert.equal(await context.sendKeys(keys, other), false);
+  assert.match(notices.at(-1), /^Test \(b, %8\): Delivery could not be confirmed/);
 });
 
 test("sendKeys sends to its explicit target while another pane is active", async () => {

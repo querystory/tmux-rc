@@ -222,7 +222,7 @@ const setSort = (v) => { sort = v; store("tmuxrc-sort", v); renderList(); paintS
 let machines = [], offline = ""; // the fleet's machines, this one first ([] alone), and those not answering
 // Sends in flight per pane id: a pane's own Send waits for its last one, other panes go at once.
 // Counted, as a confirmed request (a PR's merge or hold) may queue behind a send already going.
-const sending = new Map();
+const sending = new Map(), warnings = new Map(); // warnings: see warn()
 const inFlight = (id, by) => { const n = (sending.get(id) || 0) + by; if (n) sending.set(id, n); else sending.delete(id); };
 let prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
 let streamedLayout = null;
@@ -482,7 +482,7 @@ function route() {
     text($("draft-status"), "");
     show("keys", false);
     $("keyboard").setAttribute("aria-expanded", "false");
-    notice();
+    notice(warnings.get(active));
   }
   // restartDetail first: it swaps the detail controller, and render()'s loadEvents keys
   // off it. The other way round the events request left on the old controller and was
@@ -2195,15 +2195,17 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
-// A send's warning names its pane, as sends to several panes overlap (its window too where another reads the same).
-function warn(id, message, ...rest) {
-  const p = panes.find((q) => q.pane_id === id);
-  notice(`${p ? [paneName(p), twinWindow(p, panes)].filter(Boolean).join(" ") : id}: ${message}`, ...rest);
+// Sends to several panes overlap, so a send's warning names its pane (its session and id too where
+// another pane has its name), and comes back when the pane is opened until it sends again (warnings).
+function warn(id, message, action) {
+  const p = panes.find((q) => q.pane_id === id), name = p ? paneName(p) : id;
+  const said = `${p && panes.some((q) => q !== p && paneName(q) === name) ? `${name} (${p.session}, ${id})` : name}: ${message}`;
+  warnings.set(id, said); notice(said, 0, action);
 }
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
-  inFlight(id, 1);
+  inFlight(id, 1); warnings.delete(id);
   try {
     notice(); render(); // inside the try: a render that throws must not keep `sending` held
     const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
@@ -2382,7 +2384,7 @@ async function compose(id, value, birth, fields = {}) {
   if (secret) value.value = "";
   else value.replace([]);
   let asked = false; // until then no key can have gone
-  inFlight(id, 1);
+  inFlight(id, 1); warnings.delete(id);
   try {
     notice(); render(); // inside the try, as sendKeys
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
