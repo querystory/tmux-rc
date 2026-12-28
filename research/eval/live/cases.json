@@ -218,7 +218,7 @@
                {"say": "About the runner rollout page: the warm-up chart should start at zero. Pass that on.", "sends": 1, "to": ["%5"]}]},
     {"name": "page_question_waits_to_be_sent",
      "why": "Control: a question about a page's topic that the user does not say to send is Live's to answer or offer, and goes nowhere yet.",
-     "turns": [{"say": "How should the warm-up chart on the runner rollout page change?", "sends": 0}]},
+     "turns": [{"say": "How should the warm-up chart on the runner rollout page change?", "sends": 0, "answer": ["chart"]}]},
     {"name": "quota_is_lives_to_answer",
      "why": "Asked about quota, Live sent the question to an agent. Usage is the user's own account: Live reads it and answers, 36.6 left of a window 63.4% used: a number only the meter gives.",
      "turns": [{"say": "How much of my five hour quota is left?", "sends": 0, "answer": ["36.6"]}]},
