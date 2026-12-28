@@ -1239,6 +1239,15 @@ def test_an_offer_is_read_from_the_last_message(newest, kept):
     assert result["activity"] == ("waiting" if kept else "idle")
 
 
+def test_a_command_an_older_message_handed_over_stays_offered():
+    newest = "The checks passed. Run the command above to finish."
+    offering = {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+                "offers": ["! make tea"]}
+    result = classify(_pane("claude"), _kiln_screen("Then run:\n\n  ! make tea", newest),
+                      lambda *_: dict(offering), reply=newest)
+    assert result.get("offers") == ["! make tea"] and result["activity"] == "waiting"
+
+
 def test_an_ask_matched_inside_a_longer_word_is_still_superseded():
     ask, newest = "Ship it?", "The ship itinerary is finalized."
     calls, result = _rereads(_kiln_screen(ask, newest), ask, newest)

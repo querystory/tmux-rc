@@ -1022,8 +1022,10 @@ def screen_offers(offers: object, text: str, reply: str | None = None) -> list[s
     command rather than say it to the agent. Any other sighting (an older turn, a reply to
     type) leaves it as is. A reply ("delete it" for "I'd delete this job, unless you want to
     keep it") is the user's words, so it is on the screen word by word rather than whole.
-    Given Claude's last message (`reply`), an offer is read from that message's own rows:
-    one the agent has written past is history, and a notice printed below it is no offer."""
+    Given Claude's last message (`reply`), a reply is read from that message's own rows:
+    one to an ask the agent has written past is history, and a notice printed below it is
+    no offer. A command stays wherever the screen shows it, since a later message may hand
+    it over again ("run the command above")."""
     listed = offers if isinstance(offers, list) else ()
     visible = _ask_view(text)
     own = ((reply and _reply_rows(text, reply)) or ("", "", visible))[2]
@@ -1039,8 +1041,8 @@ def screen_offers(offers: object, text: str, reply: str | None = None) -> list[s
     # A reply is the user's own words for the final message's ask ("merge PR #5144" for
     # "Approvals to merge PR #5385 and PR #5144"), read off one paragraph (_invited). A
     # `! command` the agent wrote without its "!" is on the screen as the command alone.
-    shown = lambda o: _quoted(o, own, whole=True) or (  # noqa: E731
-        o.startswith("! ") and _quoted(o[2:], own, whole=True)) or (
+    shown = lambda o: _quoted(o, visible if o.startswith("!") else own, whole=True) or (  # noqa: E731
+        o.startswith("! ") and _quoted(o[2:], visible, whole=True)) or (
         not o.startswith("!") and _invited(o, own))
     kept = [o for o in dict.fromkeys(whole)
             if shown(o) and not (o.startswith("! ") and (o.endswith("\\") or not _parses(o[2:])))]
