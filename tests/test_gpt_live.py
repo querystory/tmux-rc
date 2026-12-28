@@ -418,18 +418,21 @@ def test_many_panes_changing_at_once_send_one_hint():
     """After a restart every pane is parsed afresh, so a call reconnected then saw all of them
     change at once; a hint each ended it with GPT-Live's too_many_pending_appends. A pane
     that needs the user leads, whole notices follow while they fit, and the rest is counted."""
-    async def run():
+    async def hints(digest):
         s = session()
-        s.watcher.digest = lambda: [{"pane_id": f"%{i}", "label": f"o{i}", "activity": "waiting",
-                                     "needs_you": i == 41} for i in range(2, 42)]
+        s.watcher.digest = lambda: digest
         await s.send_context("[tmux update] something")
         return [e["content"] for e in s.ws.sent if e["type"] == "session.thinking.append"]
 
-    [hint] = asyncio.run(run())
-    notes = hint.split("\n\n")
-    assert len(hint.encode()) <= 480 and notes[0].startswith('[tmux update] ## "o41" (id=%41)')
-    assert notes[1] == '[tmux update] ## "o2" (id=%2) — waiting, but not on the user'
-    assert notes[-1] == f"[tmux update] {41 - len(notes) + 1} more panes changed."
+    [hint] = asyncio.run(hints([{"pane_id": "%2", "label": "a"}, {"pane_id": "%3", "label": "b"}]))
+    assert hint == ('[tmux update] ## "a" (id=%2) — unknown\n\n[tmux update] ## "b" (id=%3) — '
+                    "unknown\n\n[tmux update] Pane %1 is no longer present.")
+    [hint] = asyncio.run(hints([{"pane_id": f"%{i}", "label": f"o{i}" + "x" * 600 * (i == 41),
+                                 "activity": "waiting", "needs_you": i == 41}
+                                for i in range(2, 42)]))
+    first, count = hint.split("\n\n")  # a long first notice is cut, never the count
+    assert len(hint.encode()) <= 480 and first.startswith('[tmux update] ## "o41')
+    assert count == "[tmux update] 40 more panes changed."
 
 
 def test_an_idle_panes_age_ticking_sends_no_hint_and_each_hint_is_recorded():

@@ -310,15 +310,17 @@ class Session:
         news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
             f"[tmux update] Pane {pane} is no longer present."
             for pane in self.pane_hints.keys() - hints.keys()]
-        self.pane_hints = hints
-        text, left = "", len(news)
-        for note in news:
-            if text and len(f"{text}\n\n{note}".encode()) > 420:
-                text += f"\n\n[tmux update] {left} more panes changed."
-                break
-            text, left = f"{text}\n\n{note}".lstrip(), left - 1
+        text, left = "", 0
+        for note in (n.encode(errors="ignore")[:400].decode(errors="ignore") for n in news):
+            if len(f"{text}\n\n{note}".encode()) > 440:  # leaves room for the count
+                left += 1
+            else:
+                text = f"{text}\n\n{note}".lstrip()
+        if left:
+            text += f"\n\n[tmux update] {left} more panes changed."
         if text:
-            await self._hint(text.encode()[:480].decode("utf-8", errors="ignore"))
+            await self._hint(text)
+        self.pane_hints = hints
 
     def _hints(self):
         # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane
