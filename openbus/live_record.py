@@ -92,6 +92,7 @@ class Recorder:
 
     def _finish(self) -> None:
         """Flush and finish every file (wave patches its header here)."""
+        self._queue.queue.clear()  # after a failure, sound and pictures nobody will write
         files, self._files = self._files, {}
         for f in files.values():
             try:

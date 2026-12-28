@@ -30,8 +30,11 @@ async function dived(api) {
   await page.getByText("Dive", { exact: true }).click();
   await page.waitForFunction(() => /Listening/.test(document.querySelector("#voice-status").textContent));
   const say = (message) => daemon.send(JSON.stringify(message));
-  const frame = { type: "dive_frame", n: 7, jpeg: await page.evaluate(() => { const c = new OffscreenCanvas(1120, 700); c.getContext("2d").fillRect(0, 0, 9, 9); return c.convertToBlob({ type: "image/jpeg" }).then((b) => b.arrayBuffer()).then((b) => btoa(String.fromCharCode(...new Uint8Array(b)))); }) };
-  say(frame);
+  const frame = async (n, color) => ({ type: "dive_frame", n, jpeg: await page.evaluate((color) => {
+    const c = new OffscreenCanvas(1120, 700), pen = c.getContext("2d"); pen.fillStyle = color; pen.fillRect(0, 0, 1120, 700);
+    return c.convertToBlob({ type: "image/jpeg" }).then((b) => b.arrayBuffer()).then((b) => btoa(String.fromCharCode(...new Uint8Array(b))));
+  }, color) });
+  say(await frame(7, "#000"));
   await page.waitForFunction(() => document.querySelector("#dive canvas").width === 1120);
   const told = async (action, n = 1) => { // once it has all come over the socket
     for (let i = 0; i < 50 && sent.filter((m) => m.action === action).length < n; i++) await page.waitForTimeout(50);
@@ -69,8 +72,8 @@ demoTest("a phone sees where Dive acts, answers its card, takes over with a fing
 
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
   await page.mouse.down();
-  say({ ...frame, n: 8 }); // drawn while the finger is down
-  assert.equal((await told("dive_seen", 2)).length, 2);
+  say(await frame(8, "#fff")); // drawn while the finger is down
+  await page.waitForFunction(() => document.querySelector("#dive canvas").getContext("2d").getImageData(400, 400, 1, 1).data[0] > 200);
   await page.mouse.up();
   const [tap] = await told("dive_hand");
   assert.ok(Math.abs(tap.x - (1120 - 220)) < 30, JSON.stringify(tap)); // the zoomed view's middle, not the picture's
