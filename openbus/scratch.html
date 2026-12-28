@@ -146,7 +146,7 @@ const check = () => { if (document.visibilityState !== "visible" || asking && Da
   const img = asking = new Image(); asked = Date.now();
   const answered = () => asking === img && !(asking = null);
   img.onerror = answered;
-  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || location.reload(); }; // however late, it changed
+  img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || spread || location.reload(); }; // however late, it changed (and not mid-pinch)
   img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);
@@ -226,7 +226,7 @@ cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 &&
 document.addEventListener("touchmove", (e) => { if (!spread || e.touches.length !== 2) return;
   e.preventDefault();
   const steps = Math.trunc(Math.log(apart(e.touches) / spread) / Math.log(4 / 3)), n = Math.min(3, Math.max(1, shown - steps)); // every third crossed, however few events carried it
-  if (steps) { if (n !== shown) { across(n); keep("across", n); } spread = apart(e.touches); } }, { passive: false }); // at the limit too: measured afresh, so a reversal counts
+  if (steps) { if (n !== shown) { across(n); keep("across", n); } spread *= (4 / 3) ** steps; } }, { passive: false }); // past the thresholds crossed, at the limit too, so a reversal counts
 for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) spread = 0; });
 back.onclick = () => parent.postMessage({ back: true }, "*");
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
