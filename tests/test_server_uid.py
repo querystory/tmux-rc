@@ -57,20 +57,29 @@ def _mac(monkeypatch, sysctl_gives):
 
     monkeypatch.setattr(T.sys, "platform", "darwin")
     monkeypatch.setattr(T.subprocess, "run", run)
-    monkeypatch.setattr(T, "_run", lambda argv: "1000\n" if argv == [
-        "display-message", "-p", "#{start_time}"] else "4242\n")
+    asked = []  # each time tmux is asked when it started
+
+    def tmux(argv):
+        if argv == ["display-message", "-p", "#{start_time}"]:
+            asked.append(argv)
+            return "1000\n"
+        return "4242\n"
+
+    monkeypatch.setattr(T, "_run", tmux)
+    return asked
 
 
 def test_macos_names_the_boot_without_proc(monkeypatch):
     """macOS has no /proc: a strict read used to raise there on every tick, so the watcher
     never recorded any history and the hourly chart stayed empty."""
-    _mac(monkeypatch, "B007-1D\n")
+    asked = _mac(monkeypatch, "B007-1D\n")
     assert T.server_uid(strict=True) == "B007-1D:4242"
     # What it recorded before then still names this server, if it has run since before.
     assert T.same_server("B007-1D:4242", 0)
     assert T.same_server("nobootid:4242", 1500)
     assert not T.same_server("nobootid:4242", 900)
     assert not T.same_server("nobootid:7", 1500)
+    assert len(asked) == 1  # once a server: the phone's every poll asks no more
 
 
 @pytest.mark.parametrize("broken", [subprocess.TimeoutExpired("sysctl", 5),

@@ -407,6 +407,8 @@ _ENV_CACHE_MAX = 128
 _meta_lock = threading.Lock()
 _meta_gen = [0]  # bumped on invalidation so an in-flight read cannot store stale data
 _boot_id_cache: list[str] = []
+# When each tmux server started, by (uid, socket inode): asked once, as it cannot change.
+_started_cache: dict[tuple, int] = {}
 _server_uid: str | None = None
 _tmux_bin_cache: dict[str | None, tuple[str, float]] = {}
 # socket_key -> (uid, verified_identity_or_None, cached_at); identity=None forces re-query
@@ -438,6 +440,7 @@ def clear_metadata_cache() -> None:
     with _meta_lock:
         _meta_gen[0] += 1
         _boot_id_cache.clear()
+        _started_cache.clear()
         _server_uid = None
         _tmux_bin_cache.clear()
         _server_uid_cache.clear()
@@ -644,18 +647,23 @@ def show_env(session: str | None = None, *, fresh: bool = False) -> dict[str, st
         return {}
 
 
-def same_server(uid: str, since: float) -> bool:
-    """Whether `uid`, recorded at `since` (epoch seconds), names the live tmux server. That
-    includes the 'nobootid:<pid>' a Mac recorded before its boot id could be read, when the
-    server with that pid has run since before then: a live pid names one process."""
-    now = server_uid()
+def same_server(uid: str, since: float, now: str | None = None) -> bool:
+    """Whether `uid`, recorded at `since` (epoch seconds), names the live tmux server (`now`,
+    its server_uid). That includes the 'nobootid:<pid>' a Mac recorded before its boot id
+    could be read, when the server with that pid has run since before then: a live pid names
+    one process. Its start is asked of tmux once a server."""
+    now = now or server_uid()
     if uid == now:
         return True
-    try:
-        return uid == f"nobootid:{now.rpartition(':')[2]}" and int(
-            _run(["display-message", "-p", "#{start_time}"])) <= since
-    except (OSError, subprocess.CalledProcessError, ValueError):
+    if uid != f"nobootid:{now.rpartition(':')[2]}":
         return False
+    key = (now, _sock_stat(_expected_socket_path(_socket_key())))
+    if key not in _started_cache:
+        try:
+            _started_cache[key] = int(_run(["display-message", "-p", "#{start_time}"]))
+        except (OSError, subprocess.CalledProcessError, ValueError):
+            return False
+    return _started_cache[key] <= since
 
 
 def server_uid(*, strict: bool = False) -> str:

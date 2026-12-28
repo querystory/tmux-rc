@@ -106,8 +106,11 @@ def listing(states: list[dict] = (), shoot=lambda _pages: None) -> list[dict]:
     newest; with none ready, its agent's latest message, and with none at all the words that
     ask for a report. `states`, the panes, say whether a page in progress is still coming;
     `shoot` is handed the pages with no thumbnail yet, which otherwise wait for the gallery."""
-    listed = runs()[::-1]
+    listed, now = runs()[::-1], tmux.server_uid()
     for r in listed:
+        for e in everyone(r):
+            if e.get("server"):
+                e["server"] = _server(e, now)  # shown, never saved
         found = [_card(e, states, shoot) for e in everyone(r)]
         if read := r.get("read"):  # a quick read of pages that have since changed says so
             read["old"] = read.pop("seen") != [made_of(p, e.get("reply")) for p, e in zip(
@@ -720,6 +723,11 @@ def _inert(wt: str, wait: float = 120, env: dict | None = None) -> dict[str, str
                for part, text in zip(("KEY", "VALUE"), pair, strict=True)}}
 
 
+def _server(e: dict, now: str) -> str:
+    """The tmux server `e` was opened on, as `now` (server_uid) names it if it still runs."""
+    return now if tmux.same_server(e["server"], e.get("started", 0), now) else e["server"]
+
+
 def _ours(entry: dict) -> tmux.Pane | None:
     """The pane this run opened, if it is still that one: ids are reused, by this server
     and by the next."""
@@ -868,13 +876,14 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
     # The server as _open notes it, without its start; a page with none noted yet is of now's.
     pages = [p | {"by": ((p["server"] or "").rpartition(":")[0] or server, p["pane"])}
              for p in (scratch.makers(Path(top)) if top and opened else ())]
-    taken = {(e["server"], e["pane"]) for e in opened if e["icon"] != "codex"}
+    taken = {(_server(e, server), e["pane"]) for e in opened if e["icon"] != "codex"}
     noted = []
     for run in listed:
         for n, e in enumerate(everyone(run)):
             if not e.get("birth"):
                 continue
-            s = by_pane.get((e["pane"], e["birth"])) if e["server"] == server else None
+            on = _server(e, server)  # read with, never saved
+            s = by_pane.get((e["pane"], e["birth"])) if on == server else None
             new = {**sessions.get(e["worktree"], {})}
             if s:
                 new |= {"ran": s.get("model"), "cost": s.get("cost"), "said":
@@ -886,7 +895,7 @@ def observe(states: list[dict], names: dict[str, str | None] | None = None) -> N
             if e["icon"] == "codex" and e.get("session") and e.get("source"):
                 new["source"] = str(transcript.latest(Path(e["source"]), e["session"]))
             if not (s and e["icon"] == "codex" and s.get("activity") == "running"):  # at turn's end
-                had = e | {k: v for k, v in new.items() if v}
+                had = e | {k: v for k, v in new.items() if v} | {"server": on}
                 old, made = e.get("made", {}), _made(
                     had, e["started"] if e is run.get("review") else run["created"], pages, taken)
                 # A link names a page, not which folder: another that took the name stays out.

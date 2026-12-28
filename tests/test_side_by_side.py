@@ -756,12 +756,17 @@ def test_a_pane_tmux_keeps_after_its_agent_left_is_not_open(client, repo):
 
 def test_a_reviewer_a_mac_saved_before_its_boot_id_is_still_running(client, repo, monkeypatch):
     """Until a Mac could read its boot id it saved 'nobootid:<pid>': after the update, that
-    reviewer still runs, so another is refused."""
+    reviewer still runs, on the phone too, so another is refused. The record keeps what it
+    saved, for a daemon rolled back."""
     run = started(client, repo, ("Codex", None), ("Claude", None))
     monkeypatch.setattr(T, "_boot_id", lambda **_: "B007-1D")
-    pid = T.server_uid().rpartition(":")[2]
-    sbs.change(run["id"], lambda r: r.update(
-        review=r["entries"][0] | {"server": f"nobootid:{pid}"}))
+    now = T.server_uid()
+    old = f"nobootid:{now.rpartition(':')[2]}"
+    sbs.change(run["id"], lambda r: r.update(review=r["entries"][0] | {"server": old}))
+    got = client.get("/api/side-by-side").json()
+    assert got["server"] == now == got["runs"][0]["review"]["server"]
+    sbs.observe([])
+    assert sbs.get(run["id"])["review"]["server"] == old
     with pytest.raises(ValueError, match="already reviewing"):
         sbs.review(run["id"], {"label": "Claude", "icon": "claude"}, None, None, transcripts=False)
 
