@@ -1113,7 +1113,8 @@ async def get_state(v: int | None = None, bg: int | None = None):
     # matches what we're about to serialize, and shallow-copy each pane dict so the worker
     # thread's in-place updates (the fast tmux_active flip) can't mutate objects mid-encode.
     version = w.state_version()
-    panes = [dict(s) for s in w.states]
+    # The input row's digest is the daemon's own (classify._row_key): the phone needs its count.
+    panes = [{k: v for k, v in s.items() if k != "input_row"} for s in w.states]
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
         for s in panes:
             s["worktree"] = held.where(s.get("cwd"))

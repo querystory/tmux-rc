@@ -143,8 +143,8 @@ until the next read lands, a few seconds later while someone watches the pane. T
 cost of riding the existing read instead of a call per frame.
 
 **A resize counts again, and reads again only for a rewrapped input.** Fit Width reflows the
-same content, which is normally not read again: the daemon recounts the rows under the input
-row it holds. When the input row itself rewraps (a long draft at a new width) there is no row
+same content, which on a pane with no open question is not read again: the daemon recounts
+the rows under the input row it holds. When the input row itself rewraps (a long draft at a new width) there is no row
 left to count from, so that one resize reads the screen, without calling it activity.
 
 ## Scrolling past the top: into the app's own history

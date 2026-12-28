@@ -54,6 +54,8 @@ demoTest("the terminal's last line stays in view when the chip bar grows", async
   await atTail("grown");
   await page.evaluate(() => { document.getElementById("session-chips").style.paddingBottom = "0px"; });
   await atTail("box grew"); // the keyboard closing
+  await page.evaluate(() => document.getElementById("zoom-in").click());
+  await atTail("zoomed"); // every row grew
   // Read further up, above the input and the rows under it, a shrink leaves the view where it was.
   const first = () => page.evaluate(() => Math.round(document.getElementById("capture").firstElementChild.getBoundingClientRect().top));
   await page.evaluate(() => { const box = document.getElementById("terminal-scroll"); box.scrollTop = box.scrollHeight - box.clientHeight - 600; });

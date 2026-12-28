@@ -14,9 +14,11 @@ minimal dict (idle vs running) so the pipe never breaks.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import subprocess
@@ -1323,16 +1325,21 @@ _TURN_LEFT_RE = {"codex": re.compile(r"^• ", re.MULTILINE),
                  "gemini": re.compile(r"^[ \t]*(?:✦|> \S)", re.MULTILINE)}
 
 
+@lru_cache(maxsize=1)
 def _row_secret() -> bytes:
-    """The machine id: it outlives a restart, so a restored card still finds its row, and
-    a card synced to another machine matches nothing there."""
-    try:
-        return Path("/etc/machine-id").read_bytes()[:64]
-    except OSError:  # none (macOS): per process, so a restart reads the row afresh
-        return secrets.token_bytes(16)
-
-
-_ROW_SECRET = _row_secret()
+    """A random key only this user can read, kept across restarts so a restored card still
+    finds its row: the digest it keys tells no one else anything of a draft."""
+    state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+    path = state / "tmux-rc" / "row-key"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f".row-key.{os.getpid()}")
+        with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(secrets.token_bytes(32))
+        with contextlib.suppress(FileExistsError):  # another process made one first: use that
+            os.link(tmp, path)
+        tmp.unlink()
+    return path.read_bytes()
 
 
 def _row_key(row, pane: str) -> str:
@@ -1341,7 +1348,7 @@ def _row_key(row, pane: str) -> str:
     even that two panes hold the same one."""
     bare = " ".join(row.split()).strip("│ ") if isinstance(row, str) else ""
     try:
-        return bare and hashlib.blake2b(f"{pane}\n{bare}".encode(), key=_ROW_SECRET,
+        return bare and hashlib.blake2b(f"{pane}\n{bare}".encode(), key=_row_secret(),
                                         digest_size=8).hexdigest()
     except UnicodeEncodeError:  # a quote the model mangled (half an emoji) matches no row
         return ""
