@@ -18,6 +18,7 @@ const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
 const CONNECT_DEADLINE_MS = 30000; // Give up (retry, while a card waits) if the server never reports "listening".
 const MAX_RECONNECT_TRIES = 5; // Exponential backoff attempts before declaring the session lost; its cap while a card waits.
 const TRANSCRIPT_ROWS = 40; // Oldest transcript rows are dropped past this count.
+const RESTORED = "Reconnected: passing the conversation above back to the assistant";
 const FOLLOW_SLACK_PX = 48; // Keep auto-scrolling while the log is within this distance of the bottom.
 const CHAT_MODEL_KEY = "tmuxrc-chat-model"; // Chat's last model, apart from the voice picker's
 // Where sw.js records a notification tap (named when it held only chat taps, which a page
@@ -173,30 +174,32 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     }));
   }
   // A reconnect opens a daemon session with no history (a restart loses it): hand back the
-  // conversation this log shows, so a "yes" still answers the question above it. Text
-  // only: approvals and tool results never come from here (live_chat.restore).
+  // conversation this log shows, with a line per tool call (what was read, sent, refused), so
+  // a "yes" still answers the question above it. Text only: approvals and tool results
+  // never come from here (live_chat.restored).
   function restore(current) {
-    const transcript = [...log.children].filter((row) => ["user", "model", "typed"].includes(row.dataset.role))
+    const transcript = [...log.children].filter((row) => ["user", "model", "typed", "tool"].includes(row.dataset.role))
       .map((row) => ({ role: row.dataset.role, text: row.said })).filter((row) => row.text.trim()); // an Open-only row says nothing
     if (!transcript.length) return;
     current.ws.send(JSON.stringify({ action: "resume", transcript }));
-    // A quiet status line, not an error: nothing failed. One per run of reconnects.
-    if (lastRow()?.dataset.role !== "note") add("note", "Reconnected: the assistant has the conversation above");
   }
   const lastRow = () => typing.isConnected ? typing.previousElementSibling : log.lastElementChild;
   // The open bubble a voice's next words join: its own latest, past any rows of the other
   // voice. Speech is full duplex (a backchannel under the user, both captions streaming at
   // once), so growing only the last row made a new bubble at every switch, a word in each.
   function voiceRow(role) {
-    for (let row = lastRow(); ["user", "model"].includes(row?.dataset.role) && !row.dataset.done; row = row.previousElementSibling)
+    for (let row = lastRow(); row?.hidden || ["user", "model"].includes(row?.dataset.role) && !row.dataset.done; row = row.previousElementSibling)
       if (row.dataset.role === role) return row;
   }
   function add(role, message, newSegment = false, images = []) {
     const follow = following();
     let row = !newSegment && voiceRow(role);
+    // Words joining a bubble that said nothing yet (just an Open button) come after any tool
+    // line right after it: those go above it, so a restore replays what happened in order.
+    if (row && !row.said) { const rows = [...log.children]; for (const r of rows.slice(rows.indexOf(row) + 1)) { if (!r.hidden) break; log.insertBefore(r, row); } }
     if (!row) {
       row = document.createElement("div"); row.className = "voice-entry";
-      row.dataset.role = role;
+      row.dataset.role = role; row.hidden = role === "tool"; // a tool line is kept for restore, unseen
       row.classList.add(["user", "model", "typed", "error", "propose", "note"].includes(role) ? role : "model");
       const heading = document.createElement("strong");
       heading.textContent = { user: "You", model: "Assistant", typed: "Sent to terminal", error: "Connection", propose: "Wants to act" }[role] || "Assistant";
@@ -208,10 +211,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     else if (role === "propose") body.innerHTML = renderChatText(message || "", names()); // one line, never grown
     else body.textContent += message || "";
     body.before(...images.map(chatThumb));
-    if (!dialog.open && !["user", "note"].includes(role)) unread = true; // not the user's own echo, nor a status line
+    if (!dialog.open && !["user", "note", "tool"].includes(role)) unread = true; // not the user's own echo, nor a status line
     // Oldest first, but never a proposal still waiting on the user: the daemon would wait
     // forever for a Send/Cancel that is no longer on screen.
-    for (let old; log.children.length - typing.isConnected > TRANSCRIPT_ROWS && (old = [...log.children].find((r) => r !== typing && !r.querySelector(".voice-actions")));) old.remove();
+    // Unseen tool lines have a budget of their own, so they never evict what the user sees.
+    const rows = () => [...log.children].filter((r) => r !== typing && r.hidden === row.hidden);
+    for (let old; rows().length > TRANSCRIPT_ROWS && (old = rows().find((r) => !r.querySelector(".voice-actions")));) old.remove();
     if (follow) log.scrollTop = log.scrollHeight;
     badge();
     return row;
@@ -535,7 +540,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.up = true; current.listening = message.status === "listening";
         if (!current.listening) drop(current);
         current.held = message.status === "reconnecting"; current.dirty = false; // see viewing()
-        if (current.listening) { clearTimeout(current.deadline); current.tries = 0; viewing(current); if (current.text) restore(current); resync(current);
+        if (current.listening) { clearTimeout(current.deadline); current.tries = 0; viewing(current); restore(current); resync(current);
           for (const turn of current.pending.splice(0)) sendText(...turn); }
         current.connectionStatus = message.status === "reconnecting" ? "Reconnecting..." : "Connecting...";
         audioStatus(current);
@@ -549,7 +554,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       }
       else if (message.type === "typed") {
         heard.add(message.label);
-        add("typed", `${message.label}: ${message.text}`).lastChild.innerHTML = drawn(message)
+        add("typed", `${message.label}: ${message.text}${message.submitted ? " (Enter)" : ""}`).lastChild.innerHTML = drawn(message)
           ? action({ ...message, enter: message.submitted }, true) : `${paneTag(message.pane_id, message.label)}: ${esc(message.text)}`;
         // A delivery out of any turn (a parked card approved after a reconnect) is its card alone.
         if (current.turns || !current.text) current.delivered.set(message.pane_id, message.label);
@@ -560,6 +565,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.turns = message.refused ? Math.max(0, current.turns - 1) : 0;
         add("error", message.message);
       }
+      else if (message.type === "tool") add("tool", message.text, true);
+      // A quiet status line, not an error: nothing failed. Only once the daemon took the
+      // history (a provider without restore never says so). One per run of reconnects.
+      else if (message.type === "restored" && [...log.children].findLast((row) => !row.hidden && row !== typing)?.said !== RESTORED) add("note", RESTORED);
       else if (message.type === "propose") propose(current, message);
       else if (message.type === "open_pane") offer(message);
       else if (message.type === "expired") settle(current, message.id, "Expired");

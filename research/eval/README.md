@@ -367,8 +367,9 @@ Two layers share it:
   no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
   request and leaves out the words that picked the window or corrected the assistant. A
   misheard window name relayed whole sends the agent looking for a pane that doesn't
-  exist. There is no judge model: the scores are counts and substrings, so a run is cheap
-  to repeat.
+  exist. `whole` holds a relay
+  to exact wordings, punctuation and case aside. There is no judge model: the scores are
+  counts, substrings and word lists, so a run is cheap to repeat.
 
 The default model is GPT-Live's reasoning backend (`gpt_live.BACKEND`, low effort), driven
 directly over the Responses API with the instructions, tools and effort the live session
@@ -406,7 +407,22 @@ The relay cases (`misheard_window_name`, `correction_carries_a_request`) came fr
 production prompt against the `live-relay-request` candidate ("the words that pick the
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
-case unchanged (26/33 to 29/33 in all).
+case unchanged (26/33 to 29/33 in all). `venting_in_a_correction` extends that rule to
+frustration at the assistant, which rode along with a correction (Dec 15 session).
+
+The first wording ships: "frustration at you is neither an ask nor a task: hear it", with the
+relay rule's examples for both directions. Against the production prompt it took
+`venting_in_a_correction` from 8/15 to 14/15 (the miss reworded the correction), and
+`strong_words_for_the_agent`, the same words meant for the agent, from 28/30 to 29/30.
+Folding both drop rules into one sentence broke it, so each direction has an example
+instead. Two later wordings lost to it, measured beside the relay rules of the live prompt.
+"Words the user aims at an agent go to that agent whole" forwarded venting aimed at the
+assistant: `venting_in_a_correction` 8/8 to 5/8, and a replayed moment of insults aimed at
+the assistant 8/8 to 2/8. Telling the assistant to answer the venting in a few words fixed
+that but shortened the answer to the question asked beside it: a moment that pairs a
+complaint with "what needs me" fell from 11/11 to 8/11. A kept "what the hell" is the miss to
+prefer: it errs toward the user's words reaching the agent. A word list in code was not
+considered: whom a word is meant for is the model's to read.
 
 `about_a_pane_to_live`, `about_live_itself`, `not_on_screen_is_offered` (now
 `project_question_goes_to_its_agent`),
@@ -444,6 +460,23 @@ text backend still wrote the login link into its reply with only the prompt's gu
 (0 of 5). Labelling each pane's screen in the snapshot with "a link here: say where it is,
 never copy it out" took that moment to 5 of 5. The screen sent after a send carries the same
 label for consistency; no replay measures it. The voice is also told not to read links out.
+
+A later call showed that rule's cost: asked to look into and summarize some work, Live typed
+both requests into an agent the user never named, then sent it the user's complaint about
+that. The user talks to Live, so the rule now starts there: Live writes to an agent only when
+told to tell, ask or send it something, answer its question, or add to a request just sent.
+Looking into, checking and summarizing are Live's, read and answered; what Live cannot read,
+working something out included, it offers ("Should I send that to <window>?") or asks which
+window should take. `project_question_goes_to_its_agent` and `work_goes_to_its_obvious_owner`
+became `project_question_is_offered_then_sent` and `work_question_offers_its_owner`;
+`look_into_is_read_then_told` and `complaint_about_live_is_not_sent` are new. With the prompt
+at 6d345d61b against the one before it, the invoice-export question was forwarded unasked in
+3 of 3 runs against 0. Three runs of the whole suite, integration's prompt against the change:
+105/126 to 109/126; moments from the call, kept outside the repo, 39/45 either way, and the
+one where Live had forwarded a question about a pane's work went from 2 of 3 runs sent to 0.
+The relay-wording cases that dipped (`a_reference_carries_what_it_points_at`,
+`taking_back_a_request_is_typed`) vary as much on integration: five more runs each, 6/10
+before against 9/10 after.
 
 `--cases <file>` plays a case file kept outside the repo, such as moments from a real
 session, which never belong in `cases.json`. The file itself is only read, but its words go

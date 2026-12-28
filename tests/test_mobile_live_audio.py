@@ -827,6 +827,54 @@ def test_chat_shows_a_working_row_until_each_turn_is_answered():
       "live_models": [{"label": "Sonnet", "text": True}]})
 
 
+def test_a_reconnect_hands_back_a_line_per_tool_call():
+    """A dropped voice connection lost what the assistant had read: the reconnect's
+    transcript carries a line per tool call, kept in the log unseen, in its place among the
+    turns. An unseen line neither splits the reply from its Open button nor evicts a turn,
+    and the log says the conversation was handed back only once the daemon says so."""
+    _run_live(r"""
+(async () => {
+  const log = document.getElementById('voice-log');
+  await document.getElementById('voice-start').onclick();
+  const say = (socket, message) => socket.onmessage({data: JSON.stringify(message)});
+  say(sockets[0], {type: 'status', status: 'listening'});
+  say(sockets[0], {type: 'transcript', role: 'user', text: 'open work', new_segment: true});
+  say(sockets[0], {type: 'open_pane', pane_id: '%1', label: 'work'});
+  say(sockets[0], {type: 'tool', text: 'open_pane work: button_shown'});
+  say(sockets[0], {type: 'transcript', role: 'user', text: 'also read tests', new_segment: true});
+  say(sockets[0], {type: 'tool', text: 'read_pane tests: ok'});
+  say(sockets[0], {type: 'transcript', role: 'model', text: 'Tap to open it.'});
+  assert.deepEqual(log.children.map((row) => row.said), ['open work',
+    'open_pane work: button_shown', 'Tap to open it.', 'also read tests',
+    'read_pane tests: ok']);  // each call after its ask
+  for (let i = 0; i < 45; i++) say(sockets[0], {type: 'tool', text: `read_pane work: ok ${i}`});
+  say(sockets[0], {type: 'typed', label: 'work', pane_id: '%1', text: 'ls', submitted: true});
+  say(sockets[0], {type: 'typed', label: 'work', pane_id: '%1', text: 'cd'});
+  const shown = log.children.filter((row) => !row.hidden);
+  assert.deepEqual(shown.map((row) => row.said),
+    ['open work', 'Tap to open it.', 'also read tests', 'work: ls (Enter)', 'work: cd']);
+  assert.ok(shown[1].querySelector('.voice-open'));  // the reply kept its Open button
+  sockets[0].readyState = 3; sockets[0].onclose({code: 1006});
+  const backoff = [...timers]; timers.clear(); backoff.forEach((fn) => fn());
+  say(sockets[1], {type: 'status', status: 'listening'});
+  assert.match(status(), /Listening \//);  // a voice call, not a chat
+  const first = JSON.parse(sockets[1].sent[0]);  // before any audio frame or typed turn
+  assert.equal(first.action, 'resume'); const resumed = first.transcript;
+  assert.equal(resumed.filter((row) => row.role === 'tool').length, 40);
+  assert.equal(resumed.at(-3).text, 'read_pane work: ok 44');
+  assert.deepEqual(resumed.slice(-2).map((row) => row.text), ['work: ls (Enter)', 'work: cd']);
+  assert.ok(!log.children.some((row) => row.dataset.role === 'note'));  // not yet taken
+  say(sockets[1], {type: 'restored'});
+  say(sockets[1], {type: 'tool', text: 'type_in_pane work: declined'});
+  say(sockets[1], {type: 'restored'});  // a second reconnect, no new turn: one notice
+  const notes = log.children.filter((row) => row.dataset.role === 'note');
+  assert.deepEqual(notes.map((row) => row.said),
+    ['Reconnected: passing the conversation above back to the assistant']);
+})().catch(error => {console.error(error); process.exitCode = 1;});
+""", {"version": "v", "live_enabled": True,
+      "live_models": [{"label": "GPT-Live", "value": "gpt-live"}]})
+
+
 def test_a_card_outlives_a_dropped_connection():
     """A phone drops the socket on every lock: the card stays open, a tap reconnects at once
     and goes on the new socket, and only the daemon (or ending the chat) expires a card."""
