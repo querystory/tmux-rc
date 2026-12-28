@@ -570,7 +570,7 @@ const functions = functionNames.map((name) => {
 });
 const consts = [
   "KEPT", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
-  "staleFor", "sending",
+  "staleFor", "sending", "viewerKey", "warnKey", "same",
 ];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
@@ -629,7 +629,7 @@ function app({
     keys: { querySelectorAll: () => keyButtons },
     app: { classList: { contains: (name) => name === "online" } },
   };
-  const requests = [], notices = [], navigations = [], holds = [], settlements = [];
+  const requests = [], notices = [], actions = [], navigations = [], holds = [], settlements = [];
   const request = async (url, { method = "GET", body } = {}) => {
     requests.push({ url, method, body });
     if (status !== 200) throw Object.assign(new Error(`Request failed (${status})`), { status });
@@ -642,7 +642,8 @@ function app({
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
     request,
-    notice: (value) => notices.push(value), render: () => context.updateComposer(),
+    notice: (value, _ms, action) => { notices.push(value); actions.push(action); },
+    render: () => context.updateComposer(),
     location: { hash: "#pane=%257" }, ending: new Map(),
     navigate: (id, view, options) => navigations.push([id, view, { ...options }]),
     isAnswered: () => false, questionKey: (question) => question.prompt,
@@ -653,7 +654,9 @@ function app({
     startState: () => {},
   };
   runInNewContext(`${functions.join("\n")}\nObject.assign(globalThis, { paneInput });`, context);
-  return { context, draft, keyButtons, nodes, notices, requests, navigations, holds, settlements };
+  return {
+    context, draft, keyButtons, nodes, notices, actions, requests, navigations, holds, settlements,
+  };
 }
 
 function assertComposeRequest(requests, url) {
@@ -817,6 +820,20 @@ test("a send in flight holds only its own pane", async () => {
   assert.equal(await context.sendKeys(keys, other), true);
   assert.deepEqual(requests.map((r) => r.url), ["/api/panes/%257/compose",
     "/api/panes/%258/compose", "/api/panes/%258/compose", "/api/panes/%258/send"]);
+});
+
+test("a held draft offers Send anyway, which sends it unchecked", async () => {
+  const { context, draft, requests, actions } = app({ panes: [{ pane_id: active }] });
+  const { request } = context;
+  context.request = async () => {
+    context.request = request;
+    throw Object.assign(new Error("held"), { held: true, detail: "A picker is up.", birth: "b" });
+  };
+  assert.equal(await context.compose(active, draft), null);
+  const [label, go] = actions.at(-1);
+  assert.equal(label, "Send anyway");
+  assert.equal(await go(), true);
+  assert.equal(requests.at(-1).body.get("anyway"), "1");
 });
 
 test("a failed send's warning tells apart panes that share a name", async () => {
