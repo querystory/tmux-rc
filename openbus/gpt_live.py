@@ -302,14 +302,16 @@ class Session:
                       "item": live_providers.openai_message("user", text)})
             self.last_context[snapshot] = text
         # Changed digests keep every pane represented without feeding full screens
-        # into the voice model's small context window or repeating unchanged panes.
+        # into the voice model's small context window or repeating unchanged panes. One
+        # hint per update: after a restart every pane is parsed afresh, and a hint each
+        # overran GPT-Live's pending appends (too_many_pending_appends) and ended the call.
         hints = self._hints()
-        for pane, hint in hints.items():
-            if self.pane_hints.get(pane) != hint:
-                await self._hint(hint.encode()[:480].decode("utf-8", errors="ignore"))
-        for pane in self.pane_hints.keys() - hints.keys():
-            await self._hint(f"[tmux update] Pane {pane} is no longer present.")
+        news = [f"[tmux update] Pane {pane} is no longer present."
+                for pane in self.pane_hints.keys() - hints.keys()]
+        news += [h for pane, h in hints.items() if self.pane_hints.get(pane) != h]
         self.pane_hints = hints
+        if news:
+            await self._hint("\n\n".join(news).encode()[:480].decode("utf-8", errors="ignore"))
 
     def _hints(self):
         # An idle pane's age is left out: it ticks with nothing new, and re-sent every pane

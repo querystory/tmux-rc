@@ -414,6 +414,20 @@ def test_panes_as_they_stand_at_the_start_are_never_hinted():
         '[tmux update] ## "orchard" (id=%2) — unknown']
 
 
+def test_many_panes_changing_at_once_send_one_hint():
+    """After a restart every pane is parsed afresh, so a call reconnected then saw all of them
+    change at once; a hint each ended it with GPT-Live's too_many_pending_appends."""
+    async def run():
+        s = session()
+        s.watcher.digest = lambda: [{"pane_id": f"%{i}", "label": f"o{i}"} for i in range(2, 42)]
+        await s.send_context("[tmux update] something")
+        return [e["content"] for e in s.ws.sent if e["type"] == "session.thinking.append"]
+
+    hints = asyncio.run(run())
+    assert len(hints) == 1 and len(hints[0].encode()) <= 480
+    assert '"o2"' in hints[0] and "Pane %1 is no longer present" in hints[0]
+
+
 def test_an_idle_panes_age_ticking_sends_no_hint_and_each_hint_is_recorded():
     """Only news reaches the voice: a pane idle a minute longer is not a change. Each hint
     sent is in the recording, to match against a transcript the provider attributes to
