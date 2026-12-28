@@ -776,21 +776,22 @@ def one_key(key: object) -> bool:
     return isinstance(char, str) and len(char) == 1 and char.isprintable() and not char.isspace()
 
 
-def _key_shown(key: str, option: object, notice: str) -> bool:
-    """Whether a key notice's rows pair `key` with `option` as its hint spells them ("ctrl+k
-    approve": the key's own case, the action any case and a whole word). A chord approves a
-    command its card never names, so one pinned to the wrong action or key ("M-J" is
-    Alt+Shift+J), or a bare letter where the hint needs a modifier (typed, "k" lands in the
-    composer), must not be offered."""
-    lower = notice.lower()
-    def hint(mod: str, char: str) -> bool:
+def _key_shown(key: str, option: object, row: str) -> bool:
+    """Whether `row` pairs `key` with `option` as a hint spells it ("ctrl+k approve", "r
+    retry"): the key in its own case ("M-J" is Alt+Shift+J), the action any case and a
+    whole word. A chord approves a command its card never names, so one pinned to the
+    wrong action or key must not be offered, nor a bare letter where the hint needs a
+    modifier (typed, "k" lands in the composer)."""
+    def shown(mod: str, char: str) -> bool:
         pair = f"{mod}{char} {option}".lower()
-        at = [i for i in range(len(lower)) if lower.startswith(pair, i)]
-        return any(not lower[i + len(pair):][:1].isalnum()
-                   and (len(key) == 1 or notice[i + len(mod)] == char) for i in at)
+        n = len(pair)
+        return any(row[i:i + n].lower() == pair and row[i + len(mod)] == char
+                   and not row[i + n:i + n + 1].isalnum()
+                   and not row[i - 1:i].isalnum() and row[i - 1:i] != "+"
+                   for i in range(len(row) - n + 1))
     if len(key) == 1:
-        return not any(hint(mod, key) for mod in ("ctrl+", "alt+"))
-    return hint({"C-": "ctrl+", "M-": "alt+"}[key[:2]], key[2:])
+        return shown("", key) and not any(shown(mod, key) for mod in ("ctrl+", "alt+"))
+    return shown({"C-": "ctrl+", "M-": "alt+"}[key[:2]], key[2:])
 
 
 def chorded(question: dict) -> bool:
@@ -805,9 +806,9 @@ def _framed(question: dict, visible: str) -> str:
     prompt's last whole row, or its last sentence in a paragraph (or that row), down to its
     last option. "" unless all are on screen in that order, and with no edge for an approval
     (its command may be anywhere) or a sentence (the paragraph's start is unknown). A chord
-    notice's rows run from its prompt's row, whole, to its furthest action, in any order,
-    with a row between: agy draws the command it approves there, so a prompt that is the
-    hint row itself frames no command, and nothing."""
+    notice's rows run from its prompt's row down to the first row below that pairs every
+    action with its key (_key_shown), with a row between: agy draws the command it
+    approves there, so a prompt that is the hint row frames no command, and nothing."""
     prompt, options = _question_prompt(question), question.get("options")
     if not (prompt and isinstance(options, list) and options
             and all(isinstance(o, str) and o.strip() for o in options)):
@@ -819,9 +820,11 @@ def _framed(question: dict, visible: str) -> str:
         return ""
     edges = [m.start() for m in _DIALOG_TOP_RE.finditer(visible, 0, top.start())]
     if chorded(question):
-        hits = [m for o in options for m in _occurrences(o, visible) if m.start() > top.end()]
-        span = visible[top.start():max(m.end() for m in hits)] if rows and hits and "\n" in (
-            visible[top.end():min(m.start() for m in hits)]) else ""
+        head, _, below = visible[top.start():].partition("\n")
+        pairs = list(zip(question["keys"], options, strict=False))
+        hint = next((i for i, row in enumerate(below.split("\n")) if i and all(
+            one_key(k) and _key_shown(k, o, row) for k, o in pairs)), None)
+        span = "\n".join([head, *below.split("\n")[:hint + 1]]) if rows and hint else ""
     else:
         span = "" if (is_approval(question) or not rows) and not edges else visible[
             (edges or [top.start()])[-1]:end.end()]
@@ -1632,9 +1635,9 @@ def classify(  # noqa: PLR0913
             style = question["answer_style"] = "text"
             question.pop("options", None)
         # A key answer sends exactly one key per option, so each must be one key, the one
-        # the notice's own rows give its action.
+        # the screen gives its action: for a chord notice, on its own hint row.
         keys, options = question.get("keys"), question.get("options")
-        notice = _framed(question, visible) if chorded(question) else visible
+        notice = _framed(question, visible).rpartition("\n")[2] if chorded(question) else visible
         if style == "key" and not (isinstance(keys, list) and isinstance(options, list)
                                    and len(keys) == len(options) > 0
                                    and all(one_key(k) and _key_shown(k, o, notice)

@@ -772,8 +772,8 @@ def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _s
     assert ten == token()
     _screen[0] = notice("sleep 20s")
     assert shown() is None
-    _screen[0] = notice("sleep 10s") + "  ● Agent(worker)  Reading file · 3m02s\n"
-    assert shown() == ten
+    _screen[0] = notice("sleep 10s") + "  ● Agent(Manage exports)  Reading file · 3m02s\n"
+    assert shown() == ten  # an action's word on a worker's row below is not the notice
 
 
 def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):

@@ -1539,20 +1539,29 @@ def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
 def test_key_notice_takes_a_chord_by_its_tmux_name(monkeypatch):
     monkeypatch.setattr(classify_mod, "_host_tool", lambda _pane: "antigravity")
     screen = _sample("327_antigravity_swarm_approval_chord_keys")
-    def box(keys):
+    def box(keys, options=("Approve", "Manage"), prompt="worker needs approval for Bash"):
         return lambda _system, _text: {"activity": "waiting", "question": {
-            "prompt": "worker needs approval for Bash", "answer_style": "key",
-            "options": ["Approve", "Manage"], "keys": keys}}
-    result = classify(_pane("agy"), screen, box(["C-k", "M-j"]))
-    assert result["question"]["answer_style"] == "key"
-    assert result["question"]["keys"] == ["C-k", "M-j"]
+            "prompt": prompt, "answer_style": "key", "options": list(options), "keys": keys}}
+    def style(shot, read):
+        return classify(_pane("agy"), shot, read).get("question", {}).get("answer_style")
+    # A command quoting another pairing, or a Unicode case fold before the hint, changes
+    # nothing: only the notice's own hint row is read.
+    quoting = screen.replace("exports/ferry_times.csv)", 'İstanbul; printf "ctrl+k manage")')
+    for keys, options, shot in ((["C-k", "M-j"], ("Approve", "Manage"), screen),
+                                (["M-j", "C-k"], ("Manage", "Approve"), screen),  # any order
+                                (["C-k", "M-j"], ("Approve", "Manage"), quoting)):
+        result = classify(_pane("agy"), shot, box(keys, options))
+        assert result["question"]["answer_style"] == "key"
+        assert result["question"]["keys"] == keys
     # Only Ctrl or Alt and one key: the screen's own spelling or a bare prefix is no key.
-    # Nor a chord the screen pairs with another action (Manage on ctrl+k would approve), nor
-    # the bare letter of one (typed, "k" lands in the composer).
-    for bad in (["ctrl+k", "M-j"], ["C-", "M-j"], ["C-kk", "M-j"], ["S-k", "M-j"], ["M-j", "C-k"],
-                ["k", "M-j"]):
-        assert classify(_pane("agy"), screen, box(bad)).get("question", {}).get(
-            "answer_style") != "key"
+    # Nor a chord the hint pairs with another action (Manage on ctrl+k would approve) or
+    # key ("M-J" is Alt+Shift+J), nor the bare letter of one (typed, "k" lands in the
+    # composer), nor a prompt that is the hint row, whose frame holds no command.
+    for bad in (box(["ctrl+k", "M-j"]), box(["C-", "M-j"]), box(["C-kk", "M-j"]),
+                box(["S-k", "M-j"]), box(["M-j", "C-k"]), box(["k", "M-j"]), box(["C-k", "M-J"]),
+                box(["C-k", "M-j"], prompt="ctrl+k approve · alt+j manage")):
+        assert style(screen, bad) != "key"
+    assert style(quoting, box(["M-j", "C-k"])) != "key"
 
 
 def _auto_screen(message):
