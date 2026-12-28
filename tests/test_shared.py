@@ -81,11 +81,11 @@ def test_every_tab_a_change_wakes_gets_the_one_answer(monkeypatch):
             all_held.set()
         await changed.wait()
 
-    def encode():
+    def state():
         made.append(version[0])
-        return b'{"version":%d}' % version[0], b""
+        return {"version": version[0]}
 
-    monkeypatch.setattr(server, "_state_answer", Shared(encode))
+    monkeypatch.setattr(server, "_state", state)  # the daemon's own sharing, around it
     monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(
         note_deck_poll=lambda: None, state_version=lambda: version[0],
         wait_for_state_change=wait), raising=False)
