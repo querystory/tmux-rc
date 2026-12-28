@@ -149,13 +149,14 @@ def _pane(p) -> bool:
 
 
 def _clock(h: str) -> bool:
-    """A snooze's local end as "+days HH:MM" ("+1 09:00" is 9 tomorrow)."""
+    """A snooze's local end spelled as the scorer writes it: "+days HH:MM" ("+1 09:00" is 9
+    tomorrow)."""
     day, _, at = h.partition(" ")
     try:
-        time.strptime(at, "%H:%M")
+        canonical = time.strftime("%H:%M", time.strptime(at, "%H:%M")) == at
     except ValueError:
         return False
-    return day[:1] == "+" and day[1:].isdigit()
+    return canonical and day[:1] == "+" and day[1:].isdigit() and day[1:] == str(int(day[1:]))
 
 
 def _invalid(every: list) -> str | None:
