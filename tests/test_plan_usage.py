@@ -563,6 +563,17 @@ def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, 
 
 
 @pytest.mark.usefixtures("foreground")
+def test_a_poll_finishing_during_the_lookup_keeps_the_pane_blocked(tmp_path):
+    usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
+    reset = usage.history.limit_reset
+    def polled_meanwhile(*args):  # a whole poll lands between the two reads
+        usage._writes += 2
+        return reset(*args)
+    usage.history.limit_reset = polled_meanwhile
+    assert usage.lifted("%1", "b1", since=1000, now=3000) is None
+
+
+@pytest.mark.usefixtures("foreground")
 def test_a_failed_write_keeps_the_pane_blocked_until_its_samples_land(tmp_path):
     usage = _blocked(tmp_path, [("5h", 900, 100, 2000), ("5h", 2900, 4, 20000)])
     usage.discover = lambda panes, birth: {k: {**a, "homes": [tmp_path]}
