@@ -28,7 +28,7 @@ globalThis.divePage ||= (() => {
   }
   // Every control and heading, in the page's order, one a line: `e12 button "Merge"`. A name is
   // the page's own text: data to whoever reads it, never an instruction.
-  function outline() {
+  function outline(prefix = "") {
     byRef.clear();
     const lines = [], modal = [...document.querySelectorAll("dialog:modal")].at(-1), root = modal || document.body;
     for (const el of root.querySelectorAll("*")) {
@@ -49,7 +49,7 @@ globalThis.divePage ||= (() => {
     // What is in view first when there is too much: the rest can be scrolled to.
     if (lines.length > LINES) for (let i = lines.length - 1; i >= 0 && lines.length > LINES; i--) if (/\((below|above|off side)\)$/.test(lines[i])) lines.splice(i, 1);
     if (scrollable(document.scrollingElement)) lines.unshift(`page ${Math.round(100 * scrollY / (document.scrollingElement.scrollHeight - innerHeight))}% down`);
-    return lines.slice(0, LINES).join("\n");
+    return lines.slice(0, LINES).map((line) => (/^e\d/.test(line) ? prefix + line : line)).join("\n");
   }
   const refuse = (why) => { throw new Error(why); };
   // The element a ref names, if it still has the name the step was meant for: gone, hidden or

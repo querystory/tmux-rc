@@ -33,7 +33,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   $("voice-end").innerHTML = licon("x");
   $("chat").innerHTML = licon("message");
   // Dive: a voice session that sees and works the desktop app itself (dive.js, openbus/dive.py).
-  const dive = setupDive({ stage: $("dive"), licon, send: (frame) => { if (run?.ws?.readyState === WebSocket.OPEN) run.ws.send(JSON.stringify(frame)); },
+  let dive; // once there is one
+  const diving = () => dive ||= setupDive({ stage: $("dive"), licon, send: (frame) => { if (run?.ws?.readyState === WebSocket.OPEN) run.ws.send(JSON.stringify(frame)); },
     nameOf: (id) => paneName(panes().find((p) => p.pane_id === id) || { label: id }), stop: () => stop() });
   let canDive = null, escaped = 0;
   let run = null, enabled = false, sequence = 0, fetching = false, modelSignature = null, menu = [], unread = false, composing = false;
@@ -445,7 +446,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       silence(current);
       current.capture?.close().catch(() => {});
     }
-    if (current?.dive) dive.open(false);
+    if (current?.dive) diving().open(false);
     status(message); paint();
   }
   function playAudio(current, data, sampleRate = PLAYBACK_RATE) {
@@ -584,7 +585,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   async function start(diving = false) {
     const token = ++sequence;
     const current = { dive: diving === true, model: $("voice-model").value, text: mode === "text", proposals: new Map(), sending: new Map(), delivered: new Map(), thumbs: [], pending: [], turns: 0, nodes: [], queued: new Set(), playAt: 0, tries: 0, up: false, listening: false, muted: false };
-    run = current; dive.open(current.dive); dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
+    run = current; if (current.dive) diving().open(true); dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
     if (current.text) {
       $("voice-switch").value = current.model;
       try { localStorage.setItem(CHAT_MODEL_KEY, current.model); } catch {}

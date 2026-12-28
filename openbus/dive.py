@@ -6,10 +6,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import email
 import json
 import logging
 import os
-import re
 import secrets
 import socket
 import subprocess
@@ -50,7 +50,8 @@ def unavailable() -> str | None:
 driving: ContextVar[bool] = ContextVar("driving", default=False)  # this request is a Dive's
 # Answered without running, as each would change the user's own view of a pane (its tmux focus,
 # its window's size, its app's scroll) or speak for a real device.
-_PRETEND = re.compile(r"/api/(panes/[^/]+/(select|fit|wheel|click)|client-error|push/.*)")
+_VIEWS = {"select", "fit", "wheel", "click"}
+_DEVICE = ("/api/client-error", "/api/push/")
 _READS = {"/api/launchers/models", "/api/side-by-side/source"}  # POSTs that only ask
 _INNER = {"birth", "ask_id", "question", "picker", "prompt", "enter", "literal",
           "prefix"}  # not for people
@@ -83,11 +84,13 @@ class Gate:
             if message["type"] == "http.disconnect":
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
-        verdict = self.dive.verdict(scope["method"], path, body)
+        fields = _fields(dict(scope["headers"]).get(b"content-type", b""), body)
+        verdict = self.dive.verdict(scope["method"], path, fields)
         if verdict == "pretend":
             return await JSONResponse({"ok": True, "sent": False, "attached": False})(
                 scope, receive, send)
-        if verdict == "ask" and not await self.dive.allowed(scope["method"], path, body, receive):
+        if verdict == "ask" and not await self.dive.allowed(
+                scope["method"], path, fields, receive):
             return await JSONResponse({"detail": "Not allowed: you tapped Cancel, or the Dive "
                                                  "ended"}, 403)(scope, receive, send)
         whole = iter([{"type": "http.request", "body": body, "more_body": False}])
@@ -97,15 +100,24 @@ class Gate:
         return await self.app(scope, replay, send)
 
 
-def _fields(body: bytes) -> list[tuple[str, str]]:
-    """What a request carries, a form's or JSON's; a file by its name."""
+def _on_pane(path: str) -> tuple[str, str]:
+    """The pane a request is about, and what it does to it; empty for any other path."""
+    before, _, rest = path.partition("/api/panes/")
+    pane, _, what = rest.partition("/")
+    return ("", "") if before else (pane, what)
+
+
+def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
+    """What a request of this content type carries, by field; a file by its name."""
+    if kind.startswith(b"multipart/"):
+        form = email.message_from_bytes(b"Content-Type: " + kind + b"\r\n\r\n" + body)
+        return [(str(part.get_param("name", header="content-disposition")), part.get_filename()
+                 or part.get_payload(decode=True).decode(errors="replace"))
+                for part in form.get_payload()]
     try:
         return [(k, str(v)) for k, v in json.loads(body).items()]
     except (ValueError, AttributeError):
-        part = (rb'name="(\w+)"(?:; filename="([^"]*)")?[^\r]*\r\n(?:[\w-]+:[^\r]*\r\n)*\r\n'
-                rb"(.*?)\r\n--")
-        return [(k.decode(), (name or value).decode(errors="replace"))
-                for k, name, value in re.findall(part, body, re.DOTALL)]
+        return [("body", body.decode(errors="replace"))] if body else []
 
 
 # --- The user's device. ---
@@ -231,28 +243,28 @@ class Dive:
 
     # The requests it makes (Gate).
 
-    def verdict(self, method: str, path: str, body: bytes) -> str:
+    def verdict(self, method: str, path: str, fields: list[tuple[str, str]]) -> str:
         """What happens to a request of this browser's: it may "run", it is held until the user
         answers ("ask"), or it is answered as done without running ("pretend"). The one place
         that decides; anything it does not know is asked about."""
-        if _PRETEND.fullmatch(path):
+        pane, what = _on_pane(path)
+        if what in _VIEWS or path.startswith(_DEVICE):
             return "pretend"
         if (method in ("GET", "HEAD") and path not in _TAKES) or path in _READS:
             return "run"
         # A message in the very words this Dive just typed into the box (_do), which the user
         # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
         # and is asked about, as are a password, a file, and any key press.
-        fields = _fields(body)
-        if (to := re.fullmatch(r"/api/panes/([^/]+)/compose", path)) and self.typed and (
-                "".join(v for k, v in fields if k == "text").strip() == self.typed.strip()) and (
+        said = "".join(v for k, v in fields if k == "text").split()  # a form's newlines differ
+        if what == "compose" and said and said == self.typed.split() and (
                 {k for k, _ in fields} <= {"text", "birth", "scratch", "view", "shot"}):
-            self._soon(self.tell({"type": "typed", "pane_id": to[1], "label": to[1],
+            self._soon(self.tell({"type": "typed", "pane_id": pane, "label": pane,
                                   "text": self.typed, "payload": self.typed, "submitted": True}))
             self.typed = ""
             return "run"
         return "ask"
 
-    async def allowed(self, method: str, path: str, body: bytes, receive) -> bool:
+    async def allowed(self, method: str, path: str, fields: list, receive) -> bool:
         """The user's answer to one held request; False if the page gave up on it."""
         ask = secrets.token_hex(8)
         answer = self.asking[ask] = asyncio.get_running_loop().create_future()
@@ -260,9 +272,9 @@ class Dive:
         try:
             card = self.cards[ask] = {
                 "type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
-                "pane_id": (re.match(r"/api/panes/([^/]+)/", path) or ("", ""))[1],
+                "pane_id": _on_pane(path)[0],
                 "words": "\n".join(v if k in ("keys", "text") else f"{k}: {v}"
-                                   for k, v in _fields(body)
+                                   for k, v in fields
                                    if k not in _INNER and v not in ("", "None"))[:500]}
             await self.tell(card)
             await asyncio.wait({answer, gone}, return_when=asyncio.FIRST_COMPLETED)
@@ -384,11 +396,11 @@ class Dive:
         screen = await self._on(main, "outline()")
         if inner:
             try:
-                page = await self._on(inner["id"], "outline()")
+                page = await self._on(inner["id"], "outline('s.')")
             except StepError as e:
                 page = f"({e})"
             screen += (f"\n\nInside the scratch page {inner['url'].removeprefix(self.base)} "
-                       f"(refs s.*):\n" + re.sub(r"^e(?=\d+ )", "s.e", page, flags=re.MULTILINE))
+                       f"(refs s.*):\n{page}")
         if screen != self.screen:
             self.screen = screen
             if self.looked:
