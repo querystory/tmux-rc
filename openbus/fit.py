@@ -30,12 +30,12 @@ _SIZE = "#{window_width}x#{window_height}"
 # and last activity (a window can be in several sessions, and a terminal on any of them sees it
 # shrink), whether the pane's app is on the alternate screen, its size, our mark, and its
 # panes (all of them redraw when it is resized).
+# A client's last activity and session, blank for an ignore-size client: one that asked
+# not to size the window, such as tmux-ide's mirror and viewers.
+_CLIENT = "#{?#{m:*ignore-size*,#{client_flags}},,#{client_activity} #{client_session}}"
 _FMT = "\t".join(["#{window_panes}", "#{window_zoomed_flag}", "#{pane_active}",
                   "#{window_linked_sessions_list}",
-                  # Not an ignore-size client: one that asked not to size the window, such
-                  # as tmux-ide's mirror and viewers.
-                  ("#{L:#{?#{m:*ignore-size*,#{client_flags}},,"
-                   "#{client_activity} #{client_session}},}"), "#{alternate_on}", _SIZE,
+                  f"#{{L:{_CLIENT},}}", "#{alternate_on}", _SIZE,
                   f"#{{{MARK}}}", "#{P:#{pane_id} }"])
 
 _REFLOWED = re.compile(r"[\s\u2500-\u259f]+")  # whitespace, box drawing, block elements
@@ -148,8 +148,16 @@ def _resize(pane_id: str, members: str, size: str, args: list[str]) -> None:
 
 def release_attached(panes: list[tmux.Pane]) -> None:
     """The watcher's tick: a terminal attached to a session holding a window we fitted
-    without force gets it back. view() reads the window's clients itself, so one on a
-    session left out of `panes` (tmux-ide's) counts too."""
-    for pane_id in {p.id for p in panes if p.fit and not p.fit.endswith("!")}:
+    without force gets it back. One listing of clients and of every session's panes,
+    tmux-ide's left out of `panes` included, picks the windows worth a view()."""
+    fitted = {p.id for p in panes if p.fit and not p.fit.endswith("!")}
+    if not fitted:
+        return
+    lines = _run(["list-clients", "-F", f"c{_CLIENT}", ";",
+                  "list-panes", "-a", "-F", "p#{pane_id} #{session_name}"]).splitlines()
+    in_use = _in_use(",".join(line[1:] for line in lines if line.startswith("c")))
+    rows = (line[1:].partition(" ") for line in lines if line.startswith("p"))
+    for pane_id in {pane_id for pane_id, _, session in rows
+                    if pane_id in fitted and session in in_use}:
         with suppress(subprocess.CalledProcessError):  # closed meanwhile
             view(pane_id, 0)

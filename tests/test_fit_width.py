@@ -138,11 +138,13 @@ def test_in_use_counts_only_recent_clients(monkeypatch):
 
 
 @pytest.mark.parametrize("session", ["s", "_tmux-ide-view"])  # or a hidden one sharing it
-def test_a_terminal_attaching_gets_the_window_back(pane, session):
+def test_a_terminal_attaching_gets_the_window_back(pane, session, monkeypatch):
     if session != "s":
         T._run(["new-session", "-d", "-t", "s", "-s", session])
     fit.view(pane, 60)
-    fit.release_attached(T.list_panes())  # nobody attached: kept
+    with monkeypatch.context() as m:  # nobody attached: kept, without a look per window
+        m.setattr(fit, "view", lambda *a: pytest.fail("viewed"))
+        fit.release_attached(T.list_panes())
     assert size(pane) == "60x50 60"
     with attached(session):
         fit.release_attached(T.list_panes())
