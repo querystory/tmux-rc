@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from threading import Event, Lock
 
 from . import pr_export
@@ -18,12 +21,13 @@ def run_gh(args: list[str], timeout: float, stopping: Event | None = None) -> st
     carries data); None when gh is missing, times out, or ``stopping`` is set."""
     try:
         with subprocess.Popen(["gh", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                              text=True) as process:
+                              text=True, start_new_session=True) as process:
             deadline = time.monotonic() + timeout
             while True:
                 if (stopping is not None and stopping.is_set()) or time.monotonic() >= deadline:
-                    process.kill()
-                    process.communicate()
+                    os.killpg(process.pid, signal.SIGKILL)  # its helpers too: they hold the pipes
+                    with suppress(subprocess.TimeoutExpired):
+                        process.communicate(timeout=1)
                     return None
                 try:
                     return process.communicate(timeout=0.1)[0]
@@ -43,9 +47,10 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
     None for every failure that proves nothing: network, auth, rate limit, a repository
     this login cannot see. With an export of GitHub configured (pr_export.py) it is read
     there instead, at no API cost, for each repository the export covers."""
-    if pr_export.configured() and ((found := pr_export.shared().title(repo, number))
-                                   or pr_export.shared().covers(repo)):
-        return found
+    if pr_export.configured():
+        found, _, elsewhere = pr_export.shared().titles([(repo, number)])
+        if not elsewhere:
+            return found.get((repo, number))
     owner, _, name = repo.partition("/")
     stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
                      "-f", f"name={name}", "-F", f"number={number}"], 8, stopping)
@@ -67,10 +72,14 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
         return None
 
 
-def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], dict]:
-    """`fields` of many PRs, fifty a request; one GitHub can't answer for is left out."""
+def read_prs(refs: list[tuple[str, int]], fields: str,
+             until: float = float("inf")) -> dict[tuple[str, int], dict]:
+    """`fields` of many PRs, fifty a request; one GitHub can't answer for, or hasn't `until`
+    then (time.monotonic), is left out."""
     found = {}
     for at in range(0, len(refs), 50):
+        if (left := min(20, until - time.monotonic())) <= 0:
+            break
         asked = refs[at:at + 50]
         body = " ".join(
             f"p{i}: repository(owner: {json.dumps(repo.partition('/')[0])}, "
@@ -78,7 +87,7 @@ def read_prs(refs: list[tuple[str, int]], fields: str) -> dict[tuple[str, int], 
             f"{{ pullRequest(number: {number}) {{ {fields} }} }}"
             for i, (repo, number) in enumerate(asked))
         try:
-            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], 20) or "")
+            data = json.loads(run_gh(["api", "graphql", "-f", f"query={{ {body} }}"], left) or "")
             data = data.get("data") or {}
         except (ValueError, AttributeError):
             continue

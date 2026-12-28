@@ -1,0 +1,16 @@
+{
+  "description": "Codex 0.177 just launched: its banner, a tip, then the composer between two full-width rules, holding only its greyed placeholder, over a status line and a hint row. No conversation yet, so fresh=true, and the empty box is proven, so Resume is offered (resumable=true). Invented: a tide-chart project.",
+  "current_command": "node",
+  "processes": [
+    "node /usr/local/bin/codex"
+  ],
+  "capture": "\n  >_ OpenAI Codex⟪dim⟫ (v0.177.0)\n     ~/src/tide-charts\n\n  ⟪/dim⟫Tip: Use /model to pick a different model.\n\n\n────────────────────────────────────────────────────────────\n› ⟪placeholder⟫Ask Codex to do anything⟪/placeholder⟫⟪dim⟫\n⟪/dim⟫────────────────────────────────────────────────────────────\n  gpt-6-codex medium · Context 0% used · main · ~/src/tide-charts\n  ← for agents · ? for shortcuts",
+  "expected": {
+    "tool": "codex",
+    "activity": "idle",
+    "fresh": true,
+    "resumable": true,
+    "recent_sessions": null,
+    "headline": "New Codex session, ready for a task"
+  }
+}

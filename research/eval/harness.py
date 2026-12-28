@@ -63,7 +63,7 @@ _STRUCT_SCALAR = ("tool", "activity", "waiting_on")
 # only when a sample states an expectation (including an explicit null for "must omit").
 # Silently ignoring it would let a naming regression pass with the expectation in place.
 _STRUCT_OPTIONAL = ("session", "agents", "model", "cost", "mode", "offers", "resets", "fresh",
-                    "recent_sessions")
+                    "recent_sessions", "resumable")
 
 
 @dataclass

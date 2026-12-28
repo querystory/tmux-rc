@@ -149,7 +149,7 @@ class Export:
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
         self._copied: dict[str, tuple] = {}  # a bucket's file -> (when written, generation)
         self._checked: dict[str, float] = {}
-        self._titles: tuple = (None, {})
+        self._titles: tuple = (None, {}, set())  # when read, its rows, their repositories
 
     def look_up(self, refs: set[tuple[str, int]]) -> None:
         """Find `refs` in the files, read again only if they changed or one of these was not
@@ -163,22 +163,28 @@ class Export:
     def title(self, repo: str, number: int) -> dict | None:
         """A pull request's title, state and whether it is a draft, whichever it is; None for
         one the export doesn't list, or can't be read for."""
+        return self.titles([(repo, number)])[0].get((repo, number))
+
+    def titles(self, refs: list[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict], bool,
+                                                           list[tuple[str, int]]]:
+        """From one reading: those of `refs` the export lists, as title() has them; whether that
+        reading is current, not while the file can't be read again and a copy stands; and those
+        it can't speak for, as it lists no PR of their repository (an outage proves none absent,
+        so while none could be read there are none)."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
                 if seen != self._titles[0]:
-                    self._titles = (seen, _titles(folder))
+                    self._titles = (seen, rows := _titles(folder), {repo for repo, _ in rows})
+                fresh = FILES[0] not in self._failed  # else _copy kept the copy from before
             # A half-written row (a cell missing) raises AttributeError or TypeError.
             except (OSError, ValueError, LookupError, AttributeError, TypeError) as e:
                 if not self._failed:  # _copy has said so
                     logger.warning("pull request export: %s", e)
-            return self._titles[1].get((repo.lower(), number))
-
-    def covers(self, repo: str) -> bool:
-        """Whether the titles read last list any PR of `repo`, or none could be read yet (an
-        outage proves no repository absent): one they don't is asked elsewhere."""
-        with self._lock:
-            return self._titles[0] is None or any(r == repo.lower() for r, _ in self._titles[1])
+                fresh = False
+            seen, rows, repos = self._titles
+            return ({r: rows[k] for r in refs if (k := (r[0].lower(), r[1])) in rows}, fresh,
+                    [r for r in refs if seen is not None and r[0].lower() not in repos])
 
     def ruled_out(self, repo: str, number: int) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another

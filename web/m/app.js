@@ -324,7 +324,9 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: () => { if (page === "restore") closePage(); } });
-const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
+const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon,
+  blocked: (p) => sendBlock({ sending, available: paneDeliverable(panes, p.pane_id, launched, Date.now(), staleFor(p.pane_id)), online: online() }),
+  rename: (p, title, session) => sendKeys({ keys: `/rename ${title}`, birth: p.birth ?? "", session }, p.pane_id) });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
@@ -2201,7 +2203,7 @@ async function sendKeys(body, id = active) {
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
     if (sent?.took === false) notice(UNTAKEN);
     else delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made
-    if (delivered && active === id) text($("draft-status"), "Sent");
+    if (delivered && active === id && !body.session) text($("draft-status"), "Sent"); // a title says so in its report
     startState();
   } catch (error) {
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
@@ -2209,6 +2211,7 @@ async function sendKeys(body, id = active) {
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
+    else if (body.session && error.status === 409) { notice(error.detail, 6000); delivered = error.held ? "held" : false; } // held: a question came up
     else notice("Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending = false; render(); }
   return delivered;
