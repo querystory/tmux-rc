@@ -1113,6 +1113,30 @@ assert.ok(ctx.sources.every((s) => !s.stopped));
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_a_reply_where_a_trimmed_loud_one_was_can_be_talked_over():
+    """A loud stretch a caption's trim cancelled never played: a quieter reply scheduled in
+    its place is compared with itself, not with the sound that never came."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening', frame_ms: 40,
+                                            talk_over: 'phone'})});
+const ctx = contexts[0], duck = ctx.gains[0], tap = worklets[0];
+const pcm = (level) => Buffer.from(new Int16Array(1600).fill(level).buffer).toString('base64');
+const say = (level) => sockets[0].onmessage({data: JSON.stringify(
+  {type: 'audio', data: pcm(level), sample_rate: 16000})});
+const mic = (level, ms) => { for (let i = 0; i < ms * 16 / 128; i++) tap.port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+ctx.currentTime = 0; mic(0.001, 400);
+ctx.currentTime = 1; say(3000); for (let i = 0; i < 5; i++) say(30000);
+ctx.currentTime = 1.05;
+sockets[0].onmessage({data: JSON.stringify({type: 'user_speaking'})});  // keeps to 1.35 s
+say(1000); say(1000); say(1000);  // from 1.4, where cancelled loud chunks were
+ctx.currentTime = 1.56; mic(0.001, 100); mic(0.05, 24);  // past the kept loud chunk's echo
+assert.equal(duck.gain.value, 0.2, 'the replacement is talked over');
+""")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_caption_trim_and_a_volume_change_keep_the_echo_reference_true():
     """What a caption's trim keeps playing still counts as playing, and only what it
     cancelled is forgotten; a volume change mid-chunk splits it, so the restored voice's own
