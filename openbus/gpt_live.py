@@ -306,13 +306,26 @@ class Session:
                       "item": live_providers.openai_message("user", text)})
             self.last_context[snapshot] = text
         # Changed digests keep every pane represented without feeding full screens
-        # into the voice model's small context window or repeating unchanged panes.
+        # into the voice model's small context window or repeating unchanged panes. One
+        # hint per update (after a restart every pane changes, and a hint each overran
+        # GPT-Live's too_many_pending_appends); what does not fit is counted, as the
+        # backend's prompt has every pane.
         hints = self._hints()
-        for pane, hint in hints.items():
-            if self.pane_hints.get(pane) != hint:
-                await self._hint(hint.encode()[:480].decode("utf-8", errors="ignore"))
-        for pane in self.pane_hints.keys() - hints.keys():
-            await self._hint(f"[tmux update] Pane {pane} is no longer present.")
+        news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
+            f"[tmux update] Pane {pane} is no longer present."
+            for pane in self.pane_hints.keys() - hints.keys()]
+        notes = [n.encode(errors="ignore")[:400].decode(errors="ignore") for n in news]
+        room = 480 if len("\n\n".join(notes).encode()) <= 480 else 440  # 40 for the count
+        text, left = "", 0
+        for note in notes:
+            if len(f"{text}\n\n{note}".encode()) > room:
+                left += 1
+            else:
+                text = f"{text}\n\n{note}".lstrip()
+        if left:
+            text += f"\n\n[tmux update] {left} more panes changed."
+        if text:
+            await self._hint(text)
         self.pane_hints = hints
 
     def _hints(self):
@@ -322,7 +335,7 @@ class Session:
         block = live._pane_block  # noqa: SLF001 - shared Live adapter internals
         return {
             d["pane_id"]: "[tmux update] " + block({**d, "idle_seconds": None}, None, digest)
-            for d in digest
+            for d in sorted(digest, key=lambda d: not d.get("needs_you"))  # they lead a hint
         }
 
     async def _hint(self, content):

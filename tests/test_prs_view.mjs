@@ -341,7 +341,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
     assert.equal(held.length, 2);
     assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), `Split it.\nThen${again}`]);
-    assert.ok(sent.length === 1 && sent[0].includes(`: Split it. Then${again}. If that reason`));
+    assert.ok(sent.length === 1 && sent[0].includes(`: Split it. Then${again}.\r\n`));
     assert.equal(new Date(held[0].until * 1000).getUTCHours(), 22); // tonight, in the browser's UTC
   } finally { await demo.close(); }
 });
