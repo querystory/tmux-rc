@@ -176,6 +176,7 @@ def test_an_eval_logs_its_own_model_at_its_own_price(lines, monkeypatch, model, 
     assert _vertex_caller(model)("system", "the tomato bed") == {}
     monkeypatch.setattr(reply, "text", None)  # billed, and one unusable answer, not a crash
     assert _vertex_caller(model)("system", "the tomato bed") is None
+    assert len(lines) == 2  # its own row
     assert (lines[-1]["kind"], lines[-1]["model"], lines[-1]["in"]) == ("eval", model, 1_000_000)
     assert lines[-1]["cost"] == pytest.approx(cost)
 
