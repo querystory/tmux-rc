@@ -576,44 +576,42 @@ class History:
             db.executemany("INSERT INTO pane_snoozes VALUES (?, ?, ?, ?)",
                            [(u, *row) for u, row in rows.items() if row])
 
-    def open_asks(self, server: str, alive) -> dict[str, tuple[str, float]]:
+    def open_asks(self, server: str, alive_server, alive: set[str] | None
+                  ) -> dict[str, tuple[str, float]]:
         """{uid: (ask_id, asked)} of this server's open asks, read once at start. Those of
-        a server not `alive(server)` end when pane history last saw their pane, else when
-        they were asked: as near to when the pane went as is known, and never later."""
+        a pane not in `alive` (the full pane listing, when given), or of a server not
+        `alive_server`, end when pane history last saw the pane, else when they were asked:
+        as near to when it went as is known, and never later."""
         with self.connect() as db:
             _add_asks(db)  # a start too short of disk for it: space may have come back
-            open_on = db.execute("SELECT DISTINCT server FROM asks WHERE ended IS NULL")
-            gone = [(s,) for (s,) in open_on if s != server and not alive(s)]
+            rows = db.execute("SELECT uid, server, ask_id, asked FROM asks WHERE ended IS NULL")
+            left, gone = {}, []
+            for uid, srv, ask_id, asked in rows.fetchall():
+                if srv == server and (alive is None or uid in alive):
+                    left[uid] = ask_id, asked
+                elif srv == server or not alive_server(srv):
+                    gone.append((uid, asked))
             db.executemany(
                 "UPDATE asks SET ended=max(asked, coalesce((SELECT max(i.last_seen) FROM "
                 "snapshot_intervals i JOIN inventory_payloads p ON p.id=i.payload_id WHERE "
                 "i.last_seen >= asks.asked AND instr(p.panes, '\"' || asks.uid || '\"')), asked)) "
-                "WHERE ended IS NULL AND server=?", gone)
-            return {u: (a, t) for u, a, t in db.execute(
-                "SELECT uid, ask_id, asked FROM asks WHERE ended IS NULL AND server=?", (server,))}
+                "WHERE uid=? AND asked=? AND ended IS NULL", gone)
+        return left
 
-    def record_asks(self, ended: list[tuple[str, float]], asked: list[dict],
-                    replies: list[dict], now: float) -> None:
-        """In one transaction: end the open ask of each (uid, when) in `ended`, open each of
-        `asked`, and mark each of `replies` (an ask's row as its card showed it, with the
-        `option` picked) answered here: that showing's row, or the open one it continues
-        across a restart; else it is logged as an ask of its own that has ended."""
-        insert = ("INSERT INTO asks(uid, server, ask_id, session, cwd, prs, asked, ended, here, "
-                  "option) VALUES (:uid, :server, :ask_id, :session, :cwd, :prs, :asked, "
-                  ":ended, :here, :option)")
-        credit = ("UPDATE asks SET here=1, option=coalesce(option, :option) WHERE rowid=(SELECT "
-                  "max(rowid) FROM asks WHERE uid=:uid AND ask_id=:ask_id AND "
-                  "(asked = :asked OR ended IS NULL AND asked <= :asked))")
+    def record_asks(self, events: list[tuple[str, dict]]) -> None:
+        """The watcher's ask-log events, in order and in one transaction: a showing that
+        opened, ended (`at`), or got a reply from tmux-rc (`option`, a menu answer's key).
+        Each names its showing by pane and start."""
+        sql = {"open": "INSERT INTO asks(uid, server, ask_id, session, cwd, prs, asked) VALUES "
+                       "(:uid, :server, :ask_id, :session, :cwd, :prs, :asked)",
+               "end": "UPDATE asks SET ended=:at WHERE uid=:uid AND asked=:asked "
+                      "AND ended IS NULL",
+               "reply": "UPDATE asks SET here=1, option=coalesce(option, :option) "
+                        "WHERE uid=:uid AND asked=:asked"}
         with self.connect() as db:
-            _add_asks(db)  # a start too short of disk for it: space may have come back
-            late = [r for r in replies if not db.execute(credit, r).rowcount]
-            db.executemany("UPDATE asks SET ended=? WHERE uid=? AND ended IS NULL",
-                           [(when, u) for u, when in ended])
-            db.executemany(insert, [{"ended": None, "here": 0, "option": None, **a}
-                                    for a in asked])
-            for r in late:  # one at a time: a second reply to it finds the first's row
-                if not db.execute(credit, r).rowcount:
-                    db.execute(insert, {**r, "ended": now, "here": 1})
+            _add_asks(db)
+            for kind, row in events:
+                db.execute(sql[kind], row)
 
     def asks(self, since: float, until: float) -> list[dict]:
         """Asks open at any time in this span, oldest first; an open one has no `ended`."""

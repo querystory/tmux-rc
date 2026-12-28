@@ -301,7 +301,6 @@ def test_recycled_pane_id_does_not_prepublish_the_old_occupant(inventory, monkey
 def test_failed_pane_tick_does_not_persist_a_partial_inventory(inventory, monkeypatch):
     w, panes = inventory
     w.history = Mock()
-    w.history.open_asks.return_value = {}
     monkeypatch.setattr(W.tmux, "server_uid", lambda **_kwargs: "s")
 
     def capture(pane):

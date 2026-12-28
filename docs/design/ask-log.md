@@ -13,9 +13,9 @@ judged to have saved them time, there has to be a record of each ask.
 
 ## What a row holds, and what it never holds
 
-One row per ask: the pane (its restart-proof key), the tmux session, the working
-directory, the pane's pull requests, when it was asked, when it ended, whether a reply
-went from tmux-rc, and, for a menu answer, the key that picked it.
+One row per showing of an ask: the pane (its restart-proof key), the tmux session, the
+working directory, the pane's pull requests, when it was shown, when it ended, whether a
+reply went from tmux-rc, and, for a menu answer, the key that picked it.
 
 It holds no words. The question and the answer are already kept, whole and in order, in
 the agent's own transcript, which agent-history indexes. A second copy here would drift
@@ -25,68 +25,65 @@ new store: a password typed at a prompt, a token pasted into a reply. A menu key
 free text. The ask's identity is the same digest the snooze uses, so a question's text
 never reaches the database by that route either.
 
-## Why the watcher writes it, and only from a full inventory
+## One tracker, fed by the cards the dashboard draws
 
 An ask can end anywhere: on the phone, from a push action, at the desk, or because the
-pane closed. Only the watcher sees all of those, as the card leaving Needs you, so it
-opens and ends rows from the same published cards the dashboard draws. It writes from the
-final inventory of a tick, as the pane history does, never from the progressive
-publishes during a tick, which mix old and new cards.
+pane closed. Only the watcher sees all of those, as the card leaving Needs you. So the
+log has one tracker, in the same place and under the same lock that stamps each
+published card's ask identity for the snooze. Every card read from a screen either keeps
+the pane's showing (the same ask), or ends it and, if it asks something new, opens the
+next one at that same moment, so two waits meet and no minute counts twice. A card from
+a screen that could not be read changes nothing, so a failed parse never splits one wait
+in two.
 
-A pane whose screen went unread this tick, or has no first reading yet after a restart,
-keeps its ask as it was. Otherwise a failed parse would end an ask that is still on
-screen, and the next read would open it again as a new one, splitting one long wait in
-two. A daemon watching a single pane cannot tell a closed pane from an unwatched one by
-its absence, so it asks tmux which panes still exist before ending an absent pane's ask.
-The open asks are read back from the database once at startup for the same reason: a
-restart does not repeat an ask the last daemon already logged. Open asks of a tmux
-server that is provably gone (a reboot) end when pane history last saw their pane, the
-nearest known time to when it went; counting the downtime as waiting would make every
-overnight reboot look like hours of neglect.
+The tracker records what happened as a list of events (opened, ended, replied), and the
+tick writes them in order, in one transaction. Each event names its showing by pane and
+start, so a reply credits exactly the showing it went to: never the question it brings up
+next, nor an earlier showing of the same question. A question shown and answered between
+two writes, a question that comes back, a second reply: each falls out of the order of
+the list, with no rule of its own.
 
-## Why each showing of an ask has its own start
+A showing starts when the dashboard first showed it, not at the dashboard's waiting
+clock, which does not restart when a menu's choices change under the same prompt.
 
-An ask starts when the dashboard first showed it, and an ask replaced by another ends
-when the new one was first shown, so the two waits meet and no minute counts twice. The
-dashboard's waiting clock does not restart when a menu's choices change under the same
-prompt, so it cannot be the start. That first-shown time also tells one showing from
-another: the same question can come back, minutes or seconds later, and a reply must
-credit the showing it was sent to, never an earlier one. A showing still up across a
-restart keeps the start the last run logged, so a restart neither splits it nor lets a
-reply sent just before it go astray.
+## Restarts and closed panes
+
+At start, the open rows the last run left are read once, before any card is published,
+alongside the snooze and checkpoint preload. A showing still up carries on with its
+start; one whose pane is gone (absent from the full pane listing, or on a tmux server
+that no longer exists, as after a reboot) ends when pane history last saw the pane, the
+nearest known time to when it went. Counting the downtime as waiting would make every
+overnight reboot look like hours of neglect. On shutdown the events not yet written are
+written; showings still up stay open for the next run.
+
+A daemon watching a single pane cannot tell a closed pane from one it stopped watching,
+so it ends nothing when a pane drops out of its view. The next start with the full
+listing ends whatever closed meanwhile, at its last sight.
 
 ## Why the table sits outside the migrations
 
 Unlike the rest of the history schema, the table is not a numbered migration step. It is
-created whenever it is missing, at start and again when the log next writes after a
-failure. A disk too full to create it leaves out only the ask log, the rest of history
-runs on, and the log returns once space does. An older tmux-rc still opens the database
-after a revert.
+created whenever it is missing, at start and on every write. A disk too full to create it
+leaves out only the ask log (its events wait, the newest thousand, and retry a minute
+on), the rest of history runs on, and the log returns once space does. An older tmux-rc
+still opens the database after a revert.
 
-## Why "answered here" is captured at the send, and written by the tick
+## What counts as answered here
 
 Every reply tmux-rc sends to a pane already passes one place, the input wrapper that
-ends a snooze. Marking the ask there is exact. Inferring it from the screen afterwards
-would need a guess about who changed it. The reply is tied to the showing the pane's
-card had as the keys went out, so a quick answer never credits the question it brings
-up next, nor an earlier showing of the same question.
+ends a snooze. Noting the reply there is exact; inferring it from the screen afterwards
+would need a guess about who changed it. The showing is read as the keys go out.
 
-The send only notes it in memory; the tick that logs asks writes it with them in one
-transaction, so there is one writer. A reply whose showing the tick never logged (shown
-and answered between two full ticks) is logged as an ask of its own that has ended,
-rather than lost, and a second reply to it finds that row. Replies no tick has written
-yet are written at shutdown, a showing still up logged open for the next run to carry on.
+What counts is what already ends a snooze: an answer button or push action, a submitted
+typed reply, and Enter pressed in the browser's terminal. A key is kept only for an
+answer button or push action, and only when it is one of the question's own one-key
+answers (a menu digit, a listed key); both are checked against the screen under the send
+lock before they go out. Other keys pressed in the browser's terminal, and Live Chat's
+one-key presses, are keystrokes, not answers: crediting them would need the same screen
+check, which those paths deliberately do not make, so an ask they answer counts as
+answered elsewhere.
 
-What counts as a reply from here is what already ends a snooze: an answer button or push
-action, a submitted typed reply, and Enter pressed in the browser's terminal. A key is
-kept only for an answer button or push action, and only when it is one of the question's
-own one-key answers (a menu digit, a listed key); both are checked against the screen
-under the send lock before they go out. Other keys pressed in the browser's terminal, and
-Live Chat's one-key presses, are keystrokes, not answers: crediting them would need the
-same screen check, which those paths deliberately do not make, so an ask they answer
-counts as answered elsewhere.
-
-A reply from here marks the ask but does not end it: the ask ends when the card leaves
+A reply from here marks the showing but does not end it: it ends when the card leaves
 Needs you, so a reply the agent ignores still counts as waiting.
 
 ## Why no branch column
@@ -107,3 +104,6 @@ whether each was answered here.
   act for the user; it stays a later, separate choice. This log only records.
 - **Logging from the push service.** Pushes cover only the asks a notification went out
   for and miss every answer given at the desk.
+- **Reconciling the deck against the log once a tick.** Every showing that came and went
+  between two ticks, and every reply racing a tick, needs a rule of its own there. An
+  ordered list of what the tracker saw needs none.
