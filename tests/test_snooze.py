@@ -112,6 +112,71 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until)[0] == "not_needs_you"
 
 
+class _Loop:
+    """The watcher's loop, run by hand: queued callbacks and timers wait for the test."""
+
+    def __init__(self) -> None:
+        self.queued, self.timers = [], []
+
+    def call_soon_threadsafe(self, f) -> None:
+        self.queued.append(f)
+
+    def call_later(self, delay: float, f) -> None:
+        self.timers.append((delay, f))
+
+    def run(self, at: float, monkeypatch, timers: bool = False) -> list[float]:
+        """Move the clock to `at` and run what is queued, or the due timers; their delays."""
+        monkeypatch.setattr(time, "time", lambda: at)
+        if timers:
+            due, self.timers = self.timers, []
+            for _, f in due:
+                f()
+        while self.queued:
+            self.queued.pop(0)()
+        return [d for d, _ in self.timers]
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_snooze_expiry_moves_the_version_without_a_publish(tmp_path: Path, monkeypatch,
+                                                           restored: bool):
+    """Live re-sends the deck on a version move, so a lapsed snooze must make one itself at
+    its deadline, be it new or restored from the last run's history, however late the loop
+    arms it and wherever the clock steps meanwhile."""
+    loop = _Loop()
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    w, hist = _watcher(tmp_path)
+    if restored:
+        assert w.snooze_pane("%4", 110.0)[0] == "ok"  # no loop: no timer
+        w = _restarted(hist)
+        w._evloop = loop
+        _show(w)  # the restore arms it
+    else:
+        w._evloop = loop
+        assert w.snooze_pane("%4", 110.0)[0] == "ok"
+    assert loop.run(104.0, monkeypatch) == [6.0]  # armed late, still due at 110
+    v = w.state_version()
+    assert loop.run(105.0, monkeypatch, timers=True) == [5.0]  # clock stepped back: rearmed
+    assert w.state_version() == v
+    assert w.digest()[0]["snoozed"]
+    loop.run(110.0, monkeypatch, timers=True)
+    assert w.state_version() > v
+    assert w.digest()[0]["needs_you"]
+    assert w.states[0]["snooze"]  # the pane itself was never republished
+
+
+def test_a_woken_snooze_moves_no_version_at_its_old_deadline(tmp_path: Path, monkeypatch):
+    loop = _Loop()
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    w, _ = _watcher(tmp_path)
+    w._evloop = loop
+    assert w.snooze_pane("%4", 110.0)[0] == "ok"
+    loop.run(100.0, monkeypatch)
+    assert w.wake_pane("%4") == "ok"
+    v = w.state_version()
+    loop.run(110.0, monkeypatch, timers=True)
+    assert w.state_version() == v
+
+
 def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
     w, hist = _watcher(tmp_path)
     future = time.time() + 3600
