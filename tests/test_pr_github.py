@@ -147,6 +147,12 @@ def test_the_latest_rounds_findings_come_with_their_threads(page):
     assert page.look()[1]["review"]["qs"]["findings"] == [
         {"level": "P2", "title": "Water the bed", "text": "It dries.", "path": "beds.py",
          "url": "u"}]
+    page.gh.prs[1] |= {"found": [None], "updatedAt": "2030-02-01T00:00:00Z", "ci": "FAILURE"}
+    page.gh.prs[2] = pull(2, ci="FAILURE", reviews=[])
+    page.pane(1, 2)
+    page.gh.now += LOOK
+    got = page.look()  # one finding GitHub can't give holds up that pull request alone
+    assert [got[n]["ci"] for n in (1, 2)] == ["passed", "failed"]
 
 
 @pytest.mark.parametrize(("there", "signed_in", "says"), [

@@ -58,6 +58,7 @@ class GitHub:
     """An Export (pr_export.py) by another route: `prs`, `asked`, `at`, `failed`, `ruled_out`."""
 
     nudge = 1800  # seconds between the merge nudge's own looks: nobody asked for those
+    unread = "not read from GitHub yet"
 
     def __init__(self):
         self.prs, self.asked, self.at, self.failed = {}, set(), None, ""
@@ -192,12 +193,13 @@ class GitHub:
             some = last[at:at + 10]
             data, _ = self._ask([_FOUND % json.dumps(r["id"]) for _, r in some])
             for i, (key, r) in enumerate(some):
-                if not (found := data.get(f"p{i}")):
+                found = (data.get(f"p{i}") or {}).get("comments")
+                if not found or None in found["nodes"]:  # not all of them could be read
                     del out[key]
                     continue
                 out[key]["findings"] = [
                     {**said, "who": r["who"], "at": r["at"], "path": c["path"], "url": c["url"]}
-                    for c in found["comments"]["nodes"] if (said := finding(c["body"]))]
+                    for c in found["nodes"] if (said := finding(c["body"]))]
         return out
 
     def _row(self, key: tuple[str, int], pr: dict) -> dict:

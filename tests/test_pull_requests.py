@@ -387,7 +387,7 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     world.pane(8)
     world.states[0]["prs"].append({"repo": shed, "number": 1})
     card = world.look()[8]
-    assert (card["title"], card["why"]) == (f"{REPO}#8", "not read from GitHub yet")
+    assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
     assert str(clone / ".git") in fetched  # found beside the other, and fetched while shown
     world.states, fetched[:] = [], []
     world.board.clones._fetched.clear()  # past the five minutes

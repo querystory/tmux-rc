@@ -92,15 +92,14 @@ def facts(row: dict, git: dict | None) -> dict:
         "conflicts": bool(git and git["conflicts"]) or row.get("conflicts", False)}
 
 
-def unlisted(repo: str, number: int, title: str | None = None, *, hidden: bool = False) -> dict:
+def unlisted(repo: str, number: int, title: str | None, why: str) -> dict:
     """The facts of a pane's PR the export doesn't hold, or that has not been looked up yet:
-    that there is one. `hidden` is one gh's login can't see."""
+    that there is one, and why no more is known."""
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
             "at": "", "head": "", "since": 0, "people": {},
-            "unlisted": "gh's login can't see this repository" if hidden
-            else "not read from GitHub yet"}
+            "unlisted": why}
 
 
 def changes(f: dict, *, asked: bool = False) -> list[str]:
@@ -230,7 +229,7 @@ class Board:
                 and (self._looking is None or self._looking.done()):
             self._looking = self._pool.submit(self._look, states, rows)
         named = {} if self._complete else {
-            key: unlisted(q["repo"], q["number"], q.get("title"))
+            key: unlisted(q["repo"], q["number"], q.get("title"), self.export.unread)
             for key, q in _refs(states).items()
             if key not in self._finished and (key not in self.export.asked or key in self.export.prs
                                               or not self.export.ruled_out(*key))}
@@ -331,8 +330,9 @@ class Board:
                     found[key] = facts(row, self.clones.facts(repo, row["base"], key[1])
                                        if row["state"] == "OPEN" else None)
                 elif (q := on_panes.get(key)) and not self.export.ruled_out(*key):
-                    found[key] = unlisted(q["repo"], key[1], q.get("title"),
-                                          hidden=key in self.export.hidden)
+                    found[key] = unlisted(
+                        q["repo"], key[1], q.get("title"), "gh's login can't see this repository"
+                        if key in self.export.hidden else self.export.unread)
                 if key in found:
                     has = self.clones.shots(*key) if key[1] in shot else {}
                     found[key]["shots"] = [[name, has[name]] for name in found[key]["moved"] or ()
