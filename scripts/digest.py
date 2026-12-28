@@ -10,7 +10,6 @@ import json
 import os
 import re
 import statistics
-import subprocess
 import sys
 import time
 import urllib.request
@@ -22,11 +21,13 @@ from urllib.parse import quote
 from dotenv import load_dotenv
 
 from openbus.config import dotenv_path
+from openbus.pr_export import when as ts
 from openbus.pr_titles import run_gh
 from openbus.repository import github_repository
 from openbus.scratch import locked
 from openbus.scratch_markdown import tokens
 from openbus.scratch_publish import finished, stamp
+from openbus.worktrees import _git
 
 DAY = 86400
 HERE = Path(__file__).parent
@@ -36,8 +37,6 @@ STAGES = {"main": "on main", "held": "on your machine", "ready": "approved, wait
           "open": "in progress", "stuck": "stuck", "dropped": "closed"}
 STATES = {"stuck": "Stuck", "held": "Live on your machine, not on main",
           "open": "In progress", "main": "Live on main"}
-NEEDS = {"rebase": ("needs a rebase", "it can't reach main until then"),
-         "merge": ("can merge", "approved and green")}
 SIZES = ((.6, "most"), (.45, "half"), (.3, "a third"), (.24, "a quarter"), (.17, "a fifth"),
          (.1, "an eighth"), (0, "small"))
 # List $ per 1M tokens (input, output, cache read) by model family: effort is for comparing
@@ -50,10 +49,6 @@ commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } 
 reviews(first: 40) { nodes { author { login } } }"""
 CAP = 7  # the themes a page draws; past it the smallest share one card (docs/design/digest.md)
 FALLBACK = "The model could not be reached, so this page has no summary. The pictures are current."
-
-
-def ts(stamp: str | None) -> float:
-    return datetime.fromisoformat(stamp).timestamp() if stamp else 0.0
 
 
 def search(query: str) -> list[dict]:
@@ -95,8 +90,7 @@ def change(n: dict, now: float, held: bool) -> dict:
             "stage": stage, "moved": moved >= now - DAY,
             "onto": "" if onto_main or n["state"] != "MERGED" else n["baseRefName"],
             "at": ts(n["mergedAt"] or n["closedAt"] or n["updatedAt"]),
-            "need": ("rebase" if stage == "held" and n["mergeable"] == "CONFLICTING" else
-                     "merge" if stage == "ready" else ""),
+            "need": "merge" if stage == "ready" else "",
             "rounds": sum("opilot" in ((r.get("author") or {}).get("login") or "")
                           for r in n["reviews"]["nodes"])}
 
@@ -195,10 +189,9 @@ def join(rows: list[dict], trees: list[dict], changes: list[dict], names: dict) 
 
 
 def git(*args: str) -> str | None:
-    """No optional locks: a status here must never take an index.lock an agent then hits."""
-    done = subprocess.run(["git", "--no-optional-locks", *args], capture_output=True, text=True,
-                          timeout=30, check=False)
-    return None if done.returncode else done.stdout.strip()
+    """git's output, or None if it failed or never answered."""
+    out = _git(*args, timeout=30)
+    return out and out.strip()
 
 
 def worktrees(cwds: list[str]) -> list[dict]:
@@ -331,15 +324,13 @@ def lay(reg: dict, facts: dict) -> dict:
     themes.sort(key=lambda t: (not any(p["need"] for p in t["pieces"]), -t["effort"]))
     placed = {k for t in themes for k in t["members"]}
     loose = [c for k, c in live.items() if k not in placed]
-    # A rebase is one ask for a theme's whole stack; each change that can merge is its own.
-    # The words are the model's once it has written them (reg["asks"]); the rest is rule.
-    actions = [{"key": f'{kind}:{hit[0]["key"]}', "sub": NEEDS[kind][1], "btn": kind.title(),
-                "text": reg.get("asks", {}).get(f'{kind}:{hit[0]["key"]}')
-                or f'{t["short"]} {NEEDS[kind][0]}',
-                "work": [p["title"] for p in hit], "url": hit[0]["url"], "theme": t.get("id")}
-               for kind in NEEDS for t in [*themes, {"short": "Other work", "pieces": loose}]
-               for hit in [[p for p in t["pieces"] if p["need"] == kind]][:kind == "rebase"]
-               + [[p] for p in t["pieces"] if p["need"] == kind == "merge"] if hit]
+    # Each change that can merge is its own ask. The words are the model's once it has
+    # written them (reg["asks"]); the rest is rule.
+    actions = [{"key": f'merge:{p["key"]}', "sub": "approved and green", "btn": "Merge",
+                "text": reg.get("asks", {}).get(f'merge:{p["key"]}') or f'{t["short"]} can merge',
+                "work": [p["title"]], "url": p["url"], "theme": t.get("id")}
+               for t in [*themes, {"short": "Other work", "pieces": loose}]
+               for p in t["pieces"] if p["need"]]
     actions += [{"text": p["title"], "sub": ". ".join(sentences(p["headline"], set())),
                  "btn": "Open", "url": f'/m#pane={quote(p["id"])}'} for p in facts["waiting"]]
     if facts["asked"]:
@@ -393,12 +384,13 @@ def build(facts: dict, reg: dict, ask) -> dict:
     reg.setdefault("themes", {})
     d = lay(reg, facts)
     reply = ask((HERE / "digest_prompt.txt").read_text(), json.dumps({
-        "themes": [{**{k: t[k] for k in ("id", "name", "short", "holds", "outcome")},
+        "themes": [{**{k: t[k] for k in ("id", "name", "short", "holds")},
                     "state": STATES[t["state"]], "share": t["share"],
                     "work": [{"repo": hidden(p["repo"]) or p["repo"], "title": p["title"],
-                              "stage": p["stage"]} for p in t["pieces"]]}
+                              "stage": STAGES[p["stage"]]} for p in t["pieces"]]}
                    for t in d["themes"]],
-        "new": [{"n": n, **{k: c[k] for k in ("title", "about", "stage") if k in c}, **(
+        "new": [{"n": n, **{k: STAGES[c[k]] if k == "stage" else c[k]
+                            for k in ("title", "about", "stage") if k in c}, **(
             {} if hidden(c.get("repo")) else {"repo": c.get("repo"), "branch": c.get("head")})}
                 for n, c in enumerate(d["new"])],
         "needs_you": [{"n": n, **{k: a[k] for k in ("text", "work") if k in a}}
@@ -487,7 +479,7 @@ def daily(d: dict) -> str:
     return (panel("Where everything stands", f'<div class="lanes">{lanes}</div>'
                   '<p class="pick" aria-live="polite">'
                   "Bright dots moved yesterday. Tap one to see what it is.</p>"
-                  + key('<span><i class="d held need"></i>&nbsp;needs you</span>'))
+                  + key('<span><i class="d ready need"></i>&nbsp;needs you</span>'))
             + panel("Needs you", "".join(acts) or '<p class="pick">Nothing is waiting on you.</p>')
             + (bars and panel("Plan usage", f'<div class="pace"><b>{d["pace"]}</b>'
                               f'<div class="bars">{bars}</div></div>'))
