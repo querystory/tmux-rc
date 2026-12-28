@@ -51,8 +51,11 @@ export function bargeIn() {
     // (The slow rise on loud frames, above, is separate.)
     if (level < floor) floor += 0.3 * (level - floor);
     else if (state === "idle" && played <= MIN_LEVEL) floor += 0.02 * (level - floor);
-    // Only under its voice: in its pauses the mic holds the room, not the echo.
-    if (state === "idle" && armed && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
+    // Learned against voice that played (the caller counts none of its silence). Under it,
+    // either way; in the tail just after a syllable, where a delayed leak lands, only up:
+    // once the leak has died away there, a quiet tail frame is not a smaller echo.
+    const share = Math.min(level / played, 1);
+    if (state === "idle" && played > MIN_LEVEL && (armed || share > echo)) echo += 0.05 * (share - echo);
     gap += seconds;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
     if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
