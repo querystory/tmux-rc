@@ -489,7 +489,8 @@ def tag(listed: list[dict], states: list[dict] = ()) -> str:
                      json.dumps(load(BINDINGS, {}), sort_keys=True),
                      # and its meta.json rewritten (another agent took it over) or its pane back
                      *sorted((i["name"], i["named"], _coming(i, panes) == "stopped",
-                              bool(_open(i, panes)), (panes.get(_open(i, panes)) or {}).get("tool"))
+                              bool(_open(i, panes)), (panes.get(_open(i, panes)) or {}).get("tool"),
+                              i["pane"] in daemon_panes())  # its Codex daemon gone
                              for i in listed if i["pending"] or i["updating"]))))
 
 
@@ -684,11 +685,9 @@ def _search(todo: list[dict]) -> None:
             if hit := hits.get(i["name"]):
                 if annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
                             hit["session_id"], i["inode"], unless="updating",
-                            since=now) is None:  # an update under way or rewritten during
-                    # the search (one begun and over: the hit may be its reviser), asked
-                    if _meta(i["folder"]) is None:  # again; unreadable, as for a miss
-                        _missed[_key(i)] = now
-                    continue
+                            since=now) is None:  # an update under way, or rewritten during
+                    continue  # the search (one begun and over: the hit may be its reviser),
+                    # or unreadable: asked again
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
             else:
                 _missed[_key(i)] = now

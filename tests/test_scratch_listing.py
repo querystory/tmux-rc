@@ -602,12 +602,17 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
         meta = tmp_path / "new" / "meta.json"
         meta.write_text(json.dumps({**json.loads(meta.read_text()), "updating": "it"}))
         os.utime(tmp_path / "quick" / "meta.json", (time.time() + 5,) * 2)
-        return {"new": {"session_id": "c"}, "quick": {"session_id": "c"}}
+        return {n: {"session_id": "c"} for n in ("new", "quick", "marked")}
     _folder(tmp_path, "new", time.time(), {"pane": "%29"})
     _folder(tmp_path, "quick", time.time(), {"pane": "%29"})
+    _folder(tmp_path, "marked", time.time() - 60, {"pane": "%29"})
     monkeypatch.setattr(agent_history, "writers", writers)
-    scratch._writers(scratch.items(tmp_path), wait=True)
-    for name in ("new", "quick"):
+    listed = scratch.items(tmp_path)  # then "marked" gets its mark, before the search
+    (tmp_path / "marked" / "meta.json").write_text(json.dumps({"pane": "%29", "updating": "y"}))
+    os.utime(tmp_path / "marked" / "meta.json", (time.time() - 30,) * 2)
+    scratch._writers(listed, wait=True)
+    assert ("marked", (tmp_path / "marked").stat().st_ino) not in scratch._found
+    for name in ("new", "quick", "marked"):
         assert "agent_session" not in json.loads((tmp_path / name / "meta.json").read_text())
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
