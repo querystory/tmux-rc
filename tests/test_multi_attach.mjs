@@ -3,11 +3,11 @@ import { test } from "node:test";
 import { Composer, bindAttach } from "../web/m/composer.js";
 
 const png = (name) => ({ name, type: "image/png", size: 10 });
-// A composer with the real attachMany but a stub attach, so no DOM is needed.
+// A composer with the real attachMany, attach and full but a stub chip insert, so no DOM is needed.
 const fakeComposer = (max) => {
-  const c = { files: new Map(), max, errors: [], error: (m) => c.errors.push(m), saveCaret() {},
-    attach(file) { c.files.set(file.name, file); } };
-  c.attachMany = Composer.prototype.attachMany;
+  const c = { files: new Map(), pending: new Map(), max, images: true, errors: [], error: (m) => c.errors.push(m),
+    saveCaret() {}, validFile: () => true, chip: (file) => file.name, insert(name) { c.files.set(name, name); } };
+  for (const name of ["attachMany", "attach", "full"]) c[name] = Composer.prototype[name];
   return c;
 };
 const pick = (composer, files) => {

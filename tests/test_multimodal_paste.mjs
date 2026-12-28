@@ -3,14 +3,14 @@
 // and sidebar-to-pane handoff).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fetchPastedImage, parsePasteHtml, sendBlock, tooManyFiles } from "../web/m/composer.js";
+import { fetchPastedImage, sendBlock, tooManyFiles } from "../web/m/composer.js";
 
 // Valid 8x8 solid-blue PNG (no external fixture file needed).
 const REAL_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPUqDjBgA0wYRUdtBIAHOcBeDC+JtEAAAAASUVORK5CYII=";
 const REAL_PNG_BYTES = Buffer.from(REAL_PNG_B64, "base64");
 const TINY_GIF_B64 = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
 
-test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enforces size/timeout", async () => {
+test("fetchPastedImage routes data/same-origin/remote and enforces size/timeout", async () => {
   // Cross-origin strips #fragment and proxies through /api/fetch-image.
   let called;
   const res = await fetchPastedImage("https://cdn.example.org/chart.png#frag", {
@@ -26,64 +26,24 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   assert.deepEqual(called, { url: "/api/fetch-image", body: { url: "https://cdn.example.org/chart.png" } });
   assert.equal(res.file.name, "chart.png");
 
-  // Same-origin fetches directly with credentials: same-origin and skips tiny images via measure().
+  // Same-origin URLs fetch directly with same-origin credentials.
   let sameCreds;
-  const tiny = await fetchPastedImage("https://app.example.org/pixel.png", {
+  const same = await fetchPastedImage("https://app.example.org/chart.png", {
     origin: "https://app.example.org",
-    measure: async () => ({ w: 1, h: 1 }),
     fetchImpl: async (_url, init) => {
       sameCreds = init.credentials;
       return new Response(REAL_PNG_BYTES, { status: 200, headers: { "content-type": "image/png" } });
     },
   });
   assert.equal(sameCreds, "same-origin");
-  assert.deepEqual(tiny, { skip: true });
+  assert.equal(same.file.size, REAL_PNG_BYTES.length);
 
-  // Oversize base64 (just over cap) and percent-encoded data URLs reject before calling atob().
-  const origAtob = globalThis.atob;
-  let atobCalled = false;
-  globalThis.atob = (s) => { atobCalled = true; return origAtob(s); };
-  try {
-    await assert.rejects(
-      fetchPastedImage(`data:image/png;base64,${"A".repeat(100)}`, { maxBytes: 64 }),
-      (err) => err.status === 413,
-    );
-    await assert.rejects(
-      fetchPastedImage(`data:image/png,${"x".repeat(70)}`, { maxBytes: 64 }),
-      (err) => err.status === 413,
-    );
-    assert.equal(atobCalled, false);
-  } finally { globalThis.atob = origAtob; }
-
-  // Canceled queued decode (including abort right after handoff) never blocks the next waiter.
-  const origImage = globalThis.Image;
-  let releaseImg, imgs = 0, checks = 0, size = 8;
-  const imgGate = new Promise((r) => { releaseImg = r; });
-  globalThis.Image = class {
-    get naturalWidth() { return size; }
-    get naturalHeight() { return size; }
-    set src(_url) { (++imgs === 1 ? imgGate : Promise.resolve()).then(() => this.onload()); }
-  };
-  try {
-    const first = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
-    // Turns aborted right after handoff (entry check=1, release check=2, resume check=3 -> true).
-    const postHandoffAbort = { get aborted() { return ++checks > 2; }, addEventListener() {}, removeEventListener() {} };
-    const second = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { signal: postHandoffAbort });
-    const third = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
-    releaseImg();
-    await first;
-    await assert.rejects(second, /aborted/);
-    await third;
-    assert.equal(imgs, 2);
-    // Few bytes can hold too many pixels to draw.
-    size = 7000;
-    await assert.rejects(fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`), (err) => err.status === 413);
-  } finally { globalThis.Image = origImage; }
-
-  const escaped = await fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64.replace(/=/g, "%3D")}`, {
-    measure: async () => ({ w: 8, h: 8 }),
-  });
-  assert.equal(escaped.file.size, REAL_PNG_BYTES.length);
+  // data: URLs, base64 or percent-encoded, decode in the browser, within the size cap.
+  const inline = await fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
+  assert.equal(inline.file.size, REAL_PNG_BYTES.length);
+  const pct = await fetchPastedImage(`data:image/png,${[...REAL_PNG_BYTES].map((b) => `%${b.toString(16).padStart(2, "0")}`).join("")}`);
+  assert.deepEqual(Buffer.from(await pct.file.arrayBuffer()), REAL_PNG_BYTES);
+  await assert.rejects(fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { maxBytes: 64 }), (err) => err.status === 413);
 
   // Oversize streamed response without Content-Length cancels early; large JSON error cancels at 4 KB.
   let chunksRead = 0;
@@ -128,46 +88,7 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
   );
 });
 
-test("parsePasteHtml stashes wrapped/unquoted img data URLs without touching captions; tooManyFiles/sendBlock work", async () => {
-  // Real PNG padded >1 KB with &#59; header sep, &NewLine;, &#10, &equals;, &fjlig;, backtick attr, and out-of-range ref.
-  const wrappedPng = `data:image/png&#59;base64,${REAL_PNG_B64.slice(0, 20)}&NewLine;${" ".repeat(1024)}&#10${REAL_PNG_B64.slice(20).replace(/=/g, "&equals;")}`;
-  const fjPng = `data:image/png;base64,${Buffer.from("fj").toString("base64")}`.replace("Zmo=", `${" ".repeat(1040)}&fjlig;`);
-  const badRefData = `data:image/png;base64,${"A".repeat(1040)}&#99999999;`;
-  const bigUnquoted = `data:image/png;base64,${"D".repeat(6_500_000)}`;
-  const caption = `İstanbul ${`data:image/png;base64,${"C".repeat(1200)}`}`;
-  let postedHtml = "";
-  const parts = await parsePasteHtml(
-    `<p>${caption}</p><img \`bad alt="Water > 5 cm" src="${wrappedPng}"><img src="${fjPng}"><img src="${badRefData}"><img src=${bigUnquoted}><img src="https://cdn.example.org/next.png">`,
-    {
-      fetchImpl: async (_url, init) => {
-        postedHtml = JSON.parse(init.body).html;
-        const toks = [...postedHtml.matchAll(/data:image\/png;base64,__DATA_\d+__/g)].map((m) => m[0]);
-        return new Response(JSON.stringify({
-          parts: [{ text: caption }, { src: toks[0], alt: "" }, { src: toks[1], alt: "" }, { src: toks[3], alt: "" }, { src: "https://cdn.example.org/next.png", alt: "" }],
-        }), { status: 200, headers: { "content-type": "application/json" } });
-      },
-    },
-  );
-  assert.ok(postedHtml.includes(caption) && postedHtml.length < 2200);
-  const decoded = await fetchPastedImage(parts[1].src, { measure: async () => ({ w: 8, h: 8 }) });
-  assert.equal(decoded.file.size, REAL_PNG_BYTES.length);
-  assert.ok(parts[2].src.endsWith("fj"));
-  assert.equal(parts[3].src.length, bigUnquoted.length);
-  assert.deepEqual(parts[4], { src: "https://cdn.example.org/next.png", alt: "" });
-  // Valid 8x8 PNG (>1 KB percent-encoded) with UTF-8 © bytes written as legacy &copy before % decodes byte-for-byte.
-  const copyPngBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAABaWlUWHROb3RlAAAAAADCqXh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4T8w5PAAAABRJREFUeJxj1Kg4wYANMGEVHbQSABznAXgwvibRAAAAAElFTkSuQmCC", "base64");
-  const pctPng = `data:image/png,${[...copyPngBytes].map((b) => `%${b.toString(16).padStart(2, "0")}`).join("")}`.replaceAll("%c2%a9", "&copy");
-  const parts2 = await parsePasteHtml(`<img src="${pctPng}">`, {
-    fetchImpl: async (_url, init) => {
-      const tok = JSON.parse(init.body).html.match(/data:image\/png;base64,__DATA_\d+__/)[0];
-      return new Response(JSON.stringify({ parts: [{ src: tok, alt: "" }] }), {
-        status: 200, headers: { "content-type": "application/json" },
-      });
-    },
-  });
-  const decPct = await fetchPastedImage(parts2[0].src, { measure: async () => ({ w: 8, h: 8 }) });
-  assert.deepEqual(Buffer.from(await decPct.file.arrayBuffer()), copyPngBytes);
-
+test("Send waits for loading images and refuses too many attachments", () => {
   assert.match(sendBlock({ sending: false, loading: true, empty: false }), /Loading pasted image/);
   assert.match(sendBlock({ sending: true, loading: true, empty: false }), /Still sending/);
   const over = tooManyFiles([{ file: {} }, { file: {} }, { file: {} }], 2);
@@ -228,7 +149,6 @@ test("pasting text + images in Chromium decodes real images and survives sidebar
              <p>Second paragraph with <strong>bold</strong> words.</p>
              <img src="https://cdn.example.org/weather.png#orig" alt="Rainfall chart" width="400" height="200">
              <img src="data:image/png;base64,${REAL_PNG_B64}" alt="Inline">
-             <img src="data:image/gif;base64,${TINY_GIF_B64}" alt="tiny-data">
              <img src="https://cdn.example.org/open.png" width="1" height="1" alt="ignored">
              <img src="https://cdn.example.org/tracker.gif" alt="also ignored">
              <img src="https://private.example.org/secret.png" alt="Private caption">

@@ -84,6 +84,7 @@ from fastapi.responses import (  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from PIL import Image  # noqa: E402
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError  # noqa: E402
+from starlette.requests import ClientDisconnect  # noqa: E402
 
 from . import (  # noqa: E402
     accounts,
@@ -3031,10 +3032,13 @@ async def _bounded_body(request: Request, cap: int, detail: str) -> bytearray:
     """The request body, refused the moment it passes `cap`: request.body() would buffer all
     of it first, and a client that sends no Content-Length could balloon memory that way."""
     raw = bytearray()
-    async for chunk in request.stream():
-        raw += chunk
-        if len(raw) > cap:
-            raise HTTPException(413, detail)
+    try:
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > cap:
+                raise HTTPException(413, detail)
+    except ClientDisconnect:  # the user cancelled mid-upload: nobody is left to answer
+        raise HTTPException(499, "client disconnected") from None
     return raw
 
 
@@ -3083,7 +3087,6 @@ class FetchImageBody(BaseModel):
 class ParsePasteBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     html: str
-    include_text_only: bool = False
 
 
 async def _parse_paste_body(request: Request) -> ParsePasteBody:
@@ -3130,9 +3133,7 @@ async def parse_paste(body: Annotated[ParsePasteBody, Depends(_parse_paste_body)
     try:
         ok, parts = await _run_until_disconnect(
             request,
-            fetch_image.parse_paste_async(
-                body.html, origin=origin, include_text_only=body.include_text_only,
-            ),
+            fetch_image.parse_paste_async(body.html, origin=origin),
         )
     except fetch_image.FetchImageError as error:
         raise HTTPException(error.status, error.detail) from None

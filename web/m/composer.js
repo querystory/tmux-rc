@@ -1,52 +1,29 @@
-import MarkdownIt from "./vendor/markdown-it.mjs";
-
 // Ordered text/file model: what is sent is the draft in the order it was typed.
 // A U+200B spacer follows every file to hold the caret after it (see insert()). Every
 // U+200B is dropped from what is sent: it is invisible, so a draft that kept the user's own
 // could not show it, and the spacer survives typing, copy and paste where no marker could.
-const ZW = /\u200B/g;
-const spacer = () => document.createTextNode("\u200B");
-export const MAX_FILES = 16; // matches server.py request.form(max_files=16)
+const ZW = /​/g;
+const spacer = () => document.createTextNode("​");
+const MAX_FILES = 16; // matches server.py request.form(max_files=16)
 const MAX_FILE_BYTES = 50 * 2 ** 20;
-const MAX_PIXELS = 40_000_000; // matches fetch_image.py
-const PASTE_CONCURRENCY = 4;
 const PASTE_CANDIDATES = 64; // images one paste may try, some of them trackers to skip
 const FETCH_TIMEOUT_MS = 15000;
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 const normMime = (raw) => { const m = (raw || "").split(";")[0].trim().toLowerCase(); return m === "image/jpg" ? "image/jpeg" : m; };
 const httpErr = (msg, status) => Object.assign(new Error(msg), status ? { status } : null);
-// Shared concurrency gates across pastes: bounds daemon fetches and serializes image measuring.
-function semaphore(limit) {
+const discard = (res) => res.body?.cancel().catch(() => {});
+// At most four pasted images download at once, across pastes: the daemon refuses past eight.
+// A freed slot passes straight to the next waiter; a job cancelled while waiting exits on its turn.
+const downloadGate = (() => {
   let active = 0; const wait = [];
-  const release = () => {
-    active--;
-    while (wait.length) {
-      const next = wait.shift();
-      next.signal?.removeEventListener("abort", next.onAbort);
-      if (!next.signal?.aborted) { active++; next.resolve(); return; }
-    }
-  };
   return async (fn, signal) => {
-    if (signal?.aborted) throw httpErr("aborted");
-    if (active < limit) active++;
-    else {
-      await new Promise((resolve, reject) => {
-        const entry = { resolve, signal, onAbort: () => {
-          const i = wait.indexOf(entry);
-          if (i >= 0) { wait.splice(i, 1); reject(httpErr("aborted")); }
-        } };
-        signal?.addEventListener("abort", entry.onAbort, { once: true });
-        wait.push(entry);
-      });
-    }
+    if (active < 4) active++; else await new Promise((resolve) => wait.push(resolve));
     try {
       if (signal?.aborted) throw httpErr("aborted");
       return await fn();
-    } finally { release(); }
+    } finally { const next = wait.shift(); if (next) next(); else active--; }
   };
-}
-const downloadGate = semaphore(PASTE_CONCURRENCY);
-const decodeGate = semaphore(1);
+})();
 
 function imageName(src, mime) {
   try {
@@ -61,115 +38,22 @@ function withTimeout(signal, ms) {
   const timer = setTimeout(() => ctl.abort(new Error("timed out")), ms);
   return { signal: ctl.signal, done: () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); } };
 }
-const LEGACY_NO_SEMI = new Set("amp AMP lt LT gt GT quot QUOT copy COPY reg REG nbsp iexcl cent pound curren yen brvbar sect uml ordf laquo not shy macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml".split(" "));
-let _unescape = null;
-function decodeAttrRefs(s) {
-  if (!s.includes("&")) return s;
-  if (!_unescape && typeof MarkdownIt === "function") _unescape = new MarkdownIt().utils.unescapeAll;
-  return s.replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]*)(;?)/gi, (full, body, semi, offset) => {
-    if (body[0] === "#") {
-      const code = body[1]?.toLowerCase() === "x" ? parseInt(body.slice(2), 16) : parseInt(body.slice(1), 10);
-      return code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff) ? String.fromCodePoint(code) : "\uFFFD";
-    }
-    if (!_unescape) return full;
-    if (semi) return _unescape(full);
-    return s[offset + full.length] !== "=" && LEGACY_NO_SEMI.has(body) ? _unescape(`&${body};`) : full;
-  });
-}
-function compactImgTag(tag, stash) {
-  let i = 4, out = tag.slice(0, 4);
-  while (i < tag.length) {
-    const ws = i;
-    while (i < tag.length && /[\s/]/.test(tag[i])) i++;
-    if (i >= tag.length || tag[i] === ">") { out += tag.slice(ws); break; }
-    const ns = i;
-    while (i < tag.length && !/[\s=/>"'`]/.test(tag[i])) i++;
-    if (i === ns) { out += tag.slice(ws, ++i); continue; }
-    const name = tag.slice(ns, i).toLowerCase();
-    while (i < tag.length && /\s/.test(tag[i])) i++;
-    if (tag[i] !== "=") { out += tag.slice(ws, i); continue; }
-    i++;
-    while (i < tag.length && /\s/.test(tag[i])) i++;
-    const q = tag[i] === '"' || tag[i] === "'" ? tag[i++] : "";
-    const vs = i;
-    while (i < tag.length && (q ? tag[i] !== q : !/[\s>]/.test(tag[i]))) i++;
-    const raw = tag.slice(vs, i);
-    const decoded = name === "src" && raw.length > 1024 ? decodeAttrRefs(raw).trim() : "";
-    if (decoded && /^data:image\/(?:png|jpeg|jpg|webp|gif)[;,]/i.test(decoded)) {
-      out += tag.slice(ws, vs) + stash(decoded) + (q && tag[i] === q ? tag[i++] : "");
-    } else {
-      if (q && tag[i] === q) i++;
-      out += tag.slice(ws, i);
-    }
-  }
-  return out;
-}
-function compactDataUrls(html) {
-  // Linear scan on the original string (avoids regex stack limits and case-folding offset shifts).
-  const dataUrls = [], out = [], imgTag = /<img(?=[\s/>])/gi;
-  const stash = (url) => { const t = `data:image/png;base64,__DATA_${dataUrls.length}__`; dataUrls.push(url); return t; };
-  let pos = 0;
-  while (pos < html.length) {
-    imgTag.lastIndex = pos;
-    const match = imgTag.exec(html);
-    if (!match) { out.push(html.slice(pos)); break; }
-    const start = match.index;
-    out.push(html.slice(pos, start));
-    let i = start + 4, quote = "";
-    while (i < html.length) {
-      const ch = html[i++];
-      if (quote) { if (ch === quote) quote = ""; }
-      else if (ch === '"' || ch === "'") quote = ch;
-      else if (ch === ">") break;
-    }
-    out.push(compactImgTag(html.slice(start, i), stash));
-    pos = i;
-  }
-  return { compact: out.join(""), dataUrls };
-}
-export async function parsePasteHtml(html, { includeTextOnly = false, signal, fetchImpl = fetch, timeout = FETCH_TIMEOUT_MS } = {}) {
-  const { compact, dataUrls } = compactDataUrls(html);
-  const req = withTimeout(signal, timeout);
+// The daemon reads clipboard HTML into ordered text and image parts (openbus/fetch_image.py),
+// so the page never parses it into a DOM.
+async function parsePasteHtml(html, signal) {
+  const req = withTimeout(signal, FETCH_TIMEOUT_MS);
   try {
-    const res = await fetchImpl("/api/parse-paste", {
+    const res = await fetch("/api/parse-paste", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ html: compact, include_text_only: includeTextOnly }), signal: req.signal,
+      body: JSON.stringify({ html }), signal: req.signal,
     });
-    if (!res.ok) { await res.body?.cancel?.().catch(() => {}); throw httpErr(`HTTP ${res.status}`, res.status); }
-    const body = await res.json();
-    if (!Array.isArray(body?.parts) || !body.parts.length) return null;
-    for (const p of body.parts) {
-      const m = p.src?.match(/^data:image\/png;base64,__DATA_(\d+)__$/);
-      if (m && dataUrls[Number(m[1])]) p.src = dataUrls[Number(m[1])];
-    }
-    return body.parts;
+    if (!res.ok) { discard(res); throw httpErr(`HTTP ${res.status}`, res.status); }
+    const { parts } = await res.json();
+    return parts?.length ? parts : null;
   } finally { req.done(); }
 }
-// An <img> knows its size from the header; its pixels are decoded only once it is drawn.
-async function measureImage(blob, signal) {
-  if (typeof Image !== "function") return null;
-  return decodeGate(async () => {
-    const img = new Image(), url = URL.createObjectURL(blob);
-    try {
-      await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = () => reject(httpErr("invalid image")); img.src = url; });
-      return { w: img.naturalWidth, h: img.naturalHeight };
-    } finally { URL.revokeObjectURL(url); }
-  }, signal);
-}
-// Whether to skip an image as a tracking pixel; one too big to draw safely is refused.
-function isTracker(dims) {
-  if (dims && dims.w * dims.h > MAX_PIXELS) throw httpErr("image too large", 413);
-  return !!dims && (dims.w <= 2 || dims.h <= 2);
-}
 async function readBoundedBlob(res, maxBytes, type = "") {
-  if (Number(res.headers?.get?.("content-length") || 0) > maxBytes) {
-    await res.body?.cancel?.().catch(() => {}); throw httpErr("image too large", 413);
-  }
-  if (!res.body?.getReader) {
-    const blob = await res.blob();
-    if (blob.size > maxBytes) throw httpErr("image too large", 413);
-    return blob;
-  }
+  if (Number(res.headers.get("content-length") || 0) > maxBytes) { discard(res); throw httpErr("image too large", 413); }
   const reader = res.body.getReader(), chunks = [];
   let total = 0;
   try {
@@ -180,65 +64,14 @@ async function readBoundedBlob(res, maxBytes, type = "") {
       if (total > maxBytes) { await reader.cancel().catch(() => {}); throw httpErr("image too large", 413); }
       chunks.push(value);
     }
-  } finally { reader.releaseLock?.(); }
+  } finally { reader.releaseLock(); }
   return new Blob(chunks, { type });
 }
-function decodeDataBlob(src, maxBytes) {
-  const comma = src.indexOf(",");
-  if (comma < 0) throw httpErr("invalid data image");
-  const meta = src.slice(5, comma).split(";").map((s) => s.trim().toLowerCase());
-  const mime = normMime(meta[0]);
-  if (!MIME_EXT[mime]) throw httpErr("unsupported image type");
-  const payload = src.slice(comma + 1), isB64 = meta.slice(1).includes("base64");
-  const unescape = (s) => s.replace(/%([0-9a-f]{2})/gi, (_, h) => String.fromCharCode(parseInt(h, 16)));
-  if (isB64) {
-    let chars = 0, pad = 0;
-    for (let i = 0; i < payload.length; i++) {
-      let c = payload.charCodeAt(i);
-      if (c === 37 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) { c = parseInt(payload.slice(i + 1, i + 3), 16); i += 2; }
-      if (c === 32 || (c >= 9 && c <= 13)) continue;
-      if (c === 61) pad++;
-      if (++chars && Math.floor((chars * 3) / 4) - pad > maxBytes) throw httpErr("image too large", 413);
-    }
-    const raw = atob((payload.includes("%") ? unescape(payload) : payload).replace(/\s+/g, ""));
-    if (!raw.length || raw.length > maxBytes) throw httpErr(raw.length ? "image too large" : "invalid data image", raw.length ? 413 : 0);
-    const bytes = new Uint8Array(raw.length);
-    for (let i = 0; i < raw.length; i++) bytes[i] = raw.charCodeAt(i);
-    return { blob: new Blob([bytes], { type: mime }), mime };
-  }
-  let count = 0;
-  for (let i = 0; i < payload.length; ) {
-    if (payload.charCodeAt(i) === 37 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) {
-      count++; i += 3;
-    } else {
-      const cp = payload.codePointAt(i);
-      count += cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
-      i += cp > 0xffff ? 2 : 1;
-    }
-    if (count > maxBytes) throw httpErr("image too large", 413);
-  }
-  if (!count) throw httpErr("invalid data image");
-  const bytes = new Uint8Array(count), enc = new TextEncoder();
-  for (let i = 0, w = 0; i < payload.length; ) {
-    if (payload.charCodeAt(i) === 37 && /^[0-9a-f]{2}$/i.test(payload.slice(i + 1, i + 3))) {
-      bytes[w++] = parseInt(payload.slice(i + 1, i + 3), 16); i += 3;
-    } else {
-      const cp = payload.codePointAt(i), step = cp > 0xffff ? 2 : 1;
-      if (cp < 0x80) bytes[w++] = cp;
-      else w += enc.encodeInto(payload.slice(i, i + step), bytes.subarray(w)).written;
-      i += step;
-    }
-  }
-  return { blob: new Blob([bytes], { type: mime }), mime };
-}
-export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS, measure = measureImage } = {}) {
-  if (/^data:/i.test(src)) {
-    const { blob, mime } = decodeDataBlob(src, maxBytes);
-    if (isTracker(await measure(blob, signal))) return { skip: true };
-    return { file: new File([blob], imageName(src, mime), { type: mime }) };
-  }
-  let direct = false;
-  try { direct = !!(origin && (src.startsWith(`blob:${origin}/`) || new URL(src).origin === origin)); } catch {}
+// A pasted image as a File, or { skip } for a tracking pixel. data: and same-origin URLs are
+// read here; any other goes through the daemon's SSRF-checked fetch, which reports its size.
+export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS } = {}) {
+  let direct = /^data:/i.test(src);
+  try { direct ||= !!(origin && (src.startsWith(`blob:${origin}/`) || new URL(src).origin === origin)); } catch {}
   const req = withTimeout(signal, timeout);
   try {
     const res = direct
@@ -249,19 +82,16 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
         });
     if (!res.ok) {
       let detail = null;
-      if ((res.headers?.get?.("content-type") || "").toLowerCase().includes("application/json")) {
-        try { detail = JSON.parse(await (await readBoundedBlob(res, 4096, "application/json")).text())?.detail || null; } catch {}
-      } else { await res.body?.cancel?.().catch(() => {}); }
+      if ((res.headers.get("content-type") || "").toLowerCase().includes("application/json")) {
+        try { detail = JSON.parse(await (await readBoundedBlob(res, 4096)).text())?.detail || null; } catch {}
+      } else discard(res);
       throw httpErr(typeof detail === "string" ? detail : `HTTP ${res.status}`, res.status);
     }
-    const w = Number(res.headers?.get?.("x-image-width") || 0), h = Number(res.headers?.get?.("x-image-height") || 0);
-    if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) { await res.body?.cancel?.().catch(() => {}); return { skip: true }; }
-    const headerMime = normMime(res.headers?.get?.("content-type"));
-    if (headerMime && !MIME_EXT[headerMime]) { await res.body?.cancel?.().catch(() => {}); throw httpErr("unsupported image type"); }
-    const blob = await readBoundedBlob(res, maxBytes, headerMime);
-    const mime = headerMime || normMime(blob.type);
-    if (!MIME_EXT[mime]) throw httpErr("unsupported image type");
-    if ((!w || !h) && isTracker(await measure(blob, req.signal))) return { skip: true };
+    const w = Number(res.headers.get("x-image-width") || 0), h = Number(res.headers.get("x-image-height") || 0);
+    if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) { discard(res); return { skip: true }; }
+    const mime = normMime(res.headers.get("content-type"));
+    if (!MIME_EXT[mime]) { discard(res); throw httpErr("unsupported image type"); }
+    const blob = await readBoundedBlob(res, maxBytes, mime);
     return { file: new File([blob], imageName(src, mime), { type: mime }) };
   } finally { req.done(); }
 }
@@ -272,16 +102,20 @@ function clipboardImages(data) {
     .filter((item) => item.kind === "file" && item.type?.startsWith("image/"))
     .map((item) => item.getAsFile?.()).filter(Boolean);
 }
+// The composer a loading job now belongs to, taking the job off its list; null once its chip is gone.
+function settle({ owner, placeholder }) {
+  if (!owner.pending.has(placeholder) || !owner.editor.contains(placeholder)) return null;
+  owner.pending.delete(placeholder);
+  return owner;
+}
 const limitMessage = (max, images) => `At most ${max} ${images ? "images" : "files"}; the rest were not attached.`;
 export class Composer {
   // The Live chat (/live-chat.js) reuses this editor under its own id and label.
-  constructor(changed, error, { id = "reply", label = "Message this pane", max = MAX_FILES, images = false, fetchImage = fetchPastedImage, parseHtml = parsePasteHtml } = {}) {
+  constructor(changed, error, { id = "reply", label = "Message this pane", max = MAX_FILES, images = false } = {}) {
     this.changed = changed;
     this.error = error;
     this.max = max; // files one draft may hold (16 for panes, matching server.py; 4 for chat)
     this.images = images; // only images (the chat sends them to the model inline); a pane takes any file
-    this.fetchImage = fetchImage;
-    this.parseHtml = parseHtml;
     this.files = new Map();
     this.pending = new Map(); // loading placeholder chip -> { ctl, owner, placeholder, src, alt, reservesSlot }
     this.editor = document.createElement("div");
@@ -376,26 +210,16 @@ export class Composer {
     range.collapse(true);
     selection?.removeAllRanges(); selection?.addRange(range);
   }
-  pendingSlots() { let n = 0; for (const job of this.pending?.values?.() || []) if (job.reservesSlot) n++; return n; }
-  selectedCount() {
-    const sel = typeof window !== "undefined" ? window.getSelection?.() : null;
-    const range = (this.caret && this.editor?.contains?.(this.caret.startContainer) ? this.caret : null)
-      || (sel?.rangeCount && this.editor?.contains?.(sel.anchorNode) ? sel.getRangeAt(0) : null);
-    if (!range || range.collapsed || typeof range.intersectsNode !== "function") return 0;
-    let count = 0;
-    for (const [chip] of this.files) if (range.intersectsNode(chip)) count++;
-    for (const [chip, job] of this.pending) if (job.reservesSlot && range.intersectsNode(chip)) count++;
-    return count;
+  // Files held, counting images still loading into a slot they reserved.
+  full() {
+    let n = this.files.size;
+    for (const job of this.pending.values()) if (job.reservesSlot) n++;
+    return n >= this.max;
   }
   // A multi-select or multi-paste: attach in order what fits under `max`, and say so
   // for the rest, rather than dropping them silently.
   attachMany(files) {
-    for (const file of files) {
-      if ((this.files?.size || 0) + (this.pendingSlots?.() || 0) - (this.selectedCount?.() || 0) >= this.max) {
-        this.error(limitMessage(this.max, this.images)); return;
-      }
-      this.attach(file);
-    }
+    for (const file of files) if (!this.attach(file) && this.full()) return;
   }
   validFile(file) {
     if (!file || this.editor.contentEditable !== "true") return false;
@@ -404,9 +228,7 @@ export class Composer {
     return true;
   }
   attach(file) {
-    if ((this.files?.size || 0) + (this.pendingSlots?.() || 0) - (this.selectedCount?.() || 0) >= this.max) {
-      this.error(limitMessage(this.max, this.images)); return false;
-    }
+    if (this.full()) { this.error(limitMessage(this.max, this.images)); return false; }
     if (!this.validFile(file)) return false;
     this.insert(this.chip(file));
     return true;
@@ -416,7 +238,9 @@ export class Composer {
     chip.onclick = remove;
     chip.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.stopPropagation(); remove(); } };
   }
-  loadingChip(label = "Loading image…", extra = {}) {
+  // A removable chip standing in for what is loading. Its job follows the draft if it moves
+  // to another composer (append()), so whoever finishes it asks settle() for the owner.
+  loadingChip(label, extra = {}) {
     const chip = document.createElement("span");
     chip.className = "attach-chip file loading"; chip.contentEditable = "false"; chip.draggable = false;
     chip.textContent = label; chip.tabIndex = 0; chip.setAttribute("role", "button");
@@ -425,49 +249,26 @@ export class Composer {
     this.bindRemove(chip); this.pending.set(chip, job);
     return job;
   }
-  parseWithPlaceholder(html, opts, onParts, fallback) {
-    const job = this.loadingChip("Pasting…");
-    this.insert(job.placeholder);
-    this.parseHtml(html, { ...opts, signal: job.ctl.signal }).then(
-      (parts) => {
-        const owner = job.owner;
-        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) return;
-        owner.pending.delete(job.placeholder);
-        if (parts?.length) onParts(owner, job.placeholder, parts);
-        else fallback(owner, job.placeholder);
-      },
-      (err) => {
-        const owner = job.owner;
-        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) return;
-        fallback(owner, job.placeholder);
-        owner.error(`Some of that paste could not be read${err?.status === 413 ? " (too large)" : ""}. Paste again, or copy its images one at a time.`);
-      },
-    );
-  }
   paste(data) {
     if (!data) return;
-    const files = clipboardImages(data), html = data.getData?.("text/html") || "", plain = data.getData?.("text/plain") || "";
+    const files = clipboardImages(data), html = data.getData("text/html"), plain = data.getData("text/plain");
     if (files.length) {
-      if (plain.trim()) {
-        if (!(files.length === 1 && plain.trim() === files[0].name)) this.insert(document.createTextNode(plain));
-      } else if (html) {
-        this.parseWithPlaceholder(html, { includeTextOnly: true }, (owner, anchor, parts) => {
-          const cap = parts.filter((p) => p.text).map((p) => p.text).join("");
-          if (cap.trim() && !(files.length === 1 && cap.trim() === files[0].name)) anchor.before(document.createTextNode(cap));
-          owner.drop(anchor);
-        }, (owner, anchor) => owner.drop(anchor));
-      }
-      this.attachMany(files);
-      return;
+      // A copied file brings its name as the text; other text goes in ahead of the images.
+      if (plain.trim() && !(files.length === 1 && plain.trim() === files[0].name)) this.insert(document.createTextNode(plain));
+      return this.attachMany(files);
     }
-    if (html && /<img\b/i.test(html)) {
-      this.parseWithPlaceholder(html, {}, (owner, anchor, parts) => owner.pasteHtmlParts(parts, anchor), (owner, anchor) => {
-        if (plain) anchor.before(document.createTextNode(plain));
-        owner.drop(anchor);
-      });
-      return;
-    }
-    this.insert(document.createTextNode(plain));
+    if (!/<img\b/i.test(html)) return this.insert(document.createTextNode(plain));
+    const job = this.loadingChip("Pasting…");
+    this.insert(job.placeholder);
+    const done = (parts, err) => {
+      const owner = settle(job);
+      if (!owner) return;
+      if (parts) return owner.pasteHtmlParts(parts, job.placeholder);
+      if (plain) job.placeholder.before(document.createTextNode(plain));
+      owner.drop(job.placeholder);
+      if (err) owner.error(`Some of that paste could not be read${err.status === 413 ? " (too large)" : ""}. Paste again, or copy its images one at a time.`);
+    };
+    parsePasteHtml(html, job.ctl.signal).then((parts) => done(parts), (err) => done(null, err));
   }
   // Insert ordered text and loading chips. The first images that fit reserve the free slots,
   // so paste order holds; the rest wait for a slot that a tracker or a failed image gives up.
@@ -482,49 +283,37 @@ export class Composer {
     }
     const sel = window.getSelection?.(), after = anchor.nextSibling;
     const atAnchor = !!(sel?.isCollapsed && document.activeElement === this.editor
-      && ((after?.nodeType === Node.TEXT_NODE && after.nodeValue === "\u200B" && sel.anchorNode === after && sel.anchorOffset <= 1)
+      && ((after?.nodeType === Node.TEXT_NODE && after.nodeValue === "​" && sel.anchorNode === after && sel.anchorOffset <= 1)
         || (sel.anchorNode === anchor.parentNode && anchor.parentNode.childNodes[sel.anchorOffset - 1] === anchor)));
     if (nodes.length) anchor.before(...nodes);
     this.drop(anchor);
     if (nodes.length && atAnchor) {
       const last = nodes[nodes.length - 1], range = document.createRange();
-      if (last.nodeType === Node.TEXT_NODE && last.nodeValue === "\u200B") range.setStart(last, 1); else range.setStartAfter(last);
+      if (last.nodeType === Node.TEXT_NODE && last.nodeValue === "​") range.setStart(last, 1); else range.setStartAfter(last);
       range.collapse(true); sel.removeAllRanges(); sel.addRange(range);
     }
     if (!waiting.length) return;
     const lastJob = waiting.at(-1); // its owner is this composer, or the one the draft moved to
     let failed = 0, tooLarge = 0;
+    // A cancelled image (its chip removed) is aborted and never counts; a failed one leaves its alt text.
     const loadOne = (job) => downloadGate(async () => {
-      const startOwner = job.owner;
-      if (!startOwner.pending.has(job.placeholder) || !startOwner.editor.contains(job.placeholder)) return;
-      try {
-        const res = await startOwner.fetchImage(job.src, { signal: job.ctl.signal }), owner = job.owner;
-        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) return;
-        owner.pending.delete(job.placeholder);
-        if (res?.skip) { owner.drop(job.placeholder); return; }
-        if (res?.file && owner.validFile(res.file)) {
-          job.placeholder.replaceWith(owner.chip(res.file)); owner.edited();
-        } else {
-          if (job.alt && !res?.file) job.placeholder.before(document.createTextNode(job.alt));
-          owner.drop(job.placeholder);
-          if (!res?.file) failed++;
-        }
-      } catch (err) {
-        if (job.ctl.signal.aborted) return;
-        const owner = job.owner;
-        if (!owner.pending.has(job.placeholder) || !owner.editor.contains(job.placeholder)) return;
-        owner.pending.delete(job.placeholder);
+      let res, err;
+      try { res = await fetchPastedImage(job.src, { signal: job.ctl.signal }); } catch (e) { err = e; }
+      const owner = !job.ctl.signal.aborted && settle(job);
+      if (!owner) return;
+      if (res?.file && owner.validFile(res.file)) { job.placeholder.replaceWith(owner.chip(res.file)); owner.edited(); return; }
+      if (!res) {
         if (job.alt) job.placeholder.before(document.createTextNode(job.alt));
-        owner.drop(job.placeholder);
         if (err?.status === 413) tooLarge++; else failed++;
       }
+      owner.drop(job.placeholder);
     }, job.ctl.signal).catch(() => {});
     const fill = () => {
       const started = [];
       while (waiting.length) {
         const job = waiting[0], { owner } = job;
         if (owner.pending.has(job.placeholder)) {
-          if (owner.files.size + owner.pendingSlots() >= owner.max) break;
+          if (owner.full()) break;
           job.reservesSlot = true; started.push(loadOne(job).then(fill));
         }
         waiting.shift();

@@ -308,7 +308,21 @@ def test_server_routes_headers_origin_disconnect_and_parse_paste(monkeypatch):
     assert client.post("/api/parse-paste", json={"html": huge}).status_code == 413
     assert client.post("/api/parse-paste", json={"html": 1}).status_code == 422
 
-    # An endless body is refused at the cap, not buffered whole first.
+    # Through the whole app: an endless body is refused at the cap, not buffered whole first,
+    # and a client that leaves mid-upload is a 499, not a server error.
+    def post_paste(receive) -> int:
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+
+        scope = {"type": "http", "method": "POST", "path": "/api/parse-paste", "query_string": b"",
+                 "headers": [(b"host", b"testserver"), (b"content-type", b"application/json")],
+                 "scheme": "http", "server": ("testserver", 80), "client": ("127.0.0.1", 1),
+                 "http_version": "1.1", "root_path": ""}
+        asyncio.run(server.app(scope, receive, send))
+        return sent[0]["status"]
+
     reads = 0
 
     async def endless():
@@ -316,10 +330,12 @@ def test_server_routes_headers_origin_disconnect_and_parse_paste(monkeypatch):
         reads += 1
         return {"type": "http.request", "body": b"a" * 2**20, "more_body": True}
 
-    with pytest.raises(server.HTTPException) as too_large:
-        asyncio.run(server._parse_paste_body(Request({"type": "http", "method": "POST"}, endless)))
-    assert too_large.value.status_code == 413
+    async def leaves():
+        return {"type": "http.disconnect"}
+
+    assert post_paste(endless) == 413
     assert reads == 4 * fetch_image.MAX_HTML_CHARS // 2**20 + 1
+    assert post_paste(leaves) == 499
 
     started, cancelled = asyncio.Event(), asyncio.Event()
 
@@ -431,15 +447,13 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
     ]
     assert fetch_image.parse_paste_html("<p>No images here</p>") == []
     # Inline white-space decides whether line breaks and indents are kept, and is inherited.
+    img = '<img src="https://cdn.example.org/p.png">'
     for style, kept in (("white-space: pre-wrap", True), ("white-space-collapse: preserve", True),
                         ("white-space: normal", False)):
-        styled = f'<div style="{style}"><span>if a:\n  b</span></div>'
-        assert fetch_image.parse_paste_html(styled, include_text_only=True) == [
-            {"text": "if a:\n  b" if kept else "if a: b"},
-        ]
-    collapsed_pre = '<pre style="white-space: normal">a\n  b</pre>'
-    assert fetch_image.parse_paste_html(collapsed_pre, include_text_only=True) == [{"text": "a b"}]
-    cid = fetch_image.parse_paste_html(
-        '<p>Hello</p><img src="cid:part1" alt="pic">', include_text_only=True,
-    )
-    assert cid == [{"text": "Hello\n\npic"}]
+        styled = f'<div style="{style}"><span>if a:\n  b</span></div>{img}'
+        text = fetch_image.parse_paste_html(styled)[0]["text"].rstrip("\n")
+        assert text == ("if a:\n  b" if kept else "if a: b")
+    collapsed_pre = f'<pre style="white-space: normal">a\n  b</pre>{img}'
+    assert fetch_image.parse_paste_html(collapsed_pre)[0]["text"].rstrip("\n") == "a b"
+    cid = fetch_image.parse_paste_html(f'<p>Hello</p><img src="cid:part1" alt="pic">{img}')
+    assert cid[0]["text"].rstrip("\n") == "Hello\n\npic"
