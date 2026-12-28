@@ -720,8 +720,11 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
     monkeypatch.setattr(G, "_call", call)
 
     async def look():
-        made.screen = "as it is now"
-    made.look = look
+        if not next(looks):
+            raise dive.StepError("the page is still loading")
+        made.screen = "loaded\nas it is now"
+        return made.screen
+    made.look, looks = look, iter(range(9))
 
     async def go():
         made.work = [asyncio.ensure_future(asyncio.Event().wait())]
