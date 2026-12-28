@@ -1975,7 +1975,7 @@ def _paste(pane_id: str, text: str, ready: Callable[[], None], *flags: str) -> N
 
 def click(pane_id: str, from_bottom: int, col: int, *,
           expected_pid: str, expected_text: str | None,
-          expected_shown: str | None) -> bool:
+          expected_shown: str | None, expected_frame: str | None = None) -> bool:
     """Left-click the cell `from_bottom` lines above the last line of the live frame, at
     1-based `col`. Returns False (nothing sent) when the pane's app has not asked for
     SGR mouse reports — a shell would echo the bytes as garbage — or the line has
@@ -1989,14 +1989,15 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     guessing could click another action.
 
     Freshness is the tapped row's plain text as the live frame carries it, links as
-    Markdown (`expected_text`, None from an app too old to send it), not the whole frame:
+    Markdown (`expected_text`), not the whole frame:
     a working agent's spinner and timers repaint the screen several times a second, so
     the frame a phone painted is always gone by the time its tap arrives. What must not
     change is the row under the finger, trailing spaces included. A line wrapped in from
     history reads longer on the phone than its screen row, so it is refused, as is a tap
     on history above a blank screen. The row as the phone shows it (`expected_shown`, links
     as their label) must also read as tmux shows it, or its columns are not tmux's: a
-    Markdown link printed as text, say, shows shorter on the phone.
+    Markdown link printed as text, say, shows shorter on the phone. A tab opened before
+    this daemon names only its frame (`expected_frame`), which must then be unchanged.
 
     tmux can't synthesize a mouse event (`send-keys -M` only replays the one that
     triggered a binding), so we write the report bytes the app would have received:
@@ -2006,6 +2007,7 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     nonce = os.urandom(16).hex()
     screen = ("-t", pane_id, "-S", "-0")
     with _pane_lock(pane_id):
+        old = capture_live(pane_id) if expected_text is None and expected_frame else None
         # One command list, so the spinner cannot repaint between the looks. A screen that
         # wraps has joined lines unlike its physical rows (-N -T keeps the same trailing
         # positions as -J without joining), so it is refused.
@@ -2022,8 +2024,13 @@ def click(pane_id: str, from_bottom: int, col: int, *,
         if sgr != "1" or col > int(width) or joined.rstrip("\n") != physical or row < 1:
             return False
         tapped = rows[row - 1]
-        if (_ANSI.sub("", _materialize_links(tapped)) != expected_text
-                or _ANSI.sub("", tapped) != expected_shown):
+        if old:  # its frame unchanged, and this screen the end of it
+            visible = _materialize_links(physical)
+            fresh = frame_id(*old) == expected_frame and f"\n{old[0]}".endswith(f"\n{visible}")
+        else:
+            fresh = (_ANSI.sub("", _materialize_links(tapped)) == expected_text
+                     and _ANSI.sub("", tapped) == expected_shown)
+        if not fresh:
             return False
         # tmux cannot atomically compare output and inject input.
         check_pane(pane_id, expected_pid)

@@ -9,11 +9,14 @@ import pytest
 import openbus.tmux as T
 
 
-def fake_tmux(monkeypatch, screen, sgr="1", physical=None):
+def fake_tmux(monkeypatch, screen, sgr="1", physical=None, history=""):
     """`screen` is the visible screen joined (-J); `physical` its rows, if it wraps."""
     sent = []
 
     def run(argv):
+        if argv[-1] == f"-{T.LIVE_ROWS}":  # capture_live, for an older app's frame
+            nonce = argv[argv.index("display-message", 1) + 2]
+            return f"0 80 0\n{nonce}\n{history}{screen}\n"
         if argv[0] == "display-message":  # the size and flags, both screens, in one list
             assert argv.count("-0") == 2 and "-J" in argv and "-N" in argv and "-T" in argv
             nonce = argv[argv.index("display-message", 1) + 2]
@@ -108,7 +111,7 @@ def test_click_endpoint_canonicalizes_and_always_reparses(monkeypatch, sent):
     assert response.status_code == 200
     assert response.json() == {"sent": sent}
     click.assert_called_once_with("%7", 2, 4, expected_pid="42", expected_text="x",
-                                  expected_shown="y")
+                                  expected_shown="y", expected_frame=None)
     assert watcher.invalidate_input_actions.call_count == 2  # before and after delivery
     watcher.request_reparse.assert_called_once_with("%7")
 
@@ -270,3 +273,16 @@ def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, row, shown):
                        expected_text=T._ANSI.sub("", T._materialize_links(row)),
                        expected_shown=shown)
     assert sent == []
+
+
+@pytest.mark.parametrize(("history", "fresh"), [("", True), ("old output\n", False)])
+def test_an_older_tab_clicks_only_its_unchanged_frame(monkeypatch, history, fresh):
+    # A tab opened before this daemon names only its frame. Above a blank screen, history
+    # is no screen row, so a tap there is refused even with the frame unchanged.
+    sent = fake_tmux(monkeypatch, "menu\nitem\n" if fresh else "\n\n", history=history)
+    frame = T.frame_id(*T.capture_live("%1"))
+    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text=None,
+                       expected_shown=None, expected_frame=T.frame_id("old menu", 0, "x"))
+    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text=None,
+                   expected_shown=None, expected_frame=frame) is fresh
+    assert len(sent) == fresh
