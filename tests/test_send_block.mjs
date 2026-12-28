@@ -39,10 +39,12 @@ demoTest("a sidebar Reply goes while another pane is still sending", { timeout: 
     await page.fill("#reply", "Sort the seed packets");
     await page.click("#send");
     await reached.get(encodeURIComponent(own.pane_id)).promise;
+    const first = Date.now();
     const card = page.locator(`#side-list .sb-card:has(a[href*="${encodeURIComponent(asking.pane_id)}"])`);
     await card.getByRole("button", { name: "Reply" }).click();
     await page.fill("#side-reply", "Water the basil");
     await card.locator("button[type=submit]").click();
-    await reached.get(encodeURIComponent(asking.pane_id)).promise; // while the first is still held
+    await reached.get(encodeURIComponent(asking.pane_id)).promise;
+    assert.ok(Date.now() - first < 30000, "the Reply waited for the first send to time out"); // the app's is 45s
   } finally { held.resolve(); }
 });
