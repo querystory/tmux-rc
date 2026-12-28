@@ -64,6 +64,33 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
         "status": "stopped", "steps_done": 0, "reason": "the app did not answer in time"}
 
 
+@pytest.mark.parametrize(("ok", "ends"), [
+    (True, {"status": "ok", "steps_done": 2}),  # and the second step goes ahead
+    (False, {"status": "stopped", "steps_done": 1,
+             "reason": "the user tapped Cancel, so that was not done"}),
+    (None, {"status": "stopped", "steps_done": 1,
+            "reason": "waiting for the user to tap Allow or Cancel; nothing has changed yet"})])
+def test_a_tap_on_the_card_lets_the_rest_go_on(monkeypatch, ok, ends):
+    monkeypatch.setattr(D, "TAP_SECONDS", 0.1)
+
+    async def go():
+        dive, asked = D.Dive(None), []
+
+        async def step(_):
+            if not asked:
+                asked.append(asyncio.get_running_loop().create_future())
+                dive.asking["a"] = asked[0]
+                if ok is not None:
+                    asyncio.get_running_loop().call_later(0.01, lambda: (
+                        asked[0].set_result(ok), dive.asking.clear()))
+
+        async def nothing(*_):
+            pass
+        dive._do, dive._settle, dive.look = step, nothing, nothing
+        return await dive.run([{"do": "click"}, {"do": "click"}])
+    assert asyncio.run(go()) == ends
+
+
 ACTS = [  # merge, send, close, delete, and what no one has thought of
     ("POST", "/api/panes/%1/send", {"json": {"keys": "C-c", "literal": False}}),
     ("POST", "/api/panes/%1/compose", {"files": {"text": (None, "Merge PR #7")}}),

@@ -30,6 +30,7 @@ logger = logging.getLogger(__name__)
 WIDTH, HEIGHT = 1120, 700  # just past the desktop breakpoint, so its text is as large as can be
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
+TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
 UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
 STEPS = 8  # one call's, at most: then the model looks again
 VIEW_SECONDS = 1.0  # between looks for a change the user or the app made
@@ -428,8 +429,15 @@ class Dive:
                     why = str(e)[:300]
                     break
                 if self.asking:
-                    why = "waiting for the user to tap Allow or Cancel; nothing has changed yet"
-                    break
+                    answers = list(self.asking.values())
+                    _, unanswered = await asyncio.wait(answers, timeout=TAP_SECONDS)
+                    if unanswered:
+                        why = "waiting for the user to tap Allow or Cancel; nothing has changed yet"
+                        break
+                    if not all(a.result() for a in answers):
+                        why = "the user tapped Cancel, so that was not done"
+                        break
+                    await self._settle()
             with suppress(StepError):
                 await self.look()
             return {"status": "stopped" if why else "ok", "steps_done": done,
