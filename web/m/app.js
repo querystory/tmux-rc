@@ -323,7 +323,7 @@ const paintLive = (paint) => showMoves(paint)(); // for what an answer from the 
 const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, logos: LOGOS, licon, notice: (...a) => notice(...a), running: () => tmuxRunning, live: paintLive,
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
-  closed: () => { if (page === "restore") pageAhead() ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); } }); // under a page still ahead (viewScratch): in place, so Forward reaches it
+  closed: () => { if (page === "restore") history.state?.under ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); } }); // under a page (setUrl): in place, so Forward still reaches it
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -354,7 +354,7 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) 
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
 // Every move the app makes. A push marks the entry it leaves `under` when what it adds is a scratch page
-// over it (viewScratch's `viewer`), and clears it otherwise, as that drops the page that was ahead (pageAhead).
+// over it (viewScratch's `viewer`), and clears it otherwise, as that drops the page that was ahead.
 const setUrl = (url, how, state) => {
   if (how === "push") history.replaceState({ ...history.state, under: !!state?.viewer }, "");
   history[`${how}State`](state, "", url);
@@ -419,11 +419,6 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
 const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
 const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
-// The entry ahead is a scratch page (opened over this one). Without the Navigation API, writeHash's mark.
-function pageAhead() {
-  const nav = globalThis.navigation, next = nav?.entries()[nav.currentEntry.index + 1];
-  return nav ? !!next && !!parseHash(new URL(next.url).hash).open : !!history.state?.under;
-}
 const closePage = () => history.state?.fromCard && !viewer.open ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
@@ -1522,7 +1517,7 @@ function drawPage(moved = false) {
   });
   for (const fold of $("offers").querySelectorAll('[aria-expanded="false"]')) fold.classList.toggle("fits", fold.firstChild.scrollWidth <= fold.firstChild.clientWidth);
   renderFresh(pane);
-  report(pane, $("pane-summary").hidden);
+  if (!unseen()) report(pane, $("pane-summary").hidden); // under a page: asks nothing new until it closes
   renderTasks(pane);
   renderRichContent(pane);
   updateComposer();
@@ -1587,7 +1582,7 @@ function paneAsk(path, shape) {
   const kept = new Map();
   return (pane) => {
     const id = pane?.pane_id, key = paneKey(id), had = kept.get(key); // a reused id is another pane
-    if (id && overviewVisible() && !document.hidden && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
+    if (id && overviewVisible() && !unseen() && !(overviewFolded && effectiveLayout() === "side") && !(had?.at > Date.now() - 60000)) {
       kept.set(key, { at: Date.now(), value: had?.value });
       const repaint = () => { if (paneKey(active) === key) showMoves(renderRichContent)(panes.find((p) => p.pane_id === active)); };
       const settle = (value, soon) => { // soon: asked again in 2s
@@ -1733,7 +1728,7 @@ function restartDetail() {
   eventsKey = null;
   // Leaving the terminal, by pane, view or hidden page, sends a scrolled app home first, so the
   // watcher never keeps parsing old history nobody is looking at.
-  if (detailId !== active || !terminalVisible() || document.hidden) wheelHome(detailId); // under a page it stays where you were, for when the page closes (scratch-previews.md)
+  if (detailId !== active || !viewer.open && (!terminalVisible() || document.hidden)) wheelHome(detailId); // under a page it stays where you were, for when the page closes (scratch-previews.md)
   fitCols = 0; fitAlt = undefined; // a terminal stream reports afresh: attachment, or the pane's app, may have changed
   if (detailId !== active) {
     $("events").replaceChildren(); text($("events-empty"), "Loading activity..."); show("events-empty", true);
@@ -1777,7 +1772,7 @@ const fitMode = (id) => fitPicks[paneKey(id)] || fitDefault;
 function fitTo(id, cols) {
   // Not before the pane is in state: its own pick is filed under its incarnation, which
   // only state knows. fitCols stays 0, so the stream's next frame tries again.
-  if (!id || !cols || !panes.some((p) => p.pane_id === id)) return; // a hidden view measures nothing
+  if (!id || !cols || unseen() || !panes.some((p) => p.pane_id === id)) return; // a hidden view measures nothing, nor one under a page
   const pick = fitPicks[paneKey(id)], mode = fitMode(id);
   if (mode === "off" && !pick) { fitCols = cols; return; } // nothing to send: the window is left as it is
   const body = { cols, mode, rows: tallRows, force: !!pick }, signal = detailController?.signal;
@@ -1793,8 +1788,8 @@ function fitTo(id, cols) {
 // once rendered, a retry, or the one a stale reply held up).
 const fitDue = () => { if (!fitCols && !fitBusy && terminalVisible()) fitTo(active, termCols()); };
 // Mid-gesture sizes coalesce: while a report is in flight its reply measures again.
-const refit = () => { const cols = !fitBusy && terminalVisible() && !unseen() && termCols(); if (cols && cols !== fitCols) fitTo(active, cols); };
-const refitNow = () => { if (terminalVisible() && !unseen()) fitTo(active, termCols()); }; // this terminal, measured now
+const refit = () => { const cols = !fitBusy && terminalVisible() && termCols(); if (cols && cols !== fitCols) fitTo(active, cols); };
+const refitNow = () => { if (terminalVisible()) fitTo(active, termCols()); }; // this terminal, measured now
 function pickFit(v) {
   if (v) fitPicks[paneKey(active)] = v; else delete fitPicks[paneKey(active)];
   store("tmuxrc-fit-picks", JSON.stringify(fitPicks)); paintFit(); refitNow();
