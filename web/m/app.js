@@ -997,12 +997,18 @@ const inbox = Object.assign(document.createElement("form"), { className: "notes-
 html(inbox.lastChild, licon("plus"));
 inbox.onsubmit = async (e) => {
   e.preventDefault();
-  let file;
-  try { ({ file } = await post("/api/notes/inbox", { text: inbox.line.value })); } catch (err) { return notice(`Could not add it: ${err.detail || err.message}`, 6000); }
-  inbox.line.value = ""; notesFrame.src = `/notes/${encodeURI(file)}`; // the inbox, the line on it
+  const { line } = inbox, sent = line.value, button = inbox.lastChild;
+  if (button.disabled) return; // one at a time: two copies of a mention would start two agents
+  button.disabled = true;
+  try {
+    const { file, committed } = await post("/api/notes/inbox", { text: sent }, NO_TIMEOUT); // git may take a while
+    if (line.value === sent) line.value = ""; // not a line typed meanwhile
+    if (!committed) notice("Added to the inbox, but git did not commit it.", 6000);
+    notesFrame.src = `/notes/${file.split("/").map(encodeURIComponent).join("/")}`; // the inbox, the line on it
+  } catch (err) { notice(`Could not add it: ${err.detail || err.message}`, 6000); } finally { button.disabled = false; }
 };
-function notesPage() {
-  if (!notesFrame.getAttribute("src")) notesFrame.src = "/notes/";
+function notesPage() { // at its index each time it is opened
+  if (!$("dash-page").contains(notesFrame)) notesFrame.src = "/notes/";
   return cardView("Notes", notesFrame, inbox);
 }
 // A gallery page, full screen over the app in a frame of its own (sandboxed by the daemon's CSP

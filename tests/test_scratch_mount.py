@@ -290,19 +290,20 @@ def test_scratch_is_off_unless_configured(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": ""}, tmp_path)[:3] == [404, 404, 404]
 
 
+
 NOTES = """
-import sys
 from fastapi.testclient import TestClient
 from openbus import server
 c = TestClient(server.app, follow_redirects=False)
 page = c.get("/notes/")
-print(page.status_code, int("<h1" in page.text and "Garden" in page.text),
+add = lambda text: c.post("/api/notes/inbox", json={"text": text})
+print(int(c.get("/api/version").json()["notes"] is not False), page.status_code,
+      int("<h1" in page.text and "Garden" in page.text),
       int(page.headers.get("content-security-policy") == server.scratch.SANDBOX),
       c.get("/notes/.git/config").status_code, c.get("/notes/%2e%2e/secret.txt").status_code,
-      int(c.get("/api/version").json()["notes"] is True))
-add = lambda text: c.post("/api/notes/inbox", json={"text": text})
-print(int(add("@claude  which beds\\nget sun").json() == {"file": "inbox.md"}),
-      add("   ").status_code)
+      c.get("/notes/hidden.md").status_code, add("   ").status_code,
+      int(add("@claude  which beds\\nget sun").json()  # its .git is no repo: not committed
+          == {"file": "inbox.md", "committed": False}))
 """
 
 
@@ -310,10 +311,16 @@ def test_notes_are_read_only_but_for_the_inbox_and_absent_unless_set(tmp_path):
     notes = tmp_path / "notes"
     (notes / ".git").mkdir(parents=True)
     (notes / ".git" / "config").write_text("[core]")
+    (notes / "hidden.md").symlink_to(notes / ".git" / "config")
     (notes / "index.md").write_text("# Garden")
     (tmp_path / "secret.txt").write_text("outside")
-    assert _probe({"TMUXRC_MENTIONS_DIR": str(notes)}, tmp_path, NOTES) == [
-        200, 1, 1, 404, 404, 1, 1, 400]
+
+    def probe(folder, **env):
+        return _probe({"TMUXRC_MENTIONS_DIR": folder, "TMUXRC_NOTES_INBOX": "",
+                       "TMUXRC_TARGET": "", **env}, tmp_path, NOTES)
+
+    assert probe(str(notes)) == [1, 200, 1, 1, 404, 404, 404, 400, 1]
     assert (notes / "inbox.md").read_text() == "@claude which beds get sun\n"
-    off = "from openbus import server\nprint(int(not server._notes_dir))"
-    assert _probe({"TMUXRC_MENTIONS_DIR": ""}, tmp_path, off) == [1]
+    # off, in single-pane mode, and served once a folder not there yet appears
+    assert probe("")[:3] == probe(str(notes), TMUXRC_TARGET="work:0")[:3] == [0, 404, 0]
+    assert probe(str(tmp_path / "later"))[:2] == [1, 404]

@@ -47,31 +47,40 @@ def mentions(text: str) -> list[str]:
     return out
 
 
-def add_to_inbox(root: str, line: str, file: str) -> None:
-    """Append `line` to the folder's inbox `file` (made if missing) as a paragraph of its
-    own, so a line starting @claude is a mention like any other, and commit it where the
-    folder is a git repo. Only that file is written: its folder must resolve inside the
-    root, and it is opened beside that folder's descriptor without following a link."""
+def add_to_inbox(root: str, line: str, file: str) -> bool:
+    """Append `line` to the folder's inbox `file`, a visible .md made if missing, as a
+    paragraph of its own, so a line starting @claude is a mention like any other; then
+    commit it where the folder is a git repo. False: saved, but git refused the commit.
+    Only that file is written: each folder on its way is opened beside the last without
+    following a link, and the file must be a plain one with no other name."""
     text, rel = " ".join(line.split()), Path(file)
-    top, folder = Path(os.path.realpath(root)), Path(os.path.realpath(Path(root, rel.parent)))
-    if not text or rel.is_absolute() or any(p.startswith(".") for p in rel.parts) \
-            or not folder.is_relative_to(top):
-        raise ValueError("an empty line, or an inbox outside the notes folder")
-    at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    if not text or rel.is_absolute() or rel.suffix != ".md" \
+            or any(p.startswith(".") for p in rel.parts):
+        raise ValueError("an empty line, or an inbox that is not a .md in the notes folder")
+    at = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
     try:
+        for part in rel.parts[:-1]:
+            at, was = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=at), at
+            os.close(was)
         fd = os.open(rel.name, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644,
                      dir_fd=at)
     finally:
         os.close(at)
     with open(fd, "a", encoding="utf-8") as f:
-        size = os.fstat(fd).st_size
-        f.write(("" if not size else "\n" if os.pread(fd, 1, size - 1) == b"\n" else "\n\n")
-                + text + "\n")
-    if (top / ".git").exists():
-        name = str(folder.relative_to(top) / rel.name)
-        for git in (["add", "--", name], ["commit", "-q", "-m", f"Inbox: {text[:60]}", "--", name]):
-            subprocess.run(["git", "-C", str(top), *git], capture_output=True, timeout=30,
-                           check=False)
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1:
+            raise ValueError("the inbox is not a plain file")
+        f.write(("" if not st.st_size else "\n" if os.pread(fd, 1, st.st_size - 1) == b"\n"
+                 else "\n\n") + text + "\n")
+    if not Path(root, ".git").exists():
+        return True
+    try:
+        for git in (["add"], ["commit", "-q", "-m", f"Inbox: {text[:60]}"]):
+            subprocess.run(["git", "--literal-pathspecs", "-C", root, *git, "--", str(rel)],
+                           capture_output=True, timeout=30, check=True)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return True
 
 
 def windows() -> int:

@@ -3700,9 +3700,11 @@ if _scratch_dir:
 # The notes folder mentions.py watches, read on the phone at /notes/ with scratch's Markdown
 # pages (sandboxed as theirs are), and written only by a line added to its inbox file
 # (TMUXRC_NOTES_INBOX, under the folder). Unset, there is no Notes at all.
-_notes_dir = os.environ.get("TMUXRC_MENTIONS_DIR")
+# Not in single-pane mode, where no mention starts. A folder not there yet is served once it is.
+_notes_dir = not os.environ.get("TMUXRC_TARGET") and os.environ.get("TMUXRC_MENTIONS_DIR")
 if _notes_dir:
-    _mount_static("/notes", _notes_dir, partial(scratch_markdown.Files, web=WEB_DIR))
+    _mount_static("/notes", _notes_dir, partial(scratch_markdown.Files, web=WEB_DIR,
+                                                archive=False, check_dir=False))
 
     class InboxLine(BaseModel):
         text: str
@@ -3711,11 +3713,11 @@ if _notes_dir:
     def notes_inbox(body: InboxLine, request: Request) -> dict:
         inbox = os.environ.get("TMUXRC_NOTES_INBOX") or "inbox.md"
         try:
-            mentions.add_to_inbox(_notes_dir, body.text, inbox)
+            committed = mentions.add_to_inbox(_notes_dir, body.text, inbox)
         except (ValueError, OSError) as e:
             _refuse(request, "notes_inbox", inbox, 400, str(e))
-        _audit(request, "notes_inbox", "-", inbox)
-        return {"file": inbox}
+        _audit(request, "notes_inbox", "-", inbox, outcome="ok" if committed else "not committed")
+        return {"file": inbox, "committed": committed}
 
 
 def _visited(kind: str, key: str) -> None:

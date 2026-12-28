@@ -206,21 +206,29 @@ class Files(StaticFiles):
     an archived folder and a new one of the same name."""
 
     def __init__(self, *, web: Path, pending=lambda _name: None, updating=lambda _name: None,
-                 **kwargs):
+                 archive: bool = True, **kwargs):
         super().__init__(**kwargs)
-        self.web, self.pending, self.updating = web, pending, updating
+        self.web, self.pending, self.updating, self.archive = web, pending, updating, archive
+
+    async def check_config(self):  # a folder not there yet (notes): 404s until it is
+        if os.path.isdir(self.directory):
+            await super().check_config()
 
     def lookup_path(self, path):
         parts = Path(path).parts
-        archived = parts[:1] == (ARCHIVE,)
+        archived = self.archive and parts[:1] == (ARCHIVE,)
         if any(part.startswith(".") for part in parts[archived:]):
             return "", None
-        if parts and not archived and not os.path.lexists(Path(self.directory, parts[0])) \
-                and os.path.isdir(Path(self.directory, ARCHIVE)):  # (none in notes)
+        if parts and self.archive and not archived \
+                and not os.path.lexists(Path(self.directory, parts[0])):
             path = f"{ARCHIVE}/{path}"  # archived, or nothing: its old link still serves
         full, st = super().lookup_path(path)
         if st is None and Path(path).name == "index.html":
-            return super().lookup_path(path.removesuffix("html") + "md")
+            full, st = super().lookup_path(path.removesuffix("html") + "md")
+        inside = Path(os.path.relpath(full, os.path.realpath(self.directory))).parts if st else ()
+        skip = self.archive and inside[:1] == (ARCHIVE,)
+        if any(part.startswith(".") for part in inside[skip:]):  # reached through a link
+            return "", None
         return full, st
 
     async def get_response(self, path, scope):
