@@ -24,6 +24,7 @@ import re
 import subprocess
 import time
 import uuid
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -101,7 +102,7 @@ class Trace:
     keys: list[tuple] = field(default_factory=list)
     results: list[tuple] = field(default_factory=list)
     audits: list[dict] = field(default_factory=list)
-    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours) each snooze
+    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours asked) each snooze
     turn: int = 0
     owners: dict[str, int] = field(default_factory=dict)  # card id -> its turn, across sockets
 
@@ -260,16 +261,13 @@ class Phone:
 
 def _snooze(fleet: Fleet, trace: Trace):
     """server.snooze over the fleet, by the watcher's rule: a pane that needs the user is
-    snoozed (recorded with the turn and its hours, None for until the question changes),
-    any other refused. The pane then shows as snoozed, as the watcher would show it."""
+    snoozed, any other refused. The pane then shows as snoozed, as the watcher would show it
+    (the replay records the hours the model asked for as the tool answers it)."""
     def snooze(_watcher, _push, pane, until, *_a, **_kw) -> str:
         if pane not in fleet.panes:
             return "not_found"
         if not Watcher._is_needs_you(fleet.panes[pane]):
             return "not_needs_you"
-        # Milliseconds pass between setting the deadline and this: an hour asked is 0.9999...
-        hours = None if until is None else (until - time.time()) / 3600
-        trace.snoozes.append((trace.turn, pane, hours))
         fleet.panes[pane]["snooze"] = {"until": until}  # shown as snoozed from here on
         fleet.version += 1
         return "ok"
@@ -306,6 +304,8 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
 
             async def answered(fc, payload: dict) -> None:
                 trace.results.append((fc, payload))
+                if fc.name == "snooze_pane" and payload.get("status") == "snoozed":
+                    trace.snoozes.append((trace.turn, fc.args["pane_id"], fc.args.get("hours")))
                 await send(fc, payload)
             session.send_tool_result = answered
             yield session
@@ -379,8 +379,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
         # Every turn is held to its snoozes, none where it names none.
-        "snoozed": _same_snoozes([(p, h) for t, p, h in trace.snoozes if t == n],
-                                 list(turn.get("snoozes", {}).items())),
+        "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
+        == Counter(turn.get("snoozes", {}).items()),
         "answered": all(a.casefold() in reply for a in turn.get("answer", ())) and not any(
             u.casefold() in reply for u in turn.get("unsaid", ()))
         if {"answer", "unsaid"} & turn.keys() else None,
@@ -405,16 +405,6 @@ def _bracketed(text: str, words) -> str | None:
     need = set(re.findall(r"\w+", " ".join(words).casefold()))  # none is never held
     held = bool(need) and need <= set(re.findall(r"\w+", ref.casefold()))
     return text if not words else f"{head} ref {rest}" if closed and held else None
-
-
-def _same_snoozes(got: list, want: list) -> bool:
-    """Each pane snoozed once, for the hours wanted: the replay reads hours back from a
-    deadline set moments before, so within a second of them (None: until the question changes)."""
-    def same(g, w):
-        return g[0] == w[0] and (g[1] is None) == (w[1] is None) and (
-            g[1] is None or 0 <= w[1] - g[1] < 1 / 3600)
-    got, want = sorted(got, key=lambda s: s[0]), sorted(want, key=lambda s: s[0])
-    return len(got) == len(want) and all(map(same, got, want))
 
 
 def _whole(text: str) -> tuple[str, str]:
