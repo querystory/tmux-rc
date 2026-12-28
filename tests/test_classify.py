@@ -327,7 +327,9 @@ TTY, NULL = "/dev/pts/1", "/dev/null"
     # ...as do two omps, one of them running codex
     ("sh", "x", "10", {"11": ("omp", "10", TTY, "10"), "12": ("omp", "10", TTY, "10"),
                        "13": ("codex exec x", "10", TTY, "12")}, "omp"),
-    # ...and a pipeline between two agents, whose last one draws the pane, names neither
+    # a pipe-fed agent may be a background pipeline (`printf x | codex exec - &`): no claim
+    ("sh", "x", "10", {"11": ("codex exec -", "10", "pipe:[7]", "10")}, "opencode"),
+    # ...but it vetoes another agent: a pipeline whose last agent draws the pane names neither
     ("sh", "x", "10", {"11": ("claude -p x", "10", TTY, "10"),
                        "12": ("codex exec -", "10", "pipe:[7]", "10")}, "opencode"),
     # different agents side by side under one wrapper prove neither: the model decides

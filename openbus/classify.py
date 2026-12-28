@@ -221,21 +221,19 @@ _OMP_NOT_ASKING_RE = re.compile(
 # both walks count only that group: a job suspended or backgrounded under an idle shell,
 # or beside a foreground `python3 server.py`, has a group of its own and proves nothing.
 # A shell without job control keeps its background jobs in its group but points their
-# stdin at /dev/null, so a shell's walk also counts only processes reading the pane's
-# terminal or a pipe in front (`claude -p … | codex exec -` shows codex, so that pipeline
-# names two agents and proves neither). An interpreter in front is itself the foreground
-# job, so its walk keeps any agent in it (`printf task | node …/claude -p`).
+# stdin at /dev/null, so behind a shell only an agent reading the pane's terminal claims
+# it. One reading a pipe may be a background pipeline too, so it claims nothing, but it
+# vetoes a different agent: `claude -p … | codex exec -` shows codex. An interpreter in
+# front is itself the foreground job, so every agent in it counts
+# (`printf task | node …/claude -p`).
 # The outermost agent wins: omp running `codex exec` is still omp. Different agents side by
 # side (a wrapper running `claude` and `codex` both) prove neither, so the model decides. omp's
 # title outlives omp, so it proves omp only with a live omp process under the pane.
-def _members(pid: str, group: str | None = None, *, tty: str | None = None) -> list[str]:
+def _members(pid: str, group: str | None = None) -> list[str]:
     """`pid` and its descendants, each before its own; given the terminal's foreground
-    `group`, only those running in it, and its `tty`, only those reading it (by its own
-    name or as /dev/tty, which in that group is the same terminal) or a pipe."""
+    `group`, only those running in it."""
     return [p for p in processes(pid) if group is None or (
-        (st := proc_stat(p))[2:3] == [group] and st[0] not in "TtZ"  # stopped or dead
-        and (tty is None or (fd0 := proc_stdin(p)) in {tty, "/dev/tty"}
-             or fd0.startswith("pipe:")))]
+        (st := proc_stat(p))[2:3] == [group] and st[0] not in "TtZ")]  # stopped or dead
 
 
 def _programs(pid: str) -> list[str]:
@@ -275,11 +273,17 @@ def _host_tool(pane: Pane) -> str | None:
     tty = pane.tty if pane.current_command in SHELLS else None
     if (hosted and not group) or tty == "":  # unreadable: no evidence of what is in front
         return None
-    agents = {p: PROCESS_TOOLS[name] for p in _members(pane.pid, *group, tty=tty)
+    agents = {p: PROCESS_TOOLS[name] for p in _members(pane.pid, *group)
               if (name := program(p)) in (PROCESS_TOOLS if hosted else {"omp"})}
     inner = {c for p in agents for c in processes(p) if c != p}  # the outermost wins
-    tools = {tool for p, tool in agents.items() if p not in inner}
-    return tools.pop() if len(tools) == 1 else None  # different agents side by side prove none
+    outer = {p: tool for p, tool in agents.items() if p not in inner}
+    vetoes = set()
+    if tty:  # the terminal by its own name or as /dev/tty (the same one in that group)
+        reads = {p: proc_stdin(p) for p in outer}
+        vetoes = {tool for p, tool in outer.items() if reads[p].startswith("pipe:")}
+        outer = {p: tool for p, tool in outer.items() if reads[p] in {tty, "/dev/tty"}}
+    tools = set(outer.values())  # different agents side by side prove none
+    return tools.pop() if len(tools) == 1 and vetoes <= tools else None
 
 
 # omp's status row is fixed-format chrome (status-line/metrics.ts), read here rather than
