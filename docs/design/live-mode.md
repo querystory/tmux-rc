@@ -538,7 +538,7 @@ sits in `_handle_tool_call`, the one choke point every Live tool call already pa
 through, so no tool can skip it. find_sessions only reads, so it runs at once. This is the
 control plane's risk-tier idea (agentic-control-plane.md) applied at the smallest scale.
 Voice keeps acting directly, because a tap would end hands-free use and the spoken "Typing
-X into Y" announcement is voice's confirmation. The exception is a window idle over an hour
+X into Y" announcement is voice's confirmation. The exception is a window idle over a day
 that is not on the user's screen and that the session has not reached yet: a send there is
 refused, and the model is told to confirm it with the user. Every call there stays refused
 until the user speaks, so the rest of the request (an Enter after the refused text) cannot

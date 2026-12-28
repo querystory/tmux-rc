@@ -637,7 +637,7 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         "as its own request")}
 
 
-STALE_SECONDS = 3600
+STALE_SECONDS = 86400  # a day: hours-idle windows are routine, days-idle ones were the misfire
 
 
 def _stale(meter: _Meter, fc, watcher) -> dict | None:
