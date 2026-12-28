@@ -257,16 +257,16 @@ const moved = (node, move) => { const had = node.contains(document.activeElement
 const place = (node, where, at) => { if (at[where === "after" ? "nextElementSibling" : "previousElementSibling"] !== node) moved(node, () => at[where](node)); };
 // Keep interactive nodes in place while long-polls repaint: a mobile tap may span a poll.
 function reconcile(parent, values, keyOf, build, update) {
-  const previous = new Map([...parent.children].map((node) => [node._key, node]));
+  const previous = new Map([...parent.children].map((node) => [node._key, node])), keys = values.map((value, index) => keyOf(value, index)), kept = new Set(keys);
+  previous.forEach((node, key) => { if (!kept.has(key)) node.remove(); }); // gone first, so no kept node is moved past one (a move resets its scroll)
   values.forEach((value, index) => {
-    const key = keyOf(value, index);
+    const key = keys[index];
     const node = previous.get(key) || build(value);
     previous.delete(key);
     node._key = key;
     update(node, value, index);
     if (parent.children[index] !== node) moved(node, () => parent.insertBefore(node, parent.children[index] || null));
   });
-  previous.forEach((node) => node.remove());
 }
 
 async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {

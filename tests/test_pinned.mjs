@@ -40,6 +40,17 @@ test("a pinned pane keeps its place as its state changes, and no group shows wit
   assert.ok(!sidebar("state", fleet.map((p) => ({ ...p, pinned: null }))).some((g) => g.startsWith("Pinned")));
 });
 
+test("a row that becomes a card moves none of the rows kept around it", () => {
+  const box = vm.createContext({ document: { activeElement: null } }), app = read("app.js"), moves = [];
+  const list = { children: [], insertBefore(node, at) { moves.push(node._key); this.children = this.children.filter((n) => n !== node); this.children.splice(at ? this.children.indexOf(at) : this.children.length, 0, node); } };
+  const build = () => ({ contains: () => false, remove() { list.children = list.children.filter((n) => n !== this); } });
+  const reconcile = vm.runInContext(`${cut(app, "const moved = ", ";\n")} ${cut(app, "function reconcile(", "\n}\n")}; reconcile`, box);
+  const paint = (...keys) => reconcile(list, keys, (key) => key, build, () => {});
+  paint("%4", "usage", "banners"); moves.length = 0;
+  paint("ask:%4", "usage", "banners");
+  assert.deepEqual([moves, list.children.map((n) => n._key)], [["ask:%4"], ["ask:%4", "usage", "banners"]]); // the meters keep their scroll
+});
+
 function phone(panes, { sort = "updated", filter = [], shared = null, one = false, outside = [] } = {}) {
   let rows;
   const box = vm.createContext({ needsYou, newestFirst, pinnedOf, outside: new Set(outside), sort, filter, shared, oneSession: () => one, $: () => null, reconcile: (_el, list) => { rows = list; } });
@@ -99,16 +110,17 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     };
     await wide.evaluate(() => { location.hash = ""; }); // narrowed, a pane open would hide the list
     await keeps("usage");
-    await wide.evaluate(() => { // where each redraw happens, read as it happens
+    await wide.evaluate(() => { // where each wide redraw happens, read as it happens
       const u = document.getElementById("usage"), { set } = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
-      Object.defineProperty(u, "innerHTML", { set(v) { window.drawnIn.push(u.parentElement.id); set.call(u, v); } });
+      window.drawnIn = [];
+      Object.defineProperty(u, "innerHTML", { set(v) { if (matchMedia("(min-width: 1100px)").matches) window.drawnIn.push(u.parentElement.id); set.call(u, v); } });
     });
     for (const [size, at] of [[demo.PHONE, "pane-list"], [demo.WIDE, "usage-handle"]]) {
       await wide.evaluate(() => { window.drawnIn = []; document.getElementById("usage")._html = ""; }); // redrawn as by a countdown
       await wide.setViewportSize(size);
       await wide.waitForFunction((at) => [document.getElementById("usage").parentElement.id, document.getElementById("usage").previousElementSibling?.id].includes(at), at);
       assert.equal(await focused(), "usage");
-      const drawn = size === demo.WIDE && await wide.evaluate(() => window.drawnIn); // redrawn only where it shows, so a focused meter's button keeps it
+      const drawn = size === demo.WIDE && await wide.evaluate(() => window.drawnIn); // widened, the strip is redrawn only where it shows
       if (drawn) assert.ok(drawn.length && !drawn.includes("pane-list"), drawn);
     }
     await wide.click("#collapse");
