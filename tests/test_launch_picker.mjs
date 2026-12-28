@@ -1,17 +1,28 @@
-// With several Claude accounts, Teleport first shows the account step. Switching the session
-// to New session… hides Teleport, so the step must go too: the agents come back, and Start
-// can no longer post a teleport with no session. Needs the Makefile's Playwright; skipped without it.
+// With several Claude accounts, an agent (or Teleport) first shows the account step. Switching
+// the session to New session… hides Teleport, so its step must go too: the agents come back,
+// and Start can no longer post a teleport with no session. A launcher's step stays, with the
+// account tapped. Needs the Makefile's Playwright; skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
+// The New window sheet on the two-account demo, once the app has booted (the button waits for it).
+async function openSheet(api) {
+  const page = await api.open(demo.WIDE, "dark");
+  await page.waitForFunction(() => !document.getElementById("new-window").disabled);
+  await page.evaluate(() => document.getElementById("new-window").click());
+  await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+  return page;
+}
+const shown = (page) => page.evaluate(() => ({ agents: !document.getElementById("launch-choices").hidden,
+  step: !document.querySelector("#launch-dialog .acct-picker").hidden,
+  pick: document.querySelector('#launch-dialog .acct-pick [aria-pressed="true"]')?.dataset.dir }));
+
 test("another session cancels a pending account step", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
-    const page = await api.open(demo.WIDE, "dark");
-    await page.evaluate(() => document.getElementById("new-window").click());
-    await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+    const page = await openSheet(api);
     const teleport = page.locator("#teleport-go");
     assert.equal(await teleport.isDisabled(), true);
     await page.fill("#teleport-id", "   ");
@@ -19,25 +30,18 @@ test("another session cancels a pending account step", { skip: !demo && "no Play
     await page.fill("#teleport-id", "session_01ExampleSeedPlanner");
     assert.equal(await teleport.isEnabled(), true);
     await page.press("#teleport-id", "Enter");
-    const shown = () => page.evaluate(() => ({ agents: !document.getElementById("launch-choices").hidden,
-      step: !document.querySelector("#launch-dialog .acct-picker").hidden }));
-    assert.deepEqual(await shown(), { agents: false, step: true });
+    assert.deepEqual(await shown(page), { agents: false, step: true, pick: "~/.claude" });
     await page.selectOption("#launch-session", "");
-    assert.deepEqual(await shown(), { agents: true, step: false });
+    assert.deepEqual(await shown(page), { agents: true, step: false, pick: undefined });
   } finally { await api.close(); }
 });
 
 test("another session keeps a launcher's account step and the account tapped", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
-    const page = await api.open(demo.WIDE, "dark");
-    await page.evaluate(() => document.getElementById("new-window").click());
-    await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
+    const page = await openSheet(api);
     await page.click('#launch-choices button[data-provider="claude"]');
-    const shown = () => page.evaluate(() => ({ agents: !document.getElementById("launch-choices").hidden,
-      step: !document.querySelector("#launch-dialog .acct-picker").hidden,
-      pick: document.querySelector('#launch-dialog .acct-pick [aria-pressed="true"]')?.dataset.dir }));
-    const pickIn = async (session) => { await page.selectOption("#launch-session", session); return (await shown()).pick; };
+    const pickIn = async (session) => { await page.selectOption("#launch-session", session); return (await shown(page)).pick; };
     // Untapped, the pick follows each session's default (the demo's research is on personal, ci on work).
     const personal = "~/.claude-personal";
     assert.equal(await pickIn("research"), personal);
@@ -46,7 +50,7 @@ test("another session keeps a launcher's account step and the account tapped", {
     const want = { agents: false, step: true, pick: personal };
     for (const session of await page.$$eval("#launch-session option", (o) => o.map((x) => x.value))) {
       await page.selectOption("#launch-session", session);
-      assert.deepEqual(await shown(), want, `session ${session || "New session…"}`);
+      assert.deepEqual(await shown(page), want, `session ${session || "New session…"}`);
     }
     await page.selectOption("#launch-session", ""); // New session…: its first window starts on the pick
     await page.fill("#launch-name", "picked");

@@ -212,7 +212,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.className = "acct-picker";
     const picks = {}, done = new AbortController(); // picks: the accounts tapped, kept across sessions
     let step = null; // { provider, start, pick } while the account step shows; pick: the account shown
-    const saving = {}; // session \n provider: { checked, dir } while that default saves; its box holds it, disabled
+    const saving = {}; // session \n provider: { checked, dir, name } while that default saves; its box holds it, disabled
     const paint = () => {
       const session = select.value;
       // An account signed out elsewhere: forget its tap, and with one account left, the agents again.
@@ -231,7 +231,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
           // The session's default, as a sentence: make the picked account every new window's
           // here (tmux set-environment on change), and what happens otherwise.
           + (!(provider in ENV) ? "" : !session ? `<p class="acct-default">${startsOn(def)}</p>`
-            : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${(held ? held.checked : set(session, provider) && pick === def) ? "checked" : ""}${held ? " disabled" : ""}> Use <b>${esc((held && byDir(held.dir) || pick).name)}</b> for every new window in <b>${esc(session)}</b></label>`
+            : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${(held ? held.checked : set(session, provider) && pick === def) ? "checked" : ""}${held ? " disabled" : ""}> Use <b>${esc(held?.name ?? pick.name)}</b> for every new window in <b>${esc(session)}</b></label>`
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
       }).join("")); // unchanged, it keeps its buttons (and keyboard focus) through a refresh
@@ -247,7 +247,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.onchange = async (e) => {
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
-      const session = select.value, k = `${session}\n${provider}`, save = saving[k] = { checked: e.target.checked, dir: step.pick }; paint();
+      const session = select.value, k = `${session}\n${provider}`, save = saving[k] = { checked: e.target.checked, dir: step.pick, name: byDir(step.pick).name }; paint();
       try { await post("/api/accounts/default", { session, dir: save.checked ? save.dir : "", provider }); } catch { notice("The session default could not be set.", 6000); }
       await refresh(); delete saving[k];
       if (!done.signal.aborted) paint(); // unless the sheet moved on meanwhile
