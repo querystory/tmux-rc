@@ -802,6 +802,8 @@ class Watcher:
                 if x.get("pane_id") == pane_id:
                     card = dict(_latest({**s, "tmux_active": x.get("tmux_active"),
                                                   "pinned": x.get("pinned")}, x))
+                    if x.get("worker_source"):  # its source's roster still owns its counts
+                        card = workers.owned(card, x["worker_source"])
                     self._apply_snooze_locked(card, now)
                     merged.append(card)
                 else:
@@ -1408,8 +1410,11 @@ class Watcher:
         with self._publish_lock:
             self.workers, self.worker_source = reported, source
             shown = {s.get("pane_id"): s for s in self.states}
-            self.states = [{**_latest(s, shown.get(s.get("pane_id"))), "pinned": self.pins.at(s)}
-                           for s in published]
+            # A later input-driven read can win over this pass's card: ownership still applies.
+            self.states = [{**(workers.owned(card, s["worker_source"]) if s.get("worker_source")
+                               else card), "pinned": self.pins.at(s)}
+                           for s in published
+                           for card in [_latest(s, shown.get(s.get("pane_id")))]]
             for s in self.states:
                 self._apply_snooze_locked(s, now)
             self._booted = True

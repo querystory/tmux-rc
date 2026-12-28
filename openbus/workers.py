@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import stat
 from pathlib import Path
 
 STALE_SECONDS = 30
@@ -15,6 +17,8 @@ def validate(value: object, now: float) -> dict:
     """Validate an entire snapshot before accepting any of its observations."""
     if not isinstance(value, dict) or value.get("version") != 1:
         raise ValueError("unsupported worker snapshot")
+    # An unpaired surrogate parses but cannot be served as UTF-8: refuse it here, whole.
+    json.dumps(value, ensure_ascii=False).encode()
     for field in ("source_id", "run_id"):
         if not isinstance(value.get(field), str) or not value[field]:
             raise ValueError("missing source or run identity")
@@ -91,9 +95,14 @@ def reconcile(snapshot: dict, states: list[dict], server: str | None,
         "pane_id": w["pane"]["pane_id"] if w.get("pane") and bound(w["pane"]) else None,
     } for w in snapshot["workers"]
         if w["controller_pane_id"] in controllers and w["activity"] != "done"]
-    published = [{**p, "subagents": [], "agents": 0, "worker_source": snapshot["source_id"]}
-                 if p["pane_id"] in controllers else dict(p) for p in states]
+    published = [owned(p, snapshot["source_id"]) if p["pane_id"] in controllers else dict(p)
+                 for p in states]
     return published, sorted(workers, key=lambda w: w["id"])
+
+
+def owned(card: dict, source: str) -> dict:
+    """A controller pane's card: its source's roster replaces the counts parsed off screen."""
+    return {**card, "subagents": [], "agents": 0, "worker_source": source}
 
 
 class Reader:
@@ -114,7 +123,11 @@ class Reader:
 
     def _load(self, now: float) -> dict:
         """The file's snapshot if it may replace the current one; raises otherwise."""
-        with self.path.open("rb") as stream:
+        # Nonblocking, regular files only: a named pipe must not stall pane publication.
+        fd = os.open(self.path, os.O_RDONLY | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("worker snapshot is not a regular file")
             raw = stream.read(MAX_BYTES + 1)
         if len(raw) > MAX_BYTES:
             raise ValueError("worker snapshot too large")

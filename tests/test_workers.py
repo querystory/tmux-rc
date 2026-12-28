@@ -1,6 +1,7 @@
 """Invented worker inventories exercise identity, freshness, and complete rosters."""
 import copy
 import json
+import os
 
 import pytest
 
@@ -86,6 +87,12 @@ def test_worker_changes_wake_clients_but_heartbeat_does_not(tmp_path, monkeypatc
     watcher._publish_states(panes, record_history=False)
     assert watcher.state_version() == version + 1
     assert watcher.workers[0]["activity"] == "idle"
+    # An input-driven read newer than this pass keeps its card, still owned by the roster.
+    watcher.states = [{**panes[0], "updated_at": 200, "subagents": [{"state": "running"}],
+                       "agents": 1}]
+    watcher._publish_states([{**panes[0], "updated_at": 150}], record_history=False)
+    assert watcher.states[0]["updated_at"] == 200
+    assert (watcher.states[0]["agents"], watcher.states[0]["subagents"]) == (0, [])
 
 
 def test_unread_screen_keeps_reported_workers_in_history(tmp_path, monkeypatch):
@@ -144,6 +151,13 @@ def test_oversized_inventory_keeps_last_known_workers(tmp_path):
     path.write_bytes(b" " * (MAX_BYTES + 1))
     assert reader.read(131) == "stale"
     assert reader.snapshot["workers"]
+    # Text the state response cannot encode, and a named pipe, are refused the same way.
+    path.write_text(json.dumps({**snapshot(), "sequence": 2, "source_id": "\ud800"}))
+    assert reader.read(131) == "stale"
+    path.unlink()
+    os.mkfifo(path)
+    assert reader.read(131) == "stale"
+    assert reader.snapshot["source_id"] == "garden"
 
 
 def test_done_and_waiting_workers_keep_independent_semantics():
