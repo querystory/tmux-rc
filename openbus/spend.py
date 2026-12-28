@@ -169,7 +169,7 @@ class Spend:
                  if provider == "codex"}
         step = bucket(until - since)
         start = since - since % step  # on round times, so the bars stand still as now moves on
-        rows, seen, fresh = {}, set(), {}
+        rows, seen, fresh, got = {}, set(), {}, []
         with self._lock:
             self._files = {p: v for p, v in self._files.items() if p.exists()}  # deleted, moved
             listed = [t for d in dirs for t in listing(d)]
@@ -181,12 +181,16 @@ class Spend:
             for path, sid in listed:
                 if path not in fresh and (path.stem != sid or sid not in active):
                     continue  # an idle Claude session's own is read only for its title
-                try:
-                    calls, about = self._read(path, needles, read)
-                except OSError:
-                    continue
+                with suppress(OSError):
+                    got.append((sid, *self._read(path, needles, read)))
+            up = {a["thread"]: a["parent"] for _, _, a in got if a.get("parent")}
+            for sid, calls, about in got:
+                run, walked = about.get("parent") or sid, set()
+                while run in up and run not in walked:  # a helper's helper is its top session's
+                    walked.add(run)
+                    run = up[run]
                 cwd, headless = about.get("cwd"), bool(about.get("headless"))
-                key = f"cwd:{cwd}" if headless else about.get("parent") or sid
+                key = f"cwd:{cwd}" if headless else run
                 row = rows.setdefault(key, {"id": key, "title": None, "cwd": cwd, "runs": set(),
                                             "headless": headless, "total": 0.0,
                                             "buckets": [0.0] * -(-(until - start) // step)})
@@ -196,7 +200,7 @@ class Spend:
                     if k not in seen and since <= at * 1000 < until:
                         row["total"] += usd
                         row["buckets"][int(at * 1000 - start) // step] += usd
-                        row["runs"].add(about.get("parent") or sid)  # a helper is its run's
+                        row["runs"].add(run)  # a helper is its run's
                     seen.add(k)
         sessions = sorted(({**r, "runs": len(r["runs"])} for r in rows.values() if r["total"]),
                           key=lambda r: -r["total"])

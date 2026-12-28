@@ -133,6 +133,7 @@ def test_codex_threads_helpers_and_headless_runs(tmp_path):
           count(400, 10, out=100_000), count(2, 20, fresh=800_000, cached=8_000_000))
     write(tmp_path / f"archived_sessions/rollout-2027-01-15T08-00-00-{THREAD}2.jsonl",
           meta(THREAD + "2", parent=THREAD + "1"), count(3, 5, out=100_000))
+    write(rollout(THREAD + "6"), meta(THREAD + "6", THREAD + "2"), count(6, 2, out=50_000))
     for n in (3, 4):  # two `codex exec` runs in one folder, and a helper of one
         write(rollout(THREAD + str(n)), meta(THREAD + str(n), None, "/w/shed", "codex_exec"),
               count(4, 5, out=200_000))
@@ -141,7 +142,7 @@ def test_codex_threads_helpers_and_headless_runs(tmp_path):
     rows = Spend().report("codex", [str(tmp_path)], START, END)["sessions"]
     assert [(r["id"], r["title"], r["headless"], r["runs"], round(r["total"], 2))
             for r in rows] == [
-        ("cwd:/w/shed", None, True, 2, 5.0), (THREAD + "1", "Prune", False, 1, 4.0)]
+        ("cwd:/w/shed", None, True, 2, 5.0), (THREAD + "1", "Prune", False, 1, 4.5)]
 
 
 def test_a_headless_claude_run_counts_for_its_folder(tmp_path):
