@@ -18,7 +18,7 @@ const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
 const CONNECT_DEADLINE_MS = 30000; // Give up (retry, while a card waits) if the server never reports "listening".
 const MAX_RECONNECT_TRIES = 5; // Exponential backoff attempts before declaring the session lost; its cap while a card waits.
 const TRANSCRIPT_ROWS = 40; // Oldest transcript rows are dropped past this count.
-const RESTORED = "Reconnected: the conversation above was sent to the assistant";
+const RESTORED = "Reconnected: the conversation above is handed to the assistant";
 const FOLLOW_SLACK_PX = 48; // Keep auto-scrolling while the log is within this distance of the bottom.
 const CHAT_MODEL_KEY = "tmuxrc-chat-model"; // Chat's last model, apart from the voice picker's
 // Where sw.js records a notification tap (named when it held only chat taps, which a page
