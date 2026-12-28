@@ -3476,19 +3476,27 @@ if _scratch_dir:
         origin "null", which every agent page shares, or the app's own origin, for a page
         that renders agent-written text."""
         is_archived = archived is not None
+        def owner(states: list[dict]):  # opened from a pane's Links: its cards under it
+            return side_by_side.owners(states, pane) if pane else lambda _item: None
+
+        def check() -> str:
+            states, profiles, _style, pane_of = _who()
+            return scratch.drawn(_scratch_listing(archived=is_archived), states, profiles,
+                                 pane_of, owner(states)) if pane else scratch.tag(
+                _scratch_listing(archived=is_archived), states)
+
         if seen is not None:
-            now = await asyncio.to_thread(lambda: scratch.tag(
-                _scratch_listing(archived=is_archived), list(app.state.watcher.states)))
+            now = await asyncio.to_thread(check)
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
+
         def gallery() -> str:
             who = _who()
             return scratch.page(
                 Path(_scratch_dir), *who, _sidecars,
                 "/docs/scratch/" if DOCS_MOUNTED else scratch.DOCS,
                 archived=is_archived, publishing=scratch_publish.configured(),
-                listed=_scratch_listing(archived=is_archived),
-                **({"owner": side_by_side.owners(who[0], pane)} if pane else {}))
+                listed=_scratch_listing(archived=is_archived), owner=owner(who[0]))
         return HTMLResponse(await asyncio.to_thread(gallery))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")

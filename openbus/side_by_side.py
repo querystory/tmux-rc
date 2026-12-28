@@ -866,25 +866,26 @@ def owners(states: list[dict], pane: str | None = None):
     """owner for the pages of one look at scratch: only a folder some run made is looked up,
     as made_by asks for every page whose writer no pane runs, and each look reads
     agent-history's index. For `pane`'s own list, only what can concern it: a page a run
-    there made, or one stamped with it (whose run may have resumed elsewhere). Each
-    session's process is looked up once, as pages share their writers."""
+    there made, or one stamped with it (whose run may have resumed elsewhere)."""
     entries = [e for r in runs() for e in everyone(r)]  # read once for the look
     made = {n for e in entries for n in e.get("made") or {}}
     here = {n for e in entries if e.get("pane") == pane for n in e.get("made") or {}}
     tree: list[dict] = []  # the index's sessions and parents, listed once for this look
-    live = functools.cache(lambda sid: agent_history.get(sid) or {})
+    # each pane, and its session's process, asked about once a look: pages share them
+    left = functools.cache(lambda sid, at, birth: tmux.pane_dead(at) or _left(
+        agent_history.get(sid) or {}, at, birth))
 
     def look(page: dict) -> dict | None:
         if page["name"] not in made or not (
                 pane is None or page["name"] in here or page.get("pane") == pane):
             return None
         tree[:] = tree or [agent_history.parents()]
-        return owner(page, states, entries, tree[0], live)
+        return owner(page, states, entries, tree[0], left)
     return look
 
 
 def owner(page: dict, states: list[dict], entries: list[dict], tree: dict[str, str],
-          live) -> dict | None:
+          left) -> dict | None:
     """The open pane (its state) of the one entry whose record says it made this folder of
     scratch, the same folder (`made`, by inode), for the viewer to reply to when no open pane
     is found running its writer (an Antigravity pane, a Codex one whose status bar shows no
@@ -908,8 +909,8 @@ def owner(page: dict, states: list[dict], entries: list[dict], tree: dict[str, s
         return None
     at = (e["pane"], e.get("birth"))  # that pane, not another under its id since
     pane = next((s for s in states if (s.get("pane_id"), s.get("birth")) == at), None)
-    if not pane or tmux.pane_dead(at[0]) or _left(live(e["session"]), *at):
-        return None  # closed (asked first: most are, and need no more), or exited but kept
+    if not pane or left(e["session"], *at):
+        return None  # closed (asked first: most are, and need no more), exited but kept, or left
     return pane
 
 

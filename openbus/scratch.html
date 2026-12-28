@@ -139,7 +139,7 @@ const check = () => { if (document.visibilityState !== "visible" || asking && Da
   const answered = () => asking === img && !(asking = null);
   img.onerror = answered;
   img.onload = () => { answered(); box.value || document.activeElement === box || root.classList.contains("selecting") || location.reload(); }; // however late, it changed
-  img.src = `./?${archived ? "archived&" : ""}seen=LISTING_TAG&t=${Date.now()}`; };
+  img.src = `./?${archived ? "archived&" : ""}${from ? `pane=${encodeURIComponent(from)}&` : ""}seen=LISTING_TAG&t=${Date.now()}`; };
 setInterval(check, 5000);
 document.addEventListener("visibilitychange", check);
 // Lucide icons (lucide.dev), inline like the app's.

@@ -1026,11 +1026,7 @@ def page(root: Path, states: list[dict], profiles: list[dict],  # noqa: PLR0913 
     made_by, so the cards a pane's Links opens it on are that pane's."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
-    unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
-    panes = resolve(listed, states, profiles, pane_of)
-    for i in listed:
-        i["listed"] = _under(i, panes, owner)
-    seen = tag(unresolved, states)  # by the panes resolve read each card from
+    seen = drawn(listed, states, profiles, pane_of, owner)
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
         i["href"] = i["under"] + i["href"]
@@ -1043,6 +1039,18 @@ def page(root: Path, states: list[dict], profiles: list[dict],  # noqa: PLR0913 
             '<input type="search"', '<input hidden type="search"').replace(
             '<span class="seg"', '<span hidden class="seg"')
     return out.replace("<!--cards-->", "".join(_card(i) for i in listed))
+
+
+def drawn(listed: list[dict], states: list[dict], profiles: list[dict], pane_of, owner) -> str:
+    """Resolve the gallery's cards (each also `listed` under its pane, _under) and say what
+    its open copy compares to reload: tag, and which cards `owner` puts under another pane than
+    they name, as a run's claim can arrive with no file changed."""
+    unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
+    panes = resolve(listed, states, profiles, pane_of)
+    for i in listed:
+        i["listed"] = _under(i, panes, owner)
+    return tag(unresolved, states) + "".join(  # by the panes resolve read each card from
+        sorted(f"|{i['name']}" for i in listed if i["listed"] != i["pane"]))
 
 
 def _chip(i: dict, e: dict) -> str:
