@@ -45,12 +45,24 @@ def _waiting_state(pane_id: str = "%4", *, birth: str = "100",
     }
 
 
+def _show(w: Watcher, **card) -> None:
+    w._publish_states([_waiting_state(**card)], record_history=False)
+
+
+def _restarted(hist: History, panes: list | None = None) -> Watcher:
+    """The next daemon, over the same saved history."""
+    w = Watcher(None, use_llm=False, history=hist)
+    w._load_checkpoints("srv-1", panes)
+    w._server, w._birth["%4"] = "srv-1", "100"
+    return w
+
+
 def _watcher(tmp_path: Path) -> tuple[Watcher, History]:
     hist = History(_private_db(tmp_path))
     w = Watcher(None, use_llm=False, history=hist)
     w._server = "srv-1"
     w._birth["%4"] = "100"
-    w._publish_states([_waiting_state()], record_history=False)
+    _show(w)
     return w, hist
 
 
@@ -94,10 +106,9 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert hist.load_snoozes() == {}
 
     # Non-waiting and external-waiting panes cannot be snoozed.
-    w._publish_states([_waiting_state(activity="running", waiting_on=None)], record_history=False)
+    _show(w, activity="running", waiting_on=None)
     assert w.snooze_pane("%4", until)[0] == "not_needs_you"
-    w._publish_states([_waiting_state(activity="waiting", waiting_on="external")],
-                      record_history=False)
+    _show(w, activity="waiting", waiting_on="external")
     assert w.snooze_pane("%4", until)[0] == "not_needs_you"
 
 
@@ -107,42 +118,34 @@ def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
 
     # 1. Timer expiry wakes on next publish.
     assert w.snooze_pane("%4", time.time() - 1)[0] == "ok"
-    w._publish_states([_waiting_state()], record_history=False)
+    _show(w)
     assert "snooze" not in w.states[0]
     assert w._write_snoozes()
     assert hist.load_snoozes() == {}
 
     # 2. New question prompt wakes immediately on publish.
     assert w.snooze_pane("%4", future)[0] == "ok"
-    w._publish_states([_waiting_state(prompt="Different question?")], record_history=False)
+    _show(w, prompt="Different question?")
     assert "snooze" not in w.states[0]
 
     # 3. Cursor picker highlight movement stays snoozed, but replaced options wake.
-    w._publish_states([_waiting_state(prompt="Pick model", answer_style="cursor",
-                                      options=["Alpha", "Beta"], selected=0)],
-                      record_history=False)
+    _show(w, prompt="Pick model", answer_style="cursor", options=["Alpha", "Beta"], selected=0)
     assert w.snooze_pane("%4", None)[0] == "ok"
-    w._publish_states([_waiting_state(prompt="Pick model", answer_style="cursor",
-                                      options=["Alpha", "Beta"], selected=1)],
-                      record_history=False)
+    _show(w, prompt="Pick model", answer_style="cursor", options=["Alpha", "Beta"], selected=1)
     assert w.states[0]["snooze"] == {"until": None}
-    w._publish_states([_waiting_state(prompt="Pick model", answer_style="cursor",
-                                      options=["Gamma", "Delta"], selected=0)],
-                      record_history=False)
+    _show(w, prompt="Pick model", answer_style="cursor", options=["Gamma", "Delta"], selected=0)
     assert "snooze" not in w.states[0]
 
     # 4. Free-text suggested replies changing do NOT wake an unchanged prompt.
-    w._publish_states([_waiting_state(prompt="What next?", answer_style="text",
-                                      options=["Run tests"])], record_history=False)
+    _show(w, prompt="What next?", answer_style="text", options=["Run tests"])
     assert w.snooze_pane("%4", None)[0] == "ok"
-    w._publish_states([_waiting_state(prompt="What next?", answer_style="text",
-                                      options=["Ship it"])], record_history=False)
+    _show(w, prompt="What next?", answer_style="text", options=["Ship it"])
     assert w.states[0]["snooze"] == {"until": None}
 
     # 5. Leaving waiting-on-user wakes. A late drop_question leaves a snoozed question be.
-    w._publish_states([_waiting_state(activity="running", waiting_on=None)], record_history=False)
+    _show(w, activity="running", waiting_on=None)
     assert "snooze" not in w.states[0]
-    w._publish_states([_waiting_state()], record_history=False)
+    _show(w)
     assert w.snooze_pane("%4", future)[0] == "ok"
     w.drop_question("%4", "Approve deploy?")
     assert w.states[0]["question"]
@@ -156,16 +159,13 @@ def test_watcher_snooze_survives_startup_placeholder_and_expunge(tmp_path: Path)
 
     # Simulated restart: tick 1 first publishes an `unknown` placeholder (no parsed_at)
     # before the real classified card lands. The saved snooze must survive the placeholder.
-    w2 = Watcher(None, use_llm=False, history=hist)
-    w2._load_checkpoints("srv-1", None)
-    w2._server = "srv-1"
-    w2._birth["%4"] = "100"
+    w2 = _restarted(hist)
     placeholder = {"pane_id": "%4", "birth": "100", "activity": "unknown"}
     w2._publish_states([placeholder], record_history=False)
     assert "snooze" not in w2.states[0]
     assert hist.load_snoozes()  # still pending in DB
 
-    w2._publish_states([_waiting_state()], record_history=False)
+    _show(w2)
     assert w2.states[0]["snooze"] == {"until": future}
 
     # Expunge removes pane_snoozes alongside pane_checkpoints.
@@ -258,30 +258,32 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
     assert r.status_code == 200
     assert "snooze" not in w.states[0]
 
+    def snooze() -> None:
+        assert client.post("/api/panes/%254/snooze", json={
+            "until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
+
+    def press(key: str) -> None:
+        assert client.post("/api/panes/%254/send", json={
+            "keys": key, "enter": False, "literal": False}).status_code == 200
+
     # Indefinite snooze succeeds; bare non-Enter key does NOT wake it.
-    assert client.post("/api/panes/%254/snooze",
-                       json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
-    assert client.post("/api/panes/%254/send",
-                       json={"keys": "Down", "enter": False, "literal": False}).status_code == 200
+    snooze()
+    press("Down")
     assert w.states[0]["snooze"] == {"until": None}
 
     # Terminal Enter key (literal=False, enter=False) also wakes an indefinite snooze.
-    assert client.post("/api/panes/%254/snooze",
-                       json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
-    assert client.post("/api/panes/%254/send",
-                       json={"keys": "Enter", "enter": False, "literal": False}).status_code == 200
+    snooze()
+    press("Enter")
     assert "snooze" not in w.states[0]
 
     # So does a composer draft.
-    assert client.post("/api/panes/%254/snooze",
-                       json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
+    snooze()
     monkeypatch.setattr(server, "_deliver_composer", lambda *_a: None)
     assert client.post("/api/panes/%254/compose", files={"text": (None, "yes")}).status_code == 200
     assert "snooze" not in w.states[0]
 
     # Explicit DELETE wakes it.
-    assert client.post("/api/panes/%254/snooze",
-                       json={"until": None, "birth": "100", "ask_id": ask_id}).status_code == 200
+    snooze()
     assert client.delete("/api/panes/%254/snooze?birth=999").status_code == 409
     assert client.delete("/api/panes/%254/snooze?birth=100").status_code == 200
     assert "snooze" not in w.states[0]
@@ -362,12 +364,12 @@ def test_offer_only_rewind_and_cursor_keymap_change_ask_id(tmp_path: Path):
     assert Watcher._ask_digest(rewind_card) != Watcher._ask_digest({**rewind_card, "rewind": False})
 
     # Cursor keymap binding change changes ask_id, while highlight movement does not.
-    cur_enter = _waiting_state("%4", answer_style="cursor", selected=0)
-    cur_enter["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Enter"}
-    cur_moved = _waiting_state("%4", answer_style="cursor", selected=1)
-    cur_moved["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Enter"}
-    cur_tab = _waiting_state("%4", answer_style="cursor", selected=0)
-    cur_tab["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": "Tab"}
+    def cursor(selected: int, select: str) -> dict:
+        card = _waiting_state("%4", answer_style="cursor", selected=selected)
+        card["question"]["keymap"] = {"next": "Down", "prev": "Up", "select": select}
+        return card
+
+    cur_enter, cur_moved, cur_tab = cursor(0, "Enter"), cursor(1, "Enter"), cursor(0, "Tab")
     assert Watcher._ask_digest(cur_enter) == Watcher._ask_digest(cur_moved)
     assert Watcher._ask_digest(cur_enter) != Watcher._ask_digest(cur_tab)
 
@@ -379,10 +381,7 @@ def test_retired_unread_startup_parse_keeps_saved_snooze_pending(tmp_path: Path)
 
     # Simulate daemon restart: first a prepublish placeholder, then a retired unread card
     # (parsed_at set, parse_ok=False, _parse_valid=False, activity="unknown").
-    w2 = Watcher("", use_llm=False, history=h)
-    w2._server = "srv-1"
-    w2._birth = {"%4": "100"}
-    w2._load_checkpoints("srv-1", None)
+    w2 = _restarted(h)
     w2._parse_valid["%4"] = False
     retired = {
         "pane_id": "%4", "birth": "100", "activity": "unknown",
@@ -393,7 +392,7 @@ def test_retired_unread_startup_parse_keeps_saved_snooze_pending(tmp_path: Path)
 
     # Later valid parse of the same prompt restores the snooze.
     w2._parse_valid["%4"] = True
-    w2._publish_states([_waiting_state()], record_history=False)
+    _show(w2)
     assert w2.states[0]["snooze"] == {"until": until}
 
 
@@ -411,7 +410,7 @@ def test_wake_is_confirmed_only_once_the_saved_row_is_gone(
     client = TestClient(server.app)
     with monkeypatch.context() as m:
         _busy(h, m)
-        w._publish_states([_waiting_state(prompt="Approve rollback?")], record_history=False)
+        _show(w, prompt="Approve rollback?")
         assert not w.is_snoozed("%4")  # an automatic wake, its row still saved
         assert client.delete("/api/panes/%254/snooze?birth=100").status_code == 503
     assert h.load_snoozes()
@@ -439,9 +438,7 @@ def test_new_choices_that_share_a_row_wake_the_pane(tmp_path: Path):
     w, _ = _watcher(tmp_path)
 
     def show(options: list[str], selected: int) -> str:
-        w._publish_states([_waiting_state(prompt="Pick a soup", answer_style="cursor",
-                                          options=options, selected=selected)],
-                          record_history=False)
+        _show(w, prompt="Pick a soup", answer_style="cursor", options=options, selected=selected)
         return w.states[0]["ask_id"]
 
     old = show(["Leek", "Tomato"], 0)
@@ -467,25 +464,21 @@ def test_saved_snoozes_load_even_if_checkpoint_cleanup_fails(
     w, h = _watcher(tmp_path)
     assert w.snooze_pane("%4", None)[0] == "ok"
     monkeypatch.setattr(h, "delete_checkpoints", MagicMock(side_effect=sqlite3.OperationalError))
-    w2 = Watcher(None, use_llm=False, history=h)
-    w2._load_checkpoints("srv-1", [SimpleNamespace(id="%4", pid="100")])
-    w2._server, w2._birth["%4"] = "srv-1", "100"
-    w2._publish_states([_waiting_state()], record_history=False)
+    w2 = _restarted(h, [SimpleNamespace(id="%4", pid="100")])
+    _show(w2)
     assert w2.is_snoozed("%4")
 
 
 def test_a_reply_during_startup_drops_the_saved_snooze(tmp_path: Path):
     w, h = _watcher(tmp_path)
     assert w.snooze_pane("%4", None)[0] == "ok"
-    w2 = Watcher(None, use_llm=False, history=h)
-    w2._load_checkpoints("srv-1", None)
-    w2._server, w2._birth["%4"] = "srv-1", "100"
+    w2 = _restarted(h)
     w2._publish_states([{"pane_id": "%4", "birth": "100", "activity": "unknown"}],
                        record_history=False)
     w2._server = None  # tmux's identity lookup failed for a tick
     assert w2.wake_pane("%4") == "ok"
     w2._server = "srv-1"
-    w2._publish_states([_waiting_state()], record_history=False)
+    _show(w2)
     assert not w2.is_snoozed("%4")
     assert h.load_snoozes() == {}
 
@@ -519,23 +512,21 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
 
     monkeypatch.setattr(w, "wake_pane", off_loop)
 
+    def call(name: str, **args: object) -> None:
+        fc = SimpleNamespace(name=name, args={"pane_id": "%4", **args})
+        asyncio.run(live._dispatch(ws, None, fc, w, {}, expected_pid="100"))
+
     # Cursor navigation via press_key("Up") does not submit and keeps snooze active.
-    up_fc = SimpleNamespace(name="press_key", args={"pane_id": "%4", "key": "Up"})
-    asyncio.run(live._dispatch(ws, None, up_fc, w, {}, expected_pid="100"))
+    call("press_key", key="Up")
     assert w.is_snoozed("%4")
 
     # Submitting Enter via press_key("Enter") wakes the snooze.
-    enter_fc = SimpleNamespace(name="press_key", args={"pane_id": "%4", "key": "Enter"})
-    asyncio.run(live._dispatch(ws, None, enter_fc, w, {}, expected_pid="100"))
+    call("press_key", key="Enter")
     assert not w.is_snoozed("%4")
 
     # Submitting text with press_enter=True wakes the snooze; press_enter=False does not.
     assert w.snooze_pane("%4", None, birth="100")[0] == "ok"
-    draft_fc = SimpleNamespace(name="type_in_pane",
-                               args={"pane_id": "%4", "text": "hi", "press_enter": False})
-    asyncio.run(live._dispatch(ws, None, draft_fc, w, {}, expected_pid="100"))
+    call("type_in_pane", text="hi", press_enter=False)
     assert w.is_snoozed("%4")
-    send_fc = SimpleNamespace(name="type_in_pane",
-                              args={"pane_id": "%4", "text": "go", "press_enter": True})
-    asyncio.run(live._dispatch(ws, None, send_fc, w, {}, expected_pid="100"))
+    call("type_in_pane", text="go", press_enter=True)
     assert not w.is_snoozed("%4")

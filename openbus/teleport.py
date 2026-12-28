@@ -11,12 +11,12 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import urllib.request
 from pathlib import Path
 
 from . import plan_usage
 from .repository import github_repository
+from .worktrees import _git
 
 API = "https://api.anthropic.com/v1/code/sessions/"
 _ID = re.compile(r"\b(?:session|cse)_[A-Za-z0-9]+")
@@ -60,21 +60,14 @@ def describe(data: dict) -> dict:
             "also": [g["repo"] for g in repos[1:]]}
 
 
-def _git(cwd: str, *args: str) -> str:
-    try:
-        return subprocess.run(["git", "-C", cwd, *args], capture_output=True, text=True,
-                              timeout=5, check=True).stdout.strip()
-    except (OSError, subprocess.SubprocessError):
-        return ""
-
-
 def checkout(repo: str, dirs: list[str]) -> str | None:
     """The main checkout of `repo` ("owner/name") among the repositories `dirs` sit in:
     where origin is that GitHub repository, whatever the URL's scheme. A worktree answers
     with its main checkout, which is where `claude --worktree` makes the new one."""
     seen = set()
     for d in dirs:
-        common = _git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")
+        common = (_git("-C", d, "rev-parse", "--path-format=absolute", "--git-common-dir")
+                  or "").strip()
         if not common.endswith("/.git") or common in seen:
             continue  # not a repository, a bare one, or one already asked
         seen.add(common)
