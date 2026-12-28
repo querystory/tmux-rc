@@ -779,7 +779,6 @@ async def no_cache(request, call_next):
 
 
 # Later registrations run first: refuse malformed authorities before no_cache parses URLs.
-app.add_middleware(dive.Gate)  # what a Dive's own browser asks for
 app.add_middleware(TrustedHostMiddleware)
 
 
@@ -1397,6 +1396,8 @@ def _emit_live_round(
     """Best-effort telemetry for one completed live round. Off the request's critical
     path (the response is already decided) and fully swallowed, so it can never break
     or slow the live stream."""
+    if dive.driving.get():
+        return
     try:
         w = app.state.watcher
         telemetry.emit_live(
@@ -3603,7 +3604,8 @@ if _scratch_dir:
 
 
 def _visited(kind: str, key: str) -> None:
-    """Note what the user opened, for the ☰ drawer's Recent (History.visit); not what a Dive did."""
+    """Note what the user opened, for the ☰ drawer's Recent (History.visit).
+    Not what a Dive did."""
     if (history := getattr(app.state, "history", None)) and not dive.driving.get():
         history.visit(kind, key)
 

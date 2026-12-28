@@ -8,8 +8,9 @@ globalThis.divePage ||= (() => {
   let last = 0;
   const flat = (text, max = NAME) => { const s = String(text || "").replace(/\s+/g, " ").trim(); return s.length > max ? `${s.slice(0, max - 1)}…` : s; };
   const nameOf = (el) => flat(el.getAttribute("aria-label") || (el.labels?.[0] || el).innerText || el.placeholder || el.title || el.getAttribute("alt") || el.name);
-  const roleOf = (el) => el.getAttribute("role") || { A: "link", SELECT: "select", TEXTAREA: "field", SUMMARY: "button" }[el.tagName]
-    || (el.tagName === "INPUT" ? (/^(checkbox|radio|range|file)$/.test(el.type) ? el.type : /^(button|submit)$/.test(el.type) ? "button" : "field") : el.isContentEditable ? "field" : "button");
+  const typed = (el) => el.isContentEditable || el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && !/^(checkbox|radio|range|file|button|submit)$/.test(el.type));
+  const roleOf = (el) => typed(el) ? "field" : el.getAttribute("role") || { A: "link", SELECT: "select", SUMMARY: "button" }[el.tagName]
+    || (/^(checkbox|radio|range|file)$/.test(el.type) ? el.type : "button");
   const seen = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.getClientRects().length > 0;
   const pointer = (el) => getComputedStyle(el).cursor === "pointer";
   // Under a dialog or a full-screen page, a control is there but no one can reach it.
@@ -72,6 +73,16 @@ globalThis.divePage ||= (() => {
     if (reachable(el, box) !== true) refuse(`${id} is covered by something else`);
     return { x: box.left + box.width / 2, y: box.top + box.height / 2, select };
   }
+  // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
+  // the app may redraw then (the bar under a pane comes back), and move a button from under it.
+  async function steady(x, y) {
+    const el = document.elementFromPoint(x, y), field = document.activeElement;
+    if (!el || !typed(field) || field.contains(el)) return { x, y };
+    const was = el.getBoundingClientRect(); field.blur();
+    await new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); });
+    const now = el.getBoundingClientRect();
+    return { x: x + now.left - was.left, y: y + now.top - was.top };
+  }
   // A native select draws its menu outside the page, where no click reaches: set it here.
   function choose(id, text) {
     const el = find(id), same = (o) => flat(o.text).toLowerCase() === flat(text).toLowerCase();
@@ -90,5 +101,5 @@ globalThis.divePage ||= (() => {
     const most = setTimeout(done, 1000), again = () => { clearTimeout(quiet); quiet = setTimeout(done, 120); };
     const watch = new MutationObserver(again); watch.observe(document, { subtree: true, childList: true, attributes: true }); again();
   });
-  return { outline, place, choose, area, settled };
+  return { outline, place, steady, choose, area, settled };
 })();

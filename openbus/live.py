@@ -1735,7 +1735,7 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                     await _tell(websocket, meter, proposal)
         elif action == "viewing":
             _view(meter, data)
-        elif action in ("dive_hand", "dive_answer") and getattr(session, "dive", None):
+        elif action in ("dive_hand", "dive_answer", "dive_seen") and getattr(session, "dive", None):
             await session.dive.told(action, data)
         elif action == "stop":
             return
@@ -2025,14 +2025,16 @@ async def live_mode(websocket: WebSocket) -> None:
     # to its screen watch-time (emit_live). Accept the client's if it passes one, else mint one.
     session_id = websocket.query_params.get("session") or uuid.uuid4().hex
     if dive:
-        if await dives.Line.rejoined(websocket, session_id):
+        if not websocket.query_params.get("fresh") and await dives.Line.rejoined(
+                websocket, session_id):
             return
         if dives.Line.current:
             dives.Line.current.end()
         line = dives.Line.current = dives.Line(websocket, session_id)
     meter = _Meter(session_id, telemetry.actor(websocket), model, text=text)
     meter.push = getattr(websocket.app.state, "push", None)
-    _audit(meter, "live_session", detail="start", mode="text" if text else "dive" if dive else "voice")
+    _audit(meter, "live_session", detail="start",
+           mode="text" if text else "dive" if dive else "voice")
     if not text:
         meter.rec = live_record.start(session_id, model)
     outcome, reason = "ok", "stop"
@@ -2042,7 +2044,8 @@ async def live_mode(websocket: WebSocket) -> None:
         if use_gpt:
             if dive:
                 await line.send_json({"type": "status", "status": "connecting"})
-                async with dives.surface(line.send_json, websocket.query_params.get("tz")) as made:
+                async with dives.surface(websocket.app, line.send_json,
+                                         websocket.query_params.get("tz")) as made:
                     line.dive = made
                     await gpt_live.run_session(line, watcher, meter, dive=made)
             else:

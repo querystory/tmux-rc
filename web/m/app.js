@@ -33,7 +33,8 @@ const refreshViewPicker = headerPicker(document.getElementById("review-layout"))
 // Ordinary API calls: long enough for a slow tmux host, short enough that a dead link
 // surfaces as an error before the user retries by hand.
 const REQUEST_TIMEOUT_MS = 8000;
-const DIVING = navigator.userAgent.includes("tmux-rc-dive/");
+const DIVING = new URLSearchParams(location.search).has("dive");
+document.documentElement.classList.toggle("in-dive", DIVING);
 // Long polls (/api/state, /live) must outlast the server's 25s hold, or every idle poll
 // would abort just before the server answers.
 const LONG_POLL_TIMEOUT_MS = 35000;

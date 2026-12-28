@@ -11,14 +11,15 @@ import logging
 import os
 import re
 import secrets
+import socket
 import subprocess
 import tempfile
 import time
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
 
-from starlette.datastructures import Headers
+import uvicorn
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
@@ -26,12 +27,12 @@ from . import live_providers
 from .scratch_sidecars import _isolated, _shell, browser
 
 logger = logging.getLogger(__name__)
-WIDTH, HEIGHT = 1120, 700  # just past the desktop breakpoint: its text stays legible on a phone
+WIDTH, HEIGHT = 1120, 700  # just past the desktop breakpoint, so its text is as large as can be
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
 START_SECONDS = 20
+UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
 STEPS = 8  # one call's, at most: then the model looks again
 VIEW_SECONDS = 1.0  # between looks for a change the user or the app made
-AGENT = "tmux-rc-dive/"  # and this browser's own token: how the daemon knows its requests
 _PAGE, _PEER = (Path(__file__).with_name(n).read_text() for n in ("dive_page.js", "dive_peer.js"))
 KEYS = {"Enter": 13, "Escape": 27, "Tab": 9, "Backspace": 8, "Delete": 46, "PageUp": 33,
         "PageDown": 34, "End": 35, "Home": 36, "ArrowLeft": 37, "ArrowUp": 38, "ArrowRight": 39,
@@ -46,35 +47,35 @@ def unavailable() -> str | None:
 
 # --- What its requests may do. The daemon decides, whatever the page or the model says. ---
 
-_open: dict[str, Dive] = {}  # token -> the browser it belongs to
 driving: ContextVar[bool] = ContextVar("driving", default=False)  # this request is a Dive's
 # Answered without running, as each would change the user's own view of a pane (its tmux focus,
 # its window's size, its app's scroll) or speak for a real device.
 _PRETEND = re.compile(r"/api/(panes/[^/]+/(select|fit|wheel|click)|client-error|push/.*)")
 _READS = {"/api/launchers/models", "/api/side-by-side/source"}  # POSTs that only ask
+_INNER = {"birth", "ask_id", "question", "picker", "prompt", "enter", "literal",
+          "prefix"}  # not for people
+_TAKES = {"/api/export"}  # a GET that hands over everything
 
 
 class Gate:
-    """Every request a Dive's browser makes that could change something waits for the user's own
-    Allow, on their device. Known by its User-Agent, which covers all it can send (workers and
-    sockets included). Reads go through, marked `driving`, so none counts as the user looking."""
+    """The daemon's app as a Dive's browser gets it, on a listener of its own (surface): a
+    request is the Dive's because of where it arrived, so none can pass as the user's by losing
+    a mark. All are marked `driving`, so none counts as the user looking."""
 
-    def __init__(self, app):
-        self.app = app
+    def __init__(self, app, dive):
+        self.app, self.dive = app, dive
 
     async def __call__(self, scope, receive, send):
-        agent = Headers(scope=scope).get("user-agent", "") if scope["type"] != "lifespan" else ""
-        if AGENT not in agent:
-            return await self.app(scope, receive, send)
         driving.set(True)
-        dive = _open.get(agent.rpartition(AGENT)[2])
         path = scope["path"]
         if scope["type"] == "websocket":  # a Dive starts no Live or Chat of its own
             return await send({"type": "websocket.close", "code": 1008, "reason": "Not in a Dive"})
-        if scope["method"] in ("GET", "HEAD") or (path in _READS and dive):
-            return await self.app(scope, receive, send)
-        if _PRETEND.fullmatch(path):
-            return await JSONResponse({"ok": True, "sent": False, "attached": False})(
+        # Its own app's writes name this door, which the daemon's origin check does not know; a
+        # scratch page's name another, and ask nothing of the user.
+        own = (b"origin", self.dive.base.encode())
+        scope = {**scope, "headers": [h for h in scope["headers"] if h != own]}
+        if scope["method"] not in ("GET", "HEAD") and dict(scope["headers"]).get(b"origin"):
+            return await JSONResponse({"detail": "Only tmux-rc itself may"}, 403)(
                 scope, receive, send)
         body, more = b"", True
         while more:
@@ -82,7 +83,11 @@ class Gate:
             if message["type"] == "http.disconnect":
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
-        if not dive or not await dive.allowed(scope["method"], path, body, receive):
+        verdict = self.dive.verdict(scope["method"], path, body)
+        if verdict == "pretend":
+            return await JSONResponse({"ok": True, "sent": False, "attached": False})(
+                scope, receive, send)
+        if verdict == "ask" and not await self.dive.allowed(scope["method"], path, body, receive):
             return await JSONResponse({"detail": "Not allowed: you tapped Cancel, or the Dive "
                                                  "ended"}, 403)(scope, receive, send)
         whole = iter([{"type": "http.request", "body": body, "more_body": False}])
@@ -101,15 +106,6 @@ def _fields(body: bytes) -> list[tuple[str, str]]:
                 rb"(.*?)\r\n--")
         return [(k.decode(), (name or value).decode(errors="replace"))
                 for k, name, value in re.findall(part, body, re.DOTALL)]
-
-
-def _message(path: str, body: bytes) -> bool:
-    """A message written in an agent's own message box, which the user asked for by voice and
-    watches go: no tap. Not a password, a file, or one the app held to be confirmed; and never a
-    key press, which can break off work or pick an option (/send)."""
-    kinds = {k for k, _ in _fields(body)}
-    return (bool(re.fullmatch(r"/api/panes/[^/]+/compose", path)) and "text" in kinds
-            and kinds <= {"text", "birth", "scratch", "view", "shot"})
 
 
 # --- The user's device. ---
@@ -220,19 +216,41 @@ class Dive:
     """One open browser. `tell(frame)` reaches the user's device; `looked(screen)`, once there is
     a session to set it, gets the outline whenever it changed."""
 
-    def __init__(self, base: str, tell, zone: str | None = None):
-        self.base, self.tell, self.zone, self.looked = base, tell, zone, None
-        self.token = secrets.token_urlsafe(16)
+    def __init__(self, tell, zone: str | None = None):
+        self.base, self.tell, self.zone, self.looked = "", tell, zone, None
+        self.typed = ""  # the last words it typed (verdict)
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.screen, self.doing = "", ""
-        self.turn = 0  # moves on when the user takes over: what is left of a call's steps is dropped
+        self.turn = 0  # moves on when the user takes over, which drops the steps left
         self.asking: dict[str, asyncio.Future] = {}  # requests held for the user
         self.cards: dict[str, dict] = {}  # and how each was put to them
-        self.picture = asyncio.Event()
+        self.picture, self.seen = asyncio.Event(), asyncio.Event()
         self.jpeg = ""
+        self.tasks: set[asyncio.Task] = set()
         self.lock = asyncio.Lock()  # one hand on the mouse at a time
 
     # The requests it makes (Gate).
+
+    def verdict(self, method: str, path: str, body: bytes) -> str:
+        """What happens to a request of this browser's: it may "run", it is held until the user
+        answers ("ask"), or it is answered as done without running ("pretend"). The one place
+        that decides; anything it does not know is asked about."""
+        if _PRETEND.fullmatch(path):
+            return "pretend"
+        if (method in ("GET", "HEAD") and path not in _TAKES) or path in _READS:
+            return "run"
+        # A message in the very words this Dive just typed into the box (_do), which the user
+        # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
+        # and is asked about, as are a password, a file, and any key press.
+        fields = _fields(body)
+        if (to := re.fullmatch(r"/api/panes/([^/]+)/compose", path)) and self.typed and (
+                "".join(v for k, v in fields if k == "text").strip() == self.typed.strip()) and (
+                {k for k, _ in fields} <= {"text", "birth", "scratch", "view", "shot"}):
+            self._soon(self.tell({"type": "typed", "pane_id": to[1], "label": to[1],
+                                  "text": self.typed, "payload": self.typed, "submitted": True}))
+            self.typed = ""
+            return "run"
+        return "ask"
 
     async def allowed(self, method: str, path: str, body: bytes, receive) -> bool:
         """The user's answer to one held request; False if the page gave up on it."""
@@ -240,12 +258,12 @@ class Dive:
         answer = self.asking[ask] = asyncio.get_running_loop().create_future()
         gone = asyncio.ensure_future(receive())
         try:
-            if _message(path, body):
-                return True
             card = self.cards[ask] = {
                 "type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
-                "words": ", ".join(f"{k}: {v}" for k, v in _fields(body)
-                                   if v not in ("", "None"))[:500]}
+                "pane_id": (re.match(r"/api/panes/([^/]+)/", path) or ("", ""))[1],
+                "words": "\n".join(v if k in ("keys", "text") else f"{k}: {v}"
+                                   for k, v in _fields(body)
+                                   if k not in _INNER and v not in ("", "None"))[:500]}
             await self.tell(card)
             await asyncio.wait({answer, gone}, return_when=asyncio.FIRST_COMPLETED)
             return answer.done() and answer.result() is True
@@ -265,7 +283,9 @@ class Dive:
 
     async def told(self, action: str, data: dict) -> None:
         """What the user did on their device: answered a held request, or touched the picture."""
-        if action == "dive_hand":
+        if action == "dive_seen":
+            self.seen.set()
+        elif action == "dive_hand":
             await self.hand(data)
         elif (held := self.asking.get(str(data.get("id")))) and not held.done():
             held.set_result(data.get("ok") is True)
@@ -283,6 +303,11 @@ class Dive:
             self.jpeg = params["data"]
             self.picture.set()
             self._soon(self._again(params["sessionId"]))
+        elif method == "Fetch.requestPaused":  # no page but this app's, whatever is clicked
+            known = params["request"]["url"].startswith((f"{self.base}/", "about:"))
+            self._soon(self.cdp.call(f"Fetch.{'continue' if known else 'fail'}Request", self.ui,
+                                     requestId=params["requestId"],
+                                     **({} if known else {"errorReason": "Aborted"})))
         elif method == "Page.javascriptDialogOpening":  # what it asks about is held by the Gate
             self._soon(self.cdp.call("Page.handleJavaScriptDialog", self.ui, accept=True))
 
@@ -313,6 +338,7 @@ class Dive:
                                     timezoneId=self.zone)
         await self.cdp.call("Page.addScriptToEvaluateOnNewDocument", session, source=_PAGE,
                             worldName="dive")
+        await self.cdp.call("Fetch.enable", session, patterns=[{"resourceType": "Document"}])
         await self.cdp.call("Page.navigate", session, url=url)
         return session
 
@@ -421,14 +447,16 @@ class Dive:
         ref = json.dumps(ref.removeprefix("s."))
         if what in ("click", "type"):
             name = json.dumps(step["name"]) if isinstance(step.get("name"), str) else "undefined"
-            at = await self._on(frame, f"place({ref}, {name}, {{ type: {json.dumps(what == 'type')} }})")
+            typing = json.dumps(what == "type")
+            at = await self._on(frame, f"place({ref}, {name}, {{ type: {typing} }})")
             if at["select"] and what == "type":
                 await self._on(frame, f"choose({ref}, {json.dumps(str(step.get('text') or ''))})")
                 return
             await self.click(x0 + at["x"], y0 + at["y"])
             if what == "type":
                 await self._key("a", 65, commands=["selectAll"])
-                await self.cdp.call("Input.insertText", self.ui, text=str(step.get("text") or ""))
+                self.typed = str(step.get("text") or "")
+                await self.cdp.call("Input.insertText", self.ui, text=self.typed)
                 if step.get("enter"):
                     await self._key("Enter", 13)
         elif what == "scroll":
@@ -448,6 +476,8 @@ class Dive:
         await self.cdp.call("Input.dispatchMouseEvent", self.ui, type=kind, x=x, y=y, **more)
 
     async def click(self, x: float, y: float) -> None:
+        main, _ = await self._frames()
+        x, y = (await self._on(main, f"steady({x}, {y})")).values()
         await self.tell({"type": "dive_at", "x": x, "y": y, "press": True})
         await self._mouse("mouseMoved", x, y)
         for kind in ("mousePressed", "mouseReleased"):
@@ -485,12 +515,24 @@ class Dive:
         self._soon(self._run(self.peer, f'divePeer.hear("{base64.b64encode(pcm16k).decode()}")'))
 
     async def _show(self) -> None:
-        """The newest picture to the call and to the user, whichever of them it waits on."""
+        """The newest picture to the call at once, and to the user as soon as their device has
+        drawn the last: on a slow link pictures would otherwise queue ahead of the sound."""
+        async def user():
+            shown = ""
+            while True:
+                if shown == self.jpeg:
+                    await asyncio.sleep(0.05)
+                    continue
+                shown = self.jpeg
+                self.seen.clear()
+                await self.tell({"type": "dive_frame", "jpeg": shown})
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self.seen.wait(), UNSEEN_SECONDS)
+        self._soon(user())
         while True:
             await self.picture.wait()
             self.picture.clear()
             await self._run(self.peer, f'divePeer.see("{self.jpeg}")')
-            await self.tell({"type": "dive_frame", "jpeg": self.jpeg})
 
     async def _watch(self) -> None:
         while True:
@@ -501,24 +543,47 @@ class Dive:
 
 
 @asynccontextmanager
-async def surface(tell, zone: str | None = None):
-    """An open Dive on this daemon's own app, killed with all it started on the way out, or with
-    the daemon."""
+async def _door(app, dive: Dive):
+    """The Gate, on a loopback port only this Dive's browser is told of, and the only place that
+    browser can reach (_isolated). Its address."""
+    server = uvicorn.Server(uvicorn.Config(Gate(app, dive), lifespan="off", log_config=None,
+                                           access_log=False, timeout_graceful_shutdown=1))
+    server.capture_signals = nullcontext  # stopping the daemon is the daemon's own server's
+    with socket.create_server(("127.0.0.1", 0)) as door:
+        serving = asyncio.ensure_future(server.serve(sockets=[door]))
+        try:
+            yield f"http://127.0.0.1:{door.getsockname()[1]}"
+        finally:
+            server.should_exit = True
+            await serving
+
+
+@asynccontextmanager
+async def surface(app, tell, zone: str | None = None):
+    """An open Dive on `app`, this daemon's own, killed with all it started on the way out, or
+    with the daemon."""
     if not (exe := browser()):
         raise live_providers.Unreachable(unavailable())
-    host, port = os.environ.get("TMUXRC_HOST", "127.0.0.1"), os.environ.get("TMUXRC_PORT", "18030")
-    base = f"http://{'127.0.0.1' if host == '0.0.0.0' else host}:{port}"
-    dive, began = Dive(base, tell, zone), time.monotonic()
+    dive, began = Dive(tell, zone), time.monotonic()
+    async with _door(app, dive) as dive.base, _browser(exe, dive):
+        logger.info("[dive] browser %s up in %.1fs", dive.pid, time.monotonic() - began)
+        yield dive
+
+
+@asynccontextmanager
+async def _browser(exe: str, dive: Dive):
+    """Its browser, on the pipe `dive.cdp` speaks, with the app and the call's page open."""
     (to_read, to_write), (from_read, from_write) = os.pipe(), os.pipe()
     with tempfile.TemporaryDirectory(prefix="tmux-rc-dive-", ignore_cleanup_errors=True) as profile:
-        argv = [*_isolated(exe, profile, base), "--remote-debugging-pipe",
+        argv = [*_isolated(exe, profile, dive.base), "--remote-debugging-pipe",
                 "--autoplay-policy=no-user-gesture-required", "--disable-smooth-scrolling",
                 "--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                 # A sandboxed scratch page in the app's own process, so one connection reaches it.
-                "--disable-features=IsolateSandboxedIframes",
-                f"--user-agent={AGENT}{dive.token}", "about:blank"]
+                "--disable-features=IsolateSandboxedIframes", "--block-new-web-contents",
+                "about:blank"]
         with _shell(["sh", "-c", f'exec "$@" 3<&{to_read} 4>&{from_write}', "sh", *argv],
-                    pass_fds=(to_read, from_write), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as proc:
+                    pass_fds=(to_read, from_write), stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL) as proc:
             os.close(to_read)
             os.close(from_write)
             loop = asyncio.get_running_loop()
@@ -527,13 +592,12 @@ async def surface(tell, zone: str | None = None):
                                          os.fdopen(from_read, "rb", 0))
             writer, _ = await loop.connect_write_pipe(asyncio.BaseProtocol,
                                                       os.fdopen(to_write, "wb", 0))
-            dive.cdp, dive.tasks = _Cdp(reader, writer, dive._heard), set()  # noqa: SLF001
+            dive.cdp = _Cdp(reader, writer, dive._heard)  # noqa: SLF001
             dive.pid = proc.pid
             listen = asyncio.ensure_future(dive.cdp.listen())
             work = [listen]
-            _open[dive.token] = dive
             try:
-                await dive._page(f"{base}/m/")  # noqa: SLF001
+                await dive._page(f"{dive.base}/m/?dive")  # noqa: SLF001
                 dive.peer = await dive._page("about:blank")  # noqa: SLF001
                 await dive._run(dive.peer, _PEER.replace(  # noqa: SLF001
                     "WIDTH", str(WIDTH), 1).replace("HEIGHT", str(HEIGHT), 1))
@@ -543,10 +607,8 @@ async def surface(tell, zone: str | None = None):
                          asyncio.ensure_future(dive._watch())]  # noqa: SLF001
                 dive.work = work
                 await dive.drawn()
-                logger.info("[dive] browser %s up in %.1fs", proc.pid, time.monotonic() - began)
-                yield dive
+                yield
             finally:
-                del _open[dive.token]
                 for answer in dive.asking.values():
                     if not answer.done():
                         answer.set_result(False)

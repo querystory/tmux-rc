@@ -9,11 +9,16 @@ globalThis.divePeer = (() => {
   pen.fillRect(0, 0, 1, 1);
   const [track] = canvas.captureStream(0).getVideoTracks(), call = new RTCPeerConnection();
   const bytes = (data) => Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  track.contentHint = "text"; // sharp and slow beats smooth: left alone, it halves the picture
   let at = 0;
   setInterval(() => track.requestFrame(), 200); // a still screen is still being watched
   return {
     async offer() {
-      call.addTrack(out.stream.getAudioTracks()[0]); call.addTransceiver(track, { direction: "sendonly" });
+      call.addTrack(out.stream.getAudioTracks()[0]); 
+      const { sender } = call.addTransceiver(track, { direction: "sendonly" }), how = sender.getParameters();
+      how.degradationPreference = "maintain-resolution";
+      for (const e of how.encodings) Object.assign(e, { maxBitrate: 4e6, scaleResolutionDownBy: 1 });
+      await sender.setParameters(how);
       call.createDataChannel("oai-events");
       await call.setLocalDescription(await call.createOffer());
       await new Promise((done) => { call.onicegatheringstatechange = () => call.iceGatheringState === "complete" && done(); setTimeout(done, 1000); });
@@ -30,6 +35,6 @@ globalThis.divePeer = (() => {
       source.start(at); at += buffer.duration;
     },
     async see(data) { const image = await createImageBitmap(new Blob([bytes(data)])); pen.drawImage(image, 0, 0, canvas.width, canvas.height); image.close(); track.requestFrame(); },
-    async sent() { const all = []; (await call.getStats()).forEach((s) => s.type === "outbound-rtp" && all.push([s.kind, s.bytesSent, s.framesSent, s.frameWidth])); return all; },
+    async sent() { const all = []; (await call.getStats()).forEach((s) => s.type === "outbound-rtp" && all.push([s.kind, s.bytesSent, s.framesSent, s.frameWidth, s.qualityLimitationReason])); return all; },
   };
 })();

@@ -1,0 +1,164 @@
+"""What a Dive's browser may do (openbus/dive.py): the Gate, and the device it answers to."""
+
+import asyncio
+import json
+
+import httpx
+import pytest
+from starlette.applications import Starlette
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.websockets import WebSocketDisconnect
+
+from openbus import dive as D
+
+ran = []
+
+
+async def _app(request: Request):
+    ran.append((request.method, request.url.path, await request.body(), D.driving.get()))
+    return JSONResponse({"real": True})
+
+
+APP = Starlette(routes=[Route("/{path:path}", _app, methods=["GET", "POST", "DELETE"])])
+
+
+def through(answer=None, typed="", app=APP):
+    """Send requests in at a Dive's own door; `answer` is the user's to every card, None for a
+    device that never answers. Returns (send, cards)."""
+    ran.clear()
+    cards = []
+
+    async def tell(message):
+        if message["type"] == "dive_ask":
+            cards.append(message)
+            if answer is not None:
+                asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(
+                    dive.told("dive_answer", {"id": message["id"], "ok": answer})))
+    dive = D.Dive(tell)
+    dive.typed = typed
+
+    async def send(method, path, **body):
+        async with D._door(app, dive) as base, httpx.AsyncClient(base_url=base) as client:
+            return await client.request(method, path, timeout=0.5, **body)
+    return lambda *a, **k: asyncio.run(send(*a, **k)), cards
+
+
+ACTS = [  # merge, send, close, delete, and what no one has thought of
+    ("POST", "/api/panes/%1/send", {"json": {"keys": "C-c", "literal": False}}),
+    ("POST", "/api/panes/%1/compose", {"files": {"text": (None, "Merge PR #7")}}),
+    ("POST", "/api/panes/%1/close", {}), ("DELETE", "/api/scratch/report", {}),
+    ("POST", "/api/not-yet-written", {"json": {}}), ("GET", "/api/export", {})]
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ACTS)
+def test_whatever_changes_something_waits_for_allow(method, path, body):
+    """No request carries a mark: it is Dive's by the door it came in at."""
+    send, cards = through(answer=False)
+    assert send(method, path, **body).status_code == 403
+    assert not ran
+    assert cards[0]["request"] == f"{method} {path}"
+
+    send, cards = through(answer=True)
+    assert send(method, path, **body).json() == {"real": True}
+    assert len(ran) == len(cards) == 1
+
+    send, _ = through()  # a phone that never answers, or is gone
+    with pytest.raises(httpx.ReadTimeout):
+        send(method, path, **body)
+    assert not ran
+
+
+def test_a_scratch_pages_write_is_refused_and_never_asked_about():
+    send, cards = through(answer=True)
+    assert send("POST", "/api/panes/%1/close", headers={"Origin": "null"}).status_code == 403
+    assert not ran
+    assert not cards
+
+
+def test_reads_run_as_no_one_looking_and_view_changes_only_seem_to():
+    send, cards = through()
+    assert send("GET", "/api/state").json() == {"real": True}
+    assert ran == [("GET", "/api/state", b"", True)]
+    for path in ("/api/panes/%1/select", "/api/panes/%1/fit", "/api/push/subscribe"):
+        assert send("POST", path).json()["ok"] is True
+    assert len(ran) == 1
+    assert not cards
+
+
+def test_only_the_very_words_it_typed_go_without_a_tap():
+    def message(text, **more):
+        return {"files": {"text": (None, text), "birth": (None, "42"), **more}}
+    send, cards = through(answer=False, typed="Merge PR #7")
+    assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 200
+    assert b"Merge PR #7" in ran[0][2]  # whole, as sent
+    assert not cards
+    # Once: the same words again, from a button, are the button's.
+    assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 403
+    for body in (message("Merge PR #8"), message("typed", secret=(None, "typed")),
+                 message("typed", file=("a.sh", b"typed"))):
+        send, cards = through(answer=False, typed="typed")
+        assert send("POST", "/api/panes/%1/compose", **body).status_code == 403
+        assert cards
+
+
+def test_a_card_says_what_the_request_carries():
+    send, cards = through(answer=False)
+    send("POST", "/api/panes/%3/send", json={"keys": "Merge both", "enter": True, "question": "9f"})
+    assert (cards[0]["pane_id"], cards[0]["words"]) == ("%3", "Merge both")
+
+
+def test_it_opens_no_socket_of_its_own():
+    async def main():
+        sent = []
+
+        async def send(message):
+            sent.append(message)
+        await D.Gate(APP, None)({"type": "websocket", "path": "/api/live-mode"}, None, send)
+        return sent
+    assert asyncio.run(main())[0]["code"] == 1008
+
+
+class Phone:
+    def __init__(self):
+        self.inbox, self.got = asyncio.Queue(), []
+
+    async def send_json(self, message):
+        self.got.append(message)
+
+    async def receive_json(self):
+        message = await self.inbox.get()
+        if message is None:
+            raise WebSocketDisconnect(1006)
+        return message
+
+
+def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
+    async def main():
+        first, second, other = Phone(), Phone(), Phone()
+        line = D.Line.current = D.Line(first, "mine")
+        line.dive = D.Dive(line.send_json)
+        line.dive.cards["a"] = {"type": "dive_ask", "id": "a"}
+        reading = asyncio.ensure_future(line.receive_json())
+        first.inbox.put_nowait(None)
+        await asyncio.sleep(0.01)
+        assert not reading.done()  # the call goes on without it
+        await line.send_json({"type": "lost"})
+        assert not await D.Line.rejoined(other, "someone else")
+        back = asyncio.ensure_future(D.Line.rejoined(second, "mine"))
+        second.inbox.put_nowait({"action": "stop"})
+        assert await asyncio.wait_for(reading, 1) == {"action": "stop"}
+        assert [m["type"] for m in second.got] == ["status", "dive_frame", "dive_ask"]
+        line.end()
+        assert await asyncio.wait_for(back, 1)
+        with pytest.raises(WebSocketDisconnect):
+            await line.receive_json()
+        assert not await D.Line.rejoined(second, "mine")
+    asyncio.run(main())
+
+
+def test_no_browser_greys_it_out_with_the_reason(monkeypatch):
+    monkeypatch.setattr(D, "browser", lambda: None)
+    assert "playwright install" in D.unavailable()
+    json.dumps(D.unavailable())
