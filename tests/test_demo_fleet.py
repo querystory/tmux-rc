@@ -155,7 +155,8 @@ print(json.dumps([*ticks, [p["events_seq"] for p in w.states], w.state_version()
     # The bench's fleet (state_bench.mjs) starts as the fixture, then each tick moves one pane.
     before, version, after, then = json.loads(ticked)
     assert before == [p["events_seq"] for p in demo.fleet()]
-    assert then == version + 1 and [b - a for a, b in zip(before, after, strict=True)] == [1] + [0] * (len(before) - 1)
+    assert then == version + 1
+    assert [b - a for a, b in zip(before, after, strict=True)] == [1] + [0] * (len(before) - 1)
     assert set(json.loads(sheet)["accounts"]) == {"claude", "codex"}
     assert set(tmp_path.iterdir()) == set(kept)
 
