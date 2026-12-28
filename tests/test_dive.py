@@ -214,6 +214,14 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     assert not through.shown
 
 
+def test_one_order_makes_a_thing_once_and_may_read_or_press_a_key_again():
+    send, _ = through(answer=True)
+    for path, body, twice in (("/api/windows", {"session": "work"}, 409),
+                              ("/api/side-by-side/r1/0", {}, 200),
+                              ("/api/panes/%1/send", {"keys": "Down", "literal": False}, 200)):
+        assert [send("POST", path, json=body).status_code for _ in "12"] == [200, twice]
+
+
 def test_an_answer_for_another_agent_than_the_one_open_is_never_even_asked():
     """Two agents ask alike, and a list shows both answers: the wrong one reads as right."""
     for answer in ({"json": {"keys": "Yes, merge"}}, {"files": {"text": (None, "Yes, merge")}}):

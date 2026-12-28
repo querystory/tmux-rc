@@ -189,10 +189,12 @@ class Gate:
                     became = f"Not done ({end.result()})" if end.result() else "Done"
                     news = (f"{became}: {_on_pane(path)[1] or asks} for {to}: "
                             + json.dumps(_words(fields)))
-                    # One order may press a key twice, or read again, but not say a thing twice.
-                    settles = over is False or (
-                        pane and not end.result() and ("literal", "False") not in fields)
-                    dive._soon(dive.ended(end, news, same, settles=bool(settles)))  # noqa: SLF001
+                    # One order may press a key twice, or have Side by Side read its runs again,
+                    # but not say or make a thing twice.
+                    settles = over is False or not (
+                        end.result() or ("literal", "False") in fields
+                        or path.startswith("/api/side-by-side/"))
+                    dive._soon(dive.ended(end, news, same, settles=settles))  # noqa: SLF001
 
 
 def _ignored(reply: bytes) -> bool:
