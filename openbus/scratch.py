@@ -789,9 +789,7 @@ def rewrite(meta: Path, root: Path, change, inode: int = 0, since: float = 0) ->
                 elif newest is not None:  # one made here dates from its page: no edit for
                     os.utime(tmp, (newest, newest))  # Recent scratch (changes)
             replace(meta, root, write, exclusive=fresh)
-    except OSError:
-        return False
-    except ValueError:  # unreadable (mid-write, perhaps): no answer
+    except (OSError, ValueError):  # unreadable or unwritable (mid-write, perhaps): no answer
         return None
     if meta.parent.parent == root:
         _notify_index(root, (meta.parent.name,))
