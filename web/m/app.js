@@ -2170,7 +2170,7 @@ function updateComposer() {
   // The editor is never locked: a newly opened pane takes typing before its state lands.
   // Only delivery waits: Send, and Enter (the submit checks Send), do nothing until the pane
   // exists, keeping the text; a password prompt arriving with it empties the draft instead.
-  block($("send"), sendWhy(), [draft(), $("secret")].some((box) => composing.get(box) === active)); // the password field is every pane's
+  block($("send"), sendWhy(), composing.get($("secret").hidden ? draft() : $("secret")) === active); // the box shown; the password field is every pane's
   block($("attach"), sendBlock({ sending }));
   const why = sendBlock({ sending, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));

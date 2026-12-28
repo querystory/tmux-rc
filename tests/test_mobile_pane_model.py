@@ -716,9 +716,12 @@ test("Send spins for its own message in flight, not for a terminal key", async (
 
 test("A password's Send spins on its own pane, not the one opened meanwhile", async () => {
   let own;
-  const { context, nodes, spins } = app({ onRequest: () => {
-    own = nodes.send["aria-busy"]; context.active = other; context.updateComposer();
-  } });
+  const { context, nodes, spins } = app({
+    panes: [{ pane_id: active, secret: true }],
+    onRequest: () => {
+      own = nodes.send["aria-busy"]; context.active = other; context.updateComposer();
+    },
+  });
   nodes.secret.value = "seed-tray";
   await context.compose(active, nodes.secret);
   assert.deepEqual([own, ...spins], ["true", "false"]);

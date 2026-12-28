@@ -83,13 +83,13 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
     await until(() => sent, "send");
     assert.equal(sentTo, `/api/panes/${encodeURIComponent(p.pane_id)}/compose`);
     await page.evaluate(() => { window.said = []; new MutationObserver(() => said.push(document.getElementById("viewer-status").textContent)).observe(document.getElementById("viewer-status"), { childList: true, subtree: true, characterData: true }); });
-    sent(); sent = undefined;
     assert.deepEqual(await page.evaluate(() => [document.getElementById("viewer-to").hidden, !document.getElementById("viewer-reply")]), [true, true]);
     await until(() => moved, "second save");
     moved(false);
     await page.waitForFunction(() => /Could not move/.test(document.getElementById("viewer-status").textContent));
     assert.equal((await look()).chip, chip);
     assert.equal(await page.evaluate(() => document.getElementById("viewer-to").hidden), false);
+    sent(); sent = undefined; // delivered only after the failed move
     await page.waitForFunction(() => !/Still sending/.test(document.getElementById("viewer-send").dataset.why)); // the send's handler has run
     assert.ok(!(await page.evaluate(() => said)).includes("Sent"), "a result from before the pick stays off");
     assert.match((await look()).status, /Could not move/);
