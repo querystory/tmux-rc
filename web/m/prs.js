@@ -79,11 +79,11 @@ export function setupPrs({ query, searching, repaint, showMoves, licon, picker, 
     <div class="pr-pick" hidden><button type="button" data-pick="cancel">Cancel</button><span></span><button type="button" class="primary" data-pick="merge"></button></div>
     <dialog class="pr-confirm" aria-labelledby="pr-confirm-title"><div class="sheet-handle"></div><div class="dialog-heading"><h2 id="pr-confirm-title"></h2></div><p class="muted">Each session is sent "merge" and the link of each of its own, one at a time.</p><div class="pr-sessions"></div><button type="button" class="primary" data-pick="go"></button><button type="button" data-pick="close">Cancel</button></dialog>`;
   const $ = (sel) => card.querySelector(sel);
-  const sort = $("select");
+  const sort = $("select"), folds = [...card.querySelectorAll(".pr-group")];
   try { sort.value = localStorage.getItem(SORT_KEY); } catch {}
   if (!SORTS[sort.value]) sort.value = "latest";
   picker(sort)();
-  let data = null, timer, asking = false, again = false, failed = false, wanted = null, asks = 0, reads = 0, wantedAt = 0; // the url a tap on the Needs-you item opens at its Not yet; readings asked, the last one's number, and the tap's
+  let data = null, timer, asking = false, again = false, failed = false, folded = null, wanted = null, asks = 0, reads = 0, wantedAt = 0; // what was open before a search; the url a tap on the Needs-you item opens at its Not yet; readings asked, the last one's number, and the tap's
   let picking = false, held = false, hold; const picked = new Set(); // select mode: the urls picked to merge
   const holding = new Map(); // url -> the open hold form: its kind, "held" (Not yet) or "later", the head it holds and what is typed
   const sending = new Set(); // the urls whose hold is on its way
@@ -212,7 +212,9 @@ export function setupPrs({ query, searching, repaint, showMoves, licon, picker, 
     if (want || (data?.complete && !data.failed && reads > wantedAt)) wanted = null; // a PR gone from Ready since the tap opens nothing
     if (want) { entries.reveal(`page ${want.url}`); holding.has(want.url) || holding.set(want.url, { kind: "held", head: want.head }); }
     const old = new Map(nodes), sorted = match(data?.prs.toSorted(SORTS[sort.value][1]) || [], query());
-    if (want) $(`[data-group="${want.group}"]`).open = true;
+    if (query() && !folded) { folded = folds.map((d) => d.open); for (const d of folds) d.open = true; } // a match is never behind a fold
+    else if (!query() && folded) { folds.forEach((d, i) => { d.open = folded[i]; }); folded = null; }
+    if (want) $(`[data-group="${want.group}"]`).open = true; // after the folds a search put back
     nodes.clear();
     for (const url of picked) if (!data?.prs.some((p) => p.url === url && p.state === "ready")) picked.delete(url); // merged meanwhile
     for (const [group] of data ? GROUPS : []) {

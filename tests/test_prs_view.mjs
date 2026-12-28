@@ -299,6 +299,10 @@ test("what the search finds is selected on its own page: Stop, Archive and Merge
       await page.waitForFunction(() => !document.querySelector(".pr-picked"));
       while (sent.length < before + 2) await page.waitForTimeout(50); // one at a time
       assert.deepEqual(sent.slice(before).map((s) => s.match(/https:\S*/)[0]).sort(), urls.sort());
+      await open("#401", "Pull requests"); // in the folded line: open while searched
+      await page.locator(".prs-view .pr-entry:visible", { hasText: "#401" }).waitFor();
+      await page.click("#clear-search");
+      await page.locator('[data-group="more"]:not([open])').waitFor();
     }
   } finally { await demo.close(); }
 });
