@@ -1001,7 +1001,7 @@ function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; viewerHeld = false; paintUpdating({ version: true }); paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; viewerHeld = false; viewerVersion = null; paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled, hash });
@@ -1040,16 +1040,16 @@ async function checkUpdate() {
   const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
-  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
+  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch((e) => ({ status: e.status })), { version } = answer; // finding its agent can take 10s on a busy host
   if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
   if (turn < pollHeard) return; // one asked since was answered first
   pollHeard = turn;
   const was = viewerUpdating;
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
+  if (viewerHeld && (version || answer.status === 404)) return reloadOrHold(viewerHeld); // answered (404: still in progress), so the page it reloads to is there
   if (!version) return; // no answer
   paintPublish(answer);
-  if (viewerHeld) return reloadOrHold(viewerHeld); // answered: the page it reloads to is there
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
 }

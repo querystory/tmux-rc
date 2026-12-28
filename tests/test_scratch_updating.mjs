@@ -125,7 +125,7 @@ for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for 
   t.after(() => api.close());
   const { write, meta } = folders(api), name = `held-${kind}`;
   if (kind === "placeholder") meta(name, { title: "Seed list" }); // pending: no page yet
-  else write(name, "r.html", "<script>setTimeout(() => parent.postMessage({ reload: 'offer' }, '*'), 1000);</script>R"), meta(name, { title: "Seed list" }); // as scratch_ask.js offers an edit
+  else write(name, "r.html", "<script>addEventListener('message', (e) => e.data === 'offer' && parent.postMessage({ reload: 'offer' }, '*'));</script>R"), meta(name, { title: "Seed list" }); // as scratch_ask.js offers an edit
   const page = await api.open(demo.WIDE, "light", `#view=scratch&open=/scratch/${name}/${kind === "offer" ? "r.html" : ""}`, undefined, async (p) => {
     await p.clock.install();
     await p.route(`**/api/scratch/${name}/pane*`, (route) => route.fulfill({ json: { pane: "%1", birth: null, about: "From t:" } })); // the demo fleet's first claude pane
@@ -137,6 +137,7 @@ for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for 
   await box.waitFor(); await box.click();
   const shown = await frame(), landed = page.frameLocator("#scratch-viewer iframe").getByText("Landed");
   if (kind === "placeholder") write(name, "index.html", "<p>Landed");
+  else await page.evaluate(() => document.querySelector("#scratch-viewer iframe").contentWindow.postMessage("offer", "*"));
   await tick(); await tick(); // focused, empty
   assert.deepEqual([await frame(), await landed.count()], [shown, 0]);
   await page.keyboard.type("hello"); await page.evaluate(() => document.activeElement.blur());
@@ -146,7 +147,7 @@ for (const kind of ["placeholder", "offer"]) test(`a ${kind}'s reload waits for 
   if (kind === "offer") { await auto(false); assert.ok(await page.locator("#viewer-reload").isVisible(), "held, Auto-reload off: offered instead"); await auto(true); }
   await box.click(); await page.keyboard.press("ControlOrMeta+a"); await page.keyboard.press("Backspace");
   await page.evaluate(() => document.activeElement.blur());
-  await tick();
+  for (let i = 0; i < 6 && await frame() === shown; i++) await tick();
   assert.notEqual(await frame(), shown);
   if (kind === "placeholder") await landed.waitFor();
 });
