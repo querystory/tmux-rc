@@ -150,8 +150,8 @@ checks the controller's process is still the agent it was. A controller that is 
 ready gets no hand-off.
 
 The controller also sends to other panes, through the daemon's verbs, and those sends
-need gating too, or fan-out moves one hop down. But (a)'s one-pane limit cannot apply
-as is, since dispatching to several panes is the point: the hand-off to the controller
+need gating too, or fan-out moves one hop down. Dispatching to several panes is the
+point, so the gate is approval rather than a pane count: the hand-off to the controller
 does not count as a destination, and a plan that touches more than one pane is shown
 as one card listing its targets and what each receives, approved once; a deviation needs
 a new card. As with
