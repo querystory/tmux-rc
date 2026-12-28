@@ -561,7 +561,7 @@ def test_an_answer_button_never_drops_the_rest_of_what_they_said():
     dive.heard("User", "Just the first, but not today", new=True)
     dive.order, dive.doing = ("d1", dive.said_at), "Just the first"
     press = partial(send, "POST", "/api/panes/%1/send", json={"keys": "Just the first"})
-    assert press().status_code == 409  # there is more, which can go as a message
+    assert press().status_code == 403  # there is more, which can go as a message
     assert not cards
     assert press().status_code == 200  # and if not, they see what they said beside it
     assert cards[0]["said"] == "Just the first, but not today"
@@ -591,6 +591,11 @@ def test_only_an_agent_they_named_is_written_to_without_asking():
                  ("User", "Yes, do that.")) == "go"
     assert picks(bot, "tell it", ("", "Done: it went"), ("User", "Also tell it why")) == "ask"
     assert picks(bot, "Yes", ("Voice", "Shall I pass it on?"), ("User", "Yes.")) == "tap"
+    for passing, to in (("The changelog bot read it.", "ask"), ("Is it the changelog bot?", "go")):
+        dive.past.append(["", "Done: it went"])
+        dive.passed = dive.passed[1], len(dive.speech())
+        dive.offered = "", 0
+        assert picks(bot, "shorten", ("Voice", passing), ("User", "Could you shorten it?")) == to
     assert picks("lint autofix ci", "tell Lint-Autofix", (
         "User", "Tell Lint-Autofix to go on")) == "go"
     assert picks("move it to the end", "", ("User", "Put it to the end")) == "ask"

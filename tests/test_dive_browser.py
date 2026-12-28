@@ -205,6 +205,9 @@ async def main():
         held = await d.run([again, {"do": "click", "name": "Send message"}])
         assert "tapped Cancel" in held["reason"], held
         assert "openbus/dive.py, and could it be shorter" in out["cards"].pop()
+        d.told_to = True  # what picked an agent for a draft picks none for the next
+        await d.run([{"do": "type", "ref": box, "text": "/help"}])
+        assert not d.told_to
         # Words that follow it are a line of their own, to pass on alone; the rest of one is not.
         await d.run([{**again, "told": "tell refunds"}])
         d.heard("User", " then rest", new=False)

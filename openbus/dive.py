@@ -183,7 +183,7 @@ class Gate:
             if verdict != "read" and dive.who(pane, fields)[2]:  # by now
                 end.set_result(f"nothing was sent: {to} no longer asks that")
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
-            heard = " ".join(dive.speech()[dive.passed[1]:].split())[-300:]
+            heard = dive.lately()
             if verdict == "ask" and not by_hand and _on_pane(path)[1] == "send" and (
                     dive.who(pane, fields)[1]) and dive.stopped != order and (
                     set(_plain(heard)) - set(_plain(dive.doing))):
@@ -192,7 +192,7 @@ class Gate:
                     f'nothing was sent yet. The user said: "{heard}". If "{dive.doing}" leaves out '
                     "any of that, as a limit or a wait, send it whole: a type step on the message "
                     f"box of {to}, with `said` and `told`. If not, press this again")
-                return await answer({"detail": "Checking it against what you said"}, 409)
+                return await answer({"detail": "Checking it against what you said"}, 403)
             if verdict != "read":
                 dive.settled[same] = None
                 upto = dive.upto if ours else len(dive.speech())
@@ -606,8 +606,7 @@ class Dive:
                 # Its words are all there is to it; anything else shows its request too.
                 "plain": bool(to) and _on_pane(path)[1] in ("send", "compose"),
                 # An answer's own words may leave out some of theirs.
-                "said": " ".join(self.speech()[self.passed[1]:].split())[-200:]
-                if _on_pane(path)[1] == "send" and not self.by_hand else ""}
+                "said": self.lately() if _on_pane(path)[1] == "send" and not self.by_hand else ""}
         self.cards[ask] = card, answer, end
         gone, ok, began = asyncio.ensure_future(receive()), None, time.monotonic()
         self.rec.event("card", **{k: v for k, v in card.items()
@@ -719,7 +718,7 @@ class Dive:
             self.more = self.said_at
             return ("the user said more after this order was handed over, and it goes only whole. "
                     "Do now what all of it asks for, typing it anew: "
-                    f'"{" ".join(self.speech()[self.passed[1]:].split())[-300:]}"')
+                    f'"{self.lately()}"')
         if words and words == self.draft[0] and self.relayed and not words.startswith(self.relay(
                 self.relayed)):  # captions come late
             return "more of the user's words have come in since that was typed: type it anew"
@@ -732,6 +731,11 @@ class Dive:
 
     def speech(self) -> str:
         return "\n".join(words for _, words in self.spoken)
+
+    def lately(self) -> str:
+        """What the user said since the last message, or the end of it."""
+        words = " ".join(self.speech()[self.passed[1]:].split())
+        return words if len(words) <= 600 else f"… {words[-600:]}"
 
     def relay(self, said: object, sees: object = ()) -> str:
         """The user's lines from this one on, as a message to an agent (relay.py)."""
@@ -753,9 +757,11 @@ class Dive:
         # In this message, and since the last one: what picked an agent then does not now. Nor does
         # a quote alone: a guess comes with the words it was guessed from.
         since = spoken[self.passed[self.passed[1] < len(spoken)]:]
-        lately = itertools.takewhile(lambda line: line[0], reversed(self.past))
+        # The voice may speak of an agent in passing: its word counts where it asks.
+        asked = (words for who, words in itertools.takewhile(
+            lambda line: line[0], reversed(self.past)) if who != "User" and "?" in words)
         self.told_to = all(_quotes(told, words) for words in (self.relay(said), since)) and any(
-            _names(self.name(known), words) for words in (since, *(line[1] for line in lately)))
+            _names(self.name(known), words) for words in (since, *asked))
         if self.told_to:
             self.offered = "", 0
         elif known.get("tool") in AGENTS and (  # a shell's always gets a card
@@ -994,8 +1000,8 @@ class Dive:
             # Said here, not from the step's result: that is spoken seconds later, when the user
             # may have tapped. The step waits on for what became of it.
             self.announced |= up.keys()
-            await self.say("Waiting for the user to tap Allow, for "
-                           + "; ".join(map(_carried, up.values())))
+            self._soon(self.say("Waiting for the user to tap Allow, for "
+                                + "; ".join(map(_carried, up.values()))))
             either = [asyncio.ensure_future(asyncio.wait(held)),
                       asyncio.ensure_future(self.wanted.wait())]
             try:
@@ -1093,6 +1099,8 @@ class Dive:
                 await self._on(frame, f"choose({it}, {text})")
                 return
             self.doing = called or self.doing
+            if what == "type":
+                self.told_to = False
             if said is not None:
                 self._pick(said, str(step.get("told") or ""))
             self.clicked = {"ref": ref, "name": called}

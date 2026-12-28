@@ -55,7 +55,7 @@ did not hold: "can you change that" still went to whichever agent seemed to fit.
 without a tap only when the step also quotes the user's words that pick that agent, and those are
 checked to be theirs, part of this message, and said since the last one. That was not enough
 either: for a guess, the model quoted the words it had guessed from ("changelog titles"). So the
-agent's name must also have been said since the last message, by the user or by the voice asking:
+agent's name must also have been said since the last message, by the user or in a question of the voice's:
 all of it, or two words of it in a row. If not, nothing is typed, and the model is told to ask; if
 they answer without the name coming up, a card asks. A title that states the very subject can still
 be matched by a wish about it, which leaves that one case to the model.
