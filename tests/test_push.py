@@ -1320,6 +1320,13 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
         settle({"prompt": "Do 1 now?", "answer_style": "text", "items": [first, "2. Sweep"]},
                first + "-short")
         assert len(rig.payloads) == pushes
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # a picker's labels rewrapped: no news
+    for turn, rows in enumerate((["north wing", "south"], ["north\n   wing", "south "])):
+        settle({"prompt": "Pick a wing", "answer_style": "cursor", "options": rows}, f"w{turn}")
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # but a command's inner spaces count
+    for command in ("printf 'a b'", "printf 'a  b'"):
+        settle(held(command, ask=None), command)
+    assert len(rig.payloads) == pushes + 3
 
 
 def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
