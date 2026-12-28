@@ -3527,7 +3527,8 @@ if _scratch_dir:
         changed or a launch of it began is made again: the panes it read may predate that one;
         and one launched before it is held by its mark from then, though it settled meanwhile.
         A page the user moved (PUT) never waits, once the pane found is the one they picked."""
-        until = asyncio.get_running_loop().time() + (LIVE_HOLD_SECONDS if wait else 0)
+        loop = asyncio.get_running_loop()
+        until = loop.time() + (LIVE_HOLD_SECONDS if wait else 0)
         writer = partial(scratch.writer, Path(_scratch_dir), name)
 
         def look() -> tuple[dict, asyncio.Event | None, tuple | None, bool]:
@@ -3543,13 +3544,17 @@ if _scratch_dir:
             to, up, picked, again = await asyncio.to_thread(look)
             if not again and (up is None or picked == (to.get("pane"), to.get("birth"))):
                 return to
+            # the page's own fields once the request may last no longer, so its viewer shows them
+            waking = {**to, "pane": None, "birth": None, "session": None, "waking": True}
             if again or picked:  # a launch, a revision or a move during the lookup: again
-                continue
+                if loop.time() < until:
+                    continue
+                return waking
             try:
                 async with asyncio.timeout_at(until):
                     await up.wait()
-            except TimeoutError:  # the page's own fields now, so its viewer can show them
-                return {**to, "pane": None, "birth": None, "session": None, "waking": True}
+            except TimeoutError:
+                return waking
 
     def scratch_maker(name: str, archived: bool = False) -> dict:
         """The open pane a scratch folder's messages go to (scratch.maker): the viewer's
@@ -3645,7 +3650,7 @@ if _scratch_dir:
         found = await live.resume(session, app.state.watcher, {}, still=changed)
         if not (pane := found.get("pane_id")):
             refuse(409, found["reason"])
-        _audit(request, "scratch_resume", pane, name[:120])
+        _audit(request, "scratch_resume_launch", pane, name[:120])  # its window, not yet its prompt
         return {"waking": True}
 
     def _pins() -> Path:

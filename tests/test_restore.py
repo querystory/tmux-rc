@@ -675,6 +675,7 @@ def test_e2e_restored_agent_starts_on_its_recorded_account(server, tmp_path, mon
 def test_ready_waits_out_an_external_wait_and_ends_when_the_agent_leaves(monkeypatch):
     # Waiting on something external is busy, not the prompt; an agent that has left ends the
     # wait at once.
+    monkeypatch.delenv("TMUXRC_NO_LLM", raising=False)
     slept = []
 
     async def sleep(_s):

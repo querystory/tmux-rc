@@ -116,7 +116,8 @@ A page outlives its pane. When the maker's pane has closed and tmux-rc knows whi
 conversation wrote the page, **Resume its conversation** takes the box's place: a tap reopens
 it in a new window, as Live Mode's resume does (one still running is found, never started
 twice), and the box comes back addressed to it once the agent is at its prompt (or after a
-minute, if it is still busy).
+minute, if it is still busy). Without a model (`TMUXRC_NO_LLM=1`) nothing reads the prompt,
+so the box comes back as soon as the agent's pane shows, which may be before it is ready.
 
 A page can also offer replies of its own, two ways, and neither sends anything by itself.
 A draft: inside the app's viewer the page posts `{pane, draft}` to its parent, and a page
