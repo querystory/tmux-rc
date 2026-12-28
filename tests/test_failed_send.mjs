@@ -67,18 +67,20 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
   }
 });
 
-// A lookup of where the page goes that fails (a 503 as the daemon starts) is asked again, and
-// the message goes to the To chip's pane once it answers, rather than waiting to be sent again.
+// A lookup of where the page goes that fails (a 503, or no panes yet as the daemon starts) is
+// asked again, and the message goes to the To chip's pane once it answers, rather than waiting to
+// be sent again.
 demoTest("Send goes to the To chip's pane once the page's lookup answers", async (api) => {
+  const answers = [null, { status: 503, json: { detail: "the daemon is starting; try again" } }, { json: { pane: null } }];
   let asked = 0;
   const page = await api.open(demo.PHONE, "light", "#view=scratch", undefined, (page) =>
-    page.route("**/api/scratch/*/pane*", (route) => [1, 2].includes(asked++) // Send's first two
-      ? route.fulfill({ status: 503, json: { detail: "the daemon is starting; try again" } }) : route.continue()));
+    page.route("**/api/scratch/*/pane*", (route) => { const answer = answers[asked++]; return answer ? route.fulfill(answer) : route.continue(); }));
   await open(page);
   await page.fill("#viewer-reply", "Use the stepped one");
   const [to] = (await page.inputValue("#viewer-move")).split("@");
   const [sent] = await Promise.all([page.waitForRequest("**/compose"), page.click("#viewer-send")]);
   await page.waitForFunction(() => document.querySelector("#viewer-status").textContent === "Sent");
   assert.equal(sent.url(), `${api.base}/api/panes/${encodeURIComponent(to)}/compose`);
-  assert.equal(asked, 4);
+  assert.match(sent.postDataBuffer().toString(), /Use the stepped one/);
+  assert.equal(asked, 4); // the opening's, then Send's three
 });
