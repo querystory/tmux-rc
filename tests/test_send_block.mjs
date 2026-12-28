@@ -23,14 +23,16 @@ test("a send in flight blocks only its own pane", () => {
   assert.equal(sendBlock({ sending, pane: "%2", empty: false }), "");
 });
 
-test("a cursor pick waits for another pane's pick before it opens its pane", async () => {
-  const navigated = [], noticed = [], pane = { pane_id: "%2", question: { prompt: "Pick", answer_style: "cursor" } };
-  const sandbox = { panes: [pane], active: "%1", sending: new Map(), offersOf: () => [], rawNeedsYou: () => true,
-    isAnswered: () => false, hold: () => () => {}, questionKey: (q) => q.prompt, navigate: (id) => navigated.push(id),
-    notice: (said) => noticed.push(said), picking: () => true, BUSY: "busy", answerBody() {}, pickCursorRow() {} };
-  vm.runInNewContext(`${cut(read("m/app.js"), "async function answer(", "// A brand-new session")} this.answer = answer;`, sandbox);
-  await sandbox.answer("%2", "Yes", 0);
-  assert.deepEqual([navigated, noticed], [[], ["busy"]]);
+test("an answer that would open its pane waits for another pane's pick", async () => {
+  for (const answer_style of ["cursor", "numbered"]) { // a numbered option with no key opens its pane too
+    const navigated = [], noticed = [], pane = { pane_id: "%2", question: { prompt: "Pick", answer_style } };
+    const sandbox = { panes: [pane], active: "%1", sending: new Map(), offersOf: () => [], rawNeedsYou: () => true,
+      isAnswered: () => false, hold: () => () => {}, questionKey: (q) => q.prompt, navigate: (id) => navigated.push(id),
+      notice: (said) => noticed.push(said), picking: () => true, BUSY: "busy", answerBody: () => null, pickCursorRow() {} };
+    vm.runInNewContext(`${cut(read("m/app.js"), "async function answer(", "// A brand-new session")} this.answer = answer;`, sandbox);
+    await sandbox.answer("%2", "Option ten", 9);
+    assert.deepEqual([navigated, noticed], [[], ["busy"]], answer_style);
+  }
 });
 
 // The wide layout's case: a sidebar card's Reply goes while the open pane's message is still out.

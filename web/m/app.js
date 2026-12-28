@@ -2290,15 +2290,16 @@ function hold(id, pending) {
 async function answer(id, option, index, offer = false) {
   const current = panes.find((p) => p.pane_id === id);
   if (!(offer ? offersOf(current).includes(option) : current?.question && rawNeedsYou(current)) || isAnswered(current) || sending.has(id)) return;
-  const q = offer ? {} : current.question, cursor = q.answer_style === "cursor";
-  if (cursor && picking()) return notice(BUSY); // before opening this pane, which would stop the walk under way
-  const settle = hold(id, { key: questionKey(current.question), option, index, ...offer && { since: current.state_since } });
   // A cursor list answers to neither of the other two styles: the row's text and a
   // digit both land in the picker's search box. It needs a verified walk, and the walk
   // stops the moment its pane is off screen, so a sidebar tap opens the pane first.
-  const body = !cursor && answerBody(q, option, index);
-  // Open the pane first, as the cursor walk does, so the keyboard reaches the right one.
-  if ((cursor || !body) && active !== id) navigate(id);
+  // Open the pane first, as the cursor walk does, so the keyboard reaches the right one,
+  // once any walk under way (in another pane) is done.
+  const q = offer ? {} : current.question, cursor = q.answer_style === "cursor", body = !cursor && answerBody(q, option, index);
+  const opens = (cursor || !body) && active !== id;
+  if (opens && picking()) return notice(BUSY);
+  const settle = hold(id, { key: questionKey(current.question), option, index, ...offer && { since: current.state_since } });
+  if (opens) navigate(id);
   // Delivered: a walk says so as its select lands, before it waits on the picker to close.
   settle(!!(cursor ? await pickCursorRow(cursorIO(id, () => settle(true)), option, index)
     : body ? await sendKeys(body, id) : notice("Use the keyboard for this option.")));
