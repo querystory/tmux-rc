@@ -67,7 +67,7 @@ can move between panes, so every ending it recorded would be a guess.
 ## Why the table sits outside the migrations
 
 Unlike the rest of the history schema, the table is not a numbered migration step. It is
-created whenever it is missing, at start, on every write and on every read. A disk too full to create it
+created whenever it is missing, by every read and write of the log. A disk too full to create it
 leaves out only the ask log (its events wait, the newest thousand, and retry a minute
 on), the rest of history runs on, and the log returns once space does. An older tmux-rc
 still opens the database after a revert.

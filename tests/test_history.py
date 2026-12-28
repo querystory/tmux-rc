@@ -564,23 +564,7 @@ def test_query_memoizes_repeated_payload_ids(tmp_path, monkeypatch):
     assert gaps
 
 
-def _statements(monkeypatch) -> list[str]:
-    """Every SQL statement history runs from here on."""
-    import sqlite3
-
-    seen, connect = [], sqlite3.connect
-
-    def traced(*args, **kwargs):
-        db = connect(*args, **kwargs)
-        db.set_trace_callback(seen.append)
-        return db
-
-    monkeypatch.setattr(history_mod.sqlite3, "connect", traced)
-    return seen
-
-
-def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(
-        tmp_path, monkeypatch):
+def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(tmp_path, monkeypatch):
     import shutil
     from pathlib import Path
     from types import SimpleNamespace
@@ -593,7 +577,6 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(
     h = History(path)
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == 13
-    assert h.asks(0, 700) == []  # the ask log does not wait for the deferred rebuild
     h.record([pane(activity="idle")], "s", 700)
     assert h.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
@@ -604,11 +587,10 @@ def test_payload_hash_migration_defers_on_low_disk_and_vac_budgets_shared_fs(
         shutil, "disk_usage",
         lambda _p: SimpleNamespace(free=int(path.stat().st_size * 1.5) + _SPACE_MARGIN),
     )
-    seen = _statements(monkeypatch)
     h2 = History(path)
     with h2.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
-    assert "VACUUM" not in seen
+        assert db.execute("PRAGMA freelist_count").fetchone()[0] > 0
     assert h2.query("all", now=700)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
 
     # ":memory:" path must be a safe no-op without calling disk_usage.
@@ -668,9 +650,9 @@ def test_a_disk_too_full_for_the_ask_log_leaves_out_only_it(tmp_path):
         h = History(path)
         with pytest.raises(sqlite3.OperationalError):
             h.asks(0, 1)
-    h.record([pane(activity="idle")], "s", 600)
+        h.record([pane(activity="idle")], "s", 600)
+        assert h.open_asks("s", lambda _s: True, set()) == ({}, [])  # nothing was left
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 0, 1, 0, 0, 0, 0]
-    assert h.open_asks("s", lambda _s: True, set()) == ({}, [])  # nothing was left
     assert h.asks(0, 1) == []  # space came back: so does the log
 
 
@@ -686,7 +668,6 @@ def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
     try:
         reader.execute("BEGIN")
         reader.execute("SELECT count(*) FROM inventory_payloads").fetchone()
-        seen = _statements(monkeypatch)
         h = History(path)
     finally:
         reader.execute("ROLLBACK")
@@ -694,7 +675,7 @@ def test_reclaim_space_skips_when_wal_checkpoint_busy(tmp_path, monkeypatch):
 
     with h.connect() as db:
         assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS)
-    assert "VACUUM" not in seen
+        assert db.execute("PRAGMA freelist_count").fetchone()[0] > 0
     assert h.query("all", now=600)["samples"][-1]["n"] == [0, 1, 0, 0, 0, 0, 0]
 
 

@@ -16,7 +16,7 @@ import socket
 import sqlite3
 import tempfile
 import time
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from functools import partial
 from pathlib import Path
 
@@ -310,8 +310,8 @@ def _hash_inventory_payloads(db) -> None:
 def _add_asks(db) -> None:
     # One row per Needs-you ask: when it came and ended, and whether the answer went from
     # tmux-rc. Its words stay in the agent's transcript; see docs/design/ask-log.md. Not a
-    # migration step: run whenever the log is opened, so a disk too full to create it
-    # leaves out only the ask log, and an older tmux-rc still opens the database.
+    # migration step: run by every read and write of the log, so a disk too full to create
+    # it leaves out only the ask log, and an older tmux-rc still opens the database.
     db.execute("CREATE TABLE IF NOT EXISTS asks (uid TEXT NOT NULL, server TEXT NOT NULL, "
                "ask_id TEXT NOT NULL, session TEXT, cwd TEXT, prs TEXT, asked REAL NOT NULL, "
                "ended REAL, here INTEGER NOT NULL DEFAULT 0, option TEXT)")
@@ -369,8 +369,6 @@ class History:
             finally:
                 if fk_was_on:
                     db.execute("PRAGMA foreign_keys=ON")
-            with suppress(sqlite3.OperationalError), db:
-                _add_asks(db)
         if ran_hash:
             self._reclaim_space()
         path.chmod(0o600)
@@ -615,7 +613,7 @@ class History:
     def asks(self, since: float, until: float) -> list[dict]:
         """Asks open at any time in this span, oldest first; an open one has no `ended`."""
         with self.connect() as db:
-            _add_asks(db)  # a start too short of disk for it: space may have come back
+            _add_asks(db)
             db.row_factory = sqlite3.Row
             rows = db.execute("SELECT * FROM asks WHERE asked <= ? AND coalesce(ended, ?) >= ? "
                               "ORDER BY asked", (until, until, since)).fetchall()
