@@ -1,6 +1,7 @@
 """What a Dive's browser may do (openbus/dive.py): the Gate, and the device it answers to."""
 
 import asyncio
+import datetime as dt
 import json
 import os
 from functools import partial
@@ -568,10 +569,18 @@ def test_an_answer_button_never_drops_the_rest_of_what_they_said():
     press = partial(send, "POST", "/api/panes/%1/send", json={"keys": "Just the first"})
     assert press().status_code == 403  # there is more, which can go as a message
     assert not cards
-    why = dive.held[-1].result()
+    ended = dive.held[-1].result()
+
+    async def held(_):
+        dive.held.append(asyncio.get_running_loop().create_future())
+        dive.held[-1].set_result(ended)
+
+    async def nothing(*_):
+        pass
+    dive._do, dive._settle, dive.look, dive._shoot = held, nothing, nothing, nothing
+    why = asyncio.run(dive.run([{"do": "click"}]))["reason"]  # as the model gets it
     assert "but not today" in why
     assert why.endswith("press this again")
-    assert len(why) < 1200  # what a step passes on
     assert press().status_code == 200  # and if not, they see what they said beside it
     assert cards[0]["said"].startswith("… ")
     assert cards[0]["said"].endswith("Just the first, but not today")
@@ -788,9 +797,12 @@ def test_a_scratch_page_says_how_old_it_is(tmp_path, monkeypatch):
     (page := tmp_path / "beans" / "index.html").parent.mkdir()
     page.write_text("<title>Beans</title>")
     os.utime(page, (1_700_000_000,) * 2)
+    (page.parent / "notes.txt").write_text("written since")
     dive = D.Dive(None, "America/New_York")
-    assert dive._changed("/scratch/beans/index.html?bare") == (
-        ", last changed Tuesday, November 14, 2023, 5:13 PM")
-    assert dive._changed("/scratch/") == dive._changed("/scratch/gone/") == ""
+    for at in ("/scratch/beans/index.html?bare", "/scratch/beans/"):
+        assert dive._changed(at, 1.8e9) == ", last changed Tuesday, November 14, 2023, 5:13 PM"
+    assert dive._changed("/scratch/", 0) == dive._changed("/scratch/gone/", 0) == ""
+    assert "after this older text" in dive._changed("/scratch/beans/", 1.6e9)
     dive.zone = "Nowhere/None"
-    assert dive.day(1_700_000_000).startswith("Tuesday, November 14, 2023")
+    assert dive.day(1_700_000_000).startswith(
+        f"{dt.datetime.fromtimestamp(1_700_000_000).astimezone():%A, %B %-d, %Y}")

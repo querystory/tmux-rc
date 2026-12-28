@@ -78,7 +78,7 @@ globalThis.divePage ||= (() => {
     if (lines.length > LINES) for (let i = lines.length - 1; i >= 0 && lines.length > LINES; i--) if (/\((below|above|off side)\)$/.test(lines[i])) lines.splice(i, 1);
     if (scrollable(document.scrollingElement)) lines.unshift(`page ${Math.round(100 * scrollY / (document.scrollingElement.scrollHeight - innerHeight))}% down`);
     for (const n of lines.slice(0, LINES).map(parseFloat)) if (byRef.get(n)?.name != null) told.set(n, byRef.get(n).el);
-    return { text: lines.slice(0, LINES).join("\n"), used: last };
+    return { text: lines.slice(0, LINES).join("\n"), used: last, loaded: performance.timeOrigin / 1000 };
   }
   // What an area is known by: the first and last things in it.
   function holds(el) {

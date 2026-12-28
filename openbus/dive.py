@@ -552,6 +552,7 @@ class Dive:
         self.held: list[asyncio.Future] = []
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.used = 0  # the last number given: none is given twice
+        self.loaded = 0.0  # when the page last listed was
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
         # Held for the user: how it was put to them, their answer, and how it ends (Gate).
@@ -928,7 +929,7 @@ class Dive:
 
     async def _outline(self, frame: str) -> str:
         got = await self._on(frame, f"outline({self.used})")
-        self.used = got["used"]
+        self.used, self.loaded = got["used"], got["loaded"]
         return got["text"]
 
     def day(self, at: float) -> str:
@@ -938,12 +939,17 @@ class Dive:
             zone = ZoneInfo(self.zone or "")
         return f"{datetime.fromtimestamp(at, zone).astimezone(zone):%A, %B %-d, %Y, %-I:%M %p}"
 
-    def _changed(self, path: str) -> str:
+    def _changed(self, path: str, loaded: float) -> str:
         """When a scratch page last changed: it reads as if of today, however old."""
-        root, name = scratch.configured(), unquote(urlsplit(path).path).split("/")[2]
+        root, at = scratch.configured(), unquote(urlsplit(path).path).removeprefix("/scratch/")
         with suppress(OSError):  # going as we look
-            if root and (page := scratch.named(Path(root), name)):
-                return f", last changed {self.day(page['updated'])}"
+            file = Path(root or "", at)
+            if root and not file.is_file():  # the folder's own page
+                file = (scratch.named(Path(root), at.strip("/")) or {}).get("page")
+            if root and file:
+                at = file.stat().st_mtime
+                return f", last changed {self.day(at)}" if at < loaded else (
+                    f", changed {self.day(at)}, after this older text of it was loaded")
         return ""
 
     async def look(self) -> str:
@@ -957,7 +963,7 @@ class Dive:
                 except StepError as e:
                     page = f"({e})"
                 at = inner["url"].removeprefix(self.base)
-                changed = await asyncio.to_thread(self._changed, at)
+                changed = await asyncio.to_thread(self._changed, at, self.loaded)
                 screen += f"\n\nInside the scratch page {at}{changed}:\n{page}"
         if screen != self.screen:
             self.screen = screen
@@ -983,7 +989,7 @@ class Dive:
                                ms=round((time.monotonic() - began) * 1000), picture=shot)
                 if why:
                     break
-                if self.at != page and step.get("do") != "back" and n < len(steps[:STEPS]):
+                if self.at != page and n < len(steps[:STEPS]):
                     with suppress(StepError):  # the next step may leave it
                         await self._shoot()
             with suppress(StepError):

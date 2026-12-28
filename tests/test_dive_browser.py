@@ -316,7 +316,8 @@ async def main():
         assert "Dashboard" in d.screen
         d.shots.clear()  # each page a call opens is seen, though the next step leaves it
         await d.run([{"do": "click", "name": "Dashboard"}, {"do": "click", "name": name}])
-        assert len(d.shots) == 2
+        await d.run([{"do": "back"}, {"do": "click", "name": "Dashboard"}])
+        assert len(d.shots) == 4
         await d._run(d.ui, '''document.querySelectorAll("#sb-scroll a[href*=pane]").forEach(
             (a, i) => { if (i < 2) a.ariaLabel = "twin"; }); 1''')
         await d.look()
