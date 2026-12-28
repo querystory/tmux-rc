@@ -25,24 +25,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .eval import use_daemon_google
-
-use_daemon_google()  # before openbus.llm, which reads the daemon's model and price once
-
-from openbus import tmux  # noqa: E402
+from openbus import tmux
 
 # Prices AND the tokens→cost arithmetic come from the daemon (not a copy here): this file
 # used to hardcode 2.5-flash-lite's $0.10/$0.40 long after the move to 3.1, quoting costs
 # ~2.5x low. `_tokens_cost` is the daemon's single source of truth for both.
-from openbus.llm import (  # noqa: E402
-    _MODEL,
-    _client,
-    _parse_json,
-    _record,
-    _tokens_cost,
-    provider,
-)
-from openbus.render import render_png  # noqa: E402
+from openbus.llm import _MODEL, _client, _parse_json, _record, _tokens_cost, provider
+from openbus.render import render_png
+
+from .eval import require_eval_env
 
 SAMPLES = Path(__file__).parent / "samples"
 
@@ -151,6 +142,7 @@ def _bench_models(sample: Path, models: list[str | None], repeat: int) -> None:
 def main() -> None:
     from google.genai import types
 
+    require_eval_env()
     argv = sys.argv[1:]
 
     def _take(flag):  # pull "--flag VALUE" out of argv, returning VALUE or None

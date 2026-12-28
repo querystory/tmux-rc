@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 from openbus import gpt_live, live, live_chat, live_providers
 from openbus.live_providers import LiveModel, Split, ToolCall
 
-from .. import use_daemon_google
+from .. import require_eval_env
 from . import Fleet, cases, replay, score
 
 
@@ -149,8 +149,8 @@ def main() -> int:
     args = ap.parse_args()
     if args.runs < 1:
         ap.error("--runs must be at least 1")
-    use_daemon_google()  # before the keys: a Gemini key there must not outrank its project
-    if _backend(args.model) != "vertex-chat":  # Gemini's account is settled above
+    require_eval_env(google=_backend(args.model) == "vertex-chat")
+    if _backend(args.model) != "vertex-chat":  # a Gemini key there must not outrank the project
         load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
 
     selected = [c for c in cases() if args.case in (None, c["name"])]

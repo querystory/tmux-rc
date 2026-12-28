@@ -9,10 +9,10 @@ import tempfile
 from pathlib import Path
 from unittest.mock import patch
 
-from .. import use_daemon_google
+from .. import require_eval_env
 
-if __name__ == "__main__":  # before openbus.llm reads the daemon's model and price, once
-    use_daemon_google()
+if __name__ == "__main__":  # before spending, name who pays and where it is logged
+    require_eval_env()
 
 from openbus import llm, report, stale
 

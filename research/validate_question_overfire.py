@@ -25,10 +25,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .eval import use_daemon_google
+from .eval import require_eval_env
 
-if __name__ == "__main__":  # before openbus.llm reads the daemon's model and price, once
-    use_daemon_google()
+if __name__ == "__main__":  # before spending, name who pays and where it is logged
+    require_eval_env()
 
 from openbus.classify import compose_prompt, parser_prompt
 from openbus.llm import _MODEL, _client, _record, _tokens_cost, provider

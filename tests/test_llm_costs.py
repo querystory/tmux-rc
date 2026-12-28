@@ -223,72 +223,23 @@ def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
     assert live_rates("gemini-3-flash-preview")[:2] == (1, 4)  # the table's, by provider
 
 
-@pytest.mark.parametrize(("own", "project", "shell"), [
-    ("", "example-daemon", {}), ("example-own", "example-own", {}),
-    ("", "example-daemon", {"TMUXRC_METRICS_LOG": "state/log"})])
-def test_an_eval_in_a_worktree_uses_the_daemons_project(monkeypatch, tmp_path, own, project,
-                                                        shell):
-    main, tree = tmp_path / "main", tmp_path / "tree"
-    (tree / "research/eval").mkdir(parents=True)
-    main.mkdir()
-    (main / ".env").write_text(
-        "GOOGLE_CLOUD_PROJECT=example-daemon\nTMUXRC_PORT=1\nTMUXRC_METRICS_LOG=state/log\n")
-    monkeypatch.setattr(evals, "_HERE", tree / "research/eval")
-    monkeypatch.setattr(evals.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(evals.subprocess, "run",
-                        lambda *_a, **_k: SimpleNamespace(stdout=f"{main}/.git\n"))
-    monkeypatch.setattr(evals.os, "environ", {"GOOGLE_CLOUD_PROJECT": own, **shell})
-    evals.use_daemon_google.__wrapped__()
-    log = f"{main}/state/log"
-    assert evals.os.environ == {"GOOGLE_CLOUD_PROJECT": project, "TMUXRC_METRICS_LOG": log}
-    assert metrics_log() == log  # read at each write, so the eval's calls go there too
-
-
-def _daemon_env(monkeypatch, tmp_path, env, second="", shell=None):
-    """What a script's environment holds once it took the daemon's, whose files these are."""
-    (tmp_path / "research/eval").mkdir(parents=True)
-    (tmp_path / ".env").write_text(env)
-    (tmp_path / ".config/tmux-rc").mkdir(parents=True)
-    (tmp_path / ".config/tmux-rc/openai.env").write_text(second)
-    monkeypatch.setattr(evals, "_HERE", tmp_path / "research/eval")
-    monkeypatch.setattr(evals.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(evals.os, "environ", {"PATH": "/usr/bin:/bin", **(shell or {})})
-    evals.use_daemon_google.__wrapped__()
-    return evals.os.environ
-
-
-@pytest.mark.parametrize(("shell", "log"), [({}, "/state/a"), ({"STATE_DIR": "/shell"}, "/shell")])
-def test_the_daemons_files_name_each_others_variables(monkeypatch, tmp_path, shell, log):
-    got = _daemon_env(monkeypatch, tmp_path, "STATE_DIR=/state/a\n",
-                      "TMUXRC_METRICS_LOG=${STATE_DIR}/llm.jsonl\n", shell)
-    assert got["TMUXRC_METRICS_LOG"] == f"{log}/llm.jsonl"
-    assert got.get("STATE_DIR") == shell.get("STATE_DIR")  # read, not kept
-
-
-def test_the_daemons_price_comes_only_with_its_model(monkeypatch, tmp_path):
-    env = "TMUXRC_GEMINI_MODEL=example-daemon\nTMUXRC_IN_PER_M=1\nTMUXRC_OUT_PER_M=2\n"
-    got = _daemon_env(monkeypatch, tmp_path / "a", env)
-    assert (got["TMUXRC_GEMINI_MODEL"], got["TMUXRC_IN_PER_M"]) == ("example-daemon", "1")
-    got = _daemon_env(monkeypatch, tmp_path / "b", env, shell={"TMUXRC_GEMINI_MODEL": "other"})
-    assert got["TMUXRC_GEMINI_MODEL"] == "other"
-    assert "TMUXRC_IN_PER_M" not in got
-    got = _daemon_env(monkeypatch, tmp_path / "c", env + "TMUXRC_LLM_API=openai\n")
-    assert got["TMUXRC_GEMINI_MODEL"] == "example-daemon"  # its price is its endpoint's
-    assert "TMUXRC_IN_PER_M" not in got
-
-
-def test_without_git_no_root_env_is_the_daemons(monkeypatch, tmp_path):
-    def no_git(*_a, **_k):
-        raise FileNotFoundError
-    read = []
-    monkeypatch.setattr(evals.subprocess, "run", no_git)
-    monkeypatch.setattr(evals, "_HERE", tmp_path / "research/eval")
-    monkeypatch.setattr(evals, "dotenv_path", lambda: tmp_path / "config/.env")
-    monkeypatch.setattr(evals.Path, "exists", lambda self: str(self) == "/.env")
-    monkeypatch.setattr(evals, "load_dotenv", read.append)
-    monkeypatch.setattr(evals.os, "environ", {})
-    evals.use_daemon_google.__wrapped__()
-    assert read[0] == tmp_path / "config/.env"
+@pytest.mark.parametrize(("env", "google", "missing"), [
+    ({}, True, "GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY and TMUXRC_METRICS_LOG"),
+    ({"GEMINI_API_KEY": "k"}, True, "TMUXRC_METRICS_LOG"),
+    ({"GOOGLE_CLOUD_PROJECT": " ", "TMUXRC_METRICS_LOG": "log"}, True,
+     "GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY"),
+    ({"TMUXRC_METRICS_LOG": "log"}, False, None),
+    ({"GOOGLE_CLOUD_PROJECT": "example-project", "TMUXRC_METRICS_LOG": "log"}, True, None)])
+def test_an_eval_names_who_pays_and_its_log_or_stops(monkeypatch, tmp_path, env, google, missing):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(evals.os, "environ", dict(env))
+    if missing:
+        with pytest.raises(SystemExit, match=f"set {missing}:"):
+            evals.require_eval_env(google=google)
+        return
+    evals.require_eval_env(google=google)
+    assert evals.os.environ == {**env, "TMUXRC_METRICS_LOG": str(tmp_path / "log")}
+    assert metrics_log() == str(tmp_path / "log")  # read at each write, so the calls go there
 
 
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):

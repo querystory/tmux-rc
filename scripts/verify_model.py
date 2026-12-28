@@ -24,15 +24,9 @@ from __future__ import annotations
 import argparse
 import os
 
-from dotenv import find_dotenv, load_dotenv
-
-from research.eval import use_daemon_google
-
-load_dotenv(find_dotenv(usecwd=True))  # GOOGLE_CLOUD_PROJECT + ADC, as the daemon does
-use_daemon_google()  # in a worktree too, and its metrics log
-
-from openbus import llm, tmux  # noqa: E402  (after .env, so llm reads a populated env)
-from openbus.classify import classify  # noqa: E402
+from openbus import llm, tmux
+from openbus.classify import classify
+from research.eval import require_eval_env
 
 # (label, foreground process, pane capture, predicate on the result dict). Captures are
 # dim-MARKED exactly as the watcher sends them, so the placeholder case exercises the real
@@ -78,6 +72,7 @@ def main() -> int:
     ap.add_argument("--live", action="store_true",
                     help="also classify the current tmux panes as a real-world sanity pass")
     args = ap.parse_args()
+    require_eval_env()
     if args.model:
         os.environ["TMUXRC_GEMINI_MODEL"] = args.model
     # Read AFTER the override — llm._MODEL is import-time, so report what will actually run.

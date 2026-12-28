@@ -324,15 +324,30 @@ their rendered completion state.
 Stopped provider errors use their visible error text as the headline, not obsolete
 progress from before the failure.
 
-No setup on a machine that runs the daemon, in a worktree too: an eval takes the daemon's
-Google project or key from its `.env` unless the environment names one. Don't export another
-project: evals would bill to it, where nobody looks for them.
+Evals spend money, so the environment must say who pays and where each call is logged:
 
-Every call is in the daemon's metrics log as `eval`, with the model it used, and every
-Live Mode replay as `eval-live`, so `make llm-costs` shows what evals cost; that includes
-`python -m research.eval.report`, whose calls would otherwise count as the daemon's `report`.
-A script of your own gets both by calling `research.eval.use_daemon_google()` before it
-imports `openbus.llm` (which reads the daemon's model and price once), then `llm.classify_text`.
+```
+GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file> python -m research.eval
+```
+
+- `GOOGLE_CLOUD_PROJECT` (with Google ADC; `VERTEX_AI_REGION_GEMINI` optional) or
+  `GEMINI_API_KEY`: who the calls bill to. A Live Mode replay of a non-Gemini model needs
+  its provider's key instead (from `~/.config/tmux-rc/openai.env`, as the daemon reads it).
+- `TMUXRC_METRICS_LOG`: the file each call is appended to, as `eval` (a Live Mode replay:
+  `eval-live`) with its model, tokens and cost. A relative path is from where you run.
+  `make llm-costs ARGS="--log <file>"` prices it.
+- Prices are the model's list price in `openbus/llm.py`, unless you set
+  `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M`.
+
+A run missing either of the first two stops before any call and names what to set.
+
+No eval reads a `.env`, the daemon's or any other. Why: a fallback to the daemon's `.env`
+quietly billed evals to whatever project it names and wrote them into the daemon's own
+metrics log, where they read as the daemon's spend. An agent also must not load that file,
+since it holds the daemon's secrets. Naming all of it in the command keeps the cost
+visible where it is spent. `python -m research.eval.report`'s calls count as `eval`, not
+the daemon's `report`. A script of your own gets the same check by calling
+`research.eval.require_eval_env()` before its first call, then `llm.classify_text`.
 
 ## Live Mode replay (`research/eval/live/`)
 

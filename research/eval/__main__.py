@@ -9,8 +9,8 @@ sample fails (so it's CI-usable and A/B-usable).
     python -m research.eval --repeat 3              # each sample 3 times, scored by majority
     python -m research.eval --jobs 1                # one sample at a time
 
-Runs on the daemon's own Google project or key unless the environment names another, and
-its calls are in the daemon's metrics log as `eval` — see research/eval/README.md.
+Needs GOOGLE_CLOUD_PROJECT (or GEMINI_API_KEY) and TMUXRC_METRICS_LOG in the environment,
+where its calls are logged as `eval`; it reads no .env — see research/eval/README.md.
 """
 
 from __future__ import annotations
@@ -23,10 +23,10 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from itertools import islice
 from pathlib import Path
 
-from . import use_daemon_google
+from . import require_eval_env
 
-if __name__ == "__main__":  # before openbus.llm reads the daemon's model and price, once
-    use_daemon_google()
+if __name__ == "__main__":  # before spending, name who pays and where it is logged
+    require_eval_env()
 
 from openbus import llm
 from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
