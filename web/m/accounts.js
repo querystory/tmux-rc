@@ -226,7 +226,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     let step = null; // { provider, start } while the account step shows
     const here = (provider) => signedIn().filter((p) => p.provider === provider && dirOn(p, machine()));
     const choose = (provider) => here(provider).length > 1;
-    const sole = (provider) => { const [p, ...more] = here(provider); return p && !more.length && p !== defaultOf(select.value, provider, machine()) ? dirOn(p, machine()) : undefined; };
+    // Another machine's one signed-in account, where a window there would not start on it anyway:
+    // this machine's own launches keep inheriting their session's environment.
+    const sole = (provider) => { const m = machine(), [p, ...more] = here(provider); return m && p && !more.length && p !== defaultOf(select.value, provider, m) ? dirOn(p, m) : undefined; };
     const paint = () => {
       const session = select.value;
       if (step && !choose(step.provider)) step = null; // a refresh left it one account there: the agents again
@@ -260,15 +262,17 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     box.onchange = async (e) => {
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
-      try { await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? dirOn(byDir(picks[provider]), machine()) : "", provider }); } catch { notice("The session default could not be set.", 6000); }
-      delete picks[provider]; await refresh(); paint();
+      try { // saved, the step shows the new default; refused, the pick stays
+        await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? dirOn(byDir(picks[provider]), machine()) : "", provider });
+        delete picks[provider];
+      } catch { notice("The session default could not be set.", 6000); }
+      await refresh(); paint();
     };
     // Another session (or New session…) is a fresh choice: its default, and the agents again.
     select.addEventListener("change", () => { for (const o of [picks, sent]) for (const k of Object.keys(o)) delete o[k]; back(); }, { signal: done.signal });
     choices.before(box); paint();
     return {
-      // The dir as the machine it opens on knows it: the pick, else its one signed-in account
-      // where that is not what a window there starts on anyway.
+      // The dir as the machine it opens on knows it: the pick, else (sole) a peer's lone account.
       account: (provider) => sent[provider] ?? sole(provider),
       // An agent picked: its account step when it has several accounts there, else straight to start.
       pick: (provider, start) => { delete sent[provider]; if (!choose(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },

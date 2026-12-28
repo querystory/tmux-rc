@@ -265,7 +265,9 @@ def test_fetch_asks_each_online_peer_and_drops_a_failure():
         if request.url.host == "gpu.test":
             return httpx.Response(500)
         if request.url.host == "odd.test":  # answers, but nothing the merges can read
-            return httpx.Response(200, json={"profiles": [{**profile("/x", "X", ["id"])}]})
+            return httpx.Response(200, json={"profiles": [profile("/x", "X", ["id"])]}
+                                  if request.url.path == "/api/accounts"
+                                  else {"accounts": [{"provider": "agy", "family": []}]})
         return httpx.Response(200, json={"profiles": [], "asked": request.url.path,
                                          "past": request.url.params.get("past")})
     fleet = peers.Fleet(peers.parse("lab=http://lab.test:1 gpu=http://gpu.test:1 "
@@ -275,6 +277,7 @@ def test_fetch_asks_each_online_peer_and_drops_a_failure():
         p.state = STATE
     assert asyncio.run(fleet.fetch("/api/usage", past=3)) == {
         "lab": {"profiles": [], "asked": "/api/usage", "past": "3"}}
+    assert list(asyncio.run(fleet.fetch("/api/accounts"))) == ["lab"]
 
 
 def test_usage_is_one_meter_per_login():

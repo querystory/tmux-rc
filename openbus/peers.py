@@ -138,7 +138,10 @@ def _well_formed(doc) -> bool:
                     and all(isinstance(p.get(k), t) for k, t in PROFILE.items())
                     and _strings(p["panes"], p.get("same_as", [])) for p in profiles)
             and all(isinstance(r, dict) and isinstance(r.get("provider"), str)
+                    and isinstance(r.get("family"), str | None)
+                    and isinstance(r.get("name"), str | None)
                     and isinstance(r.get("windows", []), list)
+                    and all(isinstance(w, dict) for w in r.get("windows", []))
                     and _strings(r.get("dirs", []), r.get("panes", [])) for r in rows)
             and all(isinstance(v, dict) for v in sessions.values()))
 
