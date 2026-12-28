@@ -93,6 +93,11 @@ def _parse(parts, model: str | None = None) -> dict:
             "latency": latency, "cost": cost, "unpriced": unpriced}
 
 
+def _price(cost: float, unpriced: bool) -> str:
+    """Per 1k calls; a model with no known price shows as such, never as a cheap $0."""
+    return "unpriced" if unpriced else f"${cost * 1000:.3f}"
+
+
 def _load_sample_text(path: Path) -> str:
     """Pull the pane text from a saved sample: a plain `.txt` capture, or a JSON with a
     top-level "pane_text" (an OTel-captured, already-assembled payload). Exits with a
@@ -130,8 +135,7 @@ def _bench_models(sample: Path, models: list[str | None], repeat: int) -> None:
 
         med_lat, cost = med("latency"), med("cost")
         itok, otok = round(med("in")), round(med("out"))
-        # A model with no known price shows as such, never as a cheap $0.
-        price = "unpriced" if any(r["unpriced"] for r in runs) else f"${cost * 1000:.3f}"
+        price = _price(cost, any(r["unpriced"] for r in runs))
         summary.append((name, itok, otok, med_lat, price))
         print(f"===== {name}  ({itok} in / {otok} out tok · "
               f"median {med_lat:.2f}s over {repeat} · {price}/1k) =====")
@@ -213,7 +217,7 @@ def main() -> None:
         m = _parse(parts)
         rows.append((name, m))
         print(f"===== {name}  ({m['in']} in / {m['out']} out tok · "
-              f"{m['latency']:.1f}s · ${m['cost'] * 1000:.3f}/1k calls) =====")
+              f"{m['latency']:.1f}s · {_price(m['cost'], m['unpriced'])}/1k calls) =====")
         print(json.dumps(m["json"], indent=2, ensure_ascii=False))
         print()
     print("===== SUMMARY =====")
@@ -221,7 +225,7 @@ def main() -> None:
     for name, m in rows:
         print(
             f"{name:12} {m['in']:>6} {m['out']:>5} "
-            f"{m['latency']:>7.1f}s {m['cost'] * 1000:>10.3f}"
+            f"{m['latency']:>7.1f}s {_price(m['cost'], m['unpriced']):>10}"
         )
 
 

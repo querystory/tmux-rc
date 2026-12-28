@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from research.eval import require_eval_env
 from scripts import digest
 
 # Advice only code may give, and only through its gates: the words a model's sentence would
@@ -76,7 +77,8 @@ def main(folder: Path) -> None:
                        for name in ("facts.json", "baseline.json"))
     base = {**baseline, **digest.lay(baseline, facts)}
     seed = folder / "themes.json"  # optional: the registry the model starts from
-    (ask, usage), start = digest.model(), time.time()
+    require_eval_env()
+    (ask, usage), start = digest.model(kind="eval"), time.time()
     reg = json.loads(seed.read_text()) if seed.exists() else {}
     first, model = (digest.build(facts, reg, ask) for _ in range(2))
     result = score(model, base, first)

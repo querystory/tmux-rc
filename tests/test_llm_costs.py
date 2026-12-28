@@ -257,9 +257,10 @@ def test_a_replay_loads_no_env_file():
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-def test_the_digest_takes_only_its_own_stated_rates(monkeypatch):
+def test_the_digest_takes_only_its_own_stated_rates_and_its_eval_no_env(monkeypatch):
     from scripts import digest
-    monkeypatch.setattr(digest, "load_dotenv", lambda *_a: None)
+    read = []
+    monkeypatch.setattr(digest, "load_dotenv", read.append)
     monkeypatch.setattr(llm, "_IN_PER_M", 1.0)  # the parser's pin, not the digest's
     monkeypatch.setattr(llm, "_OUT_PER_M", 1.5)
     monkeypatch.setenv("TMUXRC_GEMINI_MODEL", "")
@@ -271,11 +272,12 @@ def test_the_digest_takes_only_its_own_stated_rates(monkeypatch):
     def digest_rates(**entry):
         monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([
             {"label": "x", "model": "example-digest", "backend": "vertex-chat", **entry}]))
-        digest.model()
+        digest.model(kind="eval")
         return llm._IN_PER_M, llm._OUT_PER_M
     assert digest_rates() == (None, None)  # Gemini 2.5's guess is no price of its own
     assert digest_rates(rates={"text_in": 2}) == (2, None)
     assert digest_rates(backend="anthropic", rates={"text_in": 7, "text_out": 9}) == (None, None)
+    assert not read  # an eval of the digest reads no .env
 
 
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):
