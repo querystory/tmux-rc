@@ -80,8 +80,8 @@ where a send leaves the daemon:
   window is: refused once, the model reads the whole message to the user and asks, and the
   same text goes once they have spoken. The brackets are the model's words beside the
   user's, and the user decided those wait for their yes; the rule is the bracket pair
-  itself, not a reading of the words, and a relay of their words alone goes at once (to a
-  long-idle window the idle check asks first, so such a relay can take two yeses);
+  itself, not a reading of the words, and a relay of their words alone goes at once. A
+  bracketed relay to a long-idle window can take two yeses: the idle check asks first;
 - every refusal, hold or cancel puts a one-line note on the phone ("Not sent to docs:
   one window per request"), because the voice may not say so: GPT-Live's stays quiet
   while its backend retries.
