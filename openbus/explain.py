@@ -51,11 +51,12 @@ def build(f: dict) -> dict | None:
             return None
         text, trimmed = read
         out = _ask(f"explain:{f['repo'].lower()}#{f['number']}", "explain_prompt.txt", text,
-                  "what", "how", kind="explain")
+                  "what", "how", kind="explain", tap=True)
     if not out:
         return None
     def said(key: str) -> list[str]:
         got = out.get(key)
+        got = [got] if isinstance(got, str) else got  # one bullet, given bare
         return [str(x)[:300] for x in got][:6] if isinstance(got, list) else []
     return {"at": f["at"], "what": str(out["what"])[:300], "how": said("how"),
             "risks": said("risks"), "trimmed": trimmed}

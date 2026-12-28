@@ -717,9 +717,9 @@ def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monke
                            "tests/test_plan.py": "t\n" * 500, "poetry.lock": "pinned\n"})
     world.pane(1, 2)
     world.look()
-    asked, answers = [], [{"what": "Beds water themselves.", "how": ["`water` runs daily."],
-                           "risks": "not a list"}]
-    monkeypatch.setattr(report.llm, "classify_text",
+    asked, answers = [], [{"what": "Beds water themselves.", "how": "`water` runs daily.",
+                           "risks": 3}]
+    monkeypatch.setattr(report.llm, "ask",
                         lambda _s, text, **how: asked.append((text, how["kind"])) or answers[0])
     def get(n=1, at=None):
         at = at or (world.board.found(REPO, n) or {"at": ""})["at"]
