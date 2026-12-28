@@ -646,9 +646,10 @@ approved a card they read as the reopen, and the model then described work the p
   another. Unseen lines have their own budget, so they never push a visible turn out.
   A GPT-Live voice session takes the same transcript, into its backend's instructions
   (its backend has no turn to put it in front of), before it reads the next turn; the
-  voice delegates a "repeat that" it has no record of. The log row saying it was handed
-  back appears only once the daemon says it took it: Gemini and OpenAI Realtime voice
-  sessions start fresh, and a marker there would claim a memory they lack.
+  voice delegates a "repeat that" it has no record of. The "passing the conversation above
+  back" row appears only once the daemon has queued or written it, which is not the
+  provider's receipt: Gemini and OpenAI Realtime voice sessions start fresh, and a marker
+  there would claim a memory they lack.
 - What a bare "yes" agrees to is the chat model's reading, not a word list's. A list of
   agreement words and a question-mark test once refused such turns in code; they judged
   meaning with rules (every new phrasing was a new pattern) and were removed. The consent
