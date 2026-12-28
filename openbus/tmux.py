@@ -1994,8 +1994,9 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     the frame a phone painted is always gone by the time its tap arrives. What must not
     change is the row under the finger, trailing spaces included, and what it answers: a
     "Yes" that kept its place under "Delete draft 1?" is not one under "Delete draft 2?".
-    A line wrapped in from history reads longer on the phone than its screen row, so it is
-    refused, as is a tap on history above a blank screen. The row as the phone shows it
+    A line wrapped in from history reads longer on the phone than its screen row, so a tap
+    on it or on the rows of text below it is refused, as is a tap on history above a blank
+    screen. The row as the phone shows it
     (`expected_shown`, links as their label) must also read as tmux shows it, or its
     columns are not tmux's: a Markdown link printed as text, say, shows shorter on the
     phone. A tab opened before this daemon names only its frame (`expected_frame`), which
@@ -2035,11 +2036,12 @@ def click(pane_id: str, from_bottom: int, col: int, *,
         else:
             plain = [_ANSI.sub("", _materialize_links(r)) for r in rows]
             top = row  # the rows with text running up to the tapped one, which may go on
-            while top > 1 and plain[top - 2].strip(" "):  # above the screen if they start it,
-                top -= 1  # even from inside a line wrapped in from history
+            while top > 1 and plain[top - 2].strip(" "):  # above the screen if they start it
+                top -= 1
             seen = "\n".join(plain[top - 1:row])
             fresh = expected_text is not None and _ANSI.sub("", tapped) == expected_shown and (
-                expected_text == seen or (top == 1 and expected_text.endswith(seen)))
+                expected_text == seen
+                or (top == 1 and f"\n{expected_text}".endswith(f"\n{seen}")))
         if not fresh:
             return False
         # tmux cannot atomically compare output and inject input.

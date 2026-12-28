@@ -179,6 +179,7 @@ def test_a_tap_naming_no_row_and_no_frame_sends_nothing(monkeypatch):
 
 @pytest.mark.parametrize(("seen", "sends"), [
     ("Delete draft 1?\n[Yes] [No]", False),  # the same buttons, answering another question
+    ("Undelete draft 2?\n[Yes] [No]", False),  # the screen holds only the end of a longer first row
     ("Delete draft 2?\n[Yes] [No]", True),
     ("Drafts:\nDelete draft 2?\n[Yes] [No]", True),  # its text goes on above the screen
 ])
@@ -198,15 +199,16 @@ def test_repaint_elsewhere_does_not_stop_the_click(monkeypatch):
     assert report(sent[0]) == "\x1b[<0;6;3M\x1b[<0;6;3m"
 
 
-def test_line_wrapped_in_from_history_is_refused_but_not_the_row_below(monkeypatch):
+def test_line_wrapped_in_from_history_is_refused_with_the_text_below_it(monkeypatch):
     # The phone joins the history piece to the screen's first row; tmux shows only the row,
-    # so its columns differ. The row below is the same on both, its text above too.
-    sent = fake_tmux(monkeypatch, "> rest\nmenu\n")
-    assert not T.click("%1", from_bottom=1, col=1, expected_pid="1234",
-                       expected_text="> history > rest", expected_shown="> history > rest")
-    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234",
-                   expected_text="> history > rest\nmenu", expected_shown="menu")
-    assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
+    # which could as well be a shorter line. Past a blank row, a tap counts again.
+    sent = fake_tmux(monkeypatch, "> rest\nmenu\n\nok\n")
+    for from_bottom, seen in ((3, "> history > rest"), (2, "> history > rest\nmenu")):
+        assert not T.click("%1", from_bottom=from_bottom, col=1, expected_pid="1234",
+                           expected_text=seen, expected_shown=seen.split("\n")[-1])
+    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text="ok",
+                   expected_shown="ok")
+    assert report(sent[0]) == "\x1b[<0;1;4M\x1b[<0;1;4m"
 
 
 def test_empty_live_frame_can_click_first_visible_row(monkeypatch):
