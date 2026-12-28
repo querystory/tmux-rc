@@ -469,6 +469,22 @@ CASES = [
         {"sent": ["2"], "selected": 1, "notes": []},
     ),
     (
+        # The digit redraws the list with the marker on another row: no Enter goes to it,
+        # and the arrows bring the marker back to the tapped row first.
+        "a digit that lands the marker elsewhere is corrected by the arrows",
+        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
+         "reads": True, "stray_digit": 1},
+        "two", 1,
+        {"sent": ["2", "Up", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        "a numbered picker with no select key sends nothing",
+        {"options": SIX, "selected": 1, "numbered": True, "keymap": {"next": "Down"},
+         "reads": True},
+        "two", 1,
+        {"sent": [], "selected": 1, "notes": 1},
+    ),
+    (
         # Unnumbered: a misread first frame sends one wrong move, and the next parse's
         # reading re-anchors the walk, which comes back to the row.
         "a misread anchor is corrected by the next frame's reading",
@@ -591,8 +607,10 @@ function fake(spec) {{
         return STALE;
       }}
       const ok = deliver(t);
-      // A numbered picker: the row's digit moves the highlight onto it.
-      if (ok && spec.numbered && !spec.dead_digits) p.selected = Number(t) - 1;
+      // A numbered picker: the row's digit moves the highlight onto it (`stray_digit`
+      // rows past it: a redraw that is not the digit's work).
+      const lands = Number(t) - 1 + (spec.stray_digit || 0);
+      if (ok && spec.numbered && !spec.dead_digits) p.selected = lands;
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}

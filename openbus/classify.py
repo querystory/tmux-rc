@@ -915,6 +915,23 @@ def _drawn_row(line: str) -> tuple[bool, str]:
     return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip()
 
 
+def _numbered_rows(shown: list[tuple[bool, str]]) -> dict[int, tuple[bool, str]]:
+    """The `_drawn_row`s opening on a number ("3. Dark"), by number: whether the marker is
+    on the row, and its text after the number with the rows it wraps onto (up to a blank
+    row, a marker or the next number), spaces folded."""
+    found, last = {}, None
+    for marked, row in shown:
+        num, _, rest = row.partition(". ")
+        if num.isascii() and num.isdigit():
+            last = int(num)
+            found[last] = [marked, rest]
+        elif last is not None and row and not marked:
+            found[last][1] += " " + row
+        else:
+            last = None
+    return {n: (marked, " ".join(text.split())) for n, (marked, text) in found.items()}
+
+
 def _holds(row: str, label, rows: list) -> bool:
     """Whether a drawn row (its "N. " number dropped or kept) is the model's `label`: it
     holds the label, or the label wraps past its end (and the row is no other row whole;
@@ -1572,16 +1589,16 @@ def classify(  # noqa: PLR0913
         shown = [_drawn_row(r) for r in tail.split("\n")]
         pointer = next((s for m, s in shown if m), None)
         rows = rows if isinstance(rows, list) else []
-        # Every row drawn whole behind its own number, the number opening its row ("11."
-        # is no row 1): the walk presses a row's digit instead of counting moves from
-        # `selected` (a cursor list keeps its digits only where a digit moves the highlight,
-        # or does nothing), and checks the digit's work against the marker's row number.
+        # Every row drawn behind its own number, each label opening its own numbered row
+        # (wrapping onto the rows under it): the walk presses a row's digit instead of
+        # counting moves from `selected` (a cursor list keeps its digits only where a digit
+        # moves the highlight, or does nothing), and checks the digit's work against the
+        # row the marker is on (`pointed`).
+        drawn = _numbered_rows(shown)
         numbered = bool(rows) and all(
-            _quoted(r, tail) and any(s.startswith(f"{i}. ") and _holds(s, r, rows)
-                                               for _, s in shown)
-            for i, r in enumerate(rows, 1))
-        num = (pointer or "").partition(". ")[0]
-        pointed = int(num) - 1 if numbered and num.isdigit() and 0 < int(num) <= len(rows) else None
+            isinstance(r, str) and (label := " ".join(r.removeprefix(f"{i}. ").split()))
+            and i in drawn and drawn[i][1].startswith(label) for i, r in enumerate(rows, 1))
+        pointed = next((i for i in range(len(rows)) if drawn[i + 1][0]), None) if numbered else None
         marked = (type(selected) is int and 0 <= selected < len(rows)
                   and _quoted(rows[selected], visible)
                   and (pointer is None or (selected == pointed if numbered

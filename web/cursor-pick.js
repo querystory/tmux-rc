@@ -179,11 +179,11 @@ const typable = (text) => !/[\x00-\x1f\x7f]/.test(text);
 // Same rows, same order — i.e. the list has not renumbered under us.
 const sameRows = (a, b) => a.length === b.length && a.every((row, i) => row === b[i]);
 
-async function walk(io, targetText, targetIndex) {
-  // The rows as of the previous pass. A long picker shows a WINDOW onto its list and
-  // scrolls it as the highlight leaves the edge, so the options array can renumber between
-  // two passes of this loop — see the identity check below for why that matters.
-  let rows = null;
+async function walk(io, targetText, targetIndex, rows = null) {
+  // `rows`: the list as of the previous pass (or as jump() last checked the index against).
+  // A long picker shows a WINDOW onto its list and scrolls it as the highlight leaves the
+  // edge, so the options array can renumber between two passes of this loop — see the
+  // identity check below for why that matters.
   // One pass more than the budget, because the budget counts MOVES and the arrival check
   // runs before each one: a row exactly CURSOR_MAX_STEPS away is reached by the last move,
   // and without a final check-only pass the loop spends its whole budget arriving and then
@@ -298,9 +298,9 @@ export async function pickCursorRow(io, targetText, targetIndex) {
 // moves the highlight straight onto it in Codex, and Enter commits, so no move is counted
 // from `selected`, the model's reading of where the highlight is, which a row tagged
 // "(current)" pulls off the real one. Enter goes only to a screen whose ›/❯ marker is on
-// the row (`pointed`, the marker row's number, read by classify), so a redraw that is not
-// the digit's work never commits. Resolves like walk(), or to the tapped row's index on the
-// latest frame where the arrow walk should take over (no marker on the row, or row 10+).
+// the row (`pointed`, read by classify), so a redraw that is not the digit's work never
+// commits. Resolves like walk(), or to { index, rows }: the tapped row on the latest list,
+// for the arrow walk to take over from (no marker on the row, no digit, row 10 and on).
 async function jump(io, text, index) {
   let rows = null, before = io.parsedAt(), stale = 0;
   // The tapped row on `q`: by index while the rows have not moved under it, else by text.
@@ -314,19 +314,24 @@ async function jump(io, text, index) {
   for (let digit = true; ;) {
     const q = picker(io), row = q ? find(q) : -1;
     if (row < 0) return false; // gone, or two rows now wear its text: never a coin flip
-    const select = bindings(q).select;
+    const select = bindings(q).select, arrows = { index: row, rows };
+    if (!select || q.numbered !== true) return arrows;
     if (q.pointed !== row) {
-      if (!digit || row > 8 || !select) return row;
+      if (!digit || row > 8) return arrows;
       before = io.parsedAt();
       const sent = await io.sendText(String(row + 1), q);
       if (sent === STALE) { if (await retry()) continue; return false; }
       if (!sent) return false;
-      // No screen read back: the digit committed, if the picker is gone.
-      if (sent.picker === null) { await waitForFrame(io, before, () => false); return !picker(io); }
-      if (sent.picker === q.picker) return row; // dropped (Antigravity ignores digits)
+      // No picker read back: the digit committed only if a newer parse shows it gone (a
+      // pane left or closed reads no parse at all).
+      if (sent.picker === null) {
+        await waitForFrame(io, before, () => false);
+        return io.parsedAt() > before && !picker(io);
+      }
+      if (sent.picker === q.picker) return arrows; // dropped (Antigravity ignores digits)
       // A frame of the screen it changed, then the marker must say it is on the row.
       const redrawn = (f) => f.picker !== q.picker;
-      if (!(await waitForFrame(io, before, redrawn))) return picker(io) ? row : false;
+      if (!(await waitForFrame(io, before, redrawn))) return picker(io) ? arrows : false;
       digit = false;
       await sleep(ARM_MS);
       continue;
@@ -339,19 +344,20 @@ async function jump(io, text, index) {
 }
 
 async function pick(io, targetText, targetIndex) {
+  let seen = null; // the rows the tapped index was last checked against
   if (picker(io)?.numbered === true) {
     const jumped = await jump(io, targetText, targetIndex);
-    if (typeof jumped !== "number") {
+    if (!jumped?.rows) {
       if (jumped === false) io.note(STUCK);
       return jumped;
     }
-    targetIndex = jumped;
+    ({ index: targetIndex, rows: seen } = jumped);
   }
   const first = picker(io), sole = first ? soleIndex(first.options, targetText) : -1;
   const far = sole >= 0 && bindings(first).search && typable(targetText)
     && !(Math.abs(sole - anchor(first)) <= NEAR);
   // Each walk's answer stands unless it is false: null, an ignored select, is final too.
-  const walked = !far && await walk(io, targetText, targetIndex);
+  const walked = !far && await walk(io, targetText, targetIndex, seen);
   if (walked !== false) return walked;
   // Fallback: the widget's own search box. It needs BOTH bindings advertised — typing
   // filters the list but does not commit it, so the obvious shortcut of appending Enter
