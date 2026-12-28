@@ -387,6 +387,18 @@ def _same_ask(held: tuple, same: tuple, same_screen: bool) -> bool:
     return held[:4] == same[:4] and (same_screen or held[4] == same[4])
 
 
+def _ask(question: dict):
+    """The restatement, or None when it only repeats the prompt (its spacing tidied, as the
+    classifier tidies an ask's): the model drops and restores such an ask between reads,
+    so it would make each read a new ask. A menu approval's ask is what verifies it
+    (PushManager.evaluate): it always counts."""
+    ask = question.get("ask")
+    if str(ask).split() != str(question.get("prompt")).split() or (
+            question.get("answer_style") == "menu" and is_approval(question)):
+        return ask
+    return None
+
+
 def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
     question = pane.get("question") if isinstance(pane.get("question"), dict) else None
     value = {
@@ -406,13 +418,7 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         "items": question.get("items") if question else None,
         "subject": question.get("subject") if question else None,
         # The body is the restatement: one that arrives late (a retried call) re-notifies.
-        # An ask that only repeats the prompt is the same body, and the model drops and
-        # restores such an ask between reads: hashed as itself, each read was a new ask.
-        # (A raw prompt keeps the terminal's padding, which the ask and the body trim.)
-        # A menu approval's ask is what verifies it (evaluate): it always counts.
-        "ask": question.get("ask") if question and (
-            str(question.get("ask")).strip() != str(question.get("prompt")).strip()
-            or (question.get("answer_style") == "menu" and is_approval(question))) else None,
+        "ask": _ask(question or {}),
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
     # other question's digest moves.
@@ -933,8 +939,8 @@ class PushManager:
             items = (question or {}).get("items") or []
             # str(): raw model fields are unvalidated, and one bad headline must not stall
             # every pane's notifications.
-            lines = [str((question or {}).get("ask") or (question or {}).get(
-                "prompt") or pane.get("headline") or "Needs your attention").strip(), *items]
+            lines = [_ask(question or {}) or (question or {}).get(
+                "prompt") or pane.get("headline") or "Needs your attention", *items]
             if (subject := (question or {}).get("subject")) and (
                     len("\n".join(map(str, lines))) + len(str(subject)) < PUSH_BODY_MAX):
                 lines.insert(1, subject)
