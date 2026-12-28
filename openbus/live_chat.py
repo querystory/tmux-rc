@@ -18,8 +18,8 @@ import contextlib
 import json
 import logging
 from asyncio import Queue
+from bisect import bisect_left
 from collections import deque
-from itertools import accumulate
 
 from . import llm
 from .live_providers import Event, LiveModel, Split, ToolCall, Unreachable, tools
@@ -74,32 +74,39 @@ _RESTORED = ("[Restored conversation] This session reconnected and lost its hist
 CAUTION_RESTORED = "The chat reconnected and its context was restored: check this is what you meant"
 
 
+def _line(row) -> str:  # quoted, so no row's text can close the block and speak outside it
+    return f"{_RESTORED_ROLES[row['role']]}: " + json.dumps(row["text"], ensure_ascii=False)
+
+
 def restored(rows) -> tuple[str, int]:
     """The client's transcript (its rows, one per tool call among them) as quoted context, ""
     for none, and how many rows it kept: malformed ones are dropped."""
     rows = [r for r in rows[-RESTORED_ROWS:] if isinstance(r, dict)
             and str(r.get("role")) in _RESTORED_ROLES and isinstance(r.get("text"), str)
             ] if isinstance(rows, list) else []
-    def joined():  # quoted, so no row's text can close the block and speak outside it
-        return "\n".join(f"{_RESTORED_ROLES[r['role']]}: "
-                         + json.dumps(r["text"], ensure_ascii=False) for r in rows)
     # Over the cap tool lines go first (every turn is still on the phone), then the oldest
-    # turn's head, a row at a time, so the recent tail survives and each kept row stays quoted.
-    tools, cut = [r for r in rows if r["role"] == "tool"], ""
-    while (excess := len(joined()) - RESTORED_CHARS) > 0:
-        if tools:
-            rows.remove(tools.pop(0))
-            continue
-        cut, old = "(earlier turns omitted)\n", rows[0]["text"]
-        # the shortest head whose quoted size covers the excess (a newline quotes as two)
-        sizes = accumulate(len(json.dumps(c, ensure_ascii=False)) - 2 for c in old)
-        head = next((i + 1 for i, n in enumerate(sizes) if n >= excess), len(old))
-        if head < len(old) or len(rows) == 1:
-            rows[0] = {**rows[0], "text": old[head:]}
-        else:
-            rows.pop(0)
-    text = cut + joined()
-    return (_RESTORED.format(text) if rows else ""), len(rows)
+    # turns; the oldest left keeps its longest tail that fits, quoted. Each row is measured
+    # once and the tail found by bisection: this runs on the event loop.
+    kept = [(r, _line(r)) for r in rows]
+    total, cut = sum(len(line) + 1 for _, line in kept), ""
+    for pair in [p for p in kept if p[0]["role"] == "tool"]:
+        if total <= RESTORED_CHARS:
+            break
+        kept.remove(pair)
+        total -= len(pair[1]) + 1
+    while total > RESTORED_CHARS:
+        cut = "(earlier turns omitted)\n"
+        (r, line), fit = kept[0], len(kept[0][1]) - (total - RESTORED_CHARS)
+        if len(kept) == 1 or fit > len(_line({**r, "text": ""})):
+            text = r["text"]
+            head = bisect_left(range(len(text) + 1), -fit,  # quoted size falls as k grows
+                               key=lambda k: -len(_line({**r, "text": text[k:]})))
+            kept[0] = (r, _line({**r, "text": text[head:]}))
+            break
+        kept.pop(0)
+        total -= len(line) + 1
+    text = cut + "\n".join(line for _, line in kept)
+    return (_RESTORED.format(text) if kept else ""), len(kept)
 
 
 class _Chat:
