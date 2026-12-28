@@ -52,6 +52,7 @@ from .tmux import (
 
 logger = logging.getLogger(__name__)
 INPUT_ROWS = 40  # an agent's status under its input never runs taller than this
+BOX_DRAWING = {chr(c) for c in range(0x2500, 0x2580)} | {" "}  # an input box's rules
 
 # Cheap fast-path only (NOT semantic parsing): a bare shell prompt at the tail lets the
 # watcher/fallback call an obviously-idle shell "idle" without an LLM call.
@@ -1369,10 +1370,17 @@ def place_input(card: dict, text: str, pane: str) -> bool:
     # Beside a side panel the phone draws rows the read does not see: no count fits both.
     if not (key := card.pop("input_row", None)) or SIDE_PANEL in text:
         return True
-    rows = [_row_key(r, pane) for r in _visible(text).split("\n") if r.strip()][-INPUT_ROWS:][::-1]
-    if key not in rows:
+    rows = [r.strip() for r in _visible(text).split("\n")]
+    filled = [i for i, r in enumerate(rows) if r][-INPUT_ROWS:]
+    at = [i for i in filled if _row_key(rows[i], pane) == key]
+    if not at:
         return False
-    if below := rows.index(key):
+    # A draft wraps onto the rows under its first: they run to the blank row or box rule that
+    # closes the input, and the fold goes under the last of them.
+    end = at[-1]
+    while end + 1 < len(rows) and rows[end + 1] and not set(rows[end + 1]) <= BOX_DRAWING:
+        end += 1
+    if below := sum(map(bool, rows[end + 1:])):
         card.update(input_row=key, input_below=below)
     return True
 

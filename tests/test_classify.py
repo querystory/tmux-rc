@@ -2342,6 +2342,12 @@ def test_input_row_becomes_the_rows_under_it_where_it_is_on_screen():
     r = classify(_pane("claude"), screen.replace("on main", "on\u2028main"),
                  _llm({"tool": "claude", "activity": "idle", "input_row": "❯ draft"}))
     assert r.get("input_below") == 3
+    # A draft wrapped over rows rests on its last one, whichever of them the model names.
+    wrapped = screen.replace("│ ❯ draft │", "❯ a long\n  draft")
+    for said in ("❯ a long", "draft"):
+        r = classify(_pane("claude"), wrapped, _llm({"tool": "claude", "activity": "idle",
+                                                      "input_row": said}))
+        assert r.get("input_below") == 3, said
     # A quote the model mangled (half an emoji) is no match, and the card stands.
     r = classify(_pane("claude"), "❯ ?\n" + screen, _llm({"tool": "claude", "activity": "idle",
                                                           "input_row": "❯ \ud83d"}))

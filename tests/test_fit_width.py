@@ -194,11 +194,11 @@ def test_endpoint_audits(pane, monkeypatch):
 @pytest.fixture
 def app(pane, monkeypatch, tmp_path):
     """An app alone in its window that lays out at the window's width, as agent TUIs do (a
-    rule as wide as the screen, text folded to it), redraws on resize, and prints something
-    new on SIGUSR1. Yields a watcher on it, counting parses."""
+    rule as wide as the screen, a blank row, text folded to it), redraws on resize, and
+    prints something new on SIGUSR1. Yields a watcher on it, counting parses."""
     script = tmp_path / "app.sh"
     script.write_text(
-        "draw() { clear; printf '\u2500%.0s' $(seq $(tput cols)); echo;"
+        "draw() { clear; printf '\u2500%.0s' $(seq $(tput cols)); echo; echo;"
         " echo 'the release ships on thursday once the checkout service passes its load"
         " test and the docs are published' | fold -s -w $(tput cols); }\n"
         "trap draw WINCH; trap 'echo Ship it now?' USR1; draw\n"
