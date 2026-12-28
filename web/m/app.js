@@ -1009,14 +1009,14 @@ function viewerFrame(href, title) {
   if (hash) frame.name = hash; // read before its first draw (scripts/mock/harness.js); its src stays the page opened
   frame.addEventListener("load", tellScratch); frame.addEventListener("load", loadRecent); // the visit is in by its load
   $("viewer-form").before(frame); paintViewerForm(); // its Quote chip is the old document's
-  viewerVersion = null; paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
+  viewerVersion = viewerWhen = null; text($("viewer-when"), ""); paintUpdate(false); checkUpdate(); // its own version, asked as it loads: an edit meanwhile is an update
 }
 // Back at the page opened, whose composer a page navigated to had put away.
 const reloadViewer = () => { const { src, title } = viewer.querySelector("iframe"); viewerFrame(src, title); if (!viewerTo) findMaker(src); };
 // The page open changed on disk (its folder's version, GET /api/scratch/{name}/version, asked
 // every 5s while it is seen): the bar says "Update available", a tap on it reloads the page,
 // and with Auto-reload checked (remembered on this device) the page reloads at once.
-let viewerVersion = null;
+let viewerVersion = null, viewerWhen = null; // and when its files changed last, both of the page shown
 $("viewer-auto").checked = stored("tmuxrc-scratch-auto-reload") === "1";
 function paintUpdate(available) {
   if (available && $("viewer-auto").checked) return reloadViewer();
@@ -1046,10 +1046,9 @@ async function checkUpdate() {
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
   if (!version) return; // no answer
   paintPublish(answer);
-  if (!$("viewer-reload").hidden) return; // an update already shown
-  if (viewerVersion !== null && version !== viewerVersion) return paintUpdate(true);
-  viewerVersion = version; // the page shown, so its age, as its gallery card says it (an old daemon's says none)
-  if (frame.loads < 2) text($("viewer-when"), answer.updated ? `Updated ${ago(answer.updated)}` : "");
+  if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else [viewerVersion, viewerWhen] = [version, answer.updated];
+  // The page shown's age, as its gallery card says it, kept counting while an update waits (an old daemon's says none).
+  if (frame.loads < 2) text($("viewer-when"), Number.isFinite(viewerWhen) ? `Updated ${ago(viewerWhen)}` : "");
 }
 setInterval(checkUpdate, 5000);
 // The viewer's Publish, where the host publishes (the answer's `publishing`): the gallery's own
@@ -1082,7 +1081,7 @@ $("viewer-auto").onchange = () => {
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
-  $("viewer-out").href = out; text($("viewer-when"), ""); paintUpdating({ version: true }); paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
+  $("viewer-out").href = out; paintUpdating({ version: true }); paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
