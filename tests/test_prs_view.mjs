@@ -361,7 +361,7 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
   } finally { await demo.close(); }
 });
 
-test("with anything outstanding, Merge anyway lists it above and sends what the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+test("with anything outstanding, Merge anyway lists it above and sends a plain merge", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
     const sent = []; // the demo answers sends without a daemon: what reached it
@@ -381,7 +381,7 @@ test("with anything outstanding, Merge anyway lists it above and sends what the 
     assert.match(await line.locator(".pr-finding[open]").textContent(), /units it reserved stay held.*the thread on GitHub/);
     assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
     await line.getByRole("button", { name: "Merge anyway" }).click();
-    const override = /merge https:\S*\/409 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is/;
+    const override = /merge https:\S*\/409(?![\w ])/; // nothing after the URL
     assert.match(await page.textContent("#send-what"), override);
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.deepEqual(sent, []); // nothing goes before the sheet's Send

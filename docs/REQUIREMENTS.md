@@ -66,7 +66,7 @@ resilient to UI wording changes. Regexes should be at most a cheap fast-path for
 hot loop (change detection / obvious idle), NEVER the source of truth for parsing agent
 UI. Before adding any more UI-specific detection: move parsing into the LLM schema.
 Paused here on 2026-07-14 for that redesign; prompt changes now go through the eval
-harness described in [AGENTS.md](https://github.com/querystory/tmux-rc/blob/main/AGENTS.md#classifier--prompt-changes).
+harness described in [AGENTS.md](https://github.com/querystory/tmux-rc/blob/main/AGENTS.md#parser).
 
 ## Activity narrative
 - [x] **Accumulated activity log** (e7edfdd). Events accumulate client-side per-pane

@@ -1,239 +1,116 @@
 # AGENTS.md — working conventions for tmux-rc
 
-Conventions for AI agents (and humans) working in this repo. The philosophy notes in the
-harness/session prompt still apply (minimize LOC, DRY, KISS, why-focused docs); this file
-captures repo-specific workflow that isn't obvious from the code.
+Repo-specific rules for AI agents (and humans). The harness's own philosophy still applies:
+minimize LOC, DRY, KISS, docs that explain why.
 
 ## This repository is public
 
-Everything committed here is readable by anyone, forever. Agents see the user's private
-work all day; none of it belongs in this repo.
+Everything committed here is readable by anyone, forever; the user's private work never goes in.
 
-- **Test fixtures, eval samples (`research/eval/samples`), demo data and screenshots are
-  invented from scratch.** Renaming or redacting a real capture is not sanitizing: its
-  shape, wording and details still describe the private work it came from. Rebuild only
-  the structure that triggers the bug, around an unrelated invented topic, as short as it
-  can be. `tests/test_public_data.py` rejects the usual tells (identity and credential
-  shapes, provenance words like "real capture", an oversized capture), but it is no proof.
-- **Never commit** session transcripts, the user's prompts, costs or usage, product or
-  client details, internal hostnames, or anything copied from a real pane, log, or private
-  repo.
-- **Before every push, read your own added lines for real content.** A local pre-push hook
-  may block a push for private terms; never bypass it. Rewrite the content and tell the
-  user what it caught.
+- **Fixtures, eval samples (`research/eval/samples`), demo data and screenshots are invented
+  from scratch.** Redacting or renaming a real capture is not sanitizing: rebuild only the
+  structure that triggers the bug, around an unrelated topic, as short as it can be.
+  `tests/test_public_data.py` catches the usual tells but is no proof.
+- **Never commit** transcripts, the user's prompts, costs or usage, product or client
+  details, internal hostnames, or anything copied from a real pane, log or private repo.
+- **Before every push, read your added lines for real content.** Never bypass the pre-push
+  hook; rewrite what it catches.
 
 ## The repo root is the live deploy — and it is always the integration branch
 
-The daemon is a systemd `--user` unit (`tmux-rc.service`, installed by `make install-units`)
-whose `WorkingDirectory` is the repo root. The root is checked out **detached at
-`origin/integration`**: `origin/main` plus **every open, non-draft PR** merged together.
-That merge is what the phone runs, so several in-flight PRs get field-tested at once
-without merging any of them prematurely, and two PRs that fight each other show up here
-before either lands.
+`tmux-rc.service` (`make install-units`) runs from the repo root, checked out **detached at
+`origin/integration`**: `origin/main` plus every open, non-draft PR merged together, so
+in-flight PRs are field-tested together and PRs that fight show up before either lands.
 
-- **Never `git checkout` / `switch` / `reset` in the root to try one PR.** That silently
-  drops every other PR under test. Try a single PR alone in its own worktree.
-- **To make a PR (or a new push to one) live, rebuild integration:** in a worktree, reset
-  the `integration` branch to `origin/main` and merge each open PR branch (`gh pr list`),
-  most conflict-prone last. Its history is disposable — rebuild from main rather than piling
-  merges on the old tip, or a PR that was dropped or reworked lingers in the merge. Resolve
-  conflicts in the merge commit only, never on the PR branch. `make test`, force-push
-  `integration`, then in the root `git checkout --detach origin/integration` and
-  `systemctl --user restart tmux-rc` (the unit runs with reload off, so nothing applies
-  until the restart). Leave a PR out only when its conflict is not mechanical, and say so —
-  its author fixes it against main.
-- **Integration is never merged to main.** PRs land one at a time, via review and the user's
-  explicit go.
-- **Never edit files in the root.** All changes go through worktrees cut from `origin/main`
-  (below); the root's only writes are the detached checkout and `.env`.
-- `.env` (gitignored) lives in the root. Provider API keys do **not**: they go in
-  `~/.config/tmux-rc/openai.env`, outside every checkout, so no worktree or commit can
-  carry one. Logs: `journalctl --user -fu tmux-rc`. `make dev` (auto-reload) is for iterating
-  in a worktree, never the root.
-- The live instance is reached through the tunnel client (`tmux-rc-tunnel.service`). A
-  momentary "no tunnel connected" is the relay's ~1h connection cap; the client reconnects
-  within ~1min.
-- To show the user a preview (mock, build, report), put it in a subfolder of the directory
-  `TMUXRC_SCRATCH_DIR` names (served at `/scratch/<folder>/`) rather than starting a server
-  or tunnel; see `docs/scratch.md`. A UI mock is variants of the real app in the shared
-  harness (`make mock`, `make mock-check`; `docs/deploy/previews.md`, "Mocks"), never a
-  hand-built page, and the decision it leads to is recorded in `docs/design/`.
-
-## Develop in worktrees, off main
-
-Each change gets a clean worktree cut from `origin/main`
-(`git worktree add ../tmux-rc-wt/<name> -b <branch> origin/main`, a sibling of the
-checkout). Stacking PRs on a
-non-main base has repeatedly caused merge pain (features silently reverted when the base
-squash-merges) — prefer branching off main and merging main in, over stacking.
+- **Never edit files, `checkout`, `switch` or `reset` in the root.** Its only writes are the
+  rebuild's detached checkout and `.env`. Try one PR alone in its own worktree.
+- **Every change gets its own worktree off main:**
+  `git worktree add --no-track .claude/worktrees/<name> -b <branch> origin/main`, then
+  `git push -u origin <branch>`. Merge main in rather than stacking on another PR.
+- **Rebuild integration to make a PR live:** in a worktree, reset `integration` to
+  `origin/main` and merge each open PR (`gh pr list`), most conflict-prone last, resolving
+  conflicts in the merge commit only. `make test`, force-push `integration` (the only branch
+  ever force-pushed), then in the root `git checkout --detach origin/integration` and one
+  `systemctl --user restart tmux-rc` per batch. Leave out only a PR whose conflict is not
+  mechanical.
+- **Integration is never merged to main.** PRs land one at a time, on the user's word.
+- Provider API keys go in `~/.config/tmux-rc/openai.env`, never `.env` or a checkout.
+  Logs: `journalctl --user -fu tmux-rc`. `make dev` is for worktrees, never the root. A
+  brief "no tunnel connected" is the relay's hourly reconnect.
+- Previews go in a `TMUXRC_SCRATCH_DIR` subfolder (`docs/scratch.md`), not a new server.
+  A UI mock is variants of the real app (`make mock`; `docs/deploy/previews.md`), and its
+  decision goes in `docs/design/`.
 
 ## Never kill the user's tmux server
 
-Agents run inside the user's tmux, so every `tmux` command inherits `$TMUX` and targets
-the user's live server. `$TMUX` beats `TMUX_TMPDIR`, so setting `TMUX_TMPDIR` alone
-isolates nothing. On 2026-09-30 an agent cleaning up a throwaway demo ran
-`TMUX_TMPDIR=... tmux kill-server`; it hit the user's main server and 47 panes (Claude,
-Codex, shells) had to be restored from transcripts.
+Every `tmux` command inherits `$TMUX` and hits the user's live server (`TMUX_TMPDIR` does not
+override it); one `kill-server` once took down 47 agent panes.
 
-- Never run `tmux kill-server` or `tmux kill-session`, for any reason. Close a throwaway
-  window or pane only by the exact id you created.
-- A test server isolates every command, cleanup included, with `env -u TMUX tmux -L <unique-socket>`
-  or an explicit `-S <path>` (as `tests/test_capture_viewport.py` and `tests/test_live_history.py` do).
-- A user-level Claude Code hook (`scripts/agent_guard.py`) blocks the unsafe forms, but
-  the rule holds where it isn't installed.
+- Never run `tmux kill-server` or `kill-session`. Close a test window or pane by the id you created.
+- Isolate a test server, cleanup included, with `env -u TMUX tmux -L <unique-socket>` or `-S <path>`.
 
-## Machine setup lives outside the repo: check it
-
-Some rules here are enforced by user-level Claude Code hooks (the guard above, which also
-refuses edits and branch moves in the live root) and agent-history's index needs its own
-hooks. They live in `~/.claude/settings.json`, which no checkout carries, so a second
-machine silently has none of them. `make doctor` reports what this host lacks. Run it at
-the start of work on a host you haven't checked, and before relying on a guard. If it
-reports anything, tell the user and offer `make install-agent-hooks` (it edits their
-settings, so ask first). When you document a new hook or per-host step, add it to
-`scripts/agent_hooks.py` so `doctor` checks it too. A rule that exists only in a doc on
-one machine is the failure this section is for.
+`make doctor` shows the host hooks this repo relies on (`scripts/agent_guard.py` enforces the
+rules above; agent-history needs its own); `make install-agent-hooks` installs them. A new
+per-host step goes in `scripts/agent_hooks.py` so `doctor` checks it.
 
 ## Review before merge
 
-No PR merges with unaddressed review comments. Review the diff with whatever reviewer your
-setup has, rerun until it comes back clean, resolve every thread, then mark the PR ready.
-Merge only on the user's explicit word.
+Review until clean, resolve every thread, mark the PR ready, and merge only on the user's word.
+Then do one cut pass and review it until clean: fold the rounds' special cases into one rule,
+merge their tests, drop prose that repeats the code, keep every caught bug fixed. Brief an
+agent with the user's own words, quoted, plus where to look.
 
-**Once review is clean, do one cut pass, then review the cut until clean.** Rounds find real
-bugs, but each fix arrives as its own special case and its own test. Fold those into one
-simpler rule, merge the tests, and drop prose that repeats the code; every bug review caught
-stays fixed. A tiny change extends an existing test.
-
-**Brief an agent with the user's own words**, quoted, plus where to look. An idea of yours
-goes back to the user as one line; it does not go in the brief.
-
-## A PR description opens with what the user will notice
-
-Its first paragraph is one plain sentence of what changes for the person using the app, with no
-jargon or internal names; headings, stacking notes and the why come after it. The PR view shows
-that sentence under the title, so it is what the user decides on.
+A PR description opens with one plain sentence of what changes for the person using the app;
+the PR view shows it under the title.
 
 ## Contributors' PRs land as theirs
 
-We want contributions, so a teammate's or outside contributor's PR merges as their own PR,
-under their name, once review is clean and the user says go. Anything we want on top
-(renames, a toggle, polish) goes in a follow-up PR after theirs lands, never in a
-superseding PR that copies their commit in: co-author credit inside our squash is not
-their PR merging, and since the repo only squash-merges, a superseded PR can never be
-marked merged afterwards. If their fork blocks maintainer edits, or the PR needs fixes we
-cannot push, ask them on the PR (with thanks) and tell the user rather than routing around
-them. Either way, thank them on their PR.
+A teammate's or outside contributor's PR merges as their own PR once review is clean and the
+user says go; our additions follow in a separate PR, never a superseding one (the repo
+squash-merges, so a superseded PR can never show as merged). If we cannot push fixes to it,
+ask them on the PR. Either way, thank them there.
 
 ## UI iconography: no emoji — inline Lucide icons
 
-Never use emoji glyphs (🎙 ⌨ 📎 ☀ …) as UI chrome (buttons, badges, menus, toggles).
-Emoji render as platform-colored bitmaps: they ignore `currentColor` so they can't
-theme (glaring since light mode), they clash with the chrome, and they look different
-on every device.
-
-Instead, use the inline Lucide icons in `web/m/app.js`: the `LUCIDE` path map +
-`licon(name, size)` helper emit stroke-`currentColor` SVGs that theme for free and
-render identically everywhere. To add an
-icon, copy its path data from lucide.dev into the map — **inline only, never a CDN or
-external fetch** (the app stays self-contained behind IAP). Static buttons ship empty
-in `web/m/index.html` and get their icon injected at boot.
-
-Emoji in *content* (terminal captures, transcripts, pane text) is data, not chrome —
-pass it through untouched.
+**No emoji as chrome** (buttons, badges, menus): they ignore `currentColor` and differ per
+device. Use the inline Lucide icons in `web/m/app.js` (`LUCIDE` map, `licon(name, size)`),
+path data copied in, never a CDN. Emoji in content (pane text) passes through untouched.
 
 ## UI screenshots: the demo fleet, never the live one
 
-Screenshots of the live daemon show real session names, paths, PR numbers and costs, and
-the README carried exactly that until it was regenerated. Every screenshot that leaves
-this machine — README, docs, a PR body — comes from the demo fleet instead
-(`scripts/demo_fleet.py`): an invented organisation with every pane state the UI draws, a
-seeded month of chart history, and a browser clock started at one fixed instant.
+Every screenshot that leaves this machine comes from the demo fleet (`scripts/demo_fleet.py`),
+an invented organisation served by `scripts/demo_server.py`: the daemon's own app with tmux
+unplugged, so a changed route breaks loudly instead of a mock drifting.
 
-It is served by `scripts/demo_server.py`, which is the daemon's own FastAPI app with the
-watcher, history database and tmux seam swapped out, rather than a separate mock of the
-API. That is deliberate: a hand-written mock drifts from the real routes and silently
-stops showing what users see, while this one breaks loudly when a route changes shape.
-Mutations answer `{"ok": true}` without running (but for Scratch's and PR holds' own temp
-copies), and tmux is unplugged, so it can never reach a real pane.
+- `make screenshots` refreshes the images in `docs/img/`; only those are committed.
+- `make screenshots-diff` (default `BASE=origin/main`) shoots both sides on one machine and
+  diffs them. CI posts that diff on every PR touching `web/`; say in the PR body which
+  changes are intended.
+- `tests/test_demo_fleet.py` rejects anything private-looking; keep demo data fictional, URLs
+  under `example-org`.
 
-- `make screenshots` shoots the set in `scripts/screenshots.mjs` into `.screenshots/` and
-  refreshes the README and website (`website-*`) images in `docs/img/`. Only those are
-  committed; the rest exist to be diffed, and committing them would make every UI PR churn
-  binary files.
-- `make screenshots-diff` (default `BASE=origin/main`) shoots the base and this tree with
-  the same fleet and writes per-shot diff images plus `summary.md`, whose image table
-  links the PNGs relative to itself. A pixel counts as changed only if no pixel next to it
-  in the other shot explains it, so antialiasing jitter doesn't register; a shot under
-  0.05% is marked as noise and counts as unchanged.
-- **CI posts that diff on every PR touching `web/`** (`.github/workflows/screenshots.yml`):
-  one comment, updated in place on each push, with the changed-% table and base/head/diff
-  images of the shots that moved. The images live on `refs/screenshots/pr-<N>`, one commit
-  replaced each run and linked by its SHA: a ref outside `refs/heads` is never cloned, so
-  the shots don't bloat anyone's checkout. Fork PRs get the table and the artifact but no
-  comment, since their token cannot push. A changed shot never fails the build, a shot that fails to render does.
-  The comment is not the review: read it, and **say in the PR body which changes are
-  intended**, so an unintended one stands out to the reviewer.
-- Same tree, same machine gives the same bytes. Across machines fonts differ, so compare
-  shots from one machine; that is why the diff tool, and CI, shoot both sides in one run.
-- `tests/test_demo_fleet.py` fails on anything in the fleet that looks private (home
-  paths, real project names, emails, tokens). Add new demo data freely, but keep it
-  fictional and keep URLs under `example-org`.
+## Tests and lint
 
-## Tests
+`make test` runs pytest and `node --test tests/*.mjs`; `make test PYTEST_PARALLEL=` runs
+pytest serially. `make lint` (ruff, `select = ["ALL"]` with a reasoned ignore list in
+`pyproject.toml`) must be clean; `make fmt` applies the safe fixes. A rule you turn off
+carries its reason on its line.
 
-`make test` runs `pytest -q -n auto --maxprocesses 6 tests/` and `node --test tests/*.mjs`
-(browser-side modules under Node, against real DOM shapes); the rest of the UI is verified live
-on the phone. `make test PYTEST_PARALLEL=` runs pytest one test at a time.
-
-## Python lint
-
-`make lint` runs ruff over the whole tree; `make fmt` is the same rules with the safe
-fixes applied. Both must be clean before a PR goes up. The ruleset lives in
-`pyproject.toml` and is shared with our other Python codebase so one style covers both.
-
-It is `select = ["ALL"]` plus a curated ignore list, rather than a short opt-in list, so
-that a rule ruff adds later shows up and gets an explicit decision instead of silently
-never running. Every entry in that list carries its reason on the same line; if you turn
-one off, say why there.
-
-Two conventions worth knowing before you hit them:
-
-- **No mid-file imports in `openbus/`** (PLC0415). An import inside a function is a real
-  decision — deferring a slow or optional dependency — so it needs a `# noqa: PLC0415`,
-  and the reason has to be findable: either on the noqa itself or in the surrounding
-  comment or docstring (deferring `google.genai`, ~0.9s to import, is the canonical case).
-  An import that is merely far from the top of the file is a bug: hoist it. Test and
-  script files are exempt, so a single case can keep its import next to the code that
-  needs it.
-- **`ruff format` is not used**, and `make fmt` does not run it. The hand-aligned constant
-  tables and short guard ladders in this repo are deliberate, and reflowing them would
-  bury real diffs under whitespace churn.
-
-Complexity rules (C901, PLR0911/0912/0915) are off: dozens of functions exceed them
-(`uv run ruff check --select C901,PLR0911,PLR0912,PLR0915 openbus docs-site` lists them),
-and that refactor belongs in its own PRs rather than inside a lint change. Issue #205
-tracks turning them back on.
-
-## Classifier / prompt changes
-
-Any change to `openbus/parser_prompt.txt` or the classifier logic (`openbus/classify.py`)
-MUST be validated with the prompt-eval harness and MUST add or update a case in
-`research/eval/samples/` covering the behavior being fixed or changed — a prompt/classifier
-fix without a matching eval case is incomplete. Run `python -m research.eval` (all samples
-must pass); for a prompt edit, A/B it with `python -m research.eval --prompt <candidate>`
-to confirm the fix without regressing other cases. See `research/eval/README.md` for the
-scoring model, adding a sample, and `--model`/`--prompt`.
+- No mid-file imports in `openbus/` (PLC0415) unless deferring a slow or optional dependency,
+  with the reason findable at the `# noqa: PLC0415`. Tests and scripts are exempt.
+- `ruff format` is not used: the hand-aligned tables are deliberate.
+- Complexity rules are off until issue #205.
 
 ## Parser
 
-An LLM reads each pane and decides what it means: whether the agent is working or waiting,
-which questions, options and offers it shows, and the headline. Keep every such judgement
-with the model. A regex on terminal wording (spinners, banners, "finished" lines, prompts)
-breaks silently the day Claude Code or Codex rephrase their UI, and code that reclassifies
-the model's answer fights it with a rule that cannot tell asking from mentioning. When the
-parser gets a pane wrong, fix `openbus/parser_prompt.txt` with the smallest change that
-says what the model should do, and prove it on three runs of the full eval. Code is limited
-to plumbing (capture, ANSI, process detection) and evidence gates that check what the
-model names is really on screen. `tests/test_regex_ratchet.py` holds the regex count in
-`openbus/` to a baseline that only goes down; raising it is a diff a reviewer must accept.
+An LLM reads each pane and decides what it means (working or waiting, questions, options,
+offers, headline); every such judgement stays with the model. A regex on terminal wording
+breaks the day an agent rephrases its UI, and code that reclassifies the model's answer
+cannot tell asking from mentioning. Code is plumbing (capture, ANSI, process detection) and
+evidence gates that check what the model names is on screen.
+
+When the parser gets a pane wrong (or `openbus/classify.py` changes), make the smallest change to `openbus/parser_prompt.txt`
+that says what to do, add or update a case in `research/eval/samples/`, and pass
+`python -m research.eval` on three full runs (A/B with `--prompt <candidate>`; see
+`research/eval/README.md`). `tests/test_regex_ratchet.py` holds the `openbus/` regex count
+to a baseline that only goes down.
