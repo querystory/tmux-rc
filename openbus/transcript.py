@@ -524,7 +524,8 @@ def _alone(text: str, number: str) -> bool:
         end = at + len(number)
         if ((_ends(text, end) or (before[-1:] == "#" and text[end:end + 1] == "/"))
                 and not (before[-1:] and (before[-1] in _WORD or before[-1].isdigit()))
-                and not (before[-1:] in (".", ":", "/") and before[:1].isdigit())):
+                and not (before[-1:] in (".", ":", "/") and before[:1].isdigit())
+                and not text[:at].endswith("/issues/")):  # an issue, not a PR
             return True
         at = text.find(number, at + 1)
     return False

@@ -240,7 +240,7 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     path.parent.mkdir(parents=True)
     for text in ("commit 9f418ac", "41800 rows", "port 1418", "v0.418", "418.5 ms", "bed_418",
                  "id 59152646-418f-4930", "id 5915-418-4930", "12:418:07", "at 07:418", "12/418",
-                 "example-org/garden#418.2", "\uff14418",
+                 "example-org/garden#418.2", "\uff14418", "https://github.com/acme/x/issues/418",
                  "\u201c9418\u201d", "u201c418"):
         path.unlink(missing_ok=True)  # each a file of its own: none is read from an offset
         transcript._named.clear()
