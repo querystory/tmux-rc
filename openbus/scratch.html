@@ -37,7 +37,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
   #cards:not(.list, .c1) article { padding: 8px 10px; gap: 2px; }
   #cards:not(.list, .c1) .thumb { margin: -8px -10px 4px; }
   #cards:not(.list, .c1) h2 { font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } #cards.c3:not(.list) h2 { font-size: 13px; -webkit-line-clamp: 1; }
-  #cards.c3:not(.list) .badge { top: 4px; left: 4px; } #cards.c3:not(.list) .badge:is(.working, .quiet) { padding: 3px; font-size: 0; } #cards.c3:not(.list) .badge::before { margin: 0; } /* a dot, its words still read out; Update stopped keeps them */
+  #cards.c3:not(.list) .badge { top: 4px; left: 4px; white-space: normal; } #cards.c3:not(.list) .badge:is(.working, .quiet) { padding: 3px; font-size: 0; } #cards.c3:not(.list) .badge::before { margin: 0; } /* a dot, its words still read out; Update stopped keeps them */
   #cards:not(.list, .c1) article > :not(.thumb, h2, .muted, .failed), #cards.c3:not(.list) .muted { display: none; } #cards:not(.list) .muted { font-size: 12px; } }
 #cards.list article > :not(.thumb) { grid-column: 2; max-width: 80ch; }
 /* The view toggle: a tinted track, the current view raised out of it; words only when wide. */
@@ -83,7 +83,7 @@ p { margin: 0; overflow-wrap: anywhere; }
 .archived #bar [data-act="archive"], :root:not(.archived) #bar :is([data-act="unarchive"], [data-act="delete"]), .selecting #select { display: none; }
 /* Publish and Unpublish, where publishing is configured (scratch_publish), for live folders. */
 :root:is(.archived, :not(.publishing)) #bar [data-act$="publish"] { display: none; }
-.selecting .find-row { position: static; } /* the bar of actions pins instead */
+@media (min-width: 600px) { .selecting .find-row { position: static; } } /* the bar of actions pins at the top instead (a phone's floats at the bottom) */
 .selecting article { position: relative; cursor: pointer; user-select: none; }
 .selecting article::after { content: ""; position: absolute; top: 20px; left: 20px; width: 26px; height: 26px; background: rgb(0 0 0 / .45); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 1px 3px rgb(0 0 0 / .4); }
 .selecting article.picked { outline: 2px solid var(--accent); outline-offset: -1px; }
