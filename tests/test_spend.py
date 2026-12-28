@@ -149,6 +149,7 @@ def test_a_headless_claude_run_counts_for_its_folder(tmp_path):
     assert totals(tmp_path) == {"cwd:/w/shed": 2.0, "c": 1.0}
 
 
-@pytest.mark.parametrize(("hours", "step"), [(1, 1), (5, 5), (168, 180), (720, 720), (9600, 1440)])
+@pytest.mark.parametrize(("hours", "step"),
+                         [(1, 1), (5, 5), (168, 180), (720, 720), (1800, 1440), (9600, 8640)])
 def test_buckets_are_round(hours, step):
     assert spend_module.bucket(hours * 60 * MINUTE) == step * MINUTE

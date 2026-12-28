@@ -130,9 +130,10 @@ SOURCES = {"claude": (transcripts, (b'"usage"', b'-title"'), claude),
 
 
 def bucket(span: int) -> int:
-    """A round step (ms) cutting this span into at most 75 bars a phone can tell apart, or days."""
+    """A round step (ms) cutting this span into at most 75 bars a phone can tell apart: a
+    round number of minutes, else whole days, so no range asked for can outgrow the bars."""
     return 60_000 * next((m for m in (1, 2, 5, 10, 15, 30, 60, 180, 360, 720)
-                          if span <= m * 75 * 60_000), 1440)
+                          if span <= m * 75 * 60_000), 1440 * -(-span // (1440 * 75 * 60_000)))
 
 
 class Spend:
