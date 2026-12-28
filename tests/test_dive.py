@@ -480,8 +480,10 @@ class Phone:
         return message
 
 
-def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
+@pytest.mark.parametrize("kinds", [("captions", "audio"), ("audio", "captions")])
+def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkeypatch, kinds):
     took = Phone.send_json
+    monkeypatch.setattr(Phone, "send_json", took)  # put back, however this ends
 
     async def main():
         first, second, other = Phone(), Phone(), Phone()
@@ -512,7 +514,7 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
             await line.changed.wait()
             raise WebSocketDisconnect(1006)
         second.send_json, Phone.send_json = cut, lambda *_: asyncio.Event().wait()
-        going = [asyncio.ensure_future(line.send_json({"type": t})) for t in ("captions", "audio")]
+        going = [asyncio.ensure_future(line.send_json({"type": t})) for t in kinds]
         await asyncio.sleep(0)
         stuck = asyncio.ensure_future(D.Line.rejoined(Phone(), "mine"))
         await asyncio.sleep(0)
@@ -520,7 +522,9 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
         assert await asyncio.wait_for(back, 1)
         back = asyncio.ensure_future(D.Line.rejoined(second, "mine"))
         await asyncio.wait_for(asyncio.gather(stuck, *going), 1)
-        assert "captions" in [m["type"] for m in second.got]
+        got = [m["type"] for m in second.got]
+        assert "captions" in got
+        assert ("audio" in got) == (kinds[0] != "audio")  # the sound cut off is stale
         # What it has not been told yet, an error above all, goes before the close.
         await line.telling.acquire()
         error = asyncio.ensure_future(line.send_json({"type": "error"}))
