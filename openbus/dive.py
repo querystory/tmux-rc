@@ -18,13 +18,13 @@ import time
 from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
-from urllib.parse import parse_qs, parse_qsl, urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
 from starlette.responses import JSONResponse
 from starlette.websockets import WebSocketDisconnect
 
-from . import live_providers
+from . import export, live_providers
 from .scratch_sidecars import _isolated, _shell, browser
 
 logger = logging.getLogger(__name__)
@@ -93,9 +93,8 @@ class Gate:
             if message["type"] == "http.disconnect":
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
-        try:  # after the one address part that says where it goes (peers.py)
-            fields = [*(("on machine", v) for k, v in parse_qsl(scope["query_string"].decode())
-                        if k == "machine"),
+        try:
+            fields = [*_asked_of(scope["query_string"].decode()),
                       *_fields(dict(scope["headers"]).get(b"content-type", b""), body)]
         except ValueError as e:
             return await answer({"detail": str(e)}, 400)
@@ -136,6 +135,15 @@ def _on_pane(path: str) -> tuple[str, str]:
     before, _, rest = path.partition("/api/panes/")
     pane, _, what = rest.partition("/")
     return ("", "") if before else (pane, what)
+
+
+def _asked_of(query: str) -> list[tuple[str, str]]:
+    """What an address says beside its path that a card must: the machine that will act, as
+    peers.py reads it, and what an export takes in, logins above all."""
+    said = parse_qs(query, keep_blank_values=True)
+    machine, parts = said.get("machine", [""])[-1], said.get("part", ())
+    return [*([("on machine", machine)] if machine else ()),
+            *(("with", export.PARTS[p][0]) for p in parts if p in export.PARTS)]
 
 
 def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
@@ -549,9 +557,12 @@ class Dive:
                 if held:  # what the step asked of the daemon, before anything that builds on it
                     ended, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
                     saved += sum(e.result() is None for e in ended)
-                    if why := ("waiting for the user to tap Allow or Cancel; what is on the card "
-                               "is not done yet" if waiting else next(filter(None, (
-                                   e.result() for e in held)), None)):
+                    if waiting:
+                        why = ("waiting for the user to tap Allow or Cancel; what is on the card "
+                               "is not done yet" if self.cards else "tmux-rc is still doing it")
+                    else:
+                        why = next(filter(None, (e.result() for e in held)), None)
+                    if why:
                         break
                     await self._settle()
             with suppress(StepError):

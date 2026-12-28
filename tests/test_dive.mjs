@@ -50,6 +50,12 @@ demoTest("a phone sees where Dive acts, answers its card, takes over with a fing
   assert.ok(await seen());
 
   say({ type: "dive_ask", id: "a", did: "Merge both", pane_id: "%48", words: "Merge both", request: "POST /x" });
+  say({ type: "dive_ask", id: "a", did: "Send", pane_id: "%48", words: "line\n".repeat(90), request: "POST /x" });
+  await page.waitForFunction(() => /line/.test(document.querySelector(".dive-ask").textContent));
+  await page.locator(".dive-ask").hover();
+  await page.mouse.wheel(0, 200); // reads on in a long card, and is no scroll of the desktop
+  await page.waitForFunction(() => document.querySelector(".dive-ask").scrollTop > 0);
+  assert.equal((await told("dive_hand", 0)).length, 0);
   await page.locator(".dive-ask").getByText("Cancel", { exact: true }).click();
   assert.deepEqual(await told("dive_answer"), [{ action: "dive_answer", id: "a", ok: false }]);
   assert.ok(await page.locator(".dive-ask").isHidden());

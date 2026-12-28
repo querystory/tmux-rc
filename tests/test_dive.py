@@ -71,6 +71,7 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
     ("the user did not allow it, so it was not done", {"status": "stopped", "steps_done": 1}),
     ("tmux-rc refused it (409)", {"status": "stopped", "steps_done": 1, "requests_done": 1}),
     ("", {"status": "stopped", "steps_done": 1}),  # no one has answered yet
+    ("tmux-rc is still doing it", {"status": "stopped", "steps_done": 1}),  # they have
     ("the app is still loading", {"status": "stopped", "steps_done": 1})])
 def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does):
     monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
@@ -81,13 +82,15 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
 
         async def step(_):
             if not dive.held:
-                looking = "still" in (ended or "")  # a look-up, which the send comes after
+                looking = "loading" in (ended or "")  # a look-up, which the send comes after
                 (dive.asked if looking else dive.held).append(
                     end := asyncio.get_running_loop().create_future())
                 if "409" in (ended or ""):  # and one that went through beside it
                     dive.held.append(beside := asyncio.get_running_loop().create_future())
                     beside.set_result(None)
-                if ended != "" and not looking:  # before the step has settled
+                if ended == "":
+                    dive.cards["a"] = {}, None
+                elif not looking and "still doing" not in (ended or ""):  # it has ended
                     end.set_result(ended)
 
         async def nothing(*_):
@@ -182,8 +185,12 @@ def test_a_card_says_what_the_request_carries():
         assert send("POST", "/api/panes/%3/send", **body).status_code == 403
         assert cards[0]["words"] == words
     send, cards = through(answer=False)
-    send("POST", "/api/sessions?machine=lab&code=s3cret", json={"cwd": "/x" * 300})
+    send("POST", "/api/sessions?machine=&machine=lab&code=s3cret", json={"cwd": "/x" * 300})
+    send("POST", "/api/sessions?machine=lab&machine=&code=s3cret", json={"cwd": "/x"})
+    send("GET", "/api/export?part=secrets&part=s3cret")
     assert cards[0]["words"].startswith("on machine: lab\ncwd: /x")
+    assert [c["words"] for c in cards[1:]] == ["cwd: /x", "with: Logins"]
+    assert "s3cret" not in str(cards)
     send, cards = through(answer=True)
     part = b'--a\r\nContent-Disposition: form-data; name="text"\r\n'
     for kind, content in (("x", b"--"), ("form-data; boundary=a", part + b"\r\nhi"),  # cut short
