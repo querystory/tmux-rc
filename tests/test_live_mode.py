@@ -1730,6 +1730,9 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     assert "if they asked for this send, end your reply with one yes-or-no" in refused["reason"]
     assert {"type": "transcript", "role": "note",
             "text": "Not sent to shell: one window per request"} in ws.sent
+    # A reconnect still knows which window refused, and that the next send went.
+    assert ws.tools[1].startswith("type_in_pane shell") and ws.tools[1].endswith(": rejected")
+    assert ws.tools[-1] == "type_in_pane shell · shell: sent"
     resume = _FC("resume_session", {"session_id": "s-1"})  # opens a window, typing nothing
     assert L._other_pane(meter, 1, resume) is None
     text = L._Meter("s", "a", P._DEFAULT[0], text=True)  # typed chat: each send has a card
