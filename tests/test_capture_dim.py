@@ -11,6 +11,7 @@ from openbus.tmux import (
     DIM_OPEN,
     PLACEHOLDER_CLOSE,
     PLACEHOLDER_OPEN,
+    VISIBLE_SCREEN,
     _mark_dim,
     _mark_placeholder,
     _materialize_links,
@@ -107,6 +108,9 @@ def test_final_close_lands_before_trailing_whitespace():
     # from capture_pane's trailing-\n rstrip and break the strip_dim roundtrip.
     raw = "\x1b[2mhint\x1b[0m   \n\n"
     assert _capture(raw) == "⟪dim⟫hint⟪/dim⟫   \n\n"
+    # Nor inside an empty screen's boundary, whose separators str.rstrip() counts as space:
+    # split, it left that screen's dim history passing for the screen.
+    assert _capture(f"\x1b[2mhint\n{VISIBLE_SCREEN}\n") == f"⟪dim⟫hint⟪/dim⟫\n{VISIBLE_SCREEN}\n"
 
 
 def test_strip_dim_roundtrips_to_plain_capture():
