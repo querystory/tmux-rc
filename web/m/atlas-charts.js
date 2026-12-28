@@ -89,7 +89,7 @@ const hideTips = event => charts.forEach(chart => chart.getDom().contains(event.
 // THE fleet chart: every surface (the split's strip and body, the dashboard, its small
 // multiples) is one of these. Stacked state bars, the trailing average of Running as a
 // purple line, the goal as a dashed one. `withAxis` adds axes, tooltip labels and zoom; without
-// it the chart is a sparkline. `update` takes rows of {t, n, source, ma}.
+// it the chart is a sparkline. `update` takes rows of {t, n, ma}.
 // `compact` (set on the api) draws an axis chart as a bare strip, for the dashboard's pinned Activity.
 export function fleetChart(withAxis) {
   const el = document.createElement('div');
@@ -158,7 +158,7 @@ export function fleetChart(withAxis) {
         formatter: items => {
           const row = rows[items[0]?.dataIndex];
           if (!row?.n) return 'No observation';
-          return [`${label(row.t)} · ${unit.toLowerCase()}`, row.source === 'logs' ? 'Reconstructed from logs' : 'Daemon snapshot',
+          return [`${label(row.t)} · ${unit.toLowerCase()}`, 'Daemon snapshot',
             ...items.filter(item => item.value[1] != null)
               .map(item => `${item.seriesName}: ${+item.value[1].toFixed(1)}`)].join('<br>');
         } },
@@ -188,7 +188,7 @@ export function fleetChart(withAxis) {
         name: states[i], type: 'bar', stack: 'panes', barMaxWidth: single ? 100 : undefined, barCategoryGap: '0%',
         itemStyle: { color: color(`--chart-s${i}`) }, emphasis: { focus: 'series' },
         label: { show: axis && rows.length < 8, formatter: p => p.value[1] > 0 ? p.value[1] : '', color: dark ? '#101312' : '#243142', fontWeight: 600 },
-        data: rows.map(r => r.n ? { value: [r.t, r.n[i]], itemStyle: { opacity: r.source === 'logs' ? 0.65 : 1 } } : [r.t, null]),
+        data: rows.map(r => [r.t, r.n ? r.n[i] : null]),
       })), { name: `${average} average`, type: 'line', z: 5, showSymbol: false, data: rows.map(r => [r.t, r.ma]),
         itemStyle: { color: purple }, lineStyle: { color: purple, width: axis ? 2.2 : 1.6 },
         markLine: goal ? { silent: true, symbol: 'none', data: [{ yAxis: goal }],

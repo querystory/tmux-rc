@@ -7,7 +7,8 @@ github_prs.csv ends its last row with a newline (csv's own), and one that doesn'
 half written.
 
 TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read while someone
-looks at the page, and for the titles the watcher puts on panes, and only once it has changed."""
+looks at the page, for the titles the watcher puts on panes and every five minutes for the merge
+nudge (merge_nudge.py), and only once it has changed."""
 from __future__ import annotations
 
 import csv
@@ -19,11 +20,12 @@ import threading
 import time
 from collections.abc import Iterator
 from datetime import datetime
-from functools import cache
+from functools import cache, lru_cache
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
-from . import accounts
+from . import accounts, scratch_markdown
 
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
@@ -102,6 +104,16 @@ def to_fix(text: str) -> bool:
             summaries.append((rest[:-2] if found and rest.endswith(").") else "", many))
     # Every count beside every marker must read clean: one that differs is not unambiguous.
     return not (summaries and all(_clean(*summary) for summary in summaries))
+
+
+def finding(text: str) -> dict | None:
+    """A review comment that is a qs-review finding: "**[P2] Its title**", then why. None for any
+    other comment."""
+    head, _, why = text.replace("\r\n", "\n").partition("\n")
+    level, _, title = head.removeprefix("**[").removesuffix("**").partition("] ")
+    if not (head.startswith("**[") and head.endswith("**") and level in (*LEVELS, "P3") and title):
+        return None
+    return {"level": level, "title": title[:200], "text": why.strip()[:2000]}
 
 
 def bot(login: str) -> bool:
@@ -262,6 +274,81 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
+def decided(body: str) -> list[str]:
+    """What the author chose without asking the user: the "- " lines under that heading, up to
+    the next. Agents write it in that fixed format (the shared agent rules), so it is read as
+    lines rather than rendered. A long one is cut and says so, as is a long list."""
+    rows, inside, fenced = [], False, False
+    for line in body.splitlines():
+        bare = line.strip()
+        fenced ^= bare.startswith("```")
+        if fenced or bare.startswith("```"):
+            continue
+        if bare.startswith("#") and bare.lstrip("#")[:1] in ("", " "):
+            inside = bare.lstrip("# ") == "Decided without asking"
+        elif inside and bare.startswith("- ") and (row := bare[2:].strip()):
+            rows.append(row[:299] + "…" if len(row) > 300 else row)
+    return rows[:10] + ([f"{len(rows) - 10} more in its description"] if len(rows) > 10 else [])
+
+
+class _Opening(HTMLParser):
+    """The text of a page's first paragraph that has some, outside quotes, folds, tables,
+    code blocks, callouts and footnote marks."""
+
+    # A div folds as a callout or footnotes, a sup as a footnote mark (another is a power, ^).
+    FOLDS = ("blockquote", "details", "table", "pre", "sup", "div")
+    # The tags whose start ends an open <p> (the HTML standard's list).
+    BLOCKS = frozenset((
+        "address", "article", "aside", "blockquote", "center", "dd", "details", "dialog", "dir",
+        "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
+        "h4", "h5", "h6", "header", "hgroup", "hr", "li", "listing", "main", "menu", "nav", "ol",
+        "p", "plaintext", "pre", "search", "section", "summary", "table", "ul", "xmp"))
+
+    def __init__(self):
+        super().__init__()
+        self.said, self.folds, self.inside, self.done = [], [], False, False
+        self.powers = []  # where each open sup's text starts in `said`, None for a hidden one
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.BLOCKS:
+            self.handle_endtag("p")
+        if tag in self.FOLDS:
+            got = {k: v or "" for k, v in attrs}
+            kinds = set(got.get("class", "").split())
+            self.folds.append({"div": bool({"admonition", "footnote"} & kinds),
+                               "sup": got.get("id", "").startswith("fnref")}.get(tag, True))
+        shown = self.inside and not any(self.folds)
+        if shown and tag in ("br", "sup"):
+            self.said.append(" " if tag == "br" else "^")
+        self.powers += [len(self.said) if shown else None] if tag == "sup" else []
+        self.inside = self.inside or (tag == "p" and not any(self.folds) and not self.done)
+
+    def handle_endtag(self, tag):
+        if tag in self.FOLDS and self.folds:
+            self.folds.pop()
+        if tag == "sup" and self.powers and (at := self.powers.pop()) is not None:  # 2^(n + 1)
+            power = "".join(self.said[at:])
+            self.said[at:] = [power if power.isalnum() else f"({power})"]
+        if tag == "p" and self.inside:  # one with no text (a screenshot) is passed over
+            self.inside, self.done = False, bool("".join(self.said).strip())
+
+    def handle_data(self, data):
+        if self.inside and not any(self.folds):
+            self.said.append(data)
+
+
+@lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
+def summary(body: str) -> str:
+    """A description's opening paragraph, the one sentence of what the user will notice
+    (AGENTS.md has each open so): rendered as scratch renders Markdown, GitHub's way,
+    and its first paragraph with text, so headings, comments, code, quotes and folds are
+    passed over. Rendered whole, off the export's lock (pull_requests.facts), so a link or
+    footnote defined at the end still reads as prose."""
+    opening = _Opening()
+    opening.feed(scratch_markdown.convert(body)[1])
+    return " ".join("".join(opening.said).split())[:300]
+
+
 def moved(comment: str) -> list[str]:
     """The screenshots CI says a pull request moved, the largest change first (a new or resized
     one is a whole one); [] when it moved none."""
@@ -311,6 +398,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
             prs[repo.lower(), int(r["pr_number"])] = {
                 "repo": repo, "number": int(r["pr_number"]), "title": r["pr_title"],
+                "body": r.get("pr_body") or "",  # an older export has none
                 "url": r["pr_url"], "state": r["pr_state"],
                 "author": r["pr_author"], "draft": r["pr_is_draft"] == "True",
                 "branch": r["pr_head_branch"], "base": r["pr_base_branch"],
@@ -320,7 +408,8 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                 "threads": None if int(total or 0) and not resolved
                 else int(total or 0) - int(resolved or 0),
                 "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
-                "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
+                "decision": r["pr_review_decision"] or None, "reviews": [], "findings": [],
+                "moved": None}
     # Activity names its repository without its owner; its link has both. Where it has no link,
     # a name two PRs of the export share is no one's: another's approval could make one Ready.
     by_name = {(repo.rpartition("/")[2], number): pr for (repo, number), pr in prs.items()
@@ -335,7 +424,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
             "repo_name", "parent_type", "parent_number", "event_type", "actor", "event_at",
             "detail", "text", "url"))
         for r in rows:
-            if r[event] not in ("reviewed", "commented") or r[kind] != "pr" \
+            if r[event] not in ("reviewed", "commented", "review_commented") or r[kind] != "pr" \
                     or not r[number].isdecimal():
                 continue
             n, full = int(r[number]), r[url].split("/")[3:5]
@@ -350,6 +439,10 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                 pr["reviews"].append({"who": r[actor], "said": r[detail], "at": when(r[stamp]),
                                       "round": round_, "impact": round_ and impact(r[text]),
                                       "fix": round_ and to_fix(r[text])})
+            elif r[event] == "review_commented":
+                if found := finding(r[text]):
+                    pr["findings"].append({**found, "who": r[actor], "at": when(r[stamp]),
+                                           "path": r[detail], "url": r[url]})
             elif bot(r[actor]) and r[text].startswith(CI_SHOTS):  # edited in place on a push
                 pr["moved"] = moved(r[text])
     for pr in prs.values():

@@ -2,16 +2,14 @@
 // place (and keeps its history mode), a modified or middle click is the browser's, a new tab on
 // the same view. Runs app.js's hashFor/inApp/paneLink and the row builders on a stub DOM.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import vm from "node:vm";
+import { cut, read } from "./helpers/web.mjs";
 import { formatHash, PAGES } from "../web/m/url-state.js";
 
-const read = (file) => readFileSync(new URL(`../web/m/${file}`, import.meta.url), "utf8");
-const from = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
-const app = read("app.js"), side = read("sidebar.js");
-const block = from(app, "const hashFor = ", "function navigate(") + from(app, "function makeRow(", "function updateRow(")
-  + from(side, "  function row(card) {", "  // A long question") + from(side, "  function rail(subset, query) {", "  // The hover card");
+const app = read("m/app.js"), side = read("m/sidebar.js");
+const block = cut(app, "const hashFor = ", "function navigate(") + cut(app, "function makeRow(", "function updateRow(")
+  + cut(side, "  function row(card) {", "  // A long question") + cut(side, "  function rail(subset, query) {", "  // The hover card");
 
 class Element {
   constructor(tagName) { this.tagName = tagName; this.children = []; this.classList = { toggle() {} }; this.dataset = {}; }
@@ -30,8 +28,7 @@ function harness({ filter = [], q = "" } = {}) {
     licon: () => "", document: { createElement: (tag) => new Element(tag) }, ctx, addAnswers() {}, root: {}, groups: () => [{ panes: [{ pane_id: "%7" }] }],
     reconcile: (root, items, key, make, update) => items.forEach((p) => { const node = make(); update(node, p); made.push(node); }),
     markEnding() {}, subagentCount: () => 0, sessionOf: () => "", paneName: () => "", isRunning: () => false, markWorking() {} };
-  vm.createContext(sandbox);
-  vm.runInContext(`${block}; ctx.paneLink = paneLink; this.paneLink = paneLink; this.makeRow = makeRow; this.row = row; this.rail = rail;`, sandbox);
+  vm.runInNewContext(`${block}; ctx.paneLink = paneLink; this.paneLink = paneLink; this.makeRow = makeRow; this.row = row; this.rail = rail;`, sandbox);
   return { sandbox, navigated, made };
 }
 const click = (a, options = {}) => { const e = { button: 0, prevented: false, preventDefault() { this.prevented = true; }, ...options }; a.onclick(e); return e.prevented; };
@@ -66,8 +63,7 @@ test("the phone row, the sidebar row and card, and the rail icon are anchors to 
 test("a notice's Open with an href is a link: a plain click runs it, a modified one opens a tab", () => {
   const box = new Element("p"), ran = [];
   const sandbox = { $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text() {}, clearTimeout() {}, setTimeout() {}, shared: null, noticeTimer: 0, document: { createElement: (tag) => new Element(tag) } };
-  vm.createContext(sandbox);
-  vm.runInContext(`${from(app, "const plainClick = ", "// A pane's row")}${from(app, "function notice(", "const accounts = ")}; this.notice = notice;`, sandbox);
+  vm.runInNewContext(`${cut(app, "const plainClick = ", "// A pane's row")}${cut(app, "function notice(", "const accounts = ")}; this.notice = notice;`, sandbox);
   sandbox.notice("Updated: a page", 0, ["Open", () => ran.push("open"), "/scratch/a-page/"]);
   const a = box.lastChild;
   assert.equal(a.tagName, "a");
