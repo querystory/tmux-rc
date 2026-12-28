@@ -162,9 +162,9 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     for (const key of links) {
       const p = found.get(key), full = p && Object.keys(p.size).length ? p : null, had = known.get(key);
       if (had.by !== links) continue;
-      const wait = !data?.complete && !(had.failed && !data) ? FIRST_MS : KEPT_MS; // one that failed is asked again soon, once
+      const failed = !data || !!data.failed, wait = !data?.complete && !(had.failed && failed) ? FIRST_MS : KEPT_MS; // one that failed is asked again soon, once
       due.add(wait);
-      known.set(key, { p: full || (data?.complete ? null : had.p ?? (data ? undefined : null)), until: Date.now() + wait, failed: !data });
+      known.set(key, { p: full || (data?.complete ? null : had.p ?? (data ? undefined : null)), until: Date.now() + wait, failed });
     }
     repaint();
     if (!data?.complete) for (const ms of due) setTimeout(repaint, ms); // to ask again when each is due

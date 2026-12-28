@@ -93,11 +93,11 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   const pr = { repo: "example-org/shop-api", number: 7, url: link, title: "Retry a payment", state: "wait", size: { code: [12, 3], tests: [40, 0] }, flags: [], shots: [], files: 2, changed: [], areas: [] };
   const tick = async (ms) => { t.mock.timers.tick(ms); await new Promise(setImmediate); }; // and let its asks settle
   // A pane whose asks fail `failing` times; its repaint reads the row again, as the app's does.
-  const pane = (failing) => {
+  const pane = (failing, refused = () => { throw new Error("timed out"); }) => {
     const seen = { waits: [], asked: [], markup: "", shown: undefined, also: [] };
     const entries = setupPrEntries({ html: (_, said) => { seen.markup = said; }, text() {},
       repaint: () => { seen.shown = entries.at(link); seen.also.forEach(entries.at); if (seen.shown) entries.paint(node, seen.shown, "list"); },
-      request: async (url, __, wait) => { seen.waits.push(wait); seen.asked.push(new URL(url, "http://x").searchParams.getAll("of").map((l) => l.split("/").pop()).join()); if (failing-- > 0) throw new Error("timed out"); return { prs: [pr], states: { wait: "In progress" }, complete: true }; } });
+      request: async (url, __, wait) => { seen.waits.push(wait); seen.asked.push(new URL(url, "http://x").searchParams.getAll("of").map((l) => l.split("/").pop()).join()); if (failing-- > 0) return refused(); return { prs: [pr], states: { wait: "In progress" }, complete: true }; } });
     entries.at(link);
     return { entries, seen };
   };
@@ -123,6 +123,9 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   await tick(5000); await tick(0); // #8's quick retry
   await tick(55000); await tick(0); // and #7's a minute on, though #8's came between
   assert.deepEqual(down.seen.asked, ["7", "7", "7,8", "8", "7"]);
+  const unread = pane(Infinity, () => ({ prs: [], states: {}, complete: false, failed: "the pull requests can't be read" }));
+  for (let i = 0; i < 4; i++) await tick(5000);
+  assert.equal(unread.seen.waits.length, 2); // a failure the server reports backs off the same
 });
 
 test("an answer to an ask made before a forget doesn't overwrite the newer one", async () => {

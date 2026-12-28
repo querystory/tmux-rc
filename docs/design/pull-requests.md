@@ -78,7 +78,8 @@ hasn't got, or any with no export set, is the same entry with what its clone alo
 lines, files and their changes ([pr-lines](pr-lines.md)), and no word for what isn't known.
 
 A pane waits for none of this: it shows the link, asks for its own few, and draws the entry when
-they come. A full answer about a PR is asked again at the first redraw a minute on. An answer still being gathered is
+they come. A full answer about a PR is asked again at the first redraw a minute on, or at once
+after a merge is sent. An answer still being gathered is
 asked again after five seconds; an ask that failed (a busy machine answers past the usual wait)
 once after five seconds, then a minute after each failure until one comes. Such an ask has everything looked up again only every
 five minutes, where the page itself does so every half.
