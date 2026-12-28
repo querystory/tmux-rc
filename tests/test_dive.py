@@ -277,6 +277,9 @@ def test_an_order_handed_over_twice_is_sent_once_and_one_whose_dive_has_ended_ne
             assert await sends("lint", ("3", 250)) == 403
             assert await sends("lint", ("3", 300), typed=False) == 403
             assert await sends("lint", ("3", 300)) == 200
+            assert await sends("one more", ("0", 200)) == 403
+            assert dive.more == 300  # for its next choice, not for others of this one
+            assert await sends("one other", ("0", 200)) == 403
             monkeypatch.setattr(D, "QUIET_SECONDS", 0.2)
             dive.heard("User", "and stop", new=True, at=400)
             ran.clear()
@@ -494,6 +497,15 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
         assert [m["type"] for m in second.got] == ["status", "dive_back", "dive_frame",
                                                    "dive_ask", "dive_asked"]
         assert second.got[0]["status"] == "connecting"  # as it still is
+        # What is stuck on its way to a page that is gone does not hold up the next.
+        second.send_json, stuck = (lambda _: asyncio.Event().wait()), Phone()
+        sending = asyncio.ensure_future(line.send_json({"type": "transcript"}))
+        await asyncio.sleep(0)
+        returned = asyncio.ensure_future(D.Line.rejoined(stuck, "mine"))
+        await asyncio.wait_for(sending, 1)
+        assert stuck.got[-1] == {"type": "transcript"}
+        assert await asyncio.wait_for(back, 1)
+        back, second = returned, stuck
         # What it has not been told yet, an error above all, goes before the close.
         await line.telling.acquire()
         error = asyncio.ensure_future(line.send_json({"type": "error"}))

@@ -182,7 +182,7 @@ class Gate:
                     {"detail": "you tapped Cancel, or the Dive ended"}, 403)
             await self.app(scope, replay, noted)
             if status < 300 and not by_hand and path.endswith("/compose"):
-                dive.sent[asks] = order
+                dive.sent[asks] = max(order, dive.sent.get(asks, order), key=lambda by: by[1])
             if status < 300 and verdict == "typed":
                 said = _said(fields)
                 await dive.tell({"type": "typed", "pane_id": pane, "label": pane,
@@ -273,6 +273,7 @@ class Line:
         self.heard: asyncio.Queue = asyncio.Queue()  # from the device, for the session
         self.begun = False  # the session reads it, so an End is its to act on
         self.telling = asyncio.Lock()  # one message at a time to this page, in order
+        self.sending: asyncio.Future | None = None  # the one now on its way
 
     @classmethod
     async def rejoined(cls, ws, session: str) -> bool:
@@ -292,6 +293,8 @@ class Line:
 
     def _to(self, ws) -> None:
         self.ws, self.telling = ws, asyncio.Lock()
+        if self.sending:
+            self.sending.cancel()
         self.changed.set()
         self.changed = asyncio.Event()
 
@@ -320,11 +323,17 @@ class Line:
             async with telling:
                 if telling is not self.telling:
                     continue  # to the page that took over since
+                self.sending = asyncio.ensure_future(ws.send_json(message))
                 try:
-                    await ws.send_json(message)
+                    await asyncio.wait({self.sending})
+                    if self.sending.cancelled():
+                        continue  # the page it was stuck on was left for another
+                    self.sending.result()
                 except (WebSocketDisconnect, RuntimeError):  # closed, or closing
                     if self.ws is ws:
                         self.ws = None
+                finally:
+                    self.sending.cancel()
             return
 
     async def run(self, session) -> None:
@@ -439,8 +448,8 @@ class Dive:
         # Where on the call's clock the user's last word is, and when it came.
         self.said_at, self.spoke = 0, 0.0
         # The order now carried out: which handoff, and how far on that clock it goes (gpt_live);
-        # further, once told of more; what was typed last, and how far that went; and the order
-        # by which each agent was last messaged.
+        # how far a refusal has told its next choice to go; what was typed last, and how far that
+        # went; and the order by which each agent was last messaged.
         self.order: tuple[str | None, int] = None, 0
         self.more, self.draft = 0, ("", 0)
         self.sent: dict[str, tuple[str | None, int]] = {}
@@ -792,8 +801,6 @@ class Dive:
                                ms=round((time.monotonic() - began) * 1000), picture=shot)
                 if why:
                     break
-            if self.more:
-                self.order, self.more = (self.order[0], self.more), 0
             with suppress(StepError):
                 await self.look()
             return {"status": "stopped" if why else "ok", "steps_done": done,

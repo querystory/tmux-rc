@@ -201,7 +201,6 @@ UI_TOOL = {
         "required": ["steps"],
     },
 }
-CLOCK_MS = 200  # the step of a call's clock: a handoff may be stamped where its last word starts
 LATE_SECONDS = 2  # speech that waited longer for a Dive's phone is dropped, as it is stale
 STANDBY_SECONDS = 60  # without speech, then the cheaper standby until the user speaks
 
@@ -358,7 +357,11 @@ class _Phone:
         self.waiting, self.busy = collections.deque(), False
 
     async def send_json(self, message):
-        self.waiting.append((time.monotonic(), message))
+        now = time.monotonic()
+        if message["type"] == "audio" and self.waiting and (
+                now - self.waiting[0][0] > LATE_SECONDS):
+            return  # nor kept behind what is stuck
+        self.waiting.append((now, message))
         if not self.busy:
             self.busy = True
             self.dive._soon(self._send())  # noqa: SLF001 - its own tasks
@@ -397,7 +400,9 @@ class Session:
         self.pane_hints = {} if dive else self._hints()
         self.last_context = {}
         self.prompt, self.telling = "", None  # what was last sent as a Dive's backend's
-        self.orders = {}  # delegation id -> up to where on the call's clock it goes (Dive.order)
+        # delegation id -> up to where on the call's clock it goes (Dive.order). A caption and a
+        # handoff both keep to its 200 ms steps, so no caption lies across a handoff.
+        self.orders = {}
         self.phone = _Phone(dive, browser) if dive else browser
         if dive:
             dive.looked, dive.say = self.looked, self.say
@@ -598,7 +603,7 @@ class Session:
                 self.caption_end[role] = event.get("end_ms", start)
                 if self.dive:  # before the phone, which may be slow to take it
                     self.dive.heard("User" if role == "user" else "You, aloud", event["delta"], new,
-                                    max(start, event.get("end_ms", start) - CLOCK_MS))
+                                    start)
                     if role == "user" and (not self.telling or self.telling.done()):
                         self.telling = asyncio.create_task(self._tell())
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
@@ -670,7 +675,7 @@ class Session:
         while True:
             delegation, calls = await self.work.get()
             if self.dive:
-                self.dive.order = delegation, self.orders.get(delegation, 0)
+                self.dive.order, self.dive.more = (delegation, self.orders.get(delegation, 0)), 0
             for item in calls:
                 if self.closing:
                     return
@@ -689,7 +694,7 @@ class Session:
                     self.browser, self, fc, self.watcher, self.meter, delegation
                 )
             if self.dive:
-                self.orders[delegation] = max(self.orders.get(delegation, 0), self.dive.order[1])
+                self.orders[delegation] = max(self.orders.get(delegation, 0), self.dive.more)
             if not self.closing:
                 # All outputs must precede continuation, even if a backend emits
                 # several calls despite parallel_tool_calls=false.
