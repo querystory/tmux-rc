@@ -198,23 +198,7 @@ test("Live's leak is not learned as the room: a quiet speaker after a loud stret
 test("a pause in Live's voice does not teach the room as echo", () => {
   const heard = bargeIn(), acts = [];
   for (let i = 0; i < 100; i++) heard(0.011, 0.2);
-  for (let i = 0; i < 50; i++) heard(0.001, 0, FRAME_S, false);  // a second's pause: its silence plays nothing
+  for (let i = 0; i < 50; i++) heard(0.001, 0.001, FRAME_S, false);  // a second's near-silent pause
   for (let i = 0; i < 20; i++) { const act = heard(0.03, 0.1); if (act) acts.push([act, i]); }
   assert.deepEqual(acts, [["duck", 0], ["stop", 12]]);
-});
-
-test("Live's leak arriving after each syllable, in the echo tail, is still learned as echo", () => {
-  // 100 ms syllables and 100 ms silences; the leak reaches the mic 80 ms late, and the
-  // caller's playback history keeps each syllable 140 ms past its end.
-  const on = (i) => Math.floor(i * FRAME_S * 10) % 2 === 0;
-  const frames = Array.from({length: 500}, (_, i) => {
-    const played = Array.from({length: 8}, (_, k) => (i - k >= 0 && on(i - k) ? 0.3 : 0));
-    return [0.3 * (i >= 4 && on(i - 4) ? 0.3 : 0) + 0.001, Math.max(...played)];
-  });
-  const heard = bargeIn(), acts = [];
-  frames.forEach(([level, played], i) => {
-    const act = heard(level, played, FRAME_S, on(i));
-    if (act) acts.push(act);
-  });
-  assert.deepEqual(acts, []);
 });

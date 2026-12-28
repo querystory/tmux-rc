@@ -59,7 +59,7 @@ A caption comes only once the words are transcribed, so the phone also listens f
 (`web/m/bargein.js`). Its echo-cancelled mic counts as the user talking when a 20 ms frame is
 well above both the room's noise floor and the share of Live's own voice that comes back
 through the speaker. The echo share is learned while the user is silent and Live's
-voice is sounding or still in its echo tail, against that voice in 20 ms pieces. Below the
+voice is sounding, against that voice in 20 ms pieces. Below the
 loudness that counts as talking, the floor rises only while the user and Live are both
 silent. A loud frame nudges it up slowly too, by a thousandth of the gap each frame: always
 between interruptions (the first word spoken over Live included), and mid-interruption only

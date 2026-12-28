@@ -378,7 +378,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // What comes back into the mic: the voice heard just now, each piece at the volume it
     // played at (recent(): kept past its end for the echo).
     const heard = recent(current).filter((s) => s.at <= now);
-    const played = Math.max(0, ...heard.filter((s) => s.voiced).map((s) => s.level));  // its silence leaks nothing
+    const played = Math.max(0, ...heard.map((s) => s.level));
     const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
     // Back from a stall of the mic (capture suspended): what was held or paused meanwhile is
     // stale; from now, a hold can be trusted again.
