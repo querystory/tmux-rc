@@ -23,9 +23,11 @@ export function setupScreens(ctx) {
   let wall = null, rows = 0, phone = false, seen = false, settle = null, reading = false, again = false;
   const paint = () => {
     for (const tile of wall.querySelectorAll('.sw-tile')) {
-      const s = screens.get(tile._key), pre = tile.querySelector('pre');
+      const s = screens.get(tile._key), pre = tile.querySelector('pre'), css = getComputedStyle(pre);
       pre.classList.toggle('sw-none', !s); // not read yet, or another machine's pane: its headline
-      const text = s ? s.text : tile._p.headline || '';
+      // The rows this tile holds, from the bottom, blank ones on top dropped: the screen starts at the top.
+      const fits = Math.max(1, Math.floor((pre.parentNode.clientHeight - 2 * parseFloat(css.paddingTop)) / parseFloat(css.lineHeight)));
+      const text = s ? s.text.split('\n').slice(-fits).join('\n').replace(/^\s*\n/, '') : tile._p.headline || '';
       if (pre.textContent !== text) pre.textContent = text;
     }
   };

@@ -1952,7 +1952,7 @@ button.pr-anyway { border-color: var(--amber); color: var(--amber); }
 :is(.sw-head b, .sw-sess) { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sw-sess { flex: 0 1000 auto; color: var(--muted); font-size: 12px; } /* a long session name gives way first */
 .sw-head .badge { flex: none; margin-left: auto; padding-left: 6px; }
-.sw-screen { display: flex; flex-direction: column; justify-content: flex-end; height: 150px; overflow: hidden; background: var(--term-bg); color: #edf2ef; }
+.sw-screen { height: 150px; overflow: hidden; background: var(--term-bg); color: #edf2ef; }
 .sw-screen pre { margin: 0; padding: 8px 10px; font: 9.5px/1.35 var(--mono); white-space: pre; }
 .sw-screen pre.sw-none { color: var(--term-dim); white-space: pre-wrap; }
 #screens-card .need .sw-screen { height: 236px; }
