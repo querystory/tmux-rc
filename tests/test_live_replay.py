@@ -239,6 +239,12 @@ def test_a_bracketed_reference_holds_its_words_and_the_rest_is_the_users_whole()
         reply = [call("type_in_pane", pane_id="%6", text=label + text)]
         trace, _, _ = _play([reply], [turn["say"]])
         assert score(turn, trace, 1)["relay"] is ok, text
+    bare = {k: v for k, v in turn.items() if k != "sent"}  # bracketed alone: a draft fails
+    draft = call("type_in_pane", pane_id="%6", press_enter=False,
+                 text=label + "[orchard #317 and #319] under 2.4.0.")
+    trace, _, _ = _play([[draft]], [turn["say"]])
+    assert score(bare, trace, 1)["submitted"] is False
+    assert score({**bare, "bracketed": ["#"]}, trace, 1)["relay"] is False
 
 
 def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_sent():

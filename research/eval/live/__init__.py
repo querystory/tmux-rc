@@ -362,8 +362,8 @@ def _bracketed(text: str, words) -> str | None:
     `sent` ("list those ref under 2.4.0"); None if it does not. Without `words`, `text`."""
     head, _, tail = text.partition("[")
     ref, closed, rest = tail.partition("]")
-    held = set(re.findall(r"\w+", " ".join(words).casefold())) <= set(
-        re.findall(r"\w+", ref.casefold()))
+    need = set(re.findall(r"\w+", " ".join(words).casefold()))  # none is never held
+    held = bool(need) and need <= set(re.findall(r"\w+", ref.casefold()))
     return text if not words else f"{head} ref {rest}" if closed and held else None
 
 
