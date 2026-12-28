@@ -27,7 +27,7 @@ def test_reports_output_and_focus_and_is_no_terminal(private_tmux, monkeypatch):
     c = control.Control(moved.set)
     try:
         c.watch(tmux.dedupe_grouped(tmux.list_panes()))
-        until(lambda: c.live and all(c.silent_since(s, p, time.time(), 0) is not None
+        until(lambda: c.live and all(c.silent_since(s, p, time.time()) is not None
                                      for s, p in (("old", old), ("new", new))))
         # Attached in tmux's own order, and an ignore-size client is no terminal: focus
         # stays put, nothing reads as attached, a fit goes ahead, the environment stands.
@@ -39,14 +39,16 @@ def test_reports_output_and_focus_and_is_no_terminal(private_tmux, monkeypatch):
             == "SSH_AUTH_SOCK=/run/agent.sock"
 
         at = time.time()
-        assert c.silent_since("new", new, at, 0) and c.silent_since("old", old, at, 0)
+        assert c.silent_since("new", new, at) and c.silent_since("old", old, at)
         tmux.run("send-keys", "-t", new, "hello", "Enter")
-        until(lambda: c.silent_since("new", new, at, 0) is False)
-        assert c.silent_since("new", sibling, at, 0)  # its window's other pane did not print
-        assert c.silent_since("old", old, at, 0)
-        assert c.silent_since("nope", old, at, 0) is None  # a session it does not watch
-        # its window's clock is ahead of the output reported: its client lags behind
-        assert c.silent_since("new", sibling, at, time.time() + 1) is None
+        until(lambda: c.silent_since("new", new, at) is False)
+        assert c.silent_since("new", sibling, at)  # its window's other pane did not print
+        assert c.silent_since("old", old, at)
+        assert c.silent_since("nope", old, at) is None  # a session it does not watch
+        with monkeypatch.context() as m:  # output its client sent and nobody read yet
+            real = control.select  # the reader's own wait stays real
+            m.setattr(control, "select", lambda r, w, x, *t: (r, w, x) if t else real(r, w, x))
+            assert c.silent_since("new", sibling, at) is None
 
         moved.clear()
         tmux.run("select-pane", "-t", sibling)
@@ -157,22 +159,24 @@ def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tm
 @pytest.mark.parametrize("refused", [False, True])
 def test_a_reattach_keeps_tmux_pick_or_a_failed_one_lets_every_client_go(private_tmux,
                                                                          monkeypatch, refused):
-    private_tmux("-s", "a", "cat")
-    private_tmux("-s", "c", "cat")
+    for name in ("a", "b", "c"):
+        private_tmux("-s", name, "cat")
     c = control.Control(lambda: None)
     try:
         c.watch(tmux.list_panes())
-        assert _clients() == 2
+        assert _clients() == 3
         ours = tmux.run("list-clients", "-F", "#{client_name}", "-f", "#{==:#{client_session},a}")
         tmux.run("detach-client", "-t", ours)
-        until(lambda: _clients() == 1)
+        until(lambda: _clients() == 2)
         real, a = tmux.control_client, tmux.run("display-message", "-p", "-t", "a", "#{session_id}")
         if refused:
             monkeypatch.setattr(tmux, "control_client", lambda s: real("$999" if s == a else s))
-        c.watch(tmux.list_panes())  # "a" again, then "c" after it, or "a" refused: all go
-        until(lambda: _clients() == (0 if refused else 2))
-        if not refused:
+        c.watch(tmux.list_panes())  # all again in their order, or "a" refused: all go
+        until(lambda: _clients() == (0 if refused else 3))
+        if not refused:  # tmux's pick, and the one after it once it closes
             assert tmux.run("display-message", "-p", "#{session_name}") == "c"
+            tmux.run("kill-window", "-t", "c")  # its only window: the session ends
+            assert tmux.run("display-message", "-p", "#{session_name}") == "b"
     finally:
         c.close()
 

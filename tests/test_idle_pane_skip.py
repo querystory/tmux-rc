@@ -216,7 +216,7 @@ def test_control_mode_decides_by_output_not_the_window_clock(monkeypatch):
     with no report (its session unwatched) the clock decides as before."""
     w, counts, tick, _ = _harness(monkeypatch)
     said = [True]
-    w._control = SimpleNamespace(silent_since=lambda *_a: said[0])
+    w._control = SimpleNamespace(silent_since=lambda session, pane_id, at: said[0])
     tick(100.4)
     assert counts["capture"] == 1
     tick(100.6, activity="101")  # the sibling printed; this pane did not

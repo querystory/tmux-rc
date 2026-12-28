@@ -2139,10 +2139,9 @@ class Watcher:
         ):
             return None
         prev_key, prev_cap_at, prev_quiet, prev_secret_ok, prev_text = prev
-        act_ts = float(cap_key[0])
-        silent = self._control and self._control.silent_since(pane.session, pane.id, prev_cap_at,
-                                                              act_ts)
+        silent = self._control and self._control.silent_since(pane.session, pane.id, prev_cap_at)
         if silent is None:
+            act_ts = float(cap_key[0])
             silent = cap_key[0] == prev_key[0] and now > act_ts + 2.0 and prev_cap_at > act_ts + 1.0
         if (
             not silent
