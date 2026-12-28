@@ -315,11 +315,6 @@ def test_option_mapping_matches_card_semantics():
     assert push.option_keys(question, 0) == "Ship it"
     question = {"answer_style": "key", "options": ["Retry", "Fork"], "keys": ["r", "f"]}
     assert push.option_keys(question, 0) == "r"
-    assert push.typed(question, "r")
-    question = {"answer_style": "key", "options": ["Approve"], "keys": ["C-k"]}
-    assert push.option_keys(question, 0) == "C-k"
-    assert not push.typed(question, "C-k")
-    assert push.typed({"answer_style": "text"}, "C-k")  # a reply is typed, whatever it says
     with pytest.raises(ValueError, match="app"):
         push.option_keys({"answer_style": "cursor", "options": ["row"]}, 0)
     question = {"answer_style": "text", "options": ["  ", "Ship it"]}
@@ -707,9 +702,8 @@ def _send_app(monkeypatch, watcher):
     monkeypatch.setattr(server.tmux, "send_keys", send)
     monkeypatch.setitem(server.app.state._state, "watcher", watcher)
     client = TestClient(server.app)
-    def tap(token, keys="1", literal=None):
-        literal = len(keys) == 1 if literal is None else literal
-        body = {"keys": keys, "enter": False, "literal": literal, "question": token}
+    def tap(token, key="1"):
+        body = {"keys": key, "enter": False, "literal": True, "question": token}
         return client.post("/api/panes/%1/send", json=body)
     def token():
         return client.get("/api/state").json()["panes"][0]["question"]["fp"]
@@ -739,6 +733,7 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     assert tap(token()).status_code == 409
     assert sent == []
     _screen[0] = box("sleep 10s")
+    assert tap(token(), "C-k").status_code == 409  # the card never sends a chord: an old tab
     assert tap(token()).status_code == 200
     assert sent == ["1"]
     # Until a reparse reads the pane again the screen still shows the same question, but
@@ -746,60 +741,6 @@ def test_send_refuses_a_menu_answer_tapped_on_a_different_question(monkeypatch, 
     # land a second digit on whatever the first one opened.
     assert tap(token()).status_code == 409
     assert sent == ["1"]
-
-
-def test_a_chord_answers_with_the_token_beside_the_painted_frame(monkeypatch, _screen):
-    """A chord approves a command its card never names, so it carries the token /live gave
-    beside the frame the phone painted: a live view stalled on one command while the next
-    ask's parse lands must not approve that next command with its fresh card's token."""
-    from openbus import server
-
-    def notice(command):
-        return (f" ┃ worker needs approval for Bash\n ┃ ● Bash({command})\n"
-                " ┃ ctrl+k approve · alt+j manage\n")
-
-    question = {"prompt": "worker needs approval for Bash", "answer_style": "key",
-                "options": ["Approve", "Manage"], "keys": ["C-k", "M-j"]}
-    watcher = Watcher()
-    watcher.states = [waiting(question, notice("git log -5"))]
-    _screen[0] = notice("git log -5")
-    tap, token, sent = _send_app(monkeypatch, watcher)
-    # The frame and the screen a parse reads come from one capture (tmux.capture_live).
-    monkeypatch.setattr(server.tmux, "capture_live", lambda _pane, *, marked: (
-        "colored", 0, "80", _screen[0]))
-    def shown():
-        return server._live("%1")[3]
-    painted = shown()
-    assert painted == token()
-    # The next command is up, its parse not yet landed: no token goes beside its frame.
-    _screen[0] = notice("rm -rf build")
-    assert shown() is None
-    # Parsed now, but the phone still paints git log: its token is refused, nothing sent.
-    watcher.states = [waiting(question, notice("rm -rf build"))]
-    response = tap(painted, "C-k")
-    assert response.status_code == 409
-    assert "changed" in response.json()["detail"]
-    assert sent == []
-    # The frame showing rm -rf build brings its own token, and that one approves.
-    assert shown() == token() != painted
-    assert tap(token(), "C-k", literal=True).status_code == 409  # a tab from before chords
-    assert sent == []
-    flags, send = [], server.tmux.send_keys
-    monkeypatch.setattr(server.tmux, "send_keys", lambda pane, keys, **kw: (
-        flags.append((kw["literal"], kw["enter"])), send(pane, keys, **kw)))
-    assert tap(token(), "C-k").status_code == 200
-    assert sent == ["C-k"]
-    assert flags == [(False, False)]  # pressed by name, no Enter
-    # The notice's rows are held verbatim: a duration alone is another command (the
-    # normalized screen drops it), while a timer ticking below the notice is no change.
-    watcher.states = [waiting(question, notice("sleep 10s"))]
-    _screen[0] = notice("sleep 10s")
-    ten = shown()
-    assert ten == token()
-    _screen[0] = notice("sleep 20s")
-    assert shown() is None
-    _screen[0] = notice("sleep 10s") + "  ● Agent(Manage exports)  Reading file · 3m02s\n"
-    assert shown() == ten  # an action's word on a worker's row below is not the notice
 
 
 def test_only_a_menu_question_carries_an_answer_token(monkeypatch, _screen):

@@ -81,12 +81,3 @@ def test_concurrent_sends_do_not_interleave(monkeypatch):
 def test_key_names_never_chunk(calls):
     T.send_keys("%1", "C-c", enter=False, literal=False)
     assert calls == [["send-keys", "-t", "%1", "C-c"]]
-
-
-def test_key_name_ending_in_semicolon_is_the_key(monkeypatch):
-    # an Alt+; chord from a key notice: unescaped, tmux would read its ";" as a separator
-    calls = []
-    monkeypatch.setattr(T, "_run", lambda argv: calls.append(argv))
-    monkeypatch.setattr(T, "at_password_prompt", lambda _pane: False)
-    T.send_keys("%1", "M-;", enter=False, literal=False)
-    assert calls == [["send-keys", "-t", "%1", r"M-\;"]]
