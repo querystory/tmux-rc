@@ -2208,13 +2208,13 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
-async function sendKeys(body, id = active) {
+async function sendKeys(body, id = active, still = () => true) { // still: asked again at its turn in the pane's queue
   if (sending || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
   sending = true;
   try {
     notice(); render(); // inside the try: a render that throws must not keep `sending` held
-    const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
+    const sent = await paneInput.run(id, () => still() ? post(paneUrl(id, "send"), body) : null);
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
     if (sent?.took === false) notice(UNTAKEN);
     else delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made
@@ -2359,8 +2359,8 @@ function cursorIO(id, committed) {
   // another pane under a recycled id refuses unless it shows that very screen, and then
   // the key does exactly what the walk computed. With no digest (classify grounded no
   // highlight) there is nothing to hold a key to, so none is sent and the walk stops here.
-  const send = (body, q) => q.picker && pane()
-    && sendKeys({ ...body, enter: false, prompt: q.prompt ?? "", picker: q.picker }, id);
+  const send = (body, q) => q.picker
+    && sendKeys({ ...body, enter: false, prompt: q.prompt ?? "", picker: q.picker }, id, pane);
   return {
     question: () => pane()?.question || null,
     parsedAt: () => pane()?.parsed_at || 0,
