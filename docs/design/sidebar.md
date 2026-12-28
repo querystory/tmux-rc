@@ -176,8 +176,8 @@ kept list from before then would offer Install again for an agent already there.
 any list has come, it has nothing to tap but the ×, over blank rows of the same size; waiting
 on another machine's, picked in the sheet, the session and machine stay, to switch back. Ignoring taps for a moment after
 each change was rejected as the main fix: it guesses at how long a person takes, and a still
-sheet needs no guess. The list's own changes, as
-when the agents land after a wait, are held off a tap as every live list's are (live-lists.md). The dropdown opens on the session on screen, else the one
+sheet needs no guess. What remains, a press that slides or a double tap that reaches something
+new, is told by what was under it. The dropdown opens on the session on screen, else the one
 the list is filtered to, else the one last there; with several and neither known it asks, since a window in the wrong session costs
 more than a tap.
 

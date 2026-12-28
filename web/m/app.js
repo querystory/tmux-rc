@@ -383,13 +383,12 @@ function navigate(id = null, nextView = "summary", { mode, acct = accounts.key()
 }
 
 // Paints nobody asked for go through showMoves(): what they move is seen to move. The sidebar and the
-// phone's lists (with what stands above them), a pane's overview, the PR view, the dashboard's sessions, and New session's agents.
+// phone's lists (with what stands above them), a pane's overview, the PR view, and the dashboard's sessions.
 let listShown = false; // the first list to load is not news
 const kids = (box, which = "*") => [...$(box).children].filter((node) => node.matches(which));
 // (forget() takes a list by its place here.)
 const showMoves = liveLists(() => [[[...["sb-nav", "sb-pins", "sb-recent"].flatMap((box) => kids(box, "a, button")), $("chat"), $("live-mode"), $("usage"), ...kids("sb-scroll", "a, button, p, #need-head, #sb-sticky"), ...kids("pane-list"), ...kids("side-list")], listShown], [kids("overview"), active],
-  [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true],
-  [[...kids("launch-choices"), $("launch-more")], $("launch-dialog").open]]);
+  [prs.card.isConnected ? [...prs.card.querySelectorAll(".pr-group > summary, .pr-group > div > article")] : [], true], [[...$("session-atlas").querySelectorAll(".atlas-multiple")], true]]);
 const prEntries = setupPrEntries({ request, html, text, live: paintLive, repaint: showMoves(() => { renderRichContent(panes.find((p) => p.pane_id === active)); renderList(); }) });
 const prs = setupPrs({ showMoves, licon, picker: headerPicker, entries: prEntries, request, post, text, paneName, paneLink, notice: (...a) => notice(...a), opened: (id) => openLaunched(id),
   deliver, mergeTo: (repo) => mergeTo(repo), logo: (img, pane) => markWorking(img, pane, LOGOS),
@@ -3053,48 +3052,43 @@ async function loadLaunch(switched = false) {
   if (fresh) agentLists.delete(machine);
   const asked = fetchAgents(machine, fresh);
   try {
-    const waits = !agentLists.has(machine);
-    if (waits) {
+    if (!agentLists.has(machine)) {
       launchWait(machine); launchBody.classList.toggle("switched", switched);
       await asked;
       if (!mine()) return;
     } else asked.catch(() => {});
-    const fill = () => {
-      launchBody.classList.remove("waiting"); listSay("");
-      $("launch-choices").replaceChildren(...agentLists.get(machine).launchers.map((launcher) => {
-        const button = document.createElement("button");
-        const logo = document.createElement("img");
-        logo.src = Object.prototype.hasOwnProperty.call(LOGOS, launcher.icon) ? LOGOS[launcher.icon] : launcher.icon || "/tmux-logomark.svg"; logo.alt = "";
-        const label = document.createElement("span");
-        const name = document.createElement("strong"); name.textContent = launcher.label;
-        // What it starts, one muted line: a variant's model (its label's parenthesis), else the
-        // tool. No account here: one with several accounts asks for it in the next step.
-        const desc = document.createElement("small");
-        desc.textContent = /\((.+)\)/.exec(launcher.label)?.[1] || launchDesc(launcher.icon) || launchDesc(launcher.provider) || "A configured launcher";
-        label.append(name, desc);
-        // A launcher whose command the daemon can't find stays VISIBLE — the user
-        // configured it, so hiding it would only be a second mystery — but is disabled and
-        // states the reason, instead of opening a window that dies in milliseconds.
-        // The marker outlives the disabled flag, which launchWindow's `finally` clears on
-        // every button: without it one failed launch would re-arm the entries the daemon
-        // has just told us cannot run.
-        if (launcher.unavailable) { button.dataset.unavailable = launcher.unavailable; desc.textContent = launcher.unavailable; }
-        button.append(logo, label);
-        if (!launcher.unavailable) button.insertAdjacentHTML("beforeend", licon("plus"));
-        button.disabled = !!launcher.unavailable;
-        button.dataset.provider = launcher.provider || ""; button.dataset.label = launcher.label;
-        if (launcher.solo) button.dataset.solo = launcher.solo; // greyed in compare mode; a tap says why
-        // What a pick moves is the reader's own doing, so it is not held: a quick second pick counts (live-lists.md).
-        button.onclick = () => sideBySide.add(launcher) || withAccount(launcher.provider, () => launchWindow(launcher.label, button));
-        return button;
-      }));
-      moreAgents(agentLists.get(machine).more || [], machine);
-    };
-    if (waits) showMoves(fill)(); else fill(); // a list that is in already is there as the sheet opens
+    launchBody.classList.remove("waiting"); listSay("");
+    $("launch-choices").replaceChildren(...agentLists.get(machine).launchers.map((launcher) => {
+      const button = document.createElement("button");
+      const logo = document.createElement("img");
+      logo.src = Object.prototype.hasOwnProperty.call(LOGOS, launcher.icon) ? LOGOS[launcher.icon] : launcher.icon || "/tmux-logomark.svg"; logo.alt = "";
+      const label = document.createElement("span");
+      const name = document.createElement("strong"); name.textContent = launcher.label;
+      // What it starts, one muted line: a variant's model (its label's parenthesis), else the
+      // tool. No account here: one with several accounts asks for it in the next step.
+      const desc = document.createElement("small");
+      desc.textContent = /\((.+)\)/.exec(launcher.label)?.[1] || launchDesc(launcher.icon) || launchDesc(launcher.provider) || "A configured launcher";
+      label.append(name, desc);
+      // A launcher whose command the daemon can't find stays VISIBLE — the user
+      // configured it, so hiding it would only be a second mystery — but is disabled and
+      // states the reason, instead of opening a window that dies in milliseconds.
+      // The marker outlives the disabled flag, which launchWindow's `finally` clears on
+      // every button: without it one failed launch would re-arm the entries the daemon
+      // has just told us cannot run.
+      if (launcher.unavailable) { button.dataset.unavailable = launcher.unavailable; desc.textContent = launcher.unavailable; }
+      button.append(logo, label);
+      if (!launcher.unavailable) button.insertAdjacentHTML("beforeend", licon("plus"));
+      button.disabled = !!launcher.unavailable;
+      button.dataset.provider = launcher.provider || ""; button.dataset.label = launcher.label;
+      if (launcher.solo) button.dataset.solo = launcher.solo; // greyed in compare mode; a tap says why
+      button.onclick = () => sideBySide.add(launcher) || withAccount(launcher.provider, () => launchWindow(launcher.label, button));
+      return button;
+    }));
+    moreAgents(agentLists.get(machine).more || [], machine);
   } catch {
     if (!mine()) return;
     const again = document.createElement("button");
-    again.textContent = "Try again"; again.onclick = showMoves(() => loadLaunch(switched)); // a second tap meant for it lands on no agent
+    again.textContent = "Try again"; again.onclick = () => loadLaunch(switched);
     $("launch-choices").replaceChildren(again); listSay("Could not load the agents.", true);
     launchBody.classList.remove("waiting");
   }
@@ -3120,6 +3114,19 @@ async function withAccount(provider, start, must) {
   launchPick?.remove(); launchPick = accounts.picker($("launch-choices"), $("launch-session")); // drawn from the accounts as they are now
   launchPick.pick(provider, start);
 }
+// A tap that began on another control, or the second of a double tap with something else now
+// under it, was not aimed at the button it lands on: the sheet's buttons ignore it.
+let press = {};
+document.addEventListener("pointerdown", (e) => {
+  const on = e.target.closest("button"), again = e.timeStamp - press.when < 400 && Math.hypot(e.clientX - press.x, e.clientY - press.y) < 30;
+  press = { on, stray: again && on !== press.on, when: e.timeStamp, x: e.clientX, y: e.clientY, down: true };
+}, true);
+document.addEventListener("pointercancel", () => { press.down = false; }, true);
+document.addEventListener("click", (e) => {
+  const button = e.target.closest("#launch-dialog button");
+  if (button && e.detail && press.down && (press.stray || press.on !== button)) e.stopPropagation(); // detail 0: the keyboard, or a script
+  press.down = false; // a screen reader's click may come with no press
+}, true);
 // Known agents missing here that can be installed now, folded under one row that opens closed
 // every time. A line opens to the command its Install runs, in a session of its own; only the
 // agent's name goes back.
