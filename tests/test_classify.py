@@ -2495,6 +2495,17 @@ def test_a_links_repeated_address_is_left_out_per_link():
     assert not found("[a](https://example.org/a))", "a)")  # a ")" right after a short label
 
 
+def test_a_question_naming_one_address_twice_may_keep_either_copy():
+    screen = _sample("481_codex_closing_question_two_links")
+    u = "https://example-org.github.io/lanterns/guide/"
+    for prompt in (f"Should I publish the setup steps ({u}) and the FAQ?",
+                   f"Should I publish the setup steps and the FAQ ({u})?"):
+        asked = {"tool": "codex", "activity": "waiting", "waiting_on": "user",
+                 "question": {"prompt": prompt, "answer_style": "text"}}
+        result = classify(_pane("node"), screen, lambda _s, _t, asked=asked: dict(asked))
+        assert result.get("question", {}).get("prompt") == prompt
+
+
 def test_an_address_a_quote_spells_out_is_the_one_on_screen():
     """Spelled out plainly it is held to the case drawn; one linked to itself is captured
     bare; and punctuation wrapped below an address the quote leaves out is still its own."""
@@ -2512,6 +2523,7 @@ def test_an_address_a_quote_spells_out_is_the_one_on_screen():
     assert found(f"Open [{u}]({u})?", f"“Open {u}?”")
     assert found(f"Open [{u}]({u})—or wait?", f"Open {u}—or wait?")
     assert not found(f"Open [{u}]({u})/?", f"Open {u}/?")
+    assert not found(f"Open [{u}]({u})-preview?", f"Open {u}\n-preview?")  # wrapped on
     assert found(f"Open [plan]({u}) [{u}]({u})?", f"Open [plan]({u}) {u}?")
     assert not found(f"Open [https://example.org/ Plan]({u})?", "Open https://example.org/ Plan?")
     assert not found(f"Open [{u}](https://example.org/other)?", f"Open {u}?")

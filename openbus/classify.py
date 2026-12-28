@@ -574,8 +574,11 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
                  for m in _LINK_TARGET_RE.finditer(prompt) if m[1] == m[0][len(m[1]) + 3:-1]]
     bare = {k for run in bare_runs for k in run}
 
-    def glued(i: int, step: int) -> bool:  # the address on screen runs on past the quote's
-        while not seen[i + (step < 0)][3] and screen[i].isascii() and screen[i] not in _NOT_URL:
+    def glued(i: int, step: int, joined: set[int]) -> bool:
+        """The address on screen runs on past the quote's, across row breaks the match
+        joined into one word (a wrapped address)."""
+        while ((not seen[i + (step < 0)][3] or i + (step < 0) in joined)
+               and screen[i].isascii() and screen[i] not in _NOT_URL):
             if screen[i] not in _SENTENCE_MARKS:
                 return True
             i += step
@@ -589,11 +592,13 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         end = pos[-1] + 1
         while end in repeats:  # a repeated address right after the quote is part of it
             end += repeats[end]
+        joined = {i for k, i in enumerate(pos) if k and not quote[k][3]}
         # Part of a longer word or number ("Use 1" in "Use 12", "café" in "cafés").
         cut = any(not seen[i][3]
                   and all(x.isalnum() or x == "_" for x in (screen[i - 1], screen[i]))
                   for i in (at, end)) or any(
-            glued(pos[run[0]] - 1, -1) or glued(pos[run[-1]] + 1, 1) for run in bare_runs if run)
+            glued(pos[run[0]] - 1, -1, joined) or glued(pos[run[-1]] + 1, 1, joined)
+            for run in bare_runs if run)
         # Words break where the quote's do (a program may wrap one after its hyphen, or the
         # punctuation after an address the quote leaves out), a link it quotes is the one
         # there, and an address it spells out is spelled the same, case included.
