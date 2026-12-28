@@ -56,7 +56,7 @@ install-units:
 install-agent-hooks:
 	uv run python scripts/agent_hooks.py install
 
-# One AGENTS.md every installed agent CLI reads: links and one import line, never overwriting.
+# One AGENTS.md for the agent CLIs agent_hooks.py knows: links and one import line, never overwriting.
 link-instructions:
 	uv run python scripts/agent_hooks.py link
 

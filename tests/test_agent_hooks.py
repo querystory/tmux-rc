@@ -234,7 +234,8 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
 
 
-@pytest.mark.parametrize("context", [None, {"fileName": "AGENTS.md"}, {"fileName": 3}])
+@pytest.mark.parametrize("context", [None, {"fileName": "./AGENTS.md"}, {"fileName": 3},
+                                     {"fileName": [" ", "AGENTS.md"]}])
 def test_link_instructions_keeps_gemini_memories_out(tmp_path, context):
     executable(tmp_path / "bin/gemini", "#!/bin/sh\nexit 0\n")
     (tmp_path / ".gemini").mkdir()
@@ -243,4 +244,4 @@ def test_link_instructions_keeps_gemini_memories_out(tmp_path, context):
     check = agent_hooks("check", tmp_path)
     assert "Traceback" not in check.stderr
     assert ("settings.json: context.fileName" in check.stdout) == (context is not None)
-    assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == (context != {"fileName": "AGENTS.md"})
+    assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == (context in (None, {"fileName": 3}))

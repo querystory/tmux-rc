@@ -93,8 +93,8 @@ agent instructions.
 
 Each agent CLI reads its own global instructions file, so the snippet would otherwise be
 pasted, and kept in sync, for every tool. `make link-instructions` keeps it in one file,
-`~/.config/agents/AGENTS.md` (created if missing), and points every installed CLI at it:
-Codex, opencode, omp, Freehand, Gemini CLI and agy get a symlink, and Claude Code, which
+`~/.config/agents/AGENTS.md` (created if missing), and points these CLIs, when installed, at
+it: Codex, opencode, omp, Freehand, Gemini CLI and agy get a symlink, and Claude Code, which
 reads `CLAUDE.md`, gets one `@~/.config/agents/AGENTS.md` import line appended. It never
 replaces a file that is already there: it names it, and you move its contents into the
 shared file, delete it and rerun. `make doctor` lists each file not linked yet.

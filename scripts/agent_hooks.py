@@ -9,7 +9,7 @@ follows the docs as if they were enforced. `check` is how a host finds out.
 
   agent_hooks.py install   copy the guard to ~/.local/bin, merge missing hooks into settings
   agent_hooks.py check     report what this host lacks; exit 1 if anything (`make doctor`)
-  agent_hooks.py link      point every installed agent CLI at one ~/.config/agents/AGENTS.md
+  agent_hooks.py link      point Claude, Codex, Gemini, agy, opencode, omp, Freehand at AGENTS.md
 
 Settings are ~/.claude/settings.json plus $CLAUDE_CONFIG_DIR's, deduplicated through
 symlinks. A hook already present under any spelling of its command is left alone; a guard
@@ -101,9 +101,10 @@ def gemini_names() -> list:
     """Gemini CLI's context.fileName as a list: empty when unset, ["?"] when unreadable."""
     try:
         names = (load(GEMINI / "settings.json").get("context") or {}).get("fileName") or []
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError, OSError):
         names = ["?"]
-    return [names] if isinstance(names, str) else names if isinstance(names, list) else ["?"]
+    names = [names] if isinstance(names, str) else names if isinstance(names, list) else ["?"]
+    return [os.path.normpath(str(n).strip()) for n in names if str(n).strip()]  # as Gemini does
 
 
 def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
