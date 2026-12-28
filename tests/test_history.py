@@ -684,10 +684,10 @@ def test_query_memoizes_repeated_payload_ids(tmp_path, monkeypatch):
     calls = 0
     real_grouped = history_mod.grouped
 
-    def spy(panes):
+    def spy(*args):
         nonlocal calls
         calls += 1
-        return real_grouped(panes)
+        return real_grouped(*args)
 
     monkeypatch.setattr(history_mod, "grouped", spy)
     samples = h.query("1h", now=2200)["samples"]
