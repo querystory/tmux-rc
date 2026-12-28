@@ -781,8 +781,8 @@ def _key_shown(key: str, option: object, row: str, *, chords: bool = False) -> b
     retry", "[r] Retry", "alt+] manage"): the key in its own case ("M-J" is Alt+Shift+J),
     the action any case and a whole word. A chord approves a command its card never names,
     so on a notice with `chords` every key must be shown so. Elsewhere a bare key stands
-    unless the row gives its action a chord ("k" or "j" for "ctrl+k approve": typed, it
-    lands in the composer)."""
+    unless the row spells chords and not that key bare ("k" or "j" for "ctrl+k approve":
+    typed, it lands in the composer)."""
     rows = [" ".join(r.split()) for r in (row, row.replace("[", " ").replace("]", " "))]
     def shown(mod: str, char: str) -> bool:
         pair = f"{mod}{char} {option}".lower()
@@ -792,11 +792,8 @@ def _key_shown(key: str, option: object, row: str, *, chords: bool = False) -> b
                    and not r[i - 1:i].isalnum() and r[i - 1:i] != "+"
                    for r in rows for i in range(len(r) - n + 1))
     mod, char = _spelled(key)
-    mods = ("ctrl+", "alt+")
-    tails = {r[i + len(m)] for r in rows for m in mods
-             for i in range(len(r) - len(m)) if r[i:i + len(m)].lower() == m}
     return shown(mod, char) if mod or chords else shown("", char) or not any(
-        shown(m, c) for m in mods for c in tails)
+        m in r.lower() for r in rows for m in ("ctrl+", "alt+"))
 
 
 def _spelled(key: str) -> tuple[str, str]:
