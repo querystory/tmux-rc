@@ -123,12 +123,30 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.tap("#close-viewer"); await resumed;
       await page.context().close();
     });
+    await t.test("Back to Restore before a reload has asked keeps an offer that still stands", async () => {
+      let slow = false;
+      const page = await open("#view=dashboard", async (p) => {
+        await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
+        await p.route("**/api/restore", async (route) => { if (slow) await new Promise((r) => setTimeout(r, 2000)); await route.continue().catch(() => {}); });
+      });
+      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor();
+      slow = true; await page.reload(); await reading(page);
+      await page.evaluate(() => history.back()); await left(page, "#view=restore");
+      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+      assert.equal((await at(page)).hash, "#view=restore");
+      await page.context().close();
+    });
     await t.test("a page over a terminal pauses its stream until it closes", async () => {
-      let live = 0;
-      const page = await open(`${PANE}&view=terminal`, (p) => p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] })));
-      page.on("request", (r) => { if (r.url().includes("/live")) live++; });
-      await page.waitForRequest((r) => r.url().includes("/live"));
-      const stopped = page.waitForEvent("requestfailed", (r) => r.url().includes("/live")); // the poll out when it opened
+      let live = 0, held = null, polled;
+      const out = new Promise((resolve) => { polled = resolve; });
+      const page = await open(`${PANE}&view=terminal`, async (p) => {
+        await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
+        await p.route(/\/live\?/, (route) => { live++; if (held) return route.continue(); held = route; polled(); }); // the first poll is held open
+      });
+      await out;
+      const stopped = page.waitForEvent("requestfailed", (r) => r.url().includes("/live")); // the held poll, cancelled
       await page.evaluate(() => document.getElementById("pin-checkout-variants").click()); await frame(page).waitFor(); await stopped;
       const covered = live; await page.waitForTimeout(1500); // a stream restarted would ask again at once
       assert.equal(live, covered);

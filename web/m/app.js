@@ -481,7 +481,7 @@ function route() {
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
   // Back to an offer known spent: left at once from under a page (offline too), else asked again, which closes it.
-  if (page === "restore" && page !== wasPage && $("restore").hidden) history.state?.under ? queueMicrotask(leaveRestore) : restore.refresh();
+  if (page === "restore" && page !== wasPage && restore.spent()) history.state?.under ? queueMicrotask(leaveRestore) : restore.refresh();
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {
@@ -1780,8 +1780,8 @@ function fitTo(id, cols) {
   if (mode === "off" && !pick) { fitCols = cols; return; } // nothing to send: the window is left as it is
   const body = { cols, mode, rows: tallRows, force: !!pick }, signal = detailController?.signal;
   const current = () => !signal?.aborted && id === active; // a reply to a stream since replaced is stale
-  fitBusy++;
-  fitLine = fitLine.then(() => post(paneUrl(id, "fit"), body)).finally(() => fitBusy--).then((r) => {
+  fitBusy++; // queued behind another, it may be stale by its turn: then it is not sent
+  fitLine = fitLine.then(() => current() && !unseen() ? post(paneUrl(id, "fit"), body) : Promise.reject()).finally(() => fitBusy--).then((r) => {
     if (!current() || !terminalVisible()) return fitDue();
     fitCols = cols;
     refit(); // resized while this was in flight: the last size wins
