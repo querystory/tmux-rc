@@ -498,7 +498,7 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
             return False, "summary is not in the same language as the expected summary"
         # Calibration: a known-bad summary the sample names must fail, or the judge is lenient.
         bad = sample.expected.get("judge_rejects")
-        if bad and _verdict(grade(bad))[0]:
+        if bad and (grade(bad) or {}).get("verdict") != "FAIL":  # a blocked reply proves nothing
             return False, "judge passed the sample's judge_rejects summary: it is too lenient"
         return _verdict(reply)
     fields = {

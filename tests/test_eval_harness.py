@@ -482,6 +482,7 @@ def test_a_sample_without_summary_language_keeps_the_judge_prompt():
     ({"summary": "the build broke"}, "PASS", "FAIL", True),
     ({"summary": "the build broke"}, "FAIL", "FAIL", False),  # the judge alone can fail it
     ({"summary": "the build broke"}, "PASS", "PASS", False),  # a lenient judge fails the sample
+    ({"summary": "the build broke"}, "PASS", None, False),  # so does a blocked calibration
     ({"summary": " "}, "PASS", "FAIL", False),  # no usable summary fails even past the judge
     ({"summary": "the build broke", "events": 1}, "PASS", "FAIL", False),  # malformed: no raise
 ])
@@ -494,7 +495,8 @@ def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdi
 
     def judge(system, text):
         judged.append((system, json.loads(text)))
-        return {"verdict": rejects if judged[-1][1]["candidate_summary"] == bad else verdict}
+        got = rejects if judged[-1][1]["candidate_summary"] == bad else verdict
+        return got and {"verdict": got}
 
     assert evaluate(sample, model, judge).passed is passes
     assert systems[0].startswith(classifier.bootstrap_prompt())
