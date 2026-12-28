@@ -585,6 +585,9 @@ def test_a_codex_revision_stays_with_its_author_but_takes_no_reply(tmp_path, mon
     assert (items["own"]["pane"], items["own"]["sure"]) == ("%44", True)
     for name in ("redone", "redone2"):
         assert (items[name]["pane"], items[name]["state"]) == (None, "working")
+    recent = {i["name"]: i for i in scratch.items(tmp_path)}["redone2"]  # as Recent reads it
+    scratch._progress([recent], states)
+    assert recent["state"] == "working"
     assert scratch.bar(tmp_path, "page", states, pane_of)[0] == "Updating"  # its bar too
     assert [p["href"] for p in scratch.made_by(tmp_path, "%44", states, [], pane_of)] == [
         "own/", "page/"]

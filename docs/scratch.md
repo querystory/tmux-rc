@@ -100,7 +100,9 @@ which page you mean, and by default a screenshot of the page follows your words:
 it afresh at your screen's width and theme, the whole page from the top (cut at 6000
 pixels, and saying so), so "the chart on the right is wrong" needs no further description;
 **Screenshot attached** toggles it off. The box sends only while
-that very pane is still open, never to another pane that later took its id.
+that very pane is still open, never to another pane that later took its id. While a page
+is being updated, its card may link a pane the box does not trust to be the reviser (see
+Who made it, below); the box then asks you to choose a pane.
 
 To point at one sentence, select it on the page (press and hold, on a phone): a **Quote**
 chip appears above the box, and a tap puts those words, in quotation marks, into your
