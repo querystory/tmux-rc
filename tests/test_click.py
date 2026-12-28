@@ -38,7 +38,7 @@ def test_row_counts_up_from_visible_last_line(monkeypatch):
     # 4 visible rows plus the trailing blanks the live frame also rstrips
     sent = fake_tmux(monkeypatch, "a\nb\nc\nd\n\n\n")
     assert T.click("%1", expected_pid="1234",
-                       expected_text="c", expected_shown="c",
+                       expected_text="a\nb\nc", expected_shown="c",
                        from_bottom=1, col=5)
     assert report(sent[0]) == "\x1b[<0;5;3M\x1b[<0;5;3m"
 
@@ -88,7 +88,7 @@ def test_recycled_pane_never_receives_a_stale_click(monkeypatch):
     with pytest.raises(T.PaneChangedError):
         T.click("%1",
                        from_bottom=0, col=1, expected_pid="1234",
-                       expected_text="b", expected_shown="b")
+                       expected_text="a\nb", expected_shown="b")
     assert sent == []
 
 
@@ -186,18 +186,30 @@ def test_click_endpoint_audits_and_maps_preflight_failures(monkeypatch, code, st
 @pytest.mark.parametrize("seen", ["Delete draft", "Delete project 1", None])
 def test_changed_row_under_the_tap_never_receives_click(monkeypatch, seen):
     sent = fake_tmux(monkeypatch, "menu\nDelete project 2")  # the same letters under the tap
-    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text=seen,
-                       expected_shown=seen)
+    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234",
+                       expected_text=seen and f"menu\n{seen}", expected_shown=seen)
     assert sent == []
+
+
+@pytest.mark.parametrize(("seen", "sends"), [
+    ("Delete draft 1?\n[Yes] [No]", False),  # the same buttons, answering another question
+    ("Delete draft 2?\n[Yes] [No]", True),
+    ("Drafts:\nDelete draft 2?\n[Yes] [No]", True),  # its text goes on above the screen
+])
+def test_a_button_is_checked_with_the_text_above_it(monkeypatch, seen, sends):
+    sent = fake_tmux(monkeypatch, "Delete draft 2?\n[Yes] [No]")
+    assert T.click("%1", from_bottom=0, col=2, expected_pid="1234", expected_text=seen,
+                   expected_shown="[Yes] [No]") is sends
+    assert len(sent) == sends
 
 
 def test_repaint_elsewhere_does_not_stop_the_click(monkeypatch):
     # A working agent's spinner and timer repaint other rows between the paint and the tap.
-    sent = fake_tmux(monkeypatch, "\x1b[33m* Working (12s)\x1b[0m\n+--- x +\n| note |")
-    stale = T.frame_id("* Working (11s)\n+--- x +\n| note |", 0, "x")  # the phone sends it too
+    sent = fake_tmux(monkeypatch, "\x1b[33m* Working (12s)\x1b[0m\n\n+--- x +\n| note |")
+    stale = T.frame_id("* Working (11s)\n\n+--- x +\n| note |", 0, "x")  # the phone sends it too
     assert T.click("%1", from_bottom=1, col=6, expected_pid="1234", expected_text="+--- x +",
                    expected_shown="+--- x +", expected_frame=stale)
-    assert report(sent[0]) == "\x1b[<0;6;2M\x1b[<0;6;2m"
+    assert report(sent[0]) == "\x1b[<0;6;3M\x1b[<0;6;3m"
 
 
 def test_line_wrapped_in_from_history_is_refused(monkeypatch):
@@ -205,7 +217,7 @@ def test_line_wrapped_in_from_history_is_refused(monkeypatch):
     sent = fake_tmux(monkeypatch, "> rest\nmenu\n")
     assert not T.click("%1", from_bottom=1, col=1, expected_pid="1234",
                        expected_text="> history > rest", expected_shown="> history > rest")
-    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text="menu",
+    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text="> rest\nmenu",
                    expected_shown="menu")
     assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
 
@@ -228,7 +240,7 @@ def test_blank_screen_with_only_scrollback_does_not_click_history(monkeypatch, s
 def test_significant_trailing_spaces_preserve_freshness(monkeypatch):
     sent = fake_tmux(monkeypatch, "menu  \nitem \n")
     assert T.click("%1", from_bottom=0, col=1, expected_pid="1234",
-                   expected_text="item ", expected_shown="item ")
+                   expected_text="menu  \nitem ", expected_shown="item ")
     assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
 
 
@@ -262,9 +274,9 @@ def test_a_link_row_matches_as_the_frame_carries_it(monkeypatch):
     sent = fake_tmux(monkeypatch, "menu\nx \x1b]8;;https://example.org\x07Guide\x1b]8;;\x07 [Keep]")
     md = "x [Guide](https://example.org) [Keep]"
     assert not T.click("%1", from_bottom=0, col=10, expected_pid="1234",
-                       expected_text="x Guide [Keep]", expected_shown="x Guide [Keep]")
+                       expected_text="menu\nx Guide [Keep]", expected_shown="x Guide [Keep]")
     assert T.click("%1", from_bottom=0, col=10, expected_pid="1234",
-                   expected_text=md, expected_shown="x Guide [Keep]")
+                   expected_text=f"menu\n{md}", expected_shown="x Guide [Keep]")
     assert report(sent[0]) == "\x1b[<0;10;2M\x1b[<0;10;2m"
 
 
@@ -277,7 +289,7 @@ def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, row, shown):
     # holds ")", as the phone renders it), so a tap on [Keep] could hit the next button.
     sent = fake_tmux(monkeypatch, f"menu\n{row}")
     assert not T.click("%1", from_bottom=0, col=len(shown) - 3, expected_pid="1234",
-                       expected_text=T._ANSI.sub("", T._materialize_links(row)),
+                       expected_text="menu\n" + T._ANSI.sub("", T._materialize_links(row)),
                        expected_shown=shown)
     assert sent == []
 
@@ -289,6 +301,7 @@ def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, row, shown):
     ("menu\nx \x1b]8;;file:///tmp/a\x07Guide\x1b]8;;\x07 [A][B]", "", False),  # a hyperlink
     ("menu\nx [Guide]\x1b[34m(https://example.org) [A][B]", "", False),  # Markdown, styled
     ("menu\nhandlers[key](event) [A]\n", "", True),  # no link: shown as it is
+    ("menu\n[docs](https://example.org [A]\n", "", True),  # unfinished: shown as it is
 ])
 def test_an_older_tab_clicks_only_its_unchanged_frame(monkeypatch, screen, history, fresh):
     # A tab opened before this daemon names only its frame. It cannot say how it showed a

@@ -170,17 +170,16 @@ const blankRow = (markup) => /^(?:<[^>]*>)*$/.test(markup)
 export const keptRows = (lines) => lines.flatMap((line, i) => blankRow(line) && i && blankRow(lines[i - 1]) ? [] : [i]);
 
 // What a tap on painted line `row` says was under the finger, which tmux.click compares with
-// the screen's row. `frame` is the painted frame's rows: `raw`, all `count` of them, and
-// `kept`, which one each line is (keptRows). The row is counted up from the frame's last;
-// `text` is its raw row with escapes gone (openbus.tmux._ANSI, the same pattern), links still
-// Markdown; `shown`, the painted line (`lines[row]`) as it reads, links as their label.
+// the screen. `frame` is the painted frame's rows: `raw`, all `count` of them, and `kept`,
+// which one each line is (keptRows). The row is counted up from the frame's last; `text` is
+// it and the rows of text running up to it, escapes gone (openbus.tmux._ANSI, the same
+// pattern), links still Markdown; `shown`, the painted line (`lines[row]`) as it reads,
+// links as their label.
 export function tappedRow(frame, lines, row) {
-  const i = frame.kept[row];
-  return {
-    from_bottom: frame.count - 1 - i,
-    text: frame.raw[i].replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, ""),
-    shown: lines[row].textContent.replace(/\n$/, ""),
-  };
+  const plain = frame.raw.map((raw) => raw.replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, ""));
+  let i = frame.kept[row], top = i;
+  while (top > 0 && plain[top - 1].trim()) top--;
+  return { from_bottom: frame.count - 1 - i, text: plain.slice(top, i + 1).join("\n"), shown: lines[row].textContent.replace(/\n$/, "") };
 }
 
 // Linkify PROSE (card text: events, headlines, summaries). Same anchor treatment the

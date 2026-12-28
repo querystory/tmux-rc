@@ -1989,17 +1989,18 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     guessing could click another action.
 
     Freshness is the tapped row's plain text as the live frame carries it, links as
-    Markdown (`expected_text`), not the whole frame:
+    Markdown, with the rows of text running up to it (`expected_text`), not the whole frame:
     a working agent's spinner and timers repaint the screen several times a second, so
     the frame a phone painted is always gone by the time its tap arrives. What must not
-    change is the row under the finger, trailing spaces included. A line wrapped in from
-    history reads longer on the phone than its screen row, so it is refused, as is a tap
-    on history above a blank screen. The row as the phone shows it (`expected_shown`, links
-    as their label) must also read as tmux shows it, or its columns are not tmux's: a
-    Markdown link printed as text, say, shows shorter on the phone. A tab opened before
-    this daemon names only its frame (`expected_frame`), which must then be unchanged, and
-    the row free of links (a hyperlink, or Markdown it would show as one), since it cannot
-    say how it showed them.
+    change is the row under the finger, trailing spaces included, and what it answers: a
+    "Yes" that kept its place under "Delete draft 1?" is not one under "Delete draft 2?".
+    A line wrapped in from history reads longer on the phone than its screen row, so it is
+    refused, as is a tap on history above a blank screen. The row as the phone shows it
+    (`expected_shown`, links as their label) must also read as tmux shows it, or its
+    columns are not tmux's: a Markdown link printed as text, say, shows shorter on the
+    phone. A tab opened before this daemon names only its frame (`expected_frame`), which
+    must then be unchanged, and the row free of links (a hyperlink, or Markdown it would
+    show as one), since it cannot say how it showed them.
 
     tmux can't synthesize a mouse event (`send-keys -M` only replays the one that
     triggered a binding), so we write the report bytes the app would have received:
@@ -2028,19 +2029,34 @@ def click(pane_id: str, from_bottom: int, col: int, *,
             return False
         tapped = rows[row - 1]
         if old:  # its frame unchanged, this screen the end of it, and no link to shift columns
-            visible, plain = _materialize_links(physical), _ANSI.sub("", tapped).lower()
+            visible = _materialize_links(physical)
             fresh = (frame_id(*old) == expected_frame and f"\n{old[0]}".endswith(f"\n{visible}")
-                     and _materialize_links(tapped) == tapped
-                     and "](http://" not in plain and "](https://" not in plain)
+                     and _materialize_links(tapped) == tapped and not _shown_as_link(tapped))
         else:
-            fresh = (_ANSI.sub("", _materialize_links(tapped)) == expected_text
-                     and _ANSI.sub("", tapped) == expected_shown)
+            plain = [_ANSI.sub("", _materialize_links(r)) for r in rows]
+            top = row  # the rows with text running up to the tapped one, which may go on above
+            while top > 1 and plain[top - 2].strip():  # the screen if they start it
+                top -= 1
+            seen = "\n".join(plain[top - 1:row])
+            fresh = _ANSI.sub("", tapped) == expected_shown and (
+                expected_text == seen
+                or (top == 1 and f"\n{expected_text}".endswith(f"\n{seen}")))
         if not fresh:
             return False
         # tmux cannot atomically compare output and inject input.
         check_pane(pane_id, expected_pid)
         _report(pane_id, f"\x1b[<0;{col};{row}M\x1b[<0;{col};{row}m")
         return True
+
+
+def _shown_as_link(row: str) -> bool:
+    """Whether the phone would show a Markdown link in `row` as its label alone: "](" then
+    an http(s) URL closed by ")" (web/terminal.js MD_TAIL; this may say yes more often)."""
+    for tail in _ANSI.sub("", row).lower().split("](")[1:]:
+        url = (tail.split() or [""])[0]
+        if url.startswith(("http://", "https://")) and ")" in url:
+            return True
+    return False
 
 
 def _report(pane_id: str, seq: str) -> None:
