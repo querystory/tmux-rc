@@ -1830,12 +1830,13 @@ def classify(  # noqa: PLR0913
     # Dropped after the filter above, so a guess copied into status_entries goes too.
     if not _quoted(result.get("model"), visible):
         result.pop("model", None)
-    # Where the user types: the open terminal rests on it (docs/design/live-view.md). A menu
-    # or key prompt read off the screen is no place to type, nor the composer an agent left
-    # above the shell it exited to, whatever row the model quotes.
+    # Where the user types: the open terminal rests on it (docs/design/live-view.md). A menu,
+    # key prompt or settings panel read off the screen is no place to type, nor the composer
+    # an agent left above the shell it exited to, whatever row the model quotes.
     question = result.get("question")
     style = question.get("answer_style") if isinstance(question, dict) else None
-    if result.get("rewind") or result.get("tool") == "shell" or style in ("menu", "cursor", "key"):
+    if result.get("rewind") or result.get("tool") == "shell" or style in ("menu", "cursor", "key") \
+            or _tabbed_panel_open(visible):
         result.pop("input_row", None)
     result["input_row"] = _row_key(result.get("input_row"), pane.id)
     place_input(result, text, pane.id)

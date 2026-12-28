@@ -1823,8 +1823,9 @@ function tailTop(rows, height) {
 // "input", or reading the rows below it: "end" at the last one, "rows" on the way there,
 // `rowsPast` px past the input, which a frame or a resize then keeps.
 // "" further up, where the user is reading and the view is left alone.
-function following(top = $("terminal-scroll").scrollTop) {
+function following() {
   const s = $("terminal-scroll"), height = termHeight || s.clientHeight, input = tailTop(paintedRows, height);
+  const top = s.clientHeight > termHeight ? Math.max(s.scrollTop, termTop) : s.scrollTop;
   if (top < input - 1) return "";
   if (top <= input + 1) return "input";
   rowsPast = top - input;
@@ -2878,7 +2879,7 @@ function overscrollPane(dy) {
 // Pinch-zoom arrives as a ctrl+wheel. deltaMode counts in px, ~16px lines (Firefox) or pages.
 // termTop: the last position at the settled height, which a clamp before the observer runs leaves be.
 $("terminal-scroll").addEventListener("scroll", (e) => { if (e.currentTarget.clientHeight === termHeight) termTop = e.currentTarget.scrollTop; loadEarlier(); }, { passive: true });
-new ResizeObserver(() => { const { clientHeight, scrollTop } = $("terminal-scroll"), at = clientHeight !== termHeight && following(clientHeight > termHeight ? Math.max(scrollTop, termTop) : scrollTop); if (at) toTail(at); termHeight = clientHeight; }).observe($("terminal-scroll"));
+new ResizeObserver(() => { const { clientHeight } = $("terminal-scroll"), at = clientHeight !== termHeight && following(); if (at) toTail(at); termHeight = clientHeight; }).observe($("terminal-scroll"));
 $("terminal-scroll").addEventListener("wheel", (e) => { if (!e.ctrlKey) overscrollPane(e.deltaY * [1, 16, e.currentTarget.clientHeight][e.deltaMode]); }, { passive: true });
 $("terminal-scroll").addEventListener("touchstart", (e) => { touchY = e.touches.length === 1 ? e.touches[0].clientY : null; }, { passive: true });
 // A second finger drops the baseline, so the move after a pinch starts a new one.

@@ -2157,12 +2157,14 @@ class Watcher:
                 last = _snap_text(hist[-1]) if hist else ""
                 if phase == "redraw":
                     hold, moved = True, False
-                # The rows under the input were counted at the old width: count them again,
-                # or read the screen when the input row itself rewrapped (a draft).
-                elif _reflowed(text, last) and place_input(
-                        self._state.get(pane.id) or {}, text, pane.id):
-                    self._prev_fp[pane.id] = fp
+                elif _reflowed(text, last):
                     moved = False
+                    # The rows under the input were counted at the old width: count them
+                    # again, or read the screen when the input row itself rewrapped (a draft).
+                    if place_input(self._state.get(pane.id) or {}, text, pane.id):
+                        self._prev_fp[pane.id] = fp
+                    else:
+                        self._prev_fp.pop(pane.id)
                 else:
                     self._prev_fp.pop(pane.id)  # changed under the redraw: read it
                     moved = True

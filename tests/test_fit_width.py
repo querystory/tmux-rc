@@ -256,8 +256,9 @@ def test_our_resize_is_not_activity(app, monkeypatch):
     deck = watcher.Watcher._deck_fp
     assert deck([state]) != deck([{**state, "input_below": 9}])
     resize_and_wait(app, 40)  # the row itself rewraps, as a draft does: the screen is read
-    app.tick()
-    assert len(app.parses) == 2
+    state = app.tick()
+    assert (len(app.parses), len(app.w.snapshots[app.id])) == (2, 1)
+    assert state["last_activity_at"] == before  # still no activity
     T._run(["resize-window", "-x", "60", "-t", app.id])  # not ours: the app's own change
     while len(app.screen().split("\n")[0]) != 60:
         pass

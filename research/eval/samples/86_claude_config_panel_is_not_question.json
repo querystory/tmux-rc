@@ -5,6 +5,7 @@
   "expected": {
     "tool": "claude",
     "activity": "idle",
-    "headline": "Browsing Claude Code's settings panel"
+    "headline": "Browsing Claude Code's settings panel",
+    "input_below": null
   }
 }
