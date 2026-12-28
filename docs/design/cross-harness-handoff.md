@@ -18,7 +18,8 @@ same registry, so the menu never offers a move the server refuses. Between Claud
 Codex the port stays one tap away as **Full transcript**, and the sheet offers AI Handoff when
 it fails.
 
-**Paste** is the third choice, for every target: the same chosen turns (each cut to 8,000
+**Paste** is the third choice, for every target, and the default when no model is set up to
+write briefs: the same chosen turns (each cut to 8,000
 characters) or the screen, word for word, as the opening message, the newest kept and the
 oldest dropped to fit 10 kB, with the same facts and the same review step. No model writes it,
 so it works when the daemon's model is off and nothing is paraphrased away; the target's own
@@ -61,10 +62,10 @@ and for when the full move is unavailable or fails.
   own data block early. The reviewed brief is the only thing the target receives.
 - **The source pane is left alone** unless, with Full transcript, the person ticks "Close this
   window after it starts". Then the server closes its window by exact id and birth, the same
-  guarded and audited path as the Close menu item, once the new agent's own process has the
-  session open (its registration or an open transcript) and the source still holds the agent,
-  conversation and account the sheet showed. A refused resume, a slow start or a changed
-  source closes nothing. AI Handoff and Paste offer no close: a fresh conversation gives the
+  guarded and audited path as the Close menu item, once the new window shows the session as
+  its agent's own (read as Expunge reads a pane), the source still holds the agent,
+  conversation and account the sheet showed, and its transcript has not grown since it was
+  sent. A refused resume, a slow start, a changed source or a new turn closes nothing. AI Handoff and Paste offer no close: a fresh conversation gives the
   server nothing to prove the brief was taken up (a trust prompt or late startup error looks
   the same as a running agent). Typing `/exit` is never used: it could submit a draft.
 - **Full transcript takes an optional next step.** "What should it do next?" goes after the

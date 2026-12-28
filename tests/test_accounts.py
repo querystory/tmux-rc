@@ -4,7 +4,6 @@ fictional one under tmp_path; no credentials file is ever written or read."""
 import contextlib
 import json
 import os
-import signal
 import sqlite3
 import stat
 import subprocess
@@ -647,7 +646,7 @@ def moving(client, home, monkeypatch):
             raise S.HTTPException(409, "the pane runs another session now")
         return pane, session, ([], [])
     monkeypatch.setattr(S, "_pane_session", identify)
-    monkeypatch.setattr(S, "_started", lambda *_, **__: True)  # no agent starts here
+    monkeypatch.setattr(S, "_started", lambda *_: True)  # no agent starts here
     return lambda account, **flags: client.post(
         "/api/panes/%9/move",
         json={"birth": "1", "session_id": SID, "dir": str(home / account), **flags})
@@ -660,7 +659,7 @@ def test_a_move_whose_agent_never_starts_fails_but_keeps_the_copy(home, moving, 
     assert r.status_code == 500 and "did not start" in r.text
     assert (home / f".claude-personal/projects/-p/{SID}.jsonl").exists()
     # A registration it can't read counts as running, but the window's own agent has exited
-    monkeypatch.setattr(S.accounts, "running", lambda _s, _t, pids=None, *_: pids is not None)
+    monkeypatch.setattr(S.accounts, "running", lambda _s, _t, pids=None: pids is not None)
     monkeypatch.setattr(T, "pane_pid", lambda _id: "999999999")  # kept by remain-on-exit
     assert moving(".claude-personal", replace=True).status_code == 500
 
@@ -740,8 +739,6 @@ def test_a_copy_running_on_the_target_is_never_replaced_or_resumed_twice(home, m
         for flags in ({}, {"replace": True}, {"resume_existing": True}):
             r = moving(".claude-personal", **flags)  # the sheet's first tap included
             assert r.status_code == 409 and "running on that account" in r.json()["detail"]
-        s, proof = S._pane_session("%9", "1", SID)[1], sign in ("registration", "open file")
-        assert accounts.running(s, dst, [str(agent.pid)], opened=True) is proof  # it has it open
     finally:
         agent.kill()
         agent.wait()
@@ -750,20 +747,18 @@ def test_a_copy_running_on_the_target_is_never_replaced_or_resumed_twice(home, m
     assert moving(".claude-personal", replace=True, resume_existing=True).status_code == 400
 
 
-def test_a_moved_agent_has_the_session_open_in_its_wrapper_s_child(home, moving, monkeypatch):
-    assert moving(".claude-personal").status_code == 200
-    dst = home / ".claude-personal"
-    log = str(dst / f"projects/-p/{SID}.jsonl")
-    code = f"import time; f = open({log!r}); print(flush=True); time.sleep(30)"
-    wrapper = subprocess.Popen(["sh", "-c", '"$0" -c "$1"; :', sys.executable, code],  # as npm's
-                               stdout=subprocess.PIPE, start_new_session=True)
-    try:
-        wrapper.stdout.readline()
-        monkeypatch.setattr(T, "pane_pid", lambda _id: str(wrapper.pid))
-        assert STARTED(S._pane_session("%9", "1", SID)[1], dst, "%1", opened=True)
-    finally:
-        os.killpg(wrapper.pid, signal.SIGKILL)
-        wrapper.wait()
+def test_a_move_closes_only_on_the_window_showing_its_session(monkeypatch):
+    monkeypatch.setattr(S, "MOVE_START_S", 0)
+    monkeypatch.setattr(T, "pane_pid", lambda _id: "7")
+    seen = []
+    def shows(pane_id, birth, expected):  # as Expunge reads the new window
+        seen.append((pane_id, birth, expected))
+        if expected != "thread-1":
+            raise S.HTTPException(409, "this pane is running a different session now")
+        return pane_id, expected, ([], [])
+    monkeypatch.setattr(S, "_pane_session", shows)
+    assert S._resumed("%42", "thread-1") and not S._resumed("%42", "thread-2")
+    assert seen == [("%42", "7", "thread-1"), ("%42", "7", "thread-2")]
 
 
 def test_a_bind_mounted_alias_of_its_own_dir_is_refused(home, moving, monkeypatch):
@@ -907,6 +902,7 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
         drop_panes=lambda _: None, carry_prs=lambda *_: None, request_reparse=lambda _: None),
         raising=False)
     monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
+    monkeypatch.setattr(S, "_resumed", lambda *_: True)
     def send(*binding, **flags):
         shown[:] = binding or [lambda: None] * 2
         return moving(".codex2", agent="codex", agent_token="claude:1:1", **flags)
@@ -924,7 +920,10 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
     monkeypatch.setattr(T, "kill_window", lambda *_: [])  # a newer pane under the id: kept
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
-    monkeypatch.setattr(S, "_started", lambda *_, opened=False: not opened)  # never opened it
+    grew = iter(range(99))
+    monkeypatch.setattr(S, "_sizes", lambda _logs: [next(grew)])  # the source took a turn
+    assert send(close=True).json()["closed"] is False
+    monkeypatch.setattr(S, "_resumed", lambda *_: False)  # the window never shows the session
     assert send(close=True).json() == {"ok": True, "pane_id": "%42", "copied": [],
                                        "closed": False, "started": False}
     assert moving(".claude-personal", ask="Rewrite the copy").status_code == 400  # no note

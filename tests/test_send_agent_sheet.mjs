@@ -1,5 +1,5 @@
-// Send to another agent: Full transcript alone takes a next step, every final step offers to
-// close this window, and both reach the server. Needs the Makefile's Playwright; skipped without it.
+// Send to another agent: Full transcript alone takes a next step and offers to close this
+// window, and both reach the server. Needs the Makefile's Playwright; skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 

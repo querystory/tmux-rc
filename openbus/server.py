@@ -2672,18 +2672,29 @@ _MOVES = threading.Lock()
 MOVE_START_S = 5.0  # how long a move holds _MOVES for its agent to show as running
 
 
-def _started(s, target: Path, pane_id: str, opened: bool = False) -> bool:
-    """Whether the moved agent shows as running on `target` within MOVE_START_S, or with
-    `opened` has the session open (accounts.running): in the window's own process alone, so a
-    slow start never rescans every process on the box."""
-    pid = tmux.pane_pid(pane_id)  # with `opened`, its tree too: npm's Codex holds it in a child
+def _started(s, target: Path, pane_id: str) -> bool:
+    """Whether the moved agent shows as running on `target` within MOVE_START_S: in the
+    window's own process alone, so a slow start never rescans every process on the box."""
+    pid = tmux.pane_pid(pane_id)
     deadline = time.monotonic() + MOVE_START_S
-    while not (pid and accounts.running(s, target, [*tmux.processes(pid)] if opened else [pid],
-                                        opened)):
+    while not (pid and accounts.running(s, target, [pid])):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
     return bool(tmux.proc_stat(pid)) and tmux.pane_pid(pane_id) == pid  # its own, alive
+
+
+def _resumed(pane_id: str, session_id: str) -> bool:
+    """Whether the window shows `session_id` as its agent's own within MOVE_START_S, read as
+    Expunge reads a pane (_pane_session): the proof a move's close waits for, as a command line,
+    a registration or an open file can all come before a refused resume."""
+    deadline = time.monotonic() + MOVE_START_S
+    while True:
+        with suppress(HTTPException):
+            return bool(_pane_session(pane_id, tmux.pane_pid(pane_id) or "", session_id))
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.2)
 
 
 @app.post("/api/panes/{pane_id}/move")
@@ -2743,6 +2754,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
                 return accounts.running(replace(s, harness=to, root=target, session_id=sid),
                                         target)
             logs = agent_move.transcripts(s)  # the ones the note names too
+            sent = _sizes(logs)
             moved = replace(s, harness=to, root=target, session_id=agent_move.move(
                 s, to, target, cwd, shutil.which(agent, path=path) or agent, path, busy, logs))
         elif not body.resume_existing:
@@ -2776,11 +2788,17 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
-    # Closed only once it has the session open: a resume can still be refused. Not open yet
-    # (or exited): reported as not started, so the sheet asks to check before closing.
-    opened = body.close and _started(moved, target, new, opened=True)
-    return {**_opened(new), "copied": copied, "closed": opened and _close_source(
-        request, pane.id, body), **({"started": opened} if body.close else {})}
+    # Closed only once it shows the session, and if the source took no turn since it was sent.
+    # Not shown yet (or exited): reported as not started, so the sheet asks to check first.
+    opened = body.close and _resumed(new, moved.session_id)
+    closed = opened and _sizes(logs) == sent and _close_source(request, pane.id, body)
+    return {**_opened(new), "copied": copied, "closed": closed,
+            **({"started": opened} if body.close else {})}
+
+
+def _sizes(logs: list[Path]) -> list[int]:
+    """Each transcript's size, -1 if unreadable: whether the conversation went on."""
+    return [p.stat().st_size if p.is_file() else -1 for p in logs]
 
 
 def _close_source(request: Request, pane_id: str, body: MoveBody) -> bool:
