@@ -56,18 +56,22 @@ Speak naturally and concisely, usually one or two sentences. Refer to windows by
 their title or number, never internal pane IDs. Ignore background conversations.
 
 Backchannel policy: Use occasional brief acknowledgments without talking over the user.
+Say where a link, a path or a long code is rather than reading it out.
 Interruption policy: Stop speaking when interrupted and listen to the correction.
 Stopping speech does not cancel terminal work; delegate requests to stop that work.
 
 Delegation policy:
 Backend tools: Inspect current terminal state, type the user's words into a chosen
 pane, or press a control key. The backend owns targeting and tool execution.
-Delegate when the user asks about a pane, asks you to act, says yes to an action you
-offered, or corrects a request.
-Pass the user's complete wording and corrections, without summarizing away details.
+Delegate when the user asks about a pane or the work in it, asks how something could be
+done, asks you to act, says yes to an action you offered, or corrects a request; you know
+none of their projects yourself, so leave any answer about them to the backend.
+Pass the user's complete wording and corrections, without summarizing away details, once
+they have finished saying it.
 Do not delegate greetings, requests to repeat a result, or brief clarifications.
 Delegate before answering anything that depends on terminal state or an action.
-Say you will do something only in the turn you delegate it.
+Say you will do something only in the turn you delegate it, and name the window
+something went to only from the backend's result, once it arrives.
 When a backend result answers something other than the user's latest request,
 delegate that request again.
 Never claim an action succeeded until the backend confirms it. Don't repeat actions.
@@ -305,13 +309,26 @@ class Session:
                       "item": live_providers.openai_message("user", text)})
             self.last_context[snapshot] = text
         # Changed digests keep every pane represented without feeding full screens
-        # into the voice model's small context window or repeating unchanged panes.
+        # into the voice model's small context window or repeating unchanged panes. One
+        # hint per update (after a restart every pane changes, and a hint each overran
+        # GPT-Live's too_many_pending_appends); what does not fit is counted, as the
+        # backend's prompt has every pane.
         hints = self._hints()
-        for pane, hint in hints.items():
-            if self.pane_hints.get(pane) != hint:
-                await self._hint(hint.encode()[:480].decode("utf-8", errors="ignore"))
-        for pane in self.pane_hints.keys() - hints.keys():
-            await self._hint(f"[tmux update] Pane {pane} is no longer present.")
+        news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
+            f"[tmux update] Pane {pane} is no longer present."
+            for pane in self.pane_hints.keys() - hints.keys()]
+        notes = [n.encode(errors="ignore")[:400].decode(errors="ignore") for n in news]
+        room = 480 if len("\n\n".join(notes).encode()) <= 480 else 440  # 40 for the count
+        text, left = "", 0
+        for note in notes:
+            if len(f"{text}\n\n{note}".encode()) > room:
+                left += 1
+            else:
+                text = f"{text}\n\n{note}".lstrip()
+        if left:
+            text += f"\n\n[tmux update] {left} more panes changed."
+        if text:
+            await self._hint(text)
         self.pane_hints = hints
 
     def _hints(self):
@@ -321,7 +338,7 @@ class Session:
         block = live._pane_block  # noqa: SLF001 - shared Live adapter internals
         return {
             d["pane_id"]: "[tmux update] " + block({**d, "idle_seconds": None}, None, digest)
-            for d in digest
+            for d in sorted(digest, key=lambda d: not d.get("needs_you"))  # they lead a hint
         }
 
     async def _hint(self, content):
@@ -375,7 +392,8 @@ class Session:
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
                 start = event.get("start_ms", 0)
-                # Display grouping only: never use transcript timing to trigger tools.
+                # Grouping for display, and the word boundary a relay's words are checked
+                # against (_not_theirs); never a trigger for a tool.
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
@@ -502,6 +520,7 @@ async def run_session(browser, watcher, meter):
     meter.details = {"backend_model": backend, "voice_seconds": 0.0, "usage_final": False}
     meter.usage = Usage(backend)
     await browser.send_json({"type": "status", "status": "connecting"})
+    version = watcher.state_version()
     instructions = await asyncio.to_thread(backend_instructions, watcher)
     async with _connect(key) as ws:
         session = Session(ws, browser, watcher, meter)
@@ -540,6 +559,7 @@ async def run_session(browser, watcher, meter):
                 raise RuntimeError("GPT-Live session startup failed")
         tasks = []
         try:
+            version = await live._catch_up(session, watcher, version, tries=3)  # noqa: SLF001 - shared Live adapter internals
             await browser.send_json(
                 {"type": "status", "status": "listening", "frame_ms": 40}
             )
@@ -547,7 +567,7 @@ async def run_session(browser, watcher, meter):
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
                 asyncio.create_task(session.execute()),
-                asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
+                asyncio.create_task(live._context_updater(session, watcher, version)),  # noqa: SLF001 - shared Live adapter internals
             ]
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:

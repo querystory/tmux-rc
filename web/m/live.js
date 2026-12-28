@@ -456,6 +456,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   function playAudio(current, data, sampleRate = PLAYBACK_RATE) {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer);
+    if (!pcm.length) return;  // nothing to play, and no buffer can hold nothing
     const buffer = current.play.createBuffer(1, pcm.length, sampleRate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;

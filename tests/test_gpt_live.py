@@ -473,6 +473,36 @@ def test_panes_as_they_stand_at_the_start_are_never_hinted():
         '[tmux update] ## "orchard" (id=%2) — unknown']
 
 
+def test_many_panes_changing_at_once_send_one_hint():
+    """A call reconnected after a restart saw every pane change at once, and a hint each ended
+    it (too_many_pending_appends). A pane that needs the user leads; the rest is counted."""
+    gone = "[tmux update] Pane %1 is no longer present."
+
+    def pane(i, size=1, **more):
+        return {"pane_id": f"%{i}", "label": "x" * size, **more}
+
+    async def hints(*digest, fail=False):
+        s = session()
+        s.watcher.digest = lambda: digest
+        if fail:  # a failed send is sent again by the next update
+            hint, s._hint = s._hint, None
+            with pytest.raises(TypeError):
+                await s.send_context("[tmux update] something")
+            s._hint = hint
+        await s.send_context("[tmux update] something")
+        return [e["content"].split("\n\n") for e in s.ws.sent
+                if e["type"] == "session.thinking.append"]
+
+    assert asyncio.run(hints(pane(2), pane(3), fail=True)) == [[
+        '[tmux update] ## "x" (id=%2) — unknown', '[tmux update] ## "x" (id=%3) — unknown', gone]]
+    [[long, closed]] = asyncio.run(hints(pane(2, 600)))  # all of it fits: nothing counted
+    assert len(long.encode()) == 400 and closed == gone
+    [[urgent, closed, count]] = asyncio.run(hints(pane(3, 600), pane(2, needs_you=True)))
+    assert "(id=%2)" in urgent and closed == gone and count == "[tmux update] 1 more panes changed."
+    [[_, count]] = asyncio.run(hints(*[pane(i, 600) for i in range(2, 42)]))
+    assert count == "[tmux update] 40 more panes changed."
+
+
 def test_an_idle_panes_age_ticking_sends_no_hint_and_each_hint_is_recorded():
     """Only news reaches the voice: a pane idle a minute longer is not a change. Each hint
     sent is in the recording, to match against a transcript the provider attributes to
@@ -525,7 +555,7 @@ def test_continuous_transcripts_keep_roles_and_gaps_without_triggering_tools():
     assert said[2]["new_segment"]
     assert said[3]["sample_rate"] == 16000
     assert s.work.empty() and not s.ws.sent
-    assert list(s.meter.heard) == ["hello", "again"]  # what a relay's label is checked against
+    assert list(s.meter.heard) == ["hello", " again"]  # a new utterance starts with a space
 
 
 def test_each_of_the_users_words_tells_the_phone_they_are_speaking():
@@ -566,13 +596,17 @@ def test_stop_or_phone_disconnect_collects_final_usage(connect, disconnected):
     wire = connect(Closing())
     meter = L._Meter("test", "test", G.ENTRY)
 
+    client = Client()
+
     async def run():
         try:
-            await G.run_session(Client(), Watcher(), meter)
+            await G.run_session(client, Watcher(), meter)
         except WebSocketDisconnect:
             assert disconnected
 
     asyncio.run(run())
+    # frame_ms: a muted phone keeps sending silence at that pace.
+    assert {"type": "status", "status": "listening", "frame_ms": 40} in client.messages
     assert meter.usage.final and meter.usage.seconds == 10
     assert wire.sent[0]["type"] == "session.start"
     assert wire.sent[0]["session"]["model"] == "gpt-live-1.2"  # not just the label

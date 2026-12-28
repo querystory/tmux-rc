@@ -65,12 +65,10 @@ export function later(said, now = new Date()) {
   return on(days) / 1000;
 }
 const when = (until) => new Date(until * 1000).toLocaleString([], { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-// What a hold sends the PR's session: every no fixes the PR and becomes a rule, so it doesn't recur.
-const RULE = "turn the reason into one general rule, worded as what to do (not what to avoid), with a one-line why, in the \"What the user says no to\" section of this repository's AGENTS.md, in its own small PR; if a rule there already covers it, sharpen that one instead. A lesson for every repository goes in that section of ~/.config/agents/AGENTS.md, edited in place.";
 const oneLine = (s) => s.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ").trim(); // all a send takes (sendIntent)
 export const task = (p, reason, until) => until
-  ? `The user wants ${p.url} left unmerged until ${new Date(until * 1000).toString()}: ${oneLine(reason)}. If that reason is a general one (say, risky changes wait for a quiet hour), ${RULE}`
-  : `The user held ${p.url} (#${p.number}): ${oneLine(reason)}. Fix it, push, rerun qs-review. Then ${RULE}`;
+  ? `The user wants ${p.url} left unmerged until ${new Date(until * 1000).toString()}: ${oneLine(reason)}.`
+  : `The user held ${p.url} (#${p.number}): ${oneLine(reason)}. Fix it, push, rerun qs-review.`;
 // `pane` gives a live agent pane by id; `send` opens the send sheet on one, `deliver` sends to one
 // as that sheet's Send does, `mergeTo` is who a repository's merges go to, `logo` draws a pane's icon.
 export function setupPrs({ showMoves, licon, picker, entries, request, post, notice, text, pane, paneName, paneLink, send, deliver, mergeTo, logo, opened }) {
@@ -105,16 +103,13 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   }
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
-  // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
-  // The export dates a review but names no commit, so the agent confirms the review was of it.
-  const merge = (p) => p.head ? `merge ${p.url} with --match-head-commit ${p.head}, once you have checked the review that made it ready (an approval, a clean review round or a Copilot review) is of that commit, or of one it has since only merged its base into cleanly; if not, or its head has moved, stop and tell me` : `merge ${p.url} only once you have checked its head is the commit that was reviewed, or has since only merged its base in cleanly`;
+  const merge = (p) => `merge ${p.url}`;
   // With anything outstanding (pr-entry's list, drawn above the button) Merge becomes Merge anyway,
-  // which says what the user saw and overrides, so its session doesn't stop on it. It pins the head
-  // the user saw, so none is offered before the head is known; nor where GitHub can't merge as is.
-  const anyway = (p) => p.head && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
-  const override = (p) => `merge ${p.url} with --match-head-commit ${p.head} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
+  // which says what the user saw and overrides, so its session doesn't stop on it; not where GitHub can't merge as is.
+  const anyway = (p) => !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
+  const override = (p) => `${merge(p)} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
   const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
-  // Not while the user holds it: nothing asks to merge a held PR until it is released (AGENTS.md).
+  // Not while the user holds it: nothing asks to merge a held PR until it is released.
   const anywayButton = (p) => anyway(p) && !p.held ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : "";
   const button = (p) => `${move(p) ? `<button type="button" class="${p.state === "ready" ? "primary" : ""}" data-act="send">${move(p)[0]}</button>` : ""}${anywayButton(p)}`;
   // `here`: that one, with no other to choose. Only a merge names its repository: the session that
