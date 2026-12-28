@@ -495,7 +495,7 @@ def _blocked(tmp_path, readings, error=None):
     ([("5h", 900, 60, 2000), ("5h", 2900, 4, 20000)], None, None),  # a limit it never saw
     # Codex logs only when it works: the full window reset, the week read under at the time.
     ([("5h", 900, 100, 2000), ("7d", 900, 4, 90000)], None, 2000),
-    # A Google pool read as 5h at its limit, and as 1d after its reset.
+    # One limit read as 5h at its limit and as 1d after its reset: any window name matches.
     ([("5h", 900, 100, 2000), ("1d", 2900, 0, 90000)], None, 2000),
 ])
 def test_a_quota_blocked_pane_lifts_only_once_its_meter_saw_the_reset(tmp_path, readings, error,
