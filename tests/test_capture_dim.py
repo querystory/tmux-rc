@@ -7,10 +7,16 @@ observed in live Claude Code panes."""
 
 from openbus.tmux import (
     _ANSI,
+    DIM_CLOSE,
+    DIM_OPEN,
+    PLACEHOLDER_CLOSE,
+    PLACEHOLDER_OPEN,
+    VISIBLE_SCREEN,
     _mark_dim,
     _mark_placeholder,
     _materialize_links,
     strip_dim,
+    tail_marked,
 )
 
 
@@ -102,6 +108,11 @@ def test_final_close_lands_before_trailing_whitespace():
     # from capture_pane's trailing-\n rstrip and break the strip_dim roundtrip.
     raw = "\x1b[2mhint\x1b[0m   \n\n"
     assert _capture(raw) == "⟪dim⟫hint⟪/dim⟫   \n\n"
+    # Nor inside an empty screen's boundary, whose separators str.rstrip() counts as space:
+    # split, it left that screen's dim history passing for the screen.
+    for blank in ("\n", "\n\xa0\n"):  # a no-break space is blank too
+        screen = f"\n{VISIBLE_SCREEN}{blank}"
+        assert _capture(f"\x1b[2mhint{screen}") == f"⟪dim⟫hint⟪/dim⟫{screen}"
 
 
 def test_strip_dim_roundtrips_to_plain_capture():
@@ -163,27 +174,22 @@ def test_strip_dim_clears_placeholder_markers():
     assert strip_dim(marked) == _capture(raw, mark_dim=False)
 
 
+def _assert_marker_clean(out, opening, closing):
+    assert out  # never empty
+    assert out.count(opening) >= out.count(closing)  # no orphaned close
+    stripped = out.replace(opening, "").replace(closing, "")
+    assert "⟪" not in stripped and "⟫" not in stripped  # no split-token fragment
+
+
 def test_tail_marked_preserves_placeholder_markers():
     # tail_marked must keep ⟪placeholder⟫ tokens whole too, not just ⟪dim⟫ — a long
     # placeholder line char-sliced to the budget must not emit a token fragment or an
     # orphaned close, and a tail opening inside the run re-opens the matching open.
-    from openbus.tmux import (
-        PLACEHOLDER_CLOSE,
-        PLACEHOLDER_OPEN,
-        tail_marked,
-    )
-
     line = "a" * 30 + PLACEHOLDER_OPEN + "b" * 40 + PLACEHOLDER_CLOSE + "c" * 30
-    out = tail_marked(line, 20)
-    assert out  # never empty
-    assert out.count(PLACEHOLDER_OPEN) >= out.count(PLACEHOLDER_CLOSE)  # no orphan close
-    stripped = out.replace(PLACEHOLDER_OPEN, "").replace(PLACEHOLDER_CLOSE, "")
-    assert "⟪" not in stripped and "⟫" not in stripped  # no split-token fragment
+    _assert_marker_clean(tail_marked(line, 20), PLACEHOLDER_OPEN, PLACEHOLDER_CLOSE)
 
 
 def test_tail_marked_never_splits_or_orphans_markers():
-    from openbus.tmux import DIM_CLOSE, DIM_OPEN, tail_marked
-
     # Under budget: unchanged.
     assert tail_marked(f"a{DIM_OPEN}b{DIM_CLOSE}", 999) == f"a{DIM_OPEN}b{DIM_CLOSE}"
 
@@ -191,17 +197,10 @@ def test_tail_marked_never_splits_or_orphans_markers():
     # run, so a close is never orphaned and markers stay balanced.
     text = "x" * 50 + "\n" + DIM_OPEN + "draft\n text" + DIM_CLOSE + "\ny" * 3
     out = tail_marked(text, 20)
-    assert out.count(DIM_OPEN) >= out.count(DIM_CLOSE)  # no orphaned close
+    _assert_marker_clean(out, DIM_OPEN, DIM_CLOSE)
     assert "⟫" not in out.split(DIM_OPEN)[0] if DIM_OPEN in out else True  # no split token
-    # Whatever survives contains only WHOLE marker tokens (no ⟪…/⟫… fragments).
-    stripped = out.replace(DIM_OPEN, "").replace(DIM_CLOSE, "")
-    assert "⟪" not in stripped and "⟫" not in stripped
 
     # A single line LONGER than the budget must not truncate to empty — keep its tail,
     # still marker-clean (no split-token fragment, no orphaned close).
     long_line = "a" * 30 + DIM_OPEN + "b" * 40 + DIM_CLOSE + "c" * 30
-    out3 = tail_marked(long_line, 20)
-    assert out3  # not empty
-    assert out3.count(DIM_OPEN) >= out3.count(DIM_CLOSE)
-    s3 = out3.replace(DIM_OPEN, "").replace(DIM_CLOSE, "")
-    assert "⟪" not in s3 and "⟫" not in s3
+    _assert_marker_clean(tail_marked(long_line, 20), DIM_OPEN, DIM_CLOSE)
