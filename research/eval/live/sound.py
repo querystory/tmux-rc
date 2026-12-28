@@ -82,7 +82,9 @@ def changes(folder: Path) -> list[tuple[float, str, dict | None]]:
     out, gone = [], set()
     for e in live_record.events(folder):
         if e["kind"] == "panes":
-            out += [(e["t_ms"], d["pane_id"], d) for d in e["digest"]]
+            # Waiting but not on the user (or snoozed then) stays so, whatever the clock says now.
+            out += [(e["t_ms"], d["pane_id"], {**d, "waiting_on": "external"} if d.get(
+                "activity") == "waiting" and not d.get("needs_you") else d) for d in e["digest"]]
         elif e["kind"] == "hint" and (left := re.match(
                 r"\[tmux update\] Pane (%\d+) is no longer present", e["text"])):
             out.append((e["t_ms"], left[1], None))
@@ -230,7 +232,7 @@ def score(frames: list[dict], needs: list[tuple[float, float, str]]) -> dict[str
     for start, _, said in model:
         if len(words(said)) >= 3 and talking(start):
             out["cut_in"].append(f"{at(start)} {said[:120]}")
-        claims = [c for c in re.split(r"(?<=[,.!?;—])\s*|\s+but\s+", said.casefold())
+        claims = [c for c in re.split(r"(?<=[,.!?;—])\s*|\s+(?:but|and)\s+", said.casefold())
                   if PROMISE.search(c) and not DENIAL.search(c)]
         if claims and not any(-15 <= f["_t"] - start <= 30 for f in sends):
             out["unsent"].append(f"{at(start)} {claims[0][:120]}")
@@ -284,6 +286,8 @@ def main() -> int:
     folder = args.recording if args.recording.is_dir() else live_record.root() / args.recording
     if not (folder / "mic.wav").exists():
         ap.error(f"{folder}: no mic.wav")
+    if not (folder / "frames.jsonl").exists() or not live_record.mic_frames(folder):
+        ap.error(f"{folder}: no mic frames")
     if not any(e["kind"] == "end" for e in live_record.events(folder)):
         ap.error(f"{folder}: the call has no end; still going, or cut short")
     os.umask(0o077)  # as private as the recording

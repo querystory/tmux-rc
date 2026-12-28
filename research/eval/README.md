@@ -454,7 +454,8 @@ named. Everything is printed with its time, to check against `voice.wav`, what L
 
 The user still answers what Live said then, not what it says now: after a fix their
 "not should" may answer nothing. Read a score against the call, not as a pass mark. A
-replay sends the user's recorded voice and panes to OpenAI, as the call did. The
+replay sends the user's recorded voice, panes and screens to OpenAI's GPT-Live, whichever
+provider the call itself used. The
 recording, its replays and their scores are the user's own voice and work: they stay on
 their machine (`--out` may not be in the checkout), never in this repo or a test
 (`tests/test_live_sound.py` plays invented frames).

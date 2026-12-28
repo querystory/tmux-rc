@@ -126,6 +126,7 @@ def frames(*said):
 @pytest.mark.parametrize("said,kind", [
     ([(1, "model", "No problem, I'll send that to the planner.")], "unsent"),
     ([(1, "model", "I won't cancel it but I'll send that")], "unsent"),
+    ([(1, "model", "I won't cancel it and I'll send that")], "unsent"),
     ([(1, "user", " water the ferns"),
       (2, "typed", "From the user (via voice): water the ferns (assistant's note: x) at noon")],
      "added"),
