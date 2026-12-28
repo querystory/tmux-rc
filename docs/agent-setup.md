@@ -308,6 +308,37 @@ usage card, and `make doctor` prints a warning (for the default `~/.gemini` only
 about the personal login only: an ADC session bills a Google Cloud project and has no credits
 to use.
 
+### Approval prompts in auto mode
+
+`agy`'s auto mode is not "approve everything": a reviewer still stops to ask about commands
+it judges irreversible, such as a push, a post to GitHub or a network call outside the
+sandbox. From a phone every such prompt is a pane in Needs you, and "Always allow in this
+conversation" does not help for long: it stops applying once a background task wakes `agy`
+in a later turn, so a loop like repeated review rounds asks again every round. A rule in the
+account's `antigravity-cli/settings.json` (`~/.gemini/antigravity-cli/settings.json` for the
+default login) is what lasts:
+
+```json
+{
+  "permissions": {
+    "allow": ["command(*)"],
+    "ask": ["command(gh pr merge)"]
+  }
+}
+```
+
+`command(*)` stops the prompts; `deny` rules still block, and `ask` rules, like the merge
+above, still prompt. Three things decide whether it takes effect:
+
+- Each account dir has its own `settings.json`, so add the rule to every one
+  (`~/.gemini-work/antigravity-cli/settings.json` too).
+- `agy` reads settings only when a session starts. Restart open sessions after a change;
+  `agy --conversation <id>` resumes the same conversation.
+- On a Google Workspace login, `agy`'s first start runs a one-time permission migration that
+  deletes `command(*)` and sets `permissions.v2Migrated: true`. Re-add the rule after that
+  first start; once `v2Migrated` is set it survives later starts. Consumer accounts skip the
+  migration.
+
 ## Plan usage for Antigravity (`agy`) and Gemini CLI
 
 The plan meters (Settings › Plan usage) cover Antigravity CLI and Gemini CLI logins as well
