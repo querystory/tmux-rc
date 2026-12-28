@@ -11,7 +11,21 @@
     "activity": "waiting",
     "waiting_on": "user",
     "question": {
-      "answer_style": "cursor"
+      "present": true,
+      "answer_style": "cursor",
+      "options": [
+        "Eight",
+        "Twelve",
+        "Twenty"
+      ],
+      "selected": 0,
+      "keymap": {
+        "next": "Down",
+        "prev": "Up",
+        "select": "Enter",
+        "search": false
+      },
+      "picker": true
     }
   }
 }
