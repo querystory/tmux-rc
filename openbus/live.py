@@ -1117,29 +1117,26 @@ async def _dispatch(
 async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
     """A voice type_in_pane with the user's words typed in by code from its `said` mark
     (relay.message), or why it can't go. Asked to quote, a model tidies, shortens and adds its
-    own sentences under the user's label, so that label is code's alone. A mark the model was
-    not shown, or one shown before the user said more, is refused with the lines. Their words
-    go once they pause: a closing "but not today" can still be on its way. Our own "[tmux update]"
-    among their spoken words is a provider captioning a hint: those are not sent as theirs."""
+    own sentences under the user's label, so that label is code's alone. Their words go once
+    they pause, as a closing "but not today" can still be on its way; then a mark the model was
+    not shown, or any line it was not shown by then, is refused with the lines. Our own
+    "[tmux update]" among their spoken words is a provider captioning a hint: not theirs."""
     args = dict(fc.args)
     said, sees = args.pop("said", None), args.pop("sees", ())
     text = args.get("text")
     if said is None and not (isinstance(text, str) and text.lstrip().startswith("From the user")):
         return fc, None
-    seen = meter.seen if meter.saw is None else meter.saw
+    by = time.monotonic() + TALK_SECONDS
+    while not text and time.monotonic() < meter.spoke + QUIET_SECONDS:  # no event says it
+        if time.monotonic() > by:
+            return fc, {"status": "rejected", "reason": "the user is still talking; send later"}
+        await asyncio.sleep(0.1)
+    seen = meter.seen if meter.saw is None else meter.saw  # a new line may say where it goes
     if text or len(meter.said) not in seen or said not in [relay.mark(n) for n in seen]:
         return fc, {"status": "rejected", "reason": (
             "the model's own words under the user's label" if text else
             "said names no line you were shown, or they said more since") + "; give said alone, "
             f"the mark of their line to start from, and tmux-rc types theirs:\n{meter.show()}"}
-    by, lines = time.monotonic() + TALK_SECONDS, len(meter.said)
-    while time.monotonic() < meter.spoke + QUIET_SECONDS:  # a pause in captions fires no event
-        if time.monotonic() > by:
-            return fc, {"status": "rejected", "reason": "the user is still talking; send later"}
-        await asyncio.sleep(0.1)
-    if len(meter.said) > lines:  # a new line meanwhile may say where it goes: decide again
-        return fc, {"status": "rejected", "reason": "the user said more meanwhile; pick said "
-                    f"again, or send nothing if they changed their mind:\n{meter.show()}"}
     digest = watcher.digest()
     names = [name for d in digest for name in (
         _pane_name(d, digest), d.get("label"), d.get("title"), d.get("window_name"),
