@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keptRows, plainRow, renderCaptureLines } from "../web/terminal.js";
+import { keptRows, renderCaptureLines, tappedRow } from "../web/terminal.js";
 
 const kept = (text) => keptRows(renderCaptureLines(text, { color: true }));
 
@@ -36,8 +36,13 @@ test("an empty row is blank whatever markup it carries; a colored or underlined 
   assert.deepEqual(kept("\x1b[41m  \n  \x1b[0m\n\x1b[4m \n \x1b[0m"), [0, 1, 2, 3]);
 });
 
-test("a tapped row is named as the frame carries it: escapes gone, a link still Markdown", () => {
-  const frame = "\x1b[1mmenu\x1b[0m\nx \x1b[34m[Guide](https://example.org)\x1b[0m ";
-  assert.equal(renderCaptureLines(frame, { color: true }).length, frame.split("\n").length);
-  assert.deepEqual(frame.split("\n").map(plainRow), ["menu", "x [Guide](https://example.org) "]);
+test("a tap beside a link names the row with the link as Markdown, and as shown, its label alone", () => {
+  const frame = "\x1b[1mmenu\x1b[0m\nx \x1b[34m[Guide](https://example.org/a)\x1b[0m [Keep] &";
+  const lines = renderCaptureLines(frame, { color: true });
+  assert.equal(lines.length, frame.split("\n").length);
+  // The painted line's textContent: its markup with the tags gone and the entities read.
+  const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
+  const painted = (markup) => ({ textContent: `${markup.replace(/<[^>]*>/g, "").replace(/&(\w+|#39);/g, (_, e) => ENT[e])}\n` });
+  assert.deepEqual(tappedRow(frame.split("\n")[1], painted(lines[1])),
+    { text: "x [Guide](https://example.org/a) [Keep] &", shown: "x Guide [Keep] &" });
 });

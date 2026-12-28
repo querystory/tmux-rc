@@ -169,9 +169,13 @@ const blankRow = (markup) => /^(?:<[^>]*>)*$/.test(markup)
   || (/^(?:<\/?span[^>]*>| )*$/.test(markup) && !/(?:background:|underline)[^<>]*> /.test(markup));
 export const keptRows = (lines) => lines.flatMap((line, i) => blankRow(line) && i && blankRow(lines[i - 1]) ? [] : [i]);
 
-// A frame row as plain text, escapes gone (openbus.tmux._ANSI, the same pattern): what a tap
-// says was under the finger, which tmux.click compares with the screen's row.
-export const plainRow = (raw) => raw.replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, "");
+// What a tap says was under the finger, which tmux.click compares with the screen's row:
+// `text`, the frame's raw row with escapes gone (openbus.tmux._ANSI, the same pattern), links
+// still Markdown; and `shown`, the painted line as it reads, links as their label.
+export const tappedRow = (raw, line) => ({
+  text: raw.replace(/\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-_]/g, ""),
+  shown: line.textContent.replace(/\n$/, ""),
+});
 
 // Linkify PROSE (card text: events, headlines, summaries). Same anchor treatment the
 // terminal gets — markdown [label](url) and bare URLs — but with wrap-joining OFF, because
