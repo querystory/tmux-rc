@@ -992,12 +992,13 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     every folder took seconds on a busy daemon, and an author search is never waited on:
     a page it finds joins at the next ask."""
     claims = makers(root) if root.is_dir() else []  # scratch unmounted: none, not a 500
-    # Every session resolve may ask about, revisers found (_found) too: one scan, which can
-    # take seconds to fail, for both.
-    folders = {(c["name"], c["inode"]) for c in claims}
-    known = _locate(sorted({c["session"] for c in claims if c["session"]}
-                           | {sid for key, sid in dict(_found).items() if key[:2] in folders}),
-                    pane_of)
+    # Every session resolve may ask about, one scan (which can take seconds to fail) for
+    # all: saved authors, and those found (_found) that resolve will use, a reviser while
+    # its update runs or an author meta.json refused, never a past reviser.
+    at = {(c["name"], c["inode"]): c for c in claims}
+    known = _locate(sorted({c["session"] for c in claims if c["session"]} | {
+        sid for key, sid in dict(_found).items() if (c := at.get(key[:2]))
+        and any(key[2:]) == c["updating"] and (c["updating"] or not c["session"])}), pane_of)
     mine = {sid for sid, hit in known.items() if hit and hit[1] == pane}
     moved = {n for n, p in _bound(states).items() if p == pane}
     names = moved | {c["name"] for c in claims if c["pane"] == pane or c["updating"]
