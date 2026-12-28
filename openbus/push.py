@@ -593,7 +593,7 @@ class PushManager:
         self.clock = clock
         self.wall_clock = wall_clock
         self._stable: dict[str, tuple] = {}  # fp, since, turn and the ask a push would be
-        self._seen: dict[str, tuple] = {}  # pane id -> the ask the last scan read on it
+        self._seen: dict[str, tuple] = {}  # pane id -> the ask read on it, since when
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
         # (pane key, fp or body and rows) -> when it was pushed, then last seen up; changed only
         # under snooze_lock
@@ -912,10 +912,12 @@ class PushManager:
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation, str((question or {}).get("items")),
                     str((question or {}).get("subject") or ""))
-            read[pane_id] = asked
+            last = self._seen.get(pane_id)
+            read[pane_id] = since = (asked, last[1] if last and last[0] == asked else now)
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
-                # An ask read two scans running, whatever the turn, stays quiet; a flash does not
-                if self._seen.get(pane_id) == asked and (
+                # An ask read for a settle, whatever the turn, stays quiet; a flash (a misread
+                # two scans may share) does not
+                if now - since[1] >= SETTLE_SECONDS and (
                         now - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS):
                     self._asked[asked] = now
                 if held := self._held.get(key):
