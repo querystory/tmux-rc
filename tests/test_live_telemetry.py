@@ -8,26 +8,25 @@ from openbus import telemetry
 from openbus.watcher import Watcher
 
 
-def _capture(monkeypatch):
-    """Capture what emit_live hands to _emit_record, without touching the OTel SDK."""
-    seen = {}
-    monkeypatch.setattr(
-        telemetry, "_emit_record",
-        lambda body, attrs, scope=telemetry._SCOPE: seen.update(
-            body=body, attrs=attrs, scope=scope
-        ),
-    )
-    return seen
+def _emit(**kwargs):
+    telemetry.emit_live(**{
+        "session": "s1", "pane_uid": "b:1:%0", "pane_label": "work", "tool": None,
+        "hold_s": 1.0, "changed": False, "raw_bytes": None, **kwargs})
+
+
+def _emitted(monkeypatch, **kwargs):
+    """What emit_live hands to _emit_record, without touching the OTel SDK: (attrs, scope)."""
+    seen = []
+    monkeypatch.setattr(telemetry, "_emit_record",
+                        lambda body, attrs, scope=telemetry._SCOPE: seen.append((attrs, scope)))
+    _emit(**kwargs)
+    return seen[0]
 
 
 def test_change_round_carries_bytes_and_own_scope(monkeypatch):
-    seen = _capture(monkeypatch)
-    telemetry.emit_live(
-        session="s1", pane_uid="b:1:%0", pane_label="work", tool="claude",
-        hold_s=0.512, changed=True, raw_bytes=13000, actor="a@b.com",
-    )
-    assert seen["scope"] == telemetry._LIVE_SCOPE  # NOT the parse scope
-    a = seen["attrs"]
+    a, scope = _emitted(monkeypatch, tool="claude", hold_s=0.512, changed=True,
+                        raw_bytes=13000, actor="a@b.com")
+    assert scope == telemetry._LIVE_SCOPE  # NOT the parse scope
     assert a["session"] == "s1" and a["pane_uid"] == "b:1:%0"
     assert a["changed"] is True and a["raw_bytes"] == 13000
     assert a["hold_s"] == 0.512 and a["tool"] == "claude" and a["actor"] == "a@b.com"
@@ -36,33 +35,20 @@ def test_change_round_carries_bytes_and_own_scope(monkeypatch):
 
 def test_session_is_capped(monkeypatch):
     # session is a client query param — must be length-capped so it can't bloat payloads.
-    seen = _capture(monkeypatch)
-    telemetry.emit_live(
-        session="x" * 500, pane_uid="u", pane_label="l", tool=None,
-        hold_s=1.0, changed=False, raw_bytes=None,
-    )
-    assert len(seen["attrs"]["session"]) == 64
+    attrs, _ = _emitted(monkeypatch, session="x" * 500)
+    assert len(attrs["session"]) == 64
 
 
 def test_absent_session_is_unattributable(monkeypatch):
     # A missing session must NOT collapse into a shared placeholder (that would mis-sum
     # unrelated viewers' watch-time). The key is simply absent ⇒ rollups exclude it.
     for missing in (None, ""):
-        seen = _capture(monkeypatch)
-        telemetry.emit_live(
-            session=missing, pane_uid="u", pane_label="l", tool=None,
-            hold_s=1.0, changed=False, raw_bytes=None,
-        )
-        assert "session" not in seen["attrs"]
+        attrs, _ = _emitted(monkeypatch, session=missing)
+        assert "session" not in attrs
 
 
 def test_idle_round_omits_bytes(monkeypatch):
-    seen = _capture(monkeypatch)
-    telemetry.emit_live(
-        session="s1", pane_uid="b:1:%0", pane_label="work", tool=None,
-        hold_s=25.0, changed=False, raw_bytes=None,
-    )
-    a = seen["attrs"]
+    a, _ = _emitted(monkeypatch, hold_s=25.0)
     # No frame was sent on an idle-timeout round, so byte sums stay honest.
     assert a["changed"] is False and "raw_bytes" not in a
     assert "tool" not in a and "actor" not in a  # absent optionals are dropped
@@ -73,10 +59,7 @@ def test_noop_when_disabled(monkeypatch):
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     telemetry._provider.cache_clear()
     telemetry._logger.cache_clear()
-    telemetry.emit_live(
-        session="s", pane_uid="u", pane_label="l", tool=None,
-        hold_s=1.0, changed=True, raw_bytes=1,
-    )  # must not raise
+    _emit(changed=True, raw_bytes=1)  # must not raise
 
 
 def test_has_live_viewer_respects_window():
