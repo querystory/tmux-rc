@@ -77,8 +77,8 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   Changing those can create a new notification; clearing the wait allows a later
   occurrence of the same question to notify again.
 - The same question on a pane (for one without buttons: the same text, choices and command)
-  buzzes at most once per **ten minutes**, however much
-  the agent writes under it, and a pane you just answered from the app stays quiet for
+  buzzes once while it stays up, however much the agent writes under it, and again
+  only after **ten minutes** without it, and a pane you just answered from the app stays quiet for
   **thirty seconds**. Snoozing the pane, or a daemon restart, ends that ten minutes
   early.
 - The cap is **three buzzing notifications per pane incarnation per rolling fifteen

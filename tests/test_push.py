@@ -1358,14 +1358,16 @@ def test_other_rows_under_a_generic_prompt_end_the_button_hold(rig):
 
 def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     """A turn moves with every line the agent writes, and on a pane with no transcript
-    with every capture, the user's own answer included. Neither is a new ask."""
+    with every capture, the user's own answer included. Neither is a new ask, however
+    long the ask stays up."""
     clock, watcher, service = rig.clock, rig.watcher, rig.service
 
     def settle(question, turn):
         rig.settle(waiting(question), turn=turn)
 
-    for turn in ("t0", "t1", "t2"):  # the agent keeps writing under the same ask
-        settle(held(), turn)
+    for minute in range(60):  # the agent keeps writing under the same ask for an hour
+        settle(held(), f"t{minute}")
+        clock[0] += 60
     assert len(rig.payloads) == 1
     settle(held("rm"), "t3")  # a different ask is news at once
     assert len(rig.payloads) == 2

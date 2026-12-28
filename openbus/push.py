@@ -931,7 +931,9 @@ class PushManager:
                 offered = []
             # A turn moves with every line the agent writes and every capture of a pane
             # with no transcript, the user's own answer among them; the ask on the card may
-            # not. So the same ask is not news again for a while, whatever the turn. One
+            # not. So the same ask is not news again while it stays up, nor for a while after,
+            # whatever the turn: an agent with no transcript whose screen ticks under an
+            # unanswered ask would otherwise buzz each time a fixed cooldown ran out. One
             # with buttons is the exact ask they answer; one without is what the phone shows,
             # the rows on offer and the command they decide, so a re-read that rewords a
             # prompt the body does not show is no news.
@@ -949,6 +951,8 @@ class PushManager:
                 shown[0], same, shown[5] == pane.get("screen")) and (
                 void if shown[1] == fp else shown[4])
             if not quiet and asked in self._asked:
+                with self.snooze_lock:  # a snooze's forget must not be undone
+                    self._asked[asked] = now  # its cooldown runs from when it was last up
                 continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),

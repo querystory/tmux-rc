@@ -128,10 +128,12 @@ What counts as a new occurrence is the pane's *turn* (the last transcript entry,
 the screen for a pane with no transcript), so the same ask in a later conversation
 still buzzes. But a turn also moves while the card holds still: an agent writing to
 its log under an open question, or the user's own answer redrawing a shell. So the
-same ask on the same pane stays quiet for ten minutes whatever the turn, and
+same ask on the same pane stays quiet while it stays up and for ten minutes after,
+whatever the turn (a fixed ten minutes re-buzzed an agent with no transcript every ten
+minutes, its ticking screen a new turn each time), and
 a pane the app sent input to in the last thirty seconds stays quiet entirely: the
 user is on it. The cost is that a genuinely repeated identical ask inside ten minutes
-buzzes only once its cooldown ends, if it is still waiting then. "The same ask" is the
+of the last one leaving the screen does not buzz. "The same ask" is the
 same fingerprint for a push with buttons, since an answer is minted against exactly
 that ask; a push without buttons is the text the phone shows, the rows on offer and the
 command they decide, so a
