@@ -69,18 +69,33 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
 
 // A lookup of where the page goes that fails (a 503, or no panes yet as the daemon starts) is
 // asked again, and the message goes to the To chip's pane once it answers, rather than waiting to
-// be sent again.
-demoTest("Send goes to the To chip's pane once the page's lookup answers", async (api) => {
-  const answers = [null, { status: 503, json: { detail: "the daemon is starting; try again" } }, { json: { pane: null } }];
-  let asked = 0;
+// be sent again; an answer naming another pane (moved meanwhile) moves the chip and sends nothing.
+for (const moved of [false, true]) demoTest(`Send waits out a failed lookup of where the page goes${moved ? ", moved meanwhile" : ""}`, async (api) => {
+  const { panes } = await (await fetch(`${api.base}/api/state`)).json();
+  const busy = [{ status: 503, json: { detail: "the daemon is starting; try again" } }, { json: { pane: null, about: "Re scratch x: " } }];
+  let asked = null, to, other; // counted from the tap: the page's opening may ask more than once
   const page = await api.open(demo.PHONE, "light", "#view=scratch", undefined, (page) =>
-    page.route("**/api/scratch/*/pane*", (route) => { const answer = answers[asked++]; return answer ? route.fulfill(answer) : route.continue(); }));
+    page.route("**/api/scratch/*/pane*", async (route) => {
+      const answer = asked !== null && busy[asked++];
+      if (answer) return route.fulfill(answer);
+      const json = await (await route.fetch()).json();
+      return route.fulfill({ json: asked && moved ? { ...json, pane: other.pane_id, birth: other.birth } : json });
+    }));
   await open(page);
   await page.fill("#viewer-reply", "Use the stepped one");
-  const [to] = (await page.inputValue("#viewer-move")).split("@");
-  const [sent] = await Promise.all([page.waitForRequest("**/compose"), page.click("#viewer-send")]);
-  await page.waitForFunction(() => document.querySelector("#viewer-status").textContent === "Sent");
-  assert.equal(sent.url(), `${api.base}/api/panes/${encodeURIComponent(to)}/compose`);
-  assert.match(sent.postDataBuffer().toString(), /Use the stepped one/);
-  assert.equal(asked, 4); // the opening's, then Send's three
+  [to] = (await page.inputValue("#viewer-move")).split("@");
+  other = panes.find((p) => p.tool === "claude" && p.pane_id !== to);
+  const composed = [];
+  page.on("request", (r) => r.url().endsWith("/compose") && composed.push(r));
+  asked = 0;
+  await page.click("#viewer-send");
+  await page.waitForFunction((said) => document.querySelector("#viewer-status").textContent === said, moved ? "This page was moved: check the To chip, then send again." : "Sent");
+  assert.equal(asked, 3);
+  if (moved) {
+    assert.equal(await page.inputValue("#viewer-move"), `${other.pane_id}@${other.birth}`);
+    assert.equal(composed.length, 0);
+  } else {
+    assert.deepEqual(composed.map((r) => r.url()), [`${api.base}/api/panes/${encodeURIComponent(to)}/compose`]);
+    assert.match(composed[0].postDataBuffer().toString(), /Use the stepped one/);
+  }
 });

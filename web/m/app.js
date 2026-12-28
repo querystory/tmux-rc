@@ -1155,7 +1155,7 @@ async function findMaker(href) {
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { const own = viewerDrafts.get(key); own.failed = ""; if ($("viewer-form").contains(own.editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { const own = viewerDrafts.get(key); own.failed = ""; asking = null; /* an edit waits for a fresh tap */ if ($("viewer-form").contains(own.editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
   text($("viewer-status"), viewerDrafts.get(key)?.failed || ""); // back from checking the pane
 }
@@ -1163,7 +1163,7 @@ function useMaker(to) {
 // Picking one moves the page there, for every device, until that pane closes. Send waits for
 // the move (the chip names the pane it goes to till then), and only the latest pick lands, and
 // only on the visit it was made from.
-let moving = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are
+let moving = null, asking = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are; asking: Send's check of where the page goes
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
@@ -1191,7 +1191,7 @@ const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent, with no draft
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
-const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
+const viewerWhy = (p) => moving || asking ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
 function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
@@ -1226,14 +1226,19 @@ $("viewer-form").onsubmit = async (event) => {
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked. While the
   // daemon can't say (down, a 5xx, or no panes yet as it starts) it is asked again, up to ten
-  // times, Send greyed and the message kept; the last answer stands.
-  const to = viewerTo, gone = () => moving !== check || viewerTo !== to || !viewer.open; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
-  const ask = async () => { for (let tries = 10; ; await pause(2000)) { let failed; const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch((e) => { failed = e; }); if (now?.pane || !--tries || failed?.status < 500 || gone()) return now; } };
-  const check = moving = ask(); paintViewerForm(); text($("viewer-status"), viewerWhy(p));
-  const now = await check;
-  if (gone()) return;
-  moving = null; paintViewerForm(); text($("viewer-status"), "");
-  if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
+  // times, Send greyed and the message kept; the last answer stands, and an edit drops the send.
+  let check; const to = viewerTo, gone = () => asking !== check || moving || viewerTo !== to || !viewer.open; // an edit, a pick, or another visit (findMaker and a navigation reset viewerTo)
+  check = asking = (async () => { for (let tries = 10; ;) {
+    let failed; const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch((e) => { failed = e; });
+    if (!(failed ? !(failed.status < 500) : now.about && !now.pane) || !--tries) return now; // a page gone has no about
+    await pause(2000); if (gone()) return;
+  } })();
+  paintViewerForm(); text($("viewer-status"), viewerWhy(p));
+  const now = await check, left = gone();
+  if (asking === check) asking = null;
+  if (left) return paintViewerForm();
+  text($("viewer-status"), ""); paintViewerForm(); // the frame measured without the checking line
+  if (!now?.about) return text($("viewer-status"), now ? "This page is no longer in scratch: it can't take replies." : "Could not check where this page goes. Your message is kept: send again.");
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // "Sent" only on the visit it was sent from, and not over a next draft typed meanwhile; a
