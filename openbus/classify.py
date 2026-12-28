@@ -494,6 +494,8 @@ def _question_prompt(question) -> str | None:
 
 
 _FRAME = " \t│┃╎"  # a row's padding and the bars framing it
+_NOT_URL = '<>"{}|\\^`'  # ASCII never in an address (RFC 3986)
+_SENTENCE_MARKS = ".,;:!?()[]'"  # address characters that also set one off in a sentence
 
 
 @lru_cache(maxsize=4)  # one read of a pane checks its screen several times
@@ -564,16 +566,17 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         words[-1].append(k)
     long = {k for word in words if len(word) >= 24 or any(quote[k][0] == "/" for k in word)
             for k in word}
-    # A quoted link whose label is its own address: the capture has that address bare, as a
-    # whole word bar punctuation ("…/draft?" is in neither "…/draft?mode=1" nor
-    # "…?next=https://…/draft?", but is in "“Open …/draft?”").
+    # A quoted link whose label is its own address: the capture has that address bare, and
+    # all of it: the address characters (RFC 3986) around it are sentence punctuation at
+    # most ("…/draft" is in none of "…/draft/", "…/draft?mode=1" and "…?next=https://…/draft",
+    # but is in "“Open …/draft?”" and "…/draft—or wait?").
     bare_runs = [[k for k in range(len(asked)) if m.start() <= quote[k][1] < m.end()]
                  for m in _LINK_TARGET_RE.finditer(prompt) if m[1] == m[0][len(m[1]) + 3:-1]]
     bare = {k for run in bare_runs for k in run}
 
-    def glued(i: int, step: int) -> bool:  # the screen's word runs on with more address
-        while not seen[i + (step < 0)][3]:
-            if screen[i].isalnum():
+    def glued(i: int, step: int) -> bool:  # the address on screen runs on past the quote's
+        while not seen[i + (step < 0)][3] and screen[i].isascii() and screen[i] not in _NOT_URL:
+            if screen[i] not in _SENTENCE_MARKS:
                 return True
             i += step
         return False

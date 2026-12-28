@@ -2510,6 +2510,8 @@ def test_an_address_a_quote_spells_out_is_the_one_on_screen():
         assert not found(f"Open [{u}]({u})?", screen)
     assert not found(f"Open [{u}]({u})?mode=preview now?", f"Open {u}?mode=preview now?")
     assert found(f"Open [{u}]({u})?", f"“Open {u}?”")
+    assert found(f"Open [{u}]({u})—or wait?", f"Open {u}—or wait?")
+    assert not found(f"Open [{u}]({u})/?", f"Open {u}/?")
     assert found(f"Open [plan]({u}) [{u}]({u})?", f"Open [plan]({u}) {u}?")
     assert not found(f"Open [https://example.org/ Plan]({u})?", "Open https://example.org/ Plan?")
     assert not found(f"Open [{u}](https://example.org/other)?", f"Open {u}?")
