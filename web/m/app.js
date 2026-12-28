@@ -324,10 +324,10 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
   open: () => openPage("restore"),
   opened: () => { if (!active && !page && !dashboard) navigate(null, "restore", { mode: "replace" }); },
   closed: leaveRestore });
-// A spent offer leaves Restore: Back to the screen it was opened from (closePage) while nothing may be ahead
-// of it, else it turns into the dashboard in place (setUrl's and popstate's mark, or the Navigation API), so
-// Forward still leads on.
-function leaveRestore() { if (page === "restore") history.state?.ahead || globalThis.navigation?.canGoForward ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
+// A spent offer leaves Restore: Back to where its button opened it from while nothing has happened since
+// (restoreFresh), so nothing can be ahead of it; else it turns into the dashboard in place, so Forward still leads on.
+let restoreFresh = false;
+function leaveRestore() { if (page === "restore") restoreFresh ? closePage() : navigate(null, "dashboard", { mode: "replace" }); }
 const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon, unseen: () => unseen() });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
@@ -357,13 +357,7 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) 
   chips: () => [...WIDE.matches ? filter.map((f) => ["State", f, SHOW[f]]) : [], ...scope.tools.map((t) => ["Agent", `agent:${t}`, t])],
   clearChip: (k) => { filter = filter.filter((f) => f !== k); scope.tools = scope.tools.filter((t) => `agent:${t}` !== k); stayPut(); renderSidebar.picker.firstChild.focus(); }, clearAll: clearFilters });
 
-// Every move the app makes. A push marks the entry it leaves `ahead`: something is past it now, which only
-// the Navigation API can otherwise see (leaveRestore).
-const setUrl = (url, how, state) => {
-  if (how === "push") history.replaceState({ ...history.state, ahead: true }, "");
-  history[`${how}State`](state, "", url);
-};
-const writeHash = (next, how = "replace", state = history.state) => setUrl(next ? `#${next}` : location.pathname + location.search, how, state);
+const writeHash = (next, how = "replace", state = history.state) => history[`${how}State`](state, "", next ? `#${next}` : location.pathname + location.search);
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
@@ -422,7 +416,7 @@ const mergeTo = (repo) => panes.find((p) => AGENT_TOOLS.has(p.tool) && viewerKey
 // Not the view already open: that adds no entry, so its Back would leave the app.
 // The dashboard's views with a place of their own: the sidebar's rows and the phone's tabs.
 const PLACES = ["scratch-nav", "graph-nav", "prs-nav", "scratch-tab", "usage-tab", "prs-tab"];
-const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); } };
+const openPage = (name) => { if (page !== name) { navigate(null, name); history.replaceState({ fromCard: true }, ""); restoreFresh = name === "restore"; } };
 const closePage = () => history.state?.fromCard && !viewer.open ? history.back() : navigate(null, "dashboard", { mode: "replace" });
 const stayPut = (opts) => navigate(active, active ? view : dashboard ? page || "dashboard" : "summary", opts);
 // Clear all: every filter (the states, the accounts and the search), not the grouping or the
@@ -482,6 +476,7 @@ function route() {
   const opening = scratchUrl(state.open, location.href);
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
+  if (page !== "restore") restoreFresh = false;
   if (page === "restore" && page !== wasPage && restore.spent()) queueMicrotask(leaveRestore); // Back or Forward to an offer known spent, offline too
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
@@ -2208,16 +2203,16 @@ document.addEventListener("click", (event) => {
 // Returns whether the keys were DELIVERED. Most callers ignore it; the cursor walk
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
-async function sendKeys(body, id = active) {
+async function sendKeys(body, id = active, still = () => true) { // still: asked again at its turn in the pane's queue
   if (sending || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
   sending = true;
   try {
     notice(); render(); // inside the try: a render that throws must not keep `sending` held
-    const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
+    const sent = await paneInput.run(id, async () => still() ? post(paneUrl(id, "send"), body) : false);
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
     if (sent?.took === false) notice(UNTAKEN);
-    else delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made
+    else if (sent !== false) delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made; false: `still` held it back
     if (delivered && active === id) text($("draft-status"), "Sent");
     startState();
   } catch (error) {
@@ -2360,7 +2355,7 @@ function cursorIO(id, committed) {
   // the key does exactly what the walk computed. With no digest (classify grounded no
   // highlight) there is nothing to hold a key to, so none is sent and the walk stops here.
   const send = (body, q) => q.picker
-    && sendKeys({ ...body, enter: false, prompt: q.prompt ?? "", picker: q.picker }, id);
+    && sendKeys({ ...body, enter: false, prompt: q.prompt ?? "", picker: q.picker }, id, pane);
   return {
     question: () => pane()?.question || null,
     parsedAt: () => pane()?.parsed_at || 0,
@@ -3523,17 +3518,13 @@ $("move-pane").onclick = async () => {
 const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
 $("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
-// An entry reached by Back or Forward may have one ahead that setUrl never saw (a link typed in, another site),
-// a page kept in the back/forward cache too (pageshow), or loaded afresh by Back or Forward.
-const markAhead = () => history.replaceState({ ...history.state, ahead: true }, "");
-addEventListener("popstate", markAhead);
-if (performance.getEntriesByType("navigation")[0]?.type === "back_forward") markAhead();
+addEventListener("popstate", () => { restoreFresh = false; }); // returned to by history: something may be ahead of it
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
 const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
-  setUrl(url, how, how === "replace" ? history.state : null); route();
+  history[`${how}State`](how === "replace" ? history.state : null, "", url); route();
 };
 // iOS opens a declarative push's address (push.py) only to start the app: tapped while the
 // home-screen app runs, in view or behind another app, it leaves the app on its screen, and
@@ -3596,8 +3587,8 @@ function scratchNews(news = []) {
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
-window.addEventListener("pageshow", (e) => { if (e.persisted) { markAhead(); startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
-window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
+window.addEventListener("pagehide", () => { restoreFresh = false; stateController?.abort(); detailController?.abort(); }); // fresh no more: a page kept for Back comes back by history
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
 // A draft link holds 500 characters (url-state.js linkDraft): a longer one is refused, not cut.

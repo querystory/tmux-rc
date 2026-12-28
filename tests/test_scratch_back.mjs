@@ -177,6 +177,27 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.tap("#close-viewer"); await resumed;
       await page.context().close();
     });
+    await t.test("a terminal under a page linked straight to streams again when the page closes", async () => {
+      const page = await open(`${PANE}&view=terminal&open=/scratch/checkout-variants/`);
+      await frame(page).waitFor();
+      const resumed = page.waitForRequest((r) => r.url().includes("/live?"));
+      await page.tap("#close-viewer"); await left(page, `${PANE}&view=terminal`); await resumed; // closed in place, not by history
+      await page.context().close();
+    });
+    for (const nav of ["", ", without the Navigation API"]) await t.test(`a Restore offer spent while another site was open turns into the dashboard on the way Back${nav}`, async () => {
+      let spent = false;
+      const page = await open("#view=dashboard", async (p) => {
+        if (nav) await p.addInitScript(() => { Object.defineProperty(globalThis, "navigation", { value: undefined }); });
+        await p.route("**/api/restore", (route) => spent ? route.fulfill({ json: { candidate: null } }) : route.continue());
+      });
+      await page.waitForSelector("#restore:not([hidden])", { state: "attached" });
+      await page.evaluate(() => document.getElementById("restore").click()); await page.waitForFunction(() => location.hash === "#view=restore");
+      await page.goto("about:blank"); spent = true;
+      await page.goBack();
+      await page.waitForFunction(() => location.hash === "#view=dashboard"); // reloaded or from the cache: in place
+      await page.goForward(); assert.equal(page.url(), "about:blank"); // and Forward still reaches the other page
+      await page.context().close();
+    });
     await t.test("a page over the PR board pauses its refresh until it closes", async () => {
       let board = 0, loaded;
       const page = await open("#view=prs", async (p) => {
