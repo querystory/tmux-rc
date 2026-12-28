@@ -74,7 +74,7 @@ def main(argv=None) -> None:
         ap.error(f"no metrics log at {path}")
     with path.open(errors="replace") as lines:  # streamed: the ledger only grows
         days, per, unpriced = costs(lines, a.days, time.time())
-    print(f"{path}, last {a.days:g} days: metered tokens only, not Gemini's cache storage\n")
+    print(f"{path}, last {a.days:g} days: recorded usage, not Gemini's cache storage\n")
     print(f"{'kind':<14}{'days':>6}{'calls/day':>11}{'$/1k calls':>12}{'$/month':>10}")
     for kind, (n, c, seen) in sorted(per.items(), key=lambda kv: -kv[1][1] / kv[1][2]):
         print(f"{kind:<14}{seen:>6.1f}{n / seen:>11.0f}{c / n * 1000:>12.3f}"

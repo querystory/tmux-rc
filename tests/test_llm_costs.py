@@ -257,6 +257,8 @@ def test_a_replay_loads_no_env_file():
 
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):
     monkeypatch.setattr(llm, "_COMPAT_IN_PER_M", 2)  # and no output price
+    monkeypatch.setattr(llm, "_COMPAT_OUT_PER_M", 0)
+    monkeypatch.setattr(llm, "_OUT_PER_M", None)
     monkeypatch.setattr(llm.llm_compatible, "complete", lambda *_a, **_k: ('{"ok": 1}', (9, 0, 3)))
     llm.classify_text("system", "the tomato bed", kind="parse")
     assert lines[-1]["cost"] > 0
