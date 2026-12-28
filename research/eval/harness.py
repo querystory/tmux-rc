@@ -224,13 +224,8 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         accepted = candidate.get("parse_ok", True)
         if accepted != expected["parse_ok"]:
             diffs.append(f"parse_ok: got {accepted!r} want {expected['parse_ok']!r}")
-    for k in _STRUCT_SCALAR:
-        c, e = candidate.get(k), expected.get(k)
-        if c != e:
-            diffs.append(f"{k}: got {c!r} want {e!r}")
-    for k in _STRUCT_OPTIONAL:
-        if k not in expected:
-            continue  # sample takes no position on this field
+    # An optional field the sample doesn't name is one it takes no position on.
+    for k in (*_STRUCT_SCALAR, *(k for k in _STRUCT_OPTIONAL if k in expected)):
         c, e = candidate.get(k), expected.get(k)
         if c != e:
             diffs.append(f"{k}: got {c!r} want {e!r}")
@@ -268,20 +263,19 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         diffs.append(f"question: got {cq!r} want {eq!r}")
     # Model-written reply buttons vary in wording: a sample opts in to "accept first, decline
     # second" with `reply_buttons`, instead of pinning text; false pins that there are none.
-    got_q = candidate.get("question")
-    opts = got_q.get("options") if isinstance(got_q, dict) else None
-    if isinstance(want_q, dict) and want_q.get("reply_buttons") is False and opts:
+    want_q, got_q = (q if isinstance(q, dict) else {} for q in (want_q, candidate.get("question")))
+    opts = got_q.get("options")
+    if want_q.get("reply_buttons") is False and opts:
         diffs.append(f"question.options: want none, got {opts!r}")
-    if isinstance(want_q, dict) and want_q.get("reply_buttons"):
+    if want_q.get("reply_buttons"):
         first = [str(o).lower() for o in opts[:2]] if isinstance(opts, list) else []
         if len(first) < 2 or not re.match(r"yes\b", first[0]) or not re.match(r"no\b", first[1]):
             diffs.append(f"question.options: want accept then decline, got {opts!r}")
     # A key notice's `keys` ({"retry": "r"}) pins each action to its key: a button the card
     # draws must send its own action's key. An action left out sends nothing, so it is no
     # wrong key; a wrong or unknown one is.
-    if isinstance(want_q, dict) and isinstance(want := want_q.get("keys"), dict):
-        keys = got_q.get("keys") if isinstance(got_q, dict) else None
-        lists = [v if isinstance(v, list) else [] for v in (opts, keys)]
+    if isinstance(want := want_q.get("keys"), dict):
+        lists = [v if isinstance(v, list) else [] for v in (opts, got_q.get("keys"))]
         sent = [(str(o).casefold(), k) for o, k in zip(*lists, strict=False)]
         if not sent or len(lists[0]) != len(lists[1]) or any(want.get(o) != k for o, k in sent):
             diffs.append(f"question.keys: got {sent!r} want a subset of {want!r}")
@@ -289,7 +283,7 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # few replies. Counted as app.js answerOptions does: the question's options bar its
     # free-text row, then each reply offer (not a `! command`) not already among them.
     listed = lambda v: v if isinstance(v, list) else []  # noqa: E731  untrusted model JSON
-    free = got_q.get("free_text") if isinstance(got_q, dict) else None
+    free = got_q.get("free_text")
     pills = [o for i, o in enumerate(listed(opts))  # JS's !== never equates a bool
              if isinstance(o, str) and o.strip() and (i != free or isinstance(free, bool))]
     said = {o.strip().lower() for o in pills}
@@ -299,21 +293,19 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
         diffs.append(f"buttons: {len(pills)} over {expected['buttons_at_most']}: {pills!r}")
     # Opt-in exact question text. Most prompts are prose and stay unscored; a sample
     # that names `prompt` is pinning the words the user would send, so a translation fails.
-    if isinstance(want_q, dict) and "prompt" in want_q:
-        got_prompt = got_q.get("prompt") if isinstance(got_q, dict) else None
-        if got_prompt != want_q["prompt"]:
-            diffs.append(f"question.prompt: got {got_prompt!r} want {want_q['prompt']!r}")
+    if "prompt" in want_q and got_q.get("prompt") != want_q["prompt"]:
+        diffs.append(f"question.prompt: got {got_q.get('prompt')!r} want {want_q['prompt']!r}")
     # Opt-in: text the question's prompt must not quote (a panel drawn beside the message).
-    prompt = str(got_q.get("prompt")) if isinstance(got_q, dict) else ""
-    if quoted := [t for t in (want_q or {}).get("prompt_excludes", []) if t in prompt]:
+    prompt = str(got_q.get("prompt") or "")
+    if quoted := [t for t in want_q.get("prompt_excludes", []) if t in prompt]:
         diffs.append(f"question.prompt: quotes {quoted!r}")
     # Opt-in: the exact line the prompt must quote, when one line on screen is the ask.
-    if (want_p := (want_q or {}).get("prompt_is")) is not None and prompt.strip() != want_p:
+    if (want_p := want_q.get("prompt_is")) is not None and prompt.strip() != want_p:
         diffs.append(f"question.prompt: got {prompt!r} want {want_p!r}")
     # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
     # screen: words it must carry, and words neither it nor a reply pill (above) may (a bare row
     # number says nothing there).
-    if isinstance(want_q, dict) and isinstance(got_q, dict):
+    if isinstance(candidate.get("question"), dict):
         shown = str(got_q.get("ask") or got_q.get("prompt")).lower()
         if missing := [t for t in want_q.get("shown_includes", []) if t.lower() not in shown]:
             diffs.append(f"question as shown: {shown!r} lacks {missing!r}")

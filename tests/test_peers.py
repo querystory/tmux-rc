@@ -5,26 +5,19 @@ import json
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from openbus import peers
+from tests.helpers import fleet_with, follow, proxy_app
 
 TREE = {"key": "/src/app/.git", "path": "/src/app"}
 STATE = {"version": 7, "prefix": "C-a",
          "panes": [{"pane_id": "%3", "session": "main", "tool": "claude", "worktree": TREE}]}
 
 
-def fleet_with(handler):
-    fleet = peers.Fleet(peers.parse("lab=http://lab.test:18030"))
-    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return fleet
-
-
 def hub(fleet):
-    app = FastAPI()
-    app.state.fleet = fleet
-    app.add_middleware(peers.PeerProxy)
+    app = proxy_app(fleet)
 
     @app.post("/api/windows")
     async def local(request: Request):
@@ -155,16 +148,9 @@ def follow_until_down(answers):
             return answers.pop(0)
         raise httpx.ConnectError("refused")
 
-    async def go():
-        fleet = fleet_with(peer)
-        task = asyncio.create_task(fleet.run())
-        for _ in range(100):
-            await asyncio.sleep(0.01)
-            if fleet.peers["lab"].error:
-                break
-        task.cancel()
-        return fleet
-    return asyncio.run(go())
+    fleet = fleet_with(peer)
+    follow(fleet, lambda lab: lab.error)
+    return fleet
 
 
 def test_a_blip_shorter_than_the_grace_keeps_the_peers_panes(monkeypatch):
@@ -180,23 +166,7 @@ def test_a_blip_shorter_than_the_grace_keeps_the_peers_panes(monkeypatch):
 def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     monkeypatch.setattr(peers, "RETRY", 0.01)
     monkeypatch.setattr(peers, "GRACE", 0)
-    answers = [httpx.Response(200, json=STATE), httpx.Response(200, json=STATE)]
-
-    def peer(request):
-        if answers:
-            return answers.pop(0)
-        raise httpx.ConnectError("refused")
-
-    async def go():
-        fleet = fleet_with(peer)
-        task = asyncio.create_task(fleet.run())
-        for _ in range(100):
-            await asyncio.sleep(0.01)
-            if fleet.peers["lab"].error:
-                break
-        task.cancel()
-        return fleet
-    fleet = asyncio.run(go())
+    fleet = follow_until_down([httpx.Response(200, json=STATE), httpx.Response(200, json=STATE)])
     lab = fleet.peers["lab"]
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left
