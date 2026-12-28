@@ -289,6 +289,7 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
    opens the system's link menu rather than selecting its words. */
 .link-pair, .pill-lead { display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 100%; }
 .link-pair a { min-width: 0; user-select: none; -webkit-user-select: none; }
+.link-pair a > svg { flex: none; margin-right: 6px; } .link-pair a > span { overflow: hidden; text-overflow: ellipsis; }
 .link-copy { color: var(--muted); }
 /* A pane's Links, by kind (app.js renderRichContent): each kind's icon, name and count, and
    at its right the rest of that kind. */
@@ -1795,10 +1796,10 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .sb-prs:not(:empty) { --in: 31px; padding: 0 10px 6px 41px; }
 .pane-card .sb-prs:not(:empty) { --in: 50px; padding: 0 16px 8px 66px; }
 .sb-prs > .pr-entry + .pr-entry { border-top: 1px solid color-mix(in oklab, var(--amber) 25%, transparent); }
-.sb-prs .pr-name:has([aria-expanded="false"]) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
-.sb-prs .pr-row:has([aria-expanded="false"]) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
+.sb-prs .pr-name:not(:has([aria-expanded="true"])) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.35; }
+.sb-prs .pr-row:not(:has([aria-expanded="true"])) :is(.pr-chips, .pr-thumb) { display: none; } /* a card is short: they are a tap away */
 .sb-prs > .pr-entry:has(> .pr-body) { width: calc(100% + var(--in)); margin: 4px 0 4px calc(-1 * var(--in)); padding: 2px 12px 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
-.sb-prs .pr-row:has([aria-expanded="false"]) .pr-s { padding: 0; background: none; font-size: 12.5px; }
+.sb-prs .pr-row:not(:has([aria-expanded="true"])) .pr-s { padding: 0; background: none; font-size: 12.5px; }
 #ask-link .pr-s { background: var(--surface); } /* amber on amber has no edge */
 .prs-view .search { position: sticky; top: 8px; z-index: 2; margin: 0 0 8px; }
 .pr-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
@@ -1807,6 +1808,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-fresh.late, .pr-late { color: var(--amber); }
 .pr-behind { margin: 0 0 8px; font-size: 12.5px; }
 .pr-s { padding: 0 7px; border-radius: 9px; font-size: 11.5px; line-height: 18px; font-weight: 600; background: var(--raised); color: var(--muted); }
+.pr-s:empty { display: none; } /* a PR no state is known of (plainPr) */
 .pr-s.call { color: var(--purple); }
 .pr-s.bad { color: var(--red); }
 .pr-add { color: var(--accent); } .pr-del { color: var(--red); }
@@ -1821,6 +1823,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-row .pr-name:has([aria-expanded="true"]) { white-space: normal; }
 .pr-row button.pr-open { position: absolute; inset: 0; min-height: 0; padding: 0; background: none; } /* the whole line opens it, and a hover never paints over it */
 .pr-ref { position: relative; z-index: 1; } /* above that: #N opens it on GitHub */
+.pr-name > a:not(.pr-ref) { color: inherit; } /* with nothing to open (plainPr), the title is GitHub's link */
 .pr-meta { grid-column: 1; display: flex; align-items: baseline; gap: 8px; white-space: nowrap; }
 .pr-meta > * { flex: none; }
 .pr-meta > .pr-from { flex: 0 1 auto; position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -1834,6 +1837,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-do { position: relative; z-index: 1; grid-column: 3; grid-row: 1 / 4; }
 /* In a pane an arrow ends the line, and a tap on it is the line's; Merge follows the state, well away from it. */
 .pr-in .pr-do { pointer-events: none; } .pr-in .pr-do::after { display: block; }
+.pr-row:not(:has([data-pr-open])) .pr-do::after { content: none; } /* nothing to open, no arrow */
 .pr-in .pr-meta { flex-wrap: wrap; } .pr-in .pr-from { flex: none; overflow: visible; }
 .pr-in .pr-from button { position: relative; min-height: 28px; margin: 2px 0 2px 4px; padding: 0 12px; border-radius: 14px; font-size: 13px; font-weight: 600; }
 .pr-in .pr-from button::after { content: ""; position: absolute; inset: -8px -4px; } /* a finger's height */

@@ -193,18 +193,26 @@ test("a question's pull request opens where it is asked, and reads a file's chan
   const demo = await shared();
   try {
     const asked = [], diffs = [];
+    let release;
+    const held = new Promise((done) => { release = done; });
     const page = await demo.open(browser.PHONE, "light", "#pane=%2548", undefined, async (p) => {
       await p.route("**/api/prs?**", async (route) => { // the export doesn't know #414
         asked.push(route.request().url());
+        await held;
         const response = await route.fetch(), data = await response.json();
         await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
       });
       p.on("request", (r) => r.url().includes("/api/prs/diff") && diffs.push(r.url()));
     });
-    const entry = page.locator("#ask-link .pr-entry");
-    await entry.waitFor();
-    assert.equal(await entry.count(), 1);
-    assert.match(await page.locator("#ask-link > a").textContent(), /Refund button/); // still its link, with nothing to open
+    const entry = page.locator("#ask-link .pr-entry").first(), bare = page.locator("#ask-link .pr-entry").nth(1);
+    await bare.waitFor(); // a row before the export answers
+    assert.equal(await page.locator("#ask-link > a").count(), 0);
+    release();
+    await entry.locator("[data-pr-open]").waitFor(); // the export's answer is drawn (#413 opens now), and #414 is still a row
+    assert.equal(await bare.locator("[data-pr-open]").count(), 0); // nothing to open: its title is GitHub's link
+    assert.equal(await bare.locator(".pr-name > a:not(.pr-ref)").getAttribute("href"), "https://github.com/example-org/shop-api/pull/414");
+    assert.equal(await page.locator("#ask-link > a").count(), 0); // nothing to open is a plain PR row too, never a box
+    assert.match((await bare.innerText()).replace(/\s+/g, " "), /^#414 Refund button on the order page Open$/);
     assert.match(await page.locator("#pr-links > *").first().textContent(), /Refund button|Partial refunds/);
     assert.equal(await page.locator("#ask-link .pr-do button").count(), 0); // the question has its own answers
     await page.waitForTimeout(500); // its link was there until just now: it takes no tap at first (live-lists.js)
@@ -242,6 +250,50 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     for (const view of ["terminal", "summary"]) await page.click(`#view-${view}`);
     assert.ok(await page.evaluate(() => drawn.isConnected)); // drawn again in place: a tap or an answer under way isn't lost
     assert.equal(asked.filter((url) => url.includes("pull%2F413")).length, 1); // a minute's answer, however often it is opened
+  } finally { await demo.close(); }
+});
+
+test("on a list card a question's PR the export doesn't know is a plain PR row, and a scratch page's link carries its icon", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+  const demo = await browser.startDemo();
+  // The list with each question's link swapped by `link(pane, base)` (null: kept), the export not knowing #414.
+  const open = (link) => demo.open(browser.WIDE, "light", "#pane=%2548", undefined, async (p) => {
+    await p.route("**/api/prs?**", async (route) => {
+      const response = await route.fetch(), data = await response.json();
+      await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
+    });
+    await p.route("**/api/state*", async (route) => {
+      try {
+        const response = await route.fetch({ timeout: 0 }), data = await response.json();
+        for (const pane of data.panes || []) {
+          const href = pane.question && link(pane, route.request().url());
+          if (href) Object.assign(pane, { question: { ...pane.question, link: href }, links: [...pane.links || [], { href, text: "Linked page" }] });
+        }
+        await route.fulfill({ json: data });
+      } catch (e) { if (!/closed|disposed/.test(e.message)) throw e; }
+    });
+  });
+  const comment = "https://github.com/example-org/shop-api/pull/413#issuecomment-1", replies = (page, name) => page.locator(".sb-replies .link-pair a", { hasText: name });
+  try {
+    let page = await open((pane) => pane.prs?.some((pr) => pr.number === 413) && comment); // the refunds question links a comment on #413
+    const card = page.locator(".sb-prs", { hasText: "#413" });
+    await card.locator(".pr-entry", { hasText: "#414" }).waitFor();
+    await card.locator(".pr-entry [data-pr-open]").waitFor(); // #413 from the export
+    assert.equal(await card.locator(".pr-entry", { hasText: "#413" }).locator(".pr-ref").getAttribute("href"), comment); // still opening that comment
+    assert.match(await card.innerText(), /Refund button on the order page/);
+    assert.equal(await card.locator("xpath=..").locator(".link-pair").count(), 0); // its row, and no box beside it
+    await replies(page, "Preview link").waitFor();
+    assert.equal(await replies(page, "Preview link").locator("svg").count(), 0); // any other link: words only
+    await page.close();
+    page = await open((pane, base) => pane.question.link?.endsWith("/deployments/preview") && new URL("/scratch/catalog-demo/", base).href);
+    await replies(page, "Linked page").waitFor();
+    assert.equal(await replies(page, "Linked page").locator("svg").count(), 1);
+    await page.close();
+    const elsewhere = "https://github.com/example-org/storefront/pull/88#issuecomment-2"; // a PR neither the pane nor the export knows
+    page = await open((pane) => pane.question.link?.endsWith("/deployments/preview") && elsewhere);
+    const row = page.locator(".sb-prs .pr-entry", { hasText: "#88" });
+    await row.waitFor();
+    assert.equal(await row.locator(".pr-name > a:not(.pr-ref)").getAttribute("href"), elsewhere);
+    assert.equal(await row.locator("xpath=../..").locator(".link-pair").count(), 0);
   } finally { await demo.close(); }
 });
 

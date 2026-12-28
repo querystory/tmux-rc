@@ -29,14 +29,16 @@ export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
   return `${files} file${files === 1 ? "" : "s"}${named.length ? ` in ${named.join(", ")}` : ""}`;
 }
-// The entry of a PR nothing is known of but the lines it changes (GET /api/panes/{id}/prs): no
-// export says more, or not yet. `link` is its row in the pane's list, `diffs` where its files are read.
+// The entry of a PR nothing is known of but the lines it changes (GET /api/panes/{id}/prs), or
+// only its row (change {}): no export says more, or not yet. `link` is its row in the pane's
+// list, `diffs` where its files are read.
 export const plain = (said) => Array.from(String(said).replace(/[\u202A-\u202E\u2066-\u2069]/g, "")).slice(0, 160).join("");
-export function plainPr({ href, text, state }, change, diffs) {
-  if (!change) return null;
-  const [, repo, number] = href.match(/github\.com\/(.+)\/pull\/(\d+)$/), { at, files } = change;
-  return { repo, number: +number, url: href, title: plain(text), label: state, at, diffs, changed: files, files: files.length, areas: [], flags: [], shots: [],
-    size: { all: [1, 2].map((i) => files.reduce((sum, file) => sum + file[i], 0)) } };
+export function plainPr({ href, open, text, state }, change, diffs) {
+  const [, repo, number] = href.match(/^https:\/\/github\.com\/([^/?#]+\/[^/?#]+)\/pull\/(\d+)$/) || [];
+  if (!change || !repo) return null; // another host's /pull/N stays a link
+  const { at, files = [] } = change, said = typeof text === "string" ? plain(text).trim() : "";
+  return { repo, number: +number, url: href, open, title: /[^\s\u061C\u200B-\u200F\u2060\uFEFF]/.test(said) ? said : `${repo}#${number}`, label: state, at, diffs, changed: files, files: files.length, areas: [], flags: [], shots: [],
+    size: files.length ? { all: [1, 2].map((i) => files.reduce((sum, file) => sum + file[i], 0)) } : {} };
 }
 
 // What stands between a PR and a clean merge, as [outstanding, said] lines: one source for the
@@ -98,12 +100,12 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   // `own` is the page's own markup on it: its session or button (`from`), what stands for its state (`pill`), and its moves under what is outstanding once opened (`acts`, which then replace `from`).
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
-    const sum = total(p.size);
-    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
+    const sum = total(p.size), more = p.state || p.files; // with neither, nothing to open: its title is GitHub's link
+    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> ${more ? `<b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button>` : `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(p.title)}</b></a>`}</span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
       <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
-    if (!isOpen) return row;
-    const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
+    if (!isOpen || !more) return row;
+    const link = `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
     return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
       <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · `}${link}</p></div>`;
@@ -166,5 +168,11 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
-  return { paint, at, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
+  // The entry to draw for a PR row: the export's, else plainPr's from `change` (none: null); once the
+  // pane says it merged or closed, only its row. Its links go to `link.open` where it has one (askPrs).
+  const entry = (link, change, diffs) => {
+    const done = ["Merged", "Closed"].includes(link.state), p = !done && at(link.href);
+    return p ? { ...p, open: link.open } : plainPr(link, done && change ? {} : change, diffs);
+  };
+  return { paint, at, entry, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
 }
