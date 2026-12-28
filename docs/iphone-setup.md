@@ -71,7 +71,7 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   waiting on an external agent/CI. Structured questions use their prompt/options;
   questionless user-waits (such as a rewind picker) use the headline.
 - The same answer contract, turn and notification (for a wait with no question, its
-  offered replies and commands and rewind entries too) must remain stable for **five seconds**. The notifier
+  rewind entries too) must remain stable for **five seconds**. The notifier
   checks roughly once per second, so this is not a five-second delivery guarantee.
 - Each contract buzzes once per turn of its pane, subject to the cooldown and cap
   below. Its identity includes the pane incarnation, wait state, question text, option list/order, and answer style.
@@ -79,7 +79,7 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   occurrence of the same question to notify again.
 - The same question on a pane (for one without buttons: the same text, choices, command and
   list rows, even past what the notification shows; for a wait with no question, also the
-  same replies and commands on offer and rewind entries)
+  same rewind entries)
   buzzes once while it stays up, however much the agent writes under it, and again
   only after **ten minutes** without it (or without the pane being read, if the parser is
   down), and a pane you just answered from the app stays quiet for

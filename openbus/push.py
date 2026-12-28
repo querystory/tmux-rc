@@ -854,16 +854,16 @@ class PushManager:
         # with buttons is the exact ask they answer; one without is what the phone shows,
         # the rows on offer, the command they decide and the named rows in full (a heading
         # only when it fits, as the model quotes one only now and then), and with no
-        # question the replies and commands on offer in any order and a rewind picker's
-        # entries; text with its whitespace runs as one space, as a re-read may wrap or pad
-        # it. So a re-read that rewords a prompt the body does not show is no news.
+        # question a rewind picker's entries (not replies on offer, which the model reads
+        # only now and then); text with its whitespace runs as one space, as a re-read may
+        # wrap or pad it. So a re-read that rewords a prompt the body does not show is no news.
         def flat(text) -> str:
             return " ".join(str(text or "").split())
 
         rewind = pane.get("rewind") if isinstance(pane.get("rewind"), dict) else {}
         entries = rewind.get("entries") if isinstance(rewind.get("entries"), list) else []
-        waits = () if question else (sorted(map(str, pane.get("offers") or ())), [
-            (flat(e.get("text")), flat(e.get("note"))) for e in entries if isinstance(e, dict)])
+        waits = () if question else [
+            (flat(e.get("text")), flat(e.get("note"))) for e in entries if isinstance(e, dict)]
         body = _push_text(body, PUSH_BODY_MAX)
         asked = (key, fp if offered else (
             flat(body), (question or {}).get("context"),

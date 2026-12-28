@@ -151,8 +151,8 @@ wavering. The notification still opens the pane, which shows the ask it is on.
 same fingerprint for a push with buttons, since an answer is minted against exactly
 that ask; a push without buttons is the text the phone shows, the rows on offer, the
 command they decide and the named rows in full (the body may clip them), and for a wait
-with no question the replies and commands on offer, in any order, and a rewind picker's
-entries, the text (the body as the phone gets it, choice labels, rows) compared with each run of
+with no question a rewind picker's entries (not the replies it offers: the model reads
+those only now and then, so a wait whose only change is its offer stays quiet), the text (the body as the phone gets it, choice labels, rows) compared with each run of
 whitespace as one space, as a re-read may wrap or pad it. That costs two rows that differ
 only in a run of spaces reading as one ask, and a wrap that moves where a long body is cut
 reading as a new one; telling a terminal's wrap from a meaningful space would take the

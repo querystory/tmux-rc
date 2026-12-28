@@ -1284,42 +1284,36 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     for command in ("ls", "rm"):  # unrestated approvals of two commands: two asks
         settle(held(command, ask=None), command)
     assert [p["actions"] for p in rig.payloads[8:]] == [[], []]
-    rig.clock[0] += push.RATE_WINDOW_SECONDS  # a plain wait offering other commands
-    for offers, pushes in ((["! make tea", "! wash up"], 11), (["! make coffee", "! wash up"], 12),
-                           (["! wash up", "! make coffee"], 12)):  # reordered: no news
-        rig.settle({**waiting(), "offers": offers}, turn=str(offers))
-        assert len(rig.payloads) == pushes
-    rig.clock[0] += push.RATE_WINDOW_SECONDS  # other offers on the same turn settle afresh
-    rig.settle({**waiting(), "offers": ["! dry up"]}, scans=1, turn="flash")
-    rig.settle({**waiting(), "offers": ["! put away"]}, scans=1, turn="flash")
-    assert len(rig.payloads) == 12
-    rig.settle({**waiting(), "offers": ["! put away"]}, turn="flash")  # then it settles
-    assert len(rig.payloads) == 13
-    rig.clock[0] += push.RATE_WINDOW_SECONDS
-    rig.settle({**waiting(text("Which shelf?")), "offers": ["! make tea"]}, turn="q0")
-    rig.settle({**waiting(text("Which shelf?")), "offers": ["! wash up"]}, turn="q1")
-    assert len(rig.payloads) == 14  # a question's own words decide it, not offers beside it
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # replies a wait offers, read now and then
+    for turn, offers in enumerate((["! make tea"], [], ["! wash up", "yes"], ["! wash up"])):
+        rig.settle({**waiting(), "offers": offers}, turn=f"o{turn}")
+    assert len(rig.payloads) == 11  # are not the ask
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # other rewind entries on one turn settle afresh
+    for entry, scans in (("Sort the maps", 1), ("Dust the globe", 1), ("Dust the globe", 2)):
+        rig.settle({**waiting(), "rewind": {"entries": [{"text": entry}]}}, scans=scans,
+                   turn="flash")
+        assert len(rig.payloads) == 11 + (scans == 2)
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # a rewind picker with other entries or notes
-    for entry, pushes in (({"text": "Continue"}, 15), ({"text": "Continue", "note": " "}, 15),
-                          ({"text": "Continue", "note": "2 files"}, 16),
-                          ({"text": "Continue", "note": "2 files", "selected": True}, 16),
-                          ({"text": "Continue ", "note": " 2\n   files"}, 16),
-                          ({"text": "Rename", "note": "2 files"}, 17)):
+    for entry, pushes in (({"text": "Continue"}, 13), ({"text": "Continue", "note": " "}, 13),
+                          ({"text": "Continue", "note": "2 files"}, 14),
+                          ({"text": "Continue", "note": "2 files", "selected": True}, 14),
+                          ({"text": "Continue ", "note": " 2\n   files"}, 14),
+                          ({"text": "Rename", "note": "2 files"}, 15)):
         rig.settle({**waiting(), "rewind": {"entries": [entry]}}, turn=str(entry))
         assert len(rig.payloads) == pushes
     rig.settle({**waiting(), "rewind": {"entries": 3}}, turn="bad")  # a malformed read: no crash
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # rows that differ past what the body fits
-    for tail, pushes in (("atlas", 18), ("globe", 19)):
+    for tail, pushes in (("atlas", 16), ("globe", 17)):
         settle({"prompt": "Do 1 now?", "answer_style": "text",
                 "items": ["1. " + "x" * push.PUSH_BODY_MAX + tail]}, tail + "-row")
         assert len(rig.payloads) == pushes
     # but a heading it cannot show, quoted on one read and not the next, or a wrap, is no news
     settle({"prompt": "Do 1 now?", "answer_style": "text", "subject": "Atlas shelf",
             "items": ["1. " + "x" * push.PUSH_BODY_MAX + "globe\n "]}, "globe-heading")
-    assert len(rig.payloads) == 19
+    assert len(rig.payloads) == 17
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # two short rows, the first given an edge space
-    for first, pushes in (("1. Dust the shelf", 20), ("1. Dust the shelf ", 20),
-                          ("1. Dust the\n   shelf", 20), ("1. Dust theshelf", 21)):
+    for first, pushes in (("1. Dust the shelf", 18), ("1. Dust the shelf ", 18),
+                          ("1. Dust the\n   shelf", 18), ("1. Dust theshelf", 19)):
         settle({"prompt": "Do 1 now?", "answer_style": "text", "items": [first, "2. Sweep"]},
                first + "-short")
         assert len(rig.payloads) == pushes
