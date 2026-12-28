@@ -4,6 +4,7 @@ the user's voice, a made-up pane, and a stand-in GPT-Live socket, so nothing is 
 import asyncio
 import base64
 import json
+import time
 import wave
 
 import pytest
@@ -20,7 +21,7 @@ VOICE = b"\x01\x02" * 800  # 50 ms of Live's voice
 @pytest.fixture
 def call(tmp_path):
     """A one-second call: 25 frames, the garden pane idle at the start and in need of the
-    user half way through (its hint went out a burst's wait later)."""
+    user half way through."""
     with wave.open(str(tmp_path / "mic.wav"), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -30,8 +31,10 @@ def call(tmp_path):
         json.dumps({"t_ms": 500 + 40 * i, "bytes": 1280, "forwarded": True}) + "\n"
         for i in range(25)))
     (tmp_path / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in (
-        {"t_ms": 10, "kind": "panes", "hints": [PANE.format("idle")]},
-        {"t_ms": 3500, "kind": "hint", "text": PANE.format("needs you (ask_id=1)")},
+        {"t_ms": 10, "kind": "panes", "digest": [
+            {"pane_id": "%7", "title": "Garden planner · claude in yard", "activity": "idle"}]},
+        {"t_ms": 1000, "kind": "hint", "text": PANE.format("needs you (ask_id=1)")},
+        {"t_ms": 1600, "kind": "end"},
     )))
     return tmp_path
 
@@ -41,7 +44,7 @@ class Provider:
     backend, which types the user's words into the garden pane; then it says it sent them."""
 
     def __init__(self) -> None:
-        self.inbox, self.heard = asyncio.Queue(), []
+        self.inbox, self.heard, self.at, self.prompt = asyncio.Queue(), [], [], ""
 
     async def __aenter__(self):
         return self
@@ -61,8 +64,11 @@ class Provider:
         kind = event["type"]
         backend = lambda e: {"type": "response.event", "delegation_id": "d1", "event": e}  # noqa: E731
         typed = {"pane_id": "%7", "text": "From the user (via voice): water the ferns"}
+        if kind == "session.start":
+            self.prompt = event["session"]["delegation"]["responses"]["instructions"]
         if kind == "session.input_audio.append":
             self.heard.append(base64.b64decode(event["audio"]))
+            self.at.append(time.monotonic())
         if kind == "session.input_audio.append" and len(self.heard) == 10:
             self._say({"type": "session.input_transcript.delta", "delta": SAID},
                       backend({"type": "response.created"}),
@@ -89,11 +95,14 @@ def test_a_call_plays_through_gpt_live_and_is_scored(call, monkeypatch):
     monkeypatch.setattr(gpt_live.websockets, "connect", lambda *_a, **_k: provider)
     monkeypatch.setattr(sound, "TAIL", 1)
     steps = sound.load(call)
-    assert [round(t, 2) for t, s in steps if callable(s)] == [0, 0.5]  # the hint, a wait early
+    assert [round(t, 2) for t, s in steps if callable(s)] == [0, 0.5]
     frames, voice, _, outcome = asyncio.run(sound.play(steps))
     assert outcome == "ok"
-    assert provider.heard == MIC  # every frame, in order
-    assert voice.endswith(VOICE) and not voice[:-len(VOICE)].strip(b"\0")  # at its time
+    assert "Garden planner" in provider.prompt  # there from the start
+    assert provider.heard == MIC  # every frame, in order, at its pace
+    assert provider.at[-1] - provider.at[0] == pytest.approx(0.96, abs=0.1)
+    start = voice.index(VOICE)  # after the tenth frame, at the time it came
+    assert 0.3 < start / 32000 < 1 and not voice[:start].strip(b"\0")
     sent = [f["text"] for f in frames if f["type"] == "typed"]
     assert sent == ["From the user (via voice): water the ferns"]
     found = sound.score(frames, sound.needing(steps))
@@ -116,8 +125,10 @@ def frames(*said):
 
 @pytest.mark.parametrize("said,kind", [
     ([(1, "model", "No problem, I'll send that to the planner.")], "unsent"),
+    ([(1, "model", "I won't cancel it but I'll send that")], "unsent"),
     ([(1, "user", " water the ferns"),
-      (2, "typed", "From the user (via voice): water the ferns at noon")], "added"),
+      (2, "typed", "From the user (via voice): water the ferns (assistant's note: x) at noon")],
+     "added"),
     ([(1, "user", " maybe it could rest"), (2, "model", "Done: it should rest.")], "hardened"),
     ([(1, "user", " Tell it to rest"), (2, "typed", "From the user (via voice): rest"),
       (2.5, "user", " and then dig")], "early_send"),
@@ -145,17 +156,24 @@ def test_a_hint_reads_back_as_the_pane_it_described():
                     + "\nPRs this pane has worked on: example-org/yard#4, exa")
     assert d == {"pane_id": "%7", "title": "Garden planner · claude in yard",
                  "tmux_active": False, "activity": "waiting", "waiting_on": "external",
-                 "snooze": None, "cwd": "/srv/yard", "window_name": '"cut \\"',
-                 "headline": "Pruning",
-                 "prs": [{"repo": "example-org/yard", "number": "4"}]}  # the cut one dropped
+                 "snooze": None, "cwd": "/srv/yard", "headline": "Pruning",
+                 "prs": [{"repo": "example-org/yard", "number": "4"}]}  # what was cut, dropped
+    with pytest.raises(ValueError):
+        sound.block('[tmux update] ## "Garden pl')
 
 
-def test_a_hint_replaces_the_panes_state_and_a_late_read_reopens_nothing():
+def test_a_hint_replaces_the_panes_state_but_its_screen():
     fleet = Fleet([])
     sound.apply("%7", {"activity": "waiting", "question": "Prune?"}, "$ ")(fleet)
     sound.apply("%7", {"screen": "pruned"})(fleet)
     sound.apply("%7", {"activity": "idle"})(fleet)
     assert fleet.panes == {"%7": {"pane_id": "%7", "screen": "pruned", "activity": "idle"}}
-    sound.apply("%7", None)(fleet)
-    sound.apply("%7", {"screen": "late"})(fleet)
-    assert not fleet.panes
+
+
+def test_a_read_of_a_pane_gone_reopens_nothing(call):
+    (call / "events.jsonl").write_text("".join(json.dumps(e) + "\n" for e in (
+        {"t_ms": 1, "kind": "tool", "rec": {"pane_id": "%3"}, "result": {"screen": "a"}},
+        {"t_ms": 2, "kind": "hint", "text": "[tmux update] Pane %3 is no longer present."},
+        {"t_ms": 3, "kind": "tool", "rec": {"pane_id": "%3"}, "result": {"screen": "b"}},
+    )))
+    assert [(p, d) for _, p, d in sound.changes(call)] == [("%3", {"screen": "a"}), ("%3", None)]

@@ -14,14 +14,17 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import contextlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 import wave
 from functools import partial
 from pathlib import Path
+from unittest import mock
 
 from dotenv import load_dotenv
 
@@ -48,6 +51,8 @@ def block(text: str) -> dict:
     state, and the lines that carry the rest. A hint is cut at 480 bytes: what is cut is
     not known."""
     head, *lines = text.removeprefix("[tmux update] ").splitlines()
+    if "(id=%" not in head:
+        raise ValueError("no pane heading")
     name, end = json.JSONDecoder().raw_decode(head, head.index('"'))
     pane, _, rest = head[end:].partition(") — ")
     state, *flags = rest.split(" — ")
@@ -64,51 +69,47 @@ def block(text: str) -> dict:
         if key == "PRs this pane has worked on":
             d["prs"] = [{"repo": r, "number": n} for r, _, n in
                         (p.rpartition("#") for p in value.split(", ")) if r]
-        elif key in LINES:  # quoted, unless the cut fell inside the quotes
-            try:
+        elif key in LINES:  # quoted; one the cut fell inside is left out
+            with contextlib.suppress(ValueError):
                 d[LINES[key]] = json.loads(value) if key in ("window name", "cwd") else value
-            except ValueError:
-                d[LINES[key]] = value
     return d
 
 
 def changes(folder: Path) -> list[tuple[float, str, dict | None]]:
-    """What the call saw of the fleet, as (ms, pane, change): a pane's state from the panes
+    """What the call saw of the fleet, as (ms, pane, change): a pane's state from the digest
     at the start or a hint, a screen Live read ({"screen": ...}), or None for a pane gone.
-    A hint went out once the updater had waited out its burst, which the replay's updater
-    waits again, so it is moved that much earlier."""
-    out = []
+    A hint cut inside its heading is left out, and so is a read of a pane once it is gone."""
+    out, gone = [], set()
     for e in live_record.events(folder):
-        for hint in e.get("hints", []) if e["kind"] == "panes" else ():
-            d = block(hint)
-            out.append((e["t_ms"], d.pop("pane_id"), d))
-        if e["kind"] == "hint":
-            e["t_ms"] -= live.UPDATE_MIN_SECONDS * 1000
-        if e["kind"] == "hint" and (gone := re.match(
+        if e["kind"] == "panes":
+            out += [(e["t_ms"], d["pane_id"], d) for d in e["digest"]]
+        elif e["kind"] == "hint" and (left := re.match(
                 r"\[tmux update\] Pane (%\d+) is no longer present", e["text"])):
-            out.append((e["t_ms"], gone[1], None))
-        elif e["kind"] == "hint" and "(id=%" in e["text"]:
-            d = block(e["text"])
-            out.append((e["t_ms"], d.pop("pane_id"), d))
+            out.append((e["t_ms"], left[1], None))
+            gone.add(left[1])
+        elif e["kind"] == "hint":
+            with contextlib.suppress(ValueError):
+                d = block(e["text"])
+                out.append((e["t_ms"], d["pane_id"], d))
+                gone.discard(d["pane_id"])
         elif e["kind"] == "tool" and "screen" in (e.get("result") or {}):
-            out.append((e["t_ms"], (e.get("rec") or {}).get("pane_id"),
-                        {"screen": e["result"]["screen"]}))
+            pane = (e.get("rec") or {}).get("pane_id")
+            if pane not in gone:
+                out.append((e["t_ms"], pane, {"screen": e["result"]["screen"]}))
     return out
 
 
 def apply(pane: str, change: dict | None, screen: str | None = None):
-    """A step that makes one change to the replay's fleet. A hint replaces the pane's state
-    but its screen; a new pane shows `screen`, the first the call read of it, so a read earlier
-    than the call's finds something. A screen read of a pane gone changes nothing."""
+    """A step that makes one change to the replay's fleet. A pane's state replaces all of it
+    but its screen; a new pane shows `screen`, the first the call read of it, so a read
+    earlier than the call's finds something."""
     def step(fleet: Fleet) -> None:
-        old = fleet.panes.get(pane)
+        old = fleet.panes.get(pane) or {"pane_id": pane, "screen": screen}
         if change is None:
             fleet.panes.pop(pane, None)
-        elif "screen" not in change:
-            fleet.panes[pane] = {"pane_id": pane, "screen": (old or {}).get("screen", screen),
-                                 **change}
-        elif old:
-            old.update(change)
+        else:
+            fleet.panes[pane] = {**old, **change} if "screen" in change else {
+                "pane_id": pane, "screen": old["screen"], **change}
         fleet.version += 1
     return step
 
@@ -219,7 +220,7 @@ def score(frames: list[dict], needs: list[tuple[float, float, str]]) -> dict[str
 
     for f in sends:
         label, colon, said = f["text"].partition(":")
-        said = said.partition("(assistant's note")[0]
+        said = re.sub(r"\(assistant's note:[^)]*\)\s*$", "", said)  # a note may end it
         if colon and label.casefold().startswith("from the user"):
             known = set(words(heard(0, f["_t"])))
             if added := [w for w in words(said) if w not in known]:
@@ -229,7 +230,7 @@ def score(frames: list[dict], needs: list[tuple[float, float, str]]) -> dict[str
     for start, _, said in model:
         if len(words(said)) >= 3 and talking(start):
             out["cut_in"].append(f"{at(start)} {said[:120]}")
-        claims = [c for c in re.split(r"(?<=[,.!?;—])\s*", said.casefold())
+        claims = [c for c in re.split(r"(?<=[,.!?;—])\s*|\s+but\s+", said.casefold())
                   if PROMISE.search(c) and not DENIAL.search(c)]
         if claims and not any(-15 <= f["_t"] - start <= 30 for f in sends):
             out["unsent"].append(f"{at(start)} {claims[0][:120]}")
@@ -262,10 +263,14 @@ def load(folder: Path) -> list[tuple[float, object]]:
 async def play(steps: list) -> tuple[list[dict], bytes, float, str]:
     """The call's steps through GPT-Live: the frames the phone got, Live's voice, the
     session's cost in dollars and how it ended ("ok", or the error)."""
-    voice = bytearray()
-    trace = await replay(Fleet([]), steps, None, model=gpt_live.ENTRY,
-                         phone=partial(SoundPhone, voice=voice),
-                         seconds=steps[-1][0] + TAIL + 120)
+    voice, fleet, steps = bytearray(), Fleet([]), list(steps)
+    while steps and steps[0][0] == 0 and callable(steps[0][1]):  # the panes it starts with
+        steps.pop(0)[1](fleet)
+    # Hints are replayed when the call sent them, so the updater sends each as it comes.
+    with mock.patch.object(live, "UPDATE_MIN_SECONDS", 0):
+        trace = await replay(fleet, steps, None, model=gpt_live.ENTRY,
+                             phone=partial(SoundPhone, voice=voice),
+                             seconds=steps[-1][0] + TAIL + 120)
     end = next(a for a in trace.audits if a["action"] == "live_session" and "cost_usd" in a)
     return trace.frames, bytes(voice), end["cost_usd"], end["outcome"]
 
@@ -279,21 +284,27 @@ def main() -> int:
     folder = args.recording if args.recording.is_dir() else live_record.root() / args.recording
     if not (folder / "mic.wav").exists():
         ap.error(f"{folder}: no mic.wav")
-    if args.out.resolve().is_relative_to(Path(__file__).resolve().parents[3]):
-        ap.error("--out is inside the checkout; a replay is the user's own, never the repo's")
+    if not any(e["kind"] == "end" for e in live_record.events(folder)):
+        ap.error(f"{folder}: the call has no end; still going, or cut short")
     os.umask(0o077)  # as private as the recording
-    args.out.mkdir(parents=True, exist_ok=True)  # before the call is billed
+    args.out.mkdir(parents=True, exist_ok=True)
+    if not subprocess.run(["git", "-C", args.out, "rev-parse"], capture_output=True).returncode:
+        ap.error("--out is in a git checkout; a replay is the user's own, never a repo's")
+    files = args.out / "trace.json", args.out / "voice.wav"
+    for f in files:  # fresh and private, and writable before the call is billed
+        f.unlink(missing_ok=True)
+        f.touch()
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
     steps = load(folder)
     start = "" if any(e["kind"] == "panes" for e in live_record.events(folder)) else (
-        "; recorded without the panes at its start, so only those it mentioned are there")
+        "; recorded before the panes at a call's start were, so only those it mentioned")
     print(f"{folder.name}: {steps[-1][0]:.0f} s of sound, playing in real time{start}")
     frames, voice, cost, outcome = asyncio.run(play(steps))
     found = score(frames, needing(steps))
-    (args.out / "trace.json").write_text(json.dumps(
+    files[0].write_text(json.dumps(
         {"recording": folder.name, "outcome": outcome, "cost_usd": cost, "scores": found,
          "frames": frames}, indent=1, ensure_ascii=False))
-    with wave.open(str(args.out / "voice.wav"), "wb") as w:
+    with wave.open(str(files[1]), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
         w.setframerate(16000)
