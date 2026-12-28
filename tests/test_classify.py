@@ -65,9 +65,10 @@ def test_a_signed_out_pane_offers_only_the_command_its_notice_names():
             "offers": ["/login", "Run /login now"],
             "question": {"prompt": "Please run /login", "answer_style": "text"}}
     replies = []
-    r = classify(_pane("claude"), screen, _llm(read), replies_fn=lambda *a: replies.append(a))
-    assert (r["block"], r.get("offers"), r.get("question"), replies) == (
-        "signed_out", ["/login"], None, [])
+    r = classify(_pane("claude"), screen, _llm({**read, "resets": "2:10pm"}),
+                 replies_fn=lambda *a: replies.append(a))  # a reset is a usage limit's, not this
+    assert (r["block"], r.get("offers"), r.get("question"), r.get("resets"), replies) == (
+        "signed_out", ["/login"], None, None, [])
     # A command the screen does not show is no offer; a kind the prompt does not list is dropped.
     no_credit = {**read, "block": "no_credit", "offers": ["/billing"]}
     r = classify(_pane("claude"), screen, _llm(no_credit))

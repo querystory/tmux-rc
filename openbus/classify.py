@@ -47,10 +47,10 @@ from .tmux import (
 
 logger = logging.getLogger(__name__)
 
-# Cheap fast-path only (NOT semantic parsing): a bare shell prompt at the tail lets the
-# watcher/fallback call an obviously-idle shell "idle" without an LLM call.
 # Why a quota_blocked tool turns every message away: absent, its usage limit (with `resets`).
 BLOCKS = ("signed_out", "no_credit")
+# Cheap fast-path only (NOT semantic parsing): a bare shell prompt at the tail lets the
+# watcher/fallback call an obviously-idle shell "idle" without an LLM call.
 _SHELL_PROMPT_RE = re.compile(r"[\w.-]+@[\w.-]+.*[$#]\s*$")
 _OPAQUE_SESSION_RE = re.compile(
     r"(?:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{16,})", re.IGNORECASE,
@@ -1660,11 +1660,12 @@ def classify(  # noqa: PLR0913
             result["waiting_on"] = "user"
     else:
         result.pop("waiting_on", None)
-    # Likewise the reset time, which only a quota-blocked pane shows.
-    if result.get("activity") != "quota_blocked" or not isinstance(result.get("resets"), str):
-        result.pop("resets", None)
+    # Likewise why it is blocked, and the reset time, which only a usage limit has.
     if result.get("activity") != "quota_blocked" or result.get("block") not in BLOCKS:
         result.pop("block", None)
+    if (result.get("activity") != "quota_blocked" or "block" in result
+            or not isinstance(result.get("resets"), str)):
+        result.pop("resets", None)
     if result.get("tool") == "claude":  # its agent list's workflow rows are chrome
         _read_workflow_rows(result, visible)
     # The model's quota read covers the workers too: they share the parent's limit, so a

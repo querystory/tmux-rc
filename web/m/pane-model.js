@@ -63,9 +63,9 @@ export function snoozeUntilText(until, nowMs = Date.now()) {
 const delegating = (pane) => actOf(pane) === "idle" && subagentCount(pane) > 0;
 // What the pane is shown doing: such a pane reads as the external wait it is.
 const shownAct = (pane) => delegating(pane) ? "waiting" : actOf(pane);
-// A blocked pane says why its tool turns messages away; a quota resumes by itself at its reset time.
+// A blocked pane says why its tool turns messages away; a usage limit resumes by itself at its reset time.
 const BLOCKED = { signed_out: "Signed out", no_credit: "Out of credit" };
-export const activityLabel = (pane, nowMs = Date.now()) => pane.ending || (isSnoozed(pane, nowMs) ? snoozeLabel(pane, nowMs) : needsYou(pane, nowMs) ? "Needs you" : actOf(pane) === "quota_blocked" ? [BLOCKED[pane.block] || "Quota blocked", !BLOCKED[pane.block] && pane.resets && `resets ${pane.resets}`].filter(Boolean).join(" · ") : ({ running: "Running", waiting: "Working", idle: "Idle", compacting: "Compacting", unknown: "Unknown" }[shownAct(pane)]));
+export const activityLabel = (pane, nowMs = Date.now()) => pane.ending || (isSnoozed(pane, nowMs) ? snoozeLabel(pane, nowMs) : needsYou(pane, nowMs) ? "Needs you" : actOf(pane) === "quota_blocked" ? [BLOCKED[pane.block] || "Quota blocked", pane.resets && `resets ${pane.resets}`].filter(Boolean).join(" · ") : ({ running: "Running", waiting: "Working", idle: "Idle", compacting: "Compacting", unknown: "Unknown" }[shownAct(pane)]));
 // A pane whose window this page is closing (app.js sets pane.ending while the request runs):
 // greyed under a spinner, and inert, so no answer or action on it can be sent meanwhile.
 export const markEnding = (node, pane) => { node.inert = !!pane?.ending; node.classList.toggle("ending", !!pane?.ending); };
