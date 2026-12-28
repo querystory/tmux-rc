@@ -449,10 +449,12 @@ class Fleet:
         return (self.peers[name], rest) if sep and name in self.peers else None
 
     def _own(self) -> list[str]:
-        """The hub's own folders, live and archived (scratch_root)."""
-        root = self.scratch_root
-        dirs = [os.path.join(root, *at) for at in ((), (scratch_markdown.ARCHIVE,)) if root]
-        return [f for d in dirs if os.path.isdir(d) for f in os.listdir(d)]
+        """The hub's own folders, live and archived (scratch_root); one it can't read has none."""
+        root, out = self.scratch_root, []
+        for at in ((), (scratch_markdown.ARCHIVE,)) if root else ():
+            with suppress(OSError):
+                out += os.listdir(os.path.join(root, *at))
+        return out
 
     def folder(self, name) -> tuple[Peer, str] | None:
         """route() for a scratch folder. A colon is legal in a folder's name, so the hub's
