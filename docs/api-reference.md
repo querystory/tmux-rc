@@ -34,6 +34,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/usage` | Each Claude and Codex account's plan windows, trend and projection ([design](design/plan-usage.md)) |
 | `GET /api/prs` | The pull requests that come from the panes ([design](design/pull-requests.md)); `of`, a link, repeated, for only those |
 | `GET /api/prs/diff` | The changed lines of one file of one, out of local git |
+| `POST /api/prs/explain` | What one does and how, in the model's words, from its title, description and diff; `at`, the diff range the page shows |
 | `GET /api/prs/shot` | One of CI's screenshots of one, out of local git: before, after or the difference |
 | `POST /api/prs/resume` | Resume the closed session one came from, in a new window |
 | `GET /api/recent` | Panes last opened, and scratch pages last opened or changed; `/api/state`'s `scratch_rev` moves when the default five scratch rows do |

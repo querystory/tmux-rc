@@ -5,8 +5,6 @@ and binary files and the tail of a large test file are cut, as is any file once 
 BUDGET; the answer names each. Kept, as report.py's answers are, until what it reads changes."""
 from __future__ import annotations
 
-import threading
-
 from .pr_git import kind
 from .pr_lines import _DIFF, LARGE, git
 from .report import _ask
@@ -15,7 +13,6 @@ ORDER = ("code", "docs", "tests", "unread")  # what the model reads first
 FIXTURE = 300  # diff lines read of a test file: past them it is a fixture's bulk
 BUDGET = 300_000  # characters of diff in all; the files past it are named, with their counts
 ABOUT = 4000  # characters of the description
-_ONE = threading.Lock()  # one at a time: two taps on one PR share its model call
 
 
 def evidence(f: dict) -> tuple[str, list[str]] | None:
@@ -46,12 +43,11 @@ def evidence(f: dict) -> tuple[str, list[str]] | None:
 
 def build(f: dict) -> dict | None:
     """The explanation of PR `f` at its diff range; None when git or the model doesn't answer."""
-    with _ONE:
-        if (read := evidence(f)) is None:
-            return None
-        text, trimmed = read
-        out = _ask(f"explain:{f['repo'].lower()}#{f['number']}", "explain_prompt.txt", text,
-                  "what", "how", kind="explain", tap=True)
+    if (read := evidence(f)) is None:
+        return None
+    text, trimmed = read
+    out = _ask(f"explain:{f['repo'].lower()}#{f['number']}", "explain_prompt.txt", text,
+               "what", "how", kind="explain", tap=True)
     if not out:
         return None
     def said(key: str) -> list[str]:

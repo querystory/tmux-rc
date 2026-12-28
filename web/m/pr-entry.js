@@ -84,7 +84,7 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
-// Its explanation in the model's words (POST /api/prs/explain): `t` is what is known of it, `head`
+// Its explanation in the model's words (POST /api/prs/explain): `t` is what is known of it, `at`
 // the diff range (base...head) shown now. Asked for on a tap; one written for an older range stays until asked again.
 // Its button and its box: the button joins the entry's moves, the box goes under them.
 const said = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");

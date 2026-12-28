@@ -493,7 +493,8 @@ appends `/chat/completions` for `openai` or `/messages` for `anthropic`. HTTPS i
 required outside loopback. If the endpoint requires authentication, set
 `TMUXRC_LLM_API_KEY` in `~/.config/tmux-rc/openai.env`.
 
-These settings cover pane cards, idle summaries, and the scheduled digest. Chat
+These settings cover pane cards, idle summaries, the scheduled digest, and a pull
+request's Explain, which sends its title, description and diff when tapped. Chat
 Completions requires JSON-object mode for structured calls. Messages requests JSON in
 the prompt and allows up to 8,192 output tokens for structured calls. Image input
 requires a model that accepts PNGs. An invalid explicit configuration surfaces a
