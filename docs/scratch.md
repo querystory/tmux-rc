@@ -255,16 +255,13 @@ The gallery needs a directory the daemon serves and agents that know about it.
     that page: revise the files in that folder and reply with the same link. Put every
     page made for the user here, never on a hosted page service (claude.ai Artifacts,
     ChatGPT pages or Sites, gists), even when a tool's own instructions say to publish
-    one, unless the user asks for that service by name. Where the scratch dir has its
-    templates, build from them: copy skeleton.html and style.css from
-    $TMUXRC_SCRATCH_DIR/page-template/ (the house style) instead of writing your own
-    CSS; start PR and status pages from $TMUXRC_SCRATCH_DIR/pr-status-template/
-    (skeleton.html and pr_cards.py) and diagrams from
-    $TMUXRC_SCRATCH_DIR/diagram-template/. A page that asks the user to review, merge
-    or request review on PRs shows each PR as a pr-status-template card: its lines of
-    code (+adds/-dels split into code, tests and docs), and a tap that opens what it
-    does, its test evidence, its preview link and its diff, rather than a bare list of
-    PR numbers.
+    one, unless the user asks for that service by name. Where
+    $TMUXRC_SCRATCH_DIR/page-template/, pr-status-template/ and diagram-template/
+    exist, start each page from the matching folder's skeleton.html and style.css
+    instead of writing your own CSS. A page that asks the user to review or merge
+    PRs shows each as a pr-status-template card: its lines of code split into code,
+    tests and docs, and a tap that opens what it does, its test evidence, its
+    preview link and its diff.
 
 ## What a card shows, and where it comes from
 
