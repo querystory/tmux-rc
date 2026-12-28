@@ -950,12 +950,11 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 
 @functools.lru_cache(maxsize=4096)
 def _claims(folder: str, _mtime: int, _inode: int) -> dict:
-    """Keyed on its inode too: an author noted (rewrite) keeps meta.json's mtime. `updating`
-    as _item has it, for _key."""
+    """Keyed on its inode too: an author noted (rewrite) keeps meta.json's mtime."""
     meta = _meta(Path(folder)) or {}
     return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
             "created": _when(meta.get("created")), "session": meta.get("agent_session"),
-            "updating": meta.get("updating", "")}
+            "updating": bool(meta.get("updating"))}
 
 
 def stopped(i: dict, states: list[dict]) -> bool:
@@ -977,10 +976,10 @@ def makers(root: Path) -> list[dict]:
                 if d.name.startswith(".") or not d.is_dir(follow_symlinks=False):
                     continue
                 # Uncached: one written since the stat is not kept for the folder rebuilt bare.
-                claims, since = _claims.__wrapped__(d.path, 0, 0), 0
+                claims = _claims.__wrapped__(d.path, 0, 0)
             else:
-                claims, since = _claims(d.path, meta.st_mtime_ns, meta.st_ino), meta.st_mtime
-            found.append(claims | {"inode": d.inode(), "since": since})
+                claims = _claims(d.path, meta.st_mtime_ns, meta.st_ino)
+            found.append(claims | {"inode": d.inode()})
     return found
 
 
@@ -1002,7 +1001,7 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     author search is never waited on: a page it finds joins at the next ask."""
     try:
         claims = makers(root)
-    except (FileNotFoundError, NotADirectoryError):  # scratch unmounted: none, not a 500
+    except OSError:  # scratch unmounted or unreadable: none, not a 500
         claims = []
     first = {c["name"] for c in claims if c["pane"] == pane or c["updating"] or not c["session"]}
     listed = _read_all(root, first)

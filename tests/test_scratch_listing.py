@@ -809,6 +809,9 @@ def test_a_pane_keeps_its_sessions_pages_after_a_restore(tmp_path, monkeypatch):
     os.utime(tmp_path / "status" / "thumb.webp", (now + 5, now + 5))  # shot again: a new URL
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
     assert made[0]["thumb"] == f"status/thumb.webp?v={int(now) + 5}"
+    # Scratch unreadable (a stale mount, say): no pages, not a 500.
+    monkeypatch.setattr(scratch.os, "scandir", lambda _p: (_ for _ in ()).throw(OSError(116, "")))
+    assert scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"]) == []
 
 
 def test_a_panes_pages_never_wait_for_the_author_search(tmp_path, monkeypatch):
