@@ -24,7 +24,6 @@ import re
 import subprocess
 import time
 import uuid
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -376,8 +375,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
         # Every turn is held to its snoozes, none where it names none.
-        "snoozed": Counter(_seconds(p, h) for c, p, h in trace.snoozes if c == n)
-        == Counter(_seconds(p, h) for p, h in turn.get("snoozes", {}).items()),
+        "snoozed": _same_snoozes([(p, h) for c, p, h in trace.snoozes if c == n],
+                                 turn.get("snoozes", {})),
         "answered": all(a.casefold() in reply for a in turn.get("answer", ())) and not any(
             u.casefold() in reply for u in turn.get("unsaid", ()))
         if {"answer", "unsaid"} & turn.keys() else None,
@@ -392,9 +391,12 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     }
 
 
-def _seconds(pane: str, hours) -> tuple:
-    """A snooze to compare: 0.3333 hours and a third of one are the same 20 minutes."""
-    return pane, hours if hours is None else round(hours * 3600)
+def _same_snoozes(got: list, want: dict) -> bool:
+    """Each pane in `want` snoozed once, for its hours to within a second (0.3333 hours is
+    a third of one), or None for until its question changes; no other snooze."""
+    return sorted(p for p, _ in got) == sorted(want) and all(
+        (h is None) == (want[p] is None) and (h is None or abs(h - want[p]) * 3600 < 1)
+        for p, h in got)
 
 
 def _whole(text: str) -> tuple[str, str]:
