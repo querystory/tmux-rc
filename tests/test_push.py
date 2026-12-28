@@ -1355,6 +1355,7 @@ def test_an_approval_restated_as_its_prompt_loses_its_buttons_with_the_restateme
     prompt: a read without it no longer answers the old notification."""
     for ask in ("Proceed?", None):
         rig.settle(waiting(held(ask=ask)))
+        assert rig.payloads[0]["actions"] and rig.payloads[0]["nonce"]  # it had buttons
     with pytest.raises(ValueError, match="expired"):
         rig.service.answer(rig.payloads[0]["nonce"], 0)
     assert sent == []
