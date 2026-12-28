@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 from types import SimpleNamespace
 from openbus import server
 server.scratch._writers = lambda _todo, **_: set()  # no author search, to land mid-check
-server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None)
+server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
+                                           booted=lambda: True)
 scanned = []  # never this machine's accounts, and scanned only for a pending folder's page
 server.accounts.report = lambda *_: scanned.append(1) or {"profiles": []}
 server.scratch_sidecars.browser = lambda: None  # nor its browser
@@ -120,6 +121,7 @@ if server._scratch_dir:
     scanned.clear()
     page = c.get("/scratch/rev/").text  # asked every few seconds: no accounts scanned
     print(int("<title>Updating · Rev</title>" in page and "Updating: the intro · reloads" in page
+              and c.get("/api/scratch/rev/version").json()["update"]["what"] == "the intro"
               and scanned == []))
     width = lambda q: Image.open(io.BytesIO(c.get(f"/scratch/rev?seen={q}").content)).width
     mine = server.re.search(r'const SEEN = "([^"]+)"', page)[1]
@@ -160,8 +162,20 @@ os.environ["TMUXRC_SCRATCH_PUBLISH"] = "gs://b/p"
     '{"title": "S", "publish": "https://pub.example/sub/", "publish_failed": "denied"}')
 print(int(bare and all("publishing" not in pub(f"rev/version{q}") for q in ("?archived=1", ""))
           and {**pub(), "version": 0}
-          == {"version": 0, "publishing": True, "publish": "https://pub.example/sub/",
-              "publish_failed": "denied"}))
+          == {"version": 0, "update": None, "publishing": True, "publish_failed": "denied",
+              "publish": "https://pub.example/sub/"}))
+# A pane's pages: a starting daemon (no panes yet) has no answer, a 503, never "none made";
+# once booted, a pane it doesn't show gets a plain answer, cached as any
+ask = lambda: c.get("/api/panes/%251/scratch").status_code
+server.app.state.watcher.booted = lambda: False
+starting = ask()
+server.app.state.watcher.booted = lambda: True
+server.app.state.watcher.states = [{"pane_id": "%1"}]
+(rev.parent / "mine").mkdir()
+(rev.parent / "mine" / "index.html").write_text("mine")
+(rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
+links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]
+print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch").status_code)
 """
 
 
@@ -204,7 +218,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200]
 
 
 def test_scratch_is_off_unless_configured(tmp_path):

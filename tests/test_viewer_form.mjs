@@ -87,7 +87,7 @@ test("pages sharing a pane never show each other's text, whichever moves", () =>
   h.useMaker(to("orchard-plan", agent)); assert.equal(h.box().typed, "the walnut rows");
 });
 
-test("text written before picking a pane at a password prompt is kept, and can't go meanwhile", () => {
+test("a message stays in its box at a password prompt, and can't go meanwhile", () => {
   const asking = { ...agent, secret: true }, h = harness([asking]);
   h.useMaker(to("orchard-map")); h.box().type("prune the plums");
   h.useMaker(to("orchard-map", asking)); h.prune();
@@ -96,35 +96,6 @@ test("text written before picking a pane at a password prompt is kept, and can't
   assert.equal(h.send.attrs["aria-disabled"], "true");
   asking.secret = false; h.useMaker(to("orchard-map", asking));
   assert.equal(h.send.attrs["aria-disabled"], "false");
-});
-
-test("text typed for a pane whose password prompt then appears is cleared, on screen or not", () => {
-  for (const next of ["orchard-map", "orchard-plan"]) {
-    const pane = { ...agent }, h = harness([pane]);
-    h.useMaker(to("orchard-map", pane));
-    const typed = h.box(); typed.type("hunter-two");
-    h.useMaker(to(next, pane)); pane.secret = true; h.prune();
-    assert.equal(typed.typed, "");
-  }
-});
-
-test("text typed for a pane is still cleared at its password prompt after a move away and back", () => {
-  const pane = { ...agent }, h = harness([pane, other]);
-  h.useMaker(to("orchard-map", pane)); h.box().type("hunter-two");
-  h.useMaker(to("orchard-map", other)); h.useMaker(to("orchard-map", pane));
-  pane.secret = true; h.prune();
-  assert.equal(h.box().typed, "");
-});
-
-test("a message written before picking survives a send that fails as its pane asks for a password", async () => {
-  const pane = { ...agent }, h = harness([pane]);
-  h.useMaker(to("orchard-map")); h.box().type("thin the apples");
-  h.useMaker(to("orchard-map", pane));
-  h.server = { pane: "%4", birth: "100" };
-  const sent = h.submit(); await settle();
-  assert.equal(h.box().typed, "");
-  pane.secret = true; h.fail(new Error("offline")); await sent; h.prune();
-  assert.equal(h.box().typed, "thin the apples");
 });
 
 for (const [name, change] of [

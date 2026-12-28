@@ -3,13 +3,15 @@
 import json
 import os
 import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
+from tests.helpers import node
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+
+
 @pytest.mark.parametrize("rate", [16000, 48000])
 def test_muted_live_audio_keeps_clock_without_leaking_late_samples(rate):
     script = r"""
@@ -73,10 +75,7 @@ assert.equal(sent[1].lost_ms, 0);
 })().catch(e => { console.error(e); process.exitCode = 1; });
 """
     web = Path(__file__).resolve().parents[1] / "web"
-    result = subprocess.run(["node", "-e", script, str(web / "m/live.js"),
-                             (web / "m/resample.js").as_uri(), str(rate)],
-                            capture_output=True, text=True, timeout=30)
-    assert result.returncode == 0, result.stderr
+    node("-e", script, web / "m/live.js", (web / "m/resample.js").as_uri(), rate)
 
 
 def _run_live(body: str, version: dict | None = None) -> None:
@@ -93,13 +92,9 @@ def _run_live(body: str, version: dict | None = None) -> None:
               "const { appendChatMarkdown, renderChatText } = await import(" + markdown + ");\n"
               "const { since, paneName, sessionOf } = await import(" + model + ");\n"
               + _HARNESS + body + "\n})().catch(e => { console.error(e); process.exitCode = 1; });")
-    result = subprocess.run(["node", "-e", script, *args],
-                            capture_output=True, text=True, timeout=30,
-                            env={**os.environ, "LIVE_VERSION": json.dumps(version)})
-    assert result.returncode == 0, result.stderr
+    node("-e", script, *args, env={**os.environ, "LIVE_VERSION": json.dumps(version)})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_chat_starters_follow_connection_and_conversation_lifecycle():
     _run_live(r"""
 (async () => {
@@ -222,6 +217,15 @@ class Context {
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
+  // Playback: each source records when it was scheduled and whether it was stopped.
+  createBuffer(_channels, length, rate) {
+    return {duration: length / rate, getChannelData: () => new Float32Array(length)};
+  }
+  createBufferSource() {
+    const source = {connect() {}, stop() { this.stopped = true; },
+      start(at) { this.startedAt = at; }};  // not .at: the code under test must set that
+    (this.sources ||= []).push(source); return source;
+  }
 }
 class Socket {
   static OPEN = 1; static CLOSED = 3;
@@ -269,7 +273,7 @@ const sandbox = {document, window, navigator, caches, Response, AudioContext: Co
     }
     pause() {this.paused = true; this.onpause?.();}
   },
-  URLSearchParams, location: {protocol: 'https:', host: 'test'},
+  URLSearchParams, atob, location: {protocol: 'https:', host: 'test'},
   localStorage: {getItem() {}, setItem() {}},
   setTimeout: (fn, ms) => {timers.add(Object.assign(fn, {ms})); return fn;},
   clearTimeout: (fn) => timers.delete(fn)};
@@ -291,7 +295,6 @@ const status = () => document.getElementById('voice-status').textContent;
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_live_audio_background_resume_and_cleanup():
     _run_live(r"""
 let completed = false;
@@ -400,7 +403,6 @@ process.once('beforeExit', () => assert.ok(completed, 'lifecycle test left a pen
 """)
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_wide_chat_docks_toggles_and_moves_across_the_breakpoint():
     _run_live(r"""
 (async () => {
@@ -424,7 +426,6 @@ def test_wide_chat_docks_toggles_and_moves_across_the_breakpoint():
       "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_chat_opens_a_text_session_without_the_mic_minimizes_and_sends_images():
     _run_live(r"""
 (async () => {
@@ -497,7 +498,6 @@ def test_chat_opens_a_text_session_without_the_mic_minimizes_and_sends_images():
       "live_models": [{"label": "Gemini", "hint": "voice"}, {"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_chat_needs_you_tap_restores_the_minimized_chat_holding_its_card():
     _run_live(r"""
 (async () => {
@@ -526,7 +526,6 @@ def test_chat_needs_you_tap_restores_the_minimized_chat_holding_its_card():
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_chat_needs_you_tap_whose_message_was_lost_is_pulled_when_the_page_comes_back():
     _run_live(r"""
 (async () => {
@@ -574,7 +573,6 @@ def test_chat_needs_you_tap_whose_message_was_lost_is_pulled_when_the_page_comes
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_tapped_push_address_opens_once_from_the_message_or_the_record():
     """A scratch page's tap: a booting page (cold start) or one whose message was lost opens
     it from the record; when both arrive, the tap opens once and is spent."""
@@ -622,7 +620,6 @@ def test_tapped_push_address_opens_once_from_the_message_or_the_record():
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_resume_card_names_the_session_past_its_title():
     _run_live(r"""
 (async () => {
@@ -637,7 +634,6 @@ def test_resume_card_names_the_session_past_its_title():
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_open_buttons_sit_under_the_reply_in_one_bubble():
     """open_pane's buttons usually land before the turn's text: still one Assistant bubble,
     text over buttons, and a turn with no text still shows them."""
@@ -660,7 +656,6 @@ def test_open_buttons_sit_under_the_reply_in_one_bubble():
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_interleaved_voices_each_keep_one_bubble():
     """Full-duplex captions, as a GPT-Live recording streamed them: the model's backchannel
     under the user's sentence, then both captions word by word at once. Each voice's words
@@ -685,7 +680,6 @@ def test_interleaved_voices_each_keep_one_bubble():
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_pane_the_chat_messaged_opens_from_its_card_and_the_reply():
     """The pane on a "Sent to terminal" card is a tap target, and the turn's reply offers
     an Open button for each pane the turn messaged, once, whatever order its rows came in."""
@@ -734,7 +728,6 @@ def test_a_pane_the_chat_messaged_opens_from_its_card_and_the_reply():
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_chat_shows_a_working_row_until_each_turn_is_answered():
     _run_live(r"""
 (async () => {
@@ -826,7 +819,6 @@ def test_chat_shows_a_working_row_until_each_turn_is_answered():
       "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_card_outlives_a_dropped_connection():
     """A phone drops the socket on every lock: the card stays open, a tap reconnects at once
     and goes on the new socket, and only the daemon (or ending the chat) expires a card."""
@@ -872,7 +864,6 @@ def test_a_card_outlives_a_dropped_connection():
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_view_change_while_connecting_goes_in_a_new_handshake():
     """The daemon reads nothing from a socket until it is listening, so with a card waiting
     a view change then replaces the socket, whose handshake carries the new view; during a
@@ -911,7 +902,6 @@ def test_a_view_change_while_connecting_goes_in_a_new_handshake():
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_a_waiting_card_keeps_the_chat_reconnecting():
     """The daemon keeps a card half an hour, and the tunnel takes a minute to come back
     from its hourly drop: while a card waits, the chat keeps retrying past its usual
@@ -963,3 +953,35 @@ def test_a_waiting_card_keeps_the_chat_reconnecting():
   assert.match(status(), /disconnected/);
 })().catch(error => {console.error(error); process.exitCode = 1;});
 """, {"version": "v", "live_enabled": True, "live_models": [{"label": "Sonnet", "text": True}]})
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+def test_the_user_speaking_drops_the_backlog_and_nothing_that_keeps_pace():
+    """The phone queued seconds of voice behind what it was playing and, told nothing when the
+    user talked over it, played them all out. Told the user is speaking, it drops what is
+    queued past a moment from now, keeps what is playing, and plays on from there; with no
+    backlog, or while muted, it drops nothing."""
+    _run_live(r"""
+await document.getElementById('voice-start').onclick();
+sockets[0].onmessage({data: JSON.stringify({type: 'status', status: 'listening'})});
+const ctx = contexts[0], tenth = Buffer.alloc(3200).toString('base64');  // 100 ms at 16 kHz
+const say = (type, data) => sockets[0].onmessage({data: JSON.stringify(
+  data ? {type, data, sample_rate: 16000} : {type})});
+ctx.currentTime = 0;
+for (let i = 0; i < 40; i++) say('audio', tenth);  // four seconds queued after a stall
+ctx.currentTime = 0.4;
+say('user_speaking');
+const kept = ctx.sources.filter((s) => !s.stopped);
+assert.deepEqual(kept.map((s) => Math.round(s.startedAt * 10)), [0, 1, 2, 3, 4, 5, 6, 7]);
+say('audio', tenth);  // the next words follow what plays, not the dropped four seconds
+assert.ok(Math.abs(ctx.sources.at(-1).startedAt - 0.8) < 1e-9);
+// Audio keeping pace (no backlog) loses nothing, and a muted phone drops nothing.
+const playing = () => ctx.sources.filter((s) => !s.stopped).length;
+ctx.currentTime = 0.75; let before = playing();
+say('user_speaking');
+assert.equal(playing(), before);
+for (let i = 0; i < 20; i++) say('audio', tenth);  // a backlog again
+await document.getElementById('voice-mute').onclick();
+before = playing(); say('user_speaking');
+assert.equal(playing(), before);
+""")

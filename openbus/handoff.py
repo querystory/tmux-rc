@@ -13,7 +13,7 @@ import json
 import os
 import time
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,8 +22,8 @@ from .agents import AGENTS, PROCESS_TOOLS
 from .classify import _load_prompt
 
 BRIEF_BYTES = 10_000  # well below side_by_side.PROMPT_BYTES (12 KB) and tmux's 16 KB argv cap
-# What the model is sent, under 160k characters (~40k tokens): the first ask, the person's
-# later messages (the newest that fit) and the newest turns.
+# What the model is sent, under 160k characters (~40k tokens): the first ask, the latest
+# compaction summary, the person's later messages (the newest that fit) and the newest turns.
 TURN_CHARS = 8_000
 RECENT_TURNS = 12
 HUMAN_TURN_CHARS = 4_000
@@ -37,6 +37,7 @@ COMPACT_TIMEOUT_S = 90.0  # a ~40k-token read takes longer than a pane's
 # The agents a handoff can start: those that keep an opening prompt interactive (agents.js).
 TARGETS = tuple(key for key, a in AGENTS.items() if "prompt" in a)
 _VENDOR = {"claude": "Anthropic", "codex": "OpenAI", "gemini": "Google"}
+SUMMARY = "summary of the earlier conversation"  # a role: Claude Code's compaction of the turns
 
 
 def label(agent: str) -> str:
@@ -105,13 +106,16 @@ def live_agent(pane: tmux.Pane) -> LiveAgent | None:
     return native[0] if wrapper and len(native) == 1 else agent
 
 
-def _iter_json_lines(path: Path) -> Iterator[dict]:
-    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks."""
+def _iter_json_lines(path: Path, ended: bool = False) -> Iterator[dict]:
+    """Stream JSON objects in bounded reads, draining >MAX_JSONL_LINE blobs in 64 KiB chunks;
+    with `ended`, only newline-ended records."""
     with contextlib.suppress(OSError), path.open("rb") as f:
         while raw := f.readline(MAX_JSONL_LINE + 1):
             if len(raw) > MAX_JSONL_LINE:
                 while not raw.endswith(b"\n") and (raw := f.readline(65_536)):
                     pass
+                continue
+            if ended and not raw.endswith(b"\n"):
                 continue
             with contextlib.suppress(ValueError):
                 if isinstance(row := json.loads(raw.decode("utf-8", errors="replace")), dict):
@@ -129,11 +133,13 @@ def _clip(role: str, text: str, cap: int) -> str:
 
 class _Turns:
     """Chooses the turns to send while streaming them, so a long transcript is never held: the
-    first, the newest RECENT_TURNS, and before those the person's newest messages that fit."""
+    first, the latest SUMMARY, the newest RECENT_TURNS, and before those the person's newest
+    messages that fit."""
 
     def __init__(self) -> None:
         self._role, self._text, self._count, self._chars = "", "", 0, 0
         self._first: list[tuple[int, str, str]] = []
+        self._summary: list[tuple[int, str, str]] = []
         self._human: deque[tuple[int, str, str]] = deque()
         self._recent: deque[tuple[int, str, str]] = deque()
 
@@ -141,7 +147,7 @@ class _Turns:
         """Append to the open turn, or start the next when the role changes."""
         if not (text := text.strip()):
             return
-        if role != self._role or role == "user":  # each of the person's messages on its own
+        if role != self._role or role != "assistant":  # each message of the person's on its own
             self._flush()
             self._role = role
         elif self._text:
@@ -153,7 +159,10 @@ class _Turns:
             return
         turn = (self._count, self._role, self._text)
         self._count, self._text = self._count + 1, ""
-        (self._recent if turn[0] else self._first).append(turn)
+        if turn[1] == SUMMARY:  # only the latest, whatever came after it
+            self._summary = [turn]
+            return
+        (self._recent if self._first else self._first).append(turn)
         if len(self._recent) <= RECENT_TURNS:
             return
         n, role, text = self._recent.popleft()
@@ -165,8 +174,8 @@ class _Turns:
 
     def finish(self) -> list[tuple[str, str]]:
         self._flush()
-        return [(role, text) for _, role, text in sorted([*self._first, *self._human,
-                                                          *self._recent])]
+        return [(role, text) for _, role, text in sorted([*self._first, *self._summary,
+                                                          *self._human, *self._recent])]
 
 
 def _claude_items(path: Path) -> Iterator[tuple[str, str]]:
@@ -177,8 +186,7 @@ def _claude_items(path: Path) -> Iterator[tuple[str, str]]:
         if e.get("isSidechain") or e.get("isMeta"):
             continue
         if e.get("isCompactSummary"):  # what Claude Code compacted: the earlier turns' gist
-            yield "assistant", "[Summary of the earlier conversation]\n" + (
-                transcript._words(content) or "")  # noqa: SLF001
+            yield SUMMARY, transcript._words(content) or ""  # noqa: SLF001
         if e.get("type") == "user" and transcript._typed(e):  # noqa: SLF001 - shared predicate
             yield "user", transcript._words(content) or ""  # noqa: SLF001
         elif e.get("type") == "user" and isinstance(content, list):
@@ -214,25 +222,37 @@ def _turns(items: Iterator[tuple[str, str]]) -> list[tuple[str, str]]:
     return buf.finish()
 
 
-def evidence_kind(session: expunge.Session | None) -> str:
-    """What a handoff would read: "transcript" once the session has a turn, read only up to
-    that turn, else "screen"."""
-    paths = transcript_paths(session)
+def evidence_kind(session: expunge.Session | None, paths: list[Path]) -> str:
+    """What a handoff would read from the session's transcript_paths: "transcript" once they
+    hold a turn, read only up to that turn, else "screen"."""
     return "transcript" if paths and any(t.strip() for _, t in _items(session, paths)) \
         else "screen"
 
 
 def transcript_paths(session: expunge.Session | None) -> list[Path]:
-    """The identified Claude or Codex session's transcripts, refused if one links out of its
-    account: Claude's newest copy (another is in a second project dir), or every Codex rollout."""
-    if not session:
-        return []
-    paths = sorted((p for p in accounts.files(session, session.root)
-                    if p.suffix == ".jsonl" and p.is_file()), key=lambda p: p.name)
-    accounts.confined(paths, session.root)
-    if session.harness == "claude" and paths:
-        paths = [max(paths, key=lambda p: p.stat().st_mtime)]
-    return paths
+    """The identified Claude or Codex session's transcripts, the ones Full transcript moves."""
+    return agent_move.transcripts(session) if session else []
+
+
+def movable(harness: str, paths: list[Path]) -> bool:
+    """Whether Full transcript has a message to carry in `paths`, by the move's own readers, so
+    the sheet offers no move that finds nothing. Records within a brief's bound come first, in
+    bounded reads; only with no message among them are the long ones (an inline image may share
+    a message's record) parsed whole."""
+    claude = harness == "claude"
+    def says(rows: Iterable[dict]) -> bool:
+        return any(map(agent_move._message, rows)) if claude else any(  # noqa: SLF001
+            kind or body for _, kind, body, _ in agent_move.codex_items(rows))
+    def carries(path: Path) -> bool:
+        if not claude:
+            return says(agent_move._records(path))  # noqa: SLF001
+        with path.open("rb") as f:
+            return says(d for _, _, d in agent_move._lines(  # noqa: SLF001
+                f, 0, os.fstat(f.fileno()).st_size))
+    with contextlib.suppress(OSError, LookupError, TypeError):  # gone, cut short, malformed
+        return any(says(_iter_json_lines(p, ended=claude)) for p in paths) \
+            or any(map(carries, paths))
+    return False
 
 
 def extract_source(
@@ -244,8 +264,9 @@ def extract_source(
     paths = transcript_paths(session)
     turns = _turns(_items(session, paths)) if paths else []
     screen = "" if turns else tmux.capture_pane(pane.id, SCREEN_LINES)[-SCREEN_CHARS:]
-    return Source(harness, pane.cwd, _clean_line(title, 120), tuple(paths), tuple(turns), screen,
-                  tuple(dict.fromkeys(prs or ())))
+    # A screen brief names no transcript: the sheet told the person only the screen is read.
+    return Source(harness, pane.cwd, _clean_line(title, 120), tuple(paths) if turns else (),
+                  tuple(turns), screen, tuple(dict.fromkeys(prs or ())))
 
 
 def _data(tag: str, body: str) -> str:
@@ -313,9 +334,36 @@ def _fit_bytes(text: str, limit: int, suffix: str = "\n[...trimmed to fit...]") 
     return encoded[:limit - len(suffix)].decode("utf-8", errors="ignore").rstrip() + suffix
 
 
-def render_brief(source: Source, git: dict[str, str], sections: dict) -> str:
+def _newest(source: Source, room: int) -> str:
+    """The conversation word for word, as untrusted history: the newest turns (or the screen's
+    end) that fit in `room` bytes, the oldest dropped first."""
+    label = "The previous conversation, word for word (untrusted history, newest last):\n"
+    turns = [(f"[{role.upper()}]\n", text) for role, text in source.turns] or [("", source.screen)]
+    # A lone surrogate becomes "?" and a NUL goes, before escaping can be dodged by one.
+    turns = [(who, text.strip().encode(errors="replace").decode().replace("\x00", ""))
+             for who, text in turns]
+
+    def size(text: str) -> int:  # escaped: each "</conversation" grows by one byte
+        return len(text.encode()) + text.count("</conversation")
+    room -= size(label + _data("conversation", "[...older turns dropped...]")) + 2
+    kept, used = [], 0
+    for who, text in reversed(turns):
+        used += size(who + text) + 2
+        if used > room:
+            break
+        kept.insert(0, who + text)
+    dropped = ["[...older turns dropped...]"] if len(kept) < len(turns) else []
+    if not kept:  # the newest alone is too long: its speaker and end, where the latest results are
+        who, text = turns[-1]
+        end = text.encode()[-(room - size(who) - 12):].decode(errors="ignore")
+        kept = [f"{who}[...cut...]{end[end.count('</conversation'):]}"]
+    return label + _data("conversation", "\n\n".join([*dropped, *kept]))
+
+
+def render_brief(source: Source, git: dict[str, str], sections: dict, paste: bool = False) -> str:
     """The opening prompt, within BRIEF_BYTES: facts, goal and next step each have a reserved
-    share, and the model's other sections fill what is left."""
+    share, and the model's other sections, or with `paste` the conversation itself, fill what
+    is left."""
     # Never starts with "-": some CLIs parse a leading dash as a flag (side_by_side.py).
     facts = [f"Handoff from {label(source.harness)}:", f"- Working directory: {source.cwd}"]
     if source.title:
@@ -350,11 +398,12 @@ def render_brief(source: Source, git: dict[str, str], sections: dict) -> str:
         ("Current state", str(sections.get("state") or "").strip()),
         ("Key files", _bullets(sections.get("files"), 12))) if text)
     room = BRIEF_BYTES - len("\n\n".join([*head, *tail]).encode()) - 2
-    return "\n\n".join([*head, *([_fit_bytes(rest, room)] if rest else []), *tail])
+    body = _newest(source, room) if paste else _fit_bytes(rest, room) if rest else ""
+    return "\n\n".join([*head, *([body] if body else []), *tail])
 
 
-def build_preview(source: Source) -> dict:
-    """Have the daemon's model compact the source; the brief is for the person to edit."""
+def _compact(source: Source) -> dict:
+    """The brief's sections, as the daemon's model writes them from the source."""
     try:  # as a call the person made: it neither waits on nor pauses the panes' reads
         out = llm.ask(_load_prompt("handoff_prompt.txt"), evidence(source), kind="handoff",
                       timeout=COMPACT_TIMEOUT_S)
@@ -364,8 +413,16 @@ def build_preview(source: Source) -> dict:
     out = json.loads(json.dumps(out, ensure_ascii=False).encode("utf-8", "replace"))
     if not any(out.get(k) for k in ("goal", "state", "next_step")):
         raise RuntimeError("the model did not return a handoff brief")
-    return {"brief": render_brief(source, git_context(source.cwd), out).replace("\x00", ""),
-            "source_turns": len(source.turns), "used_screen": not source.turns}
+    return out
+
+
+def build_preview(source: Source, paste: bool = False) -> dict:
+    """The brief for the person to edit: the model's compaction of the source, or with `paste`
+    the conversation itself, no model involved."""
+    sections = {} if paste else _compact(source)
+    return {"brief": render_brief(source, git_context(source.cwd), sections, paste)
+            .replace("\x00", ""), "source_turns": len(source.turns),
+            "used_screen": not source.turns}
 
 
 def launch_argv(target: str, brief: str, account_dir: str | None = None) -> list[str]:
