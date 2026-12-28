@@ -288,3 +288,32 @@ def test_scratch_is_off_unless_configured(tmp_path):
     # Empty rather than absent: the daemon loads .env without overriding, so an operator
     # who enabled scratch there would otherwise switch it back on under this test.
     assert _probe({"TMUXRC_SCRATCH_DIR": ""}, tmp_path)[:3] == [404, 404, 404]
+
+
+NOTES = """
+import sys
+from fastapi.testclient import TestClient
+from openbus import server
+c = TestClient(server.app, follow_redirects=False)
+page = c.get("/notes/")
+print(page.status_code, int("<h1" in page.text and "Garden" in page.text),
+      int(page.headers.get("content-security-policy") == server.scratch.SANDBOX),
+      c.get("/notes/.git/config").status_code, c.get("/notes/%2e%2e/secret.txt").status_code,
+      int(c.get("/api/version").json()["notes"] is True))
+add = lambda text: c.post("/api/notes/inbox", json={"text": text})
+print(int(add("@claude  which beds\\nget sun").json() == {"file": "inbox.md"}),
+      add("   ").status_code)
+"""
+
+
+def test_notes_are_read_only_but_for_the_inbox_and_absent_unless_set(tmp_path):
+    notes = tmp_path / "notes"
+    (notes / ".git").mkdir(parents=True)
+    (notes / ".git" / "config").write_text("[core]")
+    (notes / "index.md").write_text("# Garden")
+    (tmp_path / "secret.txt").write_text("outside")
+    assert _probe({"TMUXRC_MENTIONS_DIR": str(notes)}, tmp_path, NOTES) == [
+        200, 1, 1, 404, 404, 1, 1, 400]
+    assert (notes / "inbox.md").read_text() == "@claude which beds get sun\n"
+    off = "from openbus import server\nprint(int(not server._notes_dir))"
+    assert _probe({"TMUXRC_MENTIONS_DIR": ""}, tmp_path, off) == [1]

@@ -7,6 +7,7 @@ import asyncio
 import logging
 import os
 import stat
+import subprocess
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -44,6 +45,33 @@ def mentions(text: str) -> list[str]:
             if AGENTS.get(agent, {}).get("mention") and request.strip():
                 out.append(f"{agent} {request.strip()}")
     return out
+
+
+def add_to_inbox(root: str, line: str, file: str) -> None:
+    """Append `line` to the folder's inbox `file` (made if missing) as a paragraph of its
+    own, so a line starting @claude is a mention like any other, and commit it where the
+    folder is a git repo. Only that file is written: its folder must resolve inside the
+    root, and it is opened beside that folder's descriptor without following a link."""
+    text, rel = " ".join(line.split()), Path(file)
+    top, folder = Path(os.path.realpath(root)), Path(os.path.realpath(Path(root, rel.parent)))
+    if not text or rel.is_absolute() or any(p.startswith(".") for p in rel.parts) \
+            or not folder.is_relative_to(top):
+        raise ValueError("an empty line, or an inbox outside the notes folder")
+    at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fd = os.open(rel.name, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_NOFOLLOW, 0o644,
+                     dir_fd=at)
+    finally:
+        os.close(at)
+    with open(fd, "a", encoding="utf-8") as f:
+        size = os.fstat(fd).st_size
+        f.write(("" if not size else "\n" if os.pread(fd, 1, size - 1) == b"\n" else "\n\n")
+                + text + "\n")
+    if (top / ".git").exists():
+        name = str(folder.relative_to(top) / rel.name)
+        for git in (["add", "--", name], ["commit", "-q", "-m", f"Inbox: {text[:60]}", "--", name]):
+            subprocess.run(["git", "-C", str(top), *git], capture_output=True, timeout=30,
+                           check=False)
 
 
 def windows() -> int:

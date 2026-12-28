@@ -758,7 +758,7 @@ async def no_cache(request, call_next):
     # default Permissions-Policy even over HTTPS; explicitly allow it for self so the
     # browser prompts (and the PWA keeps the grant) instead of silently rejecting.
     resp.headers["Permissions-Policy"] = "microphone=(self)"
-    # Scratch previews (and the mocks promoted from them into the docs) are arbitrary HTML
+    # Scratch previews, notes (and the mocks promoted into the docs) are arbitrary HTML
     # on the daemon's own origin, where a script could call /api/* (type into terminals)
     # with the viewer's session. A CSP sandbox without
     # allow-same-origin gives them an opaque origin instead: they still run, but the
@@ -766,7 +766,7 @@ async def no_cache(request, call_next):
     # reading responses, so also refuse the blind writes (form posts, no-cors fetches) that
     # would still carry the front door's cookie. Resource loads stay open: a bundle needs
     # them, the API's GETs only read, and 'self' is unreliable in an opaque origin.
-    if path.startswith(("/scratch/", "/docs/mocks/")):
+    if path.startswith(("/scratch/", "/docs/mocks/", "/notes/")):
         resp.headers["Content-Security-Policy"] = scratch.SANDBOX
         # A browser opening a page from a folder of scratch, in a tab or the app's viewer (not
         # the gallery, a loose file, a thumbnail or an asset, nor an agent's curl checking its
@@ -830,7 +830,7 @@ def get_version():
     return {"version": _web_version(), "live_enabled": live.enabled() and bool(offered or keyless),
             "live_models": offered + keyless, "docs": DOCS_MOUNTED,
             "dive": gpt_live.ENTRY in live.offered() and {"unavailable": dive.unavailable()},
-            "scratch": bool(_scratch_dir)}
+            "scratch": bool(_scratch_dir), "notes": bool(_notes_dir)}
 
 
 _export_sizes: dict = {"at": float("-inf")}
@@ -3696,6 +3696,26 @@ if _scratch_dir:
         scratch_markdown.Files, web=WEB_DIR,
         pending=lambda name: scratch.placeholder(Path(_scratch_dir), name, _who),
         updating=lambda name: scratch.bar(Path(_scratch_dir), name, *_makers())))
+
+# The notes folder mentions.py watches, read on the phone at /notes/ with scratch's Markdown
+# pages (sandboxed as theirs are), and written only by a line added to its inbox file
+# (TMUXRC_NOTES_INBOX, under the folder). Unset, there is no Notes at all.
+_notes_dir = os.environ.get("TMUXRC_MENTIONS_DIR")
+if _notes_dir:
+    _mount_static("/notes", _notes_dir, partial(scratch_markdown.Files, web=WEB_DIR))
+
+    class InboxLine(BaseModel):
+        text: str
+
+    @app.post("/api/notes/inbox")
+    def notes_inbox(body: InboxLine, request: Request) -> dict:
+        inbox = os.environ.get("TMUXRC_NOTES_INBOX") or "inbox.md"
+        try:
+            mentions.add_to_inbox(_notes_dir, body.text, inbox)
+        except (ValueError, OSError) as e:
+            _refuse(request, "notes_inbox", inbox, 400, str(e))
+        _audit(request, "notes_inbox", "-", inbox)
+        return {"file": inbox}
 
 
 def _visited(kind: str, key: str) -> None:

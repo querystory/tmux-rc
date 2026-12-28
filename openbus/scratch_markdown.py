@@ -215,7 +215,8 @@ class Files(StaticFiles):
         archived = parts[:1] == (ARCHIVE,)
         if any(part.startswith(".") for part in parts[archived:]):
             return "", None
-        if parts and not archived and not os.path.lexists(Path(self.directory, parts[0])):
+        if parts and not archived and not os.path.lexists(Path(self.directory, parts[0])) \
+                and os.path.isdir(Path(self.directory, ARCHIVE)):  # (none in notes)
             path = f"{ARCHIVE}/{path}"  # archived, or nothing: its old link still serves
         full, st = super().lookup_path(path)
         if st is None and Path(path).name == "index.html":
