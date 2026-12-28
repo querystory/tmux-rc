@@ -334,14 +334,14 @@ const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-d
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
 // shared: a link shared to the app (boot, below), pending while its notice asks for a pane.
 // Any other notice replaces that ask, and so drops the link: nothing pending goes unseen.
-let shared = null;
+let shared = null, warned = []; // warned: the send warnings on show (warn())
 // Over a scratch page in the viewer (a modal, so the app's own bar is hidden), the viewer's bar.
 // `message` may be a list of [text, action], each action's button after its text (warn(), whose
 // own action clears just its part: [label, go, href, aria-label]).
 function notice(message = "", ms = 0, action = null) {
   shared = null; clearTimeout(noticeTimer); for (const id of ["notice", "viewer-notice"]) show(id, false);
   const box = $($("scratch-viewer").open ? "viewer-notice" : "notice"), parts = Array.isArray(message) ? message : [[message, action]];
-  box.hidden = !parts[0][0]; box.warned = Array.isArray(message) && message;
+  box.hidden = !parts[0][0]; warned = Array.isArray(message) ? message : [];
   parts.forEach(([said, act], i) => {
     if (i) box.append(" ", said); else text(box, said);
     if (act) { const [label, go, href, aria] = act, run = Array.isArray(message) ? go : () => { notice(); go(); };
@@ -547,7 +547,7 @@ function updateRow(button, pane) {
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+  active: () => active, wide: () => WIDE.matches, sending, unwarn: (id) => warn(id), asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
@@ -2205,8 +2205,7 @@ document.addEventListener("click", (event) => {
 // still on show, each with its own button; no `message` (a send starting) clears just pane `id`'s.
 const sentTo = (id) => { const p = panes.find((q) => q.pane_id === id), name = p ? paneName(p) : id; return p && panes.some((q) => q !== p && paneName(q) === name) ? `${name} (${p.session}, ${id})` : name; };
 function warn(id, to, message, action) {
-  const box = $($("scratch-viewer").open ? "viewer-notice" : "notice"), shown = (!box.hidden && box.warned || []).filter((part) => part[2] !== id);
-  const parts = message ? [...shown, [`${to}: ${message}`, action && [action[0], action[1], null, `${action[0]}: ${to}`], id]] : shown;
+  const shown = warned.filter((part) => part[2] !== id), parts = message ? [...shown, [`${to}: ${message}`, action && [action[0], action[1], null, `${action[0]}: ${to}`], id]] : shown;
   notice(parts.length ? parts : "");
 }
 async function sendKeys(body, id = active) {

@@ -26,7 +26,7 @@ test("a send in flight blocks only its own pane", () => {
 test("overlapping sends' warnings share the bar, each with its own named button, until their pane sends again", () => {
   const app = read("m/app.js"), box = { hidden: true, children: [], append(...nodes) { this.children.push(...nodes); } };
   const sandbox = { $: (id) => (id === "scratch-viewer" ? {} : box), show() {}, text: (node, said) => { node.children = [said]; },
-    clearTimeout() {}, setTimeout() {}, noticeTimer: 0, document: { createElement: (tagName) => ({ tagName }) } };
+    clearTimeout() {}, setTimeout() {}, noticeTimer: 0, warned: [], document: { createElement: (tagName) => ({ tagName }) } };
   vm.runInNewContext(`${cut(app, "function notice(", "const accounts = ")}${cut(app, "function warn(", "async function sendKeys(")}
     this.notice = notice; this.warn = warn;`, sandbox);
   const said = () => box.children.map((n) => n.textContent ?? n).join("");

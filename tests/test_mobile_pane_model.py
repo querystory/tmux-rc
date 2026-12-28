@@ -626,7 +626,6 @@ function app({
   const nodes = {
     send: button(), attach: button(), secret: {}, reply: {}, "draft-status": {},
     "reply-form": { onsubmit: null }, "terminal-status": {},
-    "scratch-viewer": {}, notice: { hidden: true },
     keys: { querySelectorAll: () => keyButtons },
     app: { classList: { contains: (name) => name === "online" } },
   };
@@ -638,7 +637,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    block, sendBlock, draftForm,
+    block, sendBlock, draftForm, warned: [],
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
