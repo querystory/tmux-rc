@@ -1273,13 +1273,13 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
     pane, hours, ask, until = (args.get(k) for k in ("pane_id", "hours", "ask_id", "until"))
     if (set(args) - {"pane_id", "hours", "ask_id", "until"} or not isinstance(pane, str)
             or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))
-            or not (until is None or isinstance(until, str))):
+            or ("until" in args and not isinstance(until, str))):
         return {"status": "rejected", "reason": "malformed call"}
     if until is not None:  # a local clock time ("until 9 tomorrow"), kept exactly
-        try:  # a local time of day (no offset) the local clock shows (not lost to a DST jump)
+        try:  # a time of day the local clock shows (not lost to a DST jump), as it shows it
             at = datetime.fromisoformat(until)
-            end = at.astimezone().timestamp()
-            shown = not at.tzinfo and time.localtime(end)[:6] == at.timetuple()[:6]
+            end = (at if at.tzinfo else at.astimezone()).timestamp()
+            shown = time.localtime(end)[:6] == at.timetuple()[:6]
         except (ValueError, OverflowError, OSError):
             shown = False
         if not shown or len(until.strip()) <= 10:
