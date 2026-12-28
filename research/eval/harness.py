@@ -194,10 +194,11 @@ def _shape(field: dict | list | None, extra: tuple[str, ...] = ()) -> object:
     `subject` (the paragraph leading into them) are pinned too. The model quotes items and
     subject, so items are scored by the labels they lead with ("1", "B") and subject by its
     presence; `context` is read by code and is exact. `picker` is scored by presence: code
-    sets it where the model's highlighted label is on screen (on the ❯/› row, if one is
+    sets it where the model's highlighted label is on screen (on the ❯ row, if one is
     drawn), so a tap can walk it, or where every row is drawn behind its digit
     (`numbered`), whatever the model reads as highlighted: the tap then presses that digit
-    and checks `pointed`, the marker's row. Both are exact, a bool apart from a number. An
+    and checks `pointed`, the ❯/› row among them (› is read only there). Both are exact, a
+    bool apart from a number. An
     `ask` pinned null asserts a menu is NOT restated (a present one is left to the judge)."""
     if field is None:
         return None

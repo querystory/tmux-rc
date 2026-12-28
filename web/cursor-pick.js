@@ -1,7 +1,8 @@
 // Picking a row in a "cursor" picker — a highlighted list you ARROW through, where
 // neither a digit nor the row's own text selects anything (both land in the widget's
-// search box, which is what made tapping a /resume session do nothing, issue #206). Codex
-// numbers its picker's rows, and there a digit only moves the highlight: see jump().
+// search box, which is what made tapping a /resume session do nothing, issue #206). A
+// numbered cursor list takes the row's digit, then Enter (see jump()); a list whose digit
+// commits on its own is a "menu", answered by answerBody below with the digit alone.
 //
 // Everything surface-specific arrives as `io`, so the walk itself is one implementation
 // with one set of tests (the classifier says "cursor" for a picker, and typing the row's
@@ -314,7 +315,8 @@ async function jump(io, text, index) {
   for (let digit = true; ;) {
     const q = picker(io), row = q ? find(q) : -1;
     if (row < 0) return false; // gone, or two rows now wear its text: never a coin flip
-    if (listed && !sameRows(listed, q.options)) return false; // the digit opened another
+    // After a digit, only the numbered list it went to may take another key.
+    if (listed && (!sameRows(listed, q.options) || q.numbered !== true)) return false;
     const select = bindings(q).select, arrows = { index: row, rows };
     if (!select || q.numbered !== true || bindings(q).search) return arrows; // a digit filters
     if (q.pointed !== row) {
@@ -322,14 +324,10 @@ async function jump(io, text, index) {
       before = io.parsedAt();
       const sent = await io.sendText(String(row + 1), q);
       if (sent === STALE) { if (await retry()) continue; return false; }
-      if (!sent) return false;
+      // No picker read back: gone (cancelled, or a digit that commits after all) or out
+      // of reach, and nothing says the row was chosen.
+      if (!sent || sent.picker === null) return false;
       listed = q.options;
-      // No picker read back: the digit committed only if the card goes too, in a pane
-      // still in view (one left or closed reads parsed_at 0).
-      if (sent.picker === null) {
-        await waitForFrame(io, before, () => false);
-        return io.parsedAt() > 0 && !picker(io);
-      }
       if (sent.picker === q.picker) return arrows; // dropped: the list ignores digits
       // A frame of the screen it changed, then the marker must say it is on the row.
       const redrawn = (f) => f.picker !== q.picker;

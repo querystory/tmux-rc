@@ -471,12 +471,13 @@ CASES = [
         {"sent": [], "selected": 0, "notes": 1},
     ),
     (
-        # Codex's /model picker commits on the digit itself: the picker goes, nothing follows.
-        "a digit that commits its row sends nothing after it",
+        # The picker went with the digit (cancelled at the desk, or a digit that commits
+        # after all): nothing says the row was chosen, so the tap does not claim it.
+        "a digit whose picker goes is not reported as chosen",
         {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
          "reads": True, "close_after": 1},
         "two", 1,
-        {"sent": ["2"], "selected": 1, "notes": []},
+        {"sent": ["2"], "selected": 1, "notes": 1},
     ),
     (
         # The digit redraws the list with the marker on another row: no Enter goes to it,
@@ -509,14 +510,6 @@ CASES = [
          "reads": True, "next_dialog": ["two", "zwei"]},
         "two", 1,
         {"sent": ["2"], "selected": 0, "notes": 1},
-    ),
-    (
-        # The card is cleared at once, before any newer parse: the digit took the row.
-        "a digit whose card clears without a parse committed",
-        {"options": SIX, "selected": 0, "numbered": True, "keymap": NO_SEARCH_KM,
-         "reads": True, "close_quietly": True},
-        "two", 1,
-        {"sent": ["2"], "selected": 1, "notes": []},
     ),
     (
         # Unnumbered: a misread first frame sends one wrong move, and the next parse's
@@ -653,7 +646,6 @@ function fake(spec) {{
       if (ok && spec.next_dialog) {{
         p.options = spec.next_dialog; p.selected = 0; p.plain = true; // unnumbered
       }}
-      if (ok && spec.close_quietly) {{ p.open = false; p.parsed_at -= 1; }}
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}

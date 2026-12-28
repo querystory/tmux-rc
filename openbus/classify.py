@@ -920,9 +920,9 @@ def _numbered_options(shown: list[tuple[bool, str]]) -> list[tuple[bool, str, st
     after the number and the rows it wraps onto, up to a blank row, a marker or a number)."""
     found, joined = [], False
     for marked, row in shown:
-        num, _, rest = row.partition(". ")
-        if len(num) <= 2 and num.isascii() and num.isdigit():  # rows 1 to 99
-            found.append((marked, num, rest))
+        num, dot, rest = row.partition(". ")
+        if dot and len(num) <= 2 and num.isascii() and num.isdigit():  # rows 1 to 99
+            found.append((marked, num, rest.lstrip()))
             joined = True
         elif row and joined and not marked:
             found[-1] = (*found[-1][:2], f"{found[-1][2]}\n{row}")
@@ -1588,16 +1588,20 @@ def classify(  # noqa: PLR0913
         # cursor list keeps its digits only where a digit moves the highlight, or does
         # nothing), and checks the digit's work against the ❯/› row (`pointed`), which also
         # stands for the ❯ check above (a Codex "(current)" row is read as the highlight).
-        drawn = _numbered_options([_drawn_row(r) for r in tail.split("\n")])
+        shown = [_drawn_row(r) for r in tail.split("\n")]
+        drawn = _numbered_options(shown)
         numbered = bool(rows) and [o[1] for o in drawn] == [str(i) for i in range(1, len(rows) + 1)]
         numbered = numbered and all(_opens(o[2], r, o[1]) for o, r in zip(drawn, rows, strict=True))
         pointed = next((i for i, o in enumerate(drawn) if o[0]), None) if numbered else None
+        # A marker on a row that is not one of them (a custom-value input) is no list of digits.
+        numbered = numbered and (pointed is not None or not any(m for m, _ in shown))
         marked = (type(selected) is int and 0 <= selected < len(rows)
                   and _quoted(rows[selected], visible)
                   and (selected == pointed if pointed is not None
                        else pointer is None or rows[selected] in pointer))
         if numbered:  # and a reading the marker contradicts is no anchor for the walk
             question["numbered"] = True
+            question["options"] = [r.removeprefix(f"{i}. ") for i, r in enumerate(rows, 1)]
             question["selected"] = selected if marked else None
             if pointed is not None:
                 question["pointed"] = pointed

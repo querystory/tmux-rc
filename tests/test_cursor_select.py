@@ -237,7 +237,14 @@ def test_a_numbered_picker_is_read_off_its_digits_and_its_marker():
     assert not numbered(ROAST.replace("1. Light (default)", "1. Light\n   1. Light only"),
                         ["Light", *rows[1:]])
     assert numbered(ROAST.replace("Extra dark", "Extra da\n     rk"), rows)  # a wrap
-    assert numbered(ROAST, [*rows[:2], "3. Extra dark"])  # the model kept the number
+    assert numbered(ROAST.replace("3. ", "3.  "), rows)  # padded after the number
+    assert numbered(ROAST.replace("Extra dark", "Extra dark\n  42"), rows)  # no "42." row
+    # The model kept a number: the card's label drops it, as the next parse may.
+    kept = _cursor(ROAST, asked, [*rows[:2], "3. Extra dark"], 0, CODEX_PANE)
+    assert kept["numbered"] and kept["options"] == rows
+    # A marker on a row outside the numbered ones (an input): no digit is pressed into it.
+    typed = ROAST.replace("› 3. Extra dark", "  3. Extra dark\n❯ Type a custom value")
+    assert not numbered(typed, rows)
     # The marker row's number names it, though "Dark" is inside "Extra Dark" too.
     dark = "  Pick one\n\n  1. Dark\n› 2. Extra Dark\n\n  ↑↓ move · enter choose"
     read = _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)
