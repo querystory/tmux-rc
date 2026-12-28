@@ -338,7 +338,8 @@ GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file> python -m research.eval
   `make llm-costs ARGS="--log <file>"` prices it.
 - Prices: a model is logged at its list price in `openbus/llm.py`. `TMUXRC_IN_PER_M` /
   `TMUXRC_OUT_PER_M` reprice only the parser's own model (`TMUXRC_GEMINI_MODEL`), as in the
-  daemon, never an A/B `--model`; a Live Mode replay is priced from the Live Mode table.
+  daemon, never another model an A/B `--model` names; a Live Mode replay is priced from
+  the Live Mode table.
 
 A run missing either of the first two stops before any call and names what to set.
 
