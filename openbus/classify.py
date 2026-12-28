@@ -37,6 +37,7 @@ from .tmux import (
     PROMPT_GLYPHS,
     VISIBLE_SCREEN,
     Pane,
+    _cell_width,
     executable,
     is_interpreter,
     proc_stat,
@@ -908,34 +909,38 @@ def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False) -> i
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
-def _drawn_row(line: str) -> tuple[bool, str]:
-    """A widget row: whether it opens on a ❯/› highlight marker, and its text without
-    the marker, frame bars or padding."""
+def _drawn_row(line: str) -> tuple[bool, str, int]:
+    """A widget row: whether it opens on a ❯/› highlight marker, its text without the
+    marker, frame bars or padding, and the column that text starts at."""
     row = line.strip(" \t\xa0│┃╎")
-    return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip()
+    start = len(line) - len(line.lstrip(" \t\xa0│┃╎" + PROMPT_GLYPHS))
+    return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip(), start
 
 
-def _numbered_options(shown: list[tuple[bool, str]]) -> list[tuple[bool, str, str]]:
+def _numbered_options(shown: list[tuple[bool, str, int]]) -> list[tuple[bool, str, str]]:
     """The `_drawn_row`s opening on a number ("3. Dark"): (marked, the number, its text
-    after the number and the rows it wraps onto, up to a blank row, a marker or a number)."""
-    found, joined = [], False
-    for marked, row in shown:
+    after the number and the rows indented past the number it wraps onto, up to a blank
+    row, a marker or a number)."""
+    found, joined, start = [], False, 0
+    for marked, row, col in shown:
         num, dot, rest = row.partition(". ")
         if dot and len(num) <= 2 and num.isascii() and num.isdigit():  # rows 1 to 99
             found.append((marked, num, rest.lstrip()))
-            joined = True
-        elif row and joined and not marked:
+            joined, start = True, col
+        elif row and joined and not marked and col > start:
             found[-1] = (*found[-1][:2], f"{found[-1][2]}\n{row}")
         else:
             joined = False
     return found
 
 
-def _column(text: str) -> int | None:
-    """Where an option's first row resumes after a run of spaces (a description column)."""
+def _column(text: str, at: int = 0) -> int | None:
+    """The screen cells into an option's first row at which it resumes after a run of
+    spaces from `at` on (a description column)."""
     first = text.split("\n", 1)[0]
-    gap = first.find("  ")
-    return None if gap < 0 else len(first) - len(first[gap:].lstrip())
+    gap = first.find("  ", at)
+    resumes = len(first) - len(first[gap:].lstrip())
+    return None if gap < 0 else sum(map(_cell_width, first[:resumes]))
 
 
 def _opens(option: tuple[bool, str, str], label, columns: set[int]) -> bool:
@@ -949,6 +954,13 @@ def _opens(option: tuple[bool, str, str], label, columns: set[int]) -> bool:
         _ends(text, quote.strip(), columns) for quote in {label, label.removeprefix(f"{num}. ")})
 
 
+def _heads(option: tuple[bool, str, str], label) -> bool:
+    """Whether the model's `label` (or it without the row's number) starts the option."""
+    _, num, text = option
+    return isinstance(label, str) and any(
+        q.strip() and text.startswith(q.strip()) for q in (label, label.removeprefix(f"{num}. ")))
+
+
 def _ends(text: str, label: str, columns: set[int]) -> bool:
     rest = text
     for char in label or "\n":
@@ -959,9 +971,9 @@ def _ends(text: str, label: str, columns: set[int]) -> bool:
         if rest[:1] != char:
             return False
         rest = rest[1:]
-    resumes = len(text) - len(rest.lstrip(" "))  # where the description starts, if one does
-    return not rest or (rest.startswith("  ") and resumes <= len(text.split("\n", 1)[0])
-                        and resumes in columns)
+    ended = len(text) - len(rest)
+    return not rest or (rest.startswith("  ") and ended < len(text.split("\n", 1)[0])
+                        and _column(text, ended) in columns)
 
 
 def _words(text: str) -> list[str]:
@@ -1611,13 +1623,13 @@ def classify(  # noqa: PLR0913
         # it) shows where its highlight is: the ❯/› row (`pointed`), read off the screen,
         # anchors the walk in place of `selected`, which a Codex row tagged "(current)" pulls
         # off the real highlight. One marker on screen, or none is read.
-        # Where the model's list cannot be checked against those rows (one left out, a
-        # description under each), the marker still shows the highlight: a reading it
-        # contradicts, or one that may not map onto the rows, binds nothing.
+        # Where the model's list cannot be checked against those rows (one left out, an
+        # unnumbered Cancel, a description under each), the marker still shows the
+        # highlight: only a reading whose label heads the marked row binds.
         shown = [_drawn_row(r) for r in tail.split("\n")]
         drawn = _numbered_options(shown)
         marks = [i for i, o in enumerate(drawn) if o[0]]
-        mark = marks[0] if len(marks) == sum(m for m, _ in shown) == 1 and [
+        mark = marks[0] if len(marks) == sum(m for m, _, _ in shown) == 1 and [
             o[1] for o in drawn] == [str(i) for i in range(1, len(drawn) + 1)] else None
         listed = isinstance(rows, list) and len(rows) == len(drawn)
         columns = [_column(o[2]) for o in drawn]
@@ -1628,7 +1640,7 @@ def classify(  # noqa: PLR0913
                 isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(rows[selected], visible)
                 and (pointer is None or rows[selected] in pointer)
-                and (mark is None or (listed and mark == selected))))
+                and (mark is None or _heads(drawn[mark], rows[selected]))))
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):
