@@ -86,7 +86,7 @@ def test_a_copyable_the_model_sends_is_offered():
     # the copyable its `send`, which leads the offers (_fold_sends).
     name = "155_claude_handoff_mid_list_before_notes"
     command = _sample(name, "expected")["offers"][0]
-    copyable = {"label": "Command", "text": command[2:], "send": command}
+    copyable = {"label": "Command", "text": command, "send": command}
     result = classify(_pane("claude"), _sample(name),
                       _llm({"tool": "claude", "activity": "idle", "copyables": [copyable]}))
     assert result["offers"] == [command] and result["waiting_on"] == "user"
@@ -94,7 +94,7 @@ def test_a_copyable_the_model_sends_is_offered():
     del copyable["send"]
     result = classify(_pane("claude"), _sample(name),
                       _llm({"tool": "claude", "activity": "idle", "copyables": [copyable]}))
-    assert "offers" not in result
+    assert "offers" not in result and [c["text"] for c in result["copyables"]] == [command]
 
 
 def _pane(cmd="bash", title="t"):
