@@ -47,7 +47,7 @@ async function type(page) {
   await page.keyboard.type(first); await page.keyboard.press("Shift+Enter"); await page.keyboard.type(second);
 }
 const back = (page, want = PROMPT) => page.waitForFunction((t) => document.getElementById("reply").innerText.trim() === t, want);
-const listed = (page) => page.waitForFunction(() => document.getElementById("send").dataset.why !== "This pane is not available right now." && document.getElementById("connection").classList.contains("online"));
+const listed = (page) => page.waitForFunction(() => document.getElementById("send").dataset.why !== "This pane is not available right now." && document.getElementById("app").classList.contains("online"));
 // The page has read a list as `fake` now has it: one answer may be on its way, the next is so,
 // and a third means that one was read.
 async function caughtUp(page, fake) {
@@ -145,7 +145,9 @@ test("a held message is the pane's the server named, whoever is listed next", { 
 test("a sidebar Reply's draft comes back in its Reply", { skip }, async () => {
   const { page } = await open();
   await page.evaluate(() => { location.hash = ""; });
-  const reply = () => page.locator('#pane-list button:has-text("Reply"), .sb-card button:has-text("Reply")').first().click();
+  const reply = async () => { // a list just drawn holds taps a moment: tap until the Reply opens
+    for (let i = 0; !await page.$("#side-reply"); i++) { assert.ok(i < 50, "Reply never opened"); await page.locator('#pane-list button:has-text("Reply"), .sb-card button:has-text("Reply")').first().click(); await page.waitForTimeout(100); }
+  };
   await reply(); await page.keyboard.type("Label them.");
   await page.reload(); await reply();
   await page.waitForFunction(() => document.getElementById("side-reply")?.textContent === "Label them.");
