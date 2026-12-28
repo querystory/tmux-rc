@@ -19,16 +19,16 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
 
   const tick = (e) => (t) => {
     if (episode !== e) return; // cancelled
-    // A finger down at any time in the gap; the list scrolling as it began and as it ended (this
-    // frame's scroll events come before its callbacks), so no stall in a pause counts.
-    const gap = t - e.prev, down = e.down, moving = e.seen >= e.prev - SLOW_MS && e.last >= t - SLOW_MS;
+    // A finger down at any time in the gap; the list scrolling as it began and again by its end (a
+    // scroll event since the last frame: this frame's come before its callbacks), so no stall in a pause counts.
+    const gap = t - e.prev, down = e.down, moving = e.seen >= e.prev - SLOW_MS && e.last > e.seen;
     e.prev = Math.max(t, e.start); e.frames++; e.down = finger; e.seen = e.last; // a frame's time may be before its scroll event's
     if (gap > SLOW_MS && moving) e.slow.push([t - gap, gap, down]);
     if (t - e.last > IDLE_MS) finish(t); else frame(tick(e)); // a frame's scroll events come before its callbacks
   };
-  const end = () => { const e = episode; episode = null; e?.stop(); return e; };
   const finish = (stop) => {
-    const e = end();
+    const e = episode;
+    episode = null; e.stop();
     const { slow } = e;
     const lost = slow.reduce((sum, [, gap]) => sum + gap, 0);
     if (lost < REPORT_MS || sent >= MOST || stop - sentAt < EVERY_MS) return release();
@@ -61,12 +61,14 @@ export function jankProbe({ send, rows, nodes, observe, now = () => performance.
     scrolled() {
       const t = now();
       if (episode) { episode.last = t; return; }
+      if (sent >= MOST) return; // nothing more to send this load
       const e = episode = { start: t, last: t, seen: t, prev: t, frames: 0, slow: [], mutations: 0, down: finger };
       held = Math.min(held, t);
       e.stop = observe((n) => { e.mutations += n; });
       frame(tick(e));
     },
-    // The page went out of sight: its frames stopped, and the time away is no stutter.
-    cancel() { if (end()) release(); },
+    // The page went out of sight, or the list changed: what was measured so far stands, and the
+    // time away, with no frames, is no stutter.
+    cancel() { if (episode) finish(episode.prev); },
   };
 }

@@ -12,7 +12,7 @@ function probe() {
   const p = jankProbe({ send: (line) => sent.push(JSON.parse(line)), rows: () => 42, nodes: () => 900,
     observe: (count) => { observed++; count(3); return () => { stopped++; count(2); }; },
     now: () => t, frame: (f) => { pending = f; }, later: (f) => queued.push(f) });
-  const run = (scrolled) => (...gaps) => { for (const g of gaps) { t += g; if (scrolled) p.scrolled(); const f = pending; pending = null; f(t); } };
+  const run = (scrolled) => (...gaps) => { for (const g of gaps) { t += g; if (scrolled) p.scrolled(); const f = pending; pending = null; f?.(t); } };
   const frames = run(false), idle = () => { while (pending) frames(16); };
   return { p, sent, frames, scroll: run(true), idle: (late = () => {}) => { idle(); late(); queued.splice(0).forEach((f) => f()); }, at: (ms) => { t = ms; }, now: () => t, watched: () => [observed, stopped] };
 }
@@ -48,19 +48,24 @@ test("a stutter reports its slowest frames, with what the app did during each", 
 });
 
 test("time away from the page is no stutter; a long stall in sight is one", () => {
-  const { p, sent, frames, scroll, idle } = probe();
+  const { p, sent, frames, scroll, idle, at, now } = probe();
   p.scrolled(); scroll(16); p.cancel(); scroll(2000); // the page went hidden: no frames until it came back, scrolled
   p.scrolled(); scroll(16, 16); idle();
   assert.deepEqual(sent, []);
+  p.scrolled(); scroll(16, 180); p.cancel(); idle(); // a stall just before it went: that stands
+  assert.deepEqual(sent.map((r) => r.worst[0].ms), [180]);
+  at(now() + EVERY_MS);
   p.scrolled(); scroll(16, 8000); idle();
-  assert.deepEqual(sent.map((r) => r.worst[0].ms), [8000]);
+  assert.deepEqual(sent.map((r) => r.worst[0].ms), [180, 8000]);
 });
 
 test("a stall once scrolling has stopped is not counted", () => {
-  const { p, sent, frames, scroll, idle } = probe();
+  const { p, sent, frames, scroll, idle, at, now } = probe();
   p.scrolled(); scroll(16, 16); frames(140); idle(); // a refresh blocked the page in the quiet after the last scroll
   p.scrolled(); scroll(16); frames(...Array(15).fill(16)); scroll(140, 16); idle(); // or in a pause, though the scroll went on after it
   p.scrolled(); scroll(16, 16); frames(120); frames(16); scroll(150, 16); idle(); // or in a short one
+  at(now() + 1000); p.scrolled(); at(now() + 100); p.scrolled(); at(now() - 68); frames(0); // the last event ran late in its frame
+  frames(116); idle(); // and none came since
   assert.deepEqual(sent, []);
 });
 
@@ -95,10 +100,11 @@ test("a slow frame names the work that filled it most", () => {
 });
 
 test("reports are spaced out and capped per page load", () => {
-  const { p, sent, scroll, idle, at, now } = probe();
+  const { p, sent, scroll, idle, at, now, watched } = probe();
   const stutter = () => { p.scrolled(); scroll(200); idle(); };
   stutter(); stutter();
   assert.equal(sent.length, 1); // the second came too soon
   for (let i = 0; i < MOST + 2; i++) { at(now() + EVERY_MS); stutter(); }
   assert.equal(sent.length, MOST);
+  assert.equal(watched()[0], MOST + 1); // past the last report, a scroll watches nothing
 });
