@@ -69,8 +69,9 @@ demoTest("Sent shows only on the visit that sent it", async (api) => {
 
 // A lookup of where the page goes that fails (a 503, or no panes yet as the daemon starts) is
 // asked again, and the message goes to the To chip's pane once it answers, rather than waiting to
-// be sent again; an answer naming another pane (moved meanwhile) moves the chip and sends nothing.
-for (const moved of [false, true]) demoTest(`Send waits out a failed lookup of where the page goes${moved ? ", moved meanwhile" : ""}`, async (api) => {
+// be sent again; an answer naming another pane (moved meanwhile) moves the chip and sends nothing,
+// and an edit meanwhile drops the send till a fresh tap, which sends the edited draft.
+for (const kind of ["", "moved", "edited"]) demoTest(`Send waits out a failed lookup of where the page goes${kind && `, ${kind} meanwhile`}`, async (api) => {
   const { panes } = await (await fetch(`${api.base}/api/state`)).json();
   const busy = [{ status: 503, json: { detail: "the daemon is starting; try again" } }, { json: { pane: null, about: "Re scratch x: " } }];
   let asked = null, to, other; // counted from the tap: the page's opening may ask more than once
@@ -79,7 +80,7 @@ for (const moved of [false, true]) demoTest(`Send waits out a failed lookup of w
       const answer = asked !== null && busy[asked++];
       if (answer) return route.fulfill(answer);
       const json = await (await route.fetch()).json();
-      return route.fulfill({ json: asked && moved ? { ...json, pane: other.pane_id, birth: other.birth } : json });
+      return route.fulfill({ json: asked && kind === "moved" ? { ...json, pane: other.pane_id, birth: other.birth } : json });
     }));
   await open(page);
   await page.fill("#viewer-reply", "Use the stepped one");
@@ -89,13 +90,21 @@ for (const moved of [false, true]) demoTest(`Send waits out a failed lookup of w
   page.on("request", (r) => r.url().endsWith("/compose") && composed.push(r));
   asked = 0;
   await page.click("#viewer-send");
-  await page.waitForFunction((said) => document.querySelector("#viewer-status").textContent === said, moved ? "This page was moved: check the To chip, then send again." : "Sent");
+  if (kind === "edited") {
+    await page.waitForFunction(() => document.querySelector("#viewer-status").textContent.startsWith("Checking"));
+    await page.type("#viewer-reply", ", please");
+    await page.waitForFunction(() => document.querySelector("#viewer-send").getAttribute("aria-disabled") === "false");
+    await page.waitForTimeout(3000); // past the retry's pause: nothing goes without a tap
+    assert.equal(composed.length, 0);
+    await page.click("#viewer-send");
+  }
+  await page.waitForFunction((said) => document.querySelector("#viewer-status").textContent === said, kind === "moved" ? "This page was moved: check the To chip, then send again." : "Sent");
   assert.equal(asked, 3);
-  if (moved) {
+  if (kind === "moved") {
     assert.equal(await page.inputValue("#viewer-move"), `${other.pane_id}@${other.birth}`);
     assert.equal(composed.length, 0);
   } else {
     assert.deepEqual(composed.map((r) => r.url()), [`${api.base}/api/panes/${encodeURIComponent(to)}/compose`]);
-    assert.match(composed[0].postDataBuffer().toString(), /Use the stepped one/);
+    assert.match(composed[0].postDataBuffer().toString(), kind ? /, please/ : /Use the stepped one/); // the edit, sent
   }
 });
