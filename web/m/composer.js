@@ -152,16 +152,19 @@ async function measureImage(blob, signal, timeout = FETCH_TIMEOUT_MS) {
   if (typeof Image !== "function") return null;
   return decodeGate(async () => {
     const img = new Image(), url = URL.createObjectURL(blob);
-    let timer;
+    let timer, onAbort;
     try {
       await new Promise((resolve, reject) => {
         img.onload = resolve; img.onerror = () => reject(httpErr("invalid image"));
-        signal?.addEventListener("abort", () => reject(httpErr("aborted")), { once: true });
+        signal?.addEventListener("abort", onAbort = () => reject(httpErr("aborted")), { once: true });
         timer = setTimeout(() => reject(httpErr("timed out")), timeout);
         img.src = url;
       });
       return { w: img.naturalWidth, h: img.naturalHeight };
-    } finally { clearTimeout(timer); img.onload = img.onerror = null; URL.revokeObjectURL(url); }
+    } finally { // stop a load still running before the slot passes on
+      clearTimeout(timer); signal?.removeEventListener("abort", onAbort);
+      img.onload = img.onerror = null; img.removeAttribute?.("src"); URL.revokeObjectURL(url);
+    }
   }, signal);
 }
 // Whether to skip an image as a tracking pixel; one too big to draw safely is refused.
@@ -497,7 +500,7 @@ export class Composer {
       range.collapse(true); sel.removeAllRanges(); sel.addRange(range);
     }
     if (!waiting.length) return;
-    const lastJob = waiting.at(-1); // its owner is this composer, or the one the draft moved to
+    const lastJob = waiting[waiting.length - 1]; // its owner is this composer, or the one the draft moved to
     let failed = 0, tooLarge = 0, late = 0;
     // An image left out leaves its alt text; one the user cancelled (its chip removed) leaves nothing.
     const leave = (owner, job) => { if (job.alt) job.placeholder.before(document.createTextNode(job.alt)); owner.drop(job.placeholder); };
