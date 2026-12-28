@@ -412,17 +412,18 @@ _RECORDS, _CAP = 500, 1 << 23
 
 def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
     """Whether the recent conversation of `session`, a Claude or Codex one, names `repo`'s PR
-    `number`, its subagents' included (a background agent writes only there), newest first:
+    `number`, its subagents' included (a background agent writes only there), newest file first:
     with that repository, or as a bare number no other repository is written with (a "#4"
     beside another repo's PR 4 link is that one's). None when it can't tell (unreadable, or
     more than _CAP to read). An agent's status line is never written there, so a number only
     that shows is nowhere in it."""
     claude = _home(pane, "claude") / "projects"
     codex, rollout = _home(pane, "codex"), f"rollout-*-{session}*.jsonl"
-    files = [*claude.glob(f"*/{session}.jsonl"), *(codex / "sessions").glob(f"*/*/*/{rollout}"),
-             *(codex / "archived_sessions").glob(rollout),
-             *sorted(claude.glob(f"*/{session}/subagents/**/*.jsonl"),
-                     key=lambda p: _stamp(p)[0], reverse=True)]
+    files = sorted([*claude.glob(f"*/{session}.jsonl"),
+                    *claude.glob(f"*/{session}/subagents/**/*.jsonl"),
+                    *(codex / "sessions").glob(f"*/*/*/{rollout}"),
+                    *(codex / "archived_sessions").glob(rollout)],
+                   key=lambda p: _stamp(p)[0], reverse=True)
     names, unread, left = set(), False, _CAP
     for path in files:
         found, used = _names(path, number, repo.lower(), left)
@@ -468,14 +469,14 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
                 if repo in names:
                     break
     else:
-        unsure |= want in rest or esc in rest  # still being written
+        unsure |= bool(rest)  # a record still being written could be anything
         if not lines and len(rest) == _CAP:
             pos, names = pos + _CAP, names | {"?"}  # a record over _CAP alone is skipped
     with _named_lock:
         _named.pop((path, number), None)  # to the end: the one looked for longest ago goes first
-        if len(_named) >= 1024:
-            del _named[next(iter(_named))]
         if not short:  # the next look after a cut-short one starts afresh
+            if len(_named) >= 1024:
+                del _named[next(iter(_named))]
             _named[path, number] = ino, pos, names
     return None if (unsure or "?" in names) and repo not in names else names, used
 
