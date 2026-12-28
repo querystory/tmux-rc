@@ -81,6 +81,10 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
    the separator, so dividers start at the text rather than under the avatar. Amber dot: needs
    you; accent: finished in the last few minutes (the Recent filter's signal), i.e. new output. */
 .pane-row { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; padding: 0 16px; border-radius: 0; position: relative; }
+/* Rows far out of sight skip rendering: one drawn before keeps that height, one never drawn takes a
+   plain row's 59px until it is, so the scroll range may shift a little. With hundreds of rows a phone's
+   momentum scroll lost most frames, with no script running (the jank probe). */
+#pane-list > .pane-row { content-visibility: auto; contain-intrinsic-size: auto 59px; }
 .pane-row::before { content: ""; position: absolute; left: 4px; top: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; }
 .pane-row.needs-you::before { background: var(--amber); }
 .pane-row.fresh::before { background: var(--accent); }
