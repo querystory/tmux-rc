@@ -258,19 +258,18 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
-  // A modified or middle press on a link skips the line's picking (the browser opens it), as everywhere, but for the
-  // session disc that select mode draws as the tick; the context menu stays off.
+  // A long press is a plain one. A modified or middle click on a link is the browser's (a new tab, say), as everywhere,
+  // but for the session disc that select mode draws as the tick; the context menu stays off.
   const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
-  const mine = (e) => (plainClick(e) || !e.target.closest(picking ? "a[href]:not(.pr-disc)" : "a[href]")) && line(e);
   card.addEventListener("pointerdown", (e) => {
     held = false; clearTimeout(hold);
-    const node = mine(e);
+    const node = plainClick(e) && line(e);
     if (node) hold = setTimeout(() => { held = true; picking ||= node._pr.state === "ready"; pick(node._pr); navigator.vibrate?.(15); }, HOLD_MS);
   });
   for (const type of ["pointerup", "pointercancel"]) card.addEventListener(type, () => clearTimeout(hold)); // a scroll cancels it
   card.addEventListener("contextmenu", (e) => line(e) && e.preventDefault());
   card.addEventListener("click", (e) => {
-    const node = mine(e);
+    const node = (plainClick(e) || !e.target.closest(picking ? "a[href]:not(.pr-disc)" : "a[href]")) && line(e);
     if (!node || !(picking || held || e.target.closest(".pr-tick") || (e.shiftKey && node._pr.state === "ready"))) return;
     e.preventDefault(); e.stopPropagation();
     if (held) held = false; else { picking ||= node._pr.state === "ready"; pick(node._pr); }
