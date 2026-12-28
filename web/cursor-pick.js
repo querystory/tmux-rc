@@ -21,8 +21,8 @@
 //
 // The delivery contract on sendKey/sendText is load-bearing, not politeness: a move that
 // was never delivered leaves the highlight where it was, so every later step computed
-// from "I moved once" is off by one and the walk commits the WRONG ROW. Both surfaces
-// used to swallow POST failures and resolve anyway; they no longer do.
+// from "I moved once" is off by one and the walk commits the WRONG ROW, so a
+// failed POST must never resolve as sent.
 //
 // An adapter may assume the pane still exists inside sendKey/sendText — question() is
 // checked immediately before each of them with no await in between.
@@ -70,9 +70,7 @@ export const UNTAKEN = "That didn't take; try Keys.";
 // A walk spans several seconds and several sends. Each step releases the surface's own
 // send guard while it waits for the next frame, which is exactly the gap a second tap
 // falls into — and two interleaved walks commit on whichever row their mixed moves happen
-// to reach. The surfaces can't cover this for us: the deck's spinner does it by accident
-// (its reparse marker never clears mid-walk, since the prompt never changes) and the
-// phone's does not. One at a time, anywhere, is the whole rule.
+// to reach. The page's own guard doesn't cover this. One at a time, anywhere, is the whole rule.
 const BUSY = "Still picking a row — wait for that to finish.";
 let walking = false;
 
@@ -276,8 +274,7 @@ export async function pickCursorRow(io, targetText, targetIndex) {
     // does not vanish the instant Enter is delivered — the phone goes on rendering the
     // stale question with live buttons until the next parse — and a second tap in that
     // window starts a walk against a list that is no longer on screen, firing arrows and
-    // an Enter into whatever the selection just opened. (The deck escapes it only by
-    // accident: its reparse spinner happens to cover the same window.) Bounded, and only
+    // an Enter into whatever the selection just opened. Bounded, and only
     // ever best-effort — the row is already selected either way, so a screen that never
     // settles must not leave picking disabled for the life of the page.
     if (done) {

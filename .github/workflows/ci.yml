@@ -9,6 +9,14 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels the run it supersedes: nobody reads that result, and it holds
+# runners the new run is queued behind. Pushes to main, merge-queue runs and re-runs each get
+# their own group (the run id), so they always finish: a re-run of an older commit keeps that
+# commit's ref, and in the PR's group it would cancel the checks of the latest push.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   browser-assets:
     runs-on: ubuntu-latest
@@ -42,8 +50,10 @@ jobs:
       # in the dev group, so this is the same version everyone runs locally.
       - run: uv run ruff check .
       # The suite shells out to tmux (find_pane, capture, send-keys).
-      - run: sudo apt-get update && sudo apt-get install -y tmux
-      - run: uv run pytest -q tests/
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: tmux
+      - run: uv run pytest -q -n auto tests/
 
   agent-history:
     runs-on: ubuntu-latest
