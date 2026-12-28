@@ -1,8 +1,8 @@
 """One OpenRouter key runs everything, and only where no provider of the user's own is set."""
 
 import asyncio
+import contextlib
 import json
-from types import SimpleNamespace
 from types import SimpleNamespace as Ns
 
 import httpx
@@ -218,6 +218,7 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
         worker = asyncio.create_task(s.execute())
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
+        s.closing = False  # the script ran out, not the call
         await asyncio.wait_for(s.spoke.get(), 5)
         await s.send_text("and now?")  # typed: the next request, on the same conversation
         client.answers.append(answer("Passed."))
@@ -246,6 +247,7 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
     async def go():
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
+        s.closing = False  # the script ran out, not the call
         await s.send_text("which one was it?")
         s.handed_off(handed("d3", 2900))
         worker = asyncio.create_task(s.execute())
@@ -328,26 +330,68 @@ def test_captions_join_as_said():
         s.REQUEST + "\nUser: Read /tmp/project/report\nThen stop")
 
 
-def test_a_stuck_phone_holds_up_no_request_and_ends_the_call_once_too_far_behind(monkeypatch):
-    s = relayed(Client(), [heard("run the check"), handed("d1", 900), heard(" in staging", at=500)])
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(monkeypatch, lost):
+    """A whole call, its phone stuck from the first caption: the request is worked in full, a
+    typed turn after it. A caption off the clock beside the handoff stops both."""
+    class Last(Client):
+        async def post(self, *args, **kwargs):
+            try:
+                return await super().post(*args, **kwargs)
+            finally:
+                if not self.answers:
+                    done.set()
+    client = Last(answer("Done."), answer("Yes."))
+    stuck, typed_it, done = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
-    async def stuck(_message):
-        await asyncio.Event().wait()
-    s.browser = phone = G.Phone(SimpleNamespace(send_json=stuck))
+    class Phoneless(Browser):
+        async def send_json(self, message):
+            if message["type"] == "transcript":
+                stuck.set()
+                await asyncio.Event().wait()
 
-    async def go():
-        delivery = asyncio.create_task(phone.deliver())
-        with pytest.raises(G.ProviderError, match="connection_closed"):
-            await s.receive()
-        await s.send_text("which one?")
-        delivery.cancel()
-        monkeypatch.setattr(phone, "MAX", phone.queue.qsize())
-        with pytest.raises(G.ProviderError, match="phone_too_slow"):
-            await phone.send_json({})
-        return await s._request(900)
-    assert asyncio.run(go()).endswith("User: run the check in staging")
-    assert [s.work.get_nowait()[0] for _ in range(2)] == ["d1", None]  # in the order they came
-    assert "".join(s.meter.heard) == "run the check in staging"  # what a relay is checked against
+        async def receive_json(self):
+            await stuck.wait()
+            await asyncio.sleep(0.1)
+            if not lost and not typed_it.is_set():
+                typed_it.set()
+                return {"action": "text", "text": "which one?"}
+            await asyncio.Event().wait()
+
+    class Voice(Connection):
+        async def __aiter__(self):
+            if stuck.is_set():  # read again, by close()
+                yield json.dumps({"type": "session.closed"})
+                return
+            yield json.dumps(heard("run the check"))
+            await stuck.wait()
+            await asyncio.sleep(G.Relayed.SETTLED_SECONDS + 0.1 if lost else 0)
+            yield json.dumps(handed("d1", 900))
+            yield json.dumps(heard(" in staging", at=None if lost else 500))
+            await done.wait()
+
+    @contextlib.asynccontextmanager
+    async def chat(_model, system):
+        yield live_chat._OpenRouter(P.OPENROUTER_CHAT, system, client)
+    monkeypatch.setattr(live_chat, "open_session", chat)
+    monkeypatch.setattr(G.websockets, "connect", lambda *_a, **_kw: Voice())
+    monkeypatch.setattr(G, "backend_instructions", lambda _watcher: "the panes")
+    meter = L._Meter("test", "test", G.VIA_OPENROUTER)
+    with pytest.raises(P.Unreachable if lost else G.ProviderError):
+        asyncio.run(asyncio.wait_for(G.run_session(Phoneless(), Watcher(), meter), 10))
+    asked = [m["content"][0]["text"] for m in client.messages() if m["role"] == "user"
+             ] if client.bodies else []
+    assert [a.rpartition("User: ")[2] for a in asked] == (
+        [] if lost else ["run the check in staging", "which one?"])
+
+
+def test_a_phone_too_far_behind_ends_the_call(monkeypatch):
+    s = relayed(Client(), [heard("a"), heard("b", at=1)])
+    s.browser = G.Phone(s.browser)
+    monkeypatch.setattr(G.Phone, "MAX", 2)
+    with pytest.raises(G.ProviderError, match="phone_too_slow"):
+        asyncio.run(s.receive())
+    assert s.closing
 
 
 def test_pane_state_reaches_the_model_that_does_the_work(monkeypatch):

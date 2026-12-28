@@ -550,6 +550,9 @@ class Phone:
             raise ProviderError({"code": "phone_too_slow"})
         self.queue.put_nowait(message)
 
+    async def receive_json(self):
+        return await self.browser.receive_json()
+
     async def deliver(self):
         while True:
             await self.browser.send_json(await self.queue.get())
@@ -605,6 +608,12 @@ class Relayed(Session):
             self.dialog.append(
                 (start, role, event["delta"], time.monotonic(), clock(event, "end_ms")))
 
+    async def receive(self):
+        try:
+            await super().receive()
+        finally:
+            self.closing = True  # whatever stopped it, no request is begun after
+
     def handed_off(self, event):
         # Without its place, whose words are whose can't be told from here on, so the call ends
         # rather than act on a guess; likewise for the user's words (said).
@@ -655,6 +664,8 @@ class Relayed(Session):
             elif not (text := await self._request(text)):  # until now, its place on the clock
                 await self._say(delegation, self.UNHEARD)
                 continue
+            if self.closing:
+                return
             await self.chat.send_text(text, images)
             reply = []
             async for event in events:
@@ -704,8 +715,9 @@ async def _run(browser, watcher, meter):
         live_chat.open_session(worker, instructions) if relayed else nullcontext() as chat,
         _connect(key, OPENROUTER_URL if relayed else URL) as ws,
     ):
-        phone = Phone(browser)
-        session = (Relayed(ws, phone, watcher, meter, chat) if relayed
+        if relayed:
+            browser = Phone(browser)
+        session = (Relayed(ws, browser, watcher, meter, chat) if relayed
                    else Session(ws, browser, watcher, meter))
         await session.send(
             {
@@ -748,10 +760,11 @@ async def _run(browser, watcher, meter):
             tasks = [
                 asyncio.create_task(live._forward_client(browser, session, meter, IDLE_SECONDS)),  # noqa: SLF001 - shared Live adapter internals
                 asyncio.create_task(session.receive()),
-                asyncio.create_task(phone.deliver()),  # nothing, for a direct session
                 asyncio.create_task(session.execute()),
                 asyncio.create_task(live._context_updater(session, watcher)),  # noqa: SLF001 - shared Live adapter internals
             ]
+            if relayed:
+                tasks.append(asyncio.create_task(browser.deliver()))
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
