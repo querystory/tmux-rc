@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import "./helpers/web.mjs";
 
-// The modules import each other by served path: load each as a data URL pointing at files.
-const at = (name) => new URL(`../web/m/${name}`, import.meta.url);
-const asUrl = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
-const load = (name) => readFileSync(at(name), "utf8").replaceAll("/m/pane-model.js", at("pane-model.js").href)
-  .replace('"/chat-markdown.js"', `"${at("../chat-markdown.js").href}"`);
-const { reportHtml, setupReport } = await import(asUrl(load("report.js").replace("/m/stale.js", asUrl(load("stale.js")))));
+const { reportHtml, setupReport } = await import("../web/m/report.js");
 
 const licon = () => "";
 const pr = (number, state, more = {}) => ({ repo: "example-org/garden", number, state, title: `Bed ${number}`, draft: false, ...more });

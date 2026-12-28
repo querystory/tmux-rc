@@ -22,12 +22,18 @@ def client(monkeypatch, tmp_path):
     return TestClient(server.app)
 
 
-def test_a_message_to_a_picker_is_held_until_sent_anyway(client, monkeypatch, tmp_path):
+@pytest.fixture
+def events(monkeypatch):
+    """What reaches the pane, in order."""
+    seen = []
+    monkeypatch.setattr(tmux, "_run", typed(seen.append))
+    return seen
+
+
+def test_a_message_to_a_picker_is_held_until_sent_anyway(client, monkeypatch, events, tmp_path):
     """Its Enter would pick the highlighted row: nothing goes, its staged file is dropped,
     and the phone is told why, until the user sends it anyway. A password still answers
     its own prompt."""
-    events = []
-    monkeypatch.setattr(tmux, "_run", typed(events.append))
     monkeypatch.setattr(server.push, "typed_held", lambda watcher, pane_id: "It shows choices.")
     held = client.post("/api/panes/%1/compose", files=[
         ("text", (None, "no, leave it")), ("file", ("notes.txt", b"x", "text/plain"))])
@@ -44,9 +50,7 @@ def test_a_message_to_a_picker_is_held_until_sent_anyway(client, monkeypatch, tm
     assert events[-1] == "hunter2"
 
 
-def test_compose_preserves_text_image_order_and_sends_one_enter(client, monkeypatch):
-    events = []
-    monkeypatch.setattr(tmux, "_run", typed(events.append))
+def test_compose_preserves_text_image_order_and_sends_one_enter(client, monkeypatch, events):
     monkeypatch.setattr(server, "_deliver_image", lambda *a: events.append("IMAGE"))
     response = client.post("/api/panes/alias/compose", files=[
         ("text", (None, "before")), ("file", ("test.png", b"image", "image/png")),
@@ -69,11 +73,10 @@ def test_compose_text_is_a_bracketed_paste(client, monkeypatch):
     ("report", "application/pdf", ".pdf"),  # no extension: the mime's
     ("a.b/c..", "application/octet-stream", ".bin"),  # no plain word: the mime's again
 ])
-def test_any_file_stages_under_a_generated_name(client, monkeypatch, tmp_path, filename, mime, ext):
+def test_any_file_stages_under_a_generated_name(client, monkeypatch, events, tmp_path,
+                                                 filename, mime, ext):
     """A non-image lands in the message as a path the agent opens, in the staging dir
     under a name of our own (mode 0600), typed between the text segments around it."""
-    events = []
-    monkeypatch.setattr(tmux, "_run", typed(events.append))
     monkeypatch.setattr(server, "_deliver_image", lambda pane, data, path, pid:
                         events.append((data, path)))
     response = client.post("/api/panes/%1/compose", files=[
@@ -106,16 +109,14 @@ def test_a_file_sent_ahead_in_slices_arrives_whole(client, monkeypatch, tmp_path
     assert not list(tmp_path.glob("part-*"))  # the accepted slice went with it
 
 
-def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, tmp_path):
+def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, events, tmp_path):
     (tmp_path / "bugs").mkdir()
     (tmp_path / "bugs" / "index.html").write_text("<title>Bugs</title>")
     monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
-    events = []
-    monkeypatch.setattr(tmux, "_run", typed(events.append))
     send = lambda page: client.post("/api/panes/%1/compose", files=[  # noqa: E731
         ("scratch", (None, page)), ("text", (None, "add a column"))])
     assert send("bugs").status_code == 200
-    assert events == ["Re scratch bugs: ", "add a column", "Enter"]
+    assert events == ["Re scratch bugs: add a column", "Enter"]
     (tmp_path / "bugs" / "nested").mkdir()
     (tmp_path / "bugs" / "nested" / "index.html").write_text("x")
     (tmp_path / "x; touch y #").mkdir()
@@ -123,23 +124,22 @@ def test_a_send_from_the_scratch_viewer_names_its_page(client, monkeypatch, tmp_
     for outside in ("..", "", "bugs/nested", str(tmp_path / "bugs"), "../" + tmp_path.name,
                     "x; touch y #"):
         assert send(outside).status_code == 400
-    assert len(events) == 3
+    assert len(events) == 2
 
 
-def test_the_scratch_viewer_attaches_the_page_as_drawn(client, monkeypatch, tmp_path):
+def test_the_scratch_viewer_attaches_the_page_as_drawn(client, monkeypatch, events, tmp_path):
     (tmp_path / "bugs").mkdir()
     (tmp_path / "bugs" / "index.html").write_text("<title>Bugs</title>")
     monkeypatch.setattr(server, "_scratch_dir", str(tmp_path))
-    drawn, events = [], []
+    drawn = []
     monkeypatch.setattr(server.scratch_sidecars, "capture",
                         lambda *a, dark: drawn.append((*a[2:], dark)) or (b"png", 6000, 9000))
-    monkeypatch.setattr(tmux, "_run", typed(events.append))
     monkeypatch.setattr(server, "_deliver_image", lambda *a: events.append(a[1]))
     assert client.post("/api/panes/%1/compose", files=[("scratch", (None, "bugs")), (
         "shot", (None, "390x9999@3 dark")), ("text", (None, "add a column"))]).status_code == 200
     assert drawn == [("bugs", "", (390, 2000), 3, True)]
-    assert events == ["Re scratch bugs: ", b"png", " (screenshot cut at 6000 of 9000 px) ",
-                      "add a column", "Enter"]
+    assert events == ["Re scratch bugs: add a column", b"png",
+                      " (screenshot cut at 6000 of 9000 px) ", "Enter"]
 
 
 def test_composer_identity_failure_returns_conflict(client, monkeypatch):
@@ -286,18 +286,26 @@ def test_concurrent_sender_cannot_split_a_composer(monkeypatch):
     assert events == ["before", "IMAGE", "after", "Enter", "other", "Enter"]
 
 
-def test_image_failure_never_submits_partial_draft(client, monkeypatch):
-    events = []
-    monkeypatch.setattr(tmux, "_run", typed(events.append))
-
+@pytest.mark.parametrize("error", [
+    RuntimeError("clipboard failed"), tmux.PasswordPromptError(tmux.AT_PASSWORD)])
+def test_a_failed_draft_says_whether_any_of_it_was_typed(client, monkeypatch, events, error):
+    """By what reached the pane, not by the error: a password refusal can follow a segment,
+    as when the text just typed reads as a prompt. No Enter goes either way."""
     def fail(*args):
-        raise RuntimeError("clipboard failed")
+        raise error
 
     monkeypatch.setattr(server, "_deliver_image", fail)
-    with pytest.raises(RuntimeError, match="clipboard failed"):
-        client.post("/api/panes/%1/compose", files=[
-            ("text", (None, "before")), ("file", ("test.png", b"image", "image/png")),
-        ])
+    image = ("file", ("test.png", b"image", "image/png"))
+    partial = client.post("/api/panes/%1/compose", files=[("text", (None, "before")), image])
+    assert partial.status_code == 409 and partial.json()["detail"]["typed"] is True
+    assert events == ["before"]
+    del error.typed
+    if isinstance(error, tmux.PaneChangedError):
+        refused = client.post("/api/panes/%1/compose", files=[("text", (None, "")), image])
+        assert refused.json()["detail"] == {"message": tmux.AT_PASSWORD, "typed": False}
+    else:  # the first segment's own failure can't tell
+        with pytest.raises(RuntimeError):
+            client.post("/api/panes/%1/compose", files=[image])
     assert events == ["before"]
 
 
@@ -363,23 +371,20 @@ def test_chat_forwarding_uses_the_endpoints_delivery(client, monkeypatch):
     assert response.json()["mode"] == "path" and calls[1][3] == "1234"
 
 
-def test_captioned_image_is_one_draft_under_one_lock(monkeypatch):
+def test_captioned_image_is_one_draft_under_one_lock(monkeypatch, events):
     """What the chat tool sends: image, caption and Enter share one pane transaction."""
     import asyncio
 
-    events = []
     monkeypatch.setattr(server, "_stage_file", lambda data, mime: "/tmp/x")
     monkeypatch.setattr(server, "_deliver_image", lambda *a: events.append("IMAGE") or "path")
     monkeypatch.setattr(tmux, "pane_pid", lambda p: "1234")
-    monkeypatch.setattr(tmux, "_run", typed(events.append))
     _, mode = asyncio.run(server.attach_image("%1", "1234", b"i", "image/png", "caption"))
     assert mode == "path" and events == ["IMAGE", "caption", "Enter"]
 
 
-def test_caption_is_not_typed_into_a_pane_recycled_after_the_image(monkeypatch):
-    events, pid = [], ["1234"]
+def test_caption_is_not_typed_into_a_pane_recycled_after_the_image(monkeypatch, events):
+    pid = ["1234"]
     monkeypatch.setattr(tmux, "pane_pid", lambda p: pid[0])
-    monkeypatch.setattr(tmux, "_run", typed(events.append))
 
     def image(*args):
         pid[0] = "replacement"  # the approved process exits right after the paste

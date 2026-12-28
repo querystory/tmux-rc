@@ -45,7 +45,7 @@ export function reportHtml(r, { licon, working = false, all = false, ...naming }
 // resolves to whether the command went out to that session, `name(pane, title)` to whether
 // tmux names the pane so. A /rename typed under a question would land in its menu: the pane
 // is named at once instead, and the /rename is `held` until the question is gone.
-export function setupReport({ mount, request, slow, licon, blocked, rename, name }) {
+export function setupReport({ mount, live = (paint) => paint(), request, slow, licon, blocked, rename, name }) {
   let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", sent = "", loads = 0, loading = false, head = "", held = null;
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
@@ -72,7 +72,7 @@ export function setupReport({ mount, request, slow, licon, blocked, rename, name
     try { next = await request(`/api/panes/${encodeURIComponent(pane.pane_id)}/report?birth=${encodeURIComponent(pane.birth)}`, {}, slow); }
     catch (err) { why = err.detail || "the report didn't arrive."; } // not "Request failed (504)"
     if (mine === loads) loading = false;
-    if (asked === ask && mine === loads) { got = next; error = why; render(); }
+    if (asked === ask && mine === loads) { got = next; error = why; live(render); }
   }
   button.onclick = () => { open = !open; sent = ""; if (open) load(); else asked = ""; render(); };
   body.addEventListener("click", async (e) => {

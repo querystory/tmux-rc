@@ -94,7 +94,8 @@ agent got which work, so a difference between them would mostly describe that ch
 
 Nothing is asked for until the card is opened. One small call then reads the session, kept
 until what it read changes, so reopening a quiet session costs a GitHub read and no model call.
-An open card is read again when the session next goes quiet, never while it works. A second call
+An open card is read again when the session next goes quiet, never while it works, and in a
+hidden tab only once the tab is seen, so nothing is spent on a report nobody reads. A second call
 runs only when a closed pull request has candidates. Merged is final and never asked about
 again, so a session with hundreds of pull requests is slow once.
 
