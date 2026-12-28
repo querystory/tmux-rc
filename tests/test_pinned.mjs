@@ -116,7 +116,7 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
       Object.defineProperty(u, "innerHTML", { set(v) { if (matchMedia("(min-width: 1100px)").matches) window.drawnIn.push(u.parentElement.id); set.call(u, v); } });
     });
     for (const [size, at] of [[demo.PHONE, "pane-list"], [demo.WIDE, "usage-handle"]]) {
-      await wide.evaluate(() => { window.drawnIn = []; document.getElementById("usage")._html = ""; }); // redrawn as by a countdown
+      await wide.evaluate(() => { window.drawnIn = []; addEventListener("resize", () => { document.getElementById("usage")._html = ""; }, { once: true }); }); // redrawn, as by a countdown, before the layout change is heard
       await wide.setViewportSize(size);
       await wide.waitForFunction((at) => [document.getElementById("usage").parentElement.id, document.getElementById("usage").previousElementSibling?.id].includes(at), at);
       assert.equal(await focused(), "usage");
