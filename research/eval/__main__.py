@@ -71,7 +71,7 @@ def _vertex_caller(model: str):
             # response_mime_type=application/json), so the harness sees exactly what
             # openbus.llm.classify_text would parse, not a stricter subset.
             return llm._parse_json(resp.text)
-        except (json.JSONDecodeError, ValueError):
+        except (json.JSONDecodeError, ValueError, TypeError):  # TypeError: no text (blocked)
             return None
 
     return call

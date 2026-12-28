@@ -29,7 +29,7 @@ import openbus.classify as C
 from openbus import llm
 from openbus.tmux import Pane
 
-from .harness import SAMPLES_DIR, Sample, score_structured
+from .harness import Sample, load_corpus, score_structured
 
 CLOSING_DIR = Path(__file__).parent / "closing_questions"
 _ACCEPT = re.compile(
@@ -120,7 +120,8 @@ def run(args: argparse.Namespace) -> None:
     samples = [Sample.load(p) for p in sorted(CLOSING_DIR.glob("*.json"))]
     meta = {s.name: json.loads((CLOSING_DIR / f"{s.name}.json").read_text()).get(
         "closing_replies", {}) for s in samples}
-    existing = [Sample.load(p) for p in sorted(SAMPLES_DIR.glob("*.json"))] if args.existing else []
+    # A summary sample has no badges to score: it is not a parser case.
+    existing = [s for s in load_corpus() if not s.bootstrap] if args.existing else []
     rows = []
     with ThreadPoolExecutor(args.workers) as pool:
         for i in range(args.runs):
