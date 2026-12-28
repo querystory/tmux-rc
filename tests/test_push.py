@@ -473,6 +473,11 @@ def test_failed_pane_parse_suppresses_retained_question(rig):
     rig.watcher.parse_valid = True
     rig.settle()
     assert len(rig.payloads) == 1
+    for minute in range(13):  # up past the cooldown, one read failing on the way
+        rig.watcher.parse_valid = minute != 11
+        rig.settle(waiting(), turn=f"t{minute}")
+        rig.clock[0] += 60
+    assert len(rig.payloads) == 1
     rig.watcher.parse_valid = False  # unread longer than the cooldown: time away
     rig.settle(scans=int(push.ASK_COOLDOWN_SECONDS / push.SETTLE_SECONDS))
     rig.watcher.parse_valid = True
@@ -1408,13 +1413,13 @@ def test_the_same_ask_under_a_churning_turn_buzzes_once(rig):
     assert len(rig.payloads) == 4
     # Its cooldown runs from when the ask left the screen, not from its push.
     clock[0] += push.RATE_WINDOW_SECONDS
-    for minute in range(5):
-        settle(held(), f"t8-{minute}")
-        clock[0] += 60
+    settle(held(), "t8")
     for gone, pushes in ((push.ASK_COOLDOWN_SECONDS - 120, 5), (push.ASK_COOLDOWN_SECONDS, 6)):
         rig.settle(waiting(held()), turn=f"gone{gone}", activity="working")
         clock[0] += gone
-        settle(held(), f"back{gone}")
+        for minute in range(12):  # back, and up past either deadline
+            settle(held(), f"back{gone}-{minute}")
+            clock[0] += 60
         assert len(rig.payloads) == pushes
 
 
