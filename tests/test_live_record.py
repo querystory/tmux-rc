@@ -14,6 +14,8 @@ import pytest
 
 import openbus.live as L
 from openbus import gpt_live, live_record
+from tests.test_live_mode import _FC, _WS, _ScriptedWS, _Watcher
+from tests.test_live_mode import _Session as _Answers
 
 
 @pytest.fixture
@@ -44,16 +46,11 @@ def lines(path):
     return [json.loads(x) for x in path.read_text().splitlines()]
 
 
-class _WS:
-    def __init__(self, *msgs):
-        self.msgs = list(msgs)
-        self.sent = []
-
-    async def receive_json(self):
-        return self.msgs.pop(0)
-
-    async def send_json(self, m):
-        self.sent.append(m)
+def recorded(session="abcdef0123456789"):
+    """A session's meter, recording."""
+    meter = L._Meter(session, None, gpt_live.ENTRY)
+    meter.rec = live_record.start(session, gpt_live.ENTRY)
+    return meter
 
 
 class _Session:
@@ -65,21 +62,19 @@ class _Session:
 
 
 def test_a_session_records_what_the_phone_sent_and_each_frame(state):
-    meter = L._Meter("abcdef0123456789", None, gpt_live.ENTRY)
-    meter.rec = live_record.start(meter.session, gpt_live.ENTRY)
+    meter = recorded()
     frame = tone(40)
     b64 = base64.b64encode(frame).decode()
     session = _Session()
-    ws = _WS(*[{"action": "audio", "data": b64}] * 24,
-             {"action": "audio", "data": "A"},
-             {"action": "audio", "data": b64, "lost_ms": 120},
-             {"action": "stop"})
+    ws = _ScriptedWS([*[{"action": "audio", "data": b64}] * 24,
+                      {"action": "audio", "data": "A"},
+                      {"action": "audio", "data": b64, "lost_ms": 120},
+                      {"action": "stop"}])
     asyncio.run(L._forward_client(ws, session, meter))
     asyncio.run(L._transcript(ws, meter, "user", "hello there", start_ms=0, end_ms=400))
     meter.rec.model(tone(100, 24000), 24000)
     meter.rec.event("end", reason="stop")
-    meter.rec.close()
-    meter.rec.thread.join()
+    done(meter.rec)
 
     [folder] = state.iterdir()
     assert folder.name.endswith("-abcdef01-1")
@@ -104,13 +99,11 @@ def test_a_session_records_what_the_phone_sent_and_each_frame(state):
 
 
 def test_audio_during_a_reconnect_is_recorded_as_dropped(state):
-    meter = L._Meter("s1", None, gpt_live.ENTRY)
-    meter.rec = live_record.start("s1", gpt_live.ENTRY)
-    ws = _WS({"action": "audio", "data": base64.b64encode(tone(40)).decode()},
-             {"action": "stop"})
+    meter = recorded("s1")
+    ws = _ScriptedWS([{"action": "audio", "data": base64.b64encode(tone(40)).decode()},
+                      {"action": "stop"}])
     assert asyncio.run(L._hold(ws, 5, meter)) is False
-    meter.rec.close()
-    meter.rec.thread.join()
+    done(meter.rec)
     [folder] = state.iterdir()
     assert lines(folder / "frames.jsonl")[0]["dropped"] == "reconnecting"
 
@@ -185,12 +178,9 @@ def test_sessions_starting_together_each_get_a_folder_none_prunes(state, monkeyp
 
 def test_a_tool_call_is_recorded_with_its_target_text_and_result(state, monkeypatch):
     """Heard and done line up in one file: each call's name, pane, full text and answer."""
-    from tests.test_live_mode import _FC, _Watcher
-    from tests.test_live_mode import _Session as _Answers
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: None)
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
-    meter = L._Meter("abcdef0123456789", None, gpt_live.ENTRY)
-    meter.rec = live_record.start(meter.session, gpt_live.ENTRY)
+    meter = recorded()
     fc = _FC(args={"pane_id": "%1", "text": "run the tests"})
     asyncio.run(L._handle_tool_call(_WS(), _Answers(), fc, _Watcher(), meter))
     done(meter.rec)
