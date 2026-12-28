@@ -13,7 +13,7 @@ function probe() {
     observe: (count) => { observed++; count(3); return () => { stopped++; count(2); }; },
     now: () => t, frame: (f) => { pending = f; }, later: (f) => queued.push(f) });
   const run = (scrolled) => (...gaps) => { for (const g of gaps) { t += g; if (scrolled) p.scrolled(); const f = pending; pending = null; f?.(t); } };
-  const frames = run(false), idle = () => { while (pending) frames(16); };
+  const frames = run(false), idle = () => { for (let n = 0; pending; n++) { assert.ok(n < 1000, "the episode never ended"); frames(16); } };
   return { p, sent, frames, scroll: run(true), idle: (late = () => {}) => { idle(); late(); queued.splice(0).forEach((f) => f()); }, at: (ms) => { t = ms; }, now: () => t, watched: () => [observed, stopped] };
 }
 
@@ -49,11 +49,18 @@ test("a stutter reports its slowest frames, with what the app did during each", 
 
 test("time away from the page is no stutter; a long stall in sight is one", () => {
   const { p, sent, frames, scroll, idle, at, now } = probe();
+  p.scrolled(); scroll(16, 150, 16); frames(16); p.mark("render", now(), "", now() + 600); frames(600); idle(); // work once it stopped
+  assert.deepEqual([sent[0].totals, sent[0].ms], [{}, 182]);
+  at(now() + EVERY_MS);
+  p.scrolled(); scroll(16, 150, 16); idle(() => { p.cancel(); assert.equal(sent.length, 2); }); // a report waiting when the page went goes at once
+  assert.equal(sent.length, 2); // and only once
+  sent.length = 0; at(now() + EVERY_MS);
   p.scrolled(); scroll(16); p.cancel(); scroll(2000); // the page went hidden: no frames until it came back, scrolled
   p.scrolled(); scroll(16, 16); idle();
   assert.deepEqual(sent, []);
-  p.scrolled(); scroll(16, 180); p.cancel(); idle(); // a stall just before it went: that stands
+  p.scrolled(); scroll(16, 180, 16); p.cancel(); // a stall just before it went: that stands, sent at once
   assert.deepEqual(sent.map((r) => r.worst[0].ms), [180]);
+  idle();
   at(now() + EVERY_MS);
   p.scrolled(); scroll(16, 8000); idle();
   assert.deepEqual(sent.map((r) => r.worst[0].ms), [180, 8000]);

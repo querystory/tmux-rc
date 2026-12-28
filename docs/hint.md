@@ -270,10 +270,10 @@ exception), except `kind = 'jank'` (below), which is a timing report, not a fail
 makes them queryable. Use them to answer **"how often does the client fail, on what
 platform, for whom"** — e.g. Live Mode mic failures broken down by `ua_class`. Attributes:
 
-- **`kind`** — the reporting site: `'mic'` | `'ws'` | `'poll'` | `'onerror'` |
-  `'unhandledrejection'` | `'boot'` | `'jank'`. **Always present** (capped 64 chars). The primary GROUP BY —
-  `COUNT(*)` by `kind` is the failure-type breakdown; `kind = 'mic'` isolates Live Mode
-  microphone failures. `'jank'` is no failure: while the session list scrolled, the page's
+- **`kind`** — the report's type: a failure's site `'mic'` | `'ws'` | `'poll'` | `'onerror'` |
+  `'unhandledrejection'` | `'boot'`, or the timing report `'jank'`. **Always present** (capped 64 chars).
+  The primary GROUP BY — `COUNT(*) ... WHERE kind <> 'jank'` by `kind` is the failure-type breakdown;
+  `kind = 'mic'` isolates Live Mode microphone failures. `'jank'` is no failure: while the session list scrolled, the page's
   main thread delivered frames late (web/m/jank.js). That is evidence of a busy page around a
   scroll, not proof of a visible hitch, since the browser may keep scrolling on its own thread.
   Leave it out of failure counts with `kind <> 'jank'`. Its JSON summary is in `message`, so

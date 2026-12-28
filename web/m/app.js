@@ -325,7 +325,7 @@ function reportError(kind, detail) {
     if (reported.has(key) || reported.size >= 50) return;
     reported.add(key);
   }
-  fetch("/api/client-error", { method: "POST", headers: { "content-type": "application/json" },
+  fetch("/api/client-error", { method: "POST", keepalive: true, headers: { "content-type": "application/json" }, // outlives a page closing
     body: JSON.stringify({ kind, name: detail?.name, message: message || undefined, session: liveSession || undefined }) }).catch(() => {});
 }
 window.addEventListener("error", (e) => reportError("onerror", e.error || e.message));
