@@ -1226,14 +1226,17 @@ def test_a_reread_sent_for_another_reason_still_drops_a_superseded_ask():
 
 @pytest.mark.parametrize("newest, kept", [
     ("Nothing new: the kiln is still firing.", []),  # written past: history
-    ("Paint it blue? Say if you'd rather have green.", ["green"]),  # still the last message
+    ("Glazed. Say if you'd rather have green.", ["green"]),  # the last message offers it
 ])
 def test_an_offer_is_read_from_the_last_message(newest, kept):
+    """An offer counts from the last message's own rows, not an older message or a notice
+    below it; a pane that waited only on an offer written past is idle."""
     ask = "Paint it blue? Say if you'd rather have green."
-    offering = {"tool": "claude", "activity": "idle", "offers": ["green"]}
-    result = classify(_pane("claude"), _kiln_screen(ask, newest), lambda *_: dict(offering),
-                      reply=newest)
+    offering = {"tool": "claude", "activity": "waiting", "waiting_on": "user", "offers": ["green"]}
+    screen = _kiln_screen(ask, newest, 'Agent "green" completed')
+    result = classify(_pane("claude"), screen, lambda *_: dict(offering), reply=newest)
     assert result.get("offers", []) == kept
+    assert result["activity"] == ("waiting" if kept else "idle")
 
 
 def test_an_ask_matched_inside_a_longer_word_is_still_superseded():

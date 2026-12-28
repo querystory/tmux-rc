@@ -596,8 +596,9 @@ def _opening_rows(view: str, said: str) -> list[int]:
             if (start := _letters(view[words:].split("\n", 1)[0])) and said.startswith(start)]
 
 
-def _reply_rows(text: str, reply: str) -> tuple[str, str] | None:
-    """What the capture shows above, and Claude's ask view from, the ● row its last message
+def _reply_rows(text: str, reply: str) -> tuple[str, str, str] | None:
+    """What the capture shows above, Claude's ask view from, and that message's own rows
+    from (to the next ● row), the ● row its last message
     (`reply`, from the transcript) begins with, above the input box (a draft's or the
     agent list's bullets are not the screen's), or None when no ● row, or more than one in
     the capture, history included, reads as its start. Notices and housekeeping printed
@@ -611,7 +612,7 @@ def _reply_rows(text: str, reply: str) -> tuple[str, str] | None:
     history = _visible(text.rpartition(VISIBLE_SCREEN)[0])
     rows = view[starts[0]:] if len(starts) == 1 and not _opening_rows(history, said) else None
     own = rows and rows[:next(iter(_bullet_rows(rows)[1:]), (None,))[0]]
-    return (f"{history}\n{view[:starts[0]]}", rows) if own and _letters(own).startswith(
+    return (f"{history}\n{view[:starts[0]]}", rows, own) if own and _letters(own).startswith(
         said) else None
 
 
@@ -627,7 +628,7 @@ def superseded_ask(card: dict, text: str, reply: str | None) -> str | None:
               and _question_prompt(card.get("question")))
     split = (prompt and reply and f" {_plain(prompt)} " not in f" {_plain(reply)} "
              and _reply_rows(text, reply))
-    above, rows = split or ("", "")
+    above, rows, _ = split or ("", "", "")
     return rows if rows and _last_occurrence(prompt, above) and not _last_occurrence(
         prompt, rows) else None
 
@@ -1021,11 +1022,11 @@ def screen_offers(offers: object, text: str, reply: str | None = None) -> list[s
     command rather than say it to the agent. Any other sighting (an older turn, a reply to
     type) leaves it as is. A reply ("delete it" for "I'd delete this job, unless you want to
     keep it") is the user's words, so it is on the screen word by word rather than whole.
-    Given Claude's last message (`reply`), an offer is read from the rows it begins on, as
-    a question is: one the agent has written past is history."""
+    Given Claude's last message (`reply`), an offer is read from that message's own rows:
+    one the agent has written past is history, and a notice printed below it is no offer."""
     listed = offers if isinstance(offers, list) else ()
     visible = _ask_view(text)
-    own = ((reply and _reply_rows(text, reply)) or ("", visible))[1]
+    own = ((reply and _reply_rows(text, reply)) or ("", "", visible))[2]
     # The final assistant message (from its bullet, or the top when the view begins inside
     # it), above any unsent draft; none once the user typed after it.
     above = _below_turn(visible, 0)
@@ -1582,11 +1583,15 @@ def classify(  # noqa: PLR0913
             and result.get("activity") in ("idle", "unknown", None)):
         result["activity"] = "running"
     blocked = result.get("activity") == "quota_blocked"  # its ask already dropped
-    offers = screen_offers(result.pop("offers", None), text,
-                           reply if result.get("tool") == "claude" else None)
-    ran = _ran(offers, text) if result.get("tool") == "claude" else []
-    if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
-        result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
+    claude, listed = result.get("tool") == "claude", result.pop("offers", None)
+    offers = screen_offers(listed, text, reply if claude else None)
+    ran = _ran(offers, text) if claude else []
+    # What the turn handed over is done, or the agent has written past it: nothing waits on it.
+    past = bool(claude and reply and not offers and result.get("waiting_on") != "external"
+                and screen_offers(listed, text))
+    if (past or (ran == offers and ran)) and not result.get("question") \
+            and result.get("activity") == "waiting":
+        result["activity"] = "idle"
         result.pop("waiting_on", None)
     if offers := [] if blocked else [o for o in offers if o not in ran]:
         result["offers"] = list(dict.fromkeys(_from_reply(offer, reply) for offer in offers))
