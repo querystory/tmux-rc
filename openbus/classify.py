@@ -1242,16 +1242,18 @@ def _from_reply(offer: str, reply: str | None) -> str:
 
 
 def _named_answer(pick: object, replies: list, offers: dict[str, str]) -> str | None:
-    """The card's own text for the answer `pick` names: a reply, else an offer (`offers`: as
-    the screen shows each -> as the card does). Case decides only between replies that differ
-    by it: the card draws an offer that differs from a reply by case alone as that reply. A
+    """The card's own text for the answer `pick` names: a reply it is exactly, else an offer
+    (`offers`: as the screen shows each -> as the card does), else a reply it is but for case.
+    An offer a reply says but for case is drawn as that reply, so the pick is the reply. A
     `! command` is its own offer's to send, never a pick."""
     if not isinstance(pick, str) or not (pick := pick.strip()) or pick.startswith("!"):
         return None
     said = [r for r in replies if isinstance(r, str)]
-    return next((r for r in said if r.strip() == pick), None) or next(
-        (r for r in said if r.strip().casefold() == pick.casefold()), None) or next(
-        (o for seen, o in offers.items() if pick in (seen, o)), None)
+    def blind(text: str) -> str | None:
+        return next((r for r in said if r.strip().casefold() == text.strip().casefold()), None)
+    offer = next((o for seen, o in offers.items() if pick in (seen, o)), None)
+    return next((r for r in said if r.strip() == pick), None) or (
+        offer and (blind(offer) or offer)) or blind(pick)
 
 
 def _fold_sends(result: dict) -> None:

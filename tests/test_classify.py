@@ -1883,6 +1883,8 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
     (["Build A", "Build B"], [], "build a", None, "Build A"),  # the parse's own label
     (["Prod", "prod"], [], "prod", None, "prod"),  # two replies that differ only by case
     (["Wait"], ["push"], "push", None, "push --tags origin"),  # the offer as the card shows it
+    (["Push"], ["push"], "push", None, "push --tags origin"),  # an exact offer beats case
+    (["Push --tags origin"], ["push"], "push", None, "Push --tags origin"),  # drawn as the reply
     ([], ["push"], "ship", {"options": [], "pick": "push"}, "push --tags origin"),
     # A reply keeps its own words beside a code block that starts with them.
     ([], [], "run it", {"options": ["Yes, run it", "No"], "pick": "Yes, run it "}, "Yes, run it"),
