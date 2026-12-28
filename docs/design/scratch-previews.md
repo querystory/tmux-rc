@@ -101,9 +101,10 @@ app, the browser's own Back does the same as the page's, after undoing any links
 inside it; a page reached by a link from elsewhere has no entry of its own, so the browser's
 Back goes back to where that link was.
 
-What the view beneath asks for itself (a pane's terminal stream, activity and report, pull
-request lookups and the board's refresh) pauses while the page covers it, as for a hidden tab,
-and starts again when it closes; the app's poll of every pane goes on. A terminal app scrolled
+While the page covers it, a pane's terminal stream, activity and report pause, and so do pull
+request lookups and the board's refresh: these are the costly asks, made for a reader looking
+at them. They start again when it closes. The rest goes on as before, the poll of every pane and
+the dashboard's own refreshes (usage, history) among it, so the view is current underneath. A terminal app scrolled
 back returns to its live screen, as leaving the view does, so what the watcher reads is current.
 
 A page opened in a tab of its own, as an agent's link usually is, is sent to the viewer
