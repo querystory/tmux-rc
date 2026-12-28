@@ -336,7 +336,8 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
     for name, text in {"a": "wrote $TMUXRC_SCRATCH_DIR/mock/index.html", "b": "/scratch/mockup/ "
                        "/scratch/mock+draft/x /scratch/design%20v2/",
                        "sub": '{"path":"/x/scratch/report/index.html"}',
-                       "late": "/scratch/mock/ again", "long": "/scratch/mock/ passed on"}.items():
+                       "late": "/scratch/mock/ again", "long": "/scratch/mock/ passed on",
+                       "reader": "read /scratch/design%20v2/"}.items():
         (tmp_path / f"{name}.jsonl").write_text(text)
     _entry(index, "claude", "a", tmp_path / "a.jsonl", "2026-01-01T10:00:00Z",
            "2026-01-01T11:00:00Z")
@@ -344,6 +345,10 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
     day.mkdir(parents=True)  # (not tmp_path: their glob would walk every pytest dir)
     (tmp_path / "b.jsonl").rename(rollout := day / "rollout-2026-01-01T09-00-00-b.jsonl")
     _entry(index, "codex", "b", rollout, "2026-01-01T09:00:00Z", "2026-01-01T12:00:00Z")
+    _entry(index, "omp", "codex", tmp_path / "none.jsonl", "2026-01-01T09:00:00Z",
+           "2026-01-01T09:01:00Z")  # named as b's harness folder: not b's parent
+    _entry(index, "claude", "reader", tmp_path / "reader.jsonl", "2026-01-01T10:05:00Z",
+           "2026-01-01T12:00:00Z")  # later than b, reading its page
     _entry(index, "claude", "mid", tmp_path / "none.jsonl", "2026-01-01T10:20:00Z",
            "2026-01-01T10:50:00Z", parent="a")
     mid = index / "claude" / "a" / "mid.md"  # filed under a, naming no parent (Codex's do so)
@@ -368,7 +373,10 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
     # only mentions it is not its writer
     assert {n: e["session_id"] for n, e in found.items()} == {"mock": "a", "mockup": "b",
                                                               "report": "a", "resumed": "t1",
-                                                              "mock+draft": "b", "design v2": "b"}
+                                                              "mock+draft": "b",
+                                                              "design v2": "reader"}
+    codex = agent_history.writers(scratch._MENTION, {"design v2": at}, {"design v2"})
+    assert codex["design v2"]["session_id"] == "b"  # its author, among Codex sessions only
 
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
@@ -436,14 +444,11 @@ def test_a_page_whose_writer_moved_changes_the_tag_when_that_writer_stops(tmp_pa
                                                                           monkeypatch):
     """The card follows its writer to the pane it runs in now (resolve): the tag does too,
     with no search of its own."""
-    monkeypatch.setattr(agent_history, "writers", lambda _p, due, *_: {n: {"session_id": "t"}
-                                                                  for n in due})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {"t": {
         "session_id": "t", "harness": "codex", "running": {"thread": "t"}}})
     _folder(tmp_path, "wip", time.time() - 60, {"updating": "more", "pane": "%6",
-                                                 "created": "2026-01-02T03:04:05+00:00"})
+                                                 "agent_session": "t"})
     writer = [{"pane_id": "%44", "tool": "codex", "activity": "running", "birth": "1"}]
-    _resolved(tmp_path)  # its search, answered
     page = scratch.page(tmp_path, writer, [], STYLE, pane_of=lambda _e: "%44")  # %6 closed
     monkeypatch.setattr(agent_history, "writers", lambda *_: pytest.fail("no search"))
     tag = lambda states: scratch.tag(scratch.items(tmp_path), states)  # noqa: E731
@@ -559,7 +564,7 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
     # and the latest transcript to mention the folder is Claude's c in %9, reading it: a's
     # pane has it. A new page its daemon named is searched for among Codex sessions only,
     # though %6 runs Claude now; one whose pane id was dealt to Codex after it is not. An
-    # update with no author or date of its own is not searched: its file dates the reviser.
+    # update with no author is not searched, and %6 does not stand for its reviser.
     searched = []
     monkeypatch.setattr(agent_history, "writers", lambda _p, d, codex=(): searched.append(
         (sorted(d), codex)) or {"page": {"session_id": "c"}})
@@ -571,7 +576,7 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
                                             "updating": "the intro"})
     _folder(tmp_path, "fresh", time.time(), {"pane": "%6"})
     _folder(tmp_path, "old", 1000, {"pane": "%7"})  # this test's process began long after
-    _folder(tmp_path, "redone", time.time(), {"pane": "%9", "updating": "all of it"})
+    _folder(tmp_path, "redone", time.time(), {"pane": "%6", "updating": "all of it"})
     states = [{"pane_id": "%44", "tool": "codex", "session": "s", "activity": "running"},
               {"pane_id": "%9", "tool": "claude", "session": "s"},
               {"pane_id": "%6", "tool": "claude", "session": "s"},
@@ -580,6 +585,7 @@ def test_a_codex_revision_stays_with_its_author_and_codex_pages_are_searched_amo
     items, _ = _resolved(tmp_path, states, pane_of=pane_of)
     assert (items["page"]["pane"], items["page"]["state"]) == ("%44", "working")
     assert searched == [(["fresh", "old"], {"fresh"})]
+    assert (items["redone"]["pane"], items["redone"]["state"]) == (None, "working")
     assert scratch.bar(tmp_path, "page", states, pane_of)[0] == "Updating"  # its bar too
     assert [p["href"] for p in scratch.made_by(tmp_path, "%44", states, [], pane_of)] == ["page/"]
 
@@ -588,16 +594,24 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
                                                                             monkeypatch):
     # The agent in %29 revises a page whose author a has exited, naming its own pane; a Codex
     # session in %9 that maps everyone's work mentioned the folder later: it stays in %29.
+    # Author b, who began an update in %30 and left it for a shell, is followed to %31.
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"page": {"session_id": "c"}})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {
         "a": {"session_id": "a", "harness": "claude"},
-        "c": {"session_id": "c", "harness": "codex", "running": {"harness": "codex"}}})
+        "b": {"session_id": "b", "harness": "claude", "running": {"tmux_pane": "%31"}},
+        "c": {"session_id": "c", "harness": "codex", "running": {"tmux_pane": "%9"}}})
     _folder(tmp_path, "page", time.time(), {"pane": "%29", "agent_session": "a",
                                             "updating": "the intro"})
+    _folder(tmp_path, "left", time.time(), {"pane": "%30", "agent_session": "b",
+                                            "updating": "the end"})
     states = [{"pane_id": "%29", "tool": "antigravity", "session": "s", "activity": "running"},
-              {"pane_id": "%9", "tool": "codex", "session": "s"}]
-    items, _ = _resolved(tmp_path, states, pane_of=lambda _e: "%9")
+              {"pane_id": "%9", "tool": "codex", "session": "s"},
+              {"pane_id": "%30", "tool": "shell", "session": "s"},
+              {"pane_id": "%31", "tool": "claude", "session": "s", "activity": "running"}]
+    items, _ = _resolved(tmp_path, states,
+                         pane_of=lambda e: e.get("running", {}).get("tmux_pane"))
     assert (items["page"]["pane"], items["page"]["state"]) == ("%29", "working")
+    assert (items["left"]["pane"], items["left"]["state"]) == ("%31", "working")
 
 
 def test_one_find_lists_scratch_and_none_means_an_empty_gallery(tmp_path, monkeypatch):

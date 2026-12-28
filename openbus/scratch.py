@@ -609,8 +609,8 @@ def _due(todo: list[dict]) -> list[dict]:
     for i in todo:
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
-    # not an update's guessed date: that is its reviser's file, and the reviser would be saved
-    return [i for i in todo if not i["session_id"] and (i["stamped"] or not i["updating"]) and (
+    # not while updated: the reviser's mentions would be taken, and saved, for the author's
+    return [i for i in todo if not i["session_id"] and not i["updating"] and (
         (key := _key(i)) not in _missed
         or (now - _missed[key] > _RETRY and now - i["created"] < _FRESH))]
 
@@ -876,7 +876,6 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     bind), whether that pane is `sure`, and `state` (progress), which only a pending one
     shows. Returns the panes by id. An author not known yet is searched for in the
     background, for the next load, unless `wait` (_writers)."""
-    claimed = [i["pane"] for i in listed]  # as meta.json names them, before _progress
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
@@ -886,8 +885,8 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # (a daemon on another CODEX_HOME may have exited since its sessions wrote).
     daemons = daemon_panes()
     sure = {p for p, s in panes.items() if s.get("tool") != "codex" and p not in daemons}
-    for i, named in zip(listed, claimed, strict=True):  # Codex's daemon names its own pane
-        i["codex"] = named in daemons or panes.get(i["pane"], {}).get("tool") == "codex"
+    for i in listed:  # the pane named, if it is that pane still, is Codex's daemon's
+        i["codex"] = i["pane"] in daemons or panes.get(i["pane"], {}).get("tool") == "codex"
     # Every page is its writer session's, wherever that session runs now: a pane id is only
     # a hint, as a tmux restart deals the old ids out to other panes, and an agent can write
     # one it noted before the restart (a subagent resumed days later). The named pane stands
@@ -909,17 +908,21 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
         # that no pane shows (Codex without `session-id` in its status bar) works on by time.
         # A daemon's pane never stands for a writer found: it names whoever started Codex.
         # Nor does an unsure pane while its writer is first searched for: it may be another's.
-        unknown = i["name"] in searching and i["pane"] not in sure
+        # Nor, for an update of no known author, does an open one: it may be Codex's daemon's.
+        unknown = i["pane"] not in sure and (
+            i["name"] in searching or (i["updating"] and not i["session_id"] and i["pane"]))
         stand = None if unknown or (s and i["pane"] in daemons) else i["pane"]
         # A writer alive in no pane found (a lookup that missed) leaves a sure pane named
         # standing, as a link only: no reply goes there, and progress reads as for no pane.
-        # An update is read from its reviser's own pane while that is sure, as a pane the page
-        # was moved to stands as chosen.
-        revising = i["pane"] if i["updating"] and i["pane"] in sure else None
         missed = (s.get("running") and not open_in.get(s["session_id"]) and i["pane"] in sure
-                  and i["name"] not in bound and not revising)
+                  and i["name"] not in bound)  # a pane the page was moved to stands as chosen
         located = s.get("session_id") in open_in and not s.get("running_unknown") and not missed
         at = open_in[s["session_id"]] if located else stand
+        # An update its author is in no pane for is read from the agent pane named with it, as
+        # a pane the page was moved to stands as chosen.
+        revising = i["updating"] and not (located and at) and i["pane"] in sure and (
+            panes[i["pane"]].get("tool") not in (None, "unknown", "shell")) and i["pane"]
+        missed = missed and not revising
         i["sure"] = bool(at) if located else i["pane"] in sure and not missed
         if moved := bound.get(i["name"]) or revising:
             at, i["sure"] = moved, True
