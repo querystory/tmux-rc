@@ -99,13 +99,17 @@ test("Pin in the pane's menu puts it in the list's Pinned group, a filter still 
     };
     await wide.evaluate(() => { location.hash = ""; }); // narrowed, a pane open would hide the list
     await keeps("usage");
-    await wide.evaluate(() => { const u = document.getElementById("usage"); new MutationObserver(() => window.drawnIn.push(u.parentElement.id)).observe(u, { childList: true }); });
+    await wide.evaluate(() => { // where each redraw happens, read as it happens
+      const u = document.getElementById("usage"), { set } = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
+      Object.defineProperty(u, "innerHTML", { set(v) { window.drawnIn.push(u.parentElement.id); set.call(u, v); } });
+    });
     for (const [size, at] of [[demo.PHONE, "pane-list"], [demo.WIDE, "usage-handle"]]) {
       await wide.evaluate(() => { window.drawnIn = []; document.getElementById("usage")._html = ""; }); // redrawn as by a countdown
       await wide.setViewportSize(size);
       await wide.waitForFunction((at) => [document.getElementById("usage").parentElement.id, document.getElementById("usage").previousElementSibling?.id].includes(at), at);
       assert.equal(await focused(), "usage");
-      if (size === demo.WIDE) assert.ok(!(await wide.evaluate(() => window.drawnIn)).includes("pane-list")); // drawn only where it shows, so a focused meter's button keeps it
+      const drawn = size === demo.WIDE && await wide.evaluate(() => window.drawnIn); // redrawn only where it shows, so a focused meter's button keeps it
+      if (drawn) assert.ok(drawn.length && !drawn.includes("pane-list"), drawn);
     }
     await wide.click("#collapse");
     await keeps("restore");

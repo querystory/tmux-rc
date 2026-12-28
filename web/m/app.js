@@ -646,9 +646,8 @@ function renderPhoneList(subset, query) {
   // A card for answers to tap: a question's, or a finished turn's offers.
   // Searching, a Needs-you pane the search misses is a row, as in the sidebar.
   const carded = (p) => !(query && outside.has(p.pane_id)) && (needsYou(p) || offersOf(p).length > 0);
-  reconcile($("pane-list"), rows, (p) => p.key ?? (carded(p) ? `ask:${p.pane_id}` : p.pane_id), (p) => {
-    if (p.key && !p.heading) return $(p.key);
-    if (p.heading) { const node = document.createElement("h2"); node.className = "session-label"; return node; }
+  reconcile($("pane-list"), rows, (p) => !p.pane_id ? p.key : carded(p) ? `ask:${p.pane_id}` : p.pane_id, (p) => { // a pane is told by its id, whatever else it carries
+    if (!p.pane_id) return p.heading ? Object.assign(document.createElement("h2"), { className: "session-label" }) : $(p.key);
     if (!carded(p)) return makeRow(p);
     const card = document.createElement("div");
     card.className = "pane-card";
@@ -656,7 +655,7 @@ function renderPhoneList(subset, query) {
     renderSidebar.answers.add(card);
     return card;
   }, (node, p) => {
-    if (p.key) return p.heading && text(node, p.heading);
+    if (!p.pane_id) return p.heading && text(node, p.heading);
     node._p = p;
     markEnding(node, p);
     node.classList.toggle("outside", outside.has(p.pane_id));
