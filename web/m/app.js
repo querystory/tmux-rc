@@ -1044,10 +1044,11 @@ async function checkUpdate() {
   const was = viewerUpdating;
   if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
   if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
-  if (!version) return; // no answer
-  paintPublish(answer);
-  if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else [viewerVersion, viewerWhen] = [version, answer.updated];
-  // The page shown's age, as its gallery card says it, kept counting while an update waits (an old daemon's says none).
+  if (version) { // else no answer
+    paintPublish(answer);
+    if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else [viewerVersion, viewerWhen] = [version, answer.updated];
+  }
+  // The page shown's age, as its gallery card says it, counting on while an update waits or no answer comes (an old daemon's says none).
   if (frame.loads < 2) text($("viewer-when"), Number.isFinite(viewerWhen) ? `Updated ${ago(viewerWhen)}` : "");
 }
 setInterval(checkUpdate, 5000);
