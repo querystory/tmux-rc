@@ -1577,7 +1577,7 @@ def classify(  # noqa: PLR0913
         # `selected` (a cursor list keeps its digits only where a digit moves the highlight,
         # or does nothing), and checks the digit's work against the marker's row number.
         numbered = bool(rows) and all(
-            _quoted(f"{i}. {r}", tail) and any(s.startswith(f"{i}. ") and _holds(s, r, rows)
+            _quoted(r, tail) and any(s.startswith(f"{i}. ") and _holds(s, r, rows)
                                                for _, s in shown)
             for i, r in enumerate(rows, 1))
         num = (pointer or "").partition(". ")[0]

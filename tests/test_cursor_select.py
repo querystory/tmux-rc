@@ -242,6 +242,8 @@ def test_a_codex_marker_binds_only_the_row_it_marks_unless_every_row_is_numbered
     dark = "  Pick one\n\n  1. Dark\n› 2. Extra Dark\n\n  ↑↓ move · enter choose"
     read = _cursor(dark, "Pick one", ["Dark", "Extra Dark"], 0, CODEX_PANE)
     assert read["selected"] is None and read["pointed"] == 1
+    # A label may carry its own number, as the model sometimes quotes it.
+    assert _cursor(dark, "Pick one", ["Dark", "2. Extra Dark"], 1, CODEX_PANE)["pointed"] == 1
     # A label longer than its row is a wrap only where the rest of it is on screen too.
     back = dark.replace("Dark", "Back")
     assert "numbered" not in _cursor(back, "Pick one", ["Back up files", "Extra Back"], 0,
