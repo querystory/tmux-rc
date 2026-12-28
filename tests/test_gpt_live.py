@@ -716,6 +716,12 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
     monkeypatch.setattr(Watcher, "state_version", lambda _: next(news))
     monkeypatch.setattr(L, "_pane_context", lambda *_, **__: "ordinary Live's")
 
+    at_close = []
+
+    async def close(_):  # which waits for the final usage
+        at_close.append(made.hung_up)
+    monkeypatch.setattr(G.Session, "close", close)
+
     async def call(*_):  # while its watch reads on
         made.screen = "as it is now"
         return "wss://example.org"
@@ -730,7 +736,7 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
                if e["type"] == "session.update"]
     assert len(prompts) == 1
     assert prompts[0].endswith("as it is now")
-    assert made.hung_up
+    assert at_close == [True]
 
 
 def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():

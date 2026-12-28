@@ -182,6 +182,9 @@ class Gate:
                 end.set_result(f"{no}, so nothing went to {to}")
                 return await answer(
                     {"detail": "you tapped Cancel, or the Dive ended"}, 403)
+            if verdict != "read" and dive.hung_up:
+                end.set_result(f"the call has ended, so nothing went to {to}")
+                return await answer({"detail": "the Dive ended"}, 403)
             await self.app(scope, replay, noted)
             if status < 300 and not by_hand and path.endswith("/compose"):
                 dive.sent[asks] = max(order, dive.sent.get(asks, order), key=lambda by: by[1])
@@ -377,9 +380,12 @@ class Line:
                     if not isinstance(message := heard.result(), dict):
                         continue
                     self.heard.put_nowait(message)
-                    if message.get("action") == "stop" and not self.begun:
-                        self.over = True
-                        self.work.cancel()
+                    if message.get("action") == "stop":
+                        if self.dive:
+                            self.dive.hung_up = True
+                        if not self.begun:
+                            self.over = True
+                            self.work.cancel()
             except KeyError:  # a binary frame
                 continue
             except (WebSocketDisconnect, RuntimeError, ValueError):
@@ -471,7 +477,7 @@ class Dive:
         self.again = ""  # the user's words that ask for one of those again, as a step quotes them
         self.late: set[asyncio.Future] = set()
         self.say = None  # tells the voice what came late
-        self.hung_up = False  # the call has ended, and its page is about to
+        self.hung_up = False  # the call is over: what has not begun does not
         self.by_hand = False  # the user's own tap, not a step, is what asks now
         self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
         self.typed_for = ""  # the run of the agent whose page that was
@@ -625,8 +631,6 @@ class Dive:
                     break
         finally:
             gone.cancel()
-        if self.hung_up:
-            return "the call has ended"
         if wait <= 0 and self.said_at > order[1]:
             self.more = self.said_at
             return ("the user said more after this order was handed over, and it goes only whole. "

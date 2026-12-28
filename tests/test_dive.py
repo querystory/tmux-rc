@@ -337,19 +337,15 @@ def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet()
     assert shot == [1]
 
 
-def test_what_still_waits_out_a_pause_as_the_call_ends_is_not_sent(monkeypatch):
-    monkeypatch.setattr(D, "QUIET_SECONDS", 0.2)
-
-    async def go(ends):
-        dive = D.Dive(None)
-        dive.heard("User", "tell it to go", new=True)
-        waits = asyncio.ensure_future(dive.unsaid(
-            ("one", dive.said_at), "%1", "go", 1, asyncio.Event().wait))
-        await asyncio.sleep(0.05)
-        dive.hung_up = ends
-        return await waits
-    assert asyncio.run(go(ends=False)) == ""
-    assert asyncio.run(go(ends=True)) == "the call has ended"
+def test_nothing_starts_once_the_user_has_hung_up():
+    for typed in ("go", ""):  # by its own words, or allowed on a card before
+        send, cards = through(answer=True, typed=typed)
+        through.dive.hung_up = True
+        got = send("POST", "/api/panes/%1/compose", files={"text": (None, "go"),
+                                                           "birth": (None, "42")})
+        assert "the Dive ended" in got.text
+        assert bool(cards) == (not typed)
+        assert not ran
 
 
 @pytest.mark.parametrize("screens", ["xaabb", "xaabcdefghi"])  # the second never holds still
@@ -549,6 +545,7 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkey
         second.inbox.put_nowait(KeyError("text"))  # a binary frame
         second.inbox.put_nowait({"action": "stop"})
         assert await asyncio.wait_for(line.receive_json(), 1) == {"action": "stop"}
+        assert line.dive.hung_up  # as it is heard, whatever is still in the queue
         await asyncio.sleep(0.01)
         assert [m["type"] for m in second.got] == ["status", "dive_back", "dive_frame",
                                                    "dive_ask", "dive_asked"]
