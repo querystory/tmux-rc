@@ -44,7 +44,7 @@ _SHOOTABLE = {".html", ".htm", ".md", ".svg", ".png", ".jpg", ".jpeg", ".gif", "
 _lock = threading.Lock()
 _VIEW = re.compile(r"(?:[\w-][\w.-]*/)*(?:[\w-][\w.-]*)?(?:[?#].*)?")  # a page in a folder
 _pending: list[tuple[Path, str, dict]] = []
-_tried: set[tuple] = set()  # folder versions queued
+_tried: set[tuple] = set()  # folder versions queued, each with or without its description
 _done: set[tuple] = set()  # and worked
 _moves: dict[str, int] = defaultdict(int)  # times each name was archived or restored (forget)
 _worker: threading.Thread | None = None
@@ -82,12 +82,14 @@ def queue(root: Path, web: Path, listed: list[dict], describe: bool = True,
     can_shoot = browser() is not None
     with _lock:
         for i in listed:
-            key = _version(i)
-            if key not in _tried and (stale(i) or (describe and not i["description"])):
-                _tried.add(key)
-                _pending.append(i | {"describe": describe, "then": then})
+            key = (*_version(i), describe)  # a shot alone leaves the description to ask
             # What a card without a fresh thumbnail shows meanwhile.
-            i["shot"] = stale(i) and ("failed" if key in _done or not can_shoot else "pending")
+            i["shot"] = stale(i) and ("pending" if can_shoot and key[:-1] not in _done
+                                      else "failed")
+            if key not in _tried and (i["shot"] == "pending"
+                                      or (describe and not i["description"])):
+                _tried.add(key)
+                _pending.append(i | {"describe": describe, "then": then, "key": key})
         if _pending and _worker is None:
             _worker = threading.Thread(target=_work, args=(root, web), daemon=True,
                                        name="scratch-sidecars")
@@ -124,7 +126,7 @@ def _work(root: Path, web: Path) -> None:
                                        exc_info=True)
                 with _lock:  # a folder archived or restored meanwhile was not worked: ask again
                     moved = _moves[item["name"]] != moves
-                    (_tried.discard if moved else _done.add)(_version(item))
+                    _tried.discard(item["key"]) if moved else _done.add(_version(item))
     finally:  # however it ended (serving() could not bind, say), never a dead worker
         with _lock:  # that would keep queue() from starting the next
             if _worker is threading.current_thread():
@@ -191,7 +193,9 @@ def serving(root: Path, web: Path):
     """A loopback listener for the renderer that serves scratch alone: through the daemon,
     a page could frame, or navigate itself to, the API, and the shot would publish it."""
     server = _Server(("127.0.0.1", 0), partial(_Static, directory=str(root), web=web))
-    threading.Thread(target=server.serve_forever, daemon=True, name="scratch-static").start()
+    # A short poll: shutdown() waits for it, and the default half second held every worker.
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True,
+                     name="scratch-static").start()
     try:
         yield f"http://127.0.0.1:{server.server_port}/scratch"
     finally:
@@ -215,7 +219,7 @@ def _description(root: Path, _url: str, item: dict) -> None:
             folder / "meta.json", item["page"], item["title"], root,
             item["inode"]) and llm.backing_off():
         with _lock:  # the model is out, not the page at fault: ask again later
-            _tried.discard(_version(item))
+            _tried.discard(item["key"])
 
 
 def _isolated(exe: str, profile: str, url: str) -> list[str]:
@@ -428,6 +432,9 @@ class _Text(HTMLParser):
         if not self.hidden:
             self.parts.append(data)
 
+    def text(self) -> str:
+        return " ".join("".join(self.parts).split())
+
 
 def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[str, bool] | None:
     """A page's readable text, at most `chars`, and whether there was more it left out: a
@@ -436,9 +443,6 @@ def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[st
     if not scratch.inside(page, root):
         return None
     parser, more = _Text(), False
-
-    def seen() -> str:
-        return " ".join("".join(parser.parts).split())
     if page.suffix == ".md" and markup:
         with page.open(errors="replace") as f:
             return f.read(chars), bool(f.read(1))
@@ -446,13 +450,14 @@ def text(page: Path, root: Path, chars: int, *, markup: bool = True) -> tuple[st
         parser.feed(scratch_markdown.render(page)[1])
     elif page.suffix in (".html", ".htm"):  # read on past a big inline script to its text,
         with page.open(errors="replace") as f:  # not past a tag or comment open for megabytes
-            while (len(seen()) <= chars and len(parser.rawdata) < 1 << 20
+            while (len(parser.text()) <= chars and len(parser.rawdata) < 1 << 20
                    and (chunk := f.read(65536))):
                 parser.feed(chunk)
             more = bool(f.read(1))
     if not more:
         parser.close()  # flushes what it held back for a tag that might still be coming
-    return seen()[:chars], more or len(seen()) > chars
+    seen = parser.text()
+    return seen[:chars], more or len(seen) > chars
 
 
 def visible(source: str) -> str:
@@ -460,7 +465,7 @@ def visible(source: str) -> str:
     parser = _Text()
     parser.feed(scratch_markdown.convert(source)[1])
     parser.close()
-    return " ".join("".join(parser.parts).split())
+    return parser.text()
 
 
 @llm.dated()  # before the page is read: an Expunge then keeps it out of the capture
