@@ -124,14 +124,15 @@ def test_a_questions_prs_are_looked_up_beside_the_panes_own(monkeypatch):
     w._forced_this_tick = set()
     pane = _Pane()
     card = w._finish(dict(w._tick_pane(pane)), pane)
-    assert card["asked_prs"] == asked  # shown while they are looked up
+    read = [{**pr, "seen": card["parsed_at"]} for pr in asked]  # when the question was read
+    assert card["asked_prs"] == read  # shown while they are looked up
     for future in list(w._pr_titles._pending.values()):
         future.result()
     assert sorted(looked) == [7, 8]
     before = W.Watcher._deck_fp([card])
     card = w._finish(card, pane)
     assert W.Watcher._deck_fp([card]) != before  # the phone hears of it at once
-    assert card["asked_prs"] == [{**asked[0], "title": "Pots", "draft": False, "state": "OPEN"}]
+    assert card["asked_prs"] == [{**read[0], "title": "Pots", "draft": False, "state": "OPEN"}]
     assert card["question"]["prs"] == asked and not w._prs.get("%1")
 
 

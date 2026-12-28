@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -39,7 +40,8 @@ _PR_QUERY = ("query($owner:String!,$name:String!,$number:Int!){repository(owner:
 
 def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | None:
     """The PR's title and state; state MISSING only when GitHub itself answers that the
-    repository has no such PR (a bare #N about another repo lands on the pane's own).
+    repository has no such PR (a bare #N about another repo lands on the pane's own), with
+    `at`, when it did: a number may be a PR's later.
     None for every failure that proves nothing: network, auth, rate limit, a repository
     this login cannot see. With an export of GitHub configured (pr_export.py) it is read
     there instead, at no API cost, for each repository the export covers."""
@@ -56,7 +58,7 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
             where = ["repository", "pullRequest"]
             missing = any(e.get("type") == "NOT_FOUND" and e.get("path") == where
                           for e in reply["errors"])
-            return {"title": None, "state": "MISSING"} if missing else None
+            return {"title": None, "state": "MISSING", "at": time.time()} if missing else None
         title, state = pr.get("title"), pr.get("state")
         return {
             "title": title.strip()[:300] if isinstance(title, str) and title.strip() else None,
@@ -140,7 +142,9 @@ class PRTitles:
                     if not self._closed:
                         raise
             if (info or {}).get("state") == "MISSING":
-                continue  # never there: no link worth showing
+                if (pr.get("seen") or 0) <= info.get("at", math.inf):
+                    continue  # never there when named: no link worth showing
+                info = None  # named since GitHub said so: shown, and checked again when due
             title = (info or {}).get("title")  # a draft marked ready stops being one
             out.append({**pr, **({"title": title} if title else {}),
                         **({"draft": info.get("draft", False)} if info else {}),

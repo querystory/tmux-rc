@@ -1285,9 +1285,10 @@ class Watcher:
                     self._prs[s["pane_id"]] = known
             s["prs"] = shown(known, s.get("working_prs"))
             # The PRs its question asks about, looked up the same way but kept out of the
-            # pane's own record: titled, and those found not to exist left out.
+            # pane's own record: titled, and those not there when it was read left out.
             q = s.get("question")
-            if asked := self._pr_titles.enrich((isinstance(q, dict) and q.get("prs")) or []):
+            if asked := self._pr_titles.enrich([{**pr, "seen": s.get("parsed_at")} for pr in
+                                                (isinstance(q, dict) and q.get("prs")) or []]):
                 s["asked_prs"] = asked
             else:
                 s.pop("asked_prs", None)

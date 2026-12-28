@@ -165,7 +165,7 @@ def test_a_draft_says_so_until_it_is_marked_ready(cache):
 def test_only_githubs_not_found_marks_a_pr_missing(monkeypatch):
     path = ["repository", "pullRequest"]
     _gh(monkeypatch, _reply(None, {"type": "NOT_FOUND", "path": path}))
-    assert fetch_pr("example-org/widgets", 9041) == {"title": None, "state": "MISSING"}
+    assert fetch_pr("example-org/widgets", 9041)["state"] == "MISSING"
     for transient in (
         "",  # gh printed nothing: no network, not logged in
         '{"message": "Bad credentials"}',
@@ -184,6 +184,10 @@ def test_a_missing_pr_is_dropped_and_a_failed_lookup_keeps_the_link(cache):
         cache._pending[(pr["repo"], pr["number"])] = _found(result)
     assert cache.enrich(prs) == prs[1:]
     assert cache.enrich(prs) == prs[1:]  # the model naming it again does not bring it back
+    # GitHub's answer holds for what was named before it; a question read since shows it.
+    cache._cache[(prs[0]["repo"], 9041)] = (float("inf"), {"state": "MISSING", "at": 5.0})
+    asked = [{**prs[0], "seen": seen} for seen in (4.0, 6.0)]
+    assert cache.enrich(asked) == asked[1:]
 
 
 def test_merged_and_closed_prs_keep_their_state_unread_and_are_not_shown(cache):

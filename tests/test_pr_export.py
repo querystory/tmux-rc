@@ -345,6 +345,22 @@ def test_a_number_the_export_passed_is_missing_once_the_board_has_read_that_file
     assert bucket.export.title(garden, 2) is None
 
 
+def test_a_folder_being_written_rules_out_nothing(tmp_path, monkeypatch):
+    """Read while its writer has put #5 down but not yet #3: #3 is late, not missing."""
+    row = ROW.splitlines()[1]
+    (tmp_path / "activity.csv").write_text(EVENTS)
+    prs = tmp_path / "github_prs.csv"
+    prs.write_text(ROW + row.replace(",1,", ",5,").replace("/pull/1,", "/pull/5,") + "\n")
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path))
+    export = Export(tmp_path / "copy")
+    export.look_up(REFS)
+    assert export.ruled_out("example-org/garden", 3)  # the board may hide it
+    assert export.title("example-org/garden", 3) is None
+    with prs.open("a") as rows:
+        rows.write(row.replace(",1,", ",3,").replace("/pull/1,", "/pull/3,") + "\n")
+    assert export.title("example-org/garden", 3)["title"] == "Bed"
+
+
 @pytest.mark.parametrize(("text", "found"), [
     ("**[P2] Water the new bed**\n\nIt dries out by noon.",
      {"level": "P2", "title": "Water the new bed", "text": "It dries out by noon."}),
