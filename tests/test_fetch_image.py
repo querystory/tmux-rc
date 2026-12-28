@@ -96,6 +96,7 @@ def test_non_public_addresses_are_refused(bad_ips):
     "", "file:///etc/passwd", "ftp://images.example.com/a.png", "javascript:alert(1)",
     "https://user:pass@images.example.com/a.png", "https://images.example.com:8443/a.png",
     "https://images.example.com/a b.png", "https://images.example.com/a\n.png",
+    "https://images.example.com/a\x7f.png",
 ])
 def test_invalid_urls_are_rejected(bad_url):
     with pytest.raises(fetch_image.FetchImageError) as exc:

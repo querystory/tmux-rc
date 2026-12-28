@@ -55,20 +55,20 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
     assert.equal(atobCalled, false);
   } finally { globalThis.atob = origAtob; }
 
-  // A decode cancelled while queued never blocks the next waiter.
+  // Canceled queued decode (including abort right after handoff) never blocks the next waiter.
   const origImage = globalThis.Image;
-  let releaseImg, imgs = 0, size = 8;
+  let releaseImg, imgs = 0, checks = 0, size = 8;
   const imgGate = new Promise((r) => { releaseImg = r; });
   globalThis.Image = class {
     get naturalWidth() { return size; }
     get naturalHeight() { return size; }
-    set src(url) { if (url) (++imgs === 1 ? imgGate : Promise.resolve()).then(() => this.onload?.()); }
+    set src(_url) { (++imgs === 1 ? imgGate : Promise.resolve()).then(() => this.onload()); }
   };
   try {
     const first = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
-    const queued = new AbortController();
-    const second = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { signal: queued.signal });
-    queued.abort();
+    // Turns aborted right after handoff (entry check=1, release check=2, resume check=3 -> true).
+    const postHandoffAbort = { get aborted() { return ++checks > 2; }, addEventListener() {}, removeEventListener() {} };
+    const second = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { signal: postHandoffAbort });
     const third = fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`);
     releaseImg();
     await first;
@@ -80,7 +80,7 @@ test("fetchPastedImage routes data/same-origin/remote, skips trackers, and enfor
     await assert.rejects(fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`), (err) => err.status === 413);
     // An image that never loads is given up at the deadline.
     globalThis.Image = class { set src(_url) {} };
-    await assert.rejects(fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { timeout: 20 }), /aborted/);
+    await assert.rejects(fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { timeout: 20 }), /timed out/);
   } finally { globalThis.Image = origImage; }
 
   const escaped = await fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64.replace(/=/g, "%3D")}`, {

@@ -12,6 +12,7 @@ const MAX_PIXELS = 40_000_000; // matches fetch_image.py
 const PASTE_CONCURRENCY = 4;
 const PASTE_CANDIDATES = 64; // images one paste may try, some of them trackers to skip
 const FETCH_TIMEOUT_MS = 15000;
+const PASTE_DEADLINE_MS = 60000; // a paste's images, one after another when slots are short
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
 const normMime = (raw) => { const m = (raw || "").split(";")[0].trim().toLowerCase(); return m === "image/jpg" ? "image/jpeg" : m; };
 const httpErr = (msg, status) => Object.assign(new Error(msg), status ? { status } : null);
@@ -146,18 +147,21 @@ export async function parsePasteHtml(html, { includeTextOnly = false, signal, fe
   } finally { req.done(); }
 }
 // An <img> knows its size from the header; its pixels are decoded only once it is drawn.
-async function measureImage(blob, signal) {
+// It stops when cancelled or past its deadline, and lets go of the image either way.
+async function measureImage(blob, signal, timeout = FETCH_TIMEOUT_MS) {
   if (typeof Image !== "function") return null;
   return decodeGate(async () => {
     const img = new Image(), url = URL.createObjectURL(blob);
+    let timer;
     try {
       await new Promise((resolve, reject) => {
         img.onload = resolve; img.onerror = () => reject(httpErr("invalid image"));
         signal?.addEventListener("abort", () => reject(httpErr("aborted")), { once: true });
+        timer = setTimeout(() => reject(httpErr("timed out")), timeout);
         img.src = url;
       });
       return { w: img.naturalWidth, h: img.naturalHeight };
-    } finally { img.onload = img.onerror = null; img.src = ""; URL.revokeObjectURL(url); }
+    } finally { clearTimeout(timer); img.onload = img.onerror = null; URL.revokeObjectURL(url); }
   }, signal);
 }
 // Whether to skip an image as a tracking pixel; one too big to draw safely is refused.
@@ -236,15 +240,15 @@ function decodeDataBlob(src, maxBytes) {
   return { blob: new Blob([bytes], { type: mime }), mime };
 }
 export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS, measure = measureImage } = {}) {
+  if (/^data:/i.test(src)) {
+    const { blob, mime } = decodeDataBlob(src, maxBytes);
+    if (isTracker(await measure(blob, signal, timeout))) return { skip: true };
+    return { file: new File([blob], imageName(src, mime), { type: mime }) };
+  }
   let direct = false;
   try { direct = !!(origin && (src.startsWith(`blob:${origin}/`) || new URL(src).origin === origin)); } catch {}
   const req = withTimeout(signal, timeout);
   try {
-    if (/^data:/i.test(src)) {
-      const { blob, mime } = decodeDataBlob(src, maxBytes);
-      if (isTracker(await measure(blob, req.signal))) return { skip: true };
-      return { file: new File([blob], imageName(src, mime), { type: mime }) };
-    }
     const res = direct
       ? await fetchImpl(src, { credentials: "same-origin", signal: req.signal })
       : await fetchImpl("/api/fetch-image", {
@@ -367,7 +371,7 @@ export class Composer {
   // Where an insert goes: the saved caret, else the editor's own selection, else null.
   target() {
     if (this.caret && this.editor.contains(this.caret.startContainer)) return this.caret;
-    const selection = window.getSelection();
+    const selection = globalThis.getSelection?.(); // none where a test drives attach() without a page
     return selection?.rangeCount && this.editor.contains(selection.anchorNode) ? selection.getRangeAt(0) : null;
   }
   insert(node) {
@@ -494,6 +498,7 @@ export class Composer {
     }
     if (!waiting.length) return;
     const lastJob = waiting.at(-1); // its owner is this composer, or the one the draft moved to
+    const deadline = Date.now() + PASTE_DEADLINE_MS; // no image starts after it
     let failed = 0, tooLarge = 0;
     // A cancelled image (its chip removed) never counts; a failed one leaves its alt text.
     const loadOne = (job) => downloadGate(async () => {
@@ -513,19 +518,26 @@ export class Composer {
       while (waiting.length) {
         const job = waiting[0], { owner } = job;
         if (owner.pending.has(job.placeholder)) {
-          if (owner.taken() >= owner.max) break;
+          if (owner.taken() >= owner.max || Date.now() > deadline) break;
           job.reservesSlot = true; started.push(loadOne(job).then(fill));
         }
         waiting.shift();
       }
       return Promise.all(started);
     };
+    // One notice for the whole paste: each kind of image left out, and why.
     fill().then(() => {
-      const { owner } = lastJob;
-      for (const job of waiting) if (job.owner.pending.has(job.placeholder)) { capped = true; job.owner.drop(job.placeholder); }
-      if (capped) owner.error(limitMessage(owner.max, owner.images));
-      if (tooLarge) owner.error(tooLarge === 1 ? "A pasted image was too large; not attached." : `${tooLarge} pasted images were too large; not attached.`);
-      if (failed) owner.error(failed === 1 ? "Could not load 1 pasted image (copy it directly if it needs sign-in)." : `Could not load ${failed} pasted images (copy them directly if they need sign-in).`);
+      const { owner } = lastJob, late = Date.now() > deadline;
+      let left = 0;
+      for (const job of waiting) if (job.owner.pending.has(job.placeholder)) { left++; job.owner.drop(job.placeholder); }
+      const count = (n, one, many) => n === 1 ? one : many.replace("#", n);
+      const why = [
+        (capped || (left && !late)) && limitMessage(owner.max, owner.images),
+        left && late && count(left, "A pasted image took too long; not attached.", "# pasted images took too long; not attached."),
+        tooLarge && count(tooLarge, "A pasted image was too large; not attached.", "# pasted images were too large; not attached."),
+        failed && count(failed, "Could not load 1 pasted image (copy it directly if it needs sign-in).", "Could not load # pasted images (copy them directly if they need sign-in)."),
+      ].filter(Boolean).join(" ");
+      if (why) owner.error(why);
     });
   }
   // A chip owned by this composer: an image's thumbnail, or a file's name. Its remove

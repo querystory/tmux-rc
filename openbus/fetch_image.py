@@ -52,7 +52,7 @@ class FetchImageError(Exception):
 
 
 def _parse_url(raw: str) -> tuple[str, str, int, str, str]:
-    if not raw or len(raw) > MAX_URL_LENGTH or any(c.isspace() or ord(c) < 32 for c in raw):
+    if not raw or len(raw) > MAX_URL_LENGTH or any(c.isspace() or not c.isprintable() for c in raw):
         raise FetchImageError(400, "invalid image URL")
     try:
         parsed = urlsplit(raw)
