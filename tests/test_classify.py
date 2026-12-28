@@ -2509,6 +2509,9 @@ def test_an_address_a_quote_spells_out_is_the_one_on_screen():
     for screen in (f"Open {u.lower()}?", f"Open [{u}](https://example.org/other)?"):
         assert not found(f"Open [{u}]({u})?", screen)
     assert not found(f"Open [{u}]({u})?mode=preview now?", f"Open {u}?mode=preview now?")
+    assert found(f"Open [{u}]({u})?", f"“Open {u}?”")
+    assert found(f"Open [plan]({u}) [{u}]({u})?", f"Open [plan]({u}) {u}?")
+    assert not found(f"Open [https://example.org/ Plan]({u})?", "Open https://example.org/ Plan?")
     assert not found(f"Open [{u}](https://example.org/other)?", f"Open {u}?")
     wrapped = _sample("421_codex_linked_question_address_wraps").replace(")?", ")\n  ?")
     assert found("Should I publish the brewing guide?", wrapped)

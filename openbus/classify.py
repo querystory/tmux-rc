@@ -21,7 +21,7 @@ import re
 import subprocess
 import textwrap
 from functools import lru_cache
-from itertools import groupby, islice, pairwise, product
+from itertools import islice, pairwise, product
 from pathlib import Path
 
 from . import agents
@@ -565,14 +565,19 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
     long = {k for word in words if len(word) >= 24 or any(quote[k][0] == "/" for k in word)
             for k in word}
     # A quoted link whose label is its own address: the capture has that address bare, as a
-    # whole word, bar punctuation ("…/draft?" is in neither "…/draft?mode=1" nor
-    # "…?next=https://…/draft?"), so the quote's own word holds nothing more either.
-    word_of = {k: word for word in words for k in word}
-    runs = [(url, [*run]) for url, run in groupby(range(len(asked)), key=lambda k: quote[k][2])]
-    bare = {k for url, run in runs if url == "".join(quote[k][0] for k in run)
-            and not any(quote[j][0].isalnum() for j in set(word_of[run[0]]) - set(run))
-            for k in run}
-    bare_words = [word for word in words if bare.intersection(word)]
+    # whole word bar punctuation ("…/draft?" is in neither "…/draft?mode=1" nor
+    # "…?next=https://…/draft?", but is in "“Open …/draft?”").
+    bare_runs = [[k for k in range(len(asked)) if m.start() <= quote[k][1] < m.end()]
+                 for m in _LINK_TARGET_RE.finditer(prompt) if m[1] == m[0][len(m[1]) + 3:-1]]
+    bare = {k for run in bare_runs for k in run}
+
+    def glued(i: int, step: int) -> bool:  # the screen's word runs on with more address
+        while not seen[i + (step < 0)][3]:
+            if screen[i].isalnum():
+                return True
+            i += step
+        return False
+
     address = {i for start, size in repeats.items() for i in range(start, start + size)}
     found = []
     for at in [i for i, c in enumerate(screen) if asked[:1] == c]:
@@ -585,7 +590,7 @@ def _occurrences(prompt: str, visible: str, *, row: bool = False) -> list[slice]
         cut = any(not seen[i][3]
                   and all(x.isalnum() or x == "_" for x in (screen[i - 1], screen[i]))
                   for i in (at, end)) or any(
-            not (seen[pos[w[0]]][3] and seen[pos[w[-1]] + 1][3]) for w in bare_words)
+            glued(pos[run[0]] - 1, -1) or glued(pos[run[-1]] + 1, 1) for run in bare_runs if run)
         # Words break where the quote's do (a program may wrap one after its hyphen, or the
         # punctuation after an address the quote leaves out), a link it quotes is the one
         # there, and an address it spells out is spelled the same, case included.
