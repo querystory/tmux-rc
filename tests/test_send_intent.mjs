@@ -22,3 +22,9 @@ test("anything else is dropped", () => {
     assert.equal(ask(bad), null, JSON.stringify(bad));
   assert.equal(sendIntent(undefined, panes), null);
 });
+
+test("a page that names the pane's birth reaches that pane only, never one recycled under its id", () => {
+  const born = [{ pane_id: "%1", tool: "claude", birth: "4242" }];
+  assert.equal(sendIntent({ intent: "send", pane: "%1", text: "merge", birth: "4242" }, born).pane, born[0]);
+  assert.equal(sendIntent({ intent: "send", pane: "%1", text: "merge", birth: "9999" }, born), null);
+});
