@@ -53,6 +53,8 @@ def through(answer=None, typed="", at="/m/#pane=%251", app=APP):
     dive = D.Dive(tell)
     dive.typed, dive.at, dive.typed_for = typed, at, "42"
     dive.relayed, dive.told_to = "u1", True
+    dive.draft, dive.panes = (typed, 0), {
+        p: {"pane_id": p, "tool": "claude"} for p in ("%1", "%9")}
     dive.relay = lambda _: typed or dive.draft[0]
     through.dive = dive
 
@@ -274,11 +276,15 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
         if not cards_shown:
             assert send("POST", "/api/panes/%1/compose", **message).is_error
             assert not cards
-        elif tool == "shell":
-            send, cards = through(answer=False, typed=words)
-            through.dive.state = json.dumps({"panes": [{"pane_id": "%1", "tool": tool}]}).encode()
-            assert send("POST", "/api/panes/%1/compose", **message).is_error
-            assert cards
+        elif tool == "shell":  # or what may yet be one
+            for kind in ({"tool": "shell"}, {"tool": "unknown"}, {}):
+                send, cards = through(answer=False, typed=words)
+                through.dive.panes = {"%1": {"pane_id": "%1", **kind}}
+                through.dive.spoken = [["User", "tell docs"]]
+                assert send("POST", "/api/panes/%1/compose", **message).is_error
+                assert cards
+                # Asked for, if not sent: "tell docs" picks no one for what comes next.
+                assert through.dive.passed == (0, 1)
     # Theirs, to an agent they have not picked: they are asked.
     message["files"]["text"] = (None, "typed")
     send, cards = through(answer=False, typed="typed")

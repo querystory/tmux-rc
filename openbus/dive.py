@@ -27,6 +27,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
 from . import live_providers, relay
+from .agents import AGENTS
 from .live_record import Recorder
 from .scratch_sidecars import _isolated, _shell, browser
 
@@ -150,7 +151,7 @@ class Gate:
         to = to or asks
         same, order = hash((asks, *fields)), dive.order  # an answer to a menu names its question
         by_hand, settled = dive.by_hand, ""
-        ours = verdict == "typed" or _said(fields) == dive.draft[0] != ""
+        ours = _typed(fields) and _said(fields) == dive.draft[0]
         status, reply, began, over = 500, b"", time.monotonic(), None
 
         async def noted(message):
@@ -184,6 +185,8 @@ class Gate:
                 return await answer({"detail": settled.partition(", and ")[0]}, 403)
             if verdict != "read":
                 dive.settled[same] = None
+                if path.endswith("/compose") and dive.passed[1] < len(dive.spoken):
+                    dive.passed = dive.passed[1], len(dive.spoken)
             if verdict == "ask" and not (ok := await dive.allowed(
                     scope["method"], path, fields, receive, end)):
                 no = "the page stopped waiting" if ok is None else "the user tapped Cancel"
@@ -197,8 +200,6 @@ class Gate:
             await self.app(scope, replay, noted)
             if status < 300 and not by_hand and path.endswith("/compose"):
                 dive.sent[asks] = max(order, dive.sent.get(asks, order), key=lambda by: by[1])
-                if dive.passed[1] < len(dive.spoken):
-                    dive.passed = dive.passed[1], len(dive.spoken)
             if status < 300 and ours:  # to the letter, for the user to read what went
                 said = _said(fields)
                 await dive.tell({"type": "typed", "pane_id": pane, "label": pane,
@@ -256,6 +257,11 @@ def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
 def _said(fields: list[tuple[str, str]]) -> str:
     """A message's words, with a form's newlines as the page had them."""
     return "".join(v for k, v in fields if k == "text").replace("\r\n", "\n")
+
+
+def _typed(fields: list[tuple[str, str]]) -> bool:
+    """A message box's own Send of nothing but text."""
+    return {"text"} <= {k for k, _ in fields} <= {"text", "birth"}
 
 
 def _words(fields: list[tuple[str, str]]) -> str:
@@ -510,7 +516,7 @@ class Dive:
         self.typed_for = ""  # the run of the agent whose page that was
         self.relayed = None  # the user's line those words start from, if they are theirs (relay)
         self.told_to = False  # and whether the step quotes them saying to tell this agent
-        # How much they had said when the last message went, and when the one before did.
+        # How much they had said when the last message was asked for, and when the one before was.
         self.passed = 0, 0
         # How each read and each write of the step under way ended (Gate).
         self.asked: list[asyncio.Future] = []
@@ -551,10 +557,9 @@ class Dive:
         said, showing = _said(fields), self._showing()
         if what == "compose" and said and said == self.typed and showing == [pane] and (
                 dict(fields).get("birth", "") == self.typed_for) and (
-                self.draft[1] == self.order[1]) and (
-                {k for k, _ in fields} <= {"text", "birth"}):
+                self.draft[1] == self.order[1]) and _typed(fields):
             # Asked: a shell's command, an agent's own /command, an agent the user has not picked.
-            shell = (self._pane(pane) or {}).get("tool") in ("shell", "unknown")
+            shell = (self._pane(pane) or {}).get("tool") not in AGENTS  # or not known yet
             if not (self.by_hand or self.relayed or shell or said.startswith("/")):
                 return "reworded"
             self.typed = ""
@@ -1009,7 +1014,7 @@ class Dive:
                     said, step.get("sees"))
                 # To the newest line, it is to whatever that is once it goes.
                 self.relayed = said
-                # Said since the last message went: what picked an agent then does not pick one now.
+                # Said since the last message: what picked an agent then does not pick one now.
                 since = self.passed[self.passed[1] < len(self.spoken)]
                 self.told_to = bool(said) and _quotes(str(step.get("told") or ""), " ".join(
                     words for _, words in self.spoken[since:]))
