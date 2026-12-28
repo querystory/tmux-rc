@@ -341,8 +341,10 @@ def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     os.utime(old, (1, 1))
     new = old.with_name("agent-b.jsonl")
     new.write_text(_line("plan the beds"))
-    monkeypatch.setattr(transcript, "_WORKERS", 1)  # the transcript, and the newest subagent's
-    assert transcript.mentions(_pane("7"), SID, 9, GARDEN) is False
+    assert transcript.mentions(_pane("7"), SID, 9, GARDEN) is True  # every subagent's
+    transcript._named.clear()  # one check reads _CAP across them, newest first, then can't tell
+    monkeypatch.setattr(transcript, "_CAP", path.stat().st_size + new.stat().st_size)
+    assert transcript.mentions(_pane("7"), SID, 9, GARDEN) is None
     assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
 
 

@@ -406,58 +406,59 @@ _BLOB = string.ascii_letters + string.digits + "+/=_-"  # an image's or a signat
 # A first look reads a transcript's last _RECORDS records: the screen the model named a number
 # from holds only the conversation's latest turns, so its own words are there; one long
 # session's whole transcript ran to 819 MB, and reading it per link froze the daemon. Records,
-# not bytes, so a screenshot after the PR leaves it in reach; no look reads past _CAP.
+# not bytes, so a screenshot after the PR leaves it in reach; no check reads past _CAP.
 _RECORDS, _CAP = 500, 1 << 23
-_WORKERS = 4  # of a long session's hundreds of subagent files, the newest hold the screen's turns
 
 
 def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
     """Whether the recent conversation of `session`, a Claude or Codex one, names `repo`'s PR
-    `number`, its newest subagents' included (a background agent writes only there): with that
-    repository, or as a bare number no other repository is written with (a "#4" beside another
-    repo's PR 4 link is that one's). None when no transcript of it can be read. An agent's
-    status line is never written there, so a number only that shows is nowhere in it."""
+    `number`, its subagents' included (a background agent writes only there), newest first:
+    with that repository, or as a bare number no other repository is written with (a "#4"
+    beside another repo's PR 4 link is that one's). None when it can't tell (unreadable, or
+    more than _CAP to read). An agent's status line is never written there, so a number only
+    that shows is nowhere in it."""
     claude = _home(pane, "claude") / "projects"
     codex, rollout = _home(pane, "codex"), f"rollout-*-{session}*.jsonl"
-    workers = sorted(claude.glob(f"*/{session}/subagents/**/*.jsonl"),
-                     key=lambda p: _stamp(p)[0], reverse=True)
     files = [*claude.glob(f"*/{session}.jsonl"), *(codex / "sessions").glob(f"*/*/*/{rollout}"),
-             *(codex / "archived_sessions").glob(rollout), *workers[:_WORKERS]]
-    names, unread = set(), False
+             *(codex / "archived_sessions").glob(rollout),
+             *sorted(claude.glob(f"*/{session}/subagents/**/*.jsonl"),
+                     key=lambda p: _stamp(p)[0], reverse=True)]
+    names, unread, left = set(), False, _CAP
     for path in files:
-        found = _names(path, number, repo.lower())
+        found, used = _names(path, number, repo.lower(), left)
         if found is not None and repo.lower() in found:
             return True
-        names |= found or set()
-        unread |= found is None
+        names, unread, left = names | (found or set()), unread or found is None, left - used
     return None if unread or not files else names == {""}
 
 
-def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
+def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str] | None, int]:
     """How the file's records name `number`: "" for standing alone, and each repository it is
-    written with (a PR link, "owner/name#N"), stopping once that is `repo`. A first look takes
-    the last _RECORDS records; the next goes on where it ended, so each record is read once,
-    and no look reads more than _CAP. None when it can't tell: unreadable, a record with the
-    number broken or not yet whole, or records out of reach ("?" marks those skipped for good:
-    a broken one, one over _CAP, or a first look the cap cut short)."""
-    want = str(number).encode()
+    written with (a PR link, "owner/name#N"), stopping once that is `repo`; and the bytes read,
+    never past `cap`. A first look takes the last _RECORDS records, the next goes on where it
+    ended, so each record is read once. None when it can't tell: unreadable, a record with the
+    number not yet whole, records out of reach, or ones skipped for good ("?": broken, or
+    over _CAP alone)."""
+    want, esc = str(number).encode(), b"\\u001b"  # a colour can split the number
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
             seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
             if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
-                pos, data, short = _tail(f, size)
-                names, unsure = frozenset({"?"} if short else ()), False
+                pos, data, short = _tail(f, size, cap)
+                if short:  # not to be remembered: the next look starts afresh
+                    return None, len(data)
+                names, unsure = frozenset(), False
             else:
                 f.seek(pos)
-                data = f.read(_CAP)
+                data = f.read(max(cap, 0))
                 unsure = pos + len(data) < size  # the rest waits for the next look
     except OSError:
-        return None
+        return None, 0
     *lines, rest = data.split(b"\n")
     for line in lines:
         pos += len(line) + 1
-        if want in line or b"\\u001b" in line:  # a colour can split the number
+        if want in line or esc in line:
             try:
                 text = tmux._ANSI.sub("", "\n".join(_strings(json.loads(line))))  # noqa: SLF001
             except (ValueError, RecursionError):  # broken, or a piece of one skipped
@@ -469,7 +470,7 @@ def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
                 if repo in names:
                     break
     else:
-        unsure |= want in rest  # still being written
+        unsure |= want in rest or esc in rest  # still being written
         if not lines and len(rest) == _CAP:
             pos, names = pos + _CAP, names | {"?"}  # a record over _CAP alone is skipped
     with _named_lock:
@@ -477,26 +478,25 @@ def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
         if len(_named) >= 1024:
             del _named[next(iter(_named))]
         _named[path, number] = ino, pos, names
-    return None if (unsure or "?" in names) and repo not in names else names
+    return None if (unsure or "?" in names) and repo not in names else names, len(data)
 
 
-def _tail(f, size: int) -> tuple[int, bytes, bool]:
+def _tail(f, size: int, cap: int) -> tuple[int, bytes, bool]:
     """Where the file's last _RECORDS records start, and their bytes, read from the end but no
-    more than _CAP; and whether the cap cut them short."""
+    more than `cap`; and whether they were cut short (by the cap, or the file shrinking)."""
     buf, lines = b"", 0
-    while len(buf) < min(size, _CAP) and lines <= _RECORDS:
-        step = min(size, _CAP) - len(buf)
-        f.seek(size - len(buf) - min(step, 1 << 20))
-        if not (block := f.read(min(step, 1 << 20))):  # cut short while being read
-            break
+    while len(buf) < min(size, cap) and lines <= _RECORDS:
+        step = min(min(size, cap) - len(buf), 1 << 20)
+        f.seek(size - len(buf) - step)
+        if len(block := f.read(step)) < step:
+            return 0, buf, True
         buf, lines = block + buf, lines + block.count(b"\n")
     end = len(buf) - 1  # before the last record's own line break
     for _ in range(_RECORDS):
         if (end := buf.rfind(b"\n", 0, end)) < 0:
             break
     short = end < 0 and len(buf) < size
-    cut = end + 1 if end >= 0 else buf.find(b"\n") + 1 if short else 0
-    return size - len(buf) + cut, buf[cut:], short
+    return (size - len(buf) + end + 1 if end >= 0 else 0), buf[end + 1:], short
 
 
 def _strings(value) -> list[str]:
