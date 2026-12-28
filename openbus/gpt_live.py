@@ -353,7 +353,6 @@ class Session:
         """One quiet hint to the voice, recorded: GPT-Live has surfaced a hint's text as the
         user's own transcript, and only the recording can show which hint it was."""
         self.meter.rec.event("hint", text=content)
-        self.meter.echoes.append(content)
         await self.send({"type": "session.thinking.append", "delegation_id": None,
                          "content": content})
 

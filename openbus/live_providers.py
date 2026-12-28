@@ -580,9 +580,10 @@ class _GeminiSession:
                 sc = r.server_content
                 if sc:
                     if heard := sc.input_transcription:  # words, each to the end of the user's turn
-                        if heard.text:  # or past a pause, when it marks no end
+                        if heard.text:  # or at a word past a pause, when it marks no end
                             now = time.monotonic()
-                            fresh, said = fresh or now - said > PAUSE_SECONDS, now
+                            pause, said = now - said > PAUSE_SECONDS, now
+                            fresh = fresh or (pause and heard.text[:1].isspace())
                             yield Event("transcript", role="user", text=heard.text, new=fresh)
                         fresh = bool(getattr(heard, "finished", False)) or (
                             fresh and not heard.text)
