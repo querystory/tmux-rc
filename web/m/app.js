@@ -1155,7 +1155,9 @@ async function findMaker(href) {
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { const own = viewerDrafts.get(key); own.failed = ""; if ($("viewer-form").contains(own.editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  // A draft's own message (a paste's failure, say) shows only while that draft is in the box.
+  const say = (m) => { const own = viewerDrafts.get(key); own.failed = m; if ($("viewer-form").contains(own.editor)) text($("viewer-status"), m); };
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { say(""); paintViewerForm(); }, say, { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
   text($("viewer-status"), viewerDrafts.get(key)?.failed || ""); // back from checking the pane
 }

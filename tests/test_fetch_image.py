@@ -104,6 +104,11 @@ def test_invalid_urls_are_rejected(bad_url):
     assert exc.value.status == 400
 
 
+def test_unicode_image_paths_are_allowed():  # a joined emoji's zero-width joiner is no control
+    path = "/a\U0001f469\u200d\U0001f4bb.png"
+    assert fetch_image._parse_url(f"https://images.example.com{path}")[3] == path
+
+
 def test_redirects_follow_public_block_private_and_drop_cookies_on_shared_ip():
     png, seen_cookies = _img("PNG", (20, 20)), {}
 
@@ -453,7 +458,7 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
                         ("white-space: pre-line", "if a:\nb c"),
                         ("white-space-collapse: preserve-breaks", "if a:\nb c"),
                         ("white-space: normal", "if a: b c")):
-        styled = f'<div style="{style}"><span>if a:\n  b  c</span></div>'
+        styled = f'<div style="{style}"><span>if a:\n  b </span><span> </span>c</div>'
         assert fetch_image.parse_paste_html(styled, include_text_only=True) == [{"text": text}]
     collapsed_pre = '<pre style="white-space: normal">a\n  b</pre>'
     assert fetch_image.parse_paste_html(collapsed_pre, include_text_only=True) == [{"text": "a b"}]

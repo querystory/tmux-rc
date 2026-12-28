@@ -498,11 +498,13 @@ export class Composer {
     }
     if (!waiting.length) return;
     const lastJob = waiting.at(-1); // its owner is this composer, or the one the draft moved to
-    const deadline = Date.now() + PASTE_DEADLINE_MS; // no image starts after it
     let failed = 0, tooLarge = 0, late = 0;
+    // No paste keeps Send waiting past its minute: what is still loading or queued then is dropped.
+    const jobs = [...waiting], timer = setTimeout(() => {
+      for (const job of jobs) { const owner = settle(job); if (owner) { late++; job.ctl.abort(); owner.drop(job.placeholder); } }
+    }, PASTE_DEADLINE_MS);
     // A cancelled image (its chip removed) never counts; a failed one leaves its alt text.
     const loadOne = (job) => downloadGate(async () => {
-      if (Date.now() > deadline) { const owner = settle(job); if (owner) { late++; owner.drop(job.placeholder); } return; }
       let res, err;
       try { res = await fetchPastedImage(job.src, { signal: job.ctl.signal }); } catch (e) { err = e; }
       const owner = !job.ctl.signal.aborted && settle(job);
@@ -519,7 +521,7 @@ export class Composer {
       while (waiting.length) {
         const job = waiting[0], { owner } = job;
         if (owner.pending.has(job.placeholder)) {
-          if (owner.taken() >= owner.max || Date.now() > deadline) break;
+          if (owner.taken() >= owner.max) break;
           job.reservesSlot = true; started.push(loadOne(job).then(fill));
         }
         waiting.shift();
@@ -528,13 +530,10 @@ export class Composer {
     };
     // One notice for the whole paste: each kind of image left out, and why.
     fill().then(() => {
-      const { owner } = lastJob, past = Date.now() > deadline;
+      clearTimeout(timer);
+      const { owner } = lastJob;
       let over = 0;
-      for (const job of waiting) {
-        if (!job.owner.pending.has(job.placeholder)) continue;
-        if (past) late++; else over++;
-        job.owner.drop(job.placeholder);
-      }
+      for (const job of waiting) if (job.owner.pending.has(job.placeholder)) { over++; job.owner.drop(job.placeholder); }
       const count = (n, one, many) => n === 1 ? one : many.replace("#", n);
       const why = [
         over && limitMessage(owner.max, owner.images),

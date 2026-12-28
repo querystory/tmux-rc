@@ -52,7 +52,8 @@ class FetchImageError(Exception):
 
 
 def _parse_url(raw: str) -> tuple[str, str, int, str, str]:
-    if not raw or len(raw) > MAX_URL_LENGTH or any(c.isspace() or not c.isprintable() for c in raw):
+    if (not raw or len(raw) > MAX_URL_LENGTH
+            or any(c.isspace() or ord(c) < 32 or c == "\x7f" for c in raw)):
         raise FetchImageError(400, "invalid image URL")
     try:
         parsed = urlsplit(raw)
@@ -293,13 +294,6 @@ _AUTO_CLOSE = {
 }
 
 
-def _squeeze_lines(s: str) -> str:
-    """Text as pre-line shows it: breaks kept, each run of spaces one, none beside a break."""
-    lines = [" ".join(line.split()) for line in s.split("\n")]
-    lead = " " if s[:1] in " \t" and lines[0] else ""
-    return lead + "\n".join(lines) + (" " if s[-1:] in " \t" and lines[-1] else "")
-
-
 def _css_val(val: str) -> str:
     s = val.strip().lower()
     return s[:-10].strip() if s.endswith("!important") else s
@@ -418,12 +412,22 @@ class _PasteParser(HTMLParser):
                  .replace("\r\n", "\n").replace("\r", "\n"))
         if not clean:
             return
+        if self._in_pre() == "lines":  # pre-line: every break kept, spaces collapsed as usual
+            for i, line in enumerate(clean.split("\n")):
+                self.pending += bool(i and self.started)
+                self._collapse(line)
+            return
         if self._in_pre():
-            clean = _squeeze_lines(clean) if self._in_pre() == "lines" else clean
             self._flush_breaks()
             self.chunks.append(clean)
             self.started, self.line_start = True, clean.endswith("\n")
             self.ends_space = clean.endswith(" ")
+            return
+        self._collapse(clean)
+
+    def _collapse(self, clean: str) -> None:
+        """Add text as normal white-space shows it: each run of spaces one."""
+        if not clean:
             return
         core = " ".join(clean.split())
         lead = " " if clean[0] in " \t\n" else ""
