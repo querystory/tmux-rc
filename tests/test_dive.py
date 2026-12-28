@@ -264,6 +264,7 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
         message["files"]["text"] = (None, words)
         send, cards = through(answer=True, typed=words)
         through.dive.relayed, through.dive.told_to = None, False
+        through.dive.draft = words, 0
         through.dive.state = json.dumps({"panes": [{"pane_id": "%1", "tool": tool}]}).encode()
         assert send("POST", "/api/panes/%1/compose", **message).is_success == bool(cards_shown)
         assert len(cards) == cards_shown

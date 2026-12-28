@@ -229,7 +229,8 @@ def timeline(folder: Path) -> str:
 
 
 if __name__ == "__main__":
-    folders = [Path(sys.argv[1])] if sys.argv[1:] else root().iterdir()
-    calls = [(f if f.is_dir() else root() / f) / "events.jsonl" for f in folders]
+    named = [Path(folder) for folder in sys.argv[1:]]
+    calls = [(f if f.is_dir() else root() / f) / "events.jsonl" for f in named] or root().glob(
+        "*/events.jsonl")
     last = max(calls, key=lambda p: p.stat().st_mtime, default=None)
     print(timeline(last.parent) if last else f"No call is recorded in {root()}")  # noqa: T201 - the command's output

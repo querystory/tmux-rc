@@ -150,6 +150,7 @@ class Gate:
         to = to or asks
         same, order = hash((asks, *fields)), dive.order  # an answer to a menu names its question
         by_hand, settled = dive.by_hand, ""
+        ours = verdict == "typed" or _said(fields) == dive.draft[0] != ""
         status, reply, began, over = 500, b"", time.monotonic(), None
 
         async def noted(message):
@@ -196,8 +197,10 @@ class Gate:
             await self.app(scope, replay, noted)
             if status < 300 and not by_hand and path.endswith("/compose"):
                 dive.sent[asks] = max(order, dive.sent.get(asks, order), key=lambda by: by[1])
-                # To the letter, for the user to read what went.
-                said = _words(fields, None).replace("\r\n", "\n")
+                if dive.passed[1] < len(dive.spoken):
+                    dive.passed = dive.passed[1], len(dive.spoken)
+            if status < 300 and ours:  # to the letter, for the user to read what went
+                said = _said(fields)
                 await dive.tell({"type": "typed", "pane_id": pane, "label": pane,
                                  "text": said, "payload": said, "submitted": True})
         finally:
@@ -255,16 +258,15 @@ def _said(fields: list[tuple[str, str]]) -> str:
     return "".join(v for k, v in fields if k == "text").replace("\r\n", "\n")
 
 
-def _words(fields: list[tuple[str, str]], most: int | None = CARD) -> str:
-    """What a card says a request carries; whole if `most` is None."""
+def _words(fields: list[tuple[str, str]]) -> str:
+    """What a card says a request carries."""
     key = ("literal", "False") in fields
     words = "\n".join(
         "a password" if k == "secret" else f"the key {v}" if k == "keys" and key
         else "a sign-in code" if k == "url"
         else v if k in ("keys", "text") else f"{k}: {v}" for k, v in fields
         if v and k not in _INNER and (k, v) not in _USUAL)
-    more = len(words[most:]) if most else 0
-    return f"{words[:most]}… ({more} more characters)" if more else words
+    return words if len(words) <= CARD else f"{words[:CARD]}… ({len(words) - CARD} more characters)"
 
 
 # --- The user's device. ---
@@ -508,6 +510,8 @@ class Dive:
         self.typed_for = ""  # the run of the agent whose page that was
         self.relayed = None  # the user's line those words start from, if they are theirs (relay)
         self.told_to = False  # and whether the step quotes them saying to tell this agent
+        # How much they had said when the last message went, and when the one before did.
+        self.passed = 0, 0
         # How each read and each write of the step under way ended (Gate).
         self.asked: list[asyncio.Future] = []
         self.held: list[asyncio.Future] = []
@@ -549,8 +553,8 @@ class Dive:
                 dict(fields).get("birth", "") == self.typed_for) and (
                 self.draft[1] == self.order[1]) and (
                 {k for k, _ in fields} <= {"text", "birth"}):
-            # A shell's command, an agent's own /command, and an agent the user has not picked.
-            shell = (self._pane(pane) or {}).get("tool") == "shell"
+            # Asked: a shell's command, an agent's own /command, an agent the user has not picked.
+            shell = (self._pane(pane) or {}).get("tool") in ("shell", "unknown")
             if not (self.by_hand or self.relayed or shell or said.startswith("/")):
                 return "reworded"
             self.typed = ""
@@ -1005,8 +1009,10 @@ class Dive:
                     said, step.get("sees"))
                 # To the newest line, it is to whatever that is once it goes.
                 self.relayed = said
-                self.told_to = bool(said) and _quotes(  # in what goes: not for an older request
-                    str(step.get("told") or ""), self.relay(said))
+                # Said since the last message went: what picked an agent then does not pick one now.
+                since = self.passed[self.passed[1] < len(self.spoken)]
+                self.told_to = bool(said) and _quotes(str(step.get("told") or ""), " ".join(
+                    words for _, words in self.spoken[since:]))
                 self.draft = self.typed, self.order[1]
                 pane = self._pane((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")

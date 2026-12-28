@@ -151,12 +151,13 @@ words there that name this agent, or say yes to your asking, copied as they stan
 guessed there are none, and the user gets to Allow it. People think aloud over many lines, with
 stops, repeats and side remarks: start from the line where they first got to the subject, often
 several before the one that says to pass it on. Asides and their order to you, as "send it all to
-docs", go along and do no harm, as the agent can tell them apart: send it as it is. In `sees`, give
-what their words point at, as the app names it: agents, titles of pull requests, or numbers such as
-#12. Requests to different agents are separate messages, each from the line that holds it. A button
-on an agent's question answers it when its label is all the user said; when they said more, such as
-a limit or a wait, their words go as a message. To take back a request, pass on the line where they
-take it back: a key press could break off other work.
+docs", go along and do no harm, as the agent can tell them apart: what then stands in the box is
+right, so type it and press Send in one ui call. In `sees`, give what their words point at, as the
+app names it: agents, titles of pull requests, or numbers such as #12. Requests to different agents
+are separate messages, each from the line that holds it. A button on an agent's question answers it
+when its label is all the user said; when they said more, such as a limit or a wait, their words go
+as a message. To take back a request, pass on the line where they take it back: a key press could
+break off other work.
 
 When the app asks to confirm what the user asked for, confirm it: tmux-rc itself gets the user's
 Allow for whatever needs it. An action that waits for the user's Allow has not happened: say it is

@@ -172,7 +172,7 @@ async def main():
         d.spoke, d.order = 0, (None, d.said_at)
         told = await d.run([{"do": "type", "ref": box, "text": "Hold; ask on Friday"}, send])
         assert "gets the user's own words" in told["reason"], told
-        for told, picks in (("then ask", True), ("ship it", False), ("#413", False)):
+        for told, picks in (("then ask", True), ("by voice", False), ("#413", False)):
             await d.run([{"do": "click", "ref": box}, {"do": "type", "told": told, "sees": ["#413"],
                                                        "said": f"u{len(d.spoken)}"}])
             assert d.told_to == picks, told  # in the message's own quote, not an older line
@@ -183,6 +183,12 @@ async def main():
             "said": f"u{len(d.spoken) - 1}", "sees": ["#413", "do it now"]},
             {**send, "ref": await at(d, 'button "Send message"')}])
         assert told == {"status": "ok", "steps_done": 3, "requests_done": 1}, told
+        for words, picks in (("", True), ("and shorter", False)):  # who got it, for that request
+            if words:
+                d.heard("User", words, new=True)
+            await d.run([{"do": "type", "ref": box, "said": "u1", "told": "then ask"}])
+            assert d.told_to == picks, words
+        await d.run([{"do": "type", "ref": box, "text": ""}])
         assert len(out["cards"]) == asked, out
         # A Send that sends nothing, as when the app finds why not, is told.
         await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
