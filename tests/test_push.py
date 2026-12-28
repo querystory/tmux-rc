@@ -1349,11 +1349,13 @@ def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(
         assert payload["alert"] == alert
 
 
-def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(rig, sent, _screen):
+@pytest.mark.parametrize("tapped", ["ls", "pwd"])
+def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
+        rig, sent, _screen, tapped):
     """The model restates a plain question as its own prompt on one read and leaves the
     ask out on the next, while a background agent's output keeps the screen moving. The
-    phone shows the same words either way: one push, whose buttons answer off the screen
-    they were read from."""
+    phone shows the same words either way: one push, whose buttons answer only off the
+    screen they were read from."""
     prompt = "Shall I water the ferns?"
     for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
         question = {"prompt": f"{prompt}   ", "answer_style": "text", "options": ["Yes", "No"],
@@ -1361,8 +1363,13 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(rig, sent, 
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
     assert [p["body"] for p in rig.payloads] == [prompt]
-    _screen[0] = box("ls")  # the screen its buttons were read off
-    assert rig.service.answer(rig.payloads[0]["nonce"], 0) == ("%1", "Yes")
+    _screen[0] = box(tapped)
+    if tapped == "ls":  # the screen its buttons were read off
+        assert rig.service.answer(rig.payloads[0]["nonce"], 0) == ("%1", "Yes")
+    else:  # moved on since: a tap types nothing
+        with pytest.raises(ValueError, match="changed"):
+            rig.service.answer(rig.payloads[0]["nonce"], 0)
+        assert sent == []
 
 
 def test_another_command_between_two_alike_ends_the_button_hold(rig):
