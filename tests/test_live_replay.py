@@ -159,10 +159,15 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": None}]}, "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": []}}]}, "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%99": 1}}]}, "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0}}]}, "snoozes must"),
+    ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": "tomorrow"}}],
+      "turns": [{"say": "hi", "sends": 0}]}, "panes must be"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid
     assert says in _invalid(bad if bad is None else [bad])
+    half = {"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0.5}}]}
+    assert _invalid([half]) is None
     assert _invalid(cases()) is None
 
 
