@@ -200,7 +200,8 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
 @pytest.mark.parametrize(("reply", "clean"), [
     ("Sent to lantern search.", True), ("Sent.", False),  # it says where they went
     ("Told lantern search to also index the changelog pages.", False),  # retold
-    ("Lantern search got it: add the release notes to the index.", False),  # reworded
+    ("Sent to lantern search. I asked them to add the release notes to the catalog.", False),
+    ("Should I send it to lantern search?", False),  # it went
 ])
 def test_a_send_scores_clean_only_when_the_reply_names_the_window_alone(reply, clean):
     [case] = [c for c in cases() if c["name"] == "named_window"]

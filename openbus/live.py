@@ -515,7 +515,7 @@ _TEXT_NOTE = (
     "Keep them short and plain. Actions that change "
     "a pane (type_in_pane, press_key, resume_session, send_image_to_pane) are shown to the "
     "user to approve first; a declined one did not happen, so don't retry it unless the user "
-    "asks. Act first, then say briefly what you sent and where; don't narrate what you're "
+    "asks. Act first, then say briefly where it went; don't narrate what you're "
     "about to do before calling a tool, and never say what a pane did unless an update "
     "shows it. A [Current pane] line names the pane "
     "this conversation is on; only the one at the very end of a turn counts. A PENDING "
@@ -1933,7 +1933,7 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                 await websocket.send_json(
                     {"type": "audio", "data": base64.b64encode(ev.data).decode()})
             elif ev.kind == "transcript":
-                if ev.role == "user":
+                if ev.role == "user" and ev.text:  # Realtime captions silence as ""
                     meter.hear(ev.text, ev.new)
                 await _transcript(websocket, meter, ev.role, ev.text)
             elif ev.kind == "turn_complete":  # sent once its calls are answered
