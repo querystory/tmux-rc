@@ -1,11 +1,11 @@
 import { atlasCharts, fleetChart, latestAverage, shownStates, unchanged } from './atlas-charts.js';
-import { needsYou, isSnoozed, agentAct, markWorking, modelProvider, paneName, AGENT_TOOLS } from './pane-model.js';
+import { needsYou, isSnoozed, markWorking, modelProvider, paneName, AGENT_TOOLS } from './pane-model.js';
 
 export const STATES = ['Needs you', 'Running', 'Idle', 'Unknown', 'Compacting', 'Waiting', 'Quota blocked'];
 const sum = rows => rows.some(row => row == null) ? null : STATES.map((_, i) => rows.reduce((n, row) => n + (row[i] || 0), 0));
 // A pane's own state, as history.py records it: one idle while its subagents work stays Idle
 // here, since those agents are counted beside it.
-export const stateOf = (p, nowMs = Date.now()) => needsYou(p, nowMs) ? 0 : isSnoozed(p, nowMs) ? 2 : { compacting: 4, waiting: 5, quota_blocked: 6, running: 1, idle: 2 }[agentAct(p)] ?? 3;
+export const stateOf = (p, nowMs = Date.now()) => needsYou(p, nowMs) ? 0 : isSnoozed(p, nowMs) ? 2 : p.activity === 'compacting' ? 4 : p.activity === 'waiting' ? 5 : p.activity === 'quota_blocked' ? 6 : p.activity === 'running' ? 1 : p.activity === 'idle' ? 2 : 3;
 const toolOf = p => p.tool || 'other';
 // 'unknown' (classifier could not tell) and 'other' (no tool) are buckets, not agents to
 // filter to: they still count under All, but get no chip of their own.

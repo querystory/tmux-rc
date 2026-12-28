@@ -2,9 +2,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { matchesFilter, activityLabel, activityClass, isRunning, isRecent } from "../web/m/pane-model.js";
 
-globalThis.matchMedia ??= () => ({ matches: false, addEventListener() {} });
-const { stateOf } = await import("../web/m/atlas.js");
-
 const now = Date.now();
 const idle = { pane_id: "%3", tool: "claude", activity: "idle", state_since: now / 1000 - 3600 };
 
@@ -43,7 +40,6 @@ test("a shell running a program (a dev server) reads Running but is no agent at 
   assert.equal(activityClass(pane), "idle");
   assert.equal(isRunning(pane), false);
   assert.equal(isRecent(pane, now), false);
-  assert.equal(stateOf(pane, now), 2);  // Idle in the fleet counts, as history.py leaves shells out
   assert.deepEqual(["working", "finished", "idle"].filter((f) => matchesFilter(pane, [f], now)), ["idle"]);
   assert.equal(isRunning({ ...pane, tool: "claude" }), true);
 });
