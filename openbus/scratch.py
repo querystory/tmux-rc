@@ -597,6 +597,12 @@ def _target(i: dict, panes: dict, owner) -> dict | None:
     return panes.get(i["pane"]) if i["sure"] else owner(i)
 
 
+def _under(i: dict, panes: dict, owner) -> str | None:
+    """The pane a resolved page is listed under, in that pane's Links and the gallery it opens
+    (?pane=): the one its viewer sends to, else the pane named while it stands."""
+    return (_target(i, panes, owner) or {}).get("pane_id") or i["pane"]
+
+
 def about(root: Path, name: str) -> str | None:
     """What a message sent from the scratch viewer opens with, so its agent knows the page:
     one line naming the folder. None for no folder of scratch, or one whose name a shell
@@ -996,8 +1002,7 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
     listed = items(root)
     # the app keeps this list a minute: whole, or not yet
     panes = resolve(listed, states, profiles, pane_of, wait=True)
-    return [thumbed(i) for i in listed
-            if ((_target(i, panes, owner) or {}).get("pane_id") or i["pane"]) == pane]
+    return [thumbed(i) for i in listed if _under(i, panes, owner) == pane]
 
 
 def thumbed(i: dict) -> dict:
@@ -1008,19 +1013,23 @@ def thumbed(i: dict) -> dict:
             if i["thumb"] and not i["pending"] else None}
 
 
-def page(root: Path, states: list[dict], profiles: list[dict], style: Path,
+def page(root: Path, states: list[dict], profiles: list[dict],  # noqa: PLR0913 - its inputs
+         style: Path,
          pane_of=lambda _entry: None, sidecars=lambda _listed: None, docs: str = DOCS,
          *, archived: bool = False, publishing: bool = False,
-         listed: list[dict] | None = None) -> str:
+         listed: list[dict] | None = None, owner=lambda _item: None) -> str:
     """The gallery, with `style` the app's stylesheet, `pane_of` the pane a running
     agent-history entry is in (live.running_pane), `sidecars` what queues the missing
     thumbnails and descriptions (scratch_sidecars.queue) and `docs` its documentation;
     `archived`, the archive's instead (an archived page is still served at its link);
-    `publishing`, with Publish and Unpublish (scratch_publish.configured)."""
+    `publishing`, with Publish and Unpublish (scratch_publish.configured); `owner` as for
+    made_by, so the cards a pane's Links opens it on are that pane's."""
     listed = listing(root, archived=archived) if listed is None else listed
     sidecars([i for i in listed if not (i["pending"] or archived)])  # nothing to shoot yet
     unresolved = [dict(i) for i in listed]  # as the open gallery's check lists it
-    resolve(listed, states, profiles, pane_of)
+    panes = resolve(listed, states, profiles, pane_of)
+    for i in listed:
+        i["listed"] = _under(i, panes, owner)
     seen = tag(unresolved, states)  # by the panes resolve read each card from
     for i in listed if archived else ():  # its own link: the name may be taken again since
         i["under"] = f"{scratch_markdown.ARCHIVE}/"
@@ -1079,7 +1088,7 @@ def _card(i: dict) -> str:
         f'<span class="badge {i["state"]}">{label}</span>' if i.get("updating") else "")
     words = " ".join([i["title"], i["description"], i["who"], i["where"]]).lower()
     return (f'<article data-q="{escape(words)}" data-name="{e["name"]}"'
-            f' data-pane="{e.get("pane", "")}">'
+            f' data-pane="{e.get("listed") or ""}">'
             f'<a class="thumb" href="{e["href"]}" tabindex="-1" aria-hidden="true">{thumb}</a>'
             f'<h2><a href="{e["href"]}"'
             + (f' aria-label="{e["title"]}: {label}"' if label else "")  # the thumb's
