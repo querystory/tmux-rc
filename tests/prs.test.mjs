@@ -91,7 +91,7 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1798000000000 });
   const link = "https://github.com/example-org/shop-api/pull/7", node = { classList: { add() {} }, querySelectorAll: () => [], querySelector: () => null };
   const pr = { repo: "example-org/shop-api", number: 7, url: link, title: "Retry a payment", state: "wait", size: { code: [12, 3], tests: [40, 0] }, flags: [], shots: [], files: 2, changed: [], areas: [] };
-  const tick = async (ms) => { t.mock.timers.tick(ms); for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  const tick = async (ms) => { t.mock.timers.tick(ms); await new Promise(setImmediate); }; // and let its asks settle
   // A pane whose asks fail `failing` times; its repaint reads the row again, as the app's does.
   const pane = (failing) => {
     const seen = { waits: [], markup: "", shown: undefined };
@@ -113,6 +113,8 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   const down = pane(Infinity);
   for (let i = 0; i < 11; i++) await tick(5000);
   assert.equal(down.seen.waits.length, 2); // one fast retry, then once a minute
+  await tick(15000); down.entries.at(link); await tick(0); // past a minute after the second failure
+  assert.equal(down.seen.waits.length, 3);
 });
 
 test("a Later reads the simple times people type, and anything else as the next 10pm", () => {
