@@ -2673,12 +2673,13 @@ _MOVES = threading.Lock()
 MOVE_START_S = 5.0  # how long a move holds _MOVES for its agent to show as running
 
 
-def _started(s, target: Path, pane_id: str) -> bool:
-    """Whether the moved agent shows as running on `target` within MOVE_START_S: in the
-    window's own process alone, so a slow start never rescans every process on the box."""
+def _started(s, target: Path, pane_id: str, opened: bool = False) -> bool:
+    """Whether the moved agent shows as running on `target` within MOVE_START_S, or with
+    `opened` has the session open (accounts.running): in the window's own process alone, so a
+    slow start never rescans every process on the box."""
     pids = [pid] if (pid := tmux.pane_pid(pane_id)) else []
     deadline = time.monotonic() + MOVE_START_S
-    while not accounts.running(s, target, pids):
+    while not accounts.running(s, target, pids, opened):
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
@@ -2774,7 +2775,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
-    return {**_opened(new), "copied": copied, "closed": _close_source(request, pane.id, body)}
+    closed = body.close and _started(moved, target, new, opened=True) and _close_source(
+        request, pane.id, body)  # only once it has the session open: a resume can be refused
+    return {**_opened(new), "copied": copied, "closed": closed}
 
 
 def _close_source(request: Request, pane_id: str, body: MoveBody | HandoffLaunchBody) -> bool:

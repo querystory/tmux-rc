@@ -646,7 +646,7 @@ def moving(client, home, monkeypatch):
             raise S.HTTPException(409, "the pane runs another session now")
         return pane, session, ([], [])
     monkeypatch.setattr(S, "_pane_session", identify)
-    monkeypatch.setattr(S, "_started", lambda *_: True)  # no agent starts here
+    monkeypatch.setattr(S, "_started", lambda *_, **__: True)  # no agent starts here
     return lambda account, **flags: client.post(
         "/api/panes/%9/move",
         json={"birth": "1", "session_id": SID, "dir": str(home / account), **flags})
@@ -659,7 +659,7 @@ def test_a_move_whose_agent_never_starts_fails_but_keeps_the_copy(home, moving, 
     assert r.status_code == 500 and "did not start" in r.text
     assert (home / f".claude-personal/projects/-p/{SID}.jsonl").exists()
     # A registration it can't read counts as running, but the window's own agent has exited
-    monkeypatch.setattr(S.accounts, "running", lambda _s, _t, pids=None: pids is not None)
+    monkeypatch.setattr(S.accounts, "running", lambda _s, _t, pids=None, *_: pids is not None)
     monkeypatch.setattr(T, "pane_pid", lambda _id: "999999999")  # kept by remain-on-exit
     assert moving(".claude-personal", replace=True).status_code == 500
 
@@ -739,6 +739,8 @@ def test_a_copy_running_on_the_target_is_never_replaced_or_resumed_twice(home, m
         for flags in ({}, {"replace": True}, {"resume_existing": True}):
             r = moving(".claude-personal", **flags)  # the sheet's first tap included
             assert r.status_code == 409 and "running on that account" in r.json()["detail"]
+        s, proof = S._pane_session("%9", "1", SID)[1], sign in ("registration", "open file")
+        assert accounts.running(s, dst, [str(agent.pid)], opened=True) is proof  # it has it open
     finally:
         agent.kill()
         agent.wait()
@@ -903,6 +905,9 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
         assert send(ask=ask).status_code in (400, 422)
     assert moving(".codex2", agent="codex", close=True).status_code == 400  # no binding to recheck
     monkeypatch.setattr(T, "kill_window", lambda *_: [])  # a newer pane under the id: kept
+    assert send(close=True).json()["closed"] is False
+    monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
+    monkeypatch.setattr(S, "_started", lambda *_, opened=False: not opened)  # never opened it
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(S, "_started", lambda *_: False)  # the agent never shows as running
     assert send(close=True).status_code == 500 and kills == [("%9", "1")]

@@ -513,19 +513,25 @@ def copied_at(s: Session, target: Path) -> float | None:
     return max((p.lstat().st_ctime for p in files(s, target)), default=None)
 
 
-def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
+def running(s: Session, target: Path, pids: list[str] | None = None,
+            opened: bool = False) -> bool:
     """Whether an agent other than `s` runs this session on `target`, or may: by any of three
     signs: Claude's registration of it there (a live pid with the start time it recorded,
     or a registration that can't be read, which could be it); a
     process holding one of its files there open (Codex's app-server keeps the rollout open);
     or, before either exists, the session id on a command line, as a move's resume has.
-    `pids`: look only at these processes (a move's own window), not every one."""
+    `pids`: look only at these processes (a move's own window), not every one. `opened`:
+    only proof that one of them has the session open, its registration or an open file, never
+    a guess from a command line or an unreadable registration (closing a move's source)."""
     for path in target.glob("sessions/*.json"):
         try:
             reg = _registration(path)
         except Refused:
+            if opened:
+                continue
             return True
         if (reg.get("sessionId") == s.session_id and reg["pid"] != s.pid
+                and (not opened or str(reg["pid"]) in (pids or ()))
                 and tmux.proc_stat(reg["pid"])[19:20] == [reg["procStart"]]):
             return True
     dst, held = target.resolve(), {str(p.resolve()) for p in _tree(files(s, target))}
@@ -534,7 +540,7 @@ def running(s: Session, target: Path, pids: list[str] | None = None) -> bool:
     for pid in filter(str.isdigit, os.listdir("/proc") if pids is None else pids):
         if int(pid) == s.pid:
             continue
-        if s.session_id in tmux.proc_read(pid, "cmdline").split("\0"):
+        if not opened and s.session_id in tmux.proc_read(pid, "cmdline").split("\0"):
             with contextlib.suppress(Refused):
                 if config_dir(int(pid), s.harness).resolve() == dst:
                     return True
