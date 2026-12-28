@@ -223,10 +223,22 @@ def _last_limits(path: Path) -> list[dict]:
     return []
 
 
-def read_codex(codex_home: Path) -> list[dict]:
-    """The latest limits Codex logged under this home. Concurrent sessions each write
-    their own log, so the newest event wins, not the newest-touched file; a log last
-    written before that event cannot hold a newer one, which ends the scan."""
+def _session_login(path: Path) -> str | None:
+    """The login a Codex session ran on, named in its first line (session_meta) the way
+    codex_login names a dir's; None in logs of a Codex too old to write it."""
+    with suppress(OSError, ValueError, AttributeError, RecursionError), path.open("rb") as f:
+        meta = json.loads(f.readline(TAIL)).get("payload") or {}
+        return _login_key(meta.get("creator_user_id"), meta.get("creator_account_id"))
+    return None
+
+
+def read_codex(codex_home: Path, login: str | None = None, since: float = 0) -> list[dict]:
+    """The latest limits Codex logged under this home for this login. A session names the
+    login it ran on, so one still running on the home's previous login after a sign-in is
+    not counted; one too old to name it counts if logged since `since` (when the home's
+    login was written). Concurrent sessions each write their own log, so the newest event
+    wins, not the newest-touched file; a log last written before that event cannot hold a
+    newer one, which ends the scan."""
     # Every log is stat'ed (a long session keeps writing a file in an old date dir), but
     # only the newest CODEX_FILES are kept: ~1ms for a few hundred logs.
     files = heapq.nlargest(CODEX_FILES, (codex_home / "sessions").glob("*/*/*/*.jsonl"),
@@ -235,7 +247,10 @@ def read_codex(codex_home: Path) -> list[dict]:
     for path in files:
         if best and path.stat().st_mtime < best[0]["t"]:
             break
-        if (samples := _last_limits(path)) and (not best or samples[0]["t"] > best[0]["t"]):
+        ran_on = _session_login(path) if login else None
+        samples = [x for x in _last_limits(path) if ran_on == login or (
+            ran_on is None and x["t"] >= since)]
+        if samples and (not best or samples[0]["t"] > best[0]["t"]):
             best = samples
     return best
 
@@ -275,15 +290,21 @@ def oauth_account(config: Path, env: dict) -> dict:
     return account if isinstance(account, dict) else {}
 
 
-def codex_login(config: Path) -> tuple[str | None, float]:
-    """The Codex login in this dir, as a digest of its user and workspace ids, and when its
-    auth.json was written; (None, 0) for an API key, a keyring login or anything unreadable.
-    auth.json holds the tokens, so this decodes the id_token's claims (unverified: they only
-    name the login) for those ids and keeps only their digest. Both, like Claude's person
+def _login_key(user, account) -> str | None:
+    """A Codex login as a digest of its user and workspace ids. Both, like Claude's person
     plus organisation: a workspace is shared by a team, and one person in two workspaces is
-    two plans. No email: the user id names the person and outlives an email change. The
-    write time bounds the login from below: a sign-in rewrites the file (so does a token
-    refresh, which only makes the bound later than it need be)."""
+    two plans. No email: the user id names the person and outlives an email change."""
+    if all(isinstance(x, str) and x for x in (user, account)):
+        return hashlib.sha256(f"codex:{user}:{account}".encode()).hexdigest()
+    return None
+
+
+def codex_login(config: Path) -> tuple[str | None, float]:
+    """The Codex login in this dir (_login_key) and when its auth.json was written; (None,
+    0) for an API key, a keyring login or anything unreadable. auth.json holds the tokens,
+    so this decodes the id_token's claims (unverified: they only name the login) for the
+    two ids and keeps only their digest. The write time bounds the login from below: a
+    sign-in rewrites the file (so does a token refresh, which only makes it later)."""
     auth = config / "auth.json"
     with suppress(OSError, ValueError, AttributeError, TypeError, LookupError, RecursionError):
         st = auth.stat()  # Codex writes a small regular file: never wait on a pipe
@@ -294,9 +315,8 @@ def codex_login(config: Path) -> tuple[str | None, float]:
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
         login = claims.get("https://api.openai.com/auth") or {}
         user = login.get("chatgpt_user_id") or login.get("user_id") or claims.get("sub")
-        account = tokens.get("account_id") or login.get("chatgpt_account_id")
-        if all(isinstance(x, str) and x for x in (user, account)):
-            return hashlib.sha256(f"codex:{user}:{account}".encode()).hexdigest(), st.st_mtime
+        if key := _login_key(user, tokens.get("account_id") or login.get("chatgpt_account_id")):
+            return key, st.st_mtime
     return None, 0.0
 
 
@@ -436,28 +456,27 @@ class PlanUsage:
         return found
 
     def _read_codex(self, key: str, homes: list[Path]) -> list[dict]:
-        """The newest reading among the homes on this login, from each home only since its
-        auth.json was written (an older event may be an earlier login's), and only if the
-        home is still on it once read. A home that fails to read is skipped while another
-        answers. Once per home and login, the readings it saved under its own key (meters
-        were once keyed by home) since that write are copied to the login's, so its chart
+        """The newest reading among the homes on this login (read_codex). A home that fails
+        to read is skipped while another answers with a reading as new as the one shown.
+        Once per home and login, the readings it saved under its own key (meters were once
+        keyed by home) since its login was written are copied to the login's, so its chart
         carries on; the rows stay, for a rollback."""
         reads, failed = [], None
         for config in homes:
             try:
-                since = codex_login(config)[1]
-                samples = [s for s in self.read(config) if s["t"] >= since]
-                if self.history and key != str(config) and (config, key) not in self._adopted:
+                login, since = codex_login(config)
+                reads.append(self.read(config, login, since))
+                if self.history and login == key and (config, key) not in self._adopted:
                     self.history.copy_usage("codex", str(config), key, since)
                     self._adopted.add((config, key))
             except Exception as e:  # noqa: BLE001 - raised below if no home answers
                 failed = e
-                continue
-            if (codex_login(config)[0] or str(config)) == key:
-                reads.append(samples)
-        if failed and not any(reads):
+        best = max(reads, key=lambda r: max((x["t"] for x in r), default=0), default=[])
+        shown = self.history.latest_usage("codex", key) if self.history else []
+        if failed and max((x["t"] for x in best), default=0) < max((r[2] for r in shown),
+                                                                   default=1):
             raise failed
-        return max(reads, key=lambda r: max((x["t"] for x in r), default=0), default=[])
+        return best
 
     def _fetch_any(self, homes: list[Path], now: float) -> list[dict]:
         """One account can be logged in under several config dirs, and one dir's token may

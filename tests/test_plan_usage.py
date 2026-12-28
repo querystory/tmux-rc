@@ -49,6 +49,23 @@ def test_read_codex_takes_the_newest_logged_limits(tmp_path):
     assert read_codex(tmp_path / "missing") == []
 
 
+def test_read_codex_counts_a_session_for_the_login_it_ran_on(tmp_path):
+    week = lambda pct: {"primary": {"used_percent": pct, "window_minutes": 10080}}  # noqa: E731
+    meta = lambda user: {"type": "session_meta", "payload": {  # noqa: E731
+        "creator_user_id": user, "creator_account_id": "ws-1"}}
+    day = tmp_path / "sessions/2026/10/08"
+    # A session still running on the home's previous login logs after the sign-in ...
+    jsonl(day / "a.jsonl", [meta("user-a"), _event(week(90), "2026-10-08T12:05:00Z")])
+    jsonl(day / "b.jsonl", [meta("user-b"), _event(week(19), "2026-10-08T12:01:00Z")])
+    # ... and one from a Codex too old to say counts only if logged since the sign-in.
+    jsonl(day / "c.jsonl", [_event(week(50), "2026-10-08T11:00:00Z")])
+    a, b = (plan_usage._login_key(u, "ws-1") for u in ("user-a", "user-b"))
+    assert [s["pct"] for s in read_codex(tmp_path, b, NOW)] == [19.0]
+    assert [s["pct"] for s in read_codex(tmp_path, a, NOW)] == [90.0]
+    assert [s["pct"] for s in read_codex(tmp_path, b, NOW - 7200)] == [19.0]
+    assert [s["pct"] for s in read_codex(tmp_path, "someone-else", NOW - 7200)] == [50.0]
+
+
 def test_claude_response_windows():
     data = {"five_hour": None, "seven_day": {"utilization": 77.0,
                                              "resets_at": "2026-10-09T04:00:00.071697+00:00"},
@@ -202,14 +219,14 @@ def test_report_drops_a_reset_window_and_keeps_a_recent_reading_on_error(tmp_pat
     (codex / "sessions").mkdir(parents=True)
     monkeypatch.setattr(plan_usage.os, "environ", {"HOME": str(tmp_path)})
     sample = {"window": "7d", "seconds": 604800, "t": NOW, "pct": 40.0, "resets_at": NOW + 60}
-    usage = PlanUsage(History(tmp_path / "h.sqlite3"), read=lambda home: [sample])
+    usage = PlanUsage(History(tmp_path / "h.sqlite3"), read=lambda *_: [sample])
     usage.poll([], lambda _: None, now=NOW)
     [account] = usage.report(now=NOW)
     assert account["windows"][0]["pct"] == 40.0
     assert usage.report(now=NOW + 120)[0]["windows"] == [
         {"window": "7d", "pct": 0.0, "resets_at": None, "samples": []}]
     assert account["as_of"] is None
-    usage.read = lambda home: 1 / 0
+    usage.read = lambda *_: 1 / 0
     usage.poll([], lambda _: None, now=NOW + 1)
     # A failed read keeps the last reading, dated, while it is recent ...
     [stale] = usage.report(now=NOW + 30)
@@ -223,7 +240,7 @@ def test_report_drops_a_reset_window_and_keeps_a_recent_reading_on_error(tmp_pat
 def test_without_history_an_account_reads_unavailable_not_limitless(tmp_path, monkeypatch):
     (tmp_path / ".codex/sessions").mkdir(parents=True)
     monkeypatch.setattr(plan_usage.os, "environ", {"HOME": str(tmp_path)})
-    usage = PlanUsage(None, read=lambda home: [{"window": "7d", "seconds": 604800, "t": NOW,
+    usage = PlanUsage(None, read=lambda *_: [{"window": "7d", "seconds": 604800, "t": NOW,
                                                 "pct": 40.0, "resets_at": NOW + 60}])
     usage.poll([], lambda _: None, now=NOW)
     assert usage.report(now=NOW)[0]["error"] == "unavailable"
@@ -232,7 +249,7 @@ def test_without_history_an_account_reads_unavailable_not_limitless(tmp_path, mo
 def test_an_account_with_no_samples_yet_is_not_limitless(tmp_path, monkeypatch):
     (tmp_path / ".codex/sessions").mkdir(parents=True)
     monkeypatch.setattr(plan_usage.os, "environ", {"HOME": str(tmp_path)})
-    usage = PlanUsage(History(tmp_path / "h.sqlite3"), read=lambda home: [])
+    usage = PlanUsage(History(tmp_path / "h.sqlite3"), read=lambda *_: [])
     usage.poll([], lambda _: None, now=NOW)
     assert usage.report(now=NOW)[0]["error"] == "no data yet"
 
@@ -264,10 +281,10 @@ def test_a_codex_meter_follows_the_login_not_its_home(tmp_path):
         logs[home] = [{"window": "7d", "seconds": 604800, "t": t, "pct": pct,
                        "resets_at": NOW + 86400}]
 
-    def read(home):
+    def read(home, login, since):  # logs that name no login, as read_codex takes them
         if home not in logs:
             raise OSError("a log pruned mid-scan")
-        return logs[home]
+        return [x for x in logs[home] if x["t"] >= since]
     history = History(tmp_path / "h.sqlite3")
     # Readings kept under the home's own key, as meters were keyed before: one from before
     # its login signed in (maybe another login's), and one since.
@@ -300,14 +317,6 @@ def test_a_codex_meter_follows_the_login_not_its_home(tmp_path):
     log(main, 19.0, NOW + 30)
     usage.poll([], lambda _: None, now=NOW + 40)
     assert shown(NOW + 40) == [([str(main)], [19.0]), ([str(demo)], [90.0])]
-
-    # A login that changes while its home is read: the reading is nobody's, so it is dropped.
-    def switching(home):
-        codex_signed_in(main, "user-c", "ws-1", at=NOW + 50)
-        return [{**logs[main][0], "t": NOW + 60, "pct": 5.0}]
-    usage.read = switching
-    usage.poll([], lambda _: None, now=NOW + 60)
-    assert shown(NOW + 60)[0] == ([str(main)], [19.0])
 
 
 def test_a_redirect_never_carries_the_token():
