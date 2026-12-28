@@ -73,7 +73,7 @@ test("a window not yet opened (no reset) draws a bar, not a trend", () => {
 test("each meter is named by its account and window", () => {
   const el = {};
   renderUsage(el, [{ provider: "claude", acct: { name: "Work" }, windows: [{ window: "5h", pct: 3, resets_at: null, samples: [] }] }]);
-  assert.match(el.innerHTML, /role="meter" aria-label="Claude Work 5h"/);
+  assert.match(el.innerHTML, /role="meter" aria-label="Claude Work 5-hour"/);
 });
 
 test("the session list's strip draws a ring card per window, the account by its chip", () => {
@@ -87,7 +87,9 @@ test("the session list's strip draws a ring card per window, the account by its 
   const fill = `may fill ~${clock(now + H, now)}`, reset = `resets ${clock(win.resets_at, now)}`;
   assert.ok(el.innerHTML.includes(`<small class="out">· ${fill}</small>`)); // the forecast, and the reset still beside the window
   assert.ok(el.innerHTML.includes(`alt="" width="12" height="12">Claude · 5-hour · ${reset}</span>`)); // one account: the provider, by its logo
-  assert.ok(el.innerHTML.includes(`40% used, ${fill}, ${reset};`)); // and to a screen reader, in the same words
+  assert.ok(el.innerHTML.includes(`aria-label="Claude 5-hour"`) && el.innerHTML.includes(`Claude 5-hour: 40% used, ${fill}, ${reset};`)); // and to a screen reader, in the same words
+  renderStrip(el, [{ provider: "claude", windows: [{ ...win, window: "7d Fable" }] }, { provider: "gemini", windows: [{ ...win, window: "1d" }] }], { now });
+  assert.deepEqual(el.innerHTML.match(/(?<=· )(Weekly Fable|Daily)(?=<)/g), ["Weekly Fable", "Daily"]);
 });
 
 test("a time has its day, and its date a week on; a window reads full or may fill, never both", () => {
