@@ -249,3 +249,11 @@ def test_a_link_row_matches_as_the_frame_carries_it(monkeypatch):
     assert T.click("%1", from_bottom=0, col=1, expected_pid="1234",
                    expected_text="x [Guide](https://example.org)")
     assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
+
+
+def test_a_markdown_link_printed_as_text_is_refused(monkeypatch):
+    # The phone shows "help [Keep]  [Delete]": its columns after the link are not tmux's.
+    row = "[help](https://example.org) [Keep]  [Delete]"
+    sent = fake_tmux(monkeypatch, f"menu\n{row}")
+    assert not T.click("%1", from_bottom=0, col=20, expected_pid="1234", expected_text=row)
+    assert sent == []
