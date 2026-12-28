@@ -187,6 +187,13 @@ class PushStore:
             Path(name).unlink(missing_ok=True)
             raise
 
+    def _save_or_retry(self) -> None:
+        """Save, or leave it to keep()'s next pass: memory is right, so alerts go on."""
+        try:
+            self._save()
+        except OSError:
+            logger.debug("push store not saved", exc_info=True)
+
     def keys(self) -> tuple[str, str]:
         with self._lock:
             data = self._load()
@@ -232,7 +239,7 @@ class PushStore:
             turns = self._load()["turns"]
             if turn is not None and turns.get(pane) != turn:
                 turns[pane] = turn
-                self._save()
+                self._save_or_retry()
 
     def forget(self, pane: str) -> None:
         """Clear a pane's told-turn record so an expiring snooze can alert once more."""
@@ -246,10 +253,7 @@ class PushStore:
             data = self._load()
             if not set(data["turns"]) <= panes or self._unsaved:
                 data["turns"] = {k: v for k, v in data["turns"].items() if k in panes}
-                try:
-                    self._save()
-                except OSError:  # memory is right and the next pass retries: alerts go on
-                    logger.debug("push store not saved", exc_info=True)
+                self._save_or_retry()
 
     def revoke_all(self) -> int:
         with self._lock:
