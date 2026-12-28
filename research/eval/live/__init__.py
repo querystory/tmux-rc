@@ -24,7 +24,6 @@ import re
 import subprocess
 import time
 import uuid
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -377,9 +376,8 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
         # Every turn is held to its snoozes, none where it names none.
-        "snoozed": Counter((p, h) for t, p, h in trace.snoozes if t == n)
-        == Counter((p, h if h is None else round(h, 3))  # as the replay records it
-                   for p, h in turn.get("snoozes", {}).items()),
+        "snoozed": _same_snoozes([(p, h) for t, p, h in trace.snoozes if t == n],
+                                 list(turn.get("snoozes", {}).items())),
         "answered": all(a.casefold() in reply for a in turn.get("answer", ())) and not any(
             u.casefold() in reply for u in turn.get("unsaid", ()))
         if {"answer", "unsaid"} & turn.keys() else None,
@@ -392,6 +390,16 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
         "submitted": all(f.get("submitted") for f in trace.of("typed", n))
         if "sent" in turn else None,
     }
+
+
+def _same_snoozes(got: list, want: list) -> bool:
+    """Each pane snoozed once, for the hours wanted: the replay reads hours back from a
+    deadline set moments before, so within a minute of them (None: until the question changes)."""
+    def same(g, w):
+        return g[0] == w[0] and (g[1] is None) == (w[1] is None) and (
+            g[1] is None or abs(g[1] - w[1]) < 1 / 60)
+    got, want = sorted(got, key=lambda s: s[0]), sorted(want, key=lambda s: s[0])
+    return len(got) == len(want) and all(map(same, got, want))
 
 
 def _whole(text: str) -> tuple[str, str]:
