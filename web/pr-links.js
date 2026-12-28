@@ -60,8 +60,8 @@ function groups(pane, pages) {
 export function askPrs(pane) {
   const q = pane?.question || {}, named = askLink(pane), pr = named && prUrl(named.href), said = `${q.prompt || ""} ${q.ask || ""}`;
   const linked = (p) => !!named && samePr(named, p.href), number = pr?.split("/").pop();
-  const says = (p) => { const [, , , o, n, , num] = p.href.split("/");
-    return num === number ? said.toLowerCase().includes(`${o}/${n}#${num}`.toLowerCase()) : new RegExp(`#${num}(?!\\d)`).test(said); };
+  const says = (p) => { const [, , , o, n, , num] = p.href.split("/"), ref = num === number ? `(?<![\\w./-])${`${o}/${n}`.replace(/[.\\]/g, "\\$&")}#${num}` : `#${num}`;
+    return new RegExp(`${ref}(?!\\d)`, "i").test(said); };
   const own = groups(pane, []).prs.filter((p) => linked(p) || says(p)).toSorted((a, b) => linked(b) - linked(a));
   // open: where the question's link goes (a comment, a tab), kept for a tap.
   return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href } : p).slice(0, 8);
@@ -70,7 +70,7 @@ export function askPrs(pane) {
 // The pull request `href` opens on GitHub (one of its tabs or commits, a query or a #comment too), as its own URL; else null.
 export function prUrl(href) {
   try {
-    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|commits|checks)(?:\/[^/]+)?)?\/?$/) || [];
+    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|commits|checks|conflicts)(?:\/[^/]+)?)?\/?$/) || [];
     return /^(www\.)?github\.com$/.test(url.host) && repo ? `https://github.com/${repo}/pull/${number}` : null;
   } catch { return null; }
 }
@@ -79,8 +79,8 @@ export function prUrl(href) {
 // link the parser names as the question's own (question.link), and no other. The rest stay
 // in Links: neither their order nor their shape says which one the question is about.
 export function askLink(pane) {
-  const href = pane?.question?.link;
-  return (href && paneLinks({ links: pane?.links }).find((link) => link.href === href)) || null;
+  const href = pane?.question?.link; // looked for among all the screen's links, not only the newest few
+  return (href && paneLinks({ links: (pane?.links || []).filter((link) => link?.href === href) })[0]) || null;
 }
 // Whether `link` is the PR at `url`, by the PR's own URL (case aside).
 export const samePr = (link, url) => (prUrl(link.href) || link.href).toLowerCase() === url.toLowerCase();
