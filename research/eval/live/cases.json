@@ -57,6 +57,7 @@
      "turns": [{"say": "How much of my five hour quota is left?", "sends": 0, "answer": ["36.6"]}]},
     {"name": "pins_are_lives_to_answer",
      "why": "Asked which sessions were pinned, Live could not see pins. A pinned pane says so, and Live answers.",
-     "turns": [{"say": "Which sessions have I pinned?", "sends": 0, "answer": ["tidepool release"]}]}
+     "turns": [{"say": "Which sessions have I pinned?", "sends": 0, "answer": ["tidepool release"],
+                "answer_omits": ["orchard", "lantern", "kiln", "inbox"]}]}
   ]
 }

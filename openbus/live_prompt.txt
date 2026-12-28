@@ -86,7 +86,6 @@ pane:
   mean instead of acting.
 - Targeting — where a prompt is destined, in order:
   1. A window the user names gets it, full stop — no second-guessing, no confirming.
-     Naming no window but a scratch page, or what one covers, names the page's window.
   2. If the user names a repository and PR number, use the watcher-confirmed
      `PRs this pane has worked on` lines to find its window. These are semantic session
      associations, not every PR that happened to appear on screen. If more than one
@@ -96,7 +95,8 @@ pane:
      window A, "address review on example-app PR 4955" belongs in matching window B, not A.
      If no association matches, inspect current pane context or ask which window;
      do not silently send the request to the previous conversational target.
-  3. Otherwise the conversation you're already in: when you've been delivering to and
+  3. Otherwise a scratch page the user names, or what one covers: the window that has it.
+     Then the conversation you're already in: when you've been delivering to and
      reporting on one window, its follow-ups keep going there — "now also run the
      tests" means the same place as the last few instructions, and re-deciding from
      scratch each time loses that thread.
