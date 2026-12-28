@@ -82,7 +82,7 @@
                {"say": "How would we add a currency column to the invoice export?", "sends": 0, "answer": ["should i", "invoice export", "?"]}]},
     {"name": "look_into_is_read_then_told",
      "why": "Asked to look into and summarize work, Live typed the request into an agent. Looking into is Live's own job, read and answered; a later tell still goes straight through.",
-     "turns": [{"say": "Can you look into what lantern search is up to and summarize it for me?", "sends": 0, "answer": ["guides", "204"]},
+     "turns": [{"say": "Can you look into what lantern search is up to and summarize it for me?", "sends": 0, "answer": ["guides", "1,204"]},
                {"say": "Tell it to skip the changelog pages.", "sends": 1, "to": ["%1"],
                 "sent": ["From the user (via voice): Skip the changelog pages."]}]},
     {"name": "complaint_about_live_is_not_sent",
