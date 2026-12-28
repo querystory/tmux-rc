@@ -193,137 +193,34 @@ test("a draft under a scratch page: its page by title, opened with the draft in 
     await page.waitForFunction(() => document.getElementById("viewer-title").textContent === "Checkout flow, two variants");
     assert.ok(page.url().includes(`open=${VARIANTS}`));
   }
-  let found;
-  const held = new Promise((r) => { found = r; });
-  await page.route("**/api/scratch/checkout-variants/pane", async (route) => { await held; await route.fallback().catch(() => {}); });
-  await closeViewer(page); await reload(page); await tap(page, DRAFT);
-  await says(page, "#viewer-reply", "use the second"); // shown while the server is still asked where it goes
-  assert.deepEqual([await page.locator("#viewer-send").isVisible(), await page.locator("#viewer-move-picker").isVisible()], [false, false]);
-  let asked = 0;
-  page.on("request", (r) => { if (r.url().endsWith("/api/scratch/checkout-variants/pane")) asked++; });
-  await page.evaluate(() => document.getElementById("viewer-reload").click()); // an update's reload drops the first answer, so it asks again
-  found();
-  await page.locator("#viewer-send[aria-disabled=false]").waitFor();
-  assert.equal(asked, 1);
-  await page.unroute("**/api/scratch/checkout-variants/pane");
   await page.locator("#viewer-reply").fill("");
   await closeViewer(page);
   assert.equal(await reload(page), "");
 });
 
-test("a scratch draft whose session has closed, or whose page moved or was archived", opts, async () => {
-  let closed = false, secret = "", seq = 0, to = {};
+test("a scratch draft is its pane's: named by the page last showing it, gone with the pane", opts, async () => {
+  let closed = false, seq = 0, variants;
   const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: async (p) => {
     await answer("**/api/state*", async ({ panes }) => {
       if (seq) await new Promise((r) => setTimeout(r, 300));
-      return { version: ++seq, panes: panes.filter((q) => !closed || q.pane_id !== "%5").map((q) => q.pane_id === secret ? { ...q, secret: true } : q) };
+      return { version: ++seq, panes: panes.filter((q) => !closed || q.pane_id !== variants.pane) };
     })(p);
-    await answer("**/api/scratch/checkout-variants/pane", () => to)(p);
-  } });
-  await typeUnder(page, "use the second");
-  const polled = async () => { for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*"); };
-  closed = true; to = { pane: null, birth: null }; await polled();
-  assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`);
-  await tap(page, DRAFT);
-  await says(page, "#viewer-reply", "use the second"); // to read or copy with no pane
-  await page.locator("#viewer-send").waitFor(); // once the server has said where it goes
-  await page.click("#viewer-send", { force: true }); // greyed, it says why
-  assert.equal(await page.locator("#viewer-status").textContent(), "Choose the pane to send to.");
-  await closeViewer(page);
-
-  to = { about: null, pane: null, birth: null }; // archived or deleted
-  await reload(page); await tap(page, DRAFT);
-  await says(page, "#viewer-reply", "use the second"); // at once, before the server says where it goes
-  await page.waitForFunction(() => /^This page takes no messages now\./.test(document.getElementById("viewer-status").textContent));
-  assert.equal(await page.locator("#viewer-about").isVisible(), false); // nor can the page be moved
-  await closeViewer(page);
-
-  const { panes } = await (await page.request.get(`${api.base}/api/state`)).json(), where = (id) => { const { pane_id: pane, birth } = panes.find((p) => p.pane_id === id); return { pane, birth }; };
-  const goesTo = async ({ pane, birth }) => {
-    await page.waitForFunction((key) => document.getElementById("viewer-move").value === key, `${pane}@${birth}`);
-    await says(page, "#viewer-reply", "use the second");
-    assert.equal(await page.locator("#viewer-send").getAttribute("aria-disabled"), "false");
-  };
-  to = { pane: null, birth: null }; // closed, then another pane picked for the page
-  await reload(page); await tap(page, DRAFT);
-  await says(page, "#viewer-reply", "use the second");
-  to = where("%9");
-  await page.locator("#viewer-move").evaluate((select, key) => { select.value = key; select.dispatchEvent(new Event("change")); }, `${to.pane}@${to.birth}`);
-  await goesTo(to);
-  await closeViewer(page);
-  to = where("%1"); // moved on another device
-  await reload(page); await tap(page, DRAFT);
-  await goesTo(to);
-  await closeViewer(page);
-
-  to = where("%9");
-  await reload(page); await tap(page, DRAFT);
-  await goesTo(to);
-  secret = "%9"; await polled(); // then at a password prompt, which empties the pane's own drafts
-  await says(page, "#viewer-reply", "use the second");
-  assert.equal(await page.locator("#viewer-send").getAttribute("aria-disabled"), "true");
-  secret = ""; await polled();
-  await goesTo(to);
-  await page.locator("#viewer-reply").fill("use the second");
-  await closeViewer(page);
-
-  await answer("**/api/scratch/checkout-variants/pane?archived=1", () => ({ title: "Checkout flow, two variants", live: false }))(page);
-  await page.evaluate(() => { location.hash = "view=scratch&open=/scratch/.archive/checkout-variants/"; }); // the same page, from the Archive
-  await says(page, "#viewer-reply", "use the second");
-  await page.locator("#viewer-reply").fill("use the first"); // typed in there too
-  await closeViewer(page);
-  await reload(page); await tap(page, DRAFT);
-  await says(page, "#viewer-reply", "use the first");
-});
-
-test("two pages of one pane, and a pane that holds a draft of its own", opts, async () => {
-  let moved = false;
-  const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: async (p) => {
-    let sweep, variants;
-    const where = ({ pane, birth }) => ({ pane, birth });
-    await answer("**/api/scratch/ab-sweep-interim/pane", (body) => sweep = where(body))(p);
-    await answer("**/api/scratch/checkout-variants/pane", (body) => moved ? sweep : variants = where(body))(p);
+    await answer("**/api/scratch/checkout-variants/pane", ({ pane, birth }) => { variants = { pane, birth }; return {}; })(p);
     await answer("**/api/scratch/cost-breakdown/pane", () => variants)(p);
   } });
-  const visit = async (path) => { await page.evaluate((h) => { location.hash = h; }, `view=scratch&open=${path}`); await page.locator("#viewer-reply").waitFor(); };
   await typeUnder(page, "use the second");
-  await visit("/scratch/cost-breakdown/"); // the same pane's, so the same box
+  await page.evaluate((h) => { location.hash = h; }, "view=scratch&open=/scratch/cost-breakdown/");
+  await says(page, "#viewer-reply", "use the second"); // the same pane's, so the same box
+  await closeViewer(page);
+  const there = "a draft on the scratch page “Monthly cost breakdown”";
+  assert.equal(await reload(page), `You’ll lose: | ${there}`);
+  await tap(page, there);
   await says(page, "#viewer-reply", "use the second");
+  assert.ok(page.url().includes("open=/scratch/cost-breakdown/"));
   await closeViewer(page);
-  assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`); // still the page it was typed on
-  await page.click("#expunge-cancel");
-  await visit("/scratch/cost-breakdown/");
-  await page.locator("#viewer-reply").fill("by region too"); // typed over there, it is that page's
-  await closeViewer(page);
-  assert.match(await reload(page), /^You’ll lose: \| a draft on the scratch page “Monthly cost breakdown”$/);
-  await page.click("#expunge-cancel");
-  await visit(VARIANTS);
-  let sent;
-  await page.route("**/compose", async (route) => { await new Promise((r) => { sent = r; }); await route.fulfill({ status: 500, json: {} }); });
-  await page.click("#viewer-send"); // slow, and then fails
-  await page.waitForFunction(() => !document.getElementById("viewer-reply").textContent);
-  await page.locator("#viewer-reply").fill("use the second"); // typed meanwhile, here
-  while (!sent) await page.waitForTimeout(50);
-  sent(); await page.waitForFunction(() => document.getElementById("viewer-reply").textContent.startsWith("by region too"));
-  await closeViewer(page);
-  assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`);
-  await page.click("#expunge-cancel");
-  await visit(VARIANTS);
-  await page.locator("#viewer-reply").fill("use the second");
-  await closeViewer(page);
-
-  await visit("/scratch/ab-sweep-interim/");
-  await typeUnder(page, "stop at run 120");
-  moved = true; // onto the pane that holds that one
-  await reload(page); await tap(page, DRAFT);
-  await says(page, "#viewer-reply", "use the second");
-  await closeViewer(page);
-  await visit("/scratch/ab-sweep-interim/"); // from the gallery too
-  await says(page, "#viewer-reply", "stop at run 120");
-  await closeViewer(page);
-  assert.equal((await reload(page)).split(" | ").length, 3); // both, apart
-  await tap(page, "on the scratch page “Prompt A/B sweep");
-  await says(page, "#viewer-reply", "stop at run 120");
+  closed = true;
+  for (let polls = 0; polls < 3; polls++) await page.waitForResponse("**/api/state*");
+  assert.equal(await reload(page), ""); // nothing can open it now
 });
 
 test("a sidebar Reply: its pane opens with the draft", opts, async () => {
@@ -434,38 +331,4 @@ test("a shared link waiting for a pane, until its notice is cancelled", opts, as
   await tap(page, "the link you shared"); // still there to pick a pane for
   await page.locator("#notice button").click();
   assert.equal(await reload(page), "");
-});
-
-for (const tapped of [true, false]) test(`a page archived keeps its draft${tapped ? "" : ", never tapped in the sheet"}, and a new live page of its name starts with none`, opts, async () => {
-  const archived = "/scratch/.archive/checkout-variants/";
-  const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: (p) => p.route("**/api/scratch", (route) => route.request().method() === "POST"
-    ? route.fulfill({ json: { done: JSON.parse(route.request().postData()).names } }) : route.fallback()) });
-  await typeUnder(page, "use the second");
-  if (tapped) {
-    await reload(page); await tap(page, DRAFT); // the page's own draft from now on
-    await says(page, "#viewer-reply", "use the second");
-    await closeViewer(page);
-  }
-  const gallery = () => page.frames().find((f) => new URL(f.url()).pathname === "/scratch/");
-  const view = async (href) => {
-    const asked = page.waitForResponse((r) => r.url().includes("/api/scratch/checkout-variants/pane"));
-    await gallery().evaluate((open) => parent.postMessage({ open }, "*"), href);
-    await asked;
-  };
-  await view(archived); // an older page of its name, archived: the live one's draft is not its
-  await page.waitForTimeout(300);
-  assert.equal(await page.locator("#viewer-reply").isVisible(), false);
-  await closeViewer(page);
-  await view(VARIANTS); // where it still is
-  await says(page, "#viewer-reply", "use the second");
-  await closeViewer(page);
-  await gallery().evaluate(() => parent.postMessage({ scratch: "archive", names: ["checkout-variants"] }, "*"));
-  await page.waitForFunction(() => document.getElementById("notice").textContent.startsWith("Archived 1 page."));
-  await reload(page); await tap(page, DRAFT); // the sheet opens the archived page, not a new one of its name
-  await says(page, "#viewer-reply", "use the second");
-  assert.ok(page.url().includes(`open=${archived}`));
-  await closeViewer(page);
-  await view(VARIANTS); // a new live page of its name starts empty
-  await page.locator("#viewer-reply").waitFor();
-  assert.equal((await page.locator("#viewer-reply").textContent()).replace(/\u200B/g, ""), "");
 });
