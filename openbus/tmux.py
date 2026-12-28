@@ -1997,7 +1997,8 @@ def click(pane_id: str, from_bottom: int, col: int, *,
     on history above a blank screen. The row as the phone shows it (`expected_shown`, links
     as their label) must also read as tmux shows it, or its columns are not tmux's: a
     Markdown link printed as text, say, shows shorter on the phone. A tab opened before
-    this daemon names only its frame (`expected_frame`), which must then be unchanged.
+    this daemon names only its frame (`expected_frame`), which must then be unchanged, and
+    the row free of links, since it cannot say how it showed them.
 
     tmux can't synthesize a mouse event (`send-keys -M` only replays the one that
     triggered a binding), so we write the report bytes the app would have received:
@@ -2024,9 +2025,10 @@ def click(pane_id: str, from_bottom: int, col: int, *,
         if sgr != "1" or col > int(width) or joined.rstrip("\n") != physical or row < 1:
             return False
         tapped = rows[row - 1]
-        if old:  # its frame unchanged, and this screen the end of it
+        if old:  # its frame unchanged, this screen the end of it, and no link to shift columns
             visible = _materialize_links(physical)
-            fresh = frame_id(*old) == expected_frame and f"\n{old[0]}".endswith(f"\n{visible}")
+            fresh = (frame_id(*old) == expected_frame and f"\n{old[0]}".endswith(f"\n{visible}")
+                     and "](" not in _materialize_links(tapped))
         else:
             fresh = (_ANSI.sub("", _materialize_links(tapped)) == expected_text
                      and _ANSI.sub("", tapped) == expected_shown)

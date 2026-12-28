@@ -229,10 +229,8 @@ def test_significant_trailing_spaces_preserve_freshness(monkeypatch):
     assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
 
 
-@pytest.mark.parametrize("body", [{"frame": "a" * 32}, {"text": "x" * 5000, "shown": "x" * 5000}])
-def test_endpoint_refuses_an_older_apps_tap_and_an_overlong_row(monkeypatch, body):
-    """A frame-only tap on a blank screen, and a row longer than any screen's, answer
-    sent:false (no 422, which would drop keys queued behind it) and send nothing."""
+def post_tap(monkeypatch, body):
+    """POST a tap at the screen's last row, col 1, to the click endpoint; its answer."""
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -240,13 +238,18 @@ def test_endpoint_refuses_an_older_apps_tap_and_an_overlong_row(monkeypatch, bod
 
     from openbus.server import app
 
-    sent = fake_tmux(monkeypatch, "\n\n")
     monkeypatch.setattr(T, "find_pane", lambda _id: SimpleNamespace(id="%1", pid="1234"))
     watcher = SimpleNamespace(request_reparse=Mock(), invalidate_input_actions=Mock())
     monkeypatch.setitem(app.state._state, "watcher", watcher)
-    response = TestClient(app).post("/api/panes/%1/click",
-                                    json={"from_bottom": 0, "col": 1, **body})
-    assert response.json() == {"sent": False}
+    return TestClient(app).post("/api/panes/%1/click",
+                                json={"from_bottom": 0, "col": 1, **body}).json()
+
+
+def test_endpoint_refuses_an_overlong_row(monkeypatch):
+    """A row longer than any screen's answers sent:false (no 422, which would drop keys
+    queued behind it) and sends nothing."""
+    sent = fake_tmux(monkeypatch, "\n\n")
+    assert post_tap(monkeypatch, {"text": "x" * 5000, "shown": "x" * 5000}) == {"sent": False}
     assert sent == []
 
 
@@ -276,14 +279,16 @@ def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, row, shown):
     assert sent == []
 
 
-@pytest.mark.parametrize(("history", "fresh"), [("", True), ("old output\n", False)])
-def test_an_older_tab_clicks_only_its_unchanged_frame(monkeypatch, history, fresh):
-    # A tab opened before this daemon names only its frame. Above a blank screen, history
-    # is no screen row, so a tap there is refused even with the frame unchanged.
-    sent = fake_tmux(monkeypatch, "menu\nitem\n" if fresh else "\n\n", history=history)
+@pytest.mark.parametrize(("screen", "history", "fresh"), [
+    ("menu\nitem\n", "", True),
+    ("\n\n", "old output\n", False),  # history above a blank screen is no screen row
+    ("menu\nx \x1b]8;;https://example.org/a(1)\x07Guide\x1b]8;;\x07 [A][B]", "", False),
+])
+def test_an_older_tab_clicks_only_its_unchanged_frame(monkeypatch, screen, history, fresh):
+    # A tab opened before this daemon names only its frame. It cannot say how it showed a
+    # row with a link, so such a row's columns are unverified and it is refused.
+    sent = fake_tmux(monkeypatch, screen, history=history)
     frame = T.frame_id(*T.capture_live("%1"))
-    assert not T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text=None,
-                       expected_shown=None, expected_frame=T.frame_id("old menu", 0, "x"))
-    assert T.click("%1", from_bottom=0, col=1, expected_pid="1234", expected_text=None,
-                   expected_shown=None, expected_frame=frame) is fresh
-    assert len(sent) == fresh
+    assert post_tap(monkeypatch, {"frame": T.frame_id("old menu", 0, "x")}) == {"sent": False}
+    assert post_tap(monkeypatch, {"frame": frame}) == {"sent": fresh}
+    assert [report(argv) for argv in sent] == ["\x1b[<0;1;2M\x1b[<0;1;2m"] * fresh
