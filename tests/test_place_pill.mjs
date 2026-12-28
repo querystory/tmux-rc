@@ -27,7 +27,7 @@ function place(page, own = null, { wide = false, drawn = true, led = false } = {
   if (own) view.kids[0].append(own);
   nodes["dash-page"].append(bar);
   nodes.app = { classList: { toggle: (name, on) => { nodes.app[name] = on; } } };
-  nodes["dash-page"].querySelector = (sel) => sel.includes("landing-head") ? (drawn ? bar : null) : led ? new Node("find-back") : null; // led: a view its own pill leads (Pull requests, Side by side)
+  nodes["dash-page"].querySelector = (sel) => drawn ? bar : led && sel.includes("find-back") ? new Node("find-back") : null; // led: a view its own pill leads (Pull requests, Side by side)
   const sandbox = { page, dashboard: true, WIDE: { matches: wide }, CARDS: { heat: "heat-card", usage: "usage-panel", graph: "graph-card" },
     $: (id) => nodes[id], usageView: Object.assign(view, { firstChild: view.kids[0], querySelector: () => own }), renderSidebar: { picker: nodes.picker }, accounts: { pill: nodes.pill }, document: { querySelector: () => nodes.find }, };
   vm.runInNewContext(`${block}; placePill();`, sandbox);
