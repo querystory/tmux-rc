@@ -285,12 +285,16 @@ def test_apple_devices_get_a_declarative_push_that_ios_opens_itself(tmp_path, mo
     manager.subscribe(subscription("https://web.push.apple.com/Q2/no-origin"))
     payload = {"title": "Question", "body": "Ship it?", "tag": "block:%7", "url": "/m#pane=%257",
                "actions": [{"action": "answer:0", "title": "Yes"}], "nonce": "n"}
-    sender = object.__new__(push.PushSender)
-    for item in manager.store.subscriptions():
-        sender._deliver(item, payload, "test-key")
-        sender._deliver(item, {**payload, "chat": "card"}, "test-key")
-        # a quiet button refresh: Safari shows no buttons and iOS banners every push
-        sender._deliver(item, {**payload, "silent": True}, "test-key")
+    devices = manager.store.subscriptions()
+    sender = push.PushSender(Store(*devices))
+    try:  # a quiet button refresh skips Apple's relay: Safari shows no buttons, iOS banners all
+        bodies = (payload, {**payload, "chat": "card"}, {**payload, "silent": True})
+        delivered = [sender._deliver(item, body, "test-key") for item in devices for body in bodies]
+        recorded = [len(sender.delivered(item["endpoint"])) for item in devices]
+    finally:
+        sender.close()
+    assert delivered == [True, True, False, True, True, True, True, True, False]
+    assert recorded == [1, 2, 1]  # each push a tap may come back from, but a chat's
     declarative = {"web_push": 8030, "notification": {
         "title": "Question", "body": "Ship it?", "tag": "block:%7", "silent": False,
         "navigate": "https://app.example.org/m#pane=%257"}}
@@ -1329,13 +1333,13 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
     ask out on the next, while a background agent's output keeps the screen moving. The
     phone shows the same words either way: one push, whose buttons answer only off the
     screen they were read from."""
-    prompt = "Shall I water the ferns?"
+    prompt = "Shall I water the ferns?   "  # the terminal's padding, which the ask trims
     for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
         question = {"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
-                    **({"ask": prompt} if read % 2 else {})}
+                    **({"ask": prompt.strip()} if read % 2 else {})}
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
-    assert [p["body"] for p in rig.payloads] == [prompt]
+    assert [p["body"] for p in rig.payloads] == [prompt.strip()]
     _screen[0] = box(tapped)
     if tapped == "ls":  # the screen its buttons were read off
         assert rig.service.answer(rig.payloads[0]["nonce"], 0) == ("%1", "Yes")

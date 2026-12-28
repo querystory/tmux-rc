@@ -408,9 +408,10 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         # The body is the restatement: one that arrives late (a retried call) re-notifies.
         # An ask that only repeats the prompt is the same body, and the model drops and
         # restores such an ask between reads: hashed as itself, each read was a new ask.
+        # (A raw prompt keeps the terminal's padding, which the ask and the body trim.)
         # A menu approval's ask is what verifies it (evaluate): it always counts.
         "ask": question.get("ask") if question and (
-            question.get("ask") != question.get("prompt")
+            str(question.get("ask")).strip() != str(question.get("prompt")).strip()
             or (question.get("answer_style") == "menu" and is_approval(question))) else None,
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no
@@ -932,8 +933,8 @@ class PushManager:
             items = (question or {}).get("items") or []
             # str(): raw model fields are unvalidated, and one bad headline must not stall
             # every pane's notifications.
-            lines = [(question or {}).get("ask") or (question or {}).get(
-                "prompt") or pane.get("headline") or "Needs your attention", *items]
+            lines = [str((question or {}).get("ask") or (question or {}).get(
+                "prompt") or pane.get("headline") or "Needs your attention").strip(), *items]
             if (subject := (question or {}).get("subject")) and (
                     len("\n".join(map(str, lines))) + len(str(subject)) < PUSH_BODY_MAX):
                 lines.insert(1, subject)
