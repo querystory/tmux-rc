@@ -581,8 +581,8 @@ class _GeminiSession:
                 if sc:
                     if heard := sc.input_transcription:  # words, each to the end of the user's turn
                         if heard.text:  # or at a word's edge past a pause, if it marks no end
-                            now, edge = time.monotonic(), heard.text[:1].isspace() or not (
-                                last[-1:].isalnum())
+                            now, edge = time.monotonic(), heard.text[:1].isspace() or (
+                                last[-1:] in ".!?" and heard.text[:1].isupper())
                             fresh = fresh or (edge and now - said > PAUSE_SECONDS)
                             said, last = now, heard.text
                             yield Event("transcript", role="user", text=heard.text, new=fresh)

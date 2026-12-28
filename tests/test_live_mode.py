@@ -1774,14 +1774,16 @@ def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     meter.seen.update({2})
     call, _ = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
     assert call.args["text"].endswith(f'this week {hint}"')
-    meter.hear(f"{hint[:25]} but not Friday", new=True)  # captioned as speech, beside theirs
-    meter.seen.update({3})
-    _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
-    assert "say it again" in refused["reason"]
+    for n, caption in enumerate([f"{hint[:25]} but not Friday", f"not Friday {hint[:25]}"], 3):
+        meter.hear(caption, new=True)  # an update captioned as speech, beside theirs
+        meter.seen.add(n)
+        _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": f"u{n}"}),
+                                    _Watcher()))
+        assert "say it again" in refused["reason"]
     monkeypatch.setattr(L, "TALK_SECONDS", 0)
-    meter.spoke += 60  # still talking
+    meter.said[2:], meter.spoke = [], meter.spoke + 60  # no update captioned; still talking
     _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
-    assert refused["status"] == "rejected"
+    assert refused["reason"] == "the user is still talking; send later"
 
 
 def test_a_provider_drop_lets_the_call_it_made_finish_first(monkeypatch):
