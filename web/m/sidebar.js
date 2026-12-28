@@ -55,7 +55,7 @@ function groups(subset, query, sort, need = 0) { // need: Needs you's count, kep
     g.folds = query ? searched.fold : prefs.fold;
     g.open = !g.folds[g.id];
   }
-  return list.filter((g) => g.panes.length || query && g.count);
+  return list.filter((g) => g.panes.length || g.count); // a search keeps Needs you's heading
 }
 
 export function setupSidebar(ctx) {

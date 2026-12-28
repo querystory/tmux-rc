@@ -69,6 +69,7 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       const filtered = await docs();
       await page.fill("#search", "docs");
       await page.waitForFunction(([sel, n]) => [...document.querySelectorAll(sel)].filter((e) => e.textContent.includes("docs")).length > n, [rows, filtered]);
+      assert.ok(!(await visible(rows)).some((t) => t.includes("competitor scan")), "the filter's own row, missing the search, leaves");
       await page.fill("#search", "");
       await page.waitForFunction(([sel, n]) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent && e.textContent.includes("docs")).length === n, [rows, filtered]);
       await gemini();
