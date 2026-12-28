@@ -3650,7 +3650,8 @@ if _scratch_dir:
         found = await live.resume(session, app.state.watcher, {}, still=changed)
         if not (pane := found.get("pane_id")):
             refuse(409, found["reason"])
-        _audit(request, "scratch_resume_launch", pane, name[:120])  # its window, not yet its prompt
+        if found.get("status") == "opened":  # a window, not yet its prompt; not one found
+            _audit(request, "scratch_resume_launch", pane, name[:120])
         return {"waking": True}
 
     def _pins() -> Path:
