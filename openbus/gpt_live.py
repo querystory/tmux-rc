@@ -559,7 +559,9 @@ class Relayed(Session):
         super().__init__(ws, browser, watcher, meter)
         self.chat = chat
         self.dialog = []  # captions no request has taken: (start, role, words, landed, end)
-        self.reading = True  # not held up passing something to the phone, with captions waiting
+        # Silence counts only while captions are read: since when they have been, without being
+        # held up by a slow phone. Infinity while one is being passed on.
+        self.reading_since = 0.0
         self.taken = 0  # the clock up to which requests have been taken
 
     async def send_text(self, text, images=()):
@@ -589,9 +591,10 @@ class Relayed(Session):
 
     async def _incoming(self):
         async for raw in self.ws:
-            self.reading = False
+            since, began, self.reading_since = self.reading_since, time.monotonic(), math.inf
             yield raw
-            self.reading = True
+            now = time.monotonic()
+            self.reading_since = now if now - began > 0.1 else since
 
     def handed_off(self, event):
         # Without its place, whose words are whose can't be told from here on, so the call ends
@@ -609,8 +612,8 @@ class Relayed(Session):
         def settled():
             landed = [when for start, role, words, when, _ in self.dialog
                       if role == "user" and start < at and words.strip()]
-            quiet = min(time.monotonic(), deadline) - landed[-1] if landed else -1
-            return self.reading and quiet >= self.SETTLED_SECONDS
+            return landed and (min(time.monotonic(), deadline)
+                               - max(landed[-1], self.reading_since)) >= self.SETTLED_SECONDS
 
         deadline = time.monotonic() + live.HEARD_WAIT_SECONDS
         while not (whole := settled()):

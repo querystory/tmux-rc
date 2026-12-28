@@ -311,16 +311,23 @@ def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(
 def test_captions_join_as_said_and_a_stuck_phone_does_not_cut_them_short(monkeypatch):
     """A line breaks only at a pause the clock shows (half a path is not a line of its own),
     whatever the voice says in between; and quiet while the phone holds up reading isn't quiet."""
-    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 1.5)
     s = relayed(Client(), [{**heard(words, at=at), "end_ms": end} for words, at, end in (
         ("Read /tmp/pro", 0, 1700), ("ject/", 1700, None), ("report", 3700, 4000),
         ("Then stop", 9000, 9500))])
     s.ws.events.insert(3, {
         **heard("Sure.", at=9900), "type": "session.output_transcript.delta"})
-    s.SETTLED_SECONDS = 0
+    free, last, show = asyncio.Event(), asyncio.Event(), s.browser.send_json
+
+    class Trailing(Wire):
+        async def __aiter__(self):
+            async for raw in super().__aiter__():
+                if "Then stop" in raw:
+                    await last.wait()
+                yield raw
+    s.ws = Trailing(s.ws.events)
 
     async def go():
-        free, show = asyncio.Event(), s.browser.send_json
 
         async def stuck(message):
             await free.wait()
@@ -329,9 +336,11 @@ def test_captions_join_as_said_and_a_stuck_phone_does_not_cut_them_short(monkeyp
         receiver = asyncio.create_task(s.receive())
         await asyncio.sleep(0.05)
         request = asyncio.create_task(s._request(9800))
-        await asyncio.sleep(0.05)
-        assert not request.done()  # one caption in, the rest behind the phone
+        await asyncio.sleep(0.6)
         free.set()
+        await asyncio.sleep(0.2)
+        assert not request.done()  # its last words may still be behind the phone, and are
+        last.set()
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await receiver
         return await request
