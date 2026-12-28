@@ -3,6 +3,7 @@ CORPUS integrity, with NO Vertex calls (stub llm_fns), so `make test` / CI prote
 harness itself without needing credentials or network. The live model runs are the
 harness's job; these tests keep its plumbing honest."""
 
+import json
 import multiprocessing
 import os
 import sys
@@ -16,8 +17,10 @@ from openbus.agents import AGENTS
 from research.eval import __main__ as cli
 from research.eval.harness import (
     _JUDGE_SYSTEM,
+    _SUMMARY_JUDGE_SYSTEM,
     Sample,
     evaluate,
+    judge_freetext,
     load_corpus,
     score_structured,
 )
@@ -471,6 +474,18 @@ def test_a_sample_without_summary_language_keeps_the_judge_prompt():
         judge,
     )
     assert seen == [_JUDGE_SYSTEM]
+
+
+def test_a_bootstrap_sample_grades_its_summary_alone():
+    seen = []
+    sample = Sample(name="t", description="", current_command="codex", capture="x",
+                    expected={"summary": "the build broke"}, bootstrap=True)
+    ok, _ = judge_freetext(sample, {"summary": "the user was angry"},
+                           lambda system, text: seen.append((system, json.loads(text)))
+                           or {"verdict": "FAIL"})
+    assert not ok and seen == [(_SUMMARY_JUDGE_SYSTEM, {
+        "screen": "x", "expected_summary": "the build broke",
+        "candidate_summary": "the user was angry"})]
 
 
 def test_a_translated_question_fails_the_pinned_prompt():

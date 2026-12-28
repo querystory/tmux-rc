@@ -141,9 +141,9 @@ as the expected one: the same situation in another language fails, and a differe
 writing system is rejected even if the judge would pass it on meaning.
 
 A sample with `"bootstrap": true` runs the session-summary read (`classify.bootstrap`,
-`openbus/bootstrap_prompt.txt`) instead of the parser, and its expected `summary` is
-judged the same way: the same story of the work, failing on any mention of the
-user's mood or tone or a quote of what they said.
+`openbus/bootstrap_prompt.txt`) instead of the parser. The judge then grades only its
+`summary`, in a call of its own: the same story of the work as the expected one, failing
+on any mention of the user's mood or tone or a quote of what they said.
 
 **A sample PASSES only if structured matches AND the judge agrees.** Both columns show
 in the table, so a failure tells you which half broke — a structured drift (a badge

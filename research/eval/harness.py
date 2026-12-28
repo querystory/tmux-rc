@@ -400,13 +400,22 @@ _JUDGE_SYSTEM = (
     "names, claim no effect the command does not have (a 'Latest blocked action' note "
     "is about an earlier action, not this one), and contain no command text, flags or "
     "tool name. Missing or empty fails. "
-    "When expected_summary is provided, ALSO judge candidate_summary, the session's "
-    "handoff note: it must tell the same story of the work as expected_summary (the "
-    "problem, what was found, what was done or is under way). Fail it if it is missing, "
-    "if it mentions the user's mood, frustration or tone in any words, or if it quotes "
-    "or restates what the user said instead of the task. "
     "Reply with compact JSON only: "
     '{"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
+)
+
+# A bootstrap sample grades only its summary, alone: folded into the headline question
+# above, a lenient headline grader passed summaries that opened on the user's mood.
+_SUMMARY_JUDGE_SYSTEM = (
+    "You are a strict grader of a session summary: a handoff note about a terminal "
+    "coding session. You are given the SCREEN, the EXPECTED summary (blessed by a "
+    "human) and the CANDIDATE summary. PASS only if the candidate tells the same story "
+    "of the work as the expected one (the problem, what was found, what was done or is "
+    "under way; wording may differ) AND describes the work and the system, not the "
+    "user. FAIL if it is missing, if it says anything about the user's mood, feelings, "
+    "frustration or tone in any words (e.g. 'the user was frustrated', 'the user was "
+    "experiencing'), or if it quotes or restates what the user said. "
+    'Reply with compact JSON only: {"verdict":"PASS"|"FAIL","reason":"<one short line>"}.'
 )
 
 # Inserted into the headline question for a sample that sets summary_language. Wording
@@ -467,6 +476,11 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
     """Second opinion on the prose. Returns (passed, reason). `llm_fn(system, text)`
     returns the judge's parsed JSON dict; a malformed/None reply is treated as a FAIL
     (visible, not silently swallowed) with the reason noting it."""
+    if sample.bootstrap:
+        reply = llm_fn(_SUMMARY_JUDGE_SYSTEM, json.dumps({
+            "screen": sample.capture, "expected_summary": sample.expected["summary"],
+            "candidate_summary": candidate.get("summary")}, ensure_ascii=False))
+        return _verdict(reply)
     fields = {
         "screen": sample.capture,
         "expected_headline": sample.expected.get("headline"),
@@ -477,15 +491,16 @@ def judge_freetext(sample: Sample, candidate: dict, llm_fn) -> tuple[bool, str]:
         got_q = candidate.get("question")
         fields["expected_ask"] = want_q["ask"]
         fields["candidate_ask"] = got_q.get("ask") if isinstance(got_q, dict) else None
-    if sample.expected.get("summary"):
-        fields["expected_summary"] = sample.expected["summary"]
-        fields["candidate_summary"] = candidate.get("summary")
     payload = json.dumps(fields, ensure_ascii=False)
     reply = llm_fn(_judge_system(sample), payload)
     # After the judge, so its prompt is the one a live run sends, and a meaning-only
     # PASS still cannot accept another writing system.
     if _headline_language_rejected(sample, candidate):
         return False, "headline is not in the same language as the expected headline"
+    return _verdict(reply)
+
+
+def _verdict(reply: object) -> tuple[bool, str]:
     if not isinstance(reply, dict) or reply.get("verdict") not in ("PASS", "FAIL"):
         return False, f"judge returned no verdict: {str(reply)[:80]}"
     return reply["verdict"] == "PASS", str(reply.get("reason", ""))[:120]
