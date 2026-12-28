@@ -291,6 +291,7 @@ def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
     bucket.generation, bucket.now = 2, bucket.now + 3600
     assert bucket.export.title("example-org/garden", 1)["title"] == "Bed"
     assert "github_prs.csv" in bucket.copied[1:]  # it was read again, and failed
+    assert not bucket.export.disowns("example-org/garden", 2 + pr_export.AHEAD)  # from before
 
 
 def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
