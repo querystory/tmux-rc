@@ -806,9 +806,12 @@ def test_a_scratch_page_says_how_old_it_is(tmp_path):
     for page in pages:
         assert send("GET", f"/scratch/{page}").is_success
         assert float(through.dive.dated[f"/scratch/{page}"]) == made
+    assert send("GET", "/scratch/peas/?seen=1").headers["content-type"] == "image/gif"
+    (tmp_path / "404.html").write_text("Gone")
     (tmp_path / "beans/index.html").unlink()  # and none for what is there no more
     assert send("GET", "/scratch/beans/").status_code == 404
     assert not through.dive.dated["/scratch/beans/"]
+    assert through.dive.dated["/scratch/peas/"]
     dive = D.Dive(None, "America/New_York")
     assert dive.day(made) == "Tuesday, November 14, 2023, 5:13 PM"
     dive.zone = "Nowhere/None"

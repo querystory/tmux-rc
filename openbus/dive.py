@@ -159,8 +159,9 @@ class Gate:
         async def noted(message):
             nonlocal status, reply
             status = message.get("status", status)
-            if "headers" in message:  # what is served now, or that nothing is
-                dive.dated[path] = dict(message["headers"]).get(scratch_markdown.CHANGED)
+            changed = dict(message.get("headers", ())).get(scratch_markdown.CHANGED)
+            if status != 200 or changed:  # its page's own look for news has none, and clears none
+                dive.dated[path] = changed if status == 200 else None
             if verdict != "read":
                 reply += message.get("body", b"")
             await send(message)
