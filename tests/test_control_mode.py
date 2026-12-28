@@ -112,21 +112,37 @@ def test_watches_nothing_while_leaving_would_change_anything(private_tmux, optio
             t.wait()
 
 
-def test_a_failed_attach_lets_every_client_go(private_tmux, monkeypatch):
-    private_tmux("-s", "old", "cat")
-    private_tmux("-s", "new", "cat")
+def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tmux, monkeypatch):
+    for name in ("a", "b", "c"):
+        private_tmux("-s", name, "cat")
+        time.sleep(0.01)
     real = tmux.control_client
-    newest = tmux.run("display-message", "-p", "#{session_id}")
+    middle = tmux.run("display-message", "-p", "-t", "b", "#{session_id}")
     monkeypatch.setattr(tmux, "control_client", lambda sid: real(
-        "$999" if sid == newest else sid))  # attached last, and refused
+        "$999" if sid == middle else sid))  # attached after "a", and refused
     c = control.Control(lambda: None)
     try:
         c.watch(tmux.list_panes())
         until(lambda: _clients() == 0)
         assert not c.live
+        assert tmux.run("display-message", "-p", "#{session_name}") == "c"
         monkeypatch.setattr(tmux, "control_client", real)
         c.watch(tmux.list_panes())  # tried again only after RETRY_SECONDS
         assert _clients() == 0
+    finally:
+        c.close()
+
+
+def test_no_pane_to_read_lets_go_even_when_tmux_does_not_answer(private_tmux, monkeypatch):
+    private_tmux("-s", "s", "cat")
+    c = control.Control(lambda: None)
+    try:
+        c.watch(tmux.list_panes())
+        assert _clients() == 1
+        monkeypatch.setattr(tmux, "run", lambda *a: (_ for _ in ()).throw(
+            subprocess.CalledProcessError(124, "tmux")))
+        c.watch([])
+        until(lambda: tmux._run(["list-clients"]) == "")
     finally:
         c.close()
 

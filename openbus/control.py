@@ -70,6 +70,9 @@ class Control:
         the most recently used session's. So clients attach least recently used first and
         tmux's own pick last (session activity has whole-second resolution), and any that
         fails to attach lets all go for RETRY_SECONDS."""
+        if not panes:  # nothing to read, whatever tmux would answer now
+            self._release()
+            return
         fmt = ("#{session_activity}\t#{destroy-unattached} #{detach-on-destroy} "
                "#{exit-unattached}\t#{session_id}\t#{session_name}")
         try:
@@ -79,7 +82,7 @@ class Control:
             return
         listed = [r.split("\t", 3) for r in rows]
         used = {sid: int(at) for at, _, sid, _ in listed}
-        ok = bool(panes) and time.time() >= self._until and all(
+        ok = time.time() >= self._until and all(
             _harmless(*ends.split()) for _, ends, _, _ in listed)
         alive = {p.id for p in panes}
         with self._lock:  # brief: close() never waits on tmux
@@ -93,24 +96,32 @@ class Control:
                     self._detach(self._clients.pop(sid))
             wanted = [sid for sid in used if ok and sid not in self._clients]
         for sid in sorted(wanted, key=lambda s: (s == picked, used[s])):
-            with self._lock:  # never one started after close()
-                if self._closed:
-                    return
-                try:
-                    c = self._clients[sid] = _Client(sid)
-                except OSError:
-                    logger.warning("could not start a tmux control client", exc_info=True)
-                    c = None
-            if c:
-                threading.Thread(target=self._read, args=(c,), daemon=True, name="control").start()
-            # One at a time: two attaching at once land in either order.
-            if not (c and c.settled.wait(ATTACH_SECONDS) and c.live):
+            if not self._attach(sid):
                 self._until = time.time() + RETRY_SECONDS
-                with self._lock:
-                    for other in self._clients.values():
-                        self._detach(other)
-                    self._clients.clear()
+                if sid != picked and picked in used:  # put tmux's pick back in front
+                    self._attach(picked)
+                self._release()
                 return
+
+    def _attach(self, sid: str) -> bool:
+        """Attach a client to `sid` and wait for it: two attaching at once land in either
+        order. Whether it is reporting."""
+        with self._lock:  # never one started after close()
+            if self._closed:
+                return False
+            try:
+                c = self._clients[sid] = _Client(sid)
+            except OSError:
+                logger.warning("could not start a tmux control client", exc_info=True)
+                return False
+        threading.Thread(target=self._read, args=(c,), daemon=True, name="control").start()
+        return c.settled.wait(ATTACH_SECONDS) and bool(c.live)
+
+    def _release(self) -> None:
+        with self._lock:
+            for c in self._clients.values():
+                self._detach(c)
+            self._clients.clear()
 
     def silent_since(self, session: str, pane_id: str, at: float) -> bool | None:
         """Whether `pane_id` has printed nothing since `at` (wall time), or None when no client
@@ -124,9 +135,7 @@ class Control:
     def close(self) -> None:
         with self._lock:
             self._closed = True
-            for c in self._clients.values():
-                self._detach(c)
-            self._clients.clear()
+        self._release()
         self._focus.set()
 
     def _read(self, c: _Client) -> None:
