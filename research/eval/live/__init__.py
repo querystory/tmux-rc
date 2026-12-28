@@ -104,6 +104,7 @@ class Trace:
     audits: list[dict] = field(default_factory=list)
     snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours, until) each one
     turn: int = 0
+    started: float = field(default_factory=time.time)  # "tomorrow" is reckoned from here
     owners: dict[str, int] = field(default_factory=dict)  # card id -> its turn, across sockets
 
     def of(self, kind: str, turn: int | None = None) -> list[dict]:
@@ -360,9 +361,10 @@ def cases() -> list[dict]:
 
 def snoozed(turn: dict, trace: Trace, n: int) -> list[tuple]:
     """Turn n's snoozes as (pane, hours), or, where the turn asks for a time of day, (pane,
-    its local end as days from today and "HH:MM": "+1 09:00" is 9 tomorrow)."""
+    its local end as days from the replay's start and "HH:MM": "+1 09:00" is 9 tomorrow)."""
     clock = lambda p, u: isinstance(turn.get("snoozes", {}).get(p), str) and u  # noqa: E731
-    day = lambda u: (date(*time.localtime(u)[:3]) - date(*time.localtime()[:3])).days  # noqa: E731
+    start = date(*time.localtime(trace.started)[:3])
+    day = lambda u: (date(*time.localtime(u)[:3]) - start).days  # noqa: E731
     return [(p, f"+{day(u)} " + time.strftime("%H:%M", time.localtime(u)) if clock(p, u) else h)
             for t, p, h, u in trace.snoozes if t == n]
 

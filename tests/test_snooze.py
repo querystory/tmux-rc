@@ -707,8 +707,9 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     assert w.states[0]["snooze"]["until"] == pytest.approx(
         time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M")), abs=0.01)
     for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
-                         ({"pane_id": "%4", "until": "9 tomorrow"}, "not an ISO date"),
-                         ({"pane_id": "%4", "until": ""}, "not an ISO date"),
+                         ({"pane_id": "%4", "until": "9 tomorrow"}, "not a local date"),
+                         ({"pane_id": "%4", "until": ""}, "not a local date"),
+                         ({"pane_id": "%4", "until": at[:10]}, "not a local date"),
                          ({"pane_id": "%4", "until": "2001-01-01T09:00"}, "within 30 days"),
                          ({"pane_id": "%9"}, "pane not found"),
                          ({"pane_id": "%4", "hours": -1}, "within 30 days"),

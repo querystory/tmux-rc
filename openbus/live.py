@@ -1276,11 +1276,15 @@ def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
             or not (until is None or isinstance(until, str))):
         return {"status": "rejected", "reason": "malformed call"}
     if until is not None:  # a local clock time ("until 9 tomorrow"), kept exactly
-        try:
-            end = datetime.fromisoformat(until)
-            end = (end if end.tzinfo else end.astimezone()).timestamp()
+        try:  # with a time of day, and one the local clock shows (not lost to a DST jump)
+            at = datetime.fromisoformat(until)
+            end = (at if at.tzinfo else at.astimezone()).timestamp()
+            shown = bool(at.tzinfo) or time.localtime(end)[:6] == at.timetuple()[:6]
         except (ValueError, OverflowError, OSError):
-            return {"status": "rejected", "reason": "until is not an ISO date and time"}
+            shown = False
+        if not shown or len(until.strip()) <= 10:
+            return {"status": "rejected", "reason": "until is not a local date and time of day "
+                    "the clock shows; ask the user"}
         hours = (end - time.time()) / 3600
     if hours is not None and not 0 < hours <= MAX_SNOOZE_SECONDS / 3600:
         return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
