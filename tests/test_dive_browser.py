@@ -197,6 +197,11 @@ async def main():
         held = await d.run([again, {"do": "click", "name": "Send message"}])
         assert "tapped Cancel" in held["reason"], held
         assert "openbus/dive.py, and" in out["cards"].pop()
+        # Words that follow it are a line of their own, to pass on alone; the rest of one is not.
+        await d.run([{**again, "told": "tell refunds"}])
+        d.heard("User", " then rest", new=False)
+        assert [words for _, words in d.spoken[-2:]] == [
+            "tell refunds to see openbus/dive.py, and could it be shorter", " then rest"]
         await d.run([{"do": "type", "ref": box, "text": ""}])
         # A Send that sends nothing, as when the app finds why not, is told.
         await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
