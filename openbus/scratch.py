@@ -882,7 +882,8 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     bind), whether that pane is `sure`, and `state` (progress), which only a pending one
     shows. Returns the panes by id. An author not known yet is searched for in the
     background, for the next load, unless `wait` (_writers). `known` is what _locate already
-    said of some sessions, failures too, which are not asked for again."""
+    said of the sessions to ask about: no other is asked for (one found since joins at the
+    next load)."""
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
@@ -899,8 +900,8 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     account = {p: a for a in profiles for p in a.get("panes", [])}
     searching = _writers(listed, wait=wait)
     ids = sorted({i["session_id"] for i in listed if i["session_id"]})
-    known = known or {}
-    known = known | _locate([sid for sid in ids if sid not in known], pane_of)
+    if known is None:
+        known = _locate(ids, pane_of)
     running = {sid: hit[0] for sid, hit in known.items() if hit}
     open_in = {sid: hit[1] for sid, hit in known.items() if hit}
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
@@ -994,26 +995,33 @@ def _read_all(root: Path, names) -> list[dict]:
 def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pane_of) -> list[dict]:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve), so one made before a
-    restore still finds the session in its new pane. Only the folders that may be its are
-    read (makers): those naming the pane, being updated (its reviser is known only in
-    memory), or with no author saved, for resolve to search, then those moved to it or whose
-    saved author runs in it. Reading every folder took seconds on a busy daemon, and an
-    author search is never waited on: a page it finds joins at the next ask."""
-    try:
-        claims = makers(root)
-    except OSError:  # scratch unmounted or unreadable: none, not a 500
-        claims = []
-    first = {c["name"] for c in claims if c["pane"] == pane or c["updating"] or not c["session"]}
-    listed = _read_all(root, first)
-    # One scan, which can take seconds to fail, for every session resolve will ask about:
-    # each read page's writer as resolve takes it (_writers), and the rest's saved authors.
+    restore still finds the session in its new pane. Every folder when the watcher holds
+    them in memory; else only those that may be its are read (makers): those naming the
+    pane, being updated (its reviser is known only in memory), or with no author saved, for
+    resolve to search, then those moved to it or whose saved author runs in it. Reading
+    every folder took seconds on a busy daemon, and an author search is never waited on: a
+    page it finds joins at the next ask. One scan, which can take seconds to fail, asks
+    where every session resolve will use runs: each read page's writer as resolve takes it
+    (_writers), and the unread ones' saved authors."""
     noted = dict(_found)
-    known = _locate(sorted(({i["session_id"] or noted.get(_key(i)) for i in listed}
-                            | {c["session"] for c in claims if c["name"] not in first})
-                           - {None}), pane_of)
-    moved = {n for n, p in _bound(states).items() if p == pane}  # after the scan, as resolve
-    listed += _read_all(root, {c["name"] for c in claims if c["name"] not in first and (
-        c["name"] in moved or (known.get(c["session"]) or ((), None))[1] == pane)})
+    writers = lambda listed: {i["session_id"] or noted.get(_key(i)) for i in listed}  # noqa: E731
+    idx = _active_index(root)
+    if (listed := idx and idx.try_listing()) is not None:
+        listed = list(listed)
+        known = _locate(sorted(writers(listed) - {None}), pane_of)
+    else:
+        try:
+            claims = makers(root)
+        except OSError:  # scratch unmounted or unreadable: none, not a 500
+            claims = []
+        first = {c["name"] for c in claims
+                 if c["pane"] == pane or c["updating"] or not c["session"]}
+        listed = _read_all(root, first)
+        known = _locate(sorted((writers(listed) | {
+            c["session"] for c in claims if c["name"] not in first}) - {None}), pane_of)
+        moved = {n for n, p in _bound(states).items() if p == pane}  # after the scan, as resolve
+        listed += _read_all(root, {c["name"] for c in claims if c["name"] not in first and (
+            c["name"] in moved or (known.get(c["session"]) or ((), None))[1] == pane)})
     listed.sort(key=lambda i: (-i["updated"], i["name"]))
     resolve(listed, states, profiles, pane_of, known=known)
     return [thumbed(i) for i in listed if i["pane"] == pane]

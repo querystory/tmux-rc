@@ -9,6 +9,7 @@ import threading
 import time
 from html import unescape
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -898,8 +899,17 @@ def test_a_panes_pages_ask_once_where_sessions_run(tmp_path, monkeypatch, fails)
                         "s4")
     states = [{"pane_id": "%9", "session": "s", "window_name": "w"}]
     made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
-    assert [m["href"] for m in made] == ["rebuilt/"] * (not fails) + ["mine/", "revised/"]
+    hrefs = ["rebuilt/"] * (not fails) + ["mine/", "revised/"]
+    assert [m["href"] for m in made] == hrefs
     assert asked == [["s1", "s2", "s4"]]
+    # With the watcher's listing in memory, every folder is taken from it, none read again.
+    listing = scratch.items(tmp_path, fresh=True)
+    monkeypatch.setattr(scratch, "_active_index", lambda _root: SimpleNamespace(
+        try_listing=lambda: listing))
+    monkeypatch.setattr(scratch, "makers", None)
+    made = scratch.made_by(tmp_path, "%9", states, [], lambda e: e["running"]["tmux_pane"])
+    assert [m["href"] for m in made] == hrefs
+    assert asked[1:] == [["s1", "s2", "s4"]]
 
 
 def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
