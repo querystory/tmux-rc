@@ -305,6 +305,9 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     # Opt-in: the exact line the prompt must quote, when one line on screen is the ask.
     if (want_p := want_q.get("prompt_is")) is not None and prompt.strip() != want_p:
         diffs.append(f"question.prompt: got {prompt!r} want {want_p!r}")
+    # Opt-in: the pick's exact label, where the judge would accept a shorter one ("A").
+    if (want_l := want_q.get("pick_is")) is not None and got_q.get("pick") != want_l:
+        diffs.append(f"question.pick: got {got_q.get('pick')!r} want {want_l!r}")
     # Opt-in: the question as the phone prints it (its ask, else its prompt), away from the
     # screen: words it must carry, and words neither it nor a reply pill (above) may (a bare row
     # number says nothing there).

@@ -1879,6 +1879,34 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
     assert result["question"]["pick"] == "Tall card"
 
 
+@pytest.mark.parametrize(("options", "offers", "pick", "said", "want"), [
+    (["Build A", "Build B"], [], "build a", None, "Build A"),  # the parse's own label
+    (["Prod", "prod"], [], "prod", None, "prod"),  # two replies that differ only by case
+    (["Wait"], ["push"], "push", None, "push --tags origin"),  # the offer as the card shows it
+    ([], ["push"], "ship", {"options": [], "pick": "push"}, "push --tags origin"),
+    # A reply keeps its own words beside a code block that starts with them.
+    ([], [], "run it", {"options": ["Yes, run it", "No"], "pick": "Yes, run it "}, "Yes, run it"),
+    # The offer a reply says again goes, and the reply keeps the pick; no reply, no pick.
+    ([], ["merge it"], "merge it", {"options": ["Yes, merge it", "No"], "offers": [],
+                                    "pick": "Yes, merge it"}, "Yes, merge it"),
+    ([], ["merge it"], "merge it", {"options": ["Yes, merge it", "No"], "offers": [],
+                                    "pick": "merge it"}, None),
+])
+def test_a_pick_is_the_exact_text_of_an_answer_left_on_the_card(
+        replies, options, offers, pick, said, want):
+    make, _ = replies
+    asked = "What next? You can say push or merge it."
+    result = classify(
+        _pane("claude"), _auto_screen(asked), _llm({"tool": "claude", "offers": offers,
+            "question": {"prompt": asked, "answer_style": "text", "options": options,
+                         "pick": pick}}),
+        reply="```\npush --tags origin\n```\n\n```\nYes, run it tomorrow\n```",
+        replies_fn=make(said))
+    assert result["question"].get("pick") == want
+    if want:
+        assert want in [*result["question"].get("options", []), *result.get("offers", [])]
+
+
 def test_a_text_questions_ask_is_what_the_phone_prints_and_what_buttons_answer(replies):
     """The prompt is the on-screen quote; the ask words it for a phone with no screen in
     view, and the reply buttons are written for the ask."""

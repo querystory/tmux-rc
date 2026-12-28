@@ -1241,6 +1241,19 @@ def _from_reply(offer: str, reply: str | None) -> str:
     return offer
 
 
+def _named_answer(pick: object, replies: list, offers: dict[str, str]) -> str | None:
+    """The card's own text for the answer `pick` names: a reply, else an offer (`offers`: as
+    the screen shows each -> as the card does). Case decides only between replies that differ
+    by it: the card draws an offer that differs from a reply by case alone as that reply. A
+    `! command` is its own offer's to send, never a pick."""
+    if not isinstance(pick, str) or not (pick := pick.strip()) or pick.startswith("!"):
+        return None
+    said = [r for r in replies if isinstance(r, str)]
+    return next((r for r in said if r.strip() == pick), None) or next(
+        (r for r in said if r.strip().casefold() == pick.casefold()), None) or next(
+        (o for seen, o in offers.items() if pick in (seen, o)), None)
+
+
 def _fold_sends(result: dict) -> None:
     """What to send is the model's call: the text it gives copyables to send here leads
     its offers, so a corrective re-read replaces both together."""
@@ -1519,8 +1532,10 @@ def classify(  # noqa: PLR0913
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)
-    if offers := [] if blocked else [o for o in offers if o not in ran]:
-        result["offers"] = list(dict.fromkeys(_from_reply(offer, reply) for offer in offers))
+    offers = [] if blocked else [o for o in offers if o not in ran]
+    on_card = {o: _from_reply(o, reply) for o in offers}
+    if offers:
+        result["offers"] = list(dict.fromkeys(on_card.values()))
     # An agent's text question the model gave no replies for gets its buttons from their own
     # call; not a shell's (its program reads its own input, "y" rather than "Yes"), nor a
     # handed-over `! command`, whose Send it runs it ("Yes" typed back runs nothing).
@@ -1531,15 +1546,14 @@ def classify(  # noqa: PLR0913
             and (asked := _question_prompt(question))):
         # Buttons for the question as the phone prints it, so they read alone as it does. It
         # sees the offers as the screen shows them, never a transcript's longer text.
-        options, kept, picked = _reply_options(
+        options, kept, question["pick"] = _reply_options(
             _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn, offers,
             _card_line(question.get("pick"), ASK_MAX))
-        question["pick"] = _from_reply(picked, reply)  # an offer's pick, as the card shows it
         if options:
             question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field
-            repeated = ({_from_reply(o, reply) for o in offers if o not in kept}
-                        - {_from_reply(o, reply) for o in kept})
+            repeated = ({on_card[o] for o in offers if o not in kept}
+                        - {on_card[o] for o in kept})
     if result.get("tool") == "claude" and _tabbed_panel_open(visible):
         # Authoritative over the model, a failed parse included: the screen is a settings
         # panel, so nothing is asked. Only a turn the model saw still running stays running
@@ -1824,9 +1838,9 @@ def classify(  # noqa: PLR0913
         rows = shown.get("options") if isinstance(shown.get("options"), list) else []
         free = shown.get("free_text")
         answers = [r for i, r in enumerate(rows) if i != free or isinstance(free, bool)]
-        if isinstance(pick, str) and not pick.startswith("!") and pick in [
-                *answers, *result.get("offers", ())]:
-            shown["pick"] = pick
+        left = {o: c for o, c in on_card.items() if c in result.get("offers", ())}
+        if named := _named_answer(pick, answers, left):
+            shown["pick"] = named
     _ground_fresh(result, text, visible)
     result["pane_id"] = pane.id
     # Prefer the agent's own session name (read from the pane by the LLM, e.g.

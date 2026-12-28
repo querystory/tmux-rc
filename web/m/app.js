@@ -2207,9 +2207,9 @@ function answerOptions(question, pane) {
   const options = (Array.isArray(question?.options) ? question.options : []).map((option, index) => ({ option, index })).filter(({ option, index }) => typeof option === "string" && option.trim() && index !== question.free_text);
   // An ask the agent could decide itself also offers Your call (docs/design/ask-kinds.md).
   if (question?.kind === "other") options.push({ option: YOUR_CALL, label: "Your call", index: -1 });
-  // The agent's pick, always one of these answers (classify.py), leads.
+  // The agent's pick, always the exact text of one of these answers (classify.py), leads.
   return [...options, ...offersOf(pane).filter((o) => !isCommand(o) && !options.some((x) => same(x.option, o))).map((option) => ({ option, index: -1, offer: true }))]
-    .map((o) => ({ ...o, pick: !!pick && !o.label && same(o.option, pick) })).sort((a, b) => b.pick - a.pick);
+    .map((o) => ({ ...o, pick: !!pick && !o.label && o.option === pick })).sort((a, b) => b.pick - a.pick);
 }
 const isCommand = (offer) => offer.startsWith("! ");
 // What makes a question the same ask: its prompt, context, items and subject, and its options unless

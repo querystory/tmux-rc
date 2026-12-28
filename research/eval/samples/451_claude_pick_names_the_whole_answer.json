@@ -9,7 +9,8 @@
     "question": {
       "answer_style": "text",
       "kind": "taste",
-      "pick": "Build A"
+      "pick": "Build A",
+      "pick_is": "Build A"
     },
     "headline": "Asking whether offline mode should be Build A or Build B; recommends A",
     "buttons_at_most": 2
