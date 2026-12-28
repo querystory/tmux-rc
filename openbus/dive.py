@@ -750,26 +750,29 @@ class Dive:
             raise StepError(str(e)) from None
 
     def _pick(self, said: object, told: str) -> None:
-        """Whether the user picked the agent on screen for their words from this line on. If not,
-        the step stops: they are to be asked. After that a card asks, if they still did not."""
+        """Whether the user picked the agent on screen for their words from this line on: by its
+        name, or in reply to being asked about it, as the step is stopped for if they did not. A
+        card asks when that was not settled either."""
         pane = (self._showing() or [""])[0]
         known, spoken = self._pane(pane) or {"pane_id": pane}, self.speech()
+        name, reply, asked = self.name(known), "", False
+        for who, words in itertools.takewhile(lambda line: line[0], reversed(self.past)):
+            if asked := who != "User" and "?" in words and _names(name, words):
+                break
+            reply = f"{words}\n{reply}" if who == "User" else reply
         # In this message, and since the last one: what picked an agent then does not now. Nor does
         # a quote alone: a guess comes with the words it was guessed from.
         since = spoken[self.passed[self.passed[1] < len(spoken)]:]
-        # The voice may speak of an agent in passing: its word counts where it asks.
-        asked = (words for who, words in itertools.takewhile(
-            lambda line: line[0], reversed(self.past)) if who != "User" and "?" in words)
-        self.told_to = all(_quotes(told, words) for words in (self.relay(said), since)) and any(
-            _names(self.name(known), words) for words in (since, *asked))
+        offered = self.offered[0] == pane and self.offered[1] < len(spoken)
+        self.told_to = all(_quotes(told, words) for words in (self.relay(said), since)) and (
+            _names(name, since) or (asked and offered and _quotes(told, reply)))
         if self.told_to:
             self.offered = "", 0
-        elif known.get("tool") in AGENTS and (  # a shell's always gets a card
-                self.offered[0] != pane or self.offered[1] == len(spoken)):
+        elif known.get("tool") in AGENTS and not (asked or offered):  # a shell's gets a card
             self.offered = pane, len(spoken)
             raise RefusedError(
                 f"nothing was typed: `told` does not show that the user said to tell "
-                f"{self.name(known)}. If they did, quote that as `told`. If not, stop here and ask "
+                f"{name}. If they did, quote that as `told`. If not, stop here and ask "
                 "them whether to, by its name: their yes, quoted so, sends it")
 
     def already(self, same: int, again: str) -> str:
@@ -965,7 +968,7 @@ class Dive:
             return {"status": "stopped" if why else "ok", "steps_done": done,
                     # Let through and done by tmux-rc: 0 after a send means it did not go.
                     "requests_done": saved,
-                    **({"reason": str(why)[:600]} if why else {}),
+                    **({"reason": str(why)[:1200]} if why else {}),
                     **({"next": "Choose from the screen as it is now, or take another way there",
                         "screen": self.screen} if isinstance(why, RefusedError) else {})}
 
@@ -995,13 +998,10 @@ class Dive:
             return True, 0, None
         # What the step asked of the daemon, before anything that builds on it.
         ended, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
-        up = {end: card for card, _, end in self.cards.values() if end in waiting}
-        if up and self.say:
+        if self.say and any(end in waiting for *_, end in self.cards.values()):
             # Said here, not from the step's result: that is spoken seconds later, when the user
             # may have tapped. The step waits on for what became of it.
-            self.announced |= up.keys()
-            self._soon(self.say("Waiting for the user to tap Allow, for "
-                                + "; ".join(map(_carried, up.values()))))
+            self._soon(self._announce(waiting))
             either = [asyncio.ensure_future(asyncio.wait(held)),
                       asyncio.ensure_future(self.wanted.wait())]
             try:
@@ -1019,6 +1019,14 @@ class Dive:
         carded = any(end in waiting for *_, end in self.cards.values())
         return True, sent, ("waiting for the user to tap Allow or Cancel; what is on the card "
                             "is not done yet" if carded else "tmux-rc is still doing it")
+
+    async def _announce(self, ends: set[asyncio.Future]) -> None:
+        up = {end: card for card, answer, end in self.cards.values()
+              if end in ends and not answer.done()}
+        if up:
+            self.announced |= up.keys()
+            await self.say("Waiting for the user to tap Allow, for "
+                           + "; ".join(map(_carried, up.values())))
 
     async def _settle(self) -> None:
         await asyncio.sleep(0.03)  # a click's navigation starts

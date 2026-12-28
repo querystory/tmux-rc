@@ -591,11 +591,15 @@ def test_only_an_agent_they_named_is_written_to_without_asking():
                  ("User", "Yes, do that.")) == "go"
     assert picks(bot, "tell it", ("", "Done: it went"), ("User", "Also tell it why")) == "ask"
     assert picks(bot, "Yes", ("Voice", "Shall I pass it on?"), ("User", "Yes.")) == "tap"
-    for passing, to in (("The changelog bot read it.", "ask"), ("Is it the changelog bot?", "go")):
+    # A question that names it is an offer only once the step was stopped to make one.
+    for passing, first, then in (("The changelog bot read it. Anything else?", "tap", "tap"),
+                                 ("Is the bot fine?", "ask", "tap")):
         dive.past.append(["", "Done: it went"])
         dive.passed = dive.passed[1], len(dive.speech())
         dive.offered = "", 0
-        assert picks(bot, "shorten", ("Voice", passing), ("User", "Could you shorten it?")) == to
+        assert picks(bot, "shorten", ("Voice", passing), (
+            "User", "Could you shorten it?")) == first
+        assert picks(bot, "shorten it", ("User", "I mean shorten it")) == then
     assert picks("lint autofix ci", "tell Lint-Autofix", (
         "User", "Tell Lint-Autofix to go on")) == "go"
     assert picks("move it to the end", "", ("User", "Put it to the end")) == "ask"

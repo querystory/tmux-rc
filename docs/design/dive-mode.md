@@ -49,16 +49,17 @@ their pull requests: given room for a sentence, the model wrote orders there the
 /commands take one, with the user's Allow. The phone lists each message as it went. All this is in
 one place that Live mode can use too.
 
-The user talks to Dive, not to the agents. "Can you look into" and "summarize" are Dive's to
-answer. For work only an agent can do, with none named, it asks which one to tell. The prompt alone
-did not hold: "can you change that" still went to whichever agent seemed to fit. So a message goes
-without a tap only when the step also quotes the user's words that pick that agent, and those are
-checked to be theirs, part of this message, and said since the last one. That was not enough
-either: for a guess, the model quoted the words it had guessed from ("changelog titles"). So the
-agent's name must also have been said since the last message, by the user or in a question of the voice's:
-all of it, or two words of it in a row. If not, nothing is typed, and the model is told to ask; if
-they answer without the name coming up, a card asks. A title that states the very subject can still
-be matched by a wish about it, which leaves that one case to the model.
+The user talks to Dive, not to the agents. "Can you look into" and "summarize" are Dive's to answer.
+For work only an agent can do, with none named, it asks which one to tell. The prompt alone did not
+hold: "can you change that" still went to whichever agent seemed to fit. So a message goes without a
+tap only when the step also quotes the user's words that pick that agent, and those are checked to
+be theirs, part of this message, and said since the last one. That was not enough either: for a
+guess, the model quoted the words it had guessed from ("changelog titles"). So the agent's name must
+also have been said by the user since the last message: all of it, or two words of it in a row. If
+not, nothing is typed and the model is told to ask, and only what the user says after the voice
+asked by that name counts as their yes. A question of the voice's that tmux-rc did not call for
+proves nothing, so then a card asks. A title that states the very subject can still be matched by a
+wish about it, which leaves that one case to the model.
 
 The model reads the screen, so the text must be large enough to read, and the window large enough
 that a list shows more than its first rows. The window is 1440 by 1300, drawn at 1.25 times its
