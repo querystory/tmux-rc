@@ -652,9 +652,9 @@ def test_working_pr_repo_is_the_panes_origin_or_written_with_its_number():
 
 def test_a_short_sha_of_digits_is_no_working_pr():
     # The model read the pushed commit's short sha, all digits up front, as a PR number.
-    # Japanese text beside a number still names a PR.
+    # Another script's digits, or its text beside a number, still name a PR.
     screen = ("Pushed paste-images (481302e) to origin; opened #57.\n"
-              "main is at 90e1f3a. PR58, #59 next, PR #60を開きました")
+              "main is at 90e1f3a. PR58, #５９ next, PR #60を開きました")
     guessed = [{"repo": "acme/shop-app", "number": n} for n in (481302, 57, 90, 58, 59, 60)]
     r = classify(_pane(), screen, _llm({"activity": "idle", "working_prs": guessed}),
                  repository="acme/shop-app")

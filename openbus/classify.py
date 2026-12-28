@@ -1127,19 +1127,20 @@ def _without_gh_hint(text: str) -> str:
     return "\n".join(kept)
 
 
-def _alone(text: str, number: int) -> bool:
-    """Whether `number` is written by itself in `text` (or right after "PR"), not inside a
-    hash, an id or a longer number."""
-    n = str(number)
-    at = text.find(n)
-    while at >= 0:
-        start = at - 2 if text[max(at - 2, 0):at].lower() == "pr" else at
-        end = at + len(n)
-        before = text[max(start - 1, 0):start]
-        if not any(c.isascii() and (c.isalnum() or c == "_") for c in (before, text[end:end + 1])):
-            return True
-        at = text.find(n, at + 1)
-    return False
+def _alone(text: str) -> set[int]:
+    """The numbers written by themselves in `text` (or right after "PR"), in any script's
+    digits: not inside a hash, an id or a longer number, nor padded with zeros."""
+    found, start = set(), 0
+    for i, c in enumerate(text + " "):
+        if c.isdecimal():
+            continue
+        if 0 < i - start <= 16 and int(text[start]):
+            head = start - 2 if text[max(start - 2, 0):start].lower() == "pr" else start
+            if not any(e.isascii() and (e.isalnum() or e == "_")
+                       for e in (text[max(head - 1, 0):head], c)):
+                found.add(int(text[start:i]))
+        start = i + 1
+    return found
 
 
 def _working_prs(value, repository: str | None, text: str,
@@ -1158,6 +1159,7 @@ def _working_prs(value, repository: str | None, text: str,
     seen = set()
     text = _without_gh_hint(text)
     cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(text)}
+    alone = _alone(text)
     local = {r.lower() for r in (repository, *known) if r}
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("repo"), str):
@@ -1178,7 +1180,7 @@ def _working_prs(value, repository: str | None, text: str,
         ):
             continue
         key = (repo.lower(), number)
-        if key in seen or (key not in cited and (key[0] not in local or not _alone(text, number))):
+        if key in seen or (key not in cited and (key[0] not in local or number not in alone)):
             continue
         seen.add(key)
         out.append({"repo": repo, "number": number})
