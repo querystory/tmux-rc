@@ -1,7 +1,7 @@
 // The phone's barge-in detector (web/m/bargein.js) on synthetic mic and playback levels.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bargeIn, FRAME_S } from "../web/m/bargein.js";
+import { bargeIn, FRAME_S, pitched } from "../web/m/bargein.js";
 
 // A repeatable wobble, so a "noisy" frame is never the same twice.
 function noise(seed) {
@@ -266,4 +266,21 @@ test("breath after a cough in a near-silent room is not more talking", () => {
                   ...Array.from({length: 15}, () => [0.3, 0.05]),
                   ...Array.from({length: 20}, () => [0.0007, 0])];
   assert.deepEqual(run(frames), [["duck", 2000], ["stop", 2240], ["ended", 2580]]);
+});
+
+test("a cough is noise, not speech: it never stops Live, and a voice does", () => {
+  // A cough is a burst of noise with no pitch; a vowel repeats at its pitch (here 150 Hz).
+  const r = noise(7), rate = 16000, n = rate * FRAME_S;
+  const cough = (k) => Float32Array.from({length: 2 * n}, () => 0.3 * (r() - 0.5) * Math.exp(-k / 40));
+  const vowel = (k) => Float32Array.from({length: 2 * n}, (_, i) => 0.3 * Math.sin(2 * Math.PI * 150 * (k * n + i) / rate));
+  const level = (x) => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / x.length);
+  for (const [sound, stops] of [[cough, false], [vowel, true]]) {
+    const heard = bargeIn(), acts = [];
+    for (let i = 0; i < 50; i++) heard(0.001, 0.05);  // a quiet room under Live's voice
+    for (let k = 0; k < 40; k++) {  // most of a second of it
+      const x = sound(k), act = heard(level(x), 0.05, FRAME_S, true, pitched(x, rate));
+      if (act) acts.push(act);
+    }
+    assert.equal(acts.includes("stop"), stops, sound === cough ? "a cough" : "a voice");
+  }
 });

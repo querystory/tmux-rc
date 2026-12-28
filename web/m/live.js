@@ -7,7 +7,7 @@ const keycap = (key) => `<kbd>${esc(KEYCAPS[key] || key)}</kbd>`;
 import { chatStarters } from "/chat-starters.js";
 import { since, paneName, sessionOf } from "/m/pane-model.js";
 import { downsampler } from "/m/resample.js";
-import { bargeIn, FRAME_S } from "/m/bargein.js";
+import { bargeIn, FRAME_S, pitched } from "/m/bargein.js";
 // Audio wire contract: rates, resampling, PCM scaling and base64 chunk bounds must match
 // what the server expects (see docs/design/live-mode.md).
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
@@ -373,7 +373,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // it cut keeps streaming in (GPT-Live never stops sending), so it is dropped until the user
   // has finished and the voice has fallen silent between sentences, or DISCARD_MAX_S passes.
   // Only playing voice is talked over: a question put to a quiet Live drops nothing.
-  function talkedOver(current, level, seconds) {
+  function talkedOver(current, level, seconds, voice) {
     const now = current.play.currentTime;
     // What comes back into the mic: the voice heard just now, each piece at the volume it
     // played at (recent(): kept past its end for the echo).
@@ -382,7 +382,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
     current.heardAt = Date.now(); current.holdOff = false;
     if (current.discard) current.cutFor += seconds;  // time since the stop, heard by the mic
-    const act = current.bargeIn(level, played, seconds, voiced);
+    const act = current.bargeIn(level, played, seconds, voiced, voice);
     // Voice that came while the user still talks is the cut reply going on, not an answer.
     if (current.opening?.length && current.bargeIn.talking()) { current.opening = []; current.openingS = 0; current.paused = 0; }
     if (act) logTalkOver(current, act);
@@ -629,8 +629,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     const tap = new AudioWorkletNode(current.capture, name);
     const mute = current.capture.createGain(); mute.gain.value = 0;
     const rate = current.capture.sampleRate;
-    let pending = new Float32Array(0), resample, energy = 0, counted = 0;
-    current.clearFrame = () => { energy = counted = 0; };  // a partial detector frame
+    let pending = new Float32Array(0), resample, blocks = [], last = new Float32Array(0);
+    current.clearFrame = () => { blocks = []; };  // a partial detector frame
     current.bargeIn = bargeIn(); current.rendered = [];
     // A fresh downsampler too: its filter history would carry ~1 ms of pre-mute audio.
     current.clearPending = () => {
@@ -654,14 +654,20 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       const stale = late(current) > ECHO_TAIL_S || current.capturedUntil <= (current.unmutedAt ?? -Infinity);
       if (run === current && current.listening && !current.muted && current.talkOver && heard && !stale) {
         if (Date.now() - (current.heardAt ?? Date.now()) > HOLD_MAX_S * 1000) {
-          resumed(current); energy = counted = 0;  // a frame begun before the stall is not this
+          resumed(current); blocks = [];  // a frame begun before the stall is not this
         }
-        for (const v of data) energy += v * v;
-        if ((counted += data.length) >= rate * FRAME_S) {  // as long as the blocks made it
-          talkedOver(current, Math.sqrt(energy / counted), counted / rate); energy = counted = 0;
+        blocks.push(data);
+        const counted = blocks.reduce((n, b) => n + b.length, 0);
+        if (counted >= rate * FRAME_S) {  // as long as the blocks made it
+          const frame = new Float32Array(last.length + counted);  // with the one before: two
+          frame.set(last); blocks.reduce((at, b) => (frame.set(b, at), at + b.length), last.length);  // pitch periods even at 80 Hz
+          last = frame.subarray(last.length);
+          talkedOver(current, Math.sqrt(last.reduce((sum, v) => sum + v * v, 0) / counted),
+                     counted / rate, pitched(frame, rate));
+          blocks = [];
         }
       } else {
-        energy = counted = 0;
+        blocks = [];
         if (stale) current.bargeIn?.skipped();  // judged by nobody: not quiet either (a muted
         // track's blocks: its mute event has done the same)
       }

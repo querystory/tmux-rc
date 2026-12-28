@@ -16,6 +16,23 @@ const GAP_S = 0.1; // a pause this short is still the same burst
 const QUIET_S = 0.3; // this long without speech, the user has stopped
 const LONGEST_S = 10; // held stopped this long by a level that hardly swings: the room
 
+const PITCHED = 0.5; // a frame this periodic at a voice's pitch is speech; a cough, breath or rustle is not
+
+// How periodic `x` is at a voice's pitch (80-400 Hz): its strongest normalized
+// autocorrelation there, on the samples thinned to about 16 kHz. Vowels score 0.5-0.95; a
+// cough, a breath or a rustle is noise, and scores far lower.
+export function pitched(x, rate) {
+  const step = Math.max(1, Math.round(rate / 16000)), r = rate / step;
+  const s = x.filter((_, i) => i % step === 0);
+  let best = 0;
+  for (let lag = Math.floor(r / 400); lag <= Math.ceil(r / 80) && lag < s.length - 1; lag++) {
+    let ab = 0, aa = 0, bb = 0;
+    for (let i = 0; i + lag < s.length; i++) { ab += s[i] * s[i + lag]; aa += s[i] * s[i]; bb += s[i + lag] * s[i + lag]; }
+    if (aa && bb) best = Math.max(best, ab / Math.sqrt(aa * bb));
+  }
+  return best >= PITCHED;
+}
+
 export function bargeIn() {
   let floor = null, echo = 0.25, speech = 0, gap = 0, idle = 0, state = "idle";
   let mean = 0, wobble = 0;  // the mic level's recent average, and how far it strays from it
@@ -28,7 +45,8 @@ export function bargeIn() {
   // Returns "duck" (a burst begins), "release" (it was nothing), "stop", "ended" (the user
   // has finished), or nothing.
   // frame.quiet(): back to idle (a mute), keeping what it learned of the room and the echo.
-  const frame = (level, played, seconds = FRAME_S, armed = true) => {
+  // `voice`: whether the frame is pitched like speech; only such frames count toward a stop.
+  const frame = (level, played, seconds = FRAME_S, armed = true, voice = true) => {
     floor ??= Math.max(level, MIN_LEVEL / OVER_FLOOR);
     // Stopped this long by a level that varies only so much (speech swings from syllable to
     // pause to syllable): it is the room.
@@ -48,7 +66,7 @@ export function bargeIn() {
       if (quietLive && (state === "idle" || wobble < 0.15 * mean)) floor += 0.001 * (level - floor);
       gap = heard = 0;
       if (!armed && state === "idle") return undefined;
-      speech += seconds;
+      if (voice) speech += seconds;  // a cough holds the burst open but never adds to it
       if (state === "idle") { state = "ducked"; return "duck"; }
       if (state === "ducked" && speech >= STOP_S && armed) { state = "stopped"; return "stop"; }
       return undefined;
