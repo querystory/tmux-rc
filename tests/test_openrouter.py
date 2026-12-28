@@ -287,12 +287,14 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
 
     async def go():
         assert await s._request(900) is None  # not settled by the deadline
-        s.said("user", heard(" in staging", at=500))  # late, and not the next one's
-        for words, at, end in (("Read /tmp/pro", 1000, 2700), ("ject/", 2700, None),
-                               ("report", 4700, 5000)):
-            s.said("user", {**heard(words, at=at), "end_ms": end})
-        s.said("model", heard("Sure.", at=9900))  # after the request, before its last words
-        s.said("user", heard("Then stop", at=9000))
+        s.ws.events = [
+            heard(" in staging", at=500),  # late, and not the next one's
+            *({**heard(words, at=at), "end_ms": end} for words, at, end in (
+                ("Read /tmp/pro", 1000, 2700), ("ject/", 2700, None), ("report", 4700, 5000))),
+            {**heard("Sure.", at=9900), "type": "session.output_transcript.delta"},
+            heard("Then stop", at=9000)]
+        with pytest.raises(G.ProviderError, match="connection_closed"):
+            await s.receive()
         s.SETTLED_SECONDS = 0
         return await s._request(9800)
     assert asyncio.run(go()) == s.REQUEST + "\nUser: Read /tmp/project/report\nThen stop"
