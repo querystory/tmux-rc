@@ -2513,6 +2513,23 @@ def test_superseded_ask_keeps_its_link_beside_the_rereads(junk):
     assert result["links"] == [sign_in, help_link]
 
 
+def test_superseded_ask_drops_a_link_its_reread_saw_and_left_out():
+    """A link in the last message is the re-read's to judge: one it saw and left out (an
+    old link the agent says not to use) does not come back from the first read."""
+    ask = "Open the sign-in link and paste the code here?"
+    newest = f"That link expired, skip {KILN_URL}; waiting on a new one."
+    replies = iter([
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": ask}, "links": [{"text": "Sign in", "href": KILN_URL}]},
+        {"tool": "claude", "activity": "waiting", "waiting_on": "user",
+         "question": {"prompt": newest}},
+    ])
+    capture = _kiln_screen(f"{ask} {KILN_URL}", newest)
+    result = classify(_pane("claude"), capture, lambda *_: next(replies), reply=newest)
+    assert result["question"]["prompt"] == newest
+    assert "links" not in result
+
+
 def test_a_whole_viewport_reread_is_the_word_on_links():
     """An ask that is not on the screen is re-read from the whole viewport: a link the
     re-read leaves out there is one it saw and passed over, so the first read's is dropped."""

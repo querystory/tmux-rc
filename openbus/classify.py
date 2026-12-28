@@ -748,17 +748,19 @@ def _ground_visible_fields(
     if bad_action:
         # The first read also saw history, so the re-read's links replace its own, except
         # those a superseded ask's re-read, cropped to the last message, could not see above
-        # it though that message still points to them. They stand only on the visible screen,
-        # exactly (a login code differs by case or a dash), as a hidden target or as text the
-        # terminal wrapped, and only in the conversation: a URL in the unsent draft or the
-        # footer below the input box is no offer. The re-read's follow, in screen order.
+        # it though that message still points to them (one it saw there and left out stays
+        # out). They stand only on the visible screen, exactly (a login code differs by case
+        # or a dash), as a hidden target or as text the terminal wrapped, and only in the
+        # conversation: a URL in the unsent draft or the footer below the input box is no
+        # offer. The re-read's follow, in screen order.
         def urls(read):
             links = read.get("links") if isinstance(read, dict) else None
             return [link for link in (links if isinstance(links, list) else [])
                     if isinstance(link, dict) and isinstance(link.get("href"), str)]
         said = _below_turn(visible, 0)
         kept = [link for link in urls(result)
-                if superseded and _quoted(link["href"], said, url=True)]
+                if superseded and _quoted(link["href"], said, url=True)
+                and not _quoted(link["href"], superseded, url=True)]
         hrefs = {link["href"] for link in kept}
         result["links"] = kept + [link for link in urls(retry) if link["href"] not in hrefs]
         if not result["links"]:
