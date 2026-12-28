@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -93,17 +92,12 @@ func ompSessions() ([][]string, error) {
 // RunningOmp lists live omp sessions: like Codex, an omp process holds its current
 // session's transcript open (and omp's idle worker processes hold none).
 func RunningOmp() (map[string]Running, error) {
-	return openTranscripts("omp", ompSessionsDir(), nil, func(path string) string {
+	return openTranscripts("omp", ".jsonl", nil, func(path string) string {
 		id, parent := ompIdentity(path)
 		return cmp.Or(parent, id) // a subagent runs inside its parent's process
-	})
+	}, ompSessionsDir())
 }
 
 func ompSessionsDir() string {
-	dir := os.Getenv("PI_CODING_AGENT_DIR")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".omp", "agent")
-	}
-	return filepath.Join(dir, "sessions")
+	return filepath.Join(configured("PI_CODING_AGENT_DIR", ".omp/agent"), "sessions")
 }

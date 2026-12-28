@@ -27,7 +27,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from . import accounts, config, history, live_record, push, scratch_publish
+from . import accounts, config, history, live_record, push, scratch_publish, session_pins
 
 FORMAT = 2
 DONE = "complete"  # the archive's last member
@@ -43,12 +43,13 @@ PARTS = {
                                 "every sign-in and key: keep it private."),
                 False),
 }
-STORES = ("accounts.json", "published.json")  # tmux-rc's records, in the state dir
+STORES = ("accounts.json", "published.json", "session_pins.json")  # records in the state dir
 SECRETS = ("push.json", "config", ".env")  # the VAPID key and push endpoints; credentials
 LOGINS = (".credentials.json", "auth.json")  # an agent dir's sign-in: Claude's, Codex's
 IDENTITY = (*LOGINS, ".claude.json")  # the sign-in and who it is: they stay together
 # What an agent rebuilds in its dir, left out: caches, debug logs, shell snapshots.
-AGENT_DIRS = (".claude", ".codex", *accounts.MORE.values())  # what an import may replace in HOME
+# What an import may replace in HOME: not agy's dirs, which an export leaves out (_agent_dirs).
+AGENT_DIRS = (".claude", ".codex", *(accounts.MORE[p] for p in accounts.ENV))
 DBS = (".sqlite", ".sqlite3", ".db")  # an agent's SQLite DB: snapshotted, not copied
 CACHES = ("cache", "debug", "statsig", "shell-snapshots", "shell_snapshots", "log", "tmp", ".tmp")
 
@@ -62,6 +63,7 @@ def places() -> dict[str, Path]:
     scratch = os.environ.get("TMUXRC_SCRATCH_DIR")
     return {"history.sqlite3": history.default_path(), "accounts.json": accounts.store_path(),
             "published.json": scratch_publish.store(),  # what unpublish removes
+            "session_pins.json": session_pins.store(),
             "push.json": push.default_path(), "config": Path.home() / ".config/tmux-rc",
             ".env": config.dotenv_path(),
             "scratch": Path(scratch) if scratch else _data() / "scratch"}
@@ -72,8 +74,9 @@ def filename() -> str:
 
 
 def _agent_dirs() -> list[Path]:
-    return sorted({Path(d) for d in [*accounts.in_home(), *accounts.load()]
-                   if Path(d).is_dir()})
+    """Not agy's: one holds every conversation's work folder, gigabytes."""
+    known = accounts.in_home() | {d: e.get("provider") for d, e in accounts.load().items()}
+    return sorted({Path(d) for d, t in known.items() if t != "antigravity" and Path(d).is_dir()})
 
 
 def _roots():
@@ -428,7 +431,8 @@ def restore(src) -> list[str]:
         paths = [k for k in ("TMUXRC_HISTORY_DB", "TMUXRC_SCRATCH_DIR") if env.get(k)]
         # Unique per import: a second one within the second keeps the first's backups.
         stamp, done = f"{time.strftime('%Y%m%d-%H%M%S')}-{Path(tmp).name[-8:]}", []
-        known = set(accounts.load())  # this host's accounts: never the archive's word for it
+        known = {d for d, e in accounts.load().items()  # this host's: never the archive's word
+                 if e.get("provider") != "antigravity"}  # nor agy's, which no export holds
         for d in sorted(stage.glob("agents/*")):  # before any swap: HOME's other files aren't ours
             if not ((d.is_file() and d.name == ".claude.json") or (d.is_dir() and (
                     str(Path(home, d.name)) in known

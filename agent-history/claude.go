@@ -27,6 +27,7 @@ type Session struct {
 	Started    string
 	LastActive string
 	PRs        []string
+	Subagents  []string // Antigravity only: those whose PRs are counted here, as they have no entry
 	ResumeArgv []string // run in Cwd; the structured form tmux-rc builds a pane from
 	Messages   []Message
 }
@@ -135,9 +136,7 @@ func (s *Session) apply(rec record, subagent bool, aiTitle *string) {
 	case "ai-title":
 		*aiTitle = rec.AITitle
 	case "pr-link":
-		if !slices.Contains(s.PRs, rec.PRURL) {
-			s.PRs = append(s.PRs, rec.PRURL)
-		}
+		s.opened(rec.PRURL)
 	case "user":
 		kind := rec.PromptSource
 		// A headless run's prompt ("sdk") is not marked human, but it is the session's task.
@@ -166,6 +165,13 @@ func (s *Session) seen(timestamp, cwd, branch string) {
 	}
 	if branch != "" && !slices.Contains(s.Branches, branch) {
 		s.Branches = append(s.Branches, branch)
+	}
+}
+
+// opened records a pull request the session's work went into.
+func (s *Session) opened(url string) {
+	if !slices.Contains(s.PRs, url) {
+		s.PRs = append(s.PRs, url)
 	}
 }
 
@@ -221,7 +227,10 @@ func ResumeLine(cwd string, argv []string) string {
 	if len(argv) == 0 {
 		return ""
 	}
-	words := []string{"cd", shellQuote(cwd), "&&"}
+	var words []string
+	if cwd != "" {
+		words = []string{"cd", shellQuote(cwd), "&&"}
+	}
 	for _, a := range argv {
 		words = append(words, shellQuote(a))
 	}

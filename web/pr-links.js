@@ -7,12 +7,14 @@ export function paneLinks(pane, pages = []) {
 
 // The overview's Links, by kind: what the screen links now that is neither a PR nor a
 // page, then the PRs (newest first: the watcher keeps them oldest first) and the pages
-// (In progress first, then newest), each led by any the screen links now.
+// (In progress first, then newest), each led by any the screen links now, PRs then by
+// those the latest read works on (working_prs).
 export function linkGroups(pane, pages = []) {
   const { prs, kept, transient } = groups(pane, pages), shown = (l) => transient.includes(l);
+  const now = new Set((Array.isArray(pane?.working_prs) ? pane.working_prs : []).map((pr) => `https://github.com/${pr?.repo}/pull/${pr?.number}`.toLowerCase()));
   const first = (list, ...tests) => list.toSorted((a, b) => tests.reduce((d, t) => d || t(b) - t(a), 0));
   return { screen: transient.filter((l) => !prs.includes(l) && !kept.includes(l)),
-    prs: first(prs.reverse(), shown), pages: first(kept, shown, (p) => !!p.pending) };
+    prs: first(prs.reverse(), shown, (l) => now.has(l.href.toLowerCase())), pages: first(kept, shown, (p) => !!p.pending) };
 }
 
 function groups(pane, pages) {
@@ -24,8 +26,10 @@ function groups(pane, pages) {
         !Number.isSafeInteger(pr.number) || pr.number <= 0) return [];
     const ref = `${pr.repo}#${pr.number}`;
     const title = typeof pr.title === "string" && pr.title.trim();
+    // A state GitHub never gave (another repo's, a lookup that failed) gets no chip, not "Open".
+    const state = { MERGED: "Merged", CLOSED: "Closed", OPEN: pr.draft ? "Draft" : "Open" }[pr.state];
     return [{ href: `https://github.com/${pr.repo}/pull/${pr.number}`,
-      text: title || ref, ...(title ? { detail: ref } : {}), state: pr.draft ? "Draft" : "Open" }];
+      text: title || ref, ...(title ? { detail: ref } : {}), ...(state ? { state } : {}) }];
   });
   const key = (href) => {
     try {
@@ -50,10 +54,17 @@ function groups(pane, pages) {
   return { prs, kept, transient };
 }
 
+// The pull requests a question is about: the one it links, then each of the pane's it names.
+export function askPrs(pane) {
+  const q = pane?.question || {}, link = askLink(pane)?.href.toLowerCase(), said = `${q.prompt || ""} ${q.ask || ""}`;
+  const linked = (pr) => pr.href.toLowerCase() === link;
+  return groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a)).slice(0, 8);
+}
+
 // The link a question asks the user to open (a sign-in or device-login URL): the screen
-// link the parser names as the question's own (question.link), else the first link the
-// screen offers, since an asking pane's links are what it asks you to open.
+// link the parser names as the question's own (question.link), and no other. The rest stay
+// in Links: neither their order nor their shape says which one the question is about.
 export function askLink(pane) {
-  const href = pane?.question?.link, links = paneLinks({ links: pane?.links });
-  return (href ? links.find((link) => link.href === href) : links[0]) || null;
+  const href = pane?.question?.link;
+  return (href && paneLinks({ links: pane?.links }).find((link) => link.href === href)) || null;
 }

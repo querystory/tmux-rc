@@ -48,7 +48,7 @@ before either lands.
   (below); the root's only writes are the detached checkout and `.env`.
 - `.env` (gitignored) lives in the root. Provider API keys do **not**: they go in
   `~/.config/tmux-rc/openai.env`, outside every checkout, so no worktree or commit can
-  carry one. Logs: `journalctl --user -fu tmux-rc`. `make dev` (StatReload) is for iterating
+  carry one. Logs: `journalctl --user -fu tmux-rc`. `make dev` (auto-reload) is for iterating
   in a worktree, never the root.
 - The live instance is reached through the tunnel client (`tmux-rc-tunnel.service`). A
   momentary "no tunnel connected" is the relay's ~1h connection cap; the client reconnects
@@ -94,10 +94,42 @@ settings, so ask first). When you document a new hook or per-host step, add it t
 `scripts/agent_hooks.py` so `doctor` checks it too. A rule that exists only in a doc on
 one machine is the failure this section is for.
 
+## What the user says no to
+
+Each rule here came from the user holding a PR (the PR view's Not yet): its session fixed the
+PR and wrote the reason down as a rule, so the same no does not come back. Add one as a single
+line of what to do, then its why; if a rule already covers the case, sharpen that one instead.
+
+- **A prompt says what to do.** A model follows a described task better than a pile of "don't"
+  patches, each of which only covers the one case that prompted it.
+- **A speed fix removes the slow work.** A cache, thread or extra state around slow work keeps
+  the cost and adds a way to be wrong; deleting the work is faster and smaller.
+- **The parser always gets everything on screen that could hold the user's question or the PR
+  the agent opened; a cost cut may drop only old history.** A question or PR cropped away is a
+  silent miss the user never sees, which costs far more than the tokens saved.
+- **A PR that waits on something outside the code is held with its reason, and nothing asks to
+  merge it until the user releases it.** A push cannot clear an outside wait, so an ask that
+  comes back anyway trains the user to ignore every ask.
+
 ## Review before merge
 
-No PR merges with unaddressed review comments. Drive Copilot review to clean (resolve
-every thread, re-request, repeat) before merging. Merge only on the user's explicit word.
+No PR merges with unaddressed review comments. Review the diff with whatever reviewer your
+setup has, rerun until it comes back clean, resolve every thread, then mark the PR ready.
+Merge only on the user's explicit word.
+
+**Once review is clean, do one cut pass, then review the cut until clean.** Rounds find real
+bugs, but each fix arrives as its own special case and its own test. Fold those into one
+simpler rule, merge the tests, and drop prose that repeats the code; every bug review caught
+stays fixed. A tiny change extends an existing test.
+
+**Brief an agent with the user's own words**, quoted, plus where to look. An idea of yours
+goes back to the user as one line; it does not go in the brief.
+
+## A PR description opens with what the user will notice
+
+Its first paragraph is one plain sentence of what changes for the person using the app, with no
+jargon or internal names; headings, stacking notes and the why come after it. The PR view shows
+that sentence under the title, so it is what the user decides on.
 
 ## Contributors' PRs land as theirs
 
@@ -139,8 +171,8 @@ It is served by `scripts/demo_server.py`, which is the daemon's own FastAPI app 
 watcher, history database and tmux seam swapped out, rather than a separate mock of the
 API. That is deliberate: a hand-written mock drifts from the real routes and silently
 stops showing what users see, while this one breaks loudly when a route changes shape.
-Mutations answer `{"ok": true}` without running, and tmux is unplugged, so it can never
-reach a real pane.
+Mutations answer `{"ok": true}` without running (but for Scratch's and PR holds' own temp
+copies), and tmux is unplugged, so it can never reach a real pane.
 
 - `make screenshots` shoots the set in `scripts/screenshots.mjs` into `.screenshots/` and
   refreshes the README and website (`website-*`) images in `docs/img/`. Only those are
@@ -167,8 +199,9 @@ reach a real pane.
 
 ## Tests
 
-`make test` runs `pytest -q tests/` and `node --test tests/*.mjs` (browser-side modules
-under Node, against real DOM shapes); the rest of the UI is verified live on the phone.
+`make test` runs `pytest -q -n auto --maxprocesses 6 tests/` and `node --test tests/*.mjs`
+(browser-side modules under Node, against real DOM shapes); the rest of the UI is verified live
+on the phone. `make test PYTEST_PARALLEL=` runs pytest one test at a time.
 
 ## Python lint
 

@@ -13,11 +13,9 @@ must not compute its next step from a move that never happened.
 """
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
+from tests.helpers import node
 
 MODULE = (Path(__file__).resolve().parent.parent / "web" / "cursor-pick.js").as_uri()
 
@@ -112,39 +110,18 @@ CASES = [
         {"sent": ["Down"] * 13 + ["Enter"], "selected": 13, "notes": []},
     ),
     (
-        "quoted picker readback walks to the second of two equally titled rows",
+        "a read-back walk reaches the second of two equally titled rows",
         {"options": ["Sort garden seeds"] * 2, "selected": 0, "keymap": FULL_KM,
-         "reads": True, "layout": "unchanged"},
+         "reads": True},
         "Sort garden seeds", 1,
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
     ),
     (
-        "quoted picker cancels if a redraw changes the layout during the move",
-        {"options": ["Sort garden seeds"] * 2, "selected": 0, "keymap": FULL_KM,
-         "reads": True, "layout": "unchanged", "new_layout": "changed"},
-        "Sort garden seeds", 1,
-        {"sent": ["Down"], "selected": 1, "notes": 1},
-    ),
-    (
-        "quoted picker refuses a stale retry whose identical labels moved to other lines",
-        {"options": ["Sort garden seeds"] * 2, "selected": 0, "keymap": FULL_KM,
-         "reads": True, "layout": "unchanged", "refuse_first": True, "origin_shift": 1},
-        "Sort garden seeds", 1,
-        {"sent": [], "selected": 0, "notes": 1},
-    ),
-    (
         "a unique far title is still searched for where another title repeats",
         {"options": ["Sort garden seeds"] * 2 + [f"r{i}" for i in range(2, 40)], "selected": 0,
-         "keymap": FULL_KM, "reads": True, "filters": True, "layout": "unchanged"},
+         "keymap": FULL_KM, "reads": True, "filters": True},
         "r35", 35,
         {"sent": ["r35", "Enter"], "selected": 0, "notes": []},
-    ),
-    (
-        "quoted picker cancels if the move skips a row",
-        {"options": ["Sort garden seeds"] * 3, "selected": 0, "keymap": FULL_KM,
-         "reads": True, "layout": "unchanged", "stride": 2},
-        "Sort garden seeds", 2,
-        {"sent": ["Down"], "selected": 2, "notes": 1},
     ),
     (
         # A duplicated title can't be filtered for, however far: walk to the tapped index.
@@ -156,19 +133,10 @@ CASES = [
         {"sent": ["Up"] * 5 + ["Enter"], "selected": 0, "notes": []},
     ),
     (
-        # The filter for "r1" lands on "r1  x", which a value column could make look like
-        # "r1": named against the whole list it is ambiguous, so it is never committed.
-        "a filter landing on a row that only looks like the target is not committed",
-        {"options": [f"r{i}" for i in range(2, 9)] + ["r1  x", "r1"], "selected": 0,
-         "keymap": FULL_KM, "reads": True, "filters_to": "r1  x"},
-        "r1", 8,
-        {"sent": ["r1"], "selected": 0, "notes": 1},
-    ),
-    (
-        # Each key jumps two rows, so a Down from "Start" lands on "Fix  login bug": the
-        # read-back names exactly that row, and is never taken for the "Fix" it starts with
-        # (which would commit the wrong row). The walk never gets there, so it never commits.
-        "a read-back exactly naming a row is never taken for its prefix",
+        # Each key jumps two rows, so a Down from "Start" lands on "Fix  login bug", not the
+        # "Fix" the read-back's count reckons: the model's parse of that screen says so
+        # before any Enter, and the walk never gets there, so it never commits.
+        "a row reckoned from read-backs is confirmed by the parse before it commits",
         {"options": ["Start", "Fix", "Fix  login bug"], "selected": 0, "keymap": NO_SEARCH_KM,
          "reads": True, "stride": 2},
         "Fix", 1,
@@ -227,28 +195,41 @@ CASES = [
         {"sent": ["Down"] * 30, "selected": 30, "notes": 1},
     ),
     (
-        # Each key is read back by /send, so a long walk never waits on the model's parse
-        # (parsed_at never moves here): eighteen rows down is eighteen quick round trips.
-        "a long walk completes off /send's read-backs without any parse",
+        # Each key is read back by /send, so a long walk waits on the model's parse only
+        # once, to confirm the row it arrived at: eighteen quick round trips, one parse.
+        "a long walk completes off /send's read-backs and one parse",
         {"options": [f"r{i}" for i in range(20)], "selected": 0, "keymap": NO_SEARCH_KM,
          "reads": True},
         "r18", 18,
         {"sent": ["Down"] * 18 + ["Enter"], "selected": 18, "notes": []},
     ),
     (
-        # A stepper row reads back drawn with its ‹ › arrows, which the option leaves out:
-        # it still names the row, so the walk commits off /send with no parse at all. The
-        # widget also ignores an Enter within 250ms of a move (its misfire guard): a walk
+        # The widget ignores an Enter within 250ms of a move (its misfire guard): a walk
         # that commits without letting the arrow age gets a dead select and a notice.
-        "a stepper row's read-back names its arrow-less option",
-        {"options": ["Keep (2m)", "Wait 30s"], "drawn": ["Keep (2m)", "Wait ‹ 30s ›"],
+        "the select after a read-back move waits out the misfire guard",
+        {"options": ["Keep (2m)", "Wait 30s"],
          "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "guard_ms": 250},
         "Wait 30s", 1,
         {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
     ),
     (
-        # Far, with a search box: filter for the row and commit it off the box's read-back.
-        "a far row is filtered for and committed off the read-back",
+        # A move /send reads back on the very screen it went to moved nothing: stop there.
+        "a move that leaves the screen as it was stops the walk",
+        {"options": ROWS, "selected": 0, "keymap": NO_SEARCH_KM, "reads": True, "frozen": True},
+        "gamma", 2,
+        {"sent": ["Down"], "selected": 0, "notes": 1},
+    ),
+    (
+        # A malformed (null) option the model sent beside the rows does not stop the walk.
+        "a null option is passed over in a read-back walk",
+        {"options": ["Start", "Team plan", None], "selected": 0, "keymap": NO_SEARCH_KM,
+         "reads": True},
+        "Team plan", 1,
+        {"sent": ["Down", "Enter"], "selected": 1, "notes": []},
+    ),
+    (
+        # Far, with a search box: filter for the row and commit it once the parse shows it.
+        "a far row is filtered for and committed",
         {"options": [f"r{i}" for i in range(20)], "selected": 0, "keymap": FULL_KM,
          "filters": True, "reads": True},
         "r13", 13,
@@ -429,6 +410,25 @@ def render_script() -> str:
 import assert from "node:assert/strict";
 import {{ pickCursorRow, STALE }} from {json.dumps(MODULE)};
 
+// A virtual clock: the walk's waits (polls, settles, 15s deadlines) take no real time. The
+// earliest timer fires once every promise has settled, as on an idle event loop.
+let now = Date.now(), seq = 0, armed = false;
+const timers = [];
+Date.now = () => now;
+const arm = () => {{ if (!armed && timers.length) {{ armed = true; setImmediate(fire); }} }};
+function fire() {{
+  armed = false;
+  timers.sort((a, b) => a.at - b.at || a.seq - b.seq);
+  const t = timers.shift();
+  now = Math.max(now, t.at);
+  t.fn();
+  arm();
+}}
+globalThis.setTimeout = (fn, ms = 0) => {{
+  timers.push({{ at: now + ms, fn, seq: seq++ }});
+  arm();
+}};
+
 // A picker that answers exactly like the daemon does: parsed_at only advances on a
 // DELIVERED send, and Up/Down move the highlight the way the real widget would.
 function fake(spec) {{
@@ -444,7 +444,7 @@ function fake(spec) {{
       if (spec.tick_on_fail) p.parsed_at += 1;
       return false;
     }}
-    if (!spec.reads) p.parsed_at += 1; // with reads, /send's read-back is the only news
+    p.parsed_at += 1; // the daemon reparses after every delivered send
     if (spec.close_after === p.sends) p.open = false;
     if (spec.morph_after === p.sends) p.style = "text";
     // A filter that renumbers the list without resolving the ambiguity: both rows sharing
@@ -458,15 +458,14 @@ function fake(spec) {{
     if (spec.keymap_after && p.sends === 1) p.keymap = spec.keymap_after;
     return true;
   }};
+  const digest = () => `${{p.selected}}|${{p.options}}`; // the screen, as /send hashes it
   p.io = {{
     question: () => {{
       if (p.lag && --p.lag.left <= 0) {{ p.selected += p.lag.step; p.lag = null; }}
       return p.open
       ? {{
         answer_style: p.style, selected: p.selected, keymap: p.keymap,
-        picker: spec.dead_select && "same",
-        picker_layout: spec.layout,
-        picker_line: 6 + p.selected + (p.refused ? spec.origin_shift ?? 0 : 0),
+        picker: spec.dead_select ? "same" : digest(),
         prompt: spec.reask_after !== undefined && p.sends >= spec.reask_after ? "B?" : "A?",
         options: spec.no_options ? undefined : p.options,
       }}
@@ -484,7 +483,7 @@ function fake(spec) {{
       // frames have been read — so "newer" is true well before the move has happened.
       if (step && p.selected !== null) {{
         if (spec.stale_frames) p.lag = {{ step, left: spec.stale_frames }};
-        else p.selected += step * (spec.stride || 1);
+        else p.selected += spec.frozen ? 0 : step * (spec.stride || 1);
         p.moved_at = Date.now();
       }}
       // A committed picker goes away, which is what lets the post-commit hold end. The
@@ -493,12 +492,9 @@ function fake(spec) {{
       // A select the widget ignores: the picker reads back exactly as it was sent to.
       // So is one inside the widget's misfire guard, too soon after the last move.
       const early = Date.now() - p.moved_at < spec.guard_ms;
-      if (k === km.select && (spec.dead_select || early)) return {{ picker: q.picker, row: "" }};
+      if (k === km.select && (spec.dead_select || early)) return {{ picker: q.picker }};
       if (k === km.select && !spec.hold_open) p.open = false;
-      const row = (spec.drawn || p.options)[p.selected]; // as drawn: a stepper's ‹ › too
-      return spec.reads ? {{
-        picker: `f${{p.sends}}`, row, layout: spec.new_layout ?? spec.layout, line: 6 + p.selected,
-      }} : true;
+      return spec.reads ? {{ picker: k === km.select ? null : digest() }} : true;
     }},
     sendText: async (t) => {{
       if (spec.refuse_text && !p.refused) {{ p.refused = true; p.parsed_at += 1; return STALE; }}
@@ -506,8 +502,7 @@ function fake(spec) {{
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}
-      if (ok && spec.filters_to) {{ p.options = [spec.filters_to, t]; p.selected = 0; }}
-      return ok && spec.reads ? {{ picker: `f${{p.sends}}`, row: p.options[p.selected] }} : ok;
+      return ok && spec.reads ? {{ picker: digest() }} : ok;
     }},
     note: (m) => p.notes.push(m),
   }};
@@ -582,11 +577,7 @@ if (failures.length) {{
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_cursor_pick_behaviour(tmp_path):
     script = tmp_path / "cursor_pick_test.mjs"
     script.write_text(render_script())
-    res = subprocess.run(
-        ["node", str(script)], capture_output=True, text=True, timeout=120, check=False,
-    )
-    assert res.returncode == 0, res.stderr
+    node(script, timeout=120)

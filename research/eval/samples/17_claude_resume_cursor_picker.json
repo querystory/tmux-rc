@@ -15,8 +15,7 @@
         "prev": "Up",
         "select": "Enter",
         "search": true
-      },
-      "prompt": "Resume session"
+      }
     },
     "headline": "Showing the resume-session picker to choose a past session"
   }

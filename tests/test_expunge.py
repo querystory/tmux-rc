@@ -2,16 +2,17 @@
 guess. Every config dir here is a temp dir: never the real ~/.claude or ~/.codex."""
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
-from openbus import expunge, server, tmux, watcher
+from openbus import accounts, expunge, server, stale, tmux, watcher
 from openbus.expunge import Empty, Refused, Session
+from tests.helpers import jsonl
 
 A, B = "0f0f0f0f-1111-4222-8333-444444444444", "0e0e0e0e-5555-4666-8777-888888888888"
 CODEX_SCREEN = f"› \n  gpt-5.5 high · ~/src/example-org/api · {A}\n"
@@ -28,13 +29,13 @@ def session(harness: str, root: Path) -> Session:
     return Session(harness, A, root, root.parent / "ah" / "index" / harness, 1, "1")
 
 
-def jsonl(path, rows):
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
-
-
 @pytest.fixture
-def claude(tmp_path):
-    """A Claude config dir and agent-history index holding sessions A and B."""
+def claude(tmp_path, monkeypatch):
+    """A Claude config dir and agent-history index holding sessions A and B, and the
+    daemon's state dir: never the real one, whose readings Expunge clears."""
+    monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
+    monkeypatch.setattr(stale, "_expunged", set())
+    stale._judged.cache_clear()
     root = tmp_path / "claude"
     for sid in (A, B):
         for rel in (f"projects/-src-api/{sid}.jsonl", f"projects/-src-api/{sid}/subagents/x.jsonl",
@@ -49,7 +50,8 @@ def claude(tmp_path):
                                    {"display": "b", "sessionId": B},
                                    {"display": A, "sessionId": B}])
     (root / "history.jsonl").chmod(0o600)
-    return root
+    yield root
+    stale._judged.cache_clear()
 
 
 def test_claude_expunges_one_session_and_leaves_the_other(claude, tmp_path):
@@ -217,7 +219,7 @@ def test_identify_finds_the_one_agent_under_the_pane(monkeypatch, tmp_path):
 @pytest.mark.parametrize(("procs", "screen", "reason"), [
     ({10: ("bash", [11, 12], None), 11: ("claude", [], A), 12: ("claude", [], B)}, "",
      "more than one"),
-    ({10: ("bash", [], None)}, "", "no Claude Code or Codex"),
+    ({10: ("bash", [], None)}, "", "no Claude Code, Codex or Antigravity"),
     ({10: ("codex", [], None)}, "› \n  gpt-5.5 high · ~/src/example-org/api\n", "status line"),
     # An item missing ahead of session-id: its place can't be told, so it refuses.
     ({10: ("codex", [], None)}, CODEX_SCREEN.replace("~/src/example-org/api · ", ""),
@@ -283,7 +285,7 @@ def test_codex_sign_in_is_no_session(monkeypatch, tmp_path):
         monkeypatch.setattr(tmux, "proc_read", lambda pid, name, argv=argv: "\0".join(argv)
                             if name == "cmdline" and pid == 11 else read(pid, name))
         assert expunge.identify("10", "").session_id == A
-        with pytest.raises(Empty, match="no Claude Code or Codex"):
+        with pytest.raises(Empty, match="no Claude Code, Codex or Antigravity"):
             expunge.identify("11", "")
 
 
@@ -343,6 +345,7 @@ def test_route_kills_first_then_deletes(monkeypatch, claude):
     monkeypatch.setattr(expunge, "identify", lambda *_a: session("claude", claude))
     monkeypatch.setattr(expunge, "wait_gone", lambda s: order.append("gone") or True)
     monkeypatch.setattr(expunge, "alive", lambda s: True)
+    monkeypatch.setattr(server, "clear_trace", lambda: order.append("trace") or True)
     server.app.state.watcher = SimpleNamespace(
         checkpoint_key=lambda pane_id, pid: f"boot:1:{pane_id}:{pid}", history=object(),
         forget_checkpoint=lambda uid: order.append(uid) or True, drop_panes=order.append)
@@ -354,8 +357,44 @@ def test_route_kills_first_then_deletes(monkeypatch, claude):
     r = client.post("/api/panes/work:0.0/expunge", json=CONFIRM)
     assert r.status_code == 200 and r.json()["lines"] == 1
     assert r.json()["killed"] == [["%1", "1234"]]
-    assert order == ["kill", {"%1"}, "gone", "boot:1:%1:1234"]  # unpublished at the kill
+    assert order == ["kill", {"%1"}, "gone", "trace", "boot:1:%1:1234"]  # unpublished at the kill
     assert not (claude / f"projects/-src-api/{A}.jsonl").exists()
+    # The trace goes even when the files fail, and one that can't be cleared isn't a success.
+    for fails, cleared, why in ((OSError("busy"), True, "partway"),
+                                (None, False, "TMUXRC_LLM_LOG")):
+        panes["%1"] = "1234"
+        order.clear()
+        monkeypatch.setattr(expunge, "expunge", Mock(side_effect=fails, return_value={}))
+        monkeypatch.setattr(server, "clear_trace", lambda ok=cleared: order.append("trace") or ok)
+        r = client.post("/api/panes/work:0.0/expunge", json=CONFIRM)
+        assert r.status_code == 500 and why in r.json()["detail"] and "trace" in order
+
+
+@pytest.mark.parametrize("broken", ["the session's files", "the kept readings"])
+def test_a_failed_expunge_still_drops_the_summaries_and_says_it_failed(
+        monkeypatch, claude, broken):
+    """The window is closed by then, so there is no second try at what was skipped."""
+    stale.remember(f"report:{A}", "k", {"left": "what the conversation came to"})
+    pane = SimpleNamespace(id="%1", pid="1234", title="")
+    monkeypatch.setattr(tmux, "find_pane", lambda _p: pane)
+    monkeypatch.setattr(tmux, "capture_pane", lambda _p: "")
+    monkeypatch.setattr(server, "_kill_window", lambda *_a: ["%1"])
+    monkeypatch.setattr(expunge, "identify", lambda *_a: session("claude", claude))
+    monkeypatch.setattr(expunge, "wait_gone", lambda s: True)
+    monkeypatch.setattr(expunge, "alive", lambda s: True)
+    server.app.state.watcher = SimpleNamespace(
+        checkpoint_key=lambda *_a: "uid", history=object(), forget_checkpoint=lambda uid: True)
+
+    def unreadable(*_a):
+        raise PermissionError("no")
+    monkeypatch.setattr(*((expunge, "_drop_lines") if broken == "the session's files"
+                          else (stale.scratch, "save")), unreadable)
+    r = TestClient(server.app).post("/api/panes/%251/expunge", json=CONFIRM)
+    assert r.status_code == 500 and "failed partway" in r.json()["detail"]
+    assert not (claude / f"projects/-src-api/{A}.jsonl").exists()
+    if broken == "the session's files":
+        assert A not in stale._path("verdicts.json").read_text()
+    assert stale.recall(f"report:{A}", "k") is None  # nor served again by this daemon
 
 
 def test_a_killed_window_leaves_the_next_state_at_once(monkeypatch):
@@ -374,22 +413,16 @@ def test_a_killed_window_leaves_the_next_state_at_once(monkeypatch):
     assert [p["pane_id"] for p in state["panes"]] == ["%2"] and "%1" in w._force_parse
 
 
-def test_kill_window_names_exactly_the_panes_it_killed(monkeypatch, tmp_path):
-    """On a throwaway server (-S): the guard and the listing run in the kill's own command."""
-    if not shutil.which("tmux"):
-        pytest.skip("tmux is not installed")
-    socket = str(tmp_path / "kill.sock")
-
-    def run(args):
-        return subprocess.check_output(["tmux", "-f", "/dev/null", "-S", socket, *args], text=True)
-    monkeypatch.setattr(tmux, "_run", run)
+def test_kill_window_names_exactly_the_panes_it_killed(fresh_socket):
+    """On a throwaway server: the guard and the listing run in the kill's own command."""
+    fresh_socket()
     fmt = ["-P", "-F", "#{pane_id} #{pane_pid}"]
-    target = tuple(run(["new-session", "-d", "-x", "80", "-y", "20", *fmt, "sh"]).split())
-    split = tuple(run(["split-window", "-t", target[0], *fmt, "sh"]).split())
-    other = run(["new-window", "-d", *fmt, "sh"]).split()[0]
+    target = tuple(tmux.run("new-session", "-d", "-x", "80", "-y", "20", *fmt, "sh").split())
+    split = tuple(tmux.run("split-window", "-t", target[0], *fmt, "sh").split())
+    other = tmux.run("new-window", "-d", *fmt, "sh").split()[0]
     assert tmux.kill_window(target[0], "1") == []  # another process owns it now: kept
     assert sorted(tmux.kill_window(target[0], target[1])) == sorted([target, split])
-    assert run(["list-panes", "-a", "-F", "#{pane_id}"]).split() == [other]
+    assert tmux.run("list-panes", "-a", "-F", "#{pane_id}") == other
     tmux.kill_window(other)  # its last window: the throwaway server exits with it
 
 
@@ -426,3 +459,34 @@ def test_close_with_a_birth_kills_only_that_incarnation(monkeypatch):
     assert client.post("/api/panes/%251/close?birth=1234").json()["killed"] == [["%1", "1234"]]
     assert client.post("/api/panes/%251/close?birth=").status_code == 200  # no birth: unguarded
     assert killed == ["999", "1234", None]
+
+
+def test_an_agy_pane_is_the_conversation_whose_lock_it_holds(tmp_path, monkeypatch):
+    readlink = os.readlink
+    def first_closed(path):  # a descriptor closed between the listing and its read
+        if path.endswith("/fd/0"):
+            raise FileNotFoundError(path)
+        return readlink(path)
+    monkeypatch.setattr(expunge.os, "readlink", first_closed)
+    work = tmp_path / ".gemini-work"  # another account's dir (openbus/antigravity.py)
+    (work / "antigravity-cli/presence").mkdir(parents=True)
+    (work / "antigravity-cli/conversations").mkdir()
+    (work / f"antigravity-cli/conversations/{A}.db").write_bytes(b"SQLite")
+    lock = work / f"antigravity-cli/presence/{A}.lock"
+    lock.touch()
+    agy = tmp_path / "agy"
+    agy.symlink_to("/bin/sh")
+    for held, found in ((os.devnull, None), (lock, A)):
+        with subprocess.Popen([agy, "-c", 'exec 3<"$0"; echo; read -r _', held,
+                               f"--gemini_dir={work}"], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE) as p:
+            p.stdout.readline()  # holding it now
+            try:
+                if found is None:
+                    with pytest.raises(Empty, match="not opened"):
+                        expunge.identify(str(p.pid), "")
+                else:
+                    s = expunge.identify(str(p.pid), "")
+                    assert (s.harness, s.session_id, s.root) == ("antigravity", A, work)
+            finally:
+                p.stdin.close()

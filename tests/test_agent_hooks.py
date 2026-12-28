@@ -1,20 +1,37 @@
 """The guard refuses the AGENTS.md mistakes, and install/check agree with each other."""
+import importlib.util
+import io
 import json
 import os
 import subprocess
 import sys
 from functools import partial
 from pathlib import Path
+from unittest import mock
 
 import pytest
+
+from tests.helpers import executable
 
 SCRIPTS = Path(__file__).resolve().parent.parent / "scripts"
 
 
+spec = importlib.util.spec_from_file_location("agent_guard", SCRIPTS / "agent_guard.py")
+agent_guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(agent_guard)
+
+
 def guard(event, root):
-    env = {**os.environ, "TMUXRC_LIVE_ROOT": str(root)}
-    return subprocess.run([sys.executable, SCRIPTS / "agent_guard.py"], input=json.dumps(event),
-                          capture_output=True, text=True, env=env).returncode
+    """The hook's exit code, run in this process: a Python start per case was most of the file."""
+    with mock.patch.dict(os.environ, TMUXRC_LIVE_ROOT=str(root)), \
+            mock.patch("sys.stdin", io.StringIO(json.dumps(event))):
+        return agent_guard.main()
+
+
+def test_the_installed_guard_blocks_with_its_exit_code():
+    event = {"tool_name": "Bash", "tool_input": {"command": "tmux kill-server"}, "cwd": "/"}
+    assert subprocess.run([sys.executable, SCRIPTS / "agent_guard.py"], input=json.dumps(event),
+                          text=True, capture_output=True).returncode == 2
 
 
 @pytest.mark.parametrize(("cmd", "code"), [
@@ -80,8 +97,11 @@ def test_edit_elsewhere_passes(tmp_path):
     assert guard(event, tmp_path / "root") == 0
 
 
-def agent_hooks(cmd, home, path=os.environ["PATH"]):
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+def agent_hooks(cmd, home, path=None, freehand_home=None, xdg_config_home=None):
+    moved = {"FREEHAND_HOME": freehand_home, "XDG_CONFIG_HOME": xdg_config_home}
+    env = {k: v for k, v in os.environ.items() if k not in {"CLAUDE_CONFIG_DIR", *moved}}
+    env.update({k: str(v) for k, v in moved.items() if v is not None})
+    path = str(home / "bin") if path is None else path
     return subprocess.run([sys.executable, SCRIPTS / "agent_hooks.py", cmd], capture_output=True,
                           text=True, env={**env, "HOME": str(home), "PATH": path})
 
@@ -125,15 +145,61 @@ def test_bash_only_guard_gets_the_edit_tools(tmp_path):
 
 @pytest.mark.parametrize("timer", [0, 1, 4])  # systemctl is-enabled: enabled, disabled, no unit
 def test_check_reports_the_digest_timer(tmp_path, timer):
-    stub, log = tmp_path / "bin/systemctl", tmp_path / "systemctl.log"
-    stub.parent.mkdir()
-    stub.write_text(f'#!/bin/sh\necho "$@" >> {log}\ncase "$*" in *.timer) exit {timer};; esac\n')
-    stub.chmod(0o755)
+    log = tmp_path / "systemctl.log"
+    stub = executable(tmp_path / "bin/systemctl", f'#!/bin/sh\necho "$@" >> {log}\n'
+                      f'case "$*" in *.timer) exit {timer};; esac\n')
+    # Never run: asking gh can refresh, and so rotate, its login.
+    executable(stub.with_name("gh"), f"#!/bin/sh\necho gh ran >> {log}\n")
     (tmp_path / ".local/bin").mkdir(parents=True)
     (tmp_path / ".local/bin/agent-history").touch()
-    path = f"{stub.parent}:{os.environ['PATH']}"
+    path = str(stub.parent)
     agent_hooks("install", tmp_path, path)
     out = agent_hooks("check", tmp_path, path)
     assert "--user is-enabled --quiet tmux-rc-digest.timer" in log.read_text()
-    assert ("digest.timer is not enabled (make install-digest)" in out.stdout) == bool(timer)
-    assert out.returncode == (1 if timer else 0)
+    assert "gh ran" not in log.read_text()
+    # Said but never a failure: the digest needs GitHub, which is optional.
+    assert ("optional: tmux-rc-digest.timer is not enabled" in out.stdout) == bool(timer)
+    assert out.returncode == 0 and "MISSING" not in out.stdout
+
+
+@pytest.mark.parametrize(("settings", "warned"), [(None, False), ({}, True),
+                                                  ({"useG1Credits": False}, True),
+                                                  ({"useG1Credits": True}, False)])
+def test_check_warns_while_agy_credits_are_off(tmp_path, settings, warned):
+    if settings is not None:
+        agy = tmp_path / ".gemini/antigravity-cli"
+        agy.mkdir(parents=True)
+        (agy / "settings.json").write_text(json.dumps(settings))
+    out = agent_hooks("check", tmp_path)
+    assert ("useG1Credits" in out.stdout) == warned
+    assert "Traceback" not in out.stderr
+
+
+@pytest.mark.parametrize("harness", ["opencode", "freehand"])
+@pytest.mark.parametrize(("installed", "configured"), [(False, False), (True, False), (True, True)])
+def test_other_history_hooks(tmp_path, harness, installed, configured):
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    if installed:
+        executable(bin_dir / harness, "#!/bin/sh\nexit 0\n")
+    custom, xdg = tmp_path / "custom-freehand", tmp_path / "custom-config"
+    # A stale default-home hook must not satisfy a custom home's check.
+    if harness == "freehand":
+        default = tmp_path / ".freehand/config.json"
+        default.parent.mkdir()
+        default.write_text('{"hooks":{"post_turn":["agent-history hook freehand"]}}')
+        target = custom / "config.json"
+    else:
+        default = tmp_path / ".config/opencode/plugins/history.js"
+        default.parent.mkdir(parents=True)
+        default.write_text("const command = 'agent-history hook opencode';\n")
+        target = xdg / "opencode/plugins/history.js"
+    if configured:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        hook = f"agent-history hook {harness}"
+        target.write_text(json.dumps({"hooks": {"post_turn": [hook]}}) if harness == "freehand"
+                          else f"// synthetic plugin\nconst command = '{hook}';\n")
+    out = agent_hooks("check", tmp_path, freehand_home=custom, xdg_config_home=xdg)
+    assert (f"{harness} never runs" in out.stdout) == (installed and not configured)
+    if harness == "opencode" and installed:  # unset, the default ~/.config is searched
+        assert "opencode never runs" not in agent_hooks("check", tmp_path).stdout
