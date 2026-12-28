@@ -1891,6 +1891,8 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
                                     "pick": "Yes, merge it"}, "Yes, merge it"),
     ([], ["merge it"], "merge it", {"options": ["Yes, merge it", "No"], "offers": [],
                                     "pick": "merge it"}, None),
+    # A command is no pick, whatever button the reply call would name for it.
+    ([], [], "! make tea", {"options": ["Yes, run it", "No"], "pick": "Yes, run it"}, None),
 ])
 def test_a_pick_is_the_exact_text_of_an_answer_left_on_the_card(
         replies, options, offers, pick, said, want):

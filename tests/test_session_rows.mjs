@@ -80,3 +80,13 @@ test("only the reply that is the agent's pick, letter for letter, is the main bu
     assert.deepEqual(await page.locator("#options button.default").allTextContents(), ["prod"]);
   } finally { await demo.close(); }
 });
+
+test("an ask's line keeps its kind while snoozed, and drops it once answered", async () => {
+  const { markLine } = await import("../web/m/pane-model.js");
+  const kind = (more) => {
+    const node = { dataset: {}, classList: { toggle() {} } };
+    markLine(node, "Merge it?", { activity: "waiting", waiting_on: "user", question: { kind: "merge" }, ...more });
+    return node.dataset.kind;
+  };
+  assert.deepEqual([kind({}), kind({ snooze: { until: Date.now() / 1000 + 3600 } }), kind({ activity: "running" })], ["Merge", "Merge", ""]);
+});

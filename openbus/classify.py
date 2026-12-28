@@ -1546,9 +1546,10 @@ def classify(  # noqa: PLR0913
             and (asked := _question_prompt(question))):
         # Buttons for the question as the phone prints it, so they read alone as it does. It
         # sees the offers as the screen shows them, never a transcript's longer text.
+        pick = _card_line(question.get("pick"), ASK_MAX)
         options, kept, question["pick"] = _reply_options(
             _card_line(question.get("ask"), ASK_MAX) or asked.strip(), replies_fn, offers,
-            _card_line(question.get("pick"), ASK_MAX))
+            "" if pick.startswith("!") else pick)  # no button may stand in for a command
         if options:
             question["options"] = generated = options
             question.pop("free_text", None)  # neither button opens the agent's own text field

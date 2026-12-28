@@ -295,7 +295,7 @@ export const panePending = (pane) => !!pane && !pane.parsed_at;
 export const markLine = (node, line, pane, empty = "No recent activity") => {
   const pending = !line && panePending(pane), value = line || (pending ? "Summarizing…" : empty);
   node.classList.toggle("pending", pending);
-  node.dataset.kind = pane && needsYou(pane) && ASK_KINDS[pane.question?.kind] || ""; // drawn before an ask's line (style.css)
+  node.dataset.kind = pane && rawNeedsYou(pane) && ASK_KINDS[pane.question?.kind] || ""; // drawn before an ask's line (style.css)
   if (node.textContent !== value) node.textContent = value;
 };
 // A list field (tasks, subagents) as its object entries: what the model emits can be junk.
