@@ -91,9 +91,9 @@ where a send leaves the daemon:
   transcript used to refuse anything else, and in practice it stripped exactly that
   context: a relay of a bare "those" reached the agent with nothing it pointed at, and
   the list arrived minutes late, once the user had dictated it as one self-contained
-  sentence. A relay that adds a [...] reference is confirmed aloud, the way a long-idle
-  window is: refused once, the model reads the whole message to the user and asks, and the
-  same text goes once they have spoken. The brackets are the model's words beside the
+  sentence. A relay that adds a [...] reference is held like any refused send: the model
+  reads the whole message to the user and asks, and the same text goes when it resends it
+  marked confirmed after their yes, in a later request. The brackets are the model's words beside the
   user's, and the user decided those wait for their yes; the rule is the bracket pair
   itself, not a reading of the words, and a relay of their words alone goes at once. A
   bracketed relay to a long-idle window can take two yeses: the idle check asks first;
