@@ -2292,8 +2292,11 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
     r = classify(_pane("claude"), typed, _llm({**fresh}))
     assert not {"fresh", "resumable"} & r.keys()
     # Panels under the box, ruled off as wide as it, are not in it: Resume stays.
+    # So with a title shortening the rule atop the box.
     panels = f"{_NEW_SESSION}\n  {'─' * 40}\n  Active sessions:\n  live  Water the seedlings"
-    assert classify(_pane("claude"), panels, _llm({**fresh})).get("resumable") is True
+    titled = panels.replace("─" * 40 + "\n❯", "─" * 26 + " seedlings ─\n❯")
+    for screen in (panels, titled):
+        assert classify(_pane("claude"), screen, _llm({**fresh})).get("resumable") is True
     # A box with no bottom rule on screen runs to the screen's end: a draft there, a short
     # typed rule included, is draft. So is Claude's turn stamp under the welcome.
     cut = _NEW_SESSION[:_NEW_SESSION.index("❯ ")] + "❯ \n  ───\n  plant the tomatoes first"
@@ -2302,8 +2305,8 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
         assert "resumable" not in classify(_pane("claude"), screen, _llm({**fresh}))
     # Codex's box has no bottom rule: it runs to its footer, the screen's last row.
     codex = {"tool": "codex", "activity": "idle", "fresh": True}
-    # With no blank row setting a footer off, the last row is draft too.
+    # A footer is one blank row under the prompt row; any other last row is draft.
     for tail, want in (("\n  ? for shortcuts", True), ("  plant it\n\n  ? for shortcuts", None),
-                       ("  plant it", None)):
+                       ("  plant it", None), ("\n\n  how context used is counted", None)):
         screen = f">_ OpenAI Codex (v0.1)\n\n› \n{tail}"
         assert classify(_pane("codex"), screen, _llm(codex)).get("resumable") is want, tail
