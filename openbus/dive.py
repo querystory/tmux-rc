@@ -26,7 +26,7 @@ import uvicorn
 from starlette.responses import JSONResponse, Response
 from starlette.websockets import WebSocketDisconnect
 
-from . import live_providers
+from . import live_providers, relay
 from .live_record import Recorder
 from .scratch_sidecars import _isolated, _shell, browser
 
@@ -163,6 +163,11 @@ class Gate:
                 end.set_result(f"nothing was sent: that button answers {to}, whose page is not the "
                                "one open. If that is who the user means, open it first")
                 return await answer({"detail": f"Open {to} first"}, 409)
+            if verdict == "reworded":
+                end.set_result(f"nothing was sent: {to} gets the user's own words, whole. Type "
+                               "into its box with `said`, the mark of the line they start from, in "
+                               "place of `text`, and send that as it is")
+                return await answer({"detail": "Only the user's own words go to an agent"}, 403)
             if stale:
                 end.set_result(f"nothing was sent: {to} no longer asks that")
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
@@ -190,8 +195,7 @@ class Gate:
             await self.app(scope, replay, noted)
             if status < 300 and not by_hand and path.endswith("/compose"):
                 dive.sent[asks] = max(order, dive.sent.get(asks, order), key=lambda by: by[1])
-            if status < 300 and verdict == "typed":
-                said = _said(fields)
+                said = _said(fields)  # to the letter, for the user to read what went
                 await dive.tell({"type": "typed", "pane_id": pane, "label": pane,
                                  "text": said, "payload": said, "submitted": True})
         finally:
@@ -456,6 +460,13 @@ class _Cdp:
         raise ConnectionError("Dive's browser closed")
 
 
+def _quotes(words: str, said: str) -> bool:
+    """Whether these words are among what the user said, whatever the punctuation."""
+    quoted, heard = (f" {' '.join(''.join(c if c.isalnum() else ' ' for c in text).split())} "
+                     for text in (words.casefold(), said.casefold()))
+    return bool(quoted.strip()) and quoted in heard
+
+
 def _carried(card: dict) -> str:
     return f"{card['to'] or card['request']}: {json.dumps(card['words'])}"
 
@@ -473,7 +484,7 @@ class Dive:
         # The last of what was said and done, by whom ("" for a request's end), for the model; all
         # the user said; how each request ended and how much they had said by then, none yet while
         # one waits; and those a step stopped waiting for.
-        self.past: deque[list[str]] = deque(maxlen=16)
+        self.past: deque[list[str]] = deque(maxlen=200)
         self.spoken: list[list[str]] = []
         self.settled: dict[int, tuple[str, int] | None] = {}
         # Where on the call's clock the user's last word is, and when it came.
@@ -490,7 +501,10 @@ class Dive:
         self.hung_up = False  # the call is over: what has not begun does not
         self.by_hand = False  # the user's own tap, not a step, is what asks now
         self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
+        self.clicked: dict = {}  # the control last clicked
         self.typed_for = ""  # the run of the agent whose page that was
+        self.relayed = None  # the user's line those words start from, if they are theirs (relay)
+        self.told_to = False  # and whether the step quotes them saying to tell this agent
         # How each read and each write of the step under way ended (Gate).
         self.asked: list[asyncio.Future] = []
         self.held: list[asyncio.Future] = []
@@ -514,10 +528,10 @@ class Dive:
 
     def verdict(self, method: str, path: str, fields: list[tuple[str, str]]) -> str:
         """What happens to a request of this browser's: it runs ("read", or "typed": a message of
-        its own), it is held until the user answers ("ask"), or it does not run and is
-        answered as done ("pretend") or as not ("refuse", or "elsewhere": a step's, for another
-        agent than the one whose page is open). The one place that decides; anything it does not
-        know is asked."""
+        its own), it is held until the user answers ("ask"), or it does not run and is answered
+        as done ("pretend") or as not: "refuse"; "elsewhere", a step's, for another agent than the
+        one whose page is open; "reworded", the model's own words for an agent. The one place
+        that decides; anything it does not know is asked."""
         pane, what = _on_pane(path)
         if what in _VIEWS or path.startswith(_DEVICE):
             return "pretend"
@@ -533,7 +547,11 @@ class Dive:
                 self.draft[1] == self.order[1]) and (
                 {k for k, _ in fields} <= {"text", "birth"}):
             self.typed = ""
-            return "typed"
+            if self.told_to or self.by_hand:
+                return "typed"
+            # An agent the user has not picked, a shell's command and an agent's own /command.
+            return "ask" if self.relayed or said.startswith("/") or (
+                self._pane(pane) or {}).get("tool") == "shell" else "reworded"
         # A list beside the open agent holds other agents' answers, and two can read alike.
         return "elsewhere" if pane and showing and showing != [pane] and not self.by_hand else "ask"
 
@@ -646,12 +664,24 @@ class Dive:
             return ("the user said more after this order was handed over, and it goes only whole. "
                     "Do now what all of it asks for, typing it anew: "
                     f'"{" ".join(self.spoken[-1][1].split())[-300:]}"')
+        if words and words == self.draft[0] and self.relayed and not words.startswith(self.relay(
+                self.relayed)):  # captions come late
+            return "more of the user's words have come in since that was typed: type it anew"
         if words and words == self.draft[0] and self.draft[1] != order[1]:
             return "that message was typed for an earlier order: type it anew first"
         last = self.sent.get(asks, order)
         if last[0] != order[0] and self.said_at <= last[1]:
             return "this agent has been sent a message for these same words, and that one stands"
         return self.already(same, again) or (None if wait > 0 else "")
+
+    def relay(self, said: object, sees: object = ()) -> str:
+        """The user's lines from this one on, as a message to the agent on screen (relay.py)."""
+        pane = json.dumps(self._pane((self._showing() or [""])[0]), ensure_ascii=False)
+        try:
+            return relay.message([words for _, words in self.spoken], said, sees or (),
+                                 f"{pane} {self.screen}")
+        except relay.RelayError as e:
+            raise StepError(str(e)) from None
 
     def already(self, same: int, again: str) -> str:
         """Why not to make this very request again: it was made, or cancelled, and only the user's
@@ -662,9 +692,7 @@ class Dive:
             return "this still waits for the user's Allow"
         how, before = end
         said = " ".join(" ".join(words for _, words in self.spoken[before:]).split())
-        quoted, heard = (f" {' '.join(''.join(c if c.isalnum() else ' ' for c in words).split())} "
-                         for words in (again.casefold(), said.casefold()))
-        if quoted.strip() and quoted in heard:
+        if _quotes(again, said):
             return ""
         return f"this was {how} before, and " + (
             "goes again only if the user has since asked for it: then give this step their words "
@@ -675,7 +703,9 @@ class Dive:
         """What was said and done last, and what waits for the user's Allow."""
         waits = [f"Waiting for the user to tap Allow, for {_carried(card)}"
                  for card, *_ in self.cards.values()]
-        past = [f"{who}: {' '.join(said.split())}" if who else said for who, said in self.past]
+        marks = {id(line): f" {relay.mark(n)}" for n, line in enumerate(self.spoken, 1)}
+        past = [f"{who}{marks.get(id(line), '')}: {' '.join(said.split())}" if who else said
+                for line in self.past for who, said in [line]]
         return "\n".join([*past, *self.running.values(), *waits])
 
     def _frame(self) -> dict:
@@ -927,10 +957,12 @@ class Dive:
             else f"there is no control {json.dumps(name or ref)} on this page now")
 
     async def _do(self, step: dict) -> None:
-        what = step.get("do")
+        what, said = step.get("do"), step.get("said")
         main, inner = await self._frames()
         self.secret = what == "type"
         it, frame = "0", inner["id"] if inner else main  # what a scroll of no named area scrolls
+        if what == "type" and not (step.get("ref") or step.get("name")):
+            step = {**step, **self.clicked}  # as people do: click the box, then type
         if what in ("click", "type") or step.get("ref") is not None:
             (ref, called), frame = await self._meant(
                 step, [main, *([inner["id"]] if inner else ())])
@@ -955,10 +987,16 @@ class Dive:
                 await self._on(frame, f"choose({it}, {text})")
                 return
             self.doing = called or self.doing
+            self.clicked = {"ref": ref, "name": called}
             await self.click(at["x"], at["y"], lambda: find(place))
             if what == "type":
                 await self._key("a", 65, commands=["selectAll"])
-                self.typed = str(step.get("text") or "")
+                self.typed = str(step.get("text") or "") if said is None else self.relay(
+                    said, step.get("sees"))
+                # To the newest line, it is to whatever that is once it goes.
+                self.relayed = said
+                self.told_to = bool(said) and _quotes(
+                    str(step.get("told") or ""), " ".join(words for _, words in self.spoken))
                 self.draft = self.typed, self.order[1]
                 pane = self._pane((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")

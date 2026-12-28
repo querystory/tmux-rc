@@ -703,11 +703,11 @@ def test_a_dives_backend_has_what_was_said_and_done_in_order():
         await asyncio.sleep(0.5)
         return s.ws.sent[-1]["session"]["delegation"]["responses"]["instructions"]
     assert asyncio.run(go()).endswith("""
-User: Press the merge button
+User u1: Press the merge button
 You, aloud: Pressing
 Not done: cancelled
-User: there
-User: No, go on""")
+User u2: there
+User u3: No, go on""")
 
 
 def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, monkeypatch):

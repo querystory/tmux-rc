@@ -164,11 +164,19 @@ async def main():
         await d.run([{"do": "key", "key": "Escape"}])
         asked = len(out["cards"])
         await click(d, "link", "refunds")
-        told = await d.run([{"do": "type", "ref": await at(d, "field", "Message"),
-                             "text": "Hold until Friday\\nthen ask"},
-                            {"do": "click", "ref": await at(d, 'button "Send message"',
-                                                            "disabled")}])  # until it is typed
-        assert told == {"status": "ok", "steps_done": 2, "requests_done": 1}
+        send = {"do": "click", "ref": await at(d, 'button "Send message"',
+                                               "disabled")}  # until it is typed
+        box = await at(d, "field", "Message")
+        for words in ("hold until  Friday", "then ask"):
+            d.heard("User", words, new=True)
+        d.spoke, d.order = 0, (None, d.said_at)
+        told = await d.run([{"do": "type", "ref": box, "text": "Hold; ask on Friday"}, send])
+        assert "gets the user's own words" in told["reason"], told
+        told = await d.run([{"do": "click", "ref": box}, {  # typed where it just clicked
+            "do": "type", "told": "Hold until friday.",
+            "said": f"u{len(d.spoken) - 1}", "sees": ["#413", "do it now"]},
+            {**send, "ref": await at(d, 'button "Send message"')}])
+        assert told == {"status": "ok", "steps_done": 3, "requests_done": 1}, told
         assert len(out["cards"]) == asked, out
         # A Send that sends nothing, as when the app finds why not, is told.
         await d._run(d.ui, '''document.getElementById("reply-form").addEventListener("submit",
@@ -328,7 +336,8 @@ print(json.dumps(out))
         assert words in card, got
     assert got["elsewhere"]["requests_done"] == 0
     assert "answers %5" in got["elsewhere"]["reason"], got["elsewhere"]
-    assert got["typed"] == ["Hold until Friday\nthen ask"], got
+    assert got["typed"] == [
+        'From the user, by voice: "hold until Friday\nthen ask" [the assistant sees: #413]'], got
     assert got["at"] == "/m"
     assert got["unsent"] == {"status": "ok", "steps_done": 1, "requests_done": 0}
     assert got["moved"]["status"] == "stopped"

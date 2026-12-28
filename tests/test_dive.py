@@ -52,6 +52,8 @@ def through(answer=None, typed="", at="/m/#pane=%251", app=APP):
                     dive.told("dive_answer", {"id": message["id"], "ok": answer})))
     dive = D.Dive(tell)
     dive.typed, dive.at, dive.typed_for = typed, at, "42"
+    dive.relayed, dive.told_to = "u1", True
+    dive.relay = lambda _: typed or dive.draft[0]
     through.dive = dive
 
     async def send(method, path, **body):
@@ -255,6 +257,32 @@ def test_nothing_goes_while_the_user_is_still_saying_what_they_want(
         assert not dive.settled
 
 
+def test_an_agent_gets_the_users_words_and_never_the_models():
+    message = {"files": {"text": (None, "typed"), "birth": (None, "42")}}
+    for tool, words, cards_shown in (("claude", "typed", 0), ("shell", "typed", 1),
+                                     ("claude", "/compact", 1)):
+        message["files"]["text"] = (None, words)
+        send, cards = through(answer=True, typed=words)
+        through.dive.relayed, through.dive.told_to = None, False
+        through.dive.state = json.dumps({"panes": [{"pane_id": "%1", "tool": tool}]}).encode()
+        assert send("POST", "/api/panes/%1/compose", **message).is_success == bool(cards_shown)
+        assert len(cards) == cards_shown
+        assert bool(ran) == bool(cards_shown)
+        assert through.shown == [words] * cards_shown  # what went is shown, card or not
+    # Theirs, to an agent they have not picked: they are asked.
+    message["files"]["text"] = (None, "typed")
+    send, cards = through(answer=False, typed="typed")
+    through.dive.told_to = False
+    assert send("POST", "/api/panes/%1/compose", **message).status_code == 403
+    assert cards
+    # Captions come late: words of theirs that are not in what was typed yet stop it.
+    send, _ = through(typed="typed")
+    through.dive.relay = lambda _: "typed and more"
+    through.dive.draft = "typed", 0
+    assert "type it anew" in send("POST", "/api/panes/%1/compose", **message).text
+    assert not ran
+
+
 def test_an_order_handed_over_twice_is_sent_once_and_one_whose_dive_has_ended_never(monkeypatch):
     _, cards = through()
     dive = through.dive
@@ -448,7 +476,8 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                     f'Not done ({no}): send for docs: "Yes, merge"',
                     f'Not done ({idle}): send for docs: "1"']
     # In order, each after the words that asked for it.
-    assert screens[-1] == "\n".join(f"User: merge it\n{line}" for line in said)
+    assert screens[-1] == "\n".join(f"User u{n}: merge it\n{line}"
+                                    for n, line in zip((1, 3, 5), said, strict=True))
     kept = [fields for kind, fields in events if kind == "request"
             and "to" in fields and " before, and " not in fields["result"]]
     assert [(r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
@@ -465,7 +494,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     dive.state = b'{"panes": [{"pane_id": "%1", "secret": true}]}'
     assert dive.loggable("%1", "hunter2") == "(not kept)"
     # And no card is up:
-    assert 'User: merge it\nAllowed, not over yet, for docs: "Yes, merge"' in screens
+    assert 'User u1: merge it\nAllowed, not over yet, for docs: "Yes, merge"' in screens
 
 
 def test_a_card_says_what_the_request_carries():

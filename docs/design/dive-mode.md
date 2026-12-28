@@ -34,9 +34,27 @@ which works through a tunnel and on an iPhone, and the API key never leaves the 
 Live mode guards its sends: the words must be the user's own, the window recently used, one
 window a request. Those rules exist because the model could not see where it was typing, and they
 refuse good requests along with bad ones. A Dive opens the agent first, so the target is on
-screen, and then writes what the user said in quotes plus what those words point at, marked as
-added, so that the agent can act on the message alone. What is added is a list of names and no
-sentence: given room for one, the model wrote orders there the user never gave ("do not merge").
+screen, and then passes on what the user said.
+
+The model never writes those words. Told to quote word for word, it still tidied, reordered and
+dropped lines, and then said it had sent all of it, even when asked for the exact text. So it only
+names the line where the request starts, and tmux-rc pastes the call's own captions from there to
+the newest. It does not name the end: when it did, it once left out the last line, a "not today",
+and said it was in. Too much goes rather than too little, so a remark made to Dive on the way goes
+too. Words in quotes are as good as the captions, mishearings included.
+
+Beside the quotes stands what the words point at, only as names that tmux-rc shows of that agent:
+given room for a sentence, the model wrote orders there the user never gave ("do not merge"). A
+message the model worded itself is refused, whatever it holds; a shell and an agent's own
+/commands take one, with the user's Allow. The phone lists each message as it went. All this is
+in one place that Live mode can use too.
+
+The user talks to Dive, not to the agents. "Can you look into" and "summarize" are Dive's to
+answer. For work only an agent can do, with none named, it asks which one to tell. The prompt alone
+did not hold: "can you change that" still went to whichever agent seemed to fit. So a message goes
+without a tap only when the step also quotes the user's words that pick that agent, and those are
+checked to be theirs. Whether they truly pick it stays the model's judgement. Any other becomes a
+card.
 
 The model reads the screen, so the text must be large enough to read, and the window large enough
 that a list shows more than its first rows. The window is 1440 by 1300, drawn at 1.25 times its
