@@ -29,7 +29,7 @@ from .scratch_sidecars import _isolated, _shell, browser
 logger = logging.getLogger(__name__)
 WIDTH, HEIGHT = 1120, 700  # just past the desktop breakpoint, so its text is as large as can be
 FRAME_SECONDS = 0.15  # between pictures, at the fastest
-START_SECONDS = 20
+ANSWER_SECONDS = 20  # the browser, to one command
 UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
 STEPS = 8  # one call's, at most: then the model looks again
 VIEW_SECONDS = 1.0  # between looks for a change the user or the app made
@@ -208,7 +208,10 @@ class _Cdp:
         answer = self.waiting[self.count] = asyncio.get_running_loop().create_future()
         self.writer.write(json.dumps({"id": self.count, "method": method, "params": params, **(
             {"sessionId": session} if session else {})}).encode() + b"\0")
-        return await asyncio.wait_for(answer, START_SECONDS)
+        try:
+            return await asyncio.wait_for(answer, ANSWER_SECONDS)
+        except TimeoutError:  # one stuck page is a step to retry, not the end of the call
+            raise StepError("the app did not answer in time") from None
 
     async def listen(self) -> None:
         with suppress(asyncio.IncompleteReadError):
@@ -513,7 +516,8 @@ class Dive:
         if not (0 <= x <= WIDTH and 0 <= y <= HEIGHT):
             return
         self.doing = "your own tap"
-        await (self.scroll(x, y, by) if data.get("by") else self.click(x, y))
+        with suppress(StepError):  # a page still loading misses a tap; the call goes on
+            await (self.scroll(x, y, by) if data.get("by") else self.click(x, y))
 
     # Its call (gpt_live).
 
@@ -544,7 +548,8 @@ class Dive:
         while True:
             await self.picture.wait()
             self.picture.clear()
-            await self._run(self.peer, f'divePeer.see("{self.jpeg}")')
+            with suppress(StepError):  # one picture lost, not the call
+                await self._run(self.peer, f'divePeer.see("{self.jpeg}")')
 
     async def _watch(self) -> None:
         while True:

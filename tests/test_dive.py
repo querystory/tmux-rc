@@ -45,6 +45,25 @@ def through(answer=None, typed="", app=APP):
     return lambda *a, **k: asyncio.run(send(*a, **k)), cards
 
 
+def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatch):
+    monkeypatch.setattr(D, "ANSWER_SECONDS", 0.01)
+
+    class Deaf:
+        def write(self, _):
+            pass
+
+    async def tell(_):
+        pass
+
+    async def go():
+        dive = D.Dive(tell)
+        dive.cdp, dive.ui = D._Cdp(None, Deaf(), None), "ui"
+        await dive.told("dive_hand", {"x": 5, "y": 5})  # the user's own tap, too
+        return await dive.run([{"do": "scroll"}, {"do": "back"}])
+    assert asyncio.run(go()) == {
+        "status": "stopped", "steps_done": 0, "reason": "the app did not answer in time"}
+
+
 ACTS = [  # merge, send, close, delete, and what no one has thought of
     ("POST", "/api/panes/%1/send", {"json": {"keys": "C-c", "literal": False}}),
     ("POST", "/api/panes/%1/compose", {"files": {"text": (None, "Merge PR #7")}}),
