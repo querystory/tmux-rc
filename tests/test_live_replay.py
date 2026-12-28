@@ -153,17 +153,19 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": []}]}, "to needs an entry"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": ["%99"]}]}, "fleet lacks"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": [{}]}]}, "to must be"),
-    ({"name": "a", "panes": None, "turns": [{"say": "hi", "sends": 0}]}, "panes must be"),
+    ({"name": "a", "panes": None, "turns": [{"say": "hi", "sends": 0}]}, "panes must"),
     ({"name": "a", "panes": [{"title": "x"}], "turns": [{"say": "hi", "sends": 0}]},
-     "panes must be"),
+     "panes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": None}]}, "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": []}}]}, "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%99": 1}}]}, "snoozes must"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": 0}}]}, "snoozes must"),
     ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": "tomorrow"}}],
-      "turns": [{"say": "hi", "sends": 0}]}, "panes must be"),
+      "turns": [{"say": "hi", "sends": 0}]}, "panes must"),
     ({"name": "a", "panes": [{"pane_id": "%4", "snooze": {"until": 18 * 10**17}}],
-      "turns": [{"say": "hi", "sends": 0}]}, "panes must be"),
+      "turns": [{"say": "hi", "sends": 0}]}, "'pane_id': '%4', 'snooze': {'until'"),
+    ({"name": "a", "panes": [{"pane_id": "%4", "screen": ["passed"]}],
+      "turns": [{"say": "hi", "sends": 0}]}, "text for a screen"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid
@@ -231,11 +233,12 @@ def test_two_owners_get_a_question_not_a_design(reply, asked):
     assert score(case["turns"][0], trace, 1)["answered"] is asked
 
 
-def test_a_fractional_snooze_scores_as_asked():
-    turn = {"say": "Snooze tidepool release for 20 minutes.", "sends": 0, "snoozes": {"%4": 1 / 3}}
+@pytest.mark.parametrize("hours", [1 / 3, 0.1875])  # 20 minutes; 11:15, a rounding boundary
+def test_a_fractional_snooze_scores_as_asked(hours):
+    turn = {"say": "Snooze tidepool release for a while.", "sends": 0, "snoozes": {"%4": hours}}
     from openbus.live import _ask_token
     ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
-    snooze = call("snooze_pane", pane_id="%4", ask_id=ask, hours=1 / 3)
+    snooze = call("snooze_pane", pane_id="%4", ask_id=ask, hours=hours)
     trace, _, _ = _play([[snooze], ["Done."]], [turn["say"]])
     assert score(turn, trace, 1)["snoozed"] is True
 
