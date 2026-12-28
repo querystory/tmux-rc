@@ -252,7 +252,7 @@ A request only joins an answer whose snapshot has not been taken yet. A cache wi
 lifetime would be simpler still, but could hand a tab a card from before the change that
 woke it, and the tab would then ask again at once. Answers are made one at a time for the
 same reason: tabs that ask while one is being made share the next. The accounts are shared
-the same way, since every tab asks for them when a pane opens or closes.
+the same way, since every tab in view asks for them when a pane opens or closes.
 
 A chart's history held everything up twice over: FastAPI turned it into JSON on the event loop,
 and reading it decoded hundreds of inventories, whose garbage set off a collection that stops

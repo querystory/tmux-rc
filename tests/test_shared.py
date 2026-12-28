@@ -92,13 +92,14 @@ def test_every_tab_a_change_wakes_gets_the_one_answer(monkeypatch):
     async def main():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(server.app),
                                      base_url="http://127.0.0.1",
-                                     headers={"accept-encoding": "identity"}) as client:
+                                     headers={"accept-encoding": "gzip"}) as client:
             async with asyncio.timeout(10), asyncio.TaskGroup() as group:
                 tabs = [group.create_task(client.get("/api/state?v=3")) for _ in range(12)]
                 await all_held.wait()
                 assert not made
                 version[0] = 4
                 changed.set()
+            assert {t.result().headers["content-encoding"] for t in tabs} == {"gzip"}
             return [t.result().json() for t in tabs]
 
     assert asyncio.run(main()) == [{"version": 4}] * 12
