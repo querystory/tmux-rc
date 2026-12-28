@@ -234,15 +234,20 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     assert pointed(ROAST, ["Light (default)", "Dark (cur", "Extra dark"]) is None
     assert pointed(ROAST.replace("1. Light", "1. Lighter"), ["Light", *rows[1:]]) is None
     assert pointed(ROAST.replace("1. Light (default)", "1. Light\n   1. Light only"),
-                   ["Light", *rows[1:]]) is None
+                   ["Light", *rows[1:]]) == 2  # an indented "1." describes row 1
     assert pointed(ROAST.replace("› 3. Extra dark", "  3. Extra dark\n❯ Type a value"),
                    rows) is None  # the marker is on an input, not a numbered row
     wrap = ROAST.replace("Extra dark", "Extra da\n     rk")
     assert pointed(wrap, rows) == 2
-    # More text under a label's row may wrap it on or describe it: unclear, so none binds.
-    described = ROAST.replace("Extra dark", "Extra da\n     rk\n     nearly charcoal")
-    assert pointed(described, rows) is None
-    assert "picker" not in _cursor(described, asked, rows, 2, CODEX_PANE)
+    # A row under a label at its text's column wraps it on; one indented elsewhere
+    # describes it, and the label ends above it.
+    assert pointed(ROAST.replace("Extra dark", "Extra da\n     rk\n       charcoal"), rows) == 2
+    assert pointed(ROAST.replace("Extra dark", "Extra\n     dark"), [*rows[:2], "Extra"]) is None
+    # A wrapped row that starts with a number stays on its option.
+    chapter = ROAST.replace("1. Light (default)", "1. Open chapter\n     2. Light")
+    assert pointed(chapter, ["Open chapter 2. Light", *rows[1:]]) == 2
+    # Two markers: no row can be told highlighted, so none binds.
+    assert "picker" not in _cursor(ROAST + "\n› ", asked, rows, 1, CODEX_PANE)
     assert pointed(ROAST.replace("  1. Light", "› 1. Light"), rows) is None  # two markers
     allow = ROAST.replace("Light (default)", "Allow, and keep")
     assert pointed(allow, ["Allow", *rows[1:]]) is None  # a mark is no end of a label
@@ -253,7 +258,7 @@ def test_a_numbered_picker_points_the_walk_at_its_marker_row():
     assert "picker" not in _cursor(ROAST.replace("Extra dark", "Dark roast"), asked,
                                    ["Dark", "Light (default)"], 0, CODEX_PANE)
     # The marker on an unnumbered row under numbered ones holds the whole label, wrapped.
-    cancel_marked = ROAST.replace("› 3.", "  3.") + "\n› Cancel this\n    operation"
+    cancel_marked = ROAST.replace("› 3.", "  3.") + "\n› Cancel this\n  operation"
     assert "picker" not in _cursor(cancel_marked, asked, rows, 1, CODEX_PANE)
     assert "picker" in _cursor(cancel_marked, asked, [*rows, "Cancel this operation"], 3,
                                CODEX_PANE)

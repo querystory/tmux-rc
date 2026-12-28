@@ -909,31 +909,37 @@ def _quoted(text, visible: str, *, rows: bool = False, whole: bool = False) -> i
     return len(re.findall(exact, _FRAME_BARS_RE.sub("", visible), re.MULTILINE))
 
 
-def _drawn_row(line: str) -> tuple[bool, str, int]:
+def _drawn_row(line: str) -> tuple[bool, str, int, int]:
     """A widget row: whether it opens on a ❯/› highlight marker, its text without the
-    marker, frame bars or padding, and the column that text starts at."""
+    marker, frame bars or padding, and the columns its ink and that text start at."""
     row = line.strip(" \t\xa0│┃╎")
+    ink = len(line) - len(line.lstrip(" \t\xa0│┃╎"))
     start = len(line) - len(line.lstrip(" \t\xa0│┃╎" + PROMPT_GLYPHS))
-    return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip(), start
+    return row.startswith(tuple(PROMPT_GLYPHS)), row.lstrip(PROMPT_GLYPHS).strip(), ink, start
 
 
-def _options(shown: list[tuple[bool, str, int]]) -> list[tuple[bool, str, str, int]]:
-    """The `_drawn_row`s opening on a number ("3. Dark") or on the marker: (marked, the
-    number or "", its text after the number with the rows indented past its start it wraps
-    onto, up to a blank row, a marker or a number, and the screen column that text starts at)."""
-    found, joined, start = [], False, 0
-    for marked, row, col in shown:
+def _options(shown: list[tuple[bool, str, int, int]]) -> list[tuple[bool, str, str, int]]:
+    """The `_drawn_row`s opening on the marker or on a number ("3. Dark") no deeper than the
+    row above: (marked, the number or "", its text after the number, and the screen column
+    that text starts at). Rows indented past the option's start go on it: one starting at
+    its text's column wraps the text on, one starting elsewhere (and all after it) is a
+    description, left out. A blank row or a shallower one ends it."""
+    found, start, described = [], None, False
+    for marked, row, ink, col in shown:
         num, dot, rest = row.partition(". ")
         if not (dot and len(num) <= 2 and num.isascii() and num.isdigit()):  # rows 1 to 99
             num, rest = "", row
-        if num or marked:
+        inside = row and start is not None and col > start
+        if marked or (num and not inside):
             found.append((marked, num, rest.lstrip(), col + len(row) - len(rest.lstrip())))
-            joined, start = True, col
-        elif row and joined and col > start:
+            start, described = col if num else ink, False
+        elif inside:
             last = found[-1]
-            found[-1] = (*last[:2], f"{last[2]}\n{row}", last[3])
+            described = described or col != last[3]
+            if not described:
+                found[-1] = (*last[:2], f"{last[2]}\n{row}", last[3])
         else:
-            joined = False
+            start = None
     return found
 
 
@@ -1625,7 +1631,8 @@ def classify(  # noqa: PLR0913
         shown = [_drawn_row(r) for r in tail.split("\n")]
         options = _options(shown)
         drawn = [o for o in options if o[1]]
-        one = next((o for o in options if o[0]), None) if sum(m for m, _, _ in shown) == 1 else None
+        markers = sum(m for m, *_ in shown)
+        one = next((o for o in options if o[0]), None) if markers == 1 else None
         mark = next((i for i, o in enumerate(drawn) if o is one), None) if [
             o[1] for o in drawn] == [str(i) for i in range(1, len(drawn) + 1)] else None
         columns = [_columns(o) for o in drawn]
@@ -1637,7 +1644,7 @@ def classify(  # noqa: PLR0913
                 isinstance(rows, list) and type(selected) is int
                 and 0 <= selected < len(rows) and _quoted(label := rows[selected], visible)
                 and (pointer is None or label in pointer)
-                and (not drawn or one is None or _opens(one, label, shared))))
+                and (not drawn or not markers or (one and _opens(one, label, shared)))))
                 and (digest := picker_digest(text, asked))):
             question["picker"] = digest
     if isinstance(question, dict):
