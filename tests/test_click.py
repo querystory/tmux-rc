@@ -225,7 +225,7 @@ def test_significant_trailing_spaces_preserve_freshness(monkeypatch):
     assert report(sent[0]) == "\x1b[<0;1;2M\x1b[<0;1;2m"
 
 
-@pytest.mark.parametrize("body", [{"frame": "a" * 32}, {"text": "x" * 5000}])
+@pytest.mark.parametrize("body", [{"frame": "a" * 32}, {"text": "x" * 5000, "shown": "x" * 5000}])
 def test_endpoint_refuses_an_older_apps_tap_and_an_overlong_row(monkeypatch, body):
     """A frame-only tap on a blank screen, and a row longer than any screen's, answer
     sent:false (no 422, which would drop keys queued behind it) and send nothing."""
@@ -258,12 +258,15 @@ def test_a_link_row_matches_as_the_frame_carries_it(monkeypatch):
     assert report(sent[0]) == "\x1b[<0;10;2M\x1b[<0;10;2m"
 
 
-@pytest.mark.parametrize("shown", ["help [Keep]  [Delete]", "x Guide12345) [Keep]"])
-def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, shown):
-    # A Markdown link printed as text, or a link whose URL holds ")", shows other columns
-    # on the phone than in tmux, so a tap after it could hit the next button.
-    row = "[help](https://example.org) [Keep]  [Delete]"
+@pytest.mark.parametrize(("row", "shown"), [
+    ("[help](https://example.org) [Keep]", "help [Keep]"),  # Markdown printed as text
+    ("x \x1b]8;;https://example.org/a(1)\x07Guide\x1b]8;;\x07 [Keep]", "x Guide) [Keep]"),
+])
+def test_a_row_the_phone_shows_otherwise_is_refused(monkeypatch, row, shown):
+    # Either shows other columns on the phone than in tmux (the second, a link whose URL
+    # holds ")", as the phone renders it), so a tap on [Keep] could hit the next button.
     sent = fake_tmux(monkeypatch, f"menu\n{row}")
-    assert not T.click("%1", from_bottom=0, col=20, expected_pid="1234",
-                       expected_text=row, expected_shown=shown)
+    assert not T.click("%1", from_bottom=0, col=len(shown) - 3, expected_pid="1234",
+                       expected_text=T._ANSI.sub("", T._materialize_links(row)),
+                       expected_shown=shown)
     assert sent == []
