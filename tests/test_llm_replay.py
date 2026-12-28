@@ -1,6 +1,7 @@
 """scripts/llm_replay.py reruns invented captured calls under a candidate prompt."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -50,6 +51,7 @@ def ask(monkeypatch):
     monkeypatch.setattr(llm, "_OUT_PER_M", 100.0)
     monkeypatch.setattr(llm_replay, "load_dotenv", lambda _path: None)  # not the dev's keys
     monkeypatch.setattr(llm, "_TRACE_LOG", "")  # main blanks it; restored after
+    monkeypatch.setenv("TMUXRC_LLM_CACHE", "")  # main turns caching off; restored after
     return seen
 
 
@@ -107,6 +109,10 @@ def test_calls_from_elsewhere_or_without_their_prompt_never_go_out(tmp_path, ask
     out = capsys.readouterr().out
     assert not ask
     assert "1 skipped: captured at another destination" in out
+    assert os.environ["TMUXRC_LLM_CACHE"] == "0"
+    path.write_text(json.dumps({**_call(0, None), "model": "projects/b/models/m"}) + "\n")
+    assert llm_replay.main(["--capture", str(path), "--model", "m"]) == 1  # project b's, not ours
+    assert not ask
     assert "1 skipped: prompt lost" in out
 
 

@@ -146,6 +146,7 @@ def main(argv: list[str] | None = None) -> int:
     if not calls:
         sys.exit(f"No {a.kind} calls in {path}")
     llm._TRACE_LOG = ""  # the replay is not traffic  # noqa: SLF001
+    os.environ["TMUXRC_LLM_CACHE"] = "0"  # a cache bills its storage, which no cost here shows
     endpoint = llm_compatible.classifier_endpoint()
     dest = llm.destination(endpoint)
     cost = pricer(llm, endpoint, a.model, a.rates)
@@ -177,7 +178,10 @@ def main(argv: list[str] | None = None) -> int:
 
     for c in calls[-a.n:]:
         system = c["system"]
-        if c.get("dest") != dest:
+        # A model named by its full resource path carries its own project: a different
+        # model there, or in place of it, would go elsewhere.
+        moved = a.model and a.model != c["model"] and "/" in a.model + c["model"]
+        if c.get("dest") != dest or moved:
             skipped["captured at another destination"] += 1  # never send it elsewhere
             continue
         if base is not None and (system is None or base not in system):
