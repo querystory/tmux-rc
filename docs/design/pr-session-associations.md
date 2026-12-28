@@ -72,7 +72,7 @@ code to know where it begins.
 - The number must stand alone, not inside an id, a hash, a date, a time or a longer number, nor be
   the value of one of the transcript's own fields. A small number can still turn up by
   chance, which leaves things as they were before the check.
-- Only the last 1 MB of the session's transcript (or Codex rollouts) and of its eight newest
+- Only the last 4 MB of the session's transcript (or Codex rollouts) and of its four newest
   subagent files is read at first, then only what was added since. The screen the model read
   holds just the latest turns, so the agent's own mention of a number on it is there, while
   reading whole transcripts (one ran to 819 MB, another session had hundreds of subagent
@@ -80,7 +80,8 @@ code to know where it begins.
 - A refused PR comes back when the transcript names it and a read reports it again.
 - A Claude session just started is registered before it has a transcript. Nothing was said in
   it, so nothing is linked. A Codex thread without a file yet counts as one that can't be read.
-- Where no transcript can be read, or the session can't be told, the PR is linked as before.
+- Where any of its transcript can't be read, or the session can't be told, the PR is linked as
+  before, unless a readable part names it with this repository.
 - A link made while no transcript could tell goes once one can and lacks the number.
 - A found number is marked on the link (`named`) and never looked for again. A moved session's
   links keep their mark, since a transcript carried to another agent leaves things out.

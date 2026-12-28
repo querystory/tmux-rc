@@ -850,8 +850,10 @@ def test_a_restart_reads_no_transcript_and_a_stored_wrong_link_goes_when_reporte
     w._restore(_Pane(), "new", 1000.0)
     assert w._prs["%1"] == stored
     monkeypatch.setattr(W.transcript, "mentions", mentions)
+    w._checkpointed["%1"] = None  # as a restored card leaves it
     w._accumulate_prs("%1", [PR, {**PR, "number": 7}], _Pane())  # 418: the status line's
     assert _numbers(w._prs["%1"]) == [(8, None), (7, SID)]
+    assert "%1" not in w._checkpointed  # so the corrected set is stored
 
 
 @pytest.mark.parametrize("told", ["moved first", False, None])

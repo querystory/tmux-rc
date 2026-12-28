@@ -280,6 +280,7 @@ def test_a_number_another_repository_is_named_with_is_that_ones(homes):
             (["seed-swap PR #4 is in", "example-org/garden#4 too"], True),
             (["see\nhttps://github.com/example-org/seed-swap/pull/4", "and #4"], False),
             (["see \u201chttps://github.com/example-org/seed-swap/pull/4\u201d", "#4"], False),
+            (["\x1b[34mhttps://github.com/example-org/seed-swap/pull/4\x1b[0m", "#4"], False),
             (["https://github.com/example-org/garden/pull/4/files", "and seed-swap#4"], True)):
         transcript._named.clear()
         path.write_text("".join(map(_line, lines)))
@@ -314,7 +315,7 @@ def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     path = homes / f"claude/projects/-x/{SID}.jsonl"
     path.parent.mkdir(parents=True)
     path.write_text(_line("fix PR 418") + _line("x" * 100) + _line("and PR 7"))
-    monkeypatch.setattr(transcript, "_TAIL", len(_line("and PR 7")) + 5)
+    monkeypatch.setattr(transcript, "_LOOK", len(_line("and PR 7")) + 5)
     assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is False  # long ago
     assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
     old = path.with_suffix("") / "subagents/agent-a.jsonl"

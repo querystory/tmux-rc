@@ -403,10 +403,12 @@ _named: dict[tuple[Path, int], tuple[int, int, frozenset[str]]] = {}
 _named_lock = threading.Lock()  # panes are read in parallel; never held while reading a file
 _WORD = frozenset((string.ascii_letters + string.digits + "_-").encode())
 _HEX = frozenset(string.hexdigits.encode())
-# A first look reads a transcript's last _TAIL bytes: the screen the model named a number from
-# holds only the conversation's latest turns, so its own words are there; one long session's
-# whole transcript ran to 819 MB, and reading it per link froze the daemon.
-_WORKERS = 8  # of a long session's hundreds of subagent files, the newest hold the screen's turns
+# A first look reads a transcript's last _LOOK bytes: the screen the model named a number from
+# holds only the conversation's latest turns (and a screenshot or two), so its own words are
+# there; one long session's whole transcript ran to 819 MB, and reading it per link froze the
+# daemon. Later looks read on from there, _LOOK at a time.
+_LOOK = 1 << 22
+_WORKERS = 4  # of a long session's hundreds of subagent files, the newest hold the screen's turns
 
 
 def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
@@ -423,32 +425,31 @@ def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
              *(codex / "archived_sessions").glob(rollout), *workers[:_WORKERS]]
     names, unread = set(), False
     for path in files:
-        found = _names(path, number)
+        found = _names(path, number, repo.lower())
         if found is not None and repo.lower() in found:
             return True
         names |= found or set()
         unread |= found is None
-    if names == {""}:
-        return True
-    return False if names or (files and not unread) else None
+    return None if unread or not files else names == {""}
 
 
-def _names(path: Path, number: int) -> frozenset[str] | None:
+def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
     """How the file names `number`: "" for standing alone, and each repository it is written
-    with (a PR link, "owner/name#N"). A first look reads the last _TAIL bytes; the next starts
-    where it ended, so each byte is read once."""
+    with (a PR link, "owner/name#N"), stopping once that is `repo`. A first look reads the last
+    _LOOK bytes; the next starts where it ended, so each byte is read once."""
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
             seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
             if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
-                pos, names = max(0, size - _TAIL), frozenset()  # mid-record: its end counts
+                pos, names = max(0, size - _LOOK), frozenset()  # mid-record: its end counts
             f.seek(pos)
-            while chunk := f.read(1 << 24) + f.readline():
+            while repo not in names and (chunk := f.read(_LOOK) + f.readline()):
                 whole = chunk[:chunk.rfind(b"\n") + 1]  # the last line may still be being written
                 if _alone(whole, str(number).encode()):
-                    # JSON escapes decoded, so a link after an escaped quote is still one
+                    # JSON escapes and colours undone, so a link after a quote is still one
                     text = whole.decode("unicode_escape", errors="replace")
+                    text = tmux._ANSI.sub("", text)  # noqa: SLF001 - the one terminal-escape rule
                     names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
                                     if int(m[3]) == number)}
                 pos += len(whole)
