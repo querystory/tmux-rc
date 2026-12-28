@@ -2,7 +2,7 @@
 // the panes (/api/prs), to compare at a glance, with how long it has waited, the session it came
 // from and the user's one move. The rest are under one folded line that counts them. It is kept
 // fresh only while it is on screen.
-import { esc } from "/m/pane-model.js";
+import { esc, plainClick } from "/m/pane-model.js";
 import { issues, lastFetched, span, total } from "/m/pr-entry.js";
 
 const GROUPS = [["call", "Your call"], ["ready", "Ready"], ["more", "more"]];
@@ -258,7 +258,8 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
-  const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
+  // A modified or middle click on a link opens it in a tab instead, as everywhere.
+  const line = (e) => !e.target.closest(".pr-body") && (plainClick(e) || !e.target.closest("a[href]")) && e.target.closest(".pr-group article");
   card.addEventListener("pointerdown", (e) => {
     held = false; clearTimeout(hold);
     const node = line(e);
@@ -268,7 +269,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   card.addEventListener("contextmenu", (e) => line(e) && e.preventDefault());
   card.addEventListener("click", (e) => {
     const node = line(e);
-    if (!node || !(picking || held || e.target.closest(".pr-tick") || (e.shiftKey && node._pr.state === "ready" && !e.target.closest("a")))) return;
+    if (!node || !(picking || held || e.target.closest(".pr-tick") || (e.shiftKey && node._pr.state === "ready"))) return;
     e.preventDefault(); e.stopPropagation();
     if (held) held = false; else { picking ||= node._pr.state === "ready"; pick(node._pr); }
   }, true);
