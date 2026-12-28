@@ -137,8 +137,9 @@ def _num(x) -> bool:
 
 
 def _pane(p) -> bool:
-    """A case's own window: an id, and a snooze the watcher can read (a deadline or null)."""
-    if not (isinstance(p, dict) and isinstance(p.get("pane_id"), str) and p["pane_id"].strip()):
+    """A case's own window: an id, text for its screen, and a snooze the watcher can read."""
+    if not (isinstance(p, dict) and isinstance(p.get("pane_id"), str) and p["pane_id"].strip()
+            and isinstance(p.get("screen", ""), str)):
         return False
     until = (p.get("snooze") or {}).get("until") if isinstance(p.get("snooze") or {}, dict) else ""
     try:  # Live renders the deadline as a local time
@@ -164,8 +165,11 @@ def _invalid(every: list) -> str | None:
         if not isinstance(c.get("turns"), list) or not c["turns"]:
             return f"case {name}: needs a list of turns"
         own = c.get("panes", [])
-        if not (isinstance(own, list) and all(map(_pane, own))):
-            return f"case {name}: panes must be a list of panes, each with a pane_id"
+        if not isinstance(own, list):
+            return f"case {name}: panes must be a list of panes"
+        if bad := next((p for p in own if not _pane(p)), None):
+            return (f"case {name}: panes must each have a pane_id, text for a screen and a "
+                    f"snooze.until that renders as a time; {bad!r:.80} does not")
         known = panes | {p["pane_id"] for p in own}  # a case's own panes replay too
         for n, t in enumerate(c["turns"], 1):
             where = f"case {name}, turn {n}"
