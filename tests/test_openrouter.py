@@ -305,6 +305,22 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
         "\nUser: No, the final one\nUser: Then stop")
 
 
+@pytest.mark.parametrize("first, voice, then, joined", [
+    ((0, 1700), (500, 1400), 1700, True),   # talked over, however briefly
+    ((0, 1700), (500, None), 1700, True),   # and for however long
+    ((0, None), (500, 1400), 1700, True),   # no telling when the first ended
+    ((0, 1000), (1050, 1160), 1180, False), # a quick answer to a question
+    ((0, 0), None, 2500, False)])           # a pause, from a caption that ended at zero
+def test_a_passage_ends_only_at_a_turn_the_clock_shows(first, voice, then, joined):
+    s = relayed(Client())
+    s.SETTLED_SECONDS = 0
+    s.said("user", {**heard("/tmp/pro", at=first[0]), "end_ms": first[1]})
+    if voice:
+        s.said("model", {**heard("Hm?", at=voice[0]), "end_ms": voice[1]})
+    s.said("user", heard("ject", at=then))
+    assert ("/tmp/project" in asyncio.run(s._request(9000))) == joined
+
+
 @pytest.mark.parametrize("event", [
     handed("d1", None), handed("d1", -1), handed("d1", float("nan")), heard("run it", at=None)])
 def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(

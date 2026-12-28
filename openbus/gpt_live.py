@@ -641,11 +641,13 @@ class Relayed(Session):
         self.taken = max(self.taken, at)
         passages = []  # [role, words, its last fragment's start and end]
         for start, role, words, _, end in mine:
-            # A speaker's fragments are one passage, even talked over, until a pause, or until
-            # the other has begun and finished since the last one: then it is a reply.
+            # A speaker's fragments are one passage, even talked over, until the clock shows a
+            # turn: a pause, or the other beginning after the last one ended and finishing.
             own = next((p for p in reversed(passages) if p[0] == role), None)
-            if own is None or start - (own[3] or start) > 1500 or (
-                    own[2] < passages[-1][2] and (passages[-1][3] or 0) <= start):
+            ended, other = own and own[3], passages and passages[-1]
+            if own is None or (ended is not None and (start - ended > 1500 or (
+                    other is not own and other[3] is not None
+                    and ended <= other[2] and other[3] <= start))):
                 own = [role, "", 0, None]
                 passages.append(own)
             own[1:] = own[1] + words, start, end
