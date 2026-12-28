@@ -1826,7 +1826,8 @@ function tailTop(rows, height) {
 function following() {
   const s = $("terminal-scroll"), height = termHeight || s.clientHeight, input = tailTop(paintedRows, height);
   const top = s.clientHeight > termHeight ? Math.max(s.scrollTop, termTop) : s.scrollTop;
-  if (top < input - 1) return "";
+  // With no input row (a shell) a near miss of the bottom still follows, as it always has.
+  if (top < input - (paintedRows ? 1 : 48)) return "";
   if (top <= input + 1) return "input";
   rowsPast = top - input;
   return top + height >= s.scrollHeight - 1 ? "end" : "rows";

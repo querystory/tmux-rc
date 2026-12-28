@@ -122,7 +122,8 @@ An agent draws its own status under the line you type on: the mode, a status lin
 background agents. The app already shows all of that in its chips and card, and on a phone it
 can take a third of the screen. So the open terminal rests with the input at its bottom
 edge, and keeps those rows just below the fold, a scroll away. Scrolled down to them, the
-view stays there.
+view stays there. A capture shorter than the view has nothing to scroll, so it shows whole,
+status and all.
 
 **The pane read finds the input.** Agents redraw their interfaces at any time, so a pattern
 for the box or its wording would break without a word. The model that already reads every
