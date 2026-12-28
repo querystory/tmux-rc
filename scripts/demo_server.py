@@ -91,6 +91,28 @@ SIGN_IN = demo.sign_in_pane()
 _signing_in: dict[str, float] = {}
 # The two-account screenshot state (scripts/screenshots.mjs); unset, one account each.
 TWO_ACCOUNTS = os.environ.get("TMUXRC_DEMO_ACCOUNTS") == "2"
+# The several-machines state (scripts/screenshots.mjs): peers lab and gpu (demo_fleet).
+PEERS = os.environ.get("TMUXRC_DEMO_PEERS") == "1"
+
+
+def _peer_fleet():
+    """A hub's Fleet that never dials out: lab's state as its long-poll would hold it, gpu
+    unreachable, lab's accounts and usage as fetch() would bring them, and a request forwarded
+    to a peer pane answered here, as an unreachable machine's would be."""
+    import httpx
+
+    from openbus import peers  # here: a base tree that predates peers has none
+
+    fleet = peers.Fleet(peers.parse("lab=http://lab.invalid:18030 gpu=http://gpu.invalid:18030"))
+    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(
+        lambda _: httpx.Response(503, text="a demo machine")))
+    fleet.peers["lab"].state = {"version": 1, "panes": demo.peer_panes()}
+    fleet.peers["gpu"].error = "timed out"
+
+    async def fetch(path, **_):
+        return {"lab": demo.peer_accounts() if path == "/api/accounts" else {"accounts": []}}
+    fleet.fetch = fetch
+    return fleet
 
 
 def _capture(pane_id, **_):
@@ -116,6 +138,7 @@ class DemoWatcher:
 
     def state_version(self): return self._version
     def pane_birth(self, _pane_id): return None
+    def pane_parse_valid(self, _pane_id): return True
     def is_stale(self): return False
     def booted(self): return True
     def session_prs(self, pane_id, sid): return [{"session": sid, "pane_id": pane_id}]
@@ -160,6 +183,8 @@ async def lifespan(app):
         server._pane_session = _expunge_demo(Path(tmp) / "claude")  # noqa: SLF001
         app.state.history = demo.seed_history(DemoHistory(Path(tmp) / "history.sqlite3"))
         app.state.watcher, app.state.push = DemoWatcher(), None
+        if PEERS:
+            app.state.fleet = _peer_fleet()
         if PlanUsage:
             app.state.usage = demo.seed_usage(PlanUsage(app.state.history), TWO_ACCOUNTS)
             app.state.usage.report = partial(app.state.usage.report, demo.NOW)

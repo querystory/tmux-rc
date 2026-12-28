@@ -1,6 +1,7 @@
 # Several machines, one fleet
 
-Status: implemented (`openbus/peers.py`, `TMUXRC_PEERS`, the New session sheet's Machine).
+Status: implemented (`openbus/peers.py`, `TMUXRC_PEERS`, the New session sheet's Machine,
+accounts merged across machines, the machine chip and filter).
 
 ## Why
 
@@ -97,6 +98,34 @@ rides in `machines` and the app's Live badge reads Stalled, naming it. One that 
 ticked yet answers at once rather than holding, so the hub waits a second before asking
 again.
 
+## Accounts: one login, one account
+
+Each daemon lists its own accounts and meters their plans, since both read local files.
+The hub asks each answering peer for its `/api/accounts` and `/api/usage` whenever the
+phone asks it, and merges them (`peers.merge_accounts`, `peers.merge_usage`):
+
+- A login is matched by `identity`, a digest that `accounts.py` reports for each
+  signed-in profile: of its Claude account and organisation ids, or of its Codex user and
+  workspace ids (read from `auth.json` for that alone; no token or email leaves it). Never
+  by dir, which is each machine's own, nor by name, which two people in one organisation
+  can share. A Codex login by API key, or kept only in the keyring, has no identity, so it
+  stays the machine's own.
+- A peer's profile on a login the hub already has joins it: its panes (prefixed) are the
+  account's, so the chip, the filter, the graph's Account lens and Move all see one
+  account. The profile keeps `on`, its dir on each machine (`""` is the hub), and `also`,
+  those dirs as the phone names them, so a call to a machine names that machine's dir.
+- A login only a peer has is its own account, named `Work · lab`, in a free colour, and
+  listed read-only in Settings: its rename and removal belong to that machine.
+- Usage is one meter per login: a peer's row for a login already metered is the same
+  plan, so its panes join that meter and it is not counted twice.
+- The New session sheet offers, for a window on a peer, the accounts signed in there,
+  and sends that machine's dir. Those come from the machine's accounts reply, apart from
+  its panes: a reply that times out offers none of its accounts, even while its panes
+  are still listed.
+
+The machine itself shows as a chip on a peer's panes and as a filter
+([machine-chip.md](machine-chip.md)).
+
 ## Reaching a peer
 
 The daemon has no authentication of its own: it trusts the network (docs/PRD.md).
@@ -120,16 +149,38 @@ reasoning; in short, use one of:
 `make doctor` on the hub says, per peer, whether it is reachable, needs a login, was
 refused, or has no route.
 
+## Push notifications from peers
+
+The phone subscribes only at the hub, so a peer has no device to push to. The hub raises
+its peers' pushes itself, from the states it already follows: `PushManager.evaluate`
+reads a peer's panes (`Fleet.current()`) beside its own, as the phone sees
+them (`lab:%3`), and runs them through the same rules: an ask settles for 5s, a turn is
+told about once (kept across a peer's absence, so it does not buzz again when the peer
+comes back), a snooze (reminded once it ends), the rate cap, `waiting_on: external`. The
+"Ready" quiet is the hub's own: it never sees a peer's Ready, so a peer's Scratch page
+can still bring a plain Needs-you push. It skips a peer
+that is unreachable, says its own state is stale or not booted, or marks the pane
+`parse_ok: false` (a question kept over a failed reparse, which a local push skips too).
+The tap opens `lab:%3` on the hub.
+
+**Answering from the notification.** A local answer is guarded by the pane's input
+generation, its question's fingerprint and its frame (`claim_question`). The hub cannot
+check any of those for a peer's pane, and must not guess at them, so it adds no guard of
+its own: it sends the menu digit or answer key to the peer's `/api/panes/%3/send` with the question
+token (`question.fp`) the peer's `/api/state` carried, and the peer's own
+`claim_question` accepts or refuses it, exactly as for an answer tapped in the app. A
+refusal comes back to the tap as a 409. The peer issues that token for single-key
+questions only (a menu or a letter key), so any other peer question (free text, a cursor
+picker) notifies without answer actions and the tap just opens the pane.
+
+A peer never doubles a push: the phone's subscription and its answers go to the hub's
+`/api/push/*`, which name no pane and are never forwarded. Only a device subscribed at a
+peer's own address (its app opened there directly) would hear from both.
+
 ## Not yet
 
-- **Push notifications** come from each daemon's own watcher, and the phone subscribes
-  only at the hub, so a peer's pane that needs you shows up in the list but sends no
-  push. Next step: the hub raises pushes from the peer states it already follows.
-- **Accounts** are per machine. The New session sheet's account picker lists the hub's
-  accounts, so it is skipped for a peer, and agents there start on that machine's
-  default account. Moving a peer's pane to another account or agent is hidden for the
-  same reason: the choices would be the hub's logins.
-- **Scratch pages and their pins, Recent and history** (the heatmap and usage) stay per machine.
+- **Scratch pages and their pins, Recent and the activity history** (the heatmap) stay per
+  machine. Usage is the exception: the meters and their past windows come from every machine.
   The hub does not serve a peer's pages, so a peer pane's card lists none rather than
   links that would resolve against the hub's own Scratch.
 - **Live Mode** (voice) routes only to the hub's panes.

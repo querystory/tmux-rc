@@ -537,7 +537,10 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // The session cards chart the last week (the heatmap's history, the chart's until it loads)
   // and need one averaging window before it. The filters offer what the chart and that week hold.
   const src = heat ? heat.samples : history, step = heat ? heat.step : historyData?.step || 60000, end = src.at(-1)?.t ?? 0, recent = src.filter(s => s.t > end - ms('7d') - ms(fleet.average));
-  const weekGroups = recent.filter(s => s.t > end - ms('7d')).flatMap(s => s.groups || []), seen = [...history.flatMap(s => s.groups), ...weekGroups];
+  // History is this daemon's own (app.js sets _hubHistory false while the machine filter leaves
+  // it out): its sessions are then none of the panes shown, so they get no cards or choices.
+  const own = root._hubHistory !== false;
+  const weekGroups = own ? recent.filter(s => s.t > end - ms('7d')).flatMap(s => s.groups || []) : [], seen = own ? [...history.flatMap(s => s.groups), ...weekGroups] : [];
   const tools = [...new Set(['claude', 'codex', 'shell', ...allPanes.map(toolOf), ...seen.map(g => g.tool)].filter(isAgent))];
   const sessions = [...new Set([...allPanes.map(p => p.session), ...seen.map(g => g.session)].filter(Boolean))].sort();
   panes = allPanes.filter(p => inTools(scope, toolOf(p)) && (!scope.session || p.session === scope.session));
@@ -545,7 +548,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // draft too: the goal editor is shared, so an edit on one surface refreshes the other.
   refreshHeat();
   const nowMs = Date.now();
-  if (unchanged(root, [heat, ...sessions.map(chip), String(scope.tools), scope.session, history, historyData, historyError, settings, goal, draft, draftInvalid, ...allPanes.flatMap(p => [p.pane_id, p.session, paneName(p), p.activity,
+  if (unchanged(root, [heat, own, ...sessions.map(chip), String(scope.tools), scope.session, history, historyData, historyError, settings, goal, draft, draftInvalid, ...allPanes.flatMap(p => [p.pane_id, p.session, paneName(p), p.activity,
     p.waiting_on, stateOf(p, nowMs), p.tool, p.model, p.session_summary, p.status_line, p.agents, JSON.stringify(p.subagents)])])) return;
   const focus = focusKey(root);
   const charts = root._charts ||= atlasCharts();
@@ -603,6 +606,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // arrives; a page that fits shows it full from the start. The sentinel marks the slot.
   const pulse = root._pulse = el('section', 'atlas-panel atlas-pulse');
   pulse.dataset.key = 'activity'; // a rebuild keeps focus on it
+  pulse.hidden = !own; // its history is this machine's alone: none of a peer-only page's panes
   const sentinel = root._sentinel ||= el('div');
   // The strip is one button to the chart, not the chart: its insides inert until it opens.
   const compact = root._fold ||= on => {
@@ -666,7 +670,8 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   // scale, and its panes by state underneath. Sessions with live panes come first.
   // Their keys are the live panes plus the week's sessions (in the tool filter).
   const week = weekGroups.filter(g => inTools(scope, g.tool)).map(g => g.session);
-  const live = new Set(panes.map(p => p.session)), keys = scope.session ? [scope.session]
+  // A picked session keeps its card unless the history is left out and none of its panes show.
+  const live = new Set(panes.map(p => p.session)), keys = scope.session ? (own || live.has(scope.session) ? [scope.session] : [])
     : [...new Set([...live, ...week].filter(Boolean))].sort().sort((a, b) => live.has(b) - live.has(a));
   const multiples = el('section', 'atlas-panel atlas-multiples');
   const cards = root._cards ||= new Map();
@@ -743,6 +748,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   if (!words.size) topics.append(el('p', 'muted', 'Topics appear as panes acquire titles and summaries.'));
   // The heatmap card, in the row of cards; like the slices, rebuilt only when its inputs change.
   if (!unchanged(foot, [heat, settings, String(scope.tools), scope.session])) foot.replaceChildren(heatCard(scope, openHeat));
+  foot.hidden = !own; // the heatmap is this machine's history too
   radar.replaceChildren(topics); // the third card in the row under the controls
   nodes.push(sentinel, pulse);
   rebuild(root, nodes, focus);

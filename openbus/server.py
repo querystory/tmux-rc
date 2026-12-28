@@ -121,7 +121,7 @@ from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
-from .peers import Fleet, PeerProxy  # noqa: E402
+from .peers import Fleet, PeerProxy, merge_accounts, merge_usage, passed  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
@@ -620,12 +620,13 @@ async def lifespan(app: FastAPI):
     names = side_by_side.kept_names(app.state.history)
     app.state.watcher.start()
     _advertise_scratch()
+    app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     app.state.scratch_index = ScratchIndex(Path(_scratch_dir)) if _scratch_dir else None
     app.state.push = PushManager(app.state.watcher, scratch=_scratch_dir and Path(_scratch_dir),
                                  scratch_index=app.state.scratch_index,
                                  shoot=lambda item: _sidecars([item]),
                                  settled=lambda item: _republish(item),  # defined below
-                                 recent=_recent_scratch)
+                                 recent=_recent_scratch, fleet=app.state.fleet)
     app.state.push.start()
     app.state.usage = PlanUsage(app.state.history, profiles=accounts.metered,
                                 google=google_quota.GoogleQuota(hidden=accounts.hidden))
@@ -633,7 +634,6 @@ async def lifespan(app: FastAPI):
     app.state.pr_board = pull_requests.Board(
         accounts.store_path().with_name("pr-tracked.json"), _REPO_ROOT, pr_export.shared())
     app.state.pr_lines = PrLines()
-    app.state.fleet = Fleet.from_env()  # other machines' daemons, shown beside this one's panes
     tasks = [asyncio.create_task(app.state.usage.run(app.state.watcher)),
              asyncio.create_task(app.state.worktrees.run(app.state.watcher)),
              asyncio.create_task(side_by_side.run(app.state.watcher, names)),
@@ -982,16 +982,32 @@ def put_goal(body: GoalBody, request: Request):
 
 
 @app.get("/api/usage")
-def get_usage(past: float = 0):
+async def get_usage(past: float = 0):
     """Each Claude, Codex, Antigravity and Gemini CLI account's plan windows, trend and
     projection; with ?past=<days>, the windows that ended in those days too (the usage
-    view's sawtooth)."""
+    view's sawtooth). With peers, theirs too: one meter per login, however many machines it
+    runs on (peers.merge_usage)."""
     usage = getattr(app.state, "usage", None)
-    # A spent agy login's way on: the launcher that signs agy in by gcloud ADC, if one is set up.
+    local = await asyncio.to_thread(_local_usage, usage, past)
+    if not (fleet := getattr(app.state, "fleet", None)):
+        return {"accounts": local}
+    mine, theirs, used = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                              fleet.fetch("/api/accounts"),
+                                              fleet.fetch("/api/usage", past=past))
+    merged = merge_accounts(mine, theirs)
+    # A peer whose accounts didn't answer this time has no identity mapping: its meter on a
+    # login shared with the hub would come in as a second one, so it waits for the next poll.
+    return {"accounts": merge_usage(merged, local, {
+        name: doc.get("accounts", []) for name, doc in used.items() if name in theirs})}
+
+
+def _local_usage(usage, past: float) -> list[dict]:
+    """The meters on this machine. A spent agy login's carries its way on: the launcher that
+    signs agy in by gcloud ADC, if one is set up."""
     first = {e["label"]: e for e in reversed(_launchers())}  # new_window's lookup: first wins
     adc = next((label for label, e in first.items() if _adc_launcher(e["command"])), None)
-    return {"accounts": [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
-                         for a in (usage.report(past=past) if usage else [])]}
+    return [{**a, "adc": adc} if adc and a["provider"] == "antigravity" else a
+            for a in (usage.report(past=past) if usage else [])]
 
 
 def _adc_launcher(command: str) -> bool:
@@ -1129,12 +1145,18 @@ async def get_state(v: int | None = None, bg: int | None = None):
     # One-key questions only: no other answer sends it, and a changed fp would re-enable an
     # answered text card's buttons (app.js pendingAnswers) before its reply has landed.
     for s in panes:
+        # A question retained over a failed reparse: a hub raising this peer's pushes
+        # skips it as this machine's own push does (push.evaluate).
+        if not w.pane_parse_valid(s.get("pane_id")):
+            s["parse_ok"] = False
         if isinstance(s.get("question"), dict) and s["question"].get("answer_style") in ONE_KEY:
             fp = ":".join((contract(s, s.get("birth"))[0],
                            str(s.get("input_generation", 0)), s.get("frame", "")))
             s["question"] = {**s["question"], "fp": fp}
     # The machine's name for the app's tab titles (docs/design/tab-icons.md): zero setup.
     host = os.environ.get("TMUXRC_HOST_NAME") or socket.gethostname().split(".")[0]
+    while fleet and host in fleet.peers:  # a peer named as this host: the hub's panes stay apart
+        host += "-hub"
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
     return {
@@ -1204,9 +1226,10 @@ def push_revoke_all(request: Request):
 
 
 @app.post("/api/push/answer")
-def push_answer(body: PushAnswerBody, request: Request):
+async def push_answer(body: PushAnswerBody, request: Request):
     try:
-        pane_id, keys = app.state.push.answer(body.nonce, body.option_index)
+        pane_id, keys = await app.state.push.reply(body.nonce, body.option_index,
+                                                   passed(request.headers))
     except (ValueError, tmux.PaneChangedError) as exc:
         _audit(request, "push_answer", "push", detail="actor=push-action",
                outcome=f"rejected: {exc}")
@@ -2089,11 +2112,21 @@ def _single_pane(refuse, what: str):
         refuse(409, f"single-pane mode (TMUXRC_TARGET) cannot show {what}")
 
 
-@app.get("/api/accounts")
-def get_accounts():
-    """The agent accounts (accounts.py), the panes on each, and sessions' defaults."""
+def _local_accounts() -> dict:
     watcher = app.state.watcher
     return accounts.report(list(watcher.states), watcher.pane_birth)
+
+
+@app.get("/api/accounts")
+async def get_accounts():
+    """The agent accounts (accounts.py), the panes on each, and sessions' defaults. With
+    peers, theirs merged in: one login on two machines is one account (peers.merge_accounts)."""
+    fleet = getattr(app.state, "fleet", None)
+    if not fleet:
+        return await asyncio.to_thread(_local_accounts)
+    mine, theirs = await asyncio.gather(asyncio.to_thread(_local_accounts),
+                                        fleet.fetch("/api/accounts"))
+    return merge_accounts(mine, theirs)
 
 
 @app.post("/api/accounts")
