@@ -432,7 +432,7 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
             "src": "https://cdn.example.org/after.png", "alt": "",
         }
     tmpl = '<ul><li>Caption<template><li><img src="https://cdn.example.org/hidden.png"></template></li></ul>'
-    assert fetch_image.parse_paste_html(tmpl) == []
+    assert fetch_image.parse_paste_html(tmpl) == [{"text": "Caption"}]
     # Over-depth HTML is rejected cleanly (413); unquoted trailing slashes stay intact.
     deep_hidden = (
         "<div>" * 300
@@ -445,7 +445,7 @@ def test_parse_paste_html_preserves_order_entities_and_filters_noise():
     assert fetch_image.parse_paste_html("<img src=https://cdn.example.org/p.png?v=a/>") == [
         {"src": "https://cdn.example.org/p.png?v=a/", "alt": ""},
     ]
-    assert fetch_image.parse_paste_html("<p>No images here</p>") == []
+    assert fetch_image.parse_paste_html("<p>No images here</p>") == [{"text": "No images here"}]
     # Inline white-space decides whether line breaks and indents are kept, and is inherited.
     img = '<img src="https://cdn.example.org/p.png">'
     for style, kept in (("white-space: pre-wrap", True), ("white-space-collapse: preserve", True),

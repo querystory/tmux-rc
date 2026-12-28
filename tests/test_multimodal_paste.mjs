@@ -3,12 +3,14 @@
 // and sidebar-to-pane handoff).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { fetchPastedImage, sendBlock, tooManyFiles } from "../web/m/composer.js";
+import { fetchPastedImage, parsePasteHtml, sendBlock, tooManyFiles } from "../web/m/composer.js";
 
 // Valid 8x8 solid-blue PNG (no external fixture file needed).
 const REAL_PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAFElEQVR4nGPUqDjBgA0wYRUdtBIAHOcBeDC+JtEAAAAASUVORK5CYII=";
 const REAL_PNG_BYTES = Buffer.from(REAL_PNG_B64, "base64");
 const TINY_GIF_B64 = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+// Node has no <img>: this one "loads" every image at 8x8, as measureImage reads it.
+globalThis.Image = class { naturalWidth = 8; naturalHeight = 8; set src(url) { if (url) queueMicrotask(() => this.onload()); } };
 
 test("fetchPastedImage routes data/same-origin/remote and enforces size/timeout", async () => {
   // Cross-origin strips #fragment and proxies through /api/fetch-image.
@@ -44,6 +46,10 @@ test("fetchPastedImage routes data/same-origin/remote and enforces size/timeout"
   const pct = await fetchPastedImage(`data:image/png,${[...REAL_PNG_BYTES].map((b) => `%${b.toString(16).padStart(2, "0")}`).join("")}`);
   assert.deepEqual(Buffer.from(await pct.file.arrayBuffer()), REAL_PNG_BYTES);
   await assert.rejects(fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { maxBytes: 64 }), (err) => err.status === 413);
+  // A direct image has no size header, so it is measured: a pixel is skipped, a huge one refused.
+  const sized = (w, h) => fetchPastedImage(`data:image/png;base64,${REAL_PNG_B64}`, { measure: async () => ({ w, h }) });
+  assert.deepEqual(await sized(1, 1), { skip: true });
+  await assert.rejects(sized(7000, 7000), (err) => err.status === 413);
 
   // Oversize streamed response without Content-Length cancels early; large JSON error cancels at 4 KB.
   let chunksRead = 0;
@@ -86,6 +92,20 @@ test("fetchPastedImage routes data/same-origin/remote and enforces size/timeout"
     }),
     /aborted/,
   );
+});
+
+test("inline image bytes stay in the page while the daemon parses around them", async () => {
+  const big = `data:image/png;base64,${"A".repeat(6_000_000)}`;
+  let posted;
+  const parts = await parsePasteHtml(`<p>Hi</p><img alt="a" src="${big}"><img src=data:image/gif;base64,R0 alt=b>`, {
+    fetchImpl: async (_url, init) => {
+      posted = JSON.parse(init.body).html;
+      const srcs = [...posted.matchAll(/src="?([^"\s>]+)/g)].map((m) => m[1]);
+      return Response.json({ parts: [{ text: "Hi" }, ...srcs.map((src) => ({ src, alt: "" }))] });
+    },
+  });
+  assert.ok(posted.length < 200 && posted.includes(" alt=b>"));
+  assert.deepEqual(parts.map((part) => part.src), [undefined, big, "data:image/gif;base64,R0"]);
 });
 
 test("Send waits for loading images and refuses too many attachments", () => {
@@ -149,6 +169,7 @@ test("pasting text + images in Chromium decodes real images and survives sidebar
              <p>Second paragraph with <strong>bold</strong> words.</p>
              <img src="https://cdn.example.org/weather.png#orig" alt="Rainfall chart" width="400" height="200">
              <img src="data:image/png;base64,${REAL_PNG_B64}" alt="Inline">
+             <img src="data:image/gif;base64,${TINY_GIF_B64}" alt="tiny-data">
              <img src="https://cdn.example.org/open.png" width="1" height="1" alt="ignored">
              <img src="https://cdn.example.org/tracker.gif" alt="also ignored">
              <img src="https://private.example.org/secret.png" alt="Private caption">
@@ -250,5 +271,20 @@ test("pasting text + images in Chromium decodes real images and survives sidebar
     await settled();
     assert.match(await page.textContent("#reply"), /Kept words/);
     assert.match(await page.textContent("#notice"), /Some of that paste could not be read/);
+
+    // 5. At the limit, files whose text is only in HTML replace a selection of every chip,
+    // the text ahead of them.
+    await page.unroute("**/api/parse-paste");
+    await page.evaluate((b64) => {
+      const reply = document.getElementById("reply"), dt = new DataTransfer();
+      reply.focus();
+      getSelection().selectAllChildren(reply);
+      dt.items.add(new File([Uint8Array.from(atob(b64), (c) => c.charCodeAt(0))], "shot.png", { type: "image/png" }));
+      dt.setData("text/html", '<p>Figure 2</p><img src="cid:shot">');
+      reply.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, REAL_PNG_B64);
+    await settled();
+    assert.equal(await page.evaluate(() => document.getElementById("reply").innerText.replace(/\u200B/g, "").trim()), "Figure 2");
+    assert.deepEqual(await chips(), ["shot.png"]);
   } finally { await api.close(); }
 });

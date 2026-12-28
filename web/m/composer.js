@@ -6,6 +6,7 @@ const ZW = /​/g;
 const spacer = () => document.createTextNode("​");
 const MAX_FILES = 16; // matches server.py request.form(max_files=16)
 const MAX_FILE_BYTES = 50 * 2 ** 20;
+const MAX_PIXELS = 40_000_000; // matches fetch_image.py
 const PASTE_CANDIDATES = 64; // images one paste may try, some of them trackers to skip
 const FETCH_TIMEOUT_MS = 15000;
 const MIME_EXT = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif" };
@@ -39,18 +40,41 @@ function withTimeout(signal, ms) {
   return { signal: ctl.signal, done: () => { clearTimeout(timer); signal?.removeEventListener("abort", onAbort); } };
 }
 // The daemon reads clipboard HTML into ordered text and image parts (openbus/fetch_image.py),
-// so the page never parses it into a DOM.
-async function parsePasteHtml(html, signal) {
+// so the page never parses it into a DOM. Inline image bytes stay here: each data: URL in an
+// attribute goes as a short stand-in, swapped back in the parts.
+export async function parsePasteHtml(html, { signal, fetchImpl = fetch } = {}) {
+  const urls = [];
+  const compact = html.replace(/(=\s*(["']?))(data:image\/[^"'>]*)/gi, (_, lead, quote, value) => {
+    const url = quote ? value : value.split(/\s/, 1)[0]; // an unquoted value ends at whitespace
+    urls.push(url.replaceAll("&amp;", "&"));
+    return `${lead}data:image/png;base64,${urls.length - 1}_INLINE${value.slice(url.length)}`;
+  });
   const req = withTimeout(signal, FETCH_TIMEOUT_MS);
   try {
-    const res = await fetch("/api/parse-paste", {
+    const res = await fetchImpl("/api/parse-paste", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ html }), signal: req.signal,
+      body: JSON.stringify({ html: compact }), signal: req.signal,
     });
     if (!res.ok) { discard(res); throw httpErr(`HTTP ${res.status}`, res.status); }
     const { parts } = await res.json();
-    return parts?.length ? parts : null;
+    for (const part of parts) {
+      const inline = part.src?.match(/^data:image\/png;base64,(\d+)_INLINE$/);
+      if (inline) part.src = urls[inline[1]];
+    }
+    return parts.length ? parts : null;
   } finally { req.done(); }
+}
+// A direct image's size, from its header: the browser decodes the pixels only to draw them.
+async function measureImage(blob, signal) {
+  const img = new Image(), url = URL.createObjectURL(blob);
+  try {
+    await new Promise((resolve, reject) => {
+      img.onload = resolve; img.onerror = () => reject(httpErr("invalid image"));
+      signal.addEventListener("abort", () => reject(httpErr("aborted")), { once: true });
+      img.src = url;
+    });
+    return { w: img.naturalWidth, h: img.naturalHeight };
+  } finally { img.onload = img.onerror = null; img.src = ""; URL.revokeObjectURL(url); }
 }
 async function readBoundedBlob(res, maxBytes, type = "") {
   if (Number(res.headers.get("content-length") || 0) > maxBytes) { discard(res); throw httpErr("image too large", 413); }
@@ -68,8 +92,9 @@ async function readBoundedBlob(res, maxBytes, type = "") {
   return new Blob(chunks, { type });
 }
 // A pasted image as a File, or { skip } for a tracking pixel. data: and same-origin URLs are
-// read here; any other goes through the daemon's SSRF-checked fetch, which reports its size.
-export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS } = {}) {
+// read and measured here; any other goes through the daemon's SSRF-checked fetch, which
+// reports its size. One too big to draw safely is refused.
+export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin = globalThis.location?.origin || "", maxBytes = MAX_FILE_BYTES, timeout = FETCH_TIMEOUT_MS, measure = measureImage } = {}) {
   let direct = /^data:/i.test(src);
   try { direct ||= !!(origin && (src.startsWith(`blob:${origin}/`) || new URL(src).origin === origin)); } catch {}
   const req = withTimeout(signal, timeout);
@@ -87,11 +112,13 @@ export async function fetchPastedImage(src, { signal, fetchImpl = fetch, origin 
       } else discard(res);
       throw httpErr(typeof detail === "string" ? detail : `HTTP ${res.status}`, res.status);
     }
-    const w = Number(res.headers.get("x-image-width") || 0), h = Number(res.headers.get("x-image-height") || 0);
-    if ((w > 0 && w <= 2) || (h > 0 && h <= 2)) { discard(res); return { skip: true }; }
     const mime = normMime(res.headers.get("content-type"));
     if (!MIME_EXT[mime]) { discard(res); throw httpErr("unsupported image type"); }
     const blob = await readBoundedBlob(res, maxBytes, mime);
+    const w = Number(res.headers.get("x-image-width")), h = Number(res.headers.get("x-image-height"));
+    const size = w && h ? { w, h } : await measure(blob, req.signal);
+    if (size.w * size.h > MAX_PIXELS) throw httpErr("image too large", 413);
+    if (size.w <= 2 || size.h <= 2) return { skip: true };
     return { file: new File([blob], imageName(src, mime), { type: mime }) };
   } finally { req.done(); }
 }
@@ -251,24 +278,33 @@ export class Composer {
   }
   paste(data) {
     if (!data) return;
-    const files = clipboardImages(data), html = data.getData("text/html"), plain = data.getData("text/plain");
-    if (files.length) {
-      // A copied file brings its name as the text; other text goes in ahead of the images.
-      if (plain.trim() && !(files.length === 1 && plain.trim() === files[0].name)) this.insert(document.createTextNode(plain));
+    const all = clipboardImages(data), files = all.filter((file) => this.validFile(file));
+    const html = data.getData("text/html"), plain = data.getData("text/plain");
+    // A copied file brings its name as its text, which is not worth keeping.
+    const worth = (text) => text.trim() && !(all.length === 1 && text.trim() === all[0].name);
+    if (all.length && (plain.trim() || !html)) {
+      // Into the selection first, so the files can take the slots its chips free.
+      this.insert(document.createTextNode(worth(plain) ? plain : ""));
       return this.attachMany(files);
     }
-    if (!/<img\b/i.test(html)) return this.insert(document.createTextNode(plain));
+    if (!all.length && !/<img\b/i.test(html)) return this.insert(document.createTextNode(plain));
     const job = this.loadingChip("Pasting…");
     this.insert(job.placeholder);
+    this.attachMany(files); // files with text only in HTML: the text comes in ahead of them
     const done = (parts, err) => {
       const owner = settle(job);
       if (!owner) return;
+      if (all.length) {
+        const text = (parts || []).map((part) => part.text || "").join("");
+        if (worth(text)) job.placeholder.before(document.createTextNode(text));
+        return owner.drop(job.placeholder);
+      }
       if (parts) return owner.pasteHtmlParts(parts, job.placeholder);
       if (plain) job.placeholder.before(document.createTextNode(plain));
       owner.drop(job.placeholder);
       if (err) owner.error(`Some of that paste could not be read${err.status === 413 ? " (too large)" : ""}. Paste again, or copy its images one at a time.`);
     };
-    parsePasteHtml(html, job.ctl.signal).then((parts) => done(parts), (err) => done(null, err));
+    parsePasteHtml(html, { signal: job.ctl.signal }).then((parts) => done(parts), (err) => done(null, err));
   }
   // Insert ordered text and loading chips. The first images that fit reserve the free slots,
   // so paste order holds; the rest wait for a slot that a tracker or a failed image gives up.

@@ -517,13 +517,10 @@ class _PasteParser(HTMLParser):
 
 
 def parse_paste_html(html: str, *, origin: str = "") -> list[dict[str, str]]:
-    """Ordered text and raster-image parts of clipboard HTML, or none if it has no image."""
-    if "<img" not in html.lower():
-        return []
+    """Ordered text and raster-image parts of clipboard HTML."""
     parser = _PasteParser(origin)
     parser.feed(html)
-    parts = parser.finish()
-    return parts if any("src" in p for p in parts) else []
+    return parser.finish()
 
 
 async def parse_paste_async(html: str, *, origin: str = "") -> list[dict[str, str]]:
