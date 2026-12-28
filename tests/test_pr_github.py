@@ -273,18 +273,6 @@ def test_a_nudge_weighs_what_its_own_look_found(page, monkeypatch):
     assert checked[0]["failed"] == ""  # whole, if the last before the allowance renews
 
 
-def test_screenshots_come_from_git_for_the_commit_ci_shot(page):
-    head = page.gh.prs[1]["headRefOid"]
-    (page.copy / "head").mkdir()
-    (page.copy / "head" / "beds.png").write_bytes(b"x")
-    page.git("add", "-A")
-    for at, shots in ((head, [["beds", ["head"]]]), ("f" * 40, [])):
-        page.git("commit", "-q", "--allow-empty", "-m", f"Screenshots for #1 at {at}")
-        page.git("update-ref", "refs/screenshots/pr-1", "HEAD")
-        card = page.look()[1]
-        assert (card["shots"], card["moved"]) == (shots, len(shots) or None)
-
-
 def test_what_is_too_much_for_one_reply_is_asked_in_smaller_ones(gh):
     gh.prs = {n: pull(n) for n in range(1, 31)}
     answer, heavy = gh.whole, []

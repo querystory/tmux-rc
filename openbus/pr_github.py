@@ -205,7 +205,7 @@ class GitHub:
         main = ((pr["baseRepository"] or {}).get("defaultBranchRef") or {}).get("name")
         asked = [r["requestedReviewer"] or {} for r in pr["reviewRequests"]["nodes"]]
         said = self._said.get(key, (None, {"body": "", "reviews": [], "findings": []}))[1]
-        return {  # no "moved": CI's screenshots are in git, and asking for its comment costs more
+        return {
             "repo": "/".join(pr["url"].split("/")[3:5]), "number": key[1], "title": pr["title"],
             "url": pr["url"], "state": pr["state"], "author": _login(pr["author"]),
             "draft": pr["isDraft"], "branch": pr["headRefName"], "base": pr["baseRefName"],
@@ -214,6 +214,7 @@ class GitHub:
             # A team's name takes a permission of its own to read, that it was asked doesn't.
             "asked": [_login(r) if r.get("login") else "a team" for r in asked],
             "decision": pr["reviewDecision"], "tip": pr["headRefOid"],
+            "moved": None,  # only a repository with this one's own workflow has screenshots
             "wrote_at": when(tip.get("committedDate")),
             "conflicts": pr["mergeable"] == "CONFLICTING",
             "stacked": bool(main) and pr["baseRefName"] != main,

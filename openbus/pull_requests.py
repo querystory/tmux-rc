@@ -288,11 +288,10 @@ class Board:
         self._openers = out
 
     def _shown(self, repo: str, states: list[dict]) -> set[int]:
-        """The repository's PRs whose screenshots are shown: open, on a pane, with some moved, or
-        where only git can tell (pr_github.py)."""
+        """The repository's PRs whose screenshots are shown: open, on a pane, with some moved."""
         on_panes = _refs(states)
         return {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
-                and row.get("moved", True) and row["state"] == "OPEN"}
+                and row["moved"] and row["state"] == "OPEN"}
 
     def _fetched(self, states: list[dict]) -> Iterator[None]:
         """Fetch for the open PRs shown: a tracked one the export doesn't list yet waits."""
@@ -335,11 +334,7 @@ class Board:
                     found[key] = unlisted(q["repo"], key[1], q.get("title"),
                                           hidden=key in self.export.hidden)
                 if key in found:
-                    ask = "moved" not in found[key]  # git's word, on this very commit
-                    has = self.clones.shots(*key, found[key]["head"] if ask else "") \
-                        if key[1] in shot else {}
-                    if ask:
-                        found[key]["moved"] = sorted(has) or None
+                    has = self.clones.shots(*key) if key[1] in shot else {}
                     found[key]["shots"] = [[name, has[name]] for name in found[key]["moved"] or ()
                                            if name in has][:SHOTS]
                     found[key] |= {
