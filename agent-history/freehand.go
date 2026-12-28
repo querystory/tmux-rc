@@ -76,10 +76,5 @@ func freehandSessions() ([][]string, error) {
 }
 
 func freehandSessionsDir() string {
-	dir := os.Getenv("FREEHAND_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".freehand")
-	}
-	return filepath.Join(dir, "sessions")
+	return filepath.Join(configured("FREEHAND_HOME", ".freehand"), "sessions")
 }

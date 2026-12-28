@@ -19,7 +19,8 @@ import pytest
 import openbus.live as L
 from openbus import agent_history, tmux
 from openbus.tmux import Pane
-from tests.test_live_mode import _FC, _METER, _WS, _run, _Session, _Watcher
+from tests.helpers import until
+from tests.test_live_mode import _FC, _METER, _WS, _run, _Session, _Taps, _Watcher
 from tests.test_new_session import sock  # noqa: F401  (a fixture: a private tmux socket)
 
 _REAL_ANCESTORS = tmux.ancestors  # before the autouse stub replaces it
@@ -364,11 +365,11 @@ def test_tools_offered_only_with_agent_history(monkeypatch):
     assert {"find_sessions", "resume_session"} <= offered()
     monkeypatch.setenv("TMUXRC_TARGET", "%3")  # single-pane mode can't address new windows
     assert offered() == {"type_in_pane", "press_key", "send_image_to_pane", "open_pane",
-                         "read_pane"}
+                         "snooze_pane", "read_pane"}
     monkeypatch.delenv("TMUXRC_TARGET")
     monkeypatch.setattr(agent_history, "binary", lambda: None)
     assert offered() == {"type_in_pane", "press_key", "send_image_to_pane", "open_pane",
-                         "read_pane"}
+                         "snooze_pane", "read_pane"}
 
 
 def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
@@ -422,7 +423,7 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
 
 def test_new_window_passes_argv_without_a_shell(monkeypatch):
     calls = []
-    monkeypatch.setattr(tmux, "_run", lambda args: calls.append(args) or "%7\n")
+    monkeypatch.setattr(tmux, "_run", lambda args, **_: calls.append(args) or "%7\n")
     assert tmux.new_window("work", "n", ["claude", "--resume", "a b;c"], "/repo") == "%7"
     assert calls[-1][-6:] == ["-n", "n", "--", "claude", "--resume", "a b;c"]
     assert calls[-1][calls[-1].index("-c") + 1] == "/repo"
@@ -432,31 +433,15 @@ def test_new_window_passes_argv_without_a_shell(monkeypatch):
 
 
 
-@pytest.mark.skipif(not shutil.which("tmux"), reason="needs tmux")
-def test_new_window_argv_reaches_the_program_unparsed(tmp_path, monkeypatch):
+def test_new_window_argv_reaches_the_program_unparsed(tmp_path, private_tmux):
     # tmux execs a multi-argument command directly (no shell), which is what makes the
     # argv form safe for index data. Pinned against a real, private tmux server.
-    socket = str(tmp_path / "tmux.sock")
-    real = subprocess.run
-
-    def private(argv, *a, **k):
-        if argv[:1] == ["tmux"]:
-            argv = ["tmux", "-S", socket, *argv[1:]]
-        return real(argv, *a, **k)
-    monkeypatch.setattr(tmux.subprocess, "run", private)
     out, marker = tmp_path / "argv", tmp_path / "PWNED"
-    real(["tmux", "-S", socket, "new-session", "-d", "-s", "t"], check=True)
-    try:
-        tmux.new_window("t", "n", ["sh", "-c", 'printf "%s|" "$@" > "$0"', str(out),
-                                   f"a b;touch {marker}", "$(x)"], str(tmp_path))
-        for _ in range(50):
-            if out.exists() and out.read_text():
-                break
-            subprocess.run(["sleep", "0.05"], check=True)
-        assert out.read_text() == f"a b;touch {marker}|$(x)|"
-        assert not marker.exists()
-    finally:
-        real(["tmux", "-S", socket, "kill-server"], check=False)
+    private_tmux("-s", "t")
+    tmux.new_window("t", "n", ["sh", "-c", 'printf "%s|" "$@" > "$0"', str(out),
+                               f"a b;touch {marker}", "$(x)"], str(tmp_path))
+    assert until(lambda: out.exists() and out.read_text()) == f"a b;touch {marker}|$(x)|"
+    assert not marker.exists()
 
 
 def test_resume_card_says_which_session_past_its_title(history, monkeypatch):
@@ -465,15 +450,8 @@ def test_resume_card_says_which_session_past_its_title(history, monkeypatch):
     sessions, _ = history
     sessions["live-1"] = {**LIVE, "cwd": os.path.expanduser("~/src/repo")}
     meter = L._Meter("s1", "tester", L.live_providers._DEFAULT[0], text=True)
-
-    class Cancel(_WS):
-        async def send_json(self, obj):
-            await super().send_json(obj)
-            if obj["type"] == "propose":
-                meter.approvals[obj["id"]].set_result(False)
-
     monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
-    ws = Cancel()
+    ws = _Taps(meter, ok=False)
     _run(L._handle_tool_call(ws, _Session(), _FC(name="resume_session",
                                                  args={"session_id": "live-1"}), _Watcher(), meter))
     assert ws.sent[0]["text"] == "Resume tmuxrc live mode"

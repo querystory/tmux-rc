@@ -193,10 +193,6 @@ def models() -> list[LiveModel]:
     return table if any(m.text for m in table) else table + _CHAT_DEFAULT
 
 
-def available() -> list[LiveModel]:
-    return [m for m in models() if m.available()]
-
-
 # Named keys press_key can send — a fixed whitelist, mapped to the tmux key names
 # send_keys(literal=False) understands. Bounded on purpose: the model can only press
 # keys that make sense for terminal UIs (cancel, interrupt, menu nav, submit), never an
@@ -265,6 +261,25 @@ TOOLS = [
                 },
             },
             "required": ["pane_id", "key"],
+        },
+    },
+    {
+        "name": "snooze_pane",
+        "description": (
+            "Snooze one pane that needs the user: it leaves their Needs you list and stops "
+            "notifying until the time given, or until its question changes. The same as Snooze "
+            "on the phone; it types nothing into the pane. Call it once per pane when the user "
+            "asks to snooze, hide, mute or put off panes that need them. Leave hours out to "
+            "snooze until the question changes."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"pane_id": _PANE_ID, "ask_id": {
+                "type": "string", "description": "The ask_id in the pane's heading",
+            }, "hours": {
+                "type": "number", "description": "How long, in hours (up to 720)",
+            }},
+            "required": ["pane_id", "ask_id"],
         },
     },
     {
@@ -469,14 +484,9 @@ class _GeminiSession:
             # classifier's per-request timeout (an anti-wedge guard for one-shot parse
             # calls) which would sever a long-lived bidi stream, and defaults to the
             # 'global' region, which Live models don't serve — they are region-pinned.
-            project = os.environ.get("GOOGLE_CLOUD_PROJECT")
-            if not project:
-                raise RuntimeError(
-                    "GOOGLE_CLOUD_PROJECT is not set; cannot reach Vertex."
-                )
             client = genai.Client(
                 vertexai=True,
-                project=project,
+                project=os.environ["GOOGLE_CLOUD_PROJECT"],
                 location=os.environ.get("TMUXRC_LIVE_REGION", "us-central1"),
             )
         cfg = types.LiveConnectConfig(
@@ -646,6 +656,12 @@ def openai_message(role: str, text: str, images=()) -> dict:
     ]}
 
 
+def openai_tool_result(call: ToolCall, payload: dict) -> dict:
+    """A tool's answer as an item, in the shape both share too. call.id must ride back or
+    the session wedges."""
+    return {"type": "function_call_output", "call_id": call.id, "output": json.dumps(payload)}
+
+
 def resample_16k_to_24k(pcm: bytes) -> bytes:
     """Linear interpolation, 2 samples in → 3 out, int16 mono little-endian. Stateless per
     frame: the at-most-one-sample seam between 4096-sample frames is inaudible on speech
@@ -745,6 +761,10 @@ class _OpenAISession:
     async def _send(self, ev: dict) -> None:
         await self._ws.send(json.dumps(ev))
 
+    async def _add(self, item: dict) -> None:
+        """Put an item in the conversation; it asks for no response by itself."""
+        await self._send({"type": "conversation.item.create", "item": item})
+
     async def send_audio(self, pcm16k: bytes) -> None:
         pcm24k = resample_16k_to_24k(pcm16k)
         if not pcm24k:
@@ -758,30 +778,17 @@ class _OpenAISession:
 
     async def send_text(self, text: str, images=()) -> None:
         """A typed user turn, with any pasted images, and the response it asks for."""
-        await self._send(
-            {"type": "conversation.item.create", "item": openai_message("user", text, images)}
-        )
+        await self._add(openai_message("user", text, images))
         await self._respond()
 
     async def send_context(self, text: str) -> None:
         """A system-role item and NO response.create — the analogue of turn_complete=False:
         it lands in the conversation and nothing fires until the user next speaks. System
         rather than user role so the model can't mistake a state refresh for speech."""
-        await self._send(
-            {"type": "conversation.item.create", "item": openai_message("system", text)}
-        )
+        await self._add(openai_message("system", text))
 
     async def send_tool_result(self, call: ToolCall, payload: dict) -> None:
-        await self._send(
-            {
-                "type": "conversation.item.create",
-                "item": {
-                    "type": "function_call_output",
-                    "call_id": call.id,
-                    "output": json.dumps(payload),
-                },
-            }
-        )
+        await self._add(openai_tool_result(call, payload))
         # Unlike Gemini, Realtime does not continue the turn on its own after a tool
         # result: ask for the follow-up so the model confirms what it did, once every call
         # it made together is answered (a recap reads a window and the pages at once).
@@ -880,9 +887,9 @@ class _OpenAISession:
 
 
 def _args(raw) -> Any:
-    """Realtime ships tool arguments as a JSON string; anything unparseable is handed on
-    as-is so live._handle_tool_call rejects it as malformed rather than us guessing."""
+    """OpenAI ships tool arguments as a JSON string. An unparseable one is handed on as it
+    came, and anything but a string as None: live._handle_tool_call rejects both."""
     try:
-        return json.loads(raw) if isinstance(raw, str) else raw
+        return json.loads(raw) if isinstance(raw, str) else None
     except ValueError:
         return raw

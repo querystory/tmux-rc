@@ -31,7 +31,8 @@ heuristics-only: every pane, its live terminal and manual control, with limited 
 hints. Summaries, detected questions and tappable answers need a model: step 3 below adds
 a Gemini key, and [Config](#config-env) lists the other providers.
 
-**Install it from a clone,** for daily use (verified on Ubuntu 24.04 and Fedora):
+**Install it from a clone,** for daily use (verified on Ubuntu 24.04 and Fedora; on a Mac,
+follow [Mac setup](docs/mac-setup.md)):
 
 ```bash
 # 1. Prerequisites: tmux 3.4+, Python 3.12+, git, curl and uv
@@ -336,7 +337,8 @@ runbook if you need a public hostname.
 
 Long term you don't want the daemon living in a terminal that might close — it should
 survive reboots and restart itself if it dies. `systemd --user` units for the daemon and
-the tunnel client ship in [`deploy/systemd/`](deploy/systemd/):
+the tunnel client ship in [`deploy/systemd/`](deploy/systemd/). On a Mac, use a LaunchAgent
+instead: see [Mac setup](docs/mac-setup.md#run-it-as-a-service).
 
 ```bash
 make install-units                        # copy units, enable + start them, enable-linger

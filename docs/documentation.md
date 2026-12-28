@@ -18,6 +18,7 @@ Search the documentation or choose a topic below.
 
 {{< cards >}}
   {{< card link="../getting-started/" title="Get started" subtitle="Run the service against your existing tmux sessions." >}}
+  {{< card link="../mac-setup/" title="Mac setup" subtitle="Install on macOS, run it at login, and what does not work there yet." >}}
   {{< card link="../scratch/" title="Scratch" subtitle="Pages your agents publish to you, on your own machine, and how that compares with claude.ai Artifacts." >}}
   {{< card link="../big-fleet/" title="Running a big fleet" subtitle="Plan usage across every agent, cleaning up old sessions, and what to do when a plan runs out." >}}
   {{< card link="../history-graph/" title="Draw your fleet" subtitle="One picture of a week of agent sessions, from your own histories, ready to post." >}}
