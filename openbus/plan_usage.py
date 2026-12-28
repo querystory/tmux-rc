@@ -79,14 +79,20 @@ def _agent(pid: str, tool: str) -> str:
 def personal_agy(pid: str) -> bool:
     """Whether agy runs under this pane now on its personal login, not gcloud ADC: what a
     restart on the ADC launcher would replace (server.new_window)."""
-    agy = [p for p in _iter_agents(pid, "agy") if _foreground(p)]
-    return bool(agy) and not google_quota.adc("antigravity", _environ(agy[0], ("AGY_ADC_AUTH",)))
+    agy = _held(pid, "agy")
+    return bool(agy) and not google_quota.adc("antigravity", _environ(agy, ("AGY_ADC_AUTH",)))
 
 
 def _foreground(pid: str) -> bool:
     """Whether the process's group holds its terminal: not a job suspended behind another."""
     stat = tmux.proc_stat(pid)  # state ppid pgrp ... tpgid
     return len(stat) > 5 and stat[2] == stat[5]
+
+
+def _held(pid: str, tool: str) -> str | None:
+    """The tool's own process under the pane that holds its terminal: a client suspended
+    behind another shows no notice, and a shell the agent exited to has no account."""
+    return next((p for p in _iter_agents(pid, tool) if _foreground(p)), None)
 
 
 def _environ(pid: str, keys: tuple[str, ...]) -> dict:
@@ -397,7 +403,7 @@ class PlanUsage:
         def born(pane_id: str) -> str | None:
             if pane_id not in seen:
                 pid, tool = birth(pane_id), tools.get(pane_id)
-                seen[pane_id] = pid, tool, pid and tool and next(_iter_agents(pid, tool), None)
+                seen[pane_id] = pid, tool, pid and tool and _held(pid, tool)
             return seen[pane_id][0]
         sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
             panes, born, [d for t, d in listed if t == "claude"], fresh=True)
@@ -414,7 +420,11 @@ class PlanUsage:
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
                 # omp may rotate among its profile's logins, as cached: never surely one.
-                if pane_id and tools.get(pane_id) != "omp":
+                # Else surely this login if it was read from the agent holding the terminal:
+                # not another client's, nor an unreadable env (another user's) read as none.
+                agent = pane_id and tools.get(pane_id) != "omp" and seen[pane_id][2]
+                if agent and tmux.proc_read(agent, "environ") and env == _environ(
+                        agent, ("HOME", ENV[tool])):
                     account["sole"][pane_id] = seen[pane_id]
         if self.google:  # off unless the daemon passes it: a test must not read the keyring
             found |= self.google.accounts(google_envs(panes, birth),
@@ -478,8 +488,8 @@ class PlanUsage:
         after the notice and now past, and every window of that account under its limit
         now, as the meter reads it. A pane that may be on several accounts (omp's)
         cannot tell which, and stays blocked, as does one whose id was
-        reborn since discovery (`birth`), or whose agent is not still the process discovered,
-        in the foreground (another client in its shell may be on another account). Google
+        reborn since discovery (`birth`), or whose agent holding the terminal is not still
+        the process discovered (another client in its shell may be on another account). Google
         panes stay blocked: their meter groups models and projects, so a reset it shows
         need not be the limit the pane hit. The notice's own
         "resets 3pm" is not matched: it is free text, which code must not read (AGENTS.md, Parser).
@@ -499,10 +509,7 @@ class PlanUsage:
                            for *_, pct, resets in rows):
             return None
         at = self.history.limit_reset(*on[0][0], since, now)
-        # Still the agent discovered, in the foreground: a second client suspended behind
-        # another shows no notice, and a shell the agent exited to has no account.
-        still = next(_iter_agents(birth, program), None) == agent and _foreground(agent)
-        return at if at and still and self._writes == writes else None
+        return at if at and _held(birth, program) == agent and self._writes == writes else None
 
     def _readings(self, tool: str, key: str, account: dict, now: float) -> list[tuple]:
         """The latest reading, or none once a failed read leaves it older than STALE_OK:

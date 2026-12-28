@@ -195,6 +195,14 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     report = usage.report(now=NOW)
     assert [(a["dirs"], a["panes"], a["windows"][0]["pct"]) for a in report] == [
         ([str(work)], ["%1", "%2"], 10.0), ([str(home / ".claude")], ["%3"], 60.0)]
+    # Sure of a pane's login only as read from the agent holding its terminal: %1's
+    # holds it, %2's is suspended, and %3's env is unreadable (another user's).
+    monkeypatch.setattr(plan_usage, "_held", lambda pid, tool: {"1": "a1", "3": "a3"}.get(pid))
+    environ = {"a1": "\0".join(f"{k}={v}" for k, v in envs["1"].items()), "a3": ""}
+    monkeypatch.setattr(plan_usage.tmux, "proc_read", lambda pid, name: environ[pid])
+    found = usage.discover(panes, lambda pane_id: pane_id[1:])
+    assert {k: a["sole"] for (_, k), a in found.items()} == {
+        "u-work": {"%1": ("1", "claude", "a1")}, "u-home": {}}
 
 
 def test_report_drops_a_reset_window_and_keeps_a_recent_reading_on_error(tmp_path, monkeypatch):
