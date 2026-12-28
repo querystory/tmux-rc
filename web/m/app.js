@@ -278,7 +278,7 @@ async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
       // Carry the server's own explanation (FastAPI puts it in `detail`) on the error.
       // Without it a caller can only say something generic, which is how a launcher
       // that isn't on the daemon's PATH used to surface as an unrelated focus error.
-      const detail = await response.json().then((body) => body?.detail, (e) => { if (e.name === "AbortError") throw e; return null; }); // a body cut by the timeout is a timeout
+      const detail = await response.json().then((body) => body?.detail, () => null);
       const error = new Error(`Request failed (${response.status})`);
       error.status = response.status;
       if (typeof detail === "string" && detail) error.detail = detail;
@@ -1143,7 +1143,7 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // compose() like the pane's footer and a sidebar Reply.
 // Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
 async function findMaker(href) {
-  viewerTo = moving = sendCheck = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
+  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
@@ -1155,7 +1155,7 @@ async function findMaker(href) {
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { const own = viewerDrafts.get(key); own.failed = ""; dropped = sendCheck; /* an edit waits for a fresh tap */ if ($("viewer-form").contains(own.editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { const own = viewerDrafts.get(key); own.failed = ""; if ($("viewer-form").contains(own.editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
   text($("viewer-status"), viewerDrafts.get(key)?.failed || ""); // back from checking the pane
 }
@@ -1163,14 +1163,13 @@ function useMaker(to) {
 // Picking one moves the page there, for every device, until that pane closes. Send waits for
 // the move (the chip names the pane it goes to till then), and only the latest pick lands, and
 // only on the visit it was made from.
-let moving = null, sendCheck = null, dropped = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are; sendCheck: Send's check of where the page goes, dropped: one that sends nothing
+let moving = null, moveSave = Promise.resolve(); // saved in the order picked, as pins are
 const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
 $("viewer-move").onchange = async () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder } = viewerTo || {};
   if (!p || !folder) return;
-  dropped = sendCheck; // a send waiting on where the page goes sends nothing: the pick decides
   const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
@@ -1186,14 +1185,13 @@ $("viewer-move").onchange = async () => {
 // theme the frame is shown in (its color-scheme, which a page's prefers-color-scheme follows),
 // and attaches it as a pasted image.
 const shotChip = (on) => { $("viewer-shot").setAttribute("aria-pressed", on); text($("viewer-shot"), on ? "Screenshot attached ✕" : "Attach screenshot"); };
-$("viewer-shot").onclick = () => { dropped = sendCheck; shotChip($("viewer-shot").getAttribute("aria-pressed") !== "true"); paintViewerForm(); }; // a waiting send waits for a fresh tap, as after an edit
+$("viewer-shot").onclick = () => shotChip($("viewer-shot").getAttribute("aria-pressed") !== "true");
 let viewerSize = "";
 const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true" && `${viewerSize || `${innerWidth}x${innerHeight}`}@${Math.min(3, Math.round(devicePixelRatio) || 1)}${getComputedStyle(viewer).colorScheme.includes("dark") ? " dark" : ""}`;
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent, with no draft
 const viewerPane = () => panes.find((p) => p.pane_id === viewerTo?.pane && p.birth === viewerTo.birth);
 // Why Send can't go now ("" when it can): the greyed look and what a tap on it says.
-const CHECKING = "Checking where this page goes…";
-const viewerWhy = (p) => moving || sendCheck ? CHECKING : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
+const viewerWhy = (p) => moving ? "Checking where this page goes…" : sending ? "Still sending the last message…" : p.secret ? "This pane is asking for a password: open it to answer." : !viewerDrafts.get(viewerKey(p)).segments().length ? "Nothing to send yet." : "";
 function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
@@ -1226,27 +1224,8 @@ $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
   if (why) return text($("viewer-status"), why);
-  // Where the page goes now: another device may have moved it since this visit asked. While the
-  // daemon can't say (down, a 5xx, no pane yet as it starts, the folder mid-rewrite) it is asked
-  // again, up to ten times, Send greyed and the message kept; the last answer stands, and an edit
-  // (a screenshot toggled, a pick) sends nothing, the check left to end so another can't pile on its
-  // search; so does a try that times out, its search still running.
-  let check; const to = viewerTo, gone = () => dropped === check || sendCheck !== check || moving || viewerTo !== to || !viewer.open; // dropped, the app hidden, a pick, or another visit (findMaker and a navigation reset viewerTo)
-  check = sendCheck = (async () => { for (let tries = 10; ;) {
-    let failed; const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch((e) => { failed = e; });
-    if (!(failed ? failed.name !== "AbortError" && !(failed.status < 500) : !now?.pane) || !--tries) return now;
-    await pause(2000); if (gone()) return;
-  } })();
-  paintViewerForm(); text($("viewer-status"), viewerWhy(p));
-  const now = await check, left = gone();
-  if (sendCheck === check) sendCheck = null;
-  if ($("viewer-status").textContent === CHECKING) text($("viewer-status"), ""); // before the frame is measured
-  paintViewerForm();
-  if (left) return;
-  if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
-  if (!now.about) { viewerTo = null; paintViewerForm(); return notice("This page is no longer in scratch: it can't take replies.", 15000, ["Check again", reloadViewer]); } // as findMaker leaves it
-  if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), now.pane ? "This page was moved: check the To chip, then send again." : "No open pane takes this page now: choose one in the To chip."); }
-  const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  // The pane the To chip names is open (viewerPane): it goes there, with nothing asked first.
+  const to = viewerTo, value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // "Sent" only on the visit it was sent from, and not over a next draft typed meanwhile; a
   // failure wherever the box shows the draft put back.
   if (sent ? viewer.open && viewerTo === to : $("viewer-form").contains(value.editor)) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length ? "" : "Sent");
@@ -3590,7 +3569,7 @@ document.addEventListener("selectionchange", () => { if (terminalVisible() && ca
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
 window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
-window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); sendCheck = null; }); // a send waiting to check sends nothing after Back
+window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
 // A draft link holds 500 characters (url-state.js linkDraft): a longer one is refused, not cut.
