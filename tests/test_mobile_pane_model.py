@@ -606,6 +606,7 @@ const leavePane = [null, "summary", { mode: "replace" }];
 
 function app({
   panes = [], launched = { id: active, at: Date.now() }, status = 200, stateStale = false,
+  onRequest,
 } = {}) {
   let segments = message;
   const draft = {
@@ -627,7 +628,7 @@ function app({
   };
   const requests = [], notices = [], navigations = [], holds = [], settlements = [], spins = [];
   const request = async (url, { method = "GET", body } = {}) => {
-    requests.push({ url, method, body });
+    requests.push({ url, method, body }); onRequest?.();
     spins.push(nodes.send["aria-busy"]); // Send's look while it is in flight
     if (status !== 200) throw Object.assign(new Error(`Request failed (${status})`), { status });
     return { ok: true };
@@ -711,6 +712,16 @@ test("Send spins for its own message in flight, not for a terminal key", async (
   await context.compose(other, draft); // sent to another pane: this one's Send stays quiet
   await context.compose(active, { segments: () => message, replace() {} }); // from another box
   assert.deepEqual(spins, ["false", "true", "false", "false"]);
+});
+
+test("A password's Send spins on its own pane, not the one opened meanwhile", async () => {
+  let own;
+  const { context, nodes, spins } = app({ onRequest: () => {
+    own = nodes.send["aria-busy"]; context.active = other; context.updateComposer();
+  } });
+  nodes.secret.value = "seed-tray";
+  await context.compose(active, nodes.secret);
+  assert.deepEqual([own, ...spins], ["true", "false"]);
 });
 
 test("Reply form refuses an expired launch", async () => {

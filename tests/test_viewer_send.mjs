@@ -8,7 +8,7 @@ const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
 test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To chip", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
-  let maker = {}, moved, sent;
+  let maker = {}, moved, sent, sentTo;
   try {
     const until = async (ready, what) => { for (let i = 0; !ready(); i++) { assert.ok(i < 200, `no ${what} request`); await page.waitForTimeout(50); } };
     const page = await api.open(demo.WIDE, "light", "", undefined, async (page) => {
@@ -19,7 +19,7 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
         if (ok === false) return route.fulfill({ status: 500, json: { detail: "no" } });
         route.fulfill({ json: maker = { ...maker, ...JSON.parse(route.request().postData()) } });
       });
-      await page.route("**/api/panes/*/compose", async (route) => { await new Promise((r) => { sent = r; }); route.fulfill({ json: { ok: true } }); });
+      await page.route("**/api/panes/*/compose", async (route) => { sentTo = new URL(route.request().url()).pathname; await new Promise((r) => { sent = r; }); route.fulfill({ json: { ok: true } }); });
     });
     const panes = (await page.evaluate(() => fetch("/api/state").then((r) => r.json()))).panes.filter((p) => p.tool === "claude");
     const look = () => page.evaluate(() => { const b = document.getElementById("viewer-send");
@@ -49,8 +49,11 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
 
     // The pick shows in the chip at once, while its save is still in flight.
     const [p] = panes;
-    const pickPane = (q) => { moved = undefined; return page.evaluate((key) => { const s = document.getElementById("viewer-move"); s.value = key; s.dispatchEvent(new Event("change"));
-      return document.querySelector("#viewer-move-picker summary").textContent; }, `${q.pane_id}@${q.birth}`); };
+    // Picks `q`; the chip must name exactly that pane at once (the select's value, and its caption).
+    const pickPane = async (q) => { moved = undefined; const key = `${q.pane_id}@${q.birth}`;
+      const [value, caption, named] = await page.evaluate((key) => { const s = document.getElementById("viewer-move"); s.value = key; s.dispatchEvent(new Event("change"));
+        return [s.value, document.querySelector("#viewer-move-picker summary").textContent, [...s.options].find((o) => o.value === key).textContent]; }, key);
+      assert.equal(value, key); assert.equal(caption, named); return caption; };
     const chip = await pickPane(p);
     assert.notEqual(chip, "Choose a pane");
     assert.match(chip, new RegExp(p.session));
@@ -76,18 +79,21 @@ test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To c
     // one's box, link and result hide; a failed save brings the old one back.
     const q = panes.find((x) => x.pane_id !== p.pane_id);
     const other = await pickPane(q);
-    assert.notEqual(other, chip); assert.match(other, new RegExp(q.session));
+    assert.notEqual(other, chip);
     await until(() => sent, "send");
-    const delivered = page.waitForResponse("**/api/panes/*/compose");
-    sent(); await delivered; await page.waitForTimeout(200); // the submit handler has the answer; the move is still saving
+    assert.equal(sentTo, `/api/panes/${encodeURIComponent(p.pane_id)}/compose`);
+    await page.evaluate(() => { window.said = []; new MutationObserver(() => said.push(document.getElementById("viewer-status").textContent)).observe(document.getElementById("viewer-status"), { childList: true, subtree: true, characterData: true }); });
+    sent();
     await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
     const done = await look();
-    assert.equal(done.spin, false); assert.equal(done.label, "Send message"); assert.equal(done.status, "");
+    assert.equal(done.spin, false); assert.equal(done.label, "Send message");
     assert.deepEqual(await page.evaluate(() => [document.getElementById("viewer-to").hidden, !document.getElementById("viewer-reply")]), [true, true]);
     await until(() => moved, "second save");
     moved(false);
     await page.waitForFunction(() => /Could not move/.test(document.getElementById("viewer-status").textContent));
     assert.equal((await look()).chip, chip);
+    await page.waitForFunction(() => !/Still sending/.test(document.getElementById("viewer-send").dataset.why)); // the send's handler has run
+    assert.ok(!(await page.evaluate(() => said)).includes("Sent"), "the old pane's result stayed off the new one");
     assert.equal(await page.evaluate(() => document.getElementById("viewer-to").hidden), false);
   } finally { moved?.(); sent?.(); await api.close(); }
 });
