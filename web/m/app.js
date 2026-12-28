@@ -1844,14 +1844,13 @@ function frameLines() {
 // is drawn (a selection can hold one back; reading history above leaves it out of view). On
 // screen is rendered, not just selected: a full-screen chat hides the pane behind it.
 const showsLatest = (id) => active === id && detailId === id && terminalVisible() && $("detail").getClientRects().length > 0 && paintedFrame === latestFrame && !captureDirty && following();
-// The card's notice is in view: its prompt's row (any case, as the server matches it)
-// inside the terminal's box, not cut off at either side, and the foot too (showsLatest),
-// so the command drawn between them is on screen.
+// The card's notice is in view: its prompt's row (any case, as the server matches it) below
+// the terminal box's top, the foot too (showsLatest), and no row from there down cut off at
+// either side, so the command drawn between them is on screen whole.
 const noticeInView = (id) => {
-  const prompt = panes.find((p) => p.pane_id === id)?.question?.prompt?.toLowerCase(), row = prompt && captureLines.findLast((n) => n.textContent.toLowerCase().includes(prompt));
-  if (!row) return false;
-  const scroll = $("terminal-scroll"), box = scroll.getBoundingClientRect(), r = row.getBoundingClientRect();
-  return r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right;
+  const prompt = panes.find((p) => p.pane_id === id)?.question?.prompt?.toLowerCase(), at = prompt ? captureLines.findLastIndex((n) => n.textContent.toLowerCase().includes(prompt)) : -1;
+  const box = $("terminal-scroll").getBoundingClientRect(), rows = at < 0 ? [] : captureLines.slice(at).map((n) => n.getBoundingClientRect());
+  return rows.length > 0 && rows[0].top >= box.top && rows.every((r) => r.left >= box.left && r.right <= box.right);
 };
 const noteChord = () => { if (showsLatest(active)) seenChord = [active, noticeInView(active) ? liveQuestion : ""]; }; // "" too: a newer frame unparsed
 const selectionHolds = (lines) => { const s = getSelection(); return !!s && !s.isCollapsed && selectionDirty(s, lines); };

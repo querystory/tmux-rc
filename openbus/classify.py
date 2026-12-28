@@ -783,7 +783,7 @@ def _key_shown(key: str, option: object, row: str) -> bool:
     in the composer). A chord approves a command its card never names, so one pinned to
     the wrong action or key must not be offered."""
     mod, char = _spelled(key)
-    row = row.replace("] ", " ").replace("[", " ")  # "[r] Retry" spells "r retry"
+    row = " ".join(row.replace("[", " ").replace("]", " ").split())  # "[r]  Retry": "r Retry"
     pair = f"{mod}{char} {option}".lower()
     n = len(pair)
     return any(row[i:i + n].lower() == pair and row[i + len(mod)] == char
