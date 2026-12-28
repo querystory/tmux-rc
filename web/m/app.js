@@ -946,7 +946,7 @@ const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/sc
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
 let scratchView = stored("tmuxrc-scratch-view", "grid"), scratchAcross = +stored("tmuxrc-scratch-across", 2) || 2; // and its phone grid's cards across, which a pinch sets (1 to 3)
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
-const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, across: scratchAcross, phone: !WIDE.matches, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
+const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, across: scratchAcross, phone: !WIDE.matches, online: online(), light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
@@ -2121,7 +2121,7 @@ async function pollState(signal) {
       stateStale = !!data.stale;
       const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
       text($("connection"), data.stale || stalled ? "Stalled" : "Live");
-      $("app").classList.toggle("online", !data.stale && !stalled);
+      setOnline(!data.stale && !stalled);
       const u = data.usage; // LLM spend this run: parser + voice, the debug readout the old UI kept under its status dot
       $("connection").title = (data.stale ? "Watcher stalled; pane summaries may be out of date" : "Connected") + (offline ? ` | Unreachable: ${offline}` : "") + (stalled ? ` | Stalled: ${stalled}` : "")
         + (u ? ` | LLM $${u.cost.toFixed(3)}, ${Math.round((u.in_tokens + u.out_tokens + (u.live?.in_tokens || 0) + (u.live?.out_tokens || 0)) / 1000)}k tokens` : "");
@@ -2136,7 +2136,7 @@ async function pollState(signal) {
     } catch {
       if (signal.aborted) return;
       version = null;
-      text($("connection"), "Offline"); $("app").classList.remove("online");
+      text($("connection"), "Offline"); setOnline(false);
       await pause(1500, signal);
     }
   }
@@ -2182,6 +2182,7 @@ function updateComposer() {
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
 }
 const online = () => $("app").classList.contains("online");
+const setOnline = (on) => { if (on !== online()) { $("app").classList.toggle("online", on); tellScratch(); } }; // the gallery's Back wears the dot too
 // Why the open pane's Send can't go now ("" when it can), from live state: the submit asks
 // again rather than trusting the button's last look.
 function sendWhy() {

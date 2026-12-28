@@ -30,14 +30,14 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
 /* The thumbnail fills the row's height beside the text, as wide as the screen affords. */
 #cards.list .thumb { grid-row: 1 / span 6; align-self: stretch; aspect-ratio: auto; min-height: 72px; margin: 0; border: 1px solid var(--line); border-radius: 6px; }
 #cards.list .thumb img { object-position: left top; }
-/* A phone's grid: a pinch (script) sets 1 across (the full card), 2 or 3 (thumbnail and title). minmax(0, ...): a card's
+/* A phone's grid (a touch screen: a narrow frame on a desk keeps full cards): a pinch (script) sets 1 across (the full card), 2 or 3 (thumbnail and title). minmax(0, ...): a card's
    content never widens its column, which pushed the gallery past the screen's right edge on an iPhone. */
-@media (max-width: 599px) { #cards:not(.list) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } #cards:not(.list) { touch-action: pan-x pan-y; }
+@media (max-width: 599px) and (pointer: coarse) { #cards:not(.list) { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; } #cards:not(.list) { touch-action: pan-x pan-y; }
   #cards.c1:not(.list) { grid-template-columns: minmax(0, 1fr); gap: 12px; } #cards.c3:not(.list) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   #cards:not(.list, .c1) article { padding: 8px 10px; gap: 2px; }
   #cards:not(.list, .c1) .thumb { margin: -8px -10px 4px; }
   #cards:not(.list, .c1) h2 { font-size: 14px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; } #cards.c3:not(.list) h2 { font-size: 13px; -webkit-line-clamp: 1; }
-  #cards.c3:not(.list) .badge { top: 4px; left: 4px; padding: 3px; font-size: 0; } #cards.c3:not(.list) .badge::before { margin: 0; } /* a dot, its words still read out */
+  #cards.c3:not(.list) .badge { top: 4px; left: 4px; } #cards.c3:not(.list) .badge:is(.working, .quiet) { padding: 3px; font-size: 0; } #cards.c3:not(.list) .badge::before { margin: 0; } /* a dot, its words still read out; Update stopped keeps them */
   #cards:not(.list, .c1) article > :not(.thumb, h2, .muted, .failed), #cards.c3:not(.list) .muted { display: none; } #cards:not(.list) .muted { font-size: 12px; } }
 #cards.list article > :not(.thumb) { grid-column: 2; max-width: 80ch; }
 /* The view toggle: a tinted track, the current view raised out of it; words only when wide. */
@@ -51,6 +51,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
    (the app keeps Grid/List: each side posts it). Room under the last card for a phone's tab bar, which floats over this frame. */
 .find-bar :is(.act, .seg) { min-height: 36px; background: none; }
 .find-bar svg { flex: none; }
+.find-back { position: relative; } .find-back::before { content: ""; position: absolute; top: 10px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--raised); } .online .find-back::before { background: var(--accent); }
 .empty .find-bar > :not(.find-back, #shelf) { display: none; } /* nothing to filter, select or lay out: Back and Archived stay */
 .empty #shelf { margin-left: auto; }
 .framed main { padding: 12px 0 120px; }
@@ -215,7 +216,7 @@ show(kept("view") || (hash.has("list") ? "list" : "grid")); // big thumbnails fi
 // fingers' spread grows or shrinks by a third. The app leaves the browser's zoom on (its viewport meta), and only a
 // pinch on this gallery in Grid is taken from it, the cards growing instead (1 across is the full card); List, the
 // rest of the app and every page opened still zoom natively.
-const cards = document.getElementById("cards"), back = document.querySelector(".find-back"), phone = matchMedia("(max-width: 599px)");
+const cards = document.getElementById("cards"), back = document.querySelector(".find-back"), phone = matchMedia("(max-width: 599px) and (pointer: coarse)");
 let shown = 2, spread = 0;
 const across = (n) => { shown = n; cards.classList.toggle("c1", n === 1); cards.classList.toggle("c3", n === 3); };
 across(+kept("across") || 2);
@@ -233,6 +234,7 @@ addEventListener("message", (e) => { if (e.source !== parent) return; // the app
   if (["grid", "list"].includes(e.data?.view)) show(e.data.view);
   if ([1, 2, 3].includes(e.data?.across)) across(e.data.across);
   if (typeof e.data?.phone === "boolean") back.hidden = !e.data.phone; // a phone's app shows no head over this frame: Back is here
+  if (typeof e.data?.online === "boolean") document.documentElement.classList.toggle("online", e.data.online); // and the dot its Back had
   if (typeof e.data?.light === "boolean") document.documentElement.classList.toggle("light", e.data.light); });
 // Inside the app, the pane that made a page opens there, not as a second app in this frame,
 // and a card's page in the app's full-screen viewer (the app checks it is a /scratch/ page).

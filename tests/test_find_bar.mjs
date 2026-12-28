@@ -92,7 +92,7 @@ test("a pinch on Scratch's phone grid sets 1, 2 or 3 across, remembered, and not
     assert.ok(await frame.locator("article > :not(.thumb, h2, .muted)").first().isVisible(), "1 across: the full card");
     await app.reload(); // the app keeps the choice for its sandboxed frame
     frame = await (await app.waitForSelector(".scratch-frame")).contentFrame();
-    await frame.locator("article").first().waitFor();
+    await frame.waitForFunction(() => document.getElementById("cards").classList.contains("c1")); // the app's message, after the first paint
     await wide(1);
   } finally { await demo.close(); }
 });

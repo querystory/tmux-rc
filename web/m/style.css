@@ -58,10 +58,10 @@ h2 { font-size: 16px; line-height: 1.5; font-weight: 600; }
 /* The status is a dot (the word stays in the node, still read out): on the wide sidebar's
    logo, on a phone's ☰, and in a pane, where there is no ☰, on its Back. */
 #app > :is(#connection, #copied) { position: absolute; opacity: 0; pointer-events: none; }
-:is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back)) { position: relative; }
-:is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back))::before { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
-#app.online :is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back))::before { background: var(--accent); }
-:is(#menu-open, #back, #dash-page :is([data-key="page-back"], .find-back))::before { top: 10px; right: 9px; box-shadow: 0 0 0 2px var(--ring, var(--bg)); }
+:is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back, .stale-back, [data-act="runs"])) { position: relative; }
+:is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back, .stale-back, [data-act="runs"]))::before { content: ""; position: absolute; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+#app.online :is(#sb-head #brand, #menu-open, #back, #dash-page :is([data-key="page-back"], .find-back, .stale-back, [data-act="runs"]))::before { background: var(--accent); }
+:is(#menu-open, #back, #dash-page :is([data-key="page-back"], .find-back, .stale-back, [data-act="runs"]))::before { top: 10px; right: 9px; box-shadow: 0 0 0 2px var(--ring, var(--bg)); }
 .icon-button { width: 44px; height: 44px; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex: none; }
 a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } /* links into the app (middle-click opens a tab), drawn as the buttons they were: no callout, no selection */
 :is(#notice, #viewer-notice) { flex: none; background: var(--amber-bg); color: var(--amber); font-size: 13px; padding: 8px 16px; }
@@ -575,7 +575,7 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
     column-gap: 0;
   }
   #app.rail     { grid-template-columns: 60px minmax(0, 1fr); }
-  .app-header, #pane-list, #dash-page :is([data-key="page-back"], .find-back)::before { display: none; }
+  .app-header, #pane-list, #dash-page :is([data-key="page-back"], .find-back, .stale-back, [data-act="runs"])::before { display: none; }
   #update-notice{ grid-column: 2; grid-row: 1; }
   #notice       { grid-column: 2; grid-row: 2; }
   #sessions     { grid-column: 1; grid-row: 1 / -1; border-right: 1px solid var(--line); background: var(--surface); --card: var(--surface); display: flex; flex-direction: column; overflow: hidden; position: relative; z-index: 4; } /* its menus and hover card overlay the main column's sticky panels */

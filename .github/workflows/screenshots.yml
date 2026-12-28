@@ -11,7 +11,7 @@ on:
     paths: ["web/**", "scripts/demo_*", "scripts/screenshots*", "openbus/server.py", "openbus/scratch*", "Makefile",
       ".github/workflows/screenshots.yml", ".github/actions/apt-install/**",
       "tests/test_live_lists.mjs", "tests/test_working_logo.mjs", "tests/test_hidden_render.mjs",
-      "tests/test_failed_send.mjs", "tests/test_scratch_updating.mjs"]
+      "tests/test_failed_send.mjs", "tests/test_scratch_updating.mjs", "tests/test_find_bar.mjs"]
 
 concurrency:
   group: screenshots-${{ github.event.pull_request.number }}
