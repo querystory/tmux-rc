@@ -166,6 +166,8 @@ def test_a_description_fills_in_its_templates_sections():
         ["How to test", ("Run it:\n```\n# a comment, not a heading\nmake beds\n```\n"
                          "### Then\nLook.")]]
     assert pr_export.sections(body, ()) == []
+    assert pr_export.sections("## Risks\n" + "x" * 1600, ("Risks",)) == [
+        ["Risks", "x" * 1500 + " … more in its description"]]
 
 
 @pytest.mark.parametrize(("body", "said"), [

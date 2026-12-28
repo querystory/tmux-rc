@@ -265,7 +265,8 @@ def impact(body: str) -> list[dict] | None:
 @lru_cache(maxsize=256)
 def sections(body: str, names: tuple[str, ...]) -> list[list[str]]:
     """[heading, text] of each of a template's headings (`names`) a description fills in under
-    its own "## " heading: its comments dropped, a fenced block's "# " lines kept, cut short."""
+    its own "## " heading: its comments dropped, a fenced block's "# " lines kept, cut short
+    with a mark that says so."""
     while "<!--" in body:
         body = body.partition("<!--")[0] + body.partition("<!--")[2].partition("-->")[2]
     said, name, fenced = {}, None, False
@@ -275,7 +276,8 @@ def sections(body: str, names: tuple[str, ...]) -> list[list[str]]:
             name = line[line.index(" "):].strip().lower()
         elif name:
             said[name] = said.get(name, "") + line + "\n"
-    return [[n, text[:1500]] for n in names if (text := said.get(n.lower(), "").strip())]
+    return [[n, text[:1500] + (" … more in its description" if len(text) > 1500 else "")]
+            for n in names if (text := said.get(n.lower(), "").strip())]
 
 
 def decided(body: str) -> list[str]:
