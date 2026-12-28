@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
-
-// restore.js imports by its served path; point that at the file and load it as a module.
-const model = new URL("../web/m/pane-model.js", import.meta.url).href;
-const source = readFileSync(new URL("../web/m/restore.js", import.meta.url), "utf8").replace("/m/pane-model.js", model);
+import "./helpers/web.mjs";
 
 // Just enough DOM for render(): it counts the card's redraws.
 let draws = 0;
@@ -12,7 +8,7 @@ const node = () => ({ dataset: {}, classList: { add() {} }, setAttribute() {}, a
   querySelectorAll: () => [], querySelector: () => null, contains: () => false,
   set innerHTML(_) { draws++; } });
 globalThis.document = { createElement: node, activeElement: null };
-const { setupRestore } = await import(`data:text/javascript,${encodeURIComponent(source)}`);
+const { setupRestore } = await import("../web/m/restore.js");
 
 const offer = { server: "s1", died_at: 0, sessions: [{ name: "demo", windows: [{ id: "@1", index: 0 }] }],
   windows: { "@1": { name: "w", panes: [{ index: 0, default: true, cwd: "/tmp", tool: "shell" }] } } };

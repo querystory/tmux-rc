@@ -466,28 +466,22 @@ def _cache_now() -> float:
 
 
 class _CacheEntry:
-    __slots__ = (
-        "ambiguous_update",
-        "cached_hits",
-        "hits",
-        "inflight",
-        "live",
-        "probe_retry_after",
-        "retry_after",
-        "server_expire",
-        "used",
-    )
-
     def __init__(self) -> None:
         self.live: tuple[str, float, float] | None = None  # (name, safe_until, max_until)
         self.used = False                           # True once current live cache served a call
         self.inflight = False                       # True while background create/update/probe runs
         self.ambiguous_update: float | None = None  # pre-bump orig_max_until after timeout/5xx
         self.server_expire: float | None = None     # last confirmed server expire_time timestamp
-        self.retry_after: float | None = None
+        self.retry_after = 0.0
         self.probe_retry_after = 0.0                # throttles caches.get() without blocking create
         self.hits: list[float] = []                 # last <= _CACHE_MIN_HITS request stamps
         self.cached_hits: list[float] = []          # last <= _CACHE_MIN_HITS cached read stamps
+
+    def replace_live(self, live=None, server_expire: float | None = None) -> None:
+        """Start over on another cache, or on none: nothing learned of the old one holds."""
+        self.live, self.server_expire = live, server_expire
+        self.used, self.ambiguous_update, self.probe_retry_after = False, None, 0.0
+        self.cached_hits.clear()
 
 
 _cache_lock = threading.Lock()  # guards only in-memory cache state; never held across I/O
@@ -541,15 +535,29 @@ def _error_code(exc: BaseException) -> int | None:
     return code if isinstance(code, int) else None
 
 
+def _is_gone(exc: Exception) -> bool:
+    return (_error_code(exc) == 404 or (getattr(exc, "status", None) or "").upper() == "NOT_FOUND"
+            or "NOT_FOUND" in str(exc))
+
+
+def _may_have_landed(exc: Exception) -> bool:
+    """Whether the server may have done what was asked before the call failed (timeout, 5xx)."""
+    code = _error_code(exc)
+    return code is None or (code >= 500 and code != 501)
+
+
+def _cache_cooldown(exc: Exception) -> int:
+    permanent = _error_code(exc) in (400, 403, 404, 501)
+    return _CACHE_RETRY_PERM_S if permanent else _CACHE_RETRY_TEMP_S
+
+
 def _note_cache_failure(
     entry: _CacheEntry, exc: Exception, op: str, *, min_cooldown: int = 0,
 ) -> None:
-    code = _error_code(exc)
-    base = _CACHE_RETRY_PERM_S if code in (400, 403, 404, 501) else _CACHE_RETRY_TEMP_S
-    cooldown = max(base, min_cooldown)
+    cooldown = max(_cache_cooldown(exc), min_cooldown)
     now = _cache_now()
     with _cache_lock:
-        entry.retry_after = max(entry.retry_after or 0.0, now + cooldown)
+        entry.retry_after = max(entry.retry_after, now + cooldown)
         remaining = round(max(0.0, entry.retry_after - now))
         keep_live = op == "update" and entry.live is not None and now < entry.live[1]
     effect = (
@@ -581,11 +589,7 @@ def _warm_cache_auth(client) -> None:
 def _note_probe_failure(entry: _CacheEntry, exc: Exception, *, permanent: bool = False) -> None:
     """Throttle read-only caches.get() probes without touching entry.retry_after so failed
     probes never delay new cache creation once max_until elapses."""
-    code = _error_code(exc)
-    cooldown = (
-        _CACHE_RETRY_PERM_S if (permanent or code in (400, 403, 404, 501))
-        else _CACHE_RETRY_TEMP_S
-    )
+    cooldown = _CACHE_RETRY_PERM_S if permanent else _cache_cooldown(exc)
     now = _cache_now()
     with _cache_lock:
         entry.probe_retry_after = max(entry.probe_retry_after, now + cooldown)
@@ -637,29 +641,20 @@ def _evict_cache(entry: _CacheEntry, cache_name: str, *, permanent: bool = False
         was_used = True
         if entry.live is not None and entry.live[0] == cache_name:
             was_used = entry.used
-            entry.live = None
-            entry.used = False
-            entry.ambiguous_update = None
-            entry.server_expire = None
-            entry.probe_retry_after = 0.0
-            entry.cached_hits.clear()
-        cooldown = (
-            _CACHE_RETRY_PERM_S if permanent
-            else (_CACHE_RETRY_TEMP_S if not was_used else 0.0)
-        )
-        if cooldown > 0:
-            until = _cache_now() + cooldown
-            entry.retry_after = max(entry.retry_after or 0.0, until)
+            entry.replace_live()
+        if permanent or not was_used:
+            cooldown = _CACHE_RETRY_PERM_S if permanent else _CACHE_RETRY_TEMP_S
+            entry.retry_after = max(entry.retry_after, _cache_now() + cooldown)
 
 
 def _is_cache_error(exc: Exception) -> tuple[bool, bool]:
     """(is_cache_error, is_permanent) for a generate_content failure using cached_content."""
+    if _is_gone(exc):
+        return True, False
     code = _error_code(exc)
     status = (getattr(exc, "status", None) or "").upper()
     msg = str(exc)
     low = msg.lower()
-    if code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in msg:
-        return True, False
     if code == 400 and "cache" in low:
         return True, ("expired" not in low and "not found" not in low)
     if (code == 403 or status == "PERMISSION_DENIED" or "PERMISSION_DENIED" in msg) and (
@@ -698,9 +693,7 @@ def _run_cache_worker(
                 _warm_cache_auth(client)
                 fetched = get_fn(name=target_name)
             except Exception as e:  # noqa: BLE001 - 404 confirms gone; other errors hold
-                code = _error_code(e)
-                status = (getattr(e, "status", None) or "").upper()
-                if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
+                if not _is_gone(e):
                     _note_probe_failure(entry, e)
                     return
                 logger.warning("Prompt cache probe confirmed expired (%s)", str(e)[:120])
@@ -708,29 +701,19 @@ def _run_cache_worker(
                 ttl = min(ttl, _CACHE_INITIAL_TTL_S)
             else:
                 new_expire = _timestamp(getattr(fetched, "expire_time", None))
-                unconfirmable = False
                 with _cache_lock:
                     if (entry.live is None or entry.live[0] != target_name
                             or entry.ambiguous_update is None):
                         return
-                    if new_expire is None or entry.server_expire is None:
-                        unconfirmable = True
-                    else:
-                        orig_max_until = entry.ambiguous_update
-                        old_safe_until = entry.live[1]
-                        delta = new_expire - entry.server_expire
-                        if delta > 0:
-                            entry.live = (
-                                target_name,
-                                old_safe_until + delta,
-                                orig_max_until + delta,
-                            )
-                            entry.server_expire = new_expire
-                        else:
-                            entry.live = (target_name, old_safe_until, orig_max_until)
+                    confirmed = new_expire is not None and entry.server_expire is not None
+                    if confirmed:
+                        extended = max(0.0, new_expire - entry.server_expire)
+                        entry.live = (target_name, entry.live[1] + extended,
+                                      entry.ambiguous_update + extended)
+                        entry.server_expire = max(entry.server_expire, new_expire)
                         entry.ambiguous_update = None
                         entry.probe_retry_after = 0.0
-                if unconfirmable:
+                if not confirmed:
                     _note_probe_failure(
                         entry, RuntimeError("caches.get missing expire_time"), permanent=True,
                     )
@@ -749,24 +732,19 @@ def _run_cache_worker(
                 )
                 t_recv = _cache_now()
                 server_exp, safe_until, max_until = _cache_expiry(updated, ttl, t_send, t_recv)
-                discarded = False
                 with _cache_lock:
-                    if entry.live is not None and entry.live[0] == target_name:
+                    kept = entry.live is not None and entry.live[0] == target_name
+                    if kept:
                         entry.live = (target_name, safe_until, max_until)
                         entry.server_expire = server_exp
                         entry.ambiguous_update = None
                         entry.probe_retry_after = 0.0
-                    else:
-                        discarded = True
-                if discarded:
+                if not kept:
                     _delete_cache_best_effort(caches, target_name)
                 return
             except Exception as e:  # noqa: BLE001 - recreate only on 404 / NOT_FOUND
-                code = _error_code(e)
-                status = (getattr(e, "status", None) or "").upper()
-                if not (code == 404 or status == "NOT_FOUND" or "NOT_FOUND" in str(e)):
-                    is_ambiguous = update_sent and (code is None or code >= 500) and code != 501
-                    if is_ambiguous:
+                if not _is_gone(e):
+                    if update_sent and _may_have_landed(e):
                         # Server may have already extended TTL before the timeout/5xx: keep
                         # safe_until conservative for reads, bump max_until to avoid dups.
                         possible_until = _cache_now() + ttl
@@ -793,49 +771,33 @@ def _run_cache_worker(
             return
 
         with _cache_lock:
-            paused = entry.retry_after is not None and _cache_now() < entry.retry_after
+            paused = _cache_now() < entry.retry_after
             if target_name is not None:
                 evicted = entry.live is None or entry.live[0] != target_name
                 if not evicted:
-                    entry.live = None
-                    entry.used = False
-                    entry.ambiguous_update = None
-                    entry.server_expire = None
-                    entry.probe_retry_after = 0.0
-                    entry.cached_hits.clear()
+                    entry.replace_live()
                 if paused or evicted:
                     return
             elif paused:
                 return
 
-        create_sent = False
         t_send = _cache_now()
         try:
-            create_sent = True
             created = caches.create(model=model, config=create_config)
             t_recv = _cache_now()
         except Exception as e:  # noqa: BLE001 - cache failure must never break a parse
-            code = _error_code(e)
-            is_ambiguous = create_sent and (code is None or code >= 500) and code != 501
-            _note_cache_failure(entry, e, "create", min_cooldown=ttl if is_ambiguous else 0)
+            _note_cache_failure(entry, e, "create", min_cooldown=ttl if _may_have_landed(e) else 0)
             return
         name = getattr(created, "name", None)
         if not name:
             _note_cache_failure(entry, RuntimeError("cache create returned no name"), "create")
             return
         server_exp, safe_until, max_until = _cache_expiry(created, ttl, t_send, t_recv)
-        discarded = False
         with _cache_lock:
-            if entry.retry_after is None or _cache_now() >= entry.retry_after:
-                entry.live = (name, safe_until, max_until)
-                entry.used = False
-                entry.ambiguous_update = None
-                entry.server_expire = server_exp
-                entry.probe_retry_after = 0.0
-                entry.cached_hits.clear()
-            else:
-                discarded = True
-        if discarded:
+            kept = _cache_now() >= entry.retry_after
+            if kept:
+                entry.replace_live((name, safe_until, max_until), server_exp)
+        if not kept:
             _delete_cache_best_effort(caches, name)
     finally:
         with _cache_lock:
@@ -891,14 +853,10 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
     now = _cache_now()
 
     with _cache_lock:
-        entry = _prompt_caches.get(key)
-        if entry is None:
-            entry = _CacheEntry()
-            _prompt_caches[key] = entry
-
+        entry = _prompt_caches.setdefault(key, _CacheEntry())
         entry.hits = _record_stamp(entry.hits, now)
 
-        in_cooldown = entry.retry_after is not None and now < entry.retry_after
+        in_cooldown = now < entry.retry_after
         live = entry.live
         if live is not None and now < live[1]:
             if now >= live[1] - margin and not entry.inflight and not in_cooldown:
@@ -920,12 +878,7 @@ def _get_prompt_cache(model: str, system: str, types) -> tuple[_CacheEntry | Non
                 _spawn_cache_worker(entry, model, system, types, full_ttl, live[0], probe=True)
             return entry, None
         if live is not None:
-            entry.live = None
-            entry.used = False
-            entry.ambiguous_update = None
-            entry.server_expire = None
-            entry.probe_retry_after = 0.0
-            entry.cached_hits.clear()
+            entry.replace_live()
         if not in_cooldown and len(entry.hits) >= _CACHE_MIN_HITS:
             _spawn_cache_worker(entry, model, system, types, initial_ttl, None)
         return entry, None
@@ -976,25 +929,22 @@ def _complete(
             config["system_instruction"] = system
     if timeout:
         config["http_options"] = types.HttpOptions(timeout=int(timeout * 1000))
+    generate = partial(_generate, model=model_name, contents=parts, deadline=deadline, slots=slots)
     try:
-        resp = _generate(model=model_name, contents=parts,
-                         config=types.GenerateContentConfig(**config), deadline=deadline,
-                         slots=slots)
+        resp = generate(config=types.GenerateContentConfig(**config))
     except Exception as e:
         is_cache_err, permanent = _is_cache_error(e) if cache_name is not None else (False, False)
-        if not is_cache_err or cache_entry is None or cache_name is None:
+        if not is_cache_err:
             raise
         logger.warning(
             "Prompt cache %s rejected (%s); retrying uncached", cache_name, str(e)[:120],
         )
         _evict_cache(cache_entry, cache_name, permanent=permanent)
-        config.pop("cached_content", None)
+        del config["cached_content"]
         config["system_instruction"] = system
-        resp = _generate(model=model_name, contents=parts,
-                         config=types.GenerateContentConfig(**config), deadline=deadline,
-                         slots=slots)
+        resp = generate(config=types.GenerateContentConfig(**config))
     else:
-        if cache_entry is not None and cache_name is not None:
+        if cache_name is not None:
             _mark_cache_used(cache_entry, cache_name)
     answer = resp.text
     usage = _tokens_cost(resp, model)

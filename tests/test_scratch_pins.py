@@ -2,6 +2,7 @@
 daemon so every device shows the same ones."""
 
 import json
+import os
 
 import pytest
 
@@ -61,3 +62,32 @@ def test_a_deleted_or_archived_folder_drops_out(root, tmp_path):
     assert [p["name"] for p in scratch.pinned(root, store)] == ["flows"]
     store.write_text("{}")
     assert scratch.pinned(root, store) == []
+
+
+def test_a_save_is_the_owners_alone_whatever_the_umask(tmp_path):
+    store = tmp_path / "pins.json"
+    store.write_text("[]")
+    store.chmod(0o644)  # saved before, readable by all
+    was = os.umask(0o477)
+    try:
+        scratch.save(store, ["a"])
+    finally:
+        os.umask(was)
+    assert store.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_save_that_fails_keeps_the_old_store_and_leaves_no_copy(tmp_path, monkeypatch):
+    store = tmp_path / "state" / "pins.json"
+    scratch.save(store, ["a"])
+    with pytest.raises(TypeError):
+        scratch.save(store, ["b", object()])
+    opened = []
+    def refused(fd, _mode):
+        opened.append(fd)
+        raise PermissionError
+    monkeypatch.setattr(os, "fchmod", refused)
+    with pytest.raises(PermissionError):
+        scratch.save(store, ["b"])
+    with pytest.raises(OSError):  # closed, not leaked
+        os.fstat(opened[0])
+    assert scratch.load(store, []) == ["a"] and list(store.parent.iterdir()) == [store]

@@ -174,13 +174,20 @@ def prompt_gone(text: str, prompt: str) -> bool:
 
 def picker_digest(text: str, prompt: str) -> str | None:
     """The screen /send holds a cursor walk's keys to, or None where `prompt` is no whole row
-    of it. The whole screen counts, so a moved highlight, a redrawn or replaced picker and
-    the command a generic approval refers to all change it."""
+    of it: from the dialog's top edge above the prompt down (as _framed reads it), or the
+    whole screen where there is none. A moved highlight, a redrawn or replaced picker and
+    the command a generic approval refers to all change it; a spinner or timer ticking
+    above a framed dialog whose prompt shows on one row, while the agent behind an open
+    picker keeps working, does not."""
     visible = _visible(text)
     found = prompt.strip() and _occurrences(prompt, visible, row=True)  # "" matches anywhere
     if not found:
         return None
-    return hashlib.sha256(visible.encode()).hexdigest()
+    # A prompt on two rows (a footer repeating it, an earlier turn's copy) leaves which is
+    # the live dialog's heading unknown: the whole screen counts then.
+    edges = _DIALOG_TOP_RE.finditer(visible, 0, found[0].start()) if len(found) == 1 else ()
+    *_, top = [0, *(m.start() for m in edges)]
+    return hashlib.sha256(visible[top:].encode()).hexdigest()
 
 
 # The last prompt row, when empty (its greyed suggestion already stripped): an agent idle
@@ -1239,7 +1246,7 @@ def _fold_sends(result: dict) -> None:
 # (a blank row or a rule comes next). Gemini CLI and Antigravity: the ╭…╰ box holding a
 # "> " row. OpenCode: the "┃" rows above its "╹━━━" rule, the last its mode and model
 # ("┃  Build · Claude Opus 5.5 · …").
-_PROMPT_LINE_RE = re.compile(f"^[ \\t│]*[{PROMPT_GLYPHS}]")
+_PROMPT_LINE_RE = re.compile(_PROMPT_ROW)
 _RULE_LINE_RE = re.compile(r"^[ \t]*(?:[─━]{3,}|╰)")
 _GEMINI_INPUT_RE = re.compile(r"^[ \t]*│[ \t]*>")
 _VIM_NORMAL_RE = re.compile(r"\[NORMAL\]")
@@ -1560,7 +1567,7 @@ def classify(  # noqa: PLR0913
             question["items"] = quoted
         if not _quoted(question.get("subject"), view):
             question.pop("subject", None)
-        # A question with no style is answered as text (models.py).
+        # A question with no style is answered as text.
         style, asked = question.get("answer_style", "text"), _question_prompt(question)
         # A menu answer is its row's digit, so a menu shows its prompt above its last option
         # row. A prompt only on that row ("1. Continue? [y/N]"), below it (a bare [y/N]

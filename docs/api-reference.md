@@ -51,10 +51,11 @@ shaped for the phone and carries only the events new since the last parse.
 | `POST /api/panes/{id}/fit` | Fit the pane's window width to the phone ([fit width](design/fit-width.md)) |
 | `POST /api/panes/{id}/select` | Record opening the pane and focus it in tmux on the host; `?follow=0` (Settings, Desktop follows phone off) skips the focus, so voice and chat "here" stays tmux's active pane |
 | `POST /api/panes/{id}/rename` | Rename the pane, its session, or both |
+| `POST /api/panes/{id}/pin` | Pin the pane's session to the top of the list, or remove the pin named by `unpin`, the card's `pinned` in `/api/state` (when it was made). Both send the card's `birth`; Pin sends no `unpin`, or `null`. Scratch pages have their own, `/api/pins` |
 | `POST /api/panes/{id}/close` | Kill the window that contains the pane |
 | `GET`/`POST /api/panes/{id}/expunge` | Preview, then kill the window and delete the agent session's local files ([design](design/expunge.md)) |
 | `POST /api/panes/{id}/move`, `/exit` | Resume the agent session on another account, or port it between Claude Code and Codex; type `/exit` into the pane an account move left behind ([design](design/agent-accounts.md)) |
-| `GET /api/panes/{id}/handoff/options`, `POST .../handoff/preview`, `POST .../handoff` | What a pane can hand off and to which agents; write an editable brief; start the chosen agent on the reviewed brief ([design](design/cross-harness-handoff.md)) |
+| `GET /api/panes/{id}/handoff/options`, `POST .../handoff/preview`, `POST .../handoff` | What a pane can hand off and to which agents; write an editable brief, or with `paste` take the newest turns word for word (each cut to 8,000 characters, all within 10 kB), with no model writing it; start the chosen agent on the reviewed brief ([design](design/cross-harness-handoff.md)) |
 
 ### Sessions, accounts, workspace
 
