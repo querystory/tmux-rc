@@ -60,6 +60,7 @@ packages = ["openbus"]
 "openbus/replaced_prompt.txt" = "openbus/replaced_prompt.txt"
 "openbus/handoff_prompt.txt" = "openbus/handoff_prompt.txt"
 "openbus/quick_read_prompt.txt" = "openbus/quick_read_prompt.txt"
+"openbus/explain_prompt.txt" = "openbus/explain_prompt.txt"
 "openbus/agent_antigravity.txt" = "openbus/agent_antigravity.txt"
 "openbus/agent_freehand.txt" = "openbus/agent_freehand.txt"
 # The phone UI lives at the repo root (web/) so the dev flow serves it in place, but the
