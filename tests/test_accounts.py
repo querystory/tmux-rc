@@ -660,7 +660,7 @@ def test_a_move_whose_agent_never_starts_fails_but_keeps_the_copy(home, moving, 
     assert (home / f".claude-personal/projects/-p/{SID}.jsonl").exists()
     # A registration it can't read counts as running, but the window's own agent has exited
     monkeypatch.setattr(S.accounts, "running", lambda _s, _t, pids=None: pids is not None)
-    monkeypatch.setattr(T, "pane_pid", lambda _id: None)
+    monkeypatch.setattr(T, "pane_pid", lambda _id: "999999999")  # kept by remain-on-exit
     assert moving(".claude-personal", replace=True).status_code == 500
 
 
@@ -880,35 +880,32 @@ def test_a_session_moves_to_the_other_agent_in_a_new_window(client, home, moving
 
 
 def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving, monkeypatch):
-    kills = []
+    kills, pane, session = [], *S._pane_session("%9", "1", SID)[:2]
+    shown = []  # the sheet's binding, rechecked before closing: a raise is a changed pane
+    monkeypatch.setattr(S, "_handoff_source", lambda *_: shown.pop(0)() or (pane, 0, session, ""))
     monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
     monkeypatch.setattr(S.app.state, "watcher", SimpleNamespace(
         drop_panes=lambda _: None, carry_prs=lambda *_: None, request_reparse=lambda _: None),
         raising=False)
     monkeypatch.setattr(S.agent_move, "move", lambda *_: "thread-1")
-    assert moving(".codex2", agent="codex").json()["closed"] is False and kills == []  # not asked
-    r = moving(".codex2", agent="codex", ask="Rewrite the copy", close=True)
+    def send(*binding, **flags):
+        shown[:] = binding or [lambda: None] * 2
+        return moving(".codex2", agent="codex", agent_token="claude:1:1", **flags)
+    assert send().json()["closed"] is False and kills == []  # not asked
+    r = send(ask="Rewrite the copy", close=True)
     assert r.status_code == 200 and r.json()["closed"] and kills == [("%9", "1")]
     argv = [a for a in client.calls if a[0] == "new-window"][-1]
     assert argv[-1].endswith("wrote for you:\nRewrite the copy")  # its first message
+    def changed():
+        raise S.HTTPException(409, "the pane runs another session now")
+    assert send(lambda: None, changed, close=True).json()["closed"] is False  # another chat
+    for ask in ("a\0b", "x" * 1001):  # never reaches the command line
+        assert send(ask=ask).status_code in (400, 422)
+    assert moving(".codex2", agent="codex", close=True).status_code == 400  # no binding to recheck
     monkeypatch.setattr(T, "kill_window", lambda *_: [])  # a newer pane under the id: kept
-    assert moving(".codex2", agent="codex", close=True).json()["closed"] is False
-    for ask in ("a\0b", "x" * 4001, "中" * 1400):  # never reaches the command line
-        assert moving(".codex2", agent="codex", ask=ask).status_code in (400, 422)
-    monkeypatch.setattr(T, "kill_window", lambda *a: kills.append(a))
+    assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(S, "_started", lambda *_: False)  # the agent never shows as running
-    assert moving(".codex2", agent="codex", close=True).status_code == 500
-    monkeypatch.setattr(S, "_started", lambda *_: True)
-    monkeypatch.setattr(T, "kill_window", lambda *a: kills.append(a) or [a])
-    identify, seen = S._pane_session, []
-    def changed(*a):  # the pane holds another conversation by the time it would close
-        seen.append(a)
-        if len(seen) > 1:
-            raise S.HTTPException(409, "the pane runs another session now")
-        return identify(*a)
-    monkeypatch.setattr(S, "_pane_session", changed)
-    assert moving(".codex2", agent="codex", close=True).json()["closed"] is False
-    assert kills == [("%9", "1")]  # another chat: kept
+    assert send(close=True).status_code == 500 and kills == [("%9", "1")]
 
 
 @pytest.mark.parametrize(("source", "account", "agent", "moved"), [

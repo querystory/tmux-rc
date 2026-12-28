@@ -77,7 +77,8 @@ blocked**, labelled with the reset time the agent printed ("resets 4:10pm"). It 
 under Needs you, because there is nothing for you to answer: you can wait for the reset,
 or carry the work elsewhere.
 
-To carry it, open the pane's "…" menu: **Send to another agent…** takes a Claude Code
+To carry it, open the pane's "…" menu: **Send to another agent…**, then **Full transcript**
+(rather than the default AI Handoff, which sends a written brief), takes a Claude Code
 conversation to Codex, or a Codex one to Claude Code, in a new window beside the old one.
 The item shows only when the other agent is signed in on this machine. Your messages and
 the replies go over word for word, and each tool call and its output as a text note cut

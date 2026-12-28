@@ -319,7 +319,7 @@ class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likew
     agent: Literal["claude", "codex"] | None = None  # the agent to carry it to; None: its own
     agent_token: str = ""  # the handoff sheet's agent process and account, when it sent them
     source_account: str = ""
-    ask: str = Field("", max_length=agent_move.ASK_BYTES)  # the person's next step, after the note
+    ask: str = Field("", max_length=agent_move.ASK_CHARS)  # the person's next step, after the note
     close: bool = False  # close the source window once the new agent has started
 
 
@@ -2682,14 +2682,15 @@ def _started(s, target: Path, pane_id: str) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
-    return bool(pids) and tmux.pane_pid(pane_id) == pid  # its own process, not a stale sign
+    return bool(pid and tmux.proc_stat(pid)) and tmux.pane_pid(pane_id) == pid  # its own, alive
 
 
 @app.post("/api/panes/{pane_id}/move")
 def move_session(pane_id: str, body: MoveBody, request: Request):
     """Copy the pane's agent session to another account, or carry it to the other agent
     (agent_move), and resume it there, in a new window of the same session and cwd. The
-    source pane and its files are left as they are. See docs/design/agent-accounts.md.
+    source pane and its files are left as they are, unless `close` asks to close its window
+    once the new agent has started (_close_source). See docs/design/agent-accounts.md.
     One at a time from the lookup through the launch: a move waiting on another (an import
     can take a while) sees the pane as it is then, and the first one's agent."""
     with _MOVES:
@@ -2720,9 +2721,10 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
-    if len(body.ask.encode(errors="replace")) > agent_move.ASK_BYTES or "\0" in body.ask:
-        _refuse(request, "move_session", detail, 400,  # it rides the note's command line
-                f"the next step must be plain text under {agent_move.ASK_BYTES // 1000} kB")
+    if body.close and not body.agent_token:  # only a sheet's binding can tell its pane changed
+        _refuse(request, "move_session", detail, 400, "closing needs the sheet's agent and account")
+    if "\0" in body.ask:  # it rides the note's command line
+        _refuse(request, "move_session", detail, 400, "the next step must be plain text")
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     path = tmux.session_path(pane.session)
@@ -2782,10 +2784,7 @@ def _close_source(request: Request, pane_id: str, body: MoveBody | HandoffLaunch
     it open and the send standing."""
     if body.close:
         with suppress(HTTPException, subprocess.CalledProcessError, OSError):
-            if body.agent_token:
-                _handoff_source(pane_id, body.birth, body)
-            else:
-                _pane_session(pane_id, body.birth, body.session_id)
+            _handoff_source(pane_id, body.birth, body)
             _kill_window(request, pane_id, "kill_window", "after a send", pid=body.birth)
             _audit(request, "kill_window", pane_id, "after a send")
             return True
@@ -2933,7 +2932,8 @@ def handoff_preview(pane_id: str, body: HandoffPreviewBody, request: Request):
 @app.post("/api/panes/{pane_id}/handoff")
 def handoff_launch(pane_id: str, body: HandoffLaunchBody, request: Request):
     """Start the target agent on the reviewed brief, in a new window of the same session and
-    cwd. The source pane is left as it is."""
+    cwd. The source pane is left as it is, unless `close` asks to close its window once the
+    new agent has started (_close_source)."""
     detail, name = f"agent={body.agent}", handoff.label(body.agent)
     try:
         profile = _handoff_profile(body)
