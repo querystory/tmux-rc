@@ -1152,7 +1152,9 @@ async def get_state(v: int | None = None, bg: int | None = None, since: str = ""
         seen[s.get("pane_id")] = last if last and last[0] == j else (j, now)
     _seen.clear()
     _seen.update(seen)
-    boot, _, after = since.partition(":")
+    boot, _, after = since.partition(":")  # a garbled one, or another process's: all panes
+    after = int(after) if boot == BOOT and after.isascii() and 0 < len(after) < 20 \
+        and after.isdigit() else None
     return {
         "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
         "since": f"{BOOT}:{now}",
@@ -1175,8 +1177,8 @@ async def get_state(v: int | None = None, bg: int | None = None, since: str = ""
         "memory": stale.memory(),  # the dashboard warns while it is tight
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
-        **({"ids": list(seen), "panes": [s for s in panes if seen[s["pane_id"]][1] > int(after)]}
-           if boot == BOOT and after.isdigit() else {"panes": panes}),
+        **({"ids": list(seen), "panes": [s for s in panes if seen[s["pane_id"]][1] > after]}
+           if after is not None else {"panes": panes}),
     }
 
 

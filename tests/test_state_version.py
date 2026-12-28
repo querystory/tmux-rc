@@ -3,6 +3,7 @@ wait_for_state_change holds until it does. This is what makes /api/state return 
 instant a pane switch / add / activity change happens instead of on a fixed interval."""
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -191,16 +192,21 @@ def test_a_client_that_sends_back_since_gets_only_the_panes_that_changed(monkeyp
     monkeypatch.setattr(tmux, "prefix_key", lambda: "C-b")
     w = Watcher(None, use_llm=False)
     server.app.state.watcher = w
+    peer = {"pane_id": "far:%1", "activity": "idle", "idle_seconds": 1}
+    monkeypatch.setattr(server.app.state, "fleet", SimpleNamespace(
+        seq=0, panes=lambda: [dict(peer)], machines=lambda host: [host, "far"]), raising=False)
     client = TestClient(server.app)
 
     def state(*panes, since=None):
         w._publish_states(_states(*panes), record_history=False)
+        peer["idle_seconds"] += 1  # another machine's timers tick too
         return client.get("/api/state", params=since and {"since": since}).json()
 
     full = state({**A, "updated_at": 1, "idle_seconds": 1}, B, {**B, "pane_id": "%3"})
     assert "ids" not in full and full["panes"][0]["idle_seconds"] == 1  # as before
     delta = state({**A, "updated_at": 2, "idle_seconds": 2}, B, since=full["since"])
-    assert delta["ids"] == ["%1", "%2"] and delta["panes"] == []
+    assert delta["ids"] == ["%1", "%2", "far:%1"] and delta["panes"] == []
     delta = state({**A, "updated_at": 3}, {**B, "activity": "idle"}, since=delta["since"])
     assert [p["pane_id"] for p in delta["panes"]] == ["%2"]
-    assert "ids" not in client.get("/api/state", params={"since": "gone:1"}).json()  # restarted
+    for since in ("gone:1", f"{server.BOOT}:²"):  # a restarted daemon's, or garbled
+        assert "ids" not in client.get("/api/state", params={"since": since}).json()
