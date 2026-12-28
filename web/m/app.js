@@ -1186,7 +1186,7 @@ $("viewer-move").onchange = async () => {
 // theme the frame is shown in (its color-scheme, which a page's prefers-color-scheme follows),
 // and attaches it as a pasted image.
 const shotChip = (on) => { $("viewer-shot").setAttribute("aria-pressed", on); text($("viewer-shot"), on ? "Screenshot attached ✕" : "Attach screenshot"); };
-$("viewer-shot").onclick = () => shotChip($("viewer-shot").getAttribute("aria-pressed") !== "true");
+$("viewer-shot").onclick = () => { sendCheck = null; shotChip($("viewer-shot").getAttribute("aria-pressed") !== "true"); paintViewerForm(); }; // a waiting send waits for a fresh tap, as after an edit
 let viewerSize = "";
 const viewerShot = () => $("viewer-shot").getAttribute("aria-pressed") === "true" && `${viewerSize || `${innerWidth}x${innerHeight}`}@${Math.min(3, Math.round(devicePixelRatio) || 1)}${getComputedStyle(viewer).colorScheme.includes("dark") ? " dark" : ""}`;
 const viewerKey = (p) => `${p.pane_id}@${p.birth}`; // a pane recycled under its id is another agent, with no draft
@@ -1231,7 +1231,7 @@ $("viewer-form").onsubmit = async (event) => {
   let check; const to = viewerTo, gone = () => sendCheck !== check || moving || viewerTo !== to || !viewer.open; // an edit, a pick, or another visit (findMaker and a navigation reset viewerTo)
   check = sendCheck = (async () => { for (let tries = 10; ;) {
     let failed; const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch((e) => { failed = e; });
-    if (!(failed ? !(failed.status < 500) : now.about && !now.pane) || !--tries) return now; // a page gone has no about
+    if (!(failed ? !(failed.status < 500) : !now || now.about && !now.pane) || !--tries) return now; // a page gone has no about
     await pause(2000); if (gone()) return;
   } })();
   paintViewerForm(); text($("viewer-status"), viewerWhy(p));
@@ -1239,8 +1239,8 @@ $("viewer-form").onsubmit = async (event) => {
   if (sendCheck === check) sendCheck = null;
   if (left) return paintViewerForm();
   text($("viewer-status"), ""); paintViewerForm(); // the frame measured without the checking line
-  if (!now?.about) return text($("viewer-status"), now ? "This page is no longer in scratch: it can't take replies." : "Could not check where this page goes. Your message is kept: send again.");
-  if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), now.pane ? "This page was moved: check the To chip, then send again." : "No open pane takes this page now: choose one in the To chip."); }
+  if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
+  if (!now.about || viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), !now.about ? "This page is no longer in scratch: it can't take replies." : now.pane ? "This page was moved: check the To chip, then send again." : "No open pane takes this page now: choose one in the To chip."); }
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // "Sent" only on the visit it was sent from, and not over a next draft typed meanwhile; a
   // failure wherever the box shows the draft put back.
