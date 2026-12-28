@@ -380,15 +380,17 @@ def test_screen_inferred_omp_drops_a_rejected_questions_tables():
     {"rewind": {"entries": [{"text": "old turn"}]}},
 ])
 def test_omp_retry_that_clears_subagents_drops_the_first_reads_roster(rejected):
+    # The roster always goes with the rejected read; its tables only with a rejected question.
     first = {"tool": "omp", "activity": "waiting", "waiting_on": "user", **rejected,
-             "subagents": [{"label": "scout", "state": "running"}]}
-    retry = {"tool": "omp", "activity": "idle", "subagents": [],
-             "question": {"prompt": "Which shade?", "answer_style": "text"}}
+             "subagents": [{"label": "scout", "state": "running"}],
+             "tables": [{"headers": ["Shade"], "rows": [["Teal"]]}]}
+    retry = {"tool": "omp", "activity": "idle", "subagents": []}
     reads = iter([first, retry])
     result = classify(_pane("omp", "π > Colors"),
                       f"\x1e[visible screen]\x1f\n{_RECEIPT} π > ◒ GPT-5.5\n",
                       lambda system, text: next(reads))
     assert not result.get("subagents") and not result.get("agents")
+    assert bool(result.get("tables")) == ("rewind" in rejected)
 
 
 @pytest.mark.parametrize(
@@ -1003,17 +1005,21 @@ def test_question_retry_rereads_a_wait_on_a_dropped_rewind(offers, kept):
     assert (result.get("parse_ok") is False, bool(result.get("offers"))) == (not kept, kept)
 
 
-def test_question_retry_keeps_a_supported_rewind_when_its_question_fails():
-    replies = iter([{"tool": "codex", "question": {"prompt": "Old approval?"}},
-                    {"tool": "codex", "activity": "waiting", "waiting_on": "user",
+@pytest.mark.parametrize(("tool", "kept"), [("claude", True), ("codex", False)])
+def test_question_retry_keeps_a_supported_rewind_when_its_question_fails(tool, kept):
+    # Only Claude Code draws the restore picker; quoted in a Codex pane it is not one.
+    replies = iter([{"tool": tool, "question": {"prompt": "Old approval?"}},
+                    {"tool": tool, "activity": "waiting", "waiting_on": "user",
                      "question": {"prompt": "Unseen ask?"},
-                     "rewind": {"entries": [{"text": "a turn"}]}}])
-    result = classify(_pane("codex"),
-                      "Old approval?\n\x1e[visible screen]\x1f\nRewind to a previous point\n"
-                      "  a turn\nEnter to restore\n",
+                     "rewind": {"entries": [{"text": "Add the tide table"}]}}])
+    result = classify(_pane(tool),
+                      "Old approval?\n\x1e[visible screen]\x1f\n"
+                      "  Rewind to a previous point in the conversation\n\n"
+                      "   ❯ Add the tide table            No code changes\n\n"
+                      "  ↑/↓ to select · enter to restore · esc to cancel\n",
                       lambda _prompt, _text: next(replies))
-    assert "question" not in result and result["rewind"]["entries"][0]["text"] == "a turn"
-    assert result.get("parse_ok") is not False
+    assert "question" not in result and ("rewind" in result) == kept
+    assert (result.get("parse_ok") is not False) == kept
 
 
 def test_question_retry_keeps_an_external_wait():

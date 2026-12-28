@@ -40,8 +40,9 @@ _HOSTS = (socket.gethostname(), socket.gethostname().split(".")[0])
 _TITLE_GLYPHS = re.compile(r"^[⠀-⣿✳✶✻✽·∗*\s]+")
 # omp titles the pane "π", then a one-column state separator, then the session label
 # ("π > idle", "π ⠋ working", "π ! needs you", "π: titles off" — title-generator.ts).
-# The separator must stand alone, so a "π calculator" title is not omp. It identifies omp
-# under bun (classify) and, like the glyphs above, is chrome to strip from a display title.
+# The separator must stand alone, so a "π calculator" title is not omp. classify names its
+# state for the model, a hint it weighs, and like the glyphs above it is chrome to strip
+# from a display title.
 OMP_TITLE_RE = re.compile(r"^π(?::|$| (?P<state>\S)(?: |$))")
 # tmux stores any APC string (ESC _ ... ESC \) as the pane title, so a Kitty graphics
 # probe ("Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA") lands there — a payload, not a title.

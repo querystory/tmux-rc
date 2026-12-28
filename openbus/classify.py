@@ -561,9 +561,12 @@ def _supported_question(question, text: str, tool) -> bool:
     )
 
 
-def _supported_rewind(rewind, visible: str) -> bool:
+def _supported_rewind(rewind, visible: str, tool) -> bool:
+    """Claude Code's restore picker on screen: no other agent draws one, so its words
+    quoted in another agent's pane are not it."""
     text = " ".join(visible.split()).casefold()
-    return bool(rewind) and "rewind to a previous point" in text and "enter to restore" in text
+    return (bool(rewind) and tool == "claude" and "rewind to a previous point" in text
+            and "enter to restore" in text)
 
 
 def _unblocked_ask(result: dict) -> None:
@@ -589,7 +592,7 @@ def _ground_visible_fields(
     )
     bad_rewind = (
         bool(result.get("rewind")) and VISIBLE_SCREEN in text
-        and not _supported_rewind(result["rewind"], visible)
+        and not _supported_rewind(result["rewind"], visible, result.get("tool"))
     )
     session = result.get("session")
     canonical_session = _canonical_session(session, identity)
@@ -642,8 +645,8 @@ def _ground_visible_fields(
             result["links"] = retry["links"]
         state_fields = ("activity", "waiting_on", "resets", "headline", "question", "rewind",
                         "offers", "copyables", "fresh", "recent_sessions")
-        if result.get("tool") == "omp":
-            state_fields += ("tables", "tasks", "subagents")
+        if result.get("tool") == "omp":  # a rejected rewind leaves the tables it never read
+            state_fields += ("subagents", *(("tables", "tasks") if bad_question else ()))
         for key in state_fields:
             result.pop(key, None)
         if retry:
@@ -657,7 +660,8 @@ def _ground_visible_fields(
         if result.get("question") and not _supported_question(
                 result["question"], text, result.get("tool")):
             unsupported |= {"question", "tables"} if result.get("tool") == "omp" else {"question"}
-        if result.get("rewind") and not _supported_rewind(result["rewind"], visible):
+        if result.get("rewind") and not _supported_rewind(
+                result["rewind"], visible, result.get("tool")):
             unsupported.add("rewind")
         # Each unsupported action goes alone and the re-read's activity stands, unless that
         # names none or waits on the user with no supported question, rewind or offer left:
