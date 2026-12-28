@@ -287,6 +287,12 @@ def test_an_agent_gets_the_users_words_and_never_the_models():
                 assert through.dive.passed == (0, 1)
                 through.dive.heard("User", ", and also", new=False)
                 assert len(through.dive.spoken) == 2
+    # Nor is a button's message, allowed, shown as one Dive typed, though it reads the same.
+    send, cards = through(answer=True)
+    through.dive.draft = words, 0
+    assert send("POST", "/api/panes/%1/compose", **message).is_success
+    assert cards
+    assert not through.shown
     # Theirs, to an agent they have not picked: they are asked.
     message["files"]["text"] = (None, "typed")
     send, cards = through(answer=False, typed="typed")

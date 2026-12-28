@@ -148,8 +148,7 @@ class Gate:
         # What became of it, for the step that made it: None once done, or why it was not.
         end = asyncio.get_running_loop().create_future()
         (dive.asked if verdict == "read" else dive.held).append(end)
-        to, _, stale = dive.who(pane, fields)
-        to = to or asks
+        to = dive.who(pane, fields)[0] or asks
         same, order = hash((asks, *fields)), dive.order  # an answer to a menu names its question
         by_hand, settled = dive.by_hand, ""
         status, reply, began, over = 500, b"", time.monotonic(), None
@@ -171,9 +170,6 @@ class Gate:
                                "place of `text`, and send that as it is, their asides and orders "
                                "to you included")
                 return await answer({"detail": "Only the user's own words go to an agent"}, 403)
-            if stale:
-                end.set_result(f"nothing was sent: {to} no longer asks that")
-                return await answer({"detail": f"{to} no longer asks that"}, 409)
             if verdict != "read" and not by_hand:
                 settled = await dive.unsaid(order, asks, _said(fields), same, receive)
                 if settled is None:  # they talk on and on, so only they can say
@@ -183,9 +179,12 @@ class Gate:
             if settled:
                 end.set_result(f"nothing was sent: {settled}")
                 return await answer({"detail": settled.partition(", and ")[0]}, 403)
+            if verdict != "read" and dive.who(pane, fields)[2]:  # by now
+                end.set_result(f"nothing was sent: {to} no longer asks that")
+                return await answer({"detail": f"{to} no longer asks that"}, 409)
             if verdict != "read":
                 dive.settled[same] = None
-                if not by_hand and path.endswith("/compose") and (
+                if (ours or (not by_hand and path.endswith("/compose"))) and (
                         dive.passed[1] < len(dive.spoken)):
                     dive.passed = dive.passed[1], len(dive.spoken)
             if verdict == "ask" and not (ok := await dive.allowed(
