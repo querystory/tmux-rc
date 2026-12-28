@@ -1336,12 +1336,16 @@ def _row_secret() -> bytes:
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=path.parent)  # 0600, one per attempt
-        with os.fdopen(fd, "wb") as f:
-            f.write(secrets.token_bytes(32))
-        with contextlib.suppress(FileExistsError):  # another worker made one first: use that
-            os.link(tmp, path)
-        os.unlink(tmp)
-    return path.read_bytes()
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(secrets.token_bytes(32))
+            with contextlib.suppress(FileExistsError):  # another worker made one first: use it
+                os.link(tmp, path)
+        finally:
+            os.unlink(tmp)
+    if len(key := path.read_bytes()) != 32:  # damaged: no fold, rather than a failed card
+        raise OSError(f"{path} is not a row key")
+    return key
 
 
 def _row_key(row, pane: str) -> str:

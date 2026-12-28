@@ -134,7 +134,8 @@ def run_classifier(sample: Sample, llm_fn) -> dict:
         "TMUXRC_SUMMARY_LANGUAGE": sample.summary_language or "",
     }), patch.object(classify_mod, "processes", lambda _pid: list(procs)), \
          patch.object(tmux, "proc_read", lambda p, _name: procs[p]), \
-         patch.dict(classify_mod._replies, clear=True):  # each run asks for its own buttons
+         patch.dict(classify_mod._replies, clear=True), \
+         patch.object(classify_mod, "_row_secret", lambda: b"eval row key"):  # no state dir
         return classify(
             pane, sample.capture, llm_fn=llm_fn, prior=list(sample.prior),
             repository=sample.repository, known=sample.known_repositories,
