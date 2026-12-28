@@ -194,7 +194,9 @@ class Export:
     @property
     def expired(self) -> bool:
         """Whether it failed because Google refused the sign-in it is read with (a lapsed login,
-        or one to sign in again); an outage of Google's own is retryable, and not that."""
+        or one to sign in again); an outage of Google's own is retryable, and not that. By type,
+        not wording: a token endpoint answering with an HTML error page raises the same type as a
+        lapsed login, so that rare outage reads as one too."""
         if not (failed := list(self._failed.values())):  # a copy: another thread may clear one
             return False
         from google.auth.exceptions import RefreshError  # noqa: PLC0415 - only a bucket pays for it

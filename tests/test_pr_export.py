@@ -304,7 +304,8 @@ def test_a_daemon_with_no_login_shows_the_copy_there_is(bucket, monkeypatch, cap
         Export(tmp_path / "copy", old=True).look_up(REFS)
     monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://a-bucket/some/folder/")
     with pytest.raises(OSError, match="Reauthentication"):  # a report takes no old copy for new
-        Export(tmp_path / "copy").look_up(REFS)
+        (report := Export(tmp_path / "copy")).look_up(REFS)
+    assert report.expired  # with no copy to show, as with one
     monkeypatch.setattr(type(bucket), "get", up)
     bucket.now += 100
     started.look_up(REFS)
