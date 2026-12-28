@@ -3521,8 +3521,10 @@ $("move-pane").onclick = async () => {
 const handoff = setupHandoff({ request, post, accounts, licon, notice, paneUrl, openLaunched, NO_TIMEOUT });
 $("move-agent").onclick = () => { closePaneMenu(); handoff.open(panes.find((p) => p.pane_id === active)); };
 window.addEventListener("hashchange", route);
-// An entry reached by Back or Forward may have one ahead that setUrl never saw (a link typed in, another site).
-addEventListener("popstate", () => history.replaceState({ ...history.state, ahead: true }, ""));
+// An entry reached by Back or Forward may have one ahead that setUrl never saw (a link typed in, another site),
+// a page kept in the back/forward cache too (pageshow).
+const markAhead = () => history.replaceState({ ...history.state, ahead: true }, "");
+addEventListener("popstate", markAhead);
 // An address to show, routed like any move: a news notice's Open, or a tapped push (sw.js,
 // through live.js). Pushed, not set on location.hash, so the bare-list "/m" routes too; the
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
@@ -3591,7 +3593,7 @@ function scratchNews(news = []) {
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
-window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
+window.addEventListener("pageshow", (e) => { if (e.persisted) { markAhead(); startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
 window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
