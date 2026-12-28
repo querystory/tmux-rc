@@ -20,6 +20,7 @@ from tests.test_gpt_live import (  # noqa: F401 - typed is a fixture
     Wire,
     typed,
 )
+from tests.test_live_chat import _Browser as ChatBrowser
 
 READERS = {name: {name: "example"} for name in llm_compatible._READERS} | {
     "TMUXRC_NO_LLM": {"TMUXRC_NO_LLM": "1"},
@@ -142,18 +143,18 @@ CALL = {"role": "assistant", "content": None, "reasoning_details": [{"data": "si
             "name": "type_in_pane", "arguments": json.dumps({"pane_id": "%1", "text": "make"})}}]}
 
 
-def test_chat_works_through_its_tools_at_the_price_billed(posts):
+def test_chat_works_through_its_tools(posts):
     posts.answers = [answer(CALL, prompt_tokens=100, completion_tokens=9, cost=0.5,
                             prompt_tokens_details={"cached_tokens": 60}),
                      answer("Done.", cost=0.25)]
     chat = live_chat._OpenRouter(P.OPENROUTER_CHAT, "sys")
-    meter = L._Meter("s", "a", P.OPENROUTER_CHAT, text=True)
+    usage = []
 
     async def turn():
         await chat.send_text("run it", [("image/png", b"PNG")])
         async for event in chat.events():
             if event.kind == "usage":
-                meter.usage.set(event.usage, event.cost)
+                usage.append((event.usage, event.cost))
             elif event.kind == "tool_call":
                 assert event.call == P.ToolCall("c1", "type_in_pane",
                                                 {"pane_id": "%1", "text": "make"})
@@ -161,7 +162,7 @@ def test_chat_works_through_its_tools_at_the_price_billed(posts):
             elif event.kind == "transcript":
                 return event.text
     assert asyncio.run(turn()) == "Done."
-    assert (meter.usage.split, meter.usage.cost()) == (P.Split(40, 9, 0, 0, 60, 0), 0.75)
+    assert usage[-1] == (P.Split(40, 9, 0, 0, 60, 0), 0.75)
     body = posts.calls[-1][2]
     assert body["model"] == P.OPENROUTER_CHAT.model and body["tool_choice"] == "auto"
     assert body["tools"][0]["function"].keys() == {"name", "description", "parameters"}
@@ -170,6 +171,21 @@ def test_chat_works_through_its_tools_at_the_price_billed(posts):
     assert asked["content"][0]["image_url"]["url"] == "data:image/png;base64,UE5H"
     assert called == CALL  # whole: the model's signed reasoning goes back with it
     assert result == {"role": "tool", "tool_call_id": "c1", "content": '{"status": "sent"}'}
+
+
+def test_a_chat_shows_the_price_billed_not_the_rate_cards(posts):
+    posts.answers = [answer("Hello.", prompt_tokens=100, completion_tokens=9, cost=0.25)]
+    chat = live_chat._OpenRouter(P.OPENROUTER_CHAT, "sys")
+    meter = L._Meter("s", "a", P.OPENROUTER_CHAT, text=True)
+    browser = ChatBrowser(meter)
+
+    async def go():
+        receiver = asyncio.create_task(L._receiver(browser, chat, Watcher(), meter))
+        await chat.send_text("hi")
+        await asyncio.wait_for(browser.done.wait(), 5)
+        receiver.cancel()
+    asyncio.run(go())
+    assert meter.usage.cost() == 0.25
 
 
 def test_chat_out_of_credits_ends_it_in_plain_words(posts):
