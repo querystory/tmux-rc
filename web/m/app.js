@@ -563,7 +563,8 @@ function renderList() {
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
   outside = new Set(pin && !query ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p))).map((p) => p.pane_id) : []);
   // A search looks through every session, whatever the tab and filters say, and lists only its
-  // matches; Needs you still counts every pane that needs you, as its tab does.
+  // matches; the Needs you heading still counts the panes that need you, all of them while
+  // searching (the phone tab's badge, below, adds the PR nudge and leaves out answered asks).
   const subset = panes.filter((p) => query ? matchesSearch(p, query) : outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter));
   needCount = (pinNeeds || query ? panes : mine).filter((p) => needsYou(p)).length;
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
@@ -690,7 +691,7 @@ const renderLanding = steady(() => {
     filter = [];
     renderList();
     navigate();
-    listTop();
+    $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
   }, licon, [$("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
 });
@@ -2649,8 +2650,7 @@ addEventListener("touchend", (e) => {
   edge = drag = null;
 });
 // Typing only rewrites the URL's q (url-state.js) in place: a whole route() per keystroke would refetch the pane.
-const listTop = () => { $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0; }; // a search's first match, under the box
-const searched = () => { writeHash(formatHash({ ...parseHash(location.hash), q: $("search").value })); renderList(); listTop(); };
+const searched = () => { writeHash(formatHash({ ...parseHash(location.hash), q: $("search").value })); renderList(); };
 $("search").oninput = searched;
 $("clear-search").onclick = () => { $("search").value = ""; searched(); $("search").focus(); };
 function setUsageMode(mode) {
