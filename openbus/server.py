@@ -319,7 +319,7 @@ class MoveBody(ExpungeBody):  # bound to the pane incarnation and session, likew
     agent: Literal["claude", "codex"] | None = None  # the agent to carry it to; None: its own
     agent_token: str = ""  # the handoff sheet's agent process and account, when it sent them
     source_account: str = ""
-    ask: str = Field("", max_length=10_000)  # the person's next request, after the move's note
+    ask: str = Field("", max_length=agent_move.ASK_BYTES)  # the person's next step, after the note
     close: bool = False  # close the source window once the new agent has started
 
 
@@ -2682,7 +2682,7 @@ def _started(s, target: Path, pane_id: str) -> bool:
         if time.monotonic() >= deadline:
             return False
         time.sleep(0.05)
-    return True
+    return bool(pids) and tmux.pane_pid(pane_id) == pid  # its own process, not a stale sign
 
 
 @app.post("/api/panes/{pane_id}/move")
@@ -2720,6 +2720,9 @@ def _move(pane_id: str, body: MoveBody, request: Request):
         _refuse(request, "move_session", detail, 409, "the session is already on that account")
     if body.replace and body.resume_existing:
         _refuse(request, "move_session", detail, 400, "replace or resume, not both")
+    if len(body.ask.encode(errors="replace")) > agent_move.ASK_BYTES or "\0" in body.ask:
+        _refuse(request, "move_session", detail, 400,  # it rides the note's command line
+                f"the next step must be plain text under {agent_move.ASK_BYTES // 1000} kB")
     # Before copying anything, and on the PATH the window inherits: its session's own, if
     # it sets one, else the tmux server's.
     path = tmux.session_path(pane.session)
@@ -2774,10 +2777,15 @@ def _move(pane_id: str, body: MoveBody, request: Request):
 
 def _close_source(request: Request, pane_id: str, body: MoveBody | HandoffLaunchBody) -> bool:
     """Close the window the work was sent from, if asked, once its successor has started: by
-    exact id and birth (_kill_window's guard and audit). Whether it closed; a pane changed
-    since leaves it open and the send standing."""
+    exact id and birth (_kill_window's guard and audit), while it still holds the agent,
+    conversation and account it was sent from. Whether it closed; a pane changed since leaves
+    it open and the send standing."""
     if body.close:
         with suppress(HTTPException, subprocess.CalledProcessError, OSError):
+            if body.agent_token:
+                _handoff_source(pane_id, body.birth, body)
+            else:
+                _pane_session(pane_id, body.birth, body.session_id)
             _kill_window(request, pane_id, "kill_window", "after a send", pid=body.birth)
             _audit(request, "kill_window", pane_id, "after a send")
             return True

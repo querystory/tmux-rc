@@ -94,7 +94,8 @@ left, then wait for you, or do what you typed under "What should it do next?". T
 turn on the account it moved to.
 
 The move is a copy. The old pane keeps running until you exit it, unless you ticked "Close
-this window after it starts", which closes it once the new agent is running. The original
+this window after it starts", which closes it, every split with it, once the new agent is
+running; one still starting after a few seconds leaves it for you to close. The original
 conversation stays readable where it was. What a move copies:
 [the design note](design/agent-accounts.md#moving-a-session-to-another-agent).
 

@@ -344,8 +344,8 @@ old account, which is often out of quota when someone moves, or from the new one
 has to read the history anyway; and it can leave something out without anyone noticing.
 The note travels as an argument of the resume command, which both CLIs take as the first
 prompt, so it stays small (tmux refuses a command over 16 KB) and holds only what any
-local user may see in a process list: paths, branch and file names, and tool names, never
-the conversation or a tool's input or output. Nothing replays it, since a later resume is
+local user may see in a process list: paths, branch and file names, tool names, and the
+person's own next step if they wrote one, never the conversation or a tool's input or output. Nothing replays it, since a later resume is
 built from the session's id alone. Outside a repository, or when git is slow, the note
 goes without the git lines; git runs none of the repository's own helpers for it, as in
 side by side.

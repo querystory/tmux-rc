@@ -658,6 +658,10 @@ def test_a_move_whose_agent_never_starts_fails_but_keeps_the_copy(home, moving, 
     r = moving(".claude-personal")
     assert r.status_code == 500 and "did not start" in r.text
     assert (home / f".claude-personal/projects/-p/{SID}.jsonl").exists()
+    # A registration it can't read counts as running, but the window's own agent has exited
+    monkeypatch.setattr(S.accounts, "running", lambda _s, _t, pids=None: pids is not None)
+    monkeypatch.setattr(T, "pane_pid", lambda _id: None)
+    assert moving(".claude-personal", replace=True).status_code == 500
 
 
 def test_move_copies_the_session_and_resumes_it_on_the_other_account(client, home, moving):
@@ -889,10 +893,22 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
     assert argv[-1].endswith("wrote for you:\nRewrite the copy")  # its first message
     monkeypatch.setattr(T, "kill_window", lambda *_: [])  # a newer pane under the id: kept
     assert moving(".codex2", agent="codex", close=True).json()["closed"] is False
+    for ask in ("a\0b", "x" * 4001, "中" * 1400):  # never reaches the command line
+        assert moving(".codex2", agent="codex", ask=ask).status_code in (400, 422)
     monkeypatch.setattr(T, "kill_window", lambda *a: kills.append(a))
     monkeypatch.setattr(S, "_started", lambda *_: False)  # the agent never shows as running
     assert moving(".codex2", agent="codex", close=True).status_code == 500
-    assert kills == [("%9", "1")]  # nothing more closed
+    monkeypatch.setattr(S, "_started", lambda *_: True)
+    monkeypatch.setattr(T, "kill_window", lambda *a: kills.append(a) or [a])
+    identify, seen = S._pane_session, []
+    def changed(*a):  # the pane holds another conversation by the time it would close
+        seen.append(a)
+        if len(seen) > 1:
+            raise S.HTTPException(409, "the pane runs another session now")
+        return identify(*a)
+    monkeypatch.setattr(S, "_pane_session", changed)
+    assert moving(".codex2", agent="codex", close=True).json()["closed"] is False
+    assert kills == [("%9", "1")]  # another chat: kept
 
 
 @pytest.mark.parametrize(("source", "account", "agent", "moved"), [

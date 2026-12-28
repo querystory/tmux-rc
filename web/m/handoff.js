@@ -21,7 +21,7 @@ export function consent(o, t, account, paste) {
 
 // Each target with its accounts and, when it can't be picked, why.
 // The final step's option to close the source window, off unless the person ticks it.
-export const closeBox = (label, on) => `<label class="acct-check"><input type="checkbox" data-close${on ? " checked" : ""}><span>Close this window after it starts<small>Only once ${esc(label)} is running. If it does not start, this window stays open.</small></span></label>`;
+export const closeBox = (label, on) => `<label class="acct-check"><input type="checkbox" data-close${on ? " checked" : ""}><span>Close this window after it starts<small>Only once ${esc(label)} is running; if it is not within a few seconds, this window stays open for you to close. Every pane in this window ends with it.</small></span></label>`;
 
 export function targetChoices(o, signedInTo) {
   return o.targets.map((t) => {
@@ -103,7 +103,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
       + `<p class="acct-note">${esc(native
         ? `Sends this conversation, tool output included (a ${byteLabel(o.size)} transcript), to ${t.vendor} and resumes it in ${t.label}${acct ? ` on ${acct.name}` : ""}, in a new window in ${S.pane.session}. Messages carry over word for word; tool calls and output as notes cut to 4,000 characters; reasoning stays behind.${t.key === "claude" ? " A long conversation keeps its first request and the newest turns that fit, and a very long turn only its start." : " What Claude Code already compacted goes as its summary, not word for word."} The git branch and the names of uncommitted files go too. ${t.label} is told where the full transcript is and may search it right away, so uncut output and any saved reasoning it reads there also go to ${t.vendor}. It is asked to check where things stand, which takes one turn, then do what you write below, or wait for you.`
         : consent(o, t, acct, paste))}</p>`
-      + (native ? `<label class="hf-label" for="hf-ask">What should it do next? <small>Optional</small></label><textarea id="hf-ask" class="hf-brief hf-ask" rows="3" maxlength="10000"></textarea>${closeBox(t.label, S.close)}` : "")
+      + (native ? `<label class="hf-label" for="hf-ask">What should it do next? <small>Optional. It goes on a command line, which other users of this computer can see.</small></label><textarea id="hf-ask" class="hf-brief hf-ask" rows="3" maxlength="4000"></textarea>${closeBox(t.label, S.close)}` : "")
       + errorLine()
       + `<div class="acct-btns"><button type="button" class="ghost" data-back>Back</button><button type="button" class="primary" data-go>${native ? `Send to ${esc(t.vendor)} and start` : paste ? "Show the message" : "Write the brief"}</button></div>`,
     { mode: (b) => { S.mode = b.dataset.mode; S.error = ""; configure(); }, back, close: closed, go: native ? moveNative : writeBrief });
@@ -148,7 +148,7 @@ export function setupHandoff({ request, post, accounts, licon, notice, paneUrl, 
   // /exit into it could submit a draft left there.
   function done(r) {
     const t = S.target, on = S.account ? ` on ${S.account.name}` : "", started = r.started !== false;
-    const old = r.closed ? "This window is closed." : S.close ? "This window was left open: it changed meanwhile." : "Close this window once it has picked up the work.";
+    const old = r.closed ? "This window is closed." : S.close ? "This window was not closed: close it by hand." : "Close this window once it has picked up the work.";
     title(started ? `Sent to ${t.label}` : `Starting ${t.label}`);
     choices(started ? `${t.label} is open${on} in a new window. It may first ask whether to trust this folder. ${old}`
       : `${t.label} was opened${on} in a new window but has not finished starting, so this window is still open. Check it before closing this one.`,

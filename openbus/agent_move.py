@@ -39,6 +39,7 @@ GIT_S = 5.0  # how long a handoff note may wait for git
 NAMES = {"claude": "Claude Code", "codex": "Codex"}
 # What the handoff note lists at most, as it travels in one tmux command (16 KB at most).
 FILES, CALLS, LINE, PATHS = 20, 5, 200, 4096  # changed files; open calls; characters a line; paths
+ASK_BYTES = 4000  # the person's next step
 
 
 def move(s: Session, to: str, target: Path, cwd: str, agent: str, path: str | None,
