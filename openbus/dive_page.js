@@ -13,17 +13,24 @@ globalThis.divePage ||= (() => {
     || (/^(checkbox|radio|range|file)$/.test(el.type) ? el.type : "button");
   const seen = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.getClientRects().length > 0;
   const pointer = (el) => getComputedStyle(el).cursor === "pointer";
+  const widest = (el) => [...el.getClientRects()].sort((a, b) => b.width - a.width)[0]; // the line to press of a link that wraps
+  // The middle of what the window shows of an element.
+  function middle(el) {
+    const box = el === document.scrollingElement ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : widest(el);
+    return { x: (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2, y: (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) / 2 };
+  }
   // True if a press gets to it; which way to scroll for it, past the edge of the window or of its
-  // own list; or false: under a dialog or a full-screen page it is there but no one can reach it.
-  function reachable(el, box) {
-    const x = box.left + box.width / 2, y = box.top + box.height / 2;
+  // own list; null if a press there lands on what holds it (a greyed button that takes none); or
+  // false: under a dialog or a full-screen page it is there but no one can reach it.
+  function reachable(el) {
+    const box = widest(el), x = box.left + box.width / 2, y = box.top + box.height / 2;
     const past = (edge) => y < edge.top ? "above" : y >= edge.bottom ? "below" : x < edge.left || x >= edge.right ? "off side" : "";
     const off = past({ left: 0, top: 0, right: innerWidth, bottom: innerHeight });
     if (off) return off;
     const top = document.elementFromPoint(x, y);
     if (top && (el.contains(top) || el.labels?.[0]?.contains(top))) return true;
     for (let list = el.parentElement; list; list = list.parentElement) if (scrollable(list) && past(list.getBoundingClientRect())) return past(list.getBoundingClientRect());
-    return !!top?.contains(el);
+    return top?.contains(el) ? null : false;
   }
   const scrollable = (el) => el.scrollHeight > el.clientHeight + 8 && (el === document.scrollingElement || /auto|scroll/.test(getComputedStyle(el).overflowY));
   function ref(el, name) {
@@ -37,14 +44,14 @@ globalThis.divePage ||= (() => {
   function outline(used) {
     last = Math.max(last, used); told.clear();
     for (const [id, { el }] of byRef) if (!el.isConnected) byRef.delete(id);
-    const lines = [], modals = [...document.querySelectorAll("dialog:modal")];
-    const root = modals.find((d) => reachable(d, d.getBoundingClientRect()) === true) || modals.at(-1) || document.body;
+    const lines = [], modals = [...document.querySelectorAll("dialog:modal")].filter(seen);
+    const root = modals.find((d) => { const { x, y } = middle(d); return document.elementFromPoint(x, y)?.closest("dialog:modal") === d; }) || modals.at(-1) || document.body;
     for (const el of root.querySelectorAll("*")) {
       if (/^(SCRIPT|STYLE|TEMPLATE)$/.test(el.tagName) || el.ownerSVGElement) continue;
       const heading = /^H[1-6]$/.test(el.tagName), scrolls = el !== document.body && !typed(el) && scrollable(el);
       const control = el.matches(ACTIONABLE) || (pointer(el) && !pointer(el.parentElement));
       if (!(heading || control || scrolls) || !seen(el)) continue;
-      const box = el.getBoundingClientRect(), at = reachable(el, box);
+      const at = reachable(el);
       if (at === false && !scrolls) continue;
       const name = nameOf(el), off = at && at !== true ? ` (${at})` : "";
       if (scrolls) lines.push(`${ref(el, null)} scroll area${holds(el)} ${Math.round(100 * el.scrollTop / (el.scrollHeight - el.clientHeight))}% down${off}`);
@@ -93,11 +100,10 @@ globalThis.divePage ||= (() => {
     if (type && !/^(field|select)$/.test(roleOf(el))) refuse(`${id} is not a field`);
     if (el.disabled || el.ariaDisabled === "true") refuse(`${id} is greyed out`);
     if (link && (link.host !== location.host || link.hasAttribute("download"))) refuse("that link leaves tmux-rc: only the user can open it");
-    if (typeof reachable(el, el.getBoundingClientRect()) === "string") el.scrollIntoView({ block: "center", behavior: "instant" });
-    const box = el.getBoundingClientRect(), select = el.tagName === "SELECT";
-    if (reachable(el, box) !== true) refuse(`${id} is covered by what is open over it: close that first`);
+    if (reachable(el) !== true) el.scrollIntoView({ block: "center", behavior: "instant" });
+    if (reachable(el) !== true) refuse(`${id} is covered by what is open over it: close that first`);
     if (type) wrote = el.closest("form");
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2, select };
+    return { ...middle(el), select: el.tagName === "SELECT" };
   }
   // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.
@@ -117,10 +123,6 @@ globalThis.divePage ||= (() => {
   }
   // Where to scroll: the area `id` is or is in, or the only one in reach.
   function area(id, called) {
-    const middle = (el) => {
-      const box = el === document.scrollingElement ? { left: 0, top: 0, right: innerWidth, bottom: innerHeight } : el.getBoundingClientRect();
-      return { x: (Math.max(box.left, 0) + Math.min(box.right, innerWidth)) / 2, y: (Math.max(box.top, 0) + Math.min(box.bottom, innerHeight)) / 2 };
-    };
     const open = (el) => { const { x, y } = middle(el), top = document.elementFromPoint(x, y); return !!top && el.contains(top) && (top.closest("dialog:modal") || el).contains(el); };
     const all = [...document.querySelectorAll("*")].filter((e) => scrollable(e) && seen(e)), at = id && find(id, called), free = all.filter(open);
     const el = at ? all.findLast((e) => e.contains(at)) : free.length < 2 ? free[0] : refuse("more than one area scrolls: give the number of the one you mean");
@@ -134,5 +136,5 @@ globalThis.divePage ||= (() => {
     const most = setTimeout(done, 1000), again = () => { clearTimeout(quiet); quiet = setTimeout(done, 120); };
     const watch = new MutationObserver(again); watch.observe(document, { subtree: true, childList: true, attributes: true }); again();
   });
-  return { outline, meant, place, steady, choose, area, settled };
+  return { outline, meant, inReport: (x, y) => document.elementFromPoint(x, y)?.tagName === "IFRAME", place, steady, choose, area, settled };
 })();

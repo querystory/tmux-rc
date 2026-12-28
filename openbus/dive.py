@@ -631,9 +631,11 @@ class Dive:
         async def find(what: str) -> dict:
             at, (main, inner) = await self._on(frame, what), await self._frames()
             if frame != main:
-                if not inner or frame != inner["id"]:
-                    raise RefusedError("the scratch page is covered or gone")
-                at |= {"x": inner["x"] + at["x"], "y": inner["y"] + at["y"]}
+                if inner and frame == inner["id"]:
+                    at |= {"x": inner["x"] + at["x"], "y": inner["y"] + at["y"]}
+                    if await self._on(main, f"inReport({at['x']}, {at['y']})"):
+                        return at
+                raise RefusedError("that part of the scratch page is covered or gone")
             return at
         if what in ("click", "type"):
             typing = json.dumps(what == "type")

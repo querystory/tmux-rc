@@ -170,8 +170,9 @@ async def main():
         for ref in (["1"], []):
             bad = await d.run([{"do": "click", "name": "Dashboard", "ref": ref}])
             assert "number on the screen" in bad["reason"]  # and the call goes on
-        for bad in ({"do": "key", "key": []}, {"do": "scroll", "to": {}}):
-            assert " " in (await d.run([bad]))["reason"]
+        for bad, why in (({"do": "key", "key": []}, "keys are"),
+                         ({"do": "scroll", "to": {}}, "scroll to one of")):
+            assert why in (await d.run([bad]))["reason"]
         # Scrolling says which of the areas, by what each holds.
         out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
         # A name also on what the outline had no room for is still one name.
@@ -194,7 +195,13 @@ async def main():
         out["front"] = await d._run(d.ui, '''["front", "behind"].map((id) => {
             const box = document.getElementById(id), top = box.scrollTop; box.remove();
             return top > 0; })''')
-        # A row that is redrawn while the phone is told where the press goes.
+        # A row that is redrawn as the field typed in is left, or as the phone is told of the press.
+        await d._run(d.ui, '''document.getElementById("search").addEventListener("blur", () => {
+            document.getElementById("dash-nav").ariaLabel = "Delete all"; }, { once: true })''')
+        out["left"] = (await d.run([
+            {"do": "type", "ref": await at(d, "field", "Find a session"), "text": "x"},
+            {"do": "click", "ref": await at(d, 'link "Dashboard"')}]))["reason"]
+        await d._run(d.ui, 'document.getElementById("dash-nav").ariaLabel = "Dashboard"')
         row = await at(d, 'link "Dashboard"')
         out["rename"] = True
         out["changed"] = (await d.run([{"do": "click", "ref": row}]))["reason"]
@@ -217,6 +224,7 @@ print(json.dumps(out))
     assert "(below)" in got["below"]
     assert "pane=%2510" in got["opened"]
     assert got["front"] == [True, False]
+    assert "just changed" in got["left"]
     assert "just changed" in got["changed"]
     assert "more than one area" in got["scroll"]["reason"]
     assert 'scroll area from "Dashboard" to "' in got["scroll"]["screen"]
