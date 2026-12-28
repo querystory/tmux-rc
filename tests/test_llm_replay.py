@@ -101,7 +101,8 @@ def test_a_template_is_matched_with_its_fragments_filled_in(tmp_path, ask):
     assert ask == [f"Read the raised bed.\n{CODEX}A per-call hint."]
 
 
-def test_calls_from_elsewhere_or_without_their_prompt_never_go_out(tmp_path, ask, capsys):
+def test_calls_from_elsewhere_or_without_their_prompt_never_go_out(tmp_path, ask, capsys,
+                                                                  monkeypatch):
     path = tmp_path / "capture.jsonl"
     rows = [_call(0, None, "http://elsewhere.example"), _call(1, prompt="gone")]
     path.write_text("".join(json.dumps(r) + "\n" for r in rows))
@@ -109,11 +110,24 @@ def test_calls_from_elsewhere_or_without_their_prompt_never_go_out(tmp_path, ask
     out = capsys.readouterr().out
     assert not ask
     assert "1 skipped: captured at another destination" in out
+    assert "1 skipped: prompt lost" in out
     assert os.environ["TMUXRC_LLM_CACHE"] == "0"
     path.write_text(json.dumps({**_call(0, None), "model": "projects/b/models/m"}) + "\n")
     assert llm_replay.main(["--capture", str(path), "--model", "m"]) == 1  # project b's, not ours
     assert not ask
-    assert "1 skipped: prompt lost" in out
+    monkeypatch.setattr(llm, "destination", lambda _endpoint: "openai:gateway")  # one URL for all
+    path.write_text(json.dumps({**_call(0, None, "openai:gateway"), "model": "vendor/old"}) + "\n")
+    assert llm_replay.main(["--capture", str(path), "--model", "vendor/new"]) == 0
+    assert len(ask) == 1
+
+
+def test_an_empty_replay_says_why(tmp_path, ask):
+    path = tmp_path / "capture.jsonl"
+    with pytest.raises(SystemExit, match="No capture at"):
+        llm_replay.main(["--capture", str(path)])
+    path.write_text(json.dumps(_call(0, "gone")) + "\n")
+    with pytest.raises(SystemExit, match="1 lost their prompt"):
+        llm_replay.main(["--capture", str(path)])
 
 
 def test_a_count_below_one_is_refused(capture, ask):

@@ -144,7 +144,10 @@ def main(argv: list[str] | None = None) -> int:
     except OSError as e:
         sys.exit(f"Capture not read: {e}")
     if not calls:
-        sys.exit(f"No {a.kind} calls in {path}")
+        if not any(map(os.path.lexists, (path, path + ".1"))):
+            sys.exit(f"No capture at {path}")
+        sys.exit(f"No {a.kind} calls in {path}" + (f", {lost} lost their prompt to a cut-off write"
+                                                    if lost else ""))
     llm._TRACE_LOG = ""  # the replay is not traffic  # noqa: SLF001
     os.environ["TMUXRC_LLM_CACHE"] = "0"  # a cache bills its storage, which no cost here shows
     endpoint = llm_compatible.classifier_endpoint()
@@ -178,9 +181,10 @@ def main(argv: list[str] | None = None) -> int:
 
     for c in calls[-a.n:]:
         system = c["system"]
-        # A model named by its full resource path carries its own project: a different
+        # On Vertex, a model named by its full resource path carries its own project: a different
         # model there, or in place of it, would go elsewhere.
-        moved = a.model and a.model != c["model"] and "/" in a.model + c["model"]
+        moved = (dest.startswith("vertex:") and a.model and a.model != c["model"]
+                 and "/" in a.model + c["model"])
         if c.get("dest") != dest or moved:
             skipped["captured at another destination"] += 1  # never send it elsewhere
             continue

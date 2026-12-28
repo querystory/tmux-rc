@@ -159,6 +159,11 @@ def dated():
         _since.reset(token)
 
 
+def vertex_region() -> str:
+    """The region the client is given; blank means unset, not the SDK's own fallback."""
+    return os.environ.get("VERTEX_AI_REGION_GEMINI") or "global"
+
+
 def destination(endpoint) -> str:
     """Where a call goes, so a replay can go to the same place. A URL is hashed: a gateway's
     may carry a credential, which has no place in the capture."""
@@ -169,7 +174,7 @@ def destination(endpoint) -> str:
         return f"{endpoint.api}:{hashed(endpoint.base_url.geturl())}"
     if provider() == "vertex":
         return (f"vertex:{os.environ['GOOGLE_CLOUD_PROJECT']}:"
-                f"{os.environ.get('VERTEX_AI_REGION_GEMINI', 'global')}:"
+                f"{vertex_region()}:"
                 f"{hashed(os.environ.get('GOOGLE_VERTEX_BASE_URL', ''))}")
     # The SDK's own overrides, both.
     return f"gemini-api:{hashed(os.environ.get('GOOGLE_GEMINI_BASE_URL', ''))}"
@@ -360,7 +365,7 @@ def _build_client():
         where = {
             "vertexai": True,
             "project": os.environ["GOOGLE_CLOUD_PROJECT"],
-            "location": os.environ.get("VERTEX_AI_REGION_GEMINI", "global"),
+            "location": vertex_region(),
         }
     elif key := os.environ.get("GEMINI_API_KEY"):
         where = {"vertexai": False, "api_key": key}  # beats GOOGLE_GENAI_USE_* env
@@ -619,7 +624,7 @@ def _cache_ttl_s() -> int:
 def _cache_key(model: str, system: str) -> tuple[str, str, str, str, str]:
     dest = provider()
     project = os.environ.get("GOOGLE_CLOUD_PROJECT", "") if dest == "vertex" else ""
-    location = os.environ.get("VERTEX_AI_REGION_GEMINI", "global") if dest == "vertex" else ""
+    location = vertex_region() if dest == "vertex" else ""
     return dest, project, location, model, hashlib.sha256(system.encode()).hexdigest()
 
 
