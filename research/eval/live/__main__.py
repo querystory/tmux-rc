@@ -23,7 +23,7 @@ from unittest import mock
 import httpx
 from dotenv import load_dotenv
 
-from openbus import gpt_live, live, live_chat, live_providers
+from openbus import gpt_live, live, live_chat, live_providers, server
 from openbus.live_providers import LiveModel, Split, ToolCall
 
 from . import Fleet, cases, replay, score
@@ -131,12 +131,25 @@ def _utf8(text: str) -> bool:
     return True
 
 
+def _num(x) -> bool:
+    return isinstance(x, int | float) and not isinstance(x, bool)
+
+
+def _pane(p) -> bool:
+    """A case's own window: an id, and a snooze the watcher can read (a deadline or null)."""
+    if not (isinstance(p, dict) and isinstance(p.get("pane_id"), str) and p["pane_id"].strip()):
+        return False
+    snooze = p.get("snooze") or {}
+    return isinstance(snooze, dict) and (snooze.get("until") is None or _num(snooze["until"]))
+
+
 def _invalid(every: list) -> str | None:
     """What makes a case file unplayable or unscorable, or None: names unique, non-blank
     strings; turns a non-empty list, each with a say the daemon takes, sends a count or a
     [min, max] pair, and only checks score() reads, each a list of strings."""
     count = lambda x: isinstance(x, int) and not isinstance(x, bool) and x >= 0  # noqa: E731
     words = lambda x: isinstance(x, str) and bool(x.strip())  # noqa: E731
+    hours = lambda h: h is None or (_num(h) and 0 < h <= server.MAX_SNOOZE_SECONDS / 3600)  # noqa: E731
     if not isinstance(every, list) or not every:
         return 'the file needs {"cases": [...]}, a non-empty list'
     panes = set(Fleet.load().panes)  # the windows the runner replays, the only ones it can send to
@@ -147,8 +160,7 @@ def _invalid(every: list) -> str | None:
         if not isinstance(c.get("turns"), list) or not c["turns"]:
             return f"case {name}: needs a list of turns"
         own = c.get("panes", [])
-        if not (isinstance(own, list) and all(isinstance(p, dict) and words(p.get("pane_id"))
-                                              for p in own)):
+        if not (isinstance(own, list) and all(map(_pane, own))):
             return f"case {name}: panes must be a list of panes, each with a pane_id"
         known = panes | {p["pane_id"] for p in own}  # a case's own panes replay too
         for n, t in enumerate(c["turns"], 1):
@@ -167,7 +179,7 @@ def _invalid(every: list) -> str | None:
                 return f"{where}: {sorted(extra)} are not checks the scorer reads"
             snoozes = t.get("snoozes", {})
             if not (isinstance(snoozes, dict) and set(snoozes) <= known
-                    and all(h is None or count(h) for h in snoozes.values())):
+                    and all(map(hours, snoozes.values()))):
                 return f"{where}: snoozes must map the replay's windows to hours or null"
             for key in _CHECKS & set(t) - {"snoozes"}:  # a {pane: hours} map, not a list
                 if key in ("sent", "to") and not t[key] and (sends if count(sends) else sends[0]):
