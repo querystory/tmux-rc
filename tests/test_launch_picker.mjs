@@ -74,6 +74,7 @@ test("a default still saving stays held, in a reopened sheet too, until it lands
     await page.click(`#launch-dialog .acct-pick button[data-dir="${personal}"]`);
     await box.check();
     assert.equal(await box.isDisabled(), true);
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.dir), personal, "focus moves to the account, off the held box");
     await page.click("#close-launch");
     await openSheet(page);
     await toCi();

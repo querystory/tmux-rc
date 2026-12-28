@@ -220,7 +220,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       for (const provider in picks) if (!byDir(picks[provider])?.signed_in) delete picks[provider];
       if (step && !several(step.provider)) step = null;
       choices.hidden = !!step; box.hidden = !step;
-      // A redraw puts keyboard focus back on the same control (named by its data- attributes), else the account picked.
+      // A redraw puts keyboard focus back on the same control (named by its data- attributes) unless it is
+      // now disabled (a default saving), else on the account picked.
       const name = (el) => [...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => `${a.name}=${a.value}`).join();
       const was = box.contains(document.activeElement) && name(document.activeElement);
       draw(box, PROFILED.filter(several).map((provider) => {
@@ -239,7 +240,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
           + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
       }).join("")); // unchanged, it keeps its buttons through a refresh
-      if (was && !box.contains(document.activeElement)) ([...box.querySelectorAll("button, input")].find((el) => name(el) === was) || box.querySelector("[aria-pressed=true]"))?.focus();
+      if (was && !box.contains(document.activeElement)) ([...box.querySelectorAll("button, input")].find((el) => !el.disabled && name(el) === was) || box.querySelector("[aria-pressed=true]"))?.focus();
     };
     const back = () => { step = null; paint(); };
     box.onclick = (e) => {
