@@ -1255,6 +1255,11 @@ def test_a_reread_keeps_its_question_beside_an_offer_written_past():
     result = classify(_pane("claude"), _kiln_screen(ask, green), lambda *_: dict(reads.pop(0)),
                       reply=green)
     assert result["question"]["prompt"] == green and "go green" not in result.get("offers", [])
+    # A tool stopped at its quota offers no reply of the turn's: nothing to re-read for.
+    calls = []
+    classify(_pane("claude"), _kiln_screen(ask, green), lambda *_: calls.append(1) or {
+        "tool": "claude", "activity": "quota_blocked", "offers": ["go green"]}, reply=green)
+    assert len(calls) == 1
 
 
 def test_a_command_an_older_message_handed_over_stays_offered():

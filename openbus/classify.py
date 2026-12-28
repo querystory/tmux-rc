@@ -632,7 +632,8 @@ def superseded_ask(card: dict, text: str, reply: str | None) -> str | None:
     does not show settles nothing. A command it handed over may be handed over again
     ("run the command above"), so a `! command` stays the model's call."""
     prompt = _question_prompt(card.get("question"))
-    offers = [o for o in card.get("offers") or () if isinstance(o, str) and not o.startswith("!")]
+    offers = [o for o in card.get("offers") or () if isinstance(o, str) and not o.startswith("!")
+              and card.get("activity") != "quota_blocked"]  # a stopped tool's, not the turn's
     split = (card.get("tool") == "claude" and VISIBLE_SCREEN in text and reply
              and (prompt or offers) and _reply_rows(text, reply))
     if not split:
@@ -688,7 +689,6 @@ def _unblocked_ask(result: dict) -> None:
     if result.get("activity") == "quota_blocked":
         result.pop("question", None)
         result.pop("rewind", None)
-        result.pop("offers", None)
 
 
 def _ground_visible_fields(
