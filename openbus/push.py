@@ -597,6 +597,7 @@ class PushManager:
         # (pane key, fp or body and rows) -> when it was pushed, then last seen up; changed only
         # under snooze_lock
         self._asked: dict[tuple[str, str | tuple], float] = {}
+        self._sent: dict[str, tuple] = {}  # pane key -> the ask its last push showed
         # pane key -> the prompt, command and input generation its shown buttons answer,
         # their fp, nonce and its expiry, whether no other question was read since, and screen
         self._held: dict[str, tuple] = {}
@@ -924,6 +925,7 @@ class PushManager:
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}
+            self._sent = {k: v for k, v in self._sent.items() if k in inputs}
             for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
@@ -958,13 +960,15 @@ class PushManager:
             quiet = bool(offered and shown) and _same_ask(
                 shown[0], same, shown[5] == pane.get("screen")) and (
                 void if shown[1] == fp else shown[4])
-            if not quiet and asked in self._asked:
+            # Back to an ask already told while the phone shows another: it replaces that, unbuzzed.
+            back = asked in self._asked and self._sent.get(key) != asked
+            if not quiet and asked in self._asked and not back:
                 continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
             # and a new one can be.
             rate = self._rates[(pane_id, self.watcher.pane_birth(pane_id))]
-            if not quiet and (self.store.told(key, turn) or len(rate) >= RATE_MAX):
+            if not (quiet or back) and (self.store.told(key, turn) or len(rate) >= RATE_MAX):
                 continue
             nonce = secrets.token_urlsafe(24) if offered else None
             if nonce:
@@ -992,7 +996,7 @@ class PushManager:
                 "tag": f"block:{pane_id}",
                 "url": url,
                 "nonce": nonce,
-                "silent": quiet,
+                "silent": quiet or back,
                 "actions": [{"action": f"answer:{index}", "title": _push_text(text, 50)}
                             for index, text in offered],
             }
@@ -1014,7 +1018,7 @@ class PushManager:
                             self._nonces.pop(nonce, None)
                     continue
                 self.store.tell(key, turn)
-                self._asked[asked] = now
+                self._asked[asked], self._sent[key] = now, asked
                 if offered:
                     # a quiet refresh keeps the heading the held ask was last read with
                     self._held[key] = ((*same[:4], same[4] or shown[0][4]) if quiet else same,
@@ -1022,5 +1026,5 @@ class PushManager:
                                        pane.get("screen"))
                 else:  # the phone shows a push without buttons now
                     self._held.pop(key, None)
-            if not quiet:
+            if not (quiet or back):
                 rate.append(now)
