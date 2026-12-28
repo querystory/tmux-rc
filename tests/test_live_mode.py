@@ -1642,7 +1642,8 @@ def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at
                        ("From the User (Via Voice): rerun the tests", True),
                        ("From the assistant: are the tests green?", False),
                        ("From the user\u2019s assistant: rerun the tests", False),
-                       ("From the user (via voice) (urgent): rerun the tests", False)]:
+                       ("From the user (via voice) (urgent): rerun the tests", False),
+                       ("From the user (via voice):  ", False)]:
         _, _, session, typed = _dispatch(_FC(args={"pane_id": "%1", "text": text}),
                                          monkeypatch, meter=meter)
         assert bool(typed) is sent, text
@@ -1652,31 +1653,28 @@ def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at
         is None
 
 
-def test_a_relay_waits_for_a_transcript_that_lands_after_its_call(monkeypatch):
+def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):
     """Gemini and OpenAI Realtime keep no order between the user's transcript and the model's
-    tool calls, so the seam answers calls off its event loop while the transcript arrives."""
-    meter = L._Meter("s", "a", P._DEFAULT[0])
-    relay = P.ToolCall("c", "type_in_pane",
-                       {"pane_id": "%1", "text": "From the user (via voice): rerun the tests"})
+    tool calls, so the seam answers calls off its event loop: a caption that lands while a
+    call is still being answered reaches the phone before the call ends."""
+    order = []
 
     class Session(_Session):
         async def events(self):
-            yield P.Event("tool_call", call=relay)
-            yield P.Event("turn_complete")  # OpenAI Realtime ends a response at its call
-            await asyncio.sleep(0.3)  # the call is being answered meanwhile
+            yield P.Event("tool_call", call=P.ToolCall("c", "read_scratch", {}))
             yield P.Event("transcript", role="user", text="rerun the tests")
 
-    typed, session = [], Session()
-    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
-    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    async def blocked(ws, *_a, **_k):
+        for _ in range(100):  # held until the caption is out, or 2s
+            if any(m["type"] == "transcript" for m in ws.sent):
+                order.append("caption first")
+                return
+            await asyncio.sleep(0.02)
+
+    monkeypatch.setattr(L, "_handle_tool_call", blocked)
     monkeypatch.setattr(L.telemetry, "emit_live_turn", lambda **k: None)
-    ws = _WS()
-    _run(L._receiver(ws, session, _Watcher(), meter))
-    for task in list(L._tasks):  # the post-type refresh
-        task.cancel()
-    assert session.responses[0][1]["status"] == "sent" and typed
-    kinds = [m["type"] for m in ws.sent]
-    assert kinds.index("typed") < kinds.index("turn_complete")  # the turn ends after its call
+    _run(L._receiver(_WS(), Session(), _Watcher(), L._Meter("s", "a", P._DEFAULT[0])))
+    assert order == ["caption first"]
 
 
 def test_a_provider_drop_lets_the_call_it_made_finish_first(monkeypatch):

@@ -1028,12 +1028,13 @@ def _foreign(meter: _Meter, fc) -> dict | None:
     which the voice once used for its own requests): agents take "From the user" as the
     user's authority, so nothing may pass for it. What follows the label, the user's words
     and what they point at, is the model's judgement. An unlabelled send, a literal command
-    or a menu digit, is never read."""
+    or a menu digit, is never read. The user's label with nothing after it is refused too:
+    it would reach the agent as a sent request with none in it."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
-    label, colon, _ = text.strip().partition(":") if isinstance(text, str) else ("", "", "")
+    label, colon, said = text.strip().partition(":") if isinstance(text, str) else ("", "", "")
     label = label.casefold().replace("\u2019", "'").strip()
     if (meter.text or fc.name != "type_in_pane" or not label.startswith("from the ") or not colon
-            or label in ("from the user", "from the user (via voice)")):
+            or (label in ("from the user", "from the user (via voice)") and said.strip())):
         return None
     return {"status": "rejected", "reason": (
         'a send is labelled "From the user (via voice):", the only label an agent takes')}

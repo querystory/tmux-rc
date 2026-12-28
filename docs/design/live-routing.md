@@ -65,9 +65,11 @@ where a send leaves the daemon:
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
   complete account of the user's PRs); no relay asks an agent to contact other panes;
-- a voice relay goes under "From the user (via voice)" and no other label ("From the
-  assistant" once carried the voice's own requests to agents, which take that label as
-  the user's authority); a send under any other is refused at once. What follows the
+- a voice relay goes under "From the user (via voice)" (or the bare "From the user", in
+  any case) and under no other "From the ..." label ("From the assistant" once carried the
+  voice's own requests to agents, which take that label as the user's authority); a send
+  under another such label, or the user's label with nothing after it, is refused at once.
+  Text without a "From the ...:" label (a command, a menu digit) is not read. What follows the
   label is the model's call: the user's words, plus what they point at in square
   brackets ("merge those [the snooze and talk-over fixes]"). A word-match against the
   transcript used to refuse anything else, and in practice it stripped exactly that
