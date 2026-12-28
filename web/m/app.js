@@ -2193,7 +2193,7 @@ document.addEventListener("click", (event) => {
 // (web/cursor-pick.js) cannot — a move it wrongly believes happened leaves every later
 // step one row out and commits the wrong row.
 // A send's warning names its pane: with sends to several panes in flight, one may fail while another lands.
-const warn = (id, message) => notice(`${paneName(panes.find((p) => p.pane_id === id) || { pane_id: id })}: ${message}`);
+const warn = (id, message, ...rest) => notice(`${paneName(panes.find((p) => p.pane_id === id) || { pane_id: id })}: ${message}`, ...rest);
 async function sendKeys(body, id = active) {
   if (sending.has(id) || !paneDeliverable(panes, id, launched, Date.now(), staleFor(id))) return false;
   let delivered = false;
@@ -2202,7 +2202,7 @@ async function sendKeys(body, id = active) {
     notice(); render(); // inside the try: a render that throws must not keep `sending` held
     const sent = await paneInput.run(id, () => post(paneUrl(id, "send"), body));
     // A menu answer the widget ignored went out, but the card goes live again (answer()).
-    if (sent?.took === false) notice(UNTAKEN);
+    if (sent?.took === false) warn(id, UNTAKEN);
     else delivered = sent && "picker" in sent ? sent : true; // a walk's step: the screen it made
     if (delivered && active === id) text($("draft-status"), "Sent");
     startState();
@@ -2413,7 +2413,7 @@ async function compose(id, value, birth, fields = {}) {
     else {
       const offer = owner === value && !typed.length && !fields.scratch;
       if (active === id) text($("draft-status"), "Held");
-      notice(`Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
+      warn(id, `Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
   } finally { sending.delete(id); render(); }

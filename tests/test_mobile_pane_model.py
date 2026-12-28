@@ -794,7 +794,8 @@ test("a send in flight holds only its own pane", async () => {
   draft.replace(message);
   assert.equal(context.sendWhy(), "");
   context.request = request;
-  assert.equal(await context.sendKeys(keys, active), true);
+  assert.equal(await context.compose(active, draft), true);
+  draft.replace(message);
   // Still held after the other pane's send ends, and a second message to it keeps its draft.
   assert.equal(await context.sendKeys(keys, other), false);
   assert.equal(await context.compose(other, draft), false);
@@ -804,7 +805,7 @@ test("a send in flight holds only its own pane", async () => {
   assert.equal(await pending, true);
   assert.equal(await context.sendKeys(keys, other), true);
   assert.deepEqual(requests.map((r) => r.url),
-    ["/api/panes/%257/send", "/api/panes/%258/compose", "/api/panes/%258/send"]);
+    ["/api/panes/%257/compose", "/api/panes/%258/compose", "/api/panes/%258/send"]);
 });
 
 test("sendKeys sends to its explicit target while another pane is active", async () => {
