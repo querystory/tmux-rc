@@ -21,7 +21,7 @@ from pathlib import Path
 from unittest import mock
 
 import httpx
-from dotenv import load_dotenv
+from dotenv import dotenv_values
 
 from openbus import gpt_live, live, live_chat, live_providers
 from openbus.live_providers import LiveModel, Split, ToolCall
@@ -152,13 +152,18 @@ def main() -> int:
     selected = [c for c in cases() if args.case in (None, c["name"])]
     if not selected:
         ap.error(f"no case named {args.case}")
-    if _backend(args.model) != "vertex-chat":  # a Gemini key there must not outrank the project
-        load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
     rates, unpriced = _rates(args.model)
     model = LiveModel(args.model, args.model, _backend(args.model), rates, guessed=unpriced)
-    if why := model.unavailable:  # named, never an account the SDK finds on disk
+    # Only its provider's key from the file keys live in, never another setting (a Gemini key
+    # there must not outrank the project), and never an account the SDK finds on disk.
+    keys = {} if model.backend == "vertex-chat" else dotenv_values(
+        Path.home() / ".config/tmux-rc/openai.env")
+    for k in (k for need in model.needs for k in need.split("|")):
+        if keys.get(k) and not os.environ.get(k):
+            os.environ[k] = keys[k]
+    if why := model.unavailable:
         ap.error(why)
-    require_eval_env(google=model.backend == "vertex-chat")
+    require_eval_env(google=model.backend == "vertex-chat", writes=(args.json,))
     load = live._load_prompt
     prompt = args.prompt.read_text(encoding="utf-8") if args.prompt else None
     with mock.patch.object(live, "_load_prompt", lambda name: (

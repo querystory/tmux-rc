@@ -224,7 +224,7 @@ def main() -> None:
     p.set_defaults(fn=report)
     a = ap.parse_args()
     if a.cmd == "run":  # a report only reads saved results
-        require_eval_env()
+        require_eval_env(writes=(a.out,))
     a.fn(a)
 
 

@@ -250,6 +250,15 @@ def test_an_eval_names_who_pays_and_its_log_or_stops(monkeypatch, tmp_path, env,
     assert metrics_log() == log  # read at each write, so the calls go there
 
 
+def test_an_eval_never_writes_its_results_over_the_log(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(evals.os, "environ", {"GEMINI_API_KEY": "k", "TMUXRC_METRICS_LOG": "log"})
+    (tmp_path / "alias").symlink_to(tmp_path / "log")
+    evals.require_eval_env(writes=(None, tmp_path / "results.json"))
+    with pytest.raises(SystemExit, match="erase the log"):
+        evals.require_eval_env(writes=(tmp_path / "alias",))
+
+
 def test_a_replay_loads_no_env_file():
     """openbus.server loads the daemon's .env at import; the replay package must not let it."""
     code = ("import dotenv; dotenv.load_dotenv = lambda *a, **k: exit('loaded ' + str(a)); "
