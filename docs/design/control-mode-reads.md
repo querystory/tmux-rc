@@ -26,8 +26,7 @@ every focus move as they happen.
   terminal reset (`send-keys -R`) changes the screen without printing.
 - **No control mode, no change.** A session without a live client (tmux older than 3.2,
   which lacks `-f`, a client that died, a session just created, or none watched, below)
-  falls back to the activity clock for its panes. Nothing is rechecked at startup beyond
-  attaching.
+  falls back to the activity clock for its panes.
 
 ## Measured
 
@@ -44,11 +43,10 @@ CPU taken in a second run without it.
 | focus move to `/api/state`, median (max) | 31 ms (113) | 15 ms (18) |
 | captures of the idle pane beside a spinner, per minute | 48 | 3 |
 
-What remains is one capture per busy pane per tick (those panes really did change), and
-one `list-sessions` a tick for the watchers. CPU varies with the machine's load (an
-earlier pair of runs read 9.5% and 7.7%); the two columns are back-to-back runs. The focus
-figure includes the benchmark's own 5ms polling of `/api/state`, and is up to `FAST_POLL`
-plus that before.
+What remains is one capture per busy pane per tick (those panes did change) and one
+`list-sessions` a tick for the watchers. The columns are back-to-back runs; CPU moves with
+the machine's load (an earlier pair read 9.5% and 7.7%). Focus latency includes the
+benchmark's own 5ms polling of `/api/state`.
 
 ## The clients are nobody at a terminal
 
@@ -120,5 +118,3 @@ the tick; focus, which the user sees move, is what reacts at once.
 session. Linking every window into a hidden session of ours would show up in the user's
 session list and change what `kill-window` does. Subscriptions (`refresh-client -B`) are
 per session too, and checked once a second.
-
-**`-f no-output`.** It turns off the very notifications we want.

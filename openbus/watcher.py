@@ -1147,7 +1147,7 @@ class Watcher:
         states = []
         if prepublish:
             # Never seed the parse cache with these placeholders.
-            focused = self._read_focus()
+            self._read_focus()  # every publish marks it
             shown = {s.get("pane_id"): s for s in self.states}
             for p in panes:
                 # A pane already classified keeps its last state here, so republishing
@@ -1165,7 +1165,6 @@ class Watcher:
                 s = {"pane_id": p.id, **(dict(prior) if prior else
                                          {"tool": _host_tool(p) or "unknown", "activity": "unknown",
                                           "prs": [], "last_activity_at": _activity_ts(p)})}
-                s["tmux_active"] = p.id == focused
                 _stamp_identity(s, p)
                 states.append(s)
             self._publish_states(states, record_history=False)
@@ -1250,14 +1249,11 @@ class Watcher:
                         unread.add(p.id)
                     states[index] = s
                     if prepublish:
-                        s["tmux_active"] = p.id == focused
                         self._finish(s, p)  # a restored name shows from the first publish
                         self._publish_states(states, record_history=False)
-                # Mark the pane tmux currently has focused, so the phone can default its
-                # selection to the pane the user is actually on (not just the top-sorted one).
-                focused = self._read_focus()
-                for s in states:
-                    s["tmux_active"] = s.get("pane_id") == focused
+                # The pane tmux currently has focused, which the publish marks, so the phone can
+                # default its selection to the pane the user is actually on.
+                self._read_focus()
                 # One-time scrollback bootstrap (staggered), then merge its products into the
                 # outgoing states. Every state also advertises events_seq (monotonic append
                 # counter, not length — see _events_seq) so the client knows when to
@@ -1359,7 +1355,7 @@ class Watcher:
                            for s in states]
             for s in self.states:
                 self._apply_snooze_locked(s, now)
-                if self._focus is not None:  # the latest read (_read_focus), not this tick's
+                if self._focus is not None:  # the latest read (_read_focus), whoever made it
                     s["tmux_active"] = s.get("pane_id") == self._focus
             self._booted = True
             self._bump_state_if_changed(self.states)
