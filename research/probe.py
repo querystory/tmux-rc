@@ -179,6 +179,7 @@ def main() -> None:
         model_ids = [m.strip() for m in models.split(",") if m.strip()] if models else [None]
         if not model_ids:
             sys.exit("--models is empty")
+        require_eval_env(files=(sample,))  # its sample must not be the log
         _bench_models(Path(sample), model_ids, repeat)
         return
 

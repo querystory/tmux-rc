@@ -332,7 +332,9 @@ GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file> python -m research.eval
 
 - `GOOGLE_CLOUD_PROJECT` (with Google ADC; `VERTEX_AI_REGION_GEMINI` optional) or
   `GEMINI_API_KEY`: who the calls bill to. A Live Mode replay of a non-Gemini model needs
-  its provider's key instead (from `~/.config/tmux-rc/openai.env`, as the daemon reads it).
+  its provider's key instead (from `~/.config/tmux-rc/openai.env`, as the daemon reads it),
+  and `make digest-eval` takes a compatible endpoint (`TMUXRC_LLM_*`, exported) in place
+  of Google, as the scheduled digest does.
 - `TMUXRC_METRICS_LOG`: the file each call is appended to, as `eval` (a Live Mode replay:
   `eval-live`) with its model, tokens and cost. A relative path is from where you run.
   `make llm-costs ARGS="--log <file>"` prices it.

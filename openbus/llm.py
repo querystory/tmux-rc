@@ -63,8 +63,10 @@ _UNPRICED = (0.0, 0.0)
 
 
 def list_price(model: str) -> tuple[float, float]:
-    """`model`'s list price now, USD per 1M tokens in and out; zeros when it has none."""
-    return next((r[1:] for r in reversed(_RATES.get(model, ())) if r[0] <= time.time()),
+    """`model`'s list price now, USD per 1M tokens in and out; zeros when it has none. The
+    SDK takes `models/<id>` as the same model."""
+    return next((r[1:] for r in reversed(_RATES.get(model.removeprefix("models/"), ()))
+                 if r[0] <= time.time()),
                 _UNPRICED)
 
 
