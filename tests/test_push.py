@@ -473,6 +473,11 @@ def test_failed_pane_parse_suppresses_retained_question(rig):
     rig.watcher.parse_valid = True
     rig.settle()
     assert len(rig.payloads) == 1
+    rig.watcher.parse_valid = False  # unread longer than the cooldown: time away
+    rig.settle(scans=int(push.ASK_COOLDOWN_SECONDS / push.SETTLE_SECONDS))
+    rig.watcher.parse_valid = True
+    rig.settle(waiting(), turn="after")
+    assert len(rig.payloads) == 2
 
 
 def test_missing_waiting_on_defaults_to_an_actionable_user_wait(rig):

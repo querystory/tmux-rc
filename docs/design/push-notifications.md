@@ -149,7 +149,8 @@ buttons went out on, unanswered,
 each change to them is sent again silently under the same tag: the phone's buttons
 answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate cap. A
 pane that stops waiting, takes an answer, moves to another prompt or sends a push
-without buttons ends that hold, so the same prompt asked later buzzes. So does a new
+without buttons ends that hold, so the same prompt asked later is a push of its own,
+which buzzes once its cooldown allows. So does a new
 screen whose list heading differs from the held one: the model reads a heading only now
 and then, so on one screen it decides nothing.
 Snoozing a pane
