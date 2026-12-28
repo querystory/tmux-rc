@@ -88,6 +88,7 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
     (None, {"status": "ok", "steps_done": 2, "requests_done": 2}),  # both
     ("the user did not allow it, so it was not done", {"status": "stopped", "steps_done": 1}),
     ("tmux-rc refused it (409)", {"status": "stopped", "steps_done": 1, "requests_done": 1}),
+    ("long " * 239, {"status": "stopped", "steps_done": 1}),
     ("", {"status": "stopped", "steps_done": 1}),  # no one has answered yet
     ("tmux-rc is still doing it", {"status": "stopped", "steps_done": 1}),  # they have
     ("the app is still loading", {"status": "stopped", "steps_done": 1})])
@@ -489,6 +490,8 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
             assert notes == ['Waiting for the user to tap Allow, for docs: "2"']
             assert not running.done()
             await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": True})
+            await dive._announce({end for *_, end in dive.cards.values()})  # one that ran late
+            assert len(notes) == 1
             assert (await running)["status"] == "ok"
             assert notes[1:] == ['The user tapped Allow, for docs: "2"']
             assert not said
@@ -558,13 +561,19 @@ def test_an_answer_button_never_drops_the_rest_of_what_they_said():
     send, cards = through(answer=True)
     dive = through.dive
     dive.who = lambda *_: ("docs", "Merge both?", False)
+    dive.heard("User", "so " * 300, new=True)  # the newest words are kept, and what to do
     dive.heard("User", "Just the first, but not today", new=True)
     dive.order, dive.doing = ("d1", dive.said_at), "Just the first"
     press = partial(send, "POST", "/api/panes/%1/send", json={"keys": "Just the first"})
     assert press().status_code == 403  # there is more, which can go as a message
     assert not cards
+    why = dive.held[-1].result()
+    assert "but not today" in why
+    assert why.endswith("press this again")
+    assert len(why) < 1200  # what a step passes on
     assert press().status_code == 200  # and if not, they see what they said beside it
-    assert cards[0]["said"] == "Just the first, but not today"
+    assert cards[0]["said"].startswith("… ")
+    assert cards[0]["said"].endswith("Just the first, but not today")
 
 
 def test_only_an_agent_they_named_is_written_to_without_asking():
