@@ -118,13 +118,22 @@ async def main():
         await click(d, "link", "Scratch")
         await click(d, "Prompt A/B sweep")
         await at(d, "Download")
-        # A box in the page, half off its edge, is pressed where it shows; and not at all
-        # once a menu of the app's covers it, though not the middle of the page.
+        # In a page with a scale of its own: a box half off its edge is pressed where it shows,
+        # not on its neighbour, a list at the far edge scrolls, and nothing is pressed once a
+        # menu of the app's covers it, though not the middle of the page.
         _, page = await d._frames()
         await d._on(page["id"], '''meant(0, document.body.insertAdjacentHTML("beforeend",
             "<input type=checkbox aria-label=Agreed style='position: fixed; left: -40px; "
-            + "bottom: 9px; width: 120px; height: 40px'>"))''')
+            + "bottom: 9px; width: 120px; height: 40px'><input type=checkbox aria-label=Other "
+            + "style='position: fixed; left: 32px; bottom: 9px; width: 30px; height: 40px'>"
+            + "<div style='position: fixed; right: 0; top: 300px; width: 60px; height: 90px; "
+            + "overflow: auto'><a href=/m>Far</a><p style='height: 900px'></div>"))''')
         await click(d, 'checkbox "Agreed"')
+        assert 'checkbox "Other" [' not in await d.look()
+        await d.run([{"do": "scroll", "ref": await at(d, 'scroll area from "Far"')}])
+        await asyncio.sleep(0.5)
+        assert ' 0% down' not in next(
+            x for x in (await d.look()).splitlines() if 'scroll area from "Far"' in x)
         row = await at(d, 'checkbox "Agreed" [checked')
         await d._run(d.ui, '''(() => { const menu = document.createElement("div");
             menu.style = "position: fixed; inset: auto auto 0 0; z-index: 99; padding: 150px 60px";
