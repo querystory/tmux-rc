@@ -263,25 +263,47 @@ def test_a_codex_meter_follows_the_login_not_its_home(tmp_path):
     def log(home, pct, t):
         logs[home] = [{"window": "7d", "seconds": 604800, "t": t, "pct": pct,
                        "resets_at": NOW + 86400}]
-    usage = PlanUsage(History(tmp_path / "h.sqlite3"), read=lambda home: logs.get(home, []),
-                      profiles=lambda: [("codex", main), ("codex", demo)])
+
+    def read(home):
+        if home not in logs:
+            raise OSError("a log pruned mid-scan")
+        return logs[home]
+    history = History(tmp_path / "h.sqlite3")
+    # Readings kept under the home's own key, as meters were keyed before: one from before
+    # its login signed in (maybe another login's), and one since.
+    history.record_usage([("codex", str(main), "7d", 604800, t, pct, NOW + 86400)
+                          for t, pct in ((NOW - 300, 70.0), (NOW - 60, 80.0))])
+    usage = PlanUsage(history, read=read, profiles=lambda: [("codex", main), ("codex", demo)])
     shown = lambda now: [(a["dirs"], [w["pct"] for w in a["windows"]])  # noqa: E731
                          for a in usage.report(now=now)]
-    # Two homes on one login are one meter, at the newest reading of either.
+    trend = lambda: [p for _, p in usage.report(now=NOW)[0]["windows"][0]["samples"]]  # noqa: E731
+    # Two homes on one login are one meter, at the newest reading of either, and the home's
+    # readings since its login signed in carry over to that login's meter.
     codex_signed_in(main, "user-a", "ws-1", at=NOW - 100)
     codex_signed_in(demo, "user-a", "ws-1", at=NOW - 100)
-    log(main, 100.0, NOW - 50)
+    log(main, 85.0, NOW - 50)
+    usage.poll([], lambda _: None, now=NOW)  # demo's log is unreadable: main's still counts
+    assert shown(NOW) == [([str(main), str(demo)], [85.0])]
+    assert trend() == [80.0, 85.0]
     log(demo, 90.0, NOW - 10)
     usage.poll([], lambda _: None, now=NOW)
     assert shown(NOW) == [([str(main), str(demo)], [90.0])]
-    # ~/.codex signs in to another login: it starts its own meter, empty until it logs a
-    # turn, rather than carrying the last login's 90% on (or its own old 100%).
-    codex_signed_in(main, "user-b", "ws-2", at=NOW + 10)
+    # A teammate signs in to ~/.codex, in the same workspace: their own meter, empty until
+    # it logs a turn, rather than carrying the last login's 90% on (or its own old 85%).
+    codex_signed_in(main, "user-b", "ws-1", at=NOW + 10)
     usage.poll([], lambda _: None, now=NOW + 20)
     assert shown(NOW + 20) == [([str(main)], []), ([str(demo)], [90.0])]
     log(main, 19.0, NOW + 30)
     usage.poll([], lambda _: None, now=NOW + 40)
     assert shown(NOW + 40) == [([str(main)], [19.0]), ([str(demo)], [90.0])]
+
+    # A login that changes while its home is read: the reading is nobody's, so it is dropped.
+    def switching(home):
+        codex_signed_in(main, "user-c", "ws-1", at=NOW + 50)
+        return [{**logs[main][0], "t": NOW + 60, "pct": 5.0}]
+    usage.read = switching
+    usage.poll([], lambda _: None, now=NOW + 60)
+    assert shown(NOW + 60)[0] == ([str(main)], [19.0])
 
 
 def test_a_redirect_never_carries_the_token():

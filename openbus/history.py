@@ -582,6 +582,12 @@ class History:
                            (cutoff,))
                 self._thinned = cutoff // 3600
 
+    def move_usage(self, provider: str, old: str, new: str, since: float) -> None:
+        """Re-key an account's samples from `since` on (plan_usage._adopt)."""
+        with self.connect() as db:
+            db.execute("UPDATE OR IGNORE plan_usage SET account=? WHERE provider=? AND "
+                       "account=? AND t >= ?", (new, provider, old, since))
+
     def latest_usage(self, provider: str, account: str) -> list[tuple]:
         """(window, seconds, t, pct, resets_at) of the latest observation. One read stamps
         all its windows alike, so a window a plan change dropped is left behind with it."""

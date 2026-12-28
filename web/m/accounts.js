@@ -96,7 +96,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // The line under a name in a pick list: what the name leaves unsaid, then the dir.
   const sub = (p) => [p.who !== p.name && p.who, login(p), p.tilde].filter(Boolean).join(" · ");
   // Two dirs on one login (a /login in the wrong dir) look like two accounts: say so.
-  const same = (p) => p.same_as?.length ? `<p class="acct-msg warn">Signed in as the same account as ${esc(p.same_as.map((d) => byDir(d)?.name).join(", "))}: sign this folder in again with <code>/login</code></p>` : "";
+  const same = (p) => p.same_as?.length ? `<p class="acct-msg warn">Signed in as the same account as ${esc(p.same_as.map((d) => byDir(d)?.name).join(", "))}: sign this folder in again with <code>${p.provider === "codex" ? "codex login" : "/login"}</code></p>` : "";
   // The account a new window in this session starts on: the dir its tmux environment sets,
   // else (nothing sets it) the provider's standard dir; null if that is no signed-in account.
   const defaultOf = (session, provider) => {

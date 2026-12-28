@@ -45,8 +45,9 @@ such a target listed but says the copy would stay on the same login and its limi
 the user wondering where the account went. Neither the email nor the shown name is the key:
 one email in two organisations is two plans, and names are display values, so without an
 organisation id no match is claimed.
-The credentials file is never opened by this code: Codex keeps no non-secret identity
-file, so only the presence of its login file is checked. The old meter labels (the email's
+Codex keeps no non-secret identity file, so its login is named from `auth.json` itself:
+the id_token's claims are decoded locally for the user and workspace ids, and only a digest
+of the two is kept. No token is used, sent or stored, and no email is shown. The old meter labels (the email's
 local part, or the full email on a clash) are gone: for one person with two plans they put
 the same full email on every meter.
 
@@ -362,7 +363,8 @@ refused, nothing is opened, and the sheet offers AI Handoff instead.
 ## Safety
 
 - No credentials file is ever shared, copied or linked, and discovering, naming or adding
-  a Claude or Codex account never reads one. The Plan usage meter is the exception it
+  a Claude account never reads one; a Codex one reads its `auth.json` for two ids alone
+  and keeps only their digest (above). The Plan usage meter is the exception it
   always was: it reads each metered account's OAuth token in-process to fetch its limits
   ([plan usage](plan-usage.md)), now for every listed account rather than only those a
   pane uses. Antigravity is the other: it keeps no non-secret identity, so discovering one

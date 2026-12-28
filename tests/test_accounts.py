@@ -276,9 +276,10 @@ def test_two_dirs_on_one_login_flag_each_other(home):
     codex_signed_in(home / ".codex", "user-a", "ws-1")
     codex_signed_in(home / ".codex2", "user-a", "ws-1")
     codex_signed_in(home / ".codex3", "user-a", "ws-2")  # another workspace: another plan
+    codex_signed_in(home / ".codex4", "user-b", "ws-1")  # a teammate: another login
     found = _by_dir(home)
     assert found["~/.codex"]["same_as"] == [str(home / ".codex2")]
-    assert found["~/.codex3"]["same_as"] == []
+    assert found["~/.codex3"]["same_as"] == found["~/.codex4"]["same_as"] == []
 
 
 def test_a_forgotten_dir_comes_back_when_added_again(home):

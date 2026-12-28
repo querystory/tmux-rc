@@ -19,6 +19,7 @@ import json
 import logging
 import os
 import re
+import stat
 import subprocess
 import time
 import urllib.error
@@ -47,6 +48,7 @@ GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
 OMP = ["usage", "--json", "--provider", "anthropic"]  # ~1s; every provider takes ~15s
 TAIL = 1 << 20  # Codex session logs reach hundreds of MB; the newest limits sit at the end
 CODEX_FILES = 20  # bounds the scan when recent logs hold no limits event at all
+AUTH_MAX = 1 << 16  # a Codex auth.json is a few KB
 SPARK_POINTS = 120  # samples sent per window: a sidebar sparkline's width, not a week of polls
 USED_DAYS = 30  # how far back a Google model family's use keeps it shown: the usage view's range
 PACE_BASIS = 0.2  # of a window: early on, a pace is the use so far over at least this long
@@ -273,33 +275,30 @@ def oauth_account(config: Path, env: dict) -> dict:
     return account if isinstance(account, dict) else {}
 
 
-def codex_login(config: Path) -> str | None:
-    """The Codex login in this dir, as a digest of its user and workspace ids; None for an
-    API key, a keyring login or anything unreadable. auth.json holds the tokens, so this
-    decodes the id_token's claims (unverified: they only name the login) for those two ids
-    and keeps only their digest. Both, like Claude's person plus organisation: a workspace
-    is shared by a team, and one person in two workspaces is two plans. No email: the user
-    id names the person and outlives an email change."""
+def codex_login(config: Path) -> tuple[str | None, float]:
+    """The Codex login in this dir, as a digest of its user and workspace ids, and when it
+    signed in; (None, 0) for an API key, a keyring login or anything unreadable. auth.json
+    holds the tokens, so this decodes the id_token's claims (unverified: they only name the
+    login) for those ids and keeps only their digest. Both, like Claude's person plus
+    organisation: a workspace is shared by a team, and one person in two workspaces is two
+    plans. No email: the user id names the person and outlives an email change. The sign-in
+    is the token's auth_time, which a refresh keeps, else the file's mtime, which it moves."""
+    auth = config / "auth.json"
     with suppress(OSError, ValueError, AttributeError, TypeError, LookupError):
-        tokens = json.loads((config / "auth.json").read_text()).get("tokens") or {}
+        st = auth.stat()  # Codex writes a small regular file: never wait on a pipe
+        if not stat.S_ISREG(st.st_mode) or st.st_size > AUTH_MAX:
+            return None, 0.0
+        tokens = json.loads(auth.read_text()).get("tokens") or {}
         payload = tokens["id_token"].split(".")[1]
         claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
         login = claims.get("https://api.openai.com/auth") or {}
         user = login.get("chatgpt_user_id") or login.get("user_id") or claims.get("sub")
         account = tokens.get("account_id") or login.get("chatgpt_account_id")
+        since = claims.get("auth_time")
         if all(isinstance(x, str) and x for x in (user, account)):
-            return hashlib.sha256(f"codex:{user}:{account}".encode()).hexdigest()
-    return None
-
-
-def read_login(read, codex_home: Path) -> list[dict]:
-    """The home's latest limits, if logged since its login was written: an older event may
-    be another login's (a token refresh rewrites it too, so a meter can blank until the
-    next turn, which beats showing the last login's numbers)."""
-    with suppress(OSError):
-        since = (codex_home / "auth.json").stat().st_mtime
-        return [s for s in read(codex_home) if s["t"] >= since]
-    return read(codex_home)
+            return (hashlib.sha256(f"codex:{user}:{account}".encode()).hexdigest(),
+                    since if isinstance(since, int | float) else st.st_mtime)
+    return None, 0.0
 
 
 def token(config: Path, now: float) -> str:
@@ -410,6 +409,7 @@ class PlanUsage:
         self.accounts: dict[tuple[str, str], dict] = {}
         self._fetched: dict[str, float] = {}
         self._errors: dict[tuple[str, str], str | None] = {}
+        self._adopted: set[tuple[Path, str]] = set()
 
     def discover(self, panes: list[dict], birth) -> dict[tuple[str, str], dict]:
         """Every account a live agent pane uses, plus the known profiles' (accounts.py)."""
@@ -422,7 +422,10 @@ class PlanUsage:
             if tool == "codex":  # keyed by its login, like Claude: a dir can change hands
                 # (a keyring login has no readable id: its dir stands in). A home that has
                 # logged nothing yet reads "no data yet".
-                ident = config.is_dir() and {"key": codex_login(config) or str(config)}
+                login, since = codex_login(config)
+                ident = config.is_dir() and {"key": login or str(config)}
+                if ident and login:
+                    self._adopt(config, login, since)
             else:
                 uuid = oauth_account(config, env).get("accountUuid")
                 ident = uuid and {"key": uuid}
@@ -435,6 +438,32 @@ class PlanUsage:
             found |= self.google.accounts(google_envs(panes, birth),
                                           [d for t, d in listed if t == "antigravity"])
         return found
+
+    def _adopt(self, config: Path, login: str, since: float) -> None:
+        """Once per home and login: the readings this home logged since its login signed in
+        move from the home's old key (meters were once keyed by home) to the login's. Older
+        ones may be an earlier login's, so they stay where no meter reads them."""
+        if self.history and (config, login) not in self._adopted:
+            self.history.move_usage("codex", str(config), login, since)
+            self._adopted.add((config, login))
+
+    def _read_codex(self, key: str, homes: list[Path]) -> list[dict]:
+        """The newest reading among the homes on this login, from each home only since it
+        signed in (an older event may be an earlier login's), and only if the home is still
+        on it once read. A home that fails to read is skipped while another answers."""
+        reads, failed = [], None
+        for config in homes:
+            try:
+                since = codex_login(config)[1]
+                samples = [s for s in self.read(config) if s["t"] >= since]
+            except Exception as e:  # noqa: BLE001 - raised below if no home answers
+                failed = e
+                continue
+            if (codex_login(config)[0] or str(config)) == key:
+                reads.append(samples)
+        if failed and not reads:
+            raise failed
+        return max(reads, key=lambda r: max((x["t"] for x in r), default=0), default=[])
 
     def _fetch_any(self, homes: list[Path], now: float) -> list[dict]:
         """One account can be logged in under several config dirs, and one dir's token may
@@ -453,10 +482,7 @@ class PlanUsage:
             account["error"] = self._errors.get((tool, key))
             try:
                 if tool == "codex":
-                    # Homes on one login: the newest reading among them.
-                    samples = max((read_login(self.read, h) for h in account["homes"]),
-                                  key=lambda r: max((x["t"] for x in r), default=0))
-                    account["error"] = None
+                    samples, account["error"] = self._read_codex(key, account["homes"]), None
                 elif tool not in ENV:  # a Google login: at most every CLAUDE_TTL too
                     samples = []
                     if now - self._fetched.get(f"{tool} {key}", 0) >= CLAUDE_TTL:

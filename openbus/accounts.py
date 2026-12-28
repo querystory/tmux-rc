@@ -108,7 +108,7 @@ def identity(provider: str, config: Path, codex_says: bool = False) -> dict | No
         return email and {"who": email, "plan": "", "_key": [email]}
     if provider == "codex":
         signed_in = (config / "auth.json").exists() or codex_says
-        key = plan_usage.codex_login(config)
+        key = plan_usage.codex_login(config)[0]
         return {"who": "", "plan": "", "_key": key and [key]} if signed_in else None
     account = plan_usage.oauth_account(config, plan_usage.env_for("claude", config))
     if not account.get("accountUuid"):

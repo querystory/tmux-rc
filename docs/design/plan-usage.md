@@ -254,14 +254,18 @@ request:
 - **Claude** is keyed by `oauthAccount.accountUuid` from the config's `.claude.json`
   (inside an overridden config dir, else `~/.claude.json`). Two config dirs logged into
   one account collapse to one row.
-- **Codex** is keyed by its login: a digest of the user and workspace ids in `auth.json`'s
-  id_token, read for those two claims alone. It was keyed by its home at first, to keep the
+- **Codex** is keyed by its login: a digest of the user id from `auth.json`'s id_token and
+  the workspace id beside it (or in the token), read for those alone; no token is used or
+  sent. It was keyed by its home at first, to keep the
   Codex path away from the file holding its tokens, but a home changes hands: when
   `~/.codex` was signed in to another login, that login's readings carried on the old
   one's line, so a full meter seemed to fall to 19%, while two homes on one login showed
   as two meters. Homes on one login now fold into one meter with the newest reading, and
-  a reading logged before a home's `auth.json` was last written is dropped, since it may
-  be the previous login's. A keyring login has no readable id, so its home still names it.
+  a reading logged before a home's login signed in (the token's `auth_time`, else the file's
+  mtime) is dropped, since it may be the previous login's. On upgrade, a home's readings
+  since its login signed in move to the login's meter; older ones stay unread rather than
+  be pinned on a login that may not have made them. A keyring login has no readable id, so
+  its home still names it.
 
 **omp** can sign in to a Claude plan too, and its use counts against the same 5h and 7d as
 Claude Code's. Without it, an account used only from omp panes read as idle, so the strip
