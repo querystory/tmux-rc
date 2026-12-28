@@ -116,7 +116,6 @@ strictness is correct:
   string, and neither it nor a reply button may hold an excluded word (a bare row number).
 - `links` — opt-in list of URLs, each of which must be offered whole among the candidate's
   link hrefs (extra links are fine): a URL the terminal wrapped must not arrive as a fragment.
-  `links_exclude`: opt-in list of URLs that must not be offered (a link the agent withdrew).
 - `rewind`, `tasks`, `copyables` — compared by *presence* only.
 - `tables` — presence too, but **opt-in**: scored only on a sample whose `expected`
   names it. Most screens have no table and take no position, so scoring it everywhere

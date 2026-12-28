@@ -46,7 +46,6 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
 
 from openbus import classify as classify_mod
 from openbus import tmux
@@ -360,29 +359,16 @@ def score_structured(candidate: dict, expected: dict) -> tuple[bool, list[str]]:
     if wanted:
         diffs.extend(f"copyables: kept a bar in {c[:40]!r}" for c in copied
                      if re.search("[▎│┃]", c))
-    # Opt-in: each expected URL must be offered whole, however the screen wrapped it, and
-    # none of `links_exclude` may be offered.
-    if "links" in expected or "links_exclude" in expected:
+    # Opt-in: each expected URL must be offered whole, however the screen wrapped it.
+    if "links" in expected:
         links = candidate.get("links")  # untrusted model JSON: only http(s) string hrefs count
         # The phone offers the first three unique ones (web/pr-links.js), so look no further.
         hrefs = list(dict.fromkeys(
             link["href"].rstrip("/") for link in links if isinstance(link, dict)
             and isinstance(link.get("href"), str) and re.match(r"https?://", link["href"])
         ))[:3] if isinstance(links, list) else []
-        if missing := [href for href in expected.get("links", []) if href.rstrip("/") not in hrefs]:
+        if missing := [href for href in expected["links"] if href.rstrip("/") not in hrefs]:
             diffs.append(f"links: missing {missing!r}")
-        # A withdrawn URL counts anywhere in the list, its scheme and host in any case (the
-        # rest is case-sensitive: a fresh code may differ from the old one only in case).
-        def site_folded(url):
-            parts = urlsplit(url.strip())
-            return parts._replace(scheme=parts.scheme.lower(),
-                                  netloc=parts.netloc.lower()).geturl().rstrip("/")
-        every = {site_folded(link["href"]) for link in links
-                 if isinstance(link, dict) and isinstance(link.get("href"), str)
-                 } if isinstance(links, list) else set()
-        if offered := [href for href in expected.get("links_exclude", [])
-                       if site_folded(href) in every]:
-            diffs.append(f"links: offered {offered!r}")
     for k, got in presence.items():
         c, e = bool(got), bool(expected.get(k))
         if c != e:

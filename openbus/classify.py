@@ -720,14 +720,10 @@ def _ground_visible_fields(
     evidence = (visible[:box.end()] if box else visible) if bad_action else identity_chrome
     if superseded:
         # The re-read reads from the agent's last message, above the input box and any
-        # unsent draft: the superseded ask is not there to quote again. That message may
-        # still point to a link above it, so the first read's links that the screen shows
-        # there go with it, for the re-read to keep if the message still offers them. One
-        # is on screen only exactly (a login code differs by case or a dash), as a hidden
-        # target or as text the terminal wrapped, and in the conversation: a URL in the
-        # unsent draft or the footer below the input box is no offer. A hyperlink goes with
-        # its label as the screen shows it (each wrapped row's piece), so two opaque URLs
-        # stay told apart.
+        # unsent draft: the superseded ask is not there to quote again. The first read's
+        # links that the conversation above it shows exactly (`_quoted`'s `url`) go with it,
+        # a hyperlink with its on-screen label, for the re-read to keep if the message still
+        # points to them.
         said = _below_turn(visible, 0)
         def shown(href):
             label = " ".join(m[1] for m in _LINK_TARGET_RE.finditer(said)
