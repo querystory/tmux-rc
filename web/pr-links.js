@@ -60,8 +60,8 @@ function groups(pane, pages) {
 export function askPrs(pane) {
   const q = pane?.question || {}, named = askLink(pane), pr = named && prUrl(named.href), said = `${q.prompt || ""} ${q.ask || ""}`;
   const linked = (p) => !!named && samePr(named, p.href), number = pr?.split("/").pop();
-  const says = (p) => { const [, , , o, n, , num] = p.href.split("/"), ref = (r) => new RegExp(`(?<![\\w./-])${r}#${num}(?!\\d)`, "i").test(said);
-    return ref(`${o}/${n}`.replace(/[.\\]/g, "\\$&")) || (num !== number && ref("")); };
+  const says = (p) => { const [, , , o, n, , num] = p.href.split("/"), ref = (r) => new RegExp(`(?<![\\w.-])${r}#${num}(?!\\d)`, "i").test(said);
+    return ref(`(?<!/)${`${o}/${n}`.replace(/[.\\]/g, "\\$&")}`) || (num !== number && ref("")); }; // #1/#2 is two bare refs
   const own = groups(pane, []).prs.filter((p) => linked(p) || says(p)).toSorted((a, b) => linked(b) - linked(a));
   // open: where the question's link goes (a comment, a tab), kept for a tap.
   return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href } : p).slice(0, 8);

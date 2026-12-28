@@ -287,6 +287,13 @@ test("on a list card a question's PR the export doesn't know is a plain PR row, 
     page = await open((pane, base) => pane.question.link?.endsWith("/deployments/preview") && new URL("/scratch/catalog-demo/", base).href);
     await replies(page, "Linked page").waitFor();
     assert.equal(await replies(page, "Linked page").locator("svg").count(), 1);
+    await page.close();
+    const elsewhere = "https://github.com/example-org/storefront/pull/88#issuecomment-2"; // a PR neither the pane nor the export knows
+    page = await open((pane) => pane.question.link?.endsWith("/deployments/preview") && elsewhere);
+    const row = page.locator(".sb-prs .pr-entry", { hasText: "#88" });
+    await row.waitFor();
+    assert.equal(await row.locator(".pr-name > a:not(.pr-ref)").getAttribute("href"), elsewhere);
+    assert.equal(await row.locator("xpath=../..").locator(".link-pair").count(), 0);
   } finally { await demo.close(); }
 });
 
