@@ -3543,7 +3543,7 @@ if _scratch_dir:
         to = None
         try:
             while True:
-                async with asyncio.timeout_at(None if to is None else until):  # again: in the time left
+                async with asyncio.timeout_at(None if to is None else until):  # again: time left
                     to, up, picked, again = await asyncio.to_thread(look)
                 if not again and (up is None or picked == (to.get("pane"), to.get("birth"))):
                     return to
