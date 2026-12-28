@@ -25,15 +25,11 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import require_eval_env
-
-if __name__ == "__main__":  # before spending, name who pays and where it is logged
-    require_eval_env()
-
 import openbus.classify as C
 from openbus import llm
 from openbus.tmux import Pane
 
+from . import require_eval_env
 from .harness import SAMPLES_DIR, Sample, score_structured
 
 CLOSING_DIR = Path(__file__).parent / "closing_questions"
@@ -227,6 +223,7 @@ def main() -> None:
     p.add_argument("files", nargs="+")
     p.set_defaults(fn=report)
     a = ap.parse_args()
+    require_eval_env()
     a.fn(a)
 
 

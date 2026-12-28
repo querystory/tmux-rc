@@ -33,9 +33,11 @@ from unittest import mock
 
 from fastapi import WebSocketDisconnect
 
-from openbus import agent_history, live, live_providers, llm, scratch, server, telemetry, tmux
-from openbus.live_providers import Event, LiveModel, ToolCall
-from openbus.watcher import Watcher
+# openbus.server loads the daemon's .env files at import; a replay reads none (README).
+with mock.patch("dotenv.load_dotenv"):
+    from openbus import agent_history, live, live_providers, llm, scratch, server, telemetry, tmux
+    from openbus.live_providers import Event, LiveModel, ToolCall
+    from openbus.watcher import Watcher
 
 HERE = Path(__file__).parent
 RECONNECT = "<the phone's socket drops; the chat reconnects>"  # a Phone step

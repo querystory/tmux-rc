@@ -336,8 +336,9 @@ GOOGLE_CLOUD_PROJECT=<project> TMUXRC_METRICS_LOG=<file> python -m research.eval
 - `TMUXRC_METRICS_LOG`: the file each call is appended to, as `eval` (a Live Mode replay:
   `eval-live`) with its model, tokens and cost. A relative path is from where you run.
   `make llm-costs ARGS="--log <file>"` prices it.
-- Prices are the model's list price in `openbus/llm.py`, unless you set
-  `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M`.
+- Prices: a model is logged at its list price in `openbus/llm.py`. `TMUXRC_IN_PER_M` /
+  `TMUXRC_OUT_PER_M` reprice only the parser's own model (`TMUXRC_GEMINI_MODEL`), as in the
+  daemon, never an A/B `--model`; a Live Mode replay is priced from the Live Mode table.
 
 A run missing either of the first two stops before any call and names what to set.
 

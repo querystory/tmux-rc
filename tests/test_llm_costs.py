@@ -223,23 +223,25 @@ def test_a_live_replay_is_priced_or_plainly_unpriced(monkeypatch):
     assert live_rates("gemini-3-flash-preview")[:2] == (1, 4)  # the table's, by provider
 
 
-@pytest.mark.parametrize(("env", "google", "missing"), [
-    ({}, True, "GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY and TMUXRC_METRICS_LOG"),
-    ({"GEMINI_API_KEY": "k"}, True, "TMUXRC_METRICS_LOG"),
-    ({"GOOGLE_CLOUD_PROJECT": " ", "TMUXRC_METRICS_LOG": "log"}, True,
-     "GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY"),
+@pytest.mark.parametrize(("env", "google", "error"), [
+    ({}, True, "set GOOGLE_CLOUD_PROJECT or GEMINI_API_KEY and TMUXRC_METRICS_LOG:"),
+    ({"GEMINI_API_KEY": "k"}, True, "set TMUXRC_METRICS_LOG:"),
+    ({"GOOGLE_CLOUD_PROJECT": " ", "TMUXRC_METRICS_LOG": "log"}, True, "set GOOGLE_CLOUD_"),
+    ({"GEMINI_API_KEY": "k", "TMUXRC_METRICS_LOG": "."}, True, "can't be written"),
     ({"TMUXRC_METRICS_LOG": "log"}, False, None),
-    ({"GOOGLE_CLOUD_PROJECT": "example-project", "TMUXRC_METRICS_LOG": "log"}, True, None)])
-def test_an_eval_names_who_pays_and_its_log_or_stops(monkeypatch, tmp_path, env, google, missing):
+    ({"GOOGLE_CLOUD_PROJECT": "", "GEMINI_API_KEY": "k", "TMUXRC_METRICS_LOG": "log"}, True, None)])
+def test_an_eval_names_who_pays_and_its_log_or_stops(monkeypatch, tmp_path, env, google, error):
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(evals.os, "environ", dict(env))
-    if missing:
-        with pytest.raises(SystemExit, match=f"set {missing}:"):
+    if error:
+        with pytest.raises(SystemExit, match=error):
             evals.require_eval_env(google=google)
         return
     evals.require_eval_env(google=google)
-    assert evals.os.environ == {**env, "TMUXRC_METRICS_LOG": str(tmp_path / "log")}
-    assert metrics_log() == str(tmp_path / "log")  # read at each write, so the calls go there
+    log = str(tmp_path / "log")
+    assert evals.os.environ == {**{k: v for k, v in env.items() if v.strip()},
+                                "TMUXRC_METRICS_LOG": log}  # a blank project routes nowhere
+    assert metrics_log() == log  # read at each write, so the calls go there
 
 
 def test_a_token_sort_without_a_price_is_flagged_though_the_call_cost_something(lines, monkeypatch):

@@ -23,15 +23,11 @@ from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, wait
 from itertools import islice
 from pathlib import Path
 
-from . import require_eval_env
-
-if __name__ == "__main__":  # before spending, name who pays and where it is logged
-    require_eval_env()
-
 from openbus import llm
 from openbus.classify import PARSER_SUMMARY_FIELDS, compose_prompt, parser_prompt
 from openbus.config import summary_language_prompt
 
+from . import require_eval_env
 from .harness import Result, Sample, evaluate, format_table, load_corpus, majority
 
 
@@ -130,6 +126,7 @@ def main() -> int:
                     help="samples in flight at once (macOS defaults to 1: its proxy lookup can "
                          "crash a forked process)")
     args = ap.parse_args()
+    require_eval_env()
     if args.repeat < 1:
         ap.error("--repeat must be at least 1")
     if args.jobs < 1:

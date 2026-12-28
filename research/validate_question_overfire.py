@@ -25,13 +25,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from .eval import require_eval_env
-
-if __name__ == "__main__":  # before spending, name who pays and where it is logged
-    require_eval_env()
-
 from openbus.classify import compose_prompt, parser_prompt
 from openbus.llm import _MODEL, _client, _record, _tokens_cost, provider
+
+from .eval import require_eval_env
 
 _HERE = Path(__file__).parent
 _SAMPLES = _HERE / "samples"
@@ -110,6 +107,7 @@ def _run_one(label: str, text: str, trials: int) -> tuple:
 
 
 def main() -> None:
+    require_eval_env()
     trials = int(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_TRIALS
     rows = []
     print(f"question-fire rate over {trials} trials each (temperature 0):\n")
