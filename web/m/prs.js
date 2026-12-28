@@ -269,7 +269,7 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   for (const type of ["pointerup", "pointercancel"]) card.addEventListener(type, () => clearTimeout(hold)); // a scroll cancels it
   card.addEventListener("contextmenu", (e) => line(e) && e.preventDefault());
   card.addEventListener("click", (e) => {
-    const node = (plainClick(e) || !e.target.closest(picking ? "a[href]:not(.pr-disc)" : "a[href]")) && line(e);
+    const node = (held || plainClick(e) || !e.target.closest(picking ? "a[href]:not(.pr-disc)" : "a[href]")) && line(e);
     if (!node || !(picking || held || e.target.closest(".pr-tick") || (e.shiftKey && node._pr.state === "ready"))) return;
     e.preventDefault(); e.stopPropagation();
     if (held) held = false; else { picking ||= node._pr.state === "ready"; pick(node._pr); }
