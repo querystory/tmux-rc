@@ -852,20 +852,22 @@ class PushManager:
         # whatever the turn: an agent with no transcript whose screen ticks under an
         # unanswered ask would otherwise buzz each time a fixed cooldown ran out. One
         # with buttons is the exact ask they answer; one without is what the phone shows,
-        # the rows on offer, the command they decide and the named rows past what the body
-        # fits (not a heading, which the model quotes only now and then); with no question,
-        # the commands on offer in any order and a rewind picker's entries. So a re-read
-        # that rewords a prompt the body does not show is no news.
-        body = _push_text(body, PUSH_BODY_MAX)
+        # the rows on offer, the command they decide and the named rows in full (a heading
+        # only when it fits, as the model quotes one only now and then), and with no
+        # question the commands on offer in any order and a rewind picker's entries; text
+        # with its whitespace runs as one space, as a re-read may wrap or pad it. So a
+        # re-read that rewords a prompt the body does not show is no news.
+        def flat(text) -> str:
+            return " ".join(str(text or "").split())
+
         rewind = pane.get("rewind") if isinstance(pane.get("rewind"), dict) else {}
         entries = rewind.get("entries") if isinstance(rewind.get("entries"), list) else []
         waits = () if question else (sorted(map(str, pane.get("offers") or ())), [
-            (str(e.get("text") or "").strip(), str(e.get("note") or "").strip())
-            for e in entries if isinstance(e, dict)])
-        asked = (key, fp if offered else (  # whitespace aside: a re-read may wrap or pad
-            "".join(body.split()), (question or {}).get("context"),
-            *renderable_options(question or {}), str(["".join(str(i).split()) for i in items]),
-            str(waits)))
+            (flat(e.get("text")), flat(e.get("note"))) for e in entries if isinstance(e, dict)])
+        asked = (key, fp if offered else (
+            _push_text(flat(body), PUSH_BODY_MAX), (question or {}).get("context"),
+            *renderable_options(question or {}), str([flat(item) for item in items]), str(waits)))
+        body = _push_text(body, PUSH_BODY_MAX)
         return offered, body, asked
 
     def evaluate(self) -> None:
