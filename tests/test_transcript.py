@@ -240,6 +240,7 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     path.parent.mkdir(parents=True)
     for text in ("commit 9f418ac", "41800 rows", "port 1418", "v0.418", "418.5 ms", "bed_418",
                  "id 59152646-418f-4930", "id 5915-418-4930", "12:418:07", "at 07:418", "12/418",
+                 "example-org/garden#418.2", "\uff14418",
                  "\u201c9418\u201d", "u201c418"):
         path.unlink(missing_ok=True)  # each a file of its own: none is read from an offset
         transcript._named.clear()
@@ -257,7 +258,7 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     assert time.monotonic() - started < 10
     for text in ("fix #418", "418", "PR 418.", "see\n418 and 419", "(418,419)",
-                 "Review PR \u201c418\u201d", "PR \x1b[1m418\x1b[0m",
+                 "Review PR \u201c418\u201d", "PR \x1b[1m418\x1b[0m", 'data: {"result": "PR 418"}',
                  "https://github.com/example-org/garden/pull/418", '{"number":418}',
                  '[{"number":418,"url":"https://github.com/example-org/garden/pull/418"}'
                  + "," * 300, "#418/419"):
@@ -284,6 +285,7 @@ def test_a_number_another_repository_is_named_with_is_that_ones(homes):
             (["merged example-org/seed-swap#4", "now fix #4"], False),
             (["review #4", "branch example-org/seed-swap#4-backup"], True),
             (["review #4", "example-org/seed-swap#4.2 is out"], True),
+            (["review #4", "https://github.com/example-org/seed-swap/issues/4"], True),
             (["review #4 next", "opened PR #4"], True),
             (["seed-swap PR #4 is in", "example-org/garden#4 too"], True),
             (["see\nhttps://github.com/example-org/seed-swap/pull/4", "and #4"], False),
@@ -359,7 +361,7 @@ def test_a_full_memory_of_missing_numbers_drops_only_the_oldest(homes, monkeypat
     path.parent.mkdir(parents=True)
     path.write_text(_line("plan the beds"))
     monkeypatch.setattr(transcript, "_named",
-                        {(path, n): (0, 0, frozenset()) for n in range(1, 1025)})
+                        {(path, n): (0, 0, frozenset(), 0) for n in range(1, 1025)})
     for number in (1, 5000):  # one already held, then a new one
         assert transcript.mentions(_pane("7"), SID, number, GARDEN) is False
     assert len(transcript._named) == 1024

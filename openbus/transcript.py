@@ -444,8 +444,8 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
-            seen, pos, names = _named.get((path, number), (None, 0, None))
-            if names is None and (seen, pos) == (ino, size):  # cut short before, unchanged
+            seen, pos, names, tried = _named.get((path, number), (None, 0, None, 0))
+            if names is None and (seen, pos) == (ino, size) and cap <= tried:  # as cut before
                 return None, 0
             if names is None or seen != ino or size < pos:  # first, or replaced (copied over)
                 pos, data, short, used = _tail(f, size, cap)
@@ -467,7 +467,8 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
                 continue
             if _alone(text, want.decode()):
                 names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
-                                if int(m[3]) == number and _ends(text, m.end()))}
+                                if int(m[3]) == number and _ends(text, m.end())
+                                and "/issues/" not in m[0])}
                 if repo in names:
                     break
     else:
@@ -479,7 +480,7 @@ def _names(path: Path, number: int, repo: str, cap: int) -> tuple[frozenset[str]
         if len(_named) >= 1024:
             del _named[next(iter(_named))]
         # A cut-short look is redone in full once the file changes.
-        _named[path, number] = (ino, size, None) if short else (ino, pos, names)
+        _named[path, number] = (ino, size, None, cap) if short else (ino, pos, names, 0)
     return None if (unsure or "?" in names) and repo not in names else names, used
 
 
@@ -510,7 +511,7 @@ def _strings(value) -> list[str]:
         value = list(value.values())
     if isinstance(value, list):
         return [s for v in value for s in _strings(v)]
-    return [value] if isinstance(value, str) and not value.startswith("data:") and (
+    return [value] if isinstance(value, str) and ";base64," not in value[:64] and (
         len(value) < 256 or value.strip(_BLOB)) else []
 
 
@@ -521,8 +522,8 @@ def _alone(text: str, number: str) -> bool:
     while at >= 0:
         before = text[max(0, at - 2):at]
         end = at + len(number)
-        if ((_ends(text, end) or (before[-1:] == "#" and text[end:end + 1] not in _WORD))
-                and not (before[-1:] and before[-1] in _WORD)
+        if ((_ends(text, end) or (before[-1:] == "#" and text[end:end + 1] == "/"))
+                and not (before[-1:] and (before[-1] in _WORD or before[-1].isdigit()))
                 and not (before[-1:] in (".", ":", "/") and before[:1].isdigit())):
             return True
         at = text.find(number, at + 1)
@@ -532,7 +533,7 @@ def _alone(text: str, number: str) -> bool:
 def _ends(text: str, at: int) -> bool:
     """Whether a number ends at `at`: no word goes on, nor a version, time or date part."""
     after = text[at:at + 2]
-    return not ((after[:1] and after[0] in _WORD)
+    return not ((after[:1] and (after[0] in _WORD or after[0].isdigit()))
                 or (after[:1] in (".", ":", "/") and after[1:].isdigit()))
 
 
