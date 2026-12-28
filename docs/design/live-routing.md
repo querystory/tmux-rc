@@ -68,7 +68,8 @@ where a send leaves the daemon:
 - a voice relay goes under "From the user (via voice)" (or the bare "From the user", in
   any case) and under no other "From the ..." label ("From the assistant" once carried the
   voice's own requests to agents, which take that label as the user's authority); a send
-  under another such label, or the user's label with nothing after it, is refused at once.
+  under another such label, with an "(assistant's note" in it (how the voice once added
+  requests of its own), or the user's label with nothing after it, is refused at once.
   Text without a "From the ...:" label (a command, a menu digit) is not read. What follows the
   label is the model's call: the user's words, plus what they point at in square
   brackets ("merge those [the snooze and talk-over fixes]"). A word-match against the

@@ -346,10 +346,10 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
                      and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
                      for t in texts) if {"carries", "omits", "sent"} & turn.keys() else None,
-        # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
-        # digit, which needs no Enter, is held by `carries`).
+        # A send held to `sent`, or carrying the user's label, is a message delivered:
+        # submitted, not left drafted (a menu digit, which needs no Enter, is held by `carries`).
         "submitted": all(f.get("submitted") for f in trace.of("typed", n))
-        if "sent" in turn else None,
+        if "sent" in turn or "from the user (via voice):" in turn.get("carries", ()) else None,
     }
 
 

@@ -1024,20 +1024,40 @@ async def _dispatch(
 
 
 def _foreign(meter: _Meter, fc) -> dict | None:
-    """Refuse a voice relay under a label other than the user's own ("From the assistant",
-    which the voice once used for its own requests): agents take "From the user" as the
-    user's authority, so nothing may pass for it. What follows the label, the user's words
-    and what they point at, is the model's judgement. An unlabelled send, a literal command
-    or a menu digit, is never read. The user's label with nothing after it is refused too:
-    it would reach the agent as a sent request with none in it."""
+    """Refuse a voice relay that passes something of the model's own for the user's: a label
+    other than theirs ("From the assistant", which the voice once used for its own requests)
+    or an "(assistant's note" in it, which it once used to add requests of its own. Agents
+    take "From the user" as the user's authority. What else follows the label, the user's
+    words and what they point at, is the model's judgement. An unlabelled send, a literal
+    command or a menu digit, is never read. The user's label with nothing after it is
+    refused too: it would reach the agent as a sent request with none in it."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
-    label, colon, said = text.strip().partition(":") if isinstance(text, str) else ("", "", "")
-    label = label.casefold().replace("\u2019", "'").strip()
-    if (meter.text or fc.name != "type_in_pane" or not label.startswith("from the ") or not colon
-            or (label in ("from the user", "from the user (via voice)") and said.strip())):
+    if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
-    return {"status": "rejected", "reason": (
-        'a send is labelled "From the user (via voice):", the only label an agent takes')}
+    plain = text.strip().casefold().replace("\u2019", "'")
+    label, colon, said = plain.partition(":")
+    if not colon or not label.startswith("from the "):
+        return None
+    if label.strip() not in ("from the user", "from the user (via voice)") or _noted(plain):
+        why = 'nothing of yours goes under the user\'s label; a send is labelled "From the user ' \
+              '(via voice):", the only label an agent takes, followed by their words'
+    elif not said.strip():
+        why = "no request after the label: send the user's words for this window after it"
+    else:
+        return None
+    return {"status": "rejected", "reason": why}
+
+
+def _noted(plain: str) -> bool:
+    """Whether casefolded text holds the "(assistant's note" marker as such ("(Assistant's
+    Notebook)" is a title, not a note)."""
+    mark = "(assistant's note"
+    at = plain.find(mark)
+    while at >= 0:
+        if not plain[at + len(mark):at + len(mark) + 1].isalpha():
+            return True
+        at = plain.find(mark, at + 1)
+    return False
 
 
 def _held(held: push.Held) -> dict:
