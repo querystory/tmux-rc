@@ -67,7 +67,7 @@ MARK = b"x-tmuxrc-dive"  # goes with a request the hub passes to another machine
 _INNER = {"birth", "ask_id", "question", "picker", "prompt"}
 _USUAL = {("enter", "True"), ("literal", "True"), ("literal", "False"), ("prefix", "False")}
 # Changes nothing, though it is a POST and may run a program here: asked about, but free to repeat.
-_LOOKUPS = ("/api/launchers/models", "/api/side-by-side/source", "/handoff/preview")
+_LOOKUPS = ("/api/launchers/models", "/api/side-by-side/source")
 _POLLS = ("/api/state", "/live")  # open for as long as nothing changes, so no step waits for one
 
 
@@ -164,7 +164,7 @@ class Gate:
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
             if settled:
                 end.set_result(f"nothing was sent: {settled}")
-                return await answer({"detail": settled}, 409)
+                return await answer({"detail": settled.partition(", and ")[0]}, 403)
             if verdict != "read":
                 dive.settled[same] = None
             if verdict == "ask" and not (ok := await dive.allowed(
@@ -173,7 +173,7 @@ class Gate:
                 over = ok
                 end.set_result(f"{no}, so nothing went to {to}")
                 return await answer(
-                    {"detail": "Not allowed: you tapped Cancel, or the Dive ended"}, 403)
+                    {"detail": "you tapped Cancel, or the Dive ended"}, 403)
             await self.app(scope, replay, noted)
             if status < 300 and verdict == "typed":
                 said = _said(fields)
@@ -192,10 +192,11 @@ class Gate:
                     news = (f"{became}: {_on_pane(path)[1] or asks} for {to}: "
                             + json.dumps(_words(fields)))
                     # One order may press a key or look a thing up twice, not say or make it twice.
-                    settles = over is False or not (
-                        end.result() or ("literal", "False") in fields or path.endswith(_LOOKUPS)
-                        or (path.startswith("/api/side-by-side/") and path[-1].isdigit()))
-                    dive._soon(dive.ended(end, news, same, settles=settles))  # noqa: SLF001
+                    repeats = ("literal", "False") in fields or path.endswith(_LOOKUPS) or (
+                        path.startswith("/api/side-by-side/") and path[-1].isdigit())
+                    how = ("cancelled" if over is False else
+                           "" if end.result() or repeats else "done")
+                    dive._soon(dive.ended(end, news, same, how))  # noqa: SLF001
 
 
 def _ignored(reply: bytes) -> bool:
@@ -524,13 +525,13 @@ class Dive:
         return (self.name(known or {"pane_id": pane}), asks.get("ask") or asks.get("prompt"),
                 bool(known and to and to != asks.get("fp")))
 
-    async def ended(self, end: asyncio.Future, news: str, same: int, *, settles: bool) -> None:
+    async def ended(self, end: asyncio.Future, news: str, same: int, how: str) -> None:
         """A request that changes something has ended: the model's prompt says so from now on,
         and the voice hears of one its step had stopped waiting for."""
         self.running.pop(end, None)
         self.past.append(["", news])
-        if settles:
-            self.settled[same] = news, len(self.spoken)
+        if how:
+            self.settled[same] = how, len(self.spoken)
         else:
             self.settled.pop(same, None)
         if self.looked:
@@ -563,17 +564,17 @@ class Dive:
         if self.by_hand or same not in self.settled:
             return ""
         if not (end := self.settled[same]):
-            return "the same still waits for the user's Allow"
-        news, before = end
+            return "this still waits for the user's Allow"
+        how, before = end
         said = " ".join(" ".join(words for _, words in self.spoken[before:]).split())
         quoted, heard = (f" {' '.join(''.join(c if c.isalnum() else ' ' for c in words).split())} "
                          for words in (self.again.casefold(), said.casefold()))
         if quoted.strip() and quoted in heard:
             return ""
-        return f"the same was settled before: {news}. " + (
-            f'Since then the user said: "{said[-500:]}". Only if that asks for it again, do it '
-            "with those words as the step's again" if said else
-            "The user has not spoken since, and it is theirs to ask for again")
+        return f"this was {how} before, and " + (
+            "goes again only if the user has since asked for it: then give this step their words "
+            f'for that as `again`. They said: "{said[-300:]}"' if said else
+            "the user has not spoken since")
 
     def standing(self) -> str:
         """What was said and done last, and what waits for the user's Allow."""
@@ -744,7 +745,7 @@ class Dive:
             return {"status": "stopped" if why else "ok", "steps_done": done,
                     # Let through and done by tmux-rc: 0 after a send means it did not go.
                     "requests_done": saved,
-                    **({"reason": str(why)[:300]} if why else {}),
+                    **({"reason": str(why)[:600]} if why else {}),
                     **({"next": "Choose from the screen as it is now, or take another way there",
                         "screen": self.screen} if isinstance(why, RefusedError) else {})}
 

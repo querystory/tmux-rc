@@ -636,7 +636,7 @@ def test_what_became_of_a_dives_request_goes_to_the_backend_and_the_voice():
     async def go():
         end = asyncio.get_running_loop().create_future()
         made.late.add(end)
-        await made.ended(end, "Done: send for docs", 1, settles=True)
+        await made.ended(end, "Done: send for docs", 1, "done")
     asyncio.run(go())
     told, spoken = s.ws.sent
     assert told["session"]["delegation"]["responses"]["instructions"].endswith(
@@ -656,6 +656,12 @@ def test_a_dives_backend_has_what_was_said_and_done_in_order():
 
     async def go():
         s = G.Session(Wire(), Browser(), Watcher(), meter, made)
+        phone = s.browser.send_json
+
+        async def taken(message):  # slow or not, words count from when they were said
+            assert "Press the" in made.spoken[0][1]
+            await phone(message)
+        s.browser.send_json = taken
 
         async def hear(*events):
             s.ws.events = [*events, {"type": "session.closed"}]

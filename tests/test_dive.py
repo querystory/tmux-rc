@@ -192,7 +192,7 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
     assert not cards
     assert through.shown == ["Merge PR #7"]
     # Once: the same words again, from a button, are the button's, if the user has spoken since.
-    assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 409
+    assert "done before" in send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).text
     through.dive.heard("User", "again", new=True)
     through.dive.again = "again"
     assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 403
@@ -216,9 +216,9 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
 
 def test_one_order_makes_a_thing_once_and_may_read_or_press_a_key_again():
     send, _ = through(answer=True)
-    for path, body, twice in (("/api/windows", {"session": "work"}, 409),
+    for path, body, twice in (("/api/windows", {"session": "work"}, 403),
                               ("/api/side-by-side/r1/0", {}, 200),
-                              ("/api/side-by-side/r1/commit", {}, 409),
+                              ("/api/side-by-side/r1/commit", {}, 403),
                               ("/api/launchers/models", {"agent": "codex"}, 200),
                               ("/api/panes/%1/send", {"keys": "Down", "literal": False}, 200)):
         assert [send("POST", path, json=body).status_code for _ in "12"] == [200, twice]
@@ -294,14 +294,16 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                 if keys != "1":  # done or cancelled, that is that until the user asks again
                     again = partial(client.post, "/api/panes/%1/send",
                                     json={"keys": keys, "question": "7"})
-                    assert "has not spoken since" in (await again()).json()["detail"]
+                    assert "cancelled before" in (await again()).text or ok
+                    assert events[-1][1]["result"].endswith("the user has not spoken since")
                     dive.heard("User", "Okay.", new=True)
                     for dive.again in ("", "merge it", "Oka"):  # their words, and from since
-                        assert 'the user said: "Okay."' in (await again()).json()["detail"]
+                        assert (await again()).status_code == 403
+                        assert events[-1][1]["result"].endswith('They said: "Okay."')
                     dive.past.pop()
                     shown = dive.past.copy()
                     dive.past.clear()  # out of the prompt, it still stands
-                    assert (await again()).status_code == 409
+                    assert (await again()).status_code == 403
                     assert not dive.cards
                     dive.past.extend(shown)
     asyncio.run(go())
@@ -313,7 +315,7 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     # In order, each after the words that asked for it.
     assert screens[-1] == "\n".join(f"User: merge it\n{line}" for line in said)
     kept = [fields for kind, fields in events if kind == "request"
-            and "to" in fields and "settled before" not in fields["result"]]
+            and "to" in fields and " before, and " not in fields["result"]]
     assert [(r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
         ("dive", "docs", "1", "nothing was sent: docs no longer asks that"),
         ("dive", "docs", "Yes, merge", "done"),

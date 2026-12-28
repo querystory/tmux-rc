@@ -94,7 +94,7 @@ async def main():
         home = await d.run([{"do": "click", "ref": row, "again": "Ship it."}])
         assert "tapped Cancel" in home["reason"]
         again = await d.run([{"do": "click", "ref": row}])
-        assert "the same was settled" in again["reason"], again  # not asked for since
+        assert "cancelled before" in again["reason"], again  # not asked for since
         # A button's message is not the box's, even one Dive has typed there word for word.
         await click(d, "link", "refunds")
         for _ in range(2):
