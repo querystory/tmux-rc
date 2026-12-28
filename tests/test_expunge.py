@@ -2,7 +2,6 @@
 guess. Every config dir here is a temp dir: never the real ~/.claude or ~/.codex."""
 import json
 import os
-import shutil
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from openbus import accounts, expunge, server, stale, tmux, watcher
 from openbus.expunge import Empty, Refused, Session
+from tests.helpers import jsonl
 
 A, B = "0f0f0f0f-1111-4222-8333-444444444444", "0e0e0e0e-5555-4666-8777-888888888888"
 CODEX_SCREEN = f"› \n  gpt-5.5 high · ~/src/example-org/api · {A}\n"
@@ -27,10 +27,6 @@ def files(root: Path) -> set[str]:
 
 def session(harness: str, root: Path) -> Session:
     return Session(harness, A, root, root.parent / "ah" / "index" / harness, 1, "1")
-
-
-def jsonl(path, rows):
-    path.write_text("".join(json.dumps(r) + "\n" for r in rows))
 
 
 @pytest.fixture
@@ -392,7 +388,7 @@ def test_a_failed_expunge_still_drops_the_summaries_and_says_it_failed(
     def unreadable(*_a):
         raise PermissionError("no")
     monkeypatch.setattr(*((expunge, "_drop_lines") if broken == "the session's files"
-                          else (stale, "_save")), unreadable)
+                          else (stale.scratch, "save")), unreadable)
     r = TestClient(server.app).post("/api/panes/%251/expunge", json=CONFIRM)
     assert r.status_code == 500 and "failed partway" in r.json()["detail"]
     assert not (claude / f"projects/-src-api/{A}.jsonl").exists()
@@ -417,22 +413,16 @@ def test_a_killed_window_leaves_the_next_state_at_once(monkeypatch):
     assert [p["pane_id"] for p in state["panes"]] == ["%2"] and "%1" in w._force_parse
 
 
-def test_kill_window_names_exactly_the_panes_it_killed(monkeypatch, tmp_path):
-    """On a throwaway server (-S): the guard and the listing run in the kill's own command."""
-    if not shutil.which("tmux"):
-        pytest.skip("tmux is not installed")
-    socket = str(tmp_path / "kill.sock")
-
-    def run(args):
-        return subprocess.check_output(["tmux", "-f", "/dev/null", "-S", socket, *args], text=True)
-    monkeypatch.setattr(tmux, "_run", run)
+def test_kill_window_names_exactly_the_panes_it_killed(fresh_socket):
+    """On a throwaway server: the guard and the listing run in the kill's own command."""
+    fresh_socket()
     fmt = ["-P", "-F", "#{pane_id} #{pane_pid}"]
-    target = tuple(run(["new-session", "-d", "-x", "80", "-y", "20", *fmt, "sh"]).split())
-    split = tuple(run(["split-window", "-t", target[0], *fmt, "sh"]).split())
-    other = run(["new-window", "-d", *fmt, "sh"]).split()[0]
+    target = tuple(tmux.run("new-session", "-d", "-x", "80", "-y", "20", *fmt, "sh").split())
+    split = tuple(tmux.run("split-window", "-t", target[0], *fmt, "sh").split())
+    other = tmux.run("new-window", "-d", *fmt, "sh").split()[0]
     assert tmux.kill_window(target[0], "1") == []  # another process owns it now: kept
     assert sorted(tmux.kill_window(target[0], target[1])) == sorted([target, split])
-    assert run(["list-panes", "-a", "-F", "#{pane_id}"]).split() == [other]
+    assert tmux.run("list-panes", "-a", "-F", "#{pane_id}") == other
     tmux.kill_window(other)  # its last window: the throwaway server exits with it
 
 
