@@ -97,14 +97,16 @@ def gemini_reads_agents(path: Path) -> None:
     path.write_text(json.dumps(settings, indent=2) + "\n")
 
 
-def gemini_names() -> list:
-    """Gemini CLI's context.fileName as a list: empty when unset, ["?"] when unreadable."""
+def gemini_names() -> list | None:
+    """Gemini CLI's context.fileName, cleaned as Gemini cleans it; None when unreadable."""
     try:
         names = (load(GEMINI / "settings.json").get("context") or {}).get("fileName") or []
     except (ValueError, AttributeError, OSError):
-        names = ["?"]
-    names = [names] if isinstance(names, str) else names if isinstance(names, list) else ["?"]
-    return [os.path.normpath(str(n).strip()) for n in names if str(n).strip()]  # as Gemini does
+        return None
+    names = [names] if isinstance(names, str) else names
+    if not isinstance(names, list):
+        return None
+    return [os.path.normpath(n) for n in (str(n).replace("\ufeff", "").strip() for n in names) if n]
 
 
 def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
@@ -115,19 +117,23 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
              "omp": home / ".omp/agent/AGENTS.md", "freehand": hook_dir("freehand") / "AGENTS.md",
              "gemini": GEMINI / "AGENTS.md", "agy": GEMINI / "AGENTS.md"}
     todo = [] if SHARED.is_file() else [(SHARED, "create", lambda p: p.write_text(STARTER))]
-    names = gemini_names() if shutil.which("gemini") else []
+    gemini = shutil.which("gemini")
+    names = gemini_names() if gemini else []
+    memory = None if names is None else GEMINI / (names or ["GEMINI.md"])[0]
     for path in dict.fromkeys(p for cli, p in paths.items() if shutil.which(cli)):
         if path.is_symlink() or path.exists():
             if path.resolve() != SHARED.resolve():
                 todo.append((path, f"move what it says into {SHARED}, delete it, rerun", None))
-        elif path != GEMINI / "AGENTS.md" or names[:1] != ["AGENTS.md"]:  # Gemini's memory file
+        elif path != GEMINI / "AGENTS.md" or (memory and memory.resolve() != path.resolve()):
             todo.append((path, f"link to {SHARED}", lambda p: p.symlink_to(SHARED)))
     if shutil.which("claude"):
         todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
                  if not (f.exists() and IMPORT in f.read_text().split())]
-    if shutil.which("gemini") and "AGENTS.md" not in names[1:]:
+    if memory and memory.resolve() == SHARED.resolve():
+        todo.append((memory, "Gemini saves memories here, into every agent's rules: unlink", None))
+    if gemini and not (names and names[0] != "AGENTS.md" and "AGENTS.md" in names[1:]):
         todo.append((GEMINI / "settings.json", "context.fileName: GEMINI.md, then AGENTS.md",
-                     None if names else gemini_reads_agents))
+                     gemini_reads_agents if names == [] else None))
     return todo
 
 
@@ -195,9 +201,6 @@ def check() -> int:
               "signed in, docs/getting-started.md)")
     for path, what, how in instructions():
         print(f"optional: {path}: {what}{' (make link-instructions)' if how else ''}")
-    if (GEMINI / "GEMINI.md").resolve() == SHARED.resolve():
-        print(f"WARN     {GEMINI}/GEMINI.md is the shared file, so Gemini saves its memories into "
-              "every agent's rules: delete the link and run make link-instructions")
     for p in problems:
         print(f"MISSING  {p}")
     # Advice, not a missing setup step, so it fails nothing (docs/agent-setup.md, agy).

@@ -229,19 +229,30 @@ def test_link_instructions_never_overwrites_and_check_agrees(tmp_path):
     gemini = json.loads((tmp_path / ".gemini/settings.json").read_text())
     assert gemini["context"]["fileName"] == ["GEMINI.md", "AGENTS.md"]
     check = agent_hooks("check", tmp_path).stdout
-    assert "make link-instructions)" not in check and "GEMINI.md is the shared" in check
+    assert "make link-instructions)" not in check and "Gemini saves memories here" in check
     shared.unlink()
     assert "AGENTS.md: create (make" in agent_hooks("check", tmp_path).stdout
 
 
-@pytest.mark.parametrize("context", [None, {"fileName": "./AGENTS.md"}, {"fileName": 3},
-                                     {"fileName": [" ", "AGENTS.md"]}])
-def test_link_instructions_keeps_gemini_memories_out(tmp_path, context):
+GEMINI_CASES = [  # context.fileName, then: setup links AGENTS.md, an existing link is reported
+    (None, True, False), (["GEMINI.md", "AGENTS.md"], True, False), (3, False, False),
+    ("unreadable", False, False), ("./AGENTS.md", False, True), ([" ", "AGENTS.md"], False, True),
+    (["\ufeffAGENTS.md", "AGENTS.md"], False, True), (["../.gemini/AGENTS.md"], False, True)]
+
+
+@pytest.mark.parametrize(("names", "linked", "warns"), GEMINI_CASES)
+def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked, warns):
     executable(tmp_path / "bin/gemini", "#!/bin/sh\nexit 0\n")
-    (tmp_path / ".gemini").mkdir()
-    (tmp_path / ".gemini/settings.json").write_text(json.dumps({"context": context}))
+    settings, link = tmp_path / ".gemini/settings.json", tmp_path / ".gemini/AGENTS.md"
+    settings.parent.mkdir()
+    settings.write_text(json.dumps({"context": names and {"fileName": names}}))
+    if names == "unreadable":
+        settings.chmod(0)
     agent_hooks("link", tmp_path)
+    assert link.is_symlink() == linked
+    link.unlink(missing_ok=True)
+    link.symlink_to(tmp_path / ".config/agents/AGENTS.md")
     check = agent_hooks("check", tmp_path)
     assert "Traceback" not in check.stderr
-    assert ("settings.json: context.fileName" in check.stdout) == (context is not None)
-    assert (tmp_path / ".gemini/AGENTS.md").is_symlink() == (context in (None, {"fileName": 3}))
+    assert ("settings.json: context.fileName" in check.stdout) == (not linked)
+    assert ("Gemini saves memories here" in check.stdout) == warns
