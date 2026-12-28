@@ -316,6 +316,12 @@ def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):
     monkeypatch.setattr(transcript, "_TAIL", len(_line("and PR 7")) + 5)
     assert transcript.mentions(_pane("7"), SID, 418, GARDEN) is False  # long ago
     assert transcript.mentions(_pane("7"), SID, 7, GARDEN) is True
+    old = path.with_suffix("") / "subagents/agent-a.jsonl"
+    old.parent.mkdir(parents=True)
+    old.write_text(_line("PR 9"))
+    os.utime(old, (1, 1))
+    monkeypatch.setattr(transcript, "_FILES", 1)  # only the newest file
+    assert transcript.mentions(_pane("7"), SID, 9, GARDEN) is False
 
 
 def test_a_full_memory_of_missing_numbers_drops_only_the_oldest(homes, monkeypatch):
