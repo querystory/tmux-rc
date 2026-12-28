@@ -8,7 +8,7 @@ const TONES = { call: "call", ready: "ok", fix: "bad", wait: "wait", merging: "w
 const FILES = 8; // listed at once, the rest a tap away
 const KEPT_MS = 60000, FIRST_MS = 5000; // between two asks about a PR outside its page
 const ASK_MAX = 64; // links in one ask: GET /api/prs refuses more
-const ASK_MS = 30000; // an ask's wait: a loaded machine answers past the usual 8s, and the tunnel cuts at 60s
+const ASK_MS = 30000, LATE_MS = 8000; // an ask's wait: a loaded machine answers past the usual 8s, and the tunnel cuts at 60s
 
 export const span = (s) => s < 3600 ? `${Math.max(1, Math.floor(s / 60))} min` : s < 172800 ? `${Math.floor(s / 3600)} h` : `${Math.floor(s / 86400)} d`;
 const lines = ([added, removed]) => `<b class="pr-add">+${added}</b> <b class="pr-del">−${removed}</b>`;
@@ -155,7 +155,10 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   }
   async function ask(links) {
     if (links === asking) asking = null;
+    // Past the usual wait, a PR nothing is known of yet shows its clone's lines until the answer comes.
+    const late = setTimeout(() => { for (const key of links) { const had = known.get(key); if (had?.by === links && had.p === undefined) had.p = null; } repaint(); }, LATE_MS);
     const data = await request(`/api/prs?${links.map((l) => `of=${encodeURIComponent(l)}`).join("&")}`, {}, ASK_MS).catch(() => null);
+    clearTimeout(late);
     if (data) words = data.states;
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));
     const failed = !data || !!data.failed, done = data?.complete && !failed, due = new Set(); // a read that failed counts as one, whole or not

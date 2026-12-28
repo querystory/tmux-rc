@@ -141,6 +141,20 @@ test("a pane's PR row shows its lines once a failed ask is asked again on its ow
   }
 });
 
+test("a slow answer within the ask's wait is drawn without asking again, the clone's lines meanwhile", async (t) => {
+  globalThis.document ??= { hidden: false, addEventListener() {} };
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1798000000000 });
+  const link = "https://github.com/example-org/shop-api/pull/7", pr = { url: link, size: { code: [1, 0] } };
+  let asks = 0, shown;
+  const entries = setupPrEntries({ repaint: () => { shown = entries.at(link); }, request: (_, __, wait) => { asks++; // answers at 15s, or times out at its wait
+    return new Promise((done, fail) => { setTimeout(() => (wait > 15000 ? done({ prs: [pr], states: {}, complete: true }) : fail(new Error("timed out"))), Math.min(wait ?? 8000, 15000)); }); } });
+  const tick = async (ms) => { t.mock.timers.tick(ms); await new Promise(setImmediate); };
+  entries.at(link); await tick(0); await tick(8000);
+  assert.equal(shown, null); // past the usual wait: the clone's lines
+  await tick(7000);
+  assert.deepEqual([shown, asks], [pr, 1]);
+});
+
 test("an answer to an ask made before a forget doesn't overwrite the newer one", async () => {
   globalThis.document ??= { hidden: false, addEventListener() {} };
   const link = "https://github.com/example-org/shop-api/pull/7", pending = [];
