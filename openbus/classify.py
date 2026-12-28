@@ -273,13 +273,10 @@ def _host_tool(pane: Pane) -> str | None:
     tty = pane.tty if pane.current_command in SHELLS else None
     if (hosted and not group) or tty == "":  # unreadable: no evidence of what is in front
         return None
-    names = {p: program(p) for p in _members(pane.pid, *group, tty=tty)}
-    agents = {p: PROCESS_TOOLS[name] for p, name in names.items()
-              if name in (PROCESS_TOOLS if hosted else {"omp"})}
-    if len(set(agents.values())) > 1:  # keep the outermost: drop each one's own descendants
-        inner = {c for p in agents for c in processes(p) if c != p}
-        agents = {p: tool for p, tool in agents.items() if p not in inner}
-    tools = set(agents.values())
+    agents = {p: PROCESS_TOOLS[name] for p in _members(pane.pid, *group, tty=tty)
+              if (name := program(p)) in (PROCESS_TOOLS if hosted else {"omp"})}
+    inner = {c for p in agents for c in processes(p) if c != p}  # the outermost wins
+    tools = {tool for p, tool in agents.items() if p not in inner}
     return tools.pop() if len(tools) == 1 else None  # different agents side by side prove none
 
 
