@@ -1528,12 +1528,13 @@ def test_codex_key_notice_is_answered_by_its_key(monkeypatch):
             "options": ["Retry", "Fork"], "keys": ["r", "f"], **fields}}
     # No › composer, and a ■ error above it: the notice still waits on the user, by its key.
     # Earlier output naming another binding ("ctrl+r retry") takes nothing from it.
-    for shot in (screen, screen.replace("[visible screen]\n", "[visible screen]\nctrl+r retry\n"),
+    above = screen.replace("[visible screen]\x1f\n", "[visible screen]\x1f\nctrl+r retry\n")
+    assert "ctrl+r retry" in above
+    for shot in (screen, above,
                  screen.replace("r retry   f fork", "[r] Retry   [f] Fork"),  # bracketed
                  screen.replace("r retry   f fork", "r  retry   f  fork"),  # padded
                  screen.replace("r retry   f fork", ""),  # only "press R to continue"
-                 screen.replace("[visible screen]\n", "[visible screen]\nctrl+r retry\n")
-                 .replace("r retry   f fork", ""),  # both: the mention is above the notice
+                 above.replace("r retry   f fork", ""),  # both: the mention is above it
                  # an unrelated chord below: it names no action of the notice's
                  screen.replace("r retry   f fork", "alt+s board")):
         result = classify(_pane("codex"), shot, notice())
