@@ -577,11 +577,13 @@ async def _history(websocket, watcher, call, rec: dict, result: dict) -> None:
     """A line the phone keeps, unseen, for a reconnect to hand back (live_chat.restored):
     the tool, the pane as the prompt names it (two "tests" windows stay apart; a refused
     call by the pane it named), the outcome. A window the watcher does not hold goes by the
-    name the call gave it, else its id. Whether Enter went is on the delivery's own row."""
+    name the call gave or asked for, else its id. Whether Enter went is on the delivery's
+    own row."""
     digest, pane = watcher.digest(), rec.get("pane_id") or _pane_arg(call)
     d = next((d for d in digest if d["pane_id"] == pane), None)
-    where = _pane_name(d, digest) if d else (
-        result.get("pane") or result.get("window") or rec.get("detail") or pane)
+    asked = (call.args if isinstance(call.args, dict) else {}).get("name")
+    where = _pane_name(d, digest) if d else (result.get("pane") or result.get("window") or pane
+                                             or str(asked or "") or rec.get("detail") or "")
     text = " ".join(filter(None, (call.name, where))) + f": {result['status']}"
     await websocket.send_json({"type": "tool",  # a model-made name may not encode as UTF-8
                                "text": text.encode(errors="replace").decode()})

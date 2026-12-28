@@ -401,6 +401,9 @@ def test_restored_text_is_bounded_to_its_tail():
     asyncio.run(s.restore([{"role": "user", "text": "x" * C.RESTORED_CHARS},
                            {"role": "model", "text": "end?"}]))
     assert "(earlier turns omitted)" in s._restored and s._restored.count("x") < C.RESTORED_CHARS
+    long, _ = C.restored([{"role": "model", "text": "x" * C.RESTORED_CHARS + " Reopen it?"},
+                          {"role": "user", "text": "yes"}])
+    assert 'Assistant: "xxx' in long and 'Reopen it?"\nUser: "yes"' in long  # its recent tail
     alone, _ = C.restored([{"role": "user", "text": "x" * 2 * C.RESTORED_CHARS}])
     assert '\nUser: "xxx' in alone and 'xxx"\n' in alone  # its tail, still labelled and quoted
 

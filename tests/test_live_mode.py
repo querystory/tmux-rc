@@ -395,6 +395,7 @@ def test_open_pane_by_name_offers_candidates_rather_than_guess(
     assert result["status"] == status  # and a button for each candidate
     assert [c["pane_id"] for c in result.get("candidates", [])] == candidates
     assert [m["pane_id"] for m in ws.sent] == candidates
+    assert ws.tools == [f"open_pane {name}: {status}"]  # what it asked for, for a reconnect
 
 
 class _Taps(_WS):
