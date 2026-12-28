@@ -418,20 +418,30 @@ def test_many_panes_changing_at_once_send_one_hint():
     """After a restart every pane is parsed afresh, so a call reconnected then saw all of them
     change at once; a hint each ended it with GPT-Live's too_many_pending_appends. A pane
     that needs the user leads, whole notices follow while they fit, and the rest is counted."""
-    async def hints(digest):
+    gone = "[tmux update] Pane %1 is no longer present."
+
+    def pane(i, size=1, **more):
+        return {"pane_id": f"%{i}", "label": "x" * size, **more}
+
+    async def hints(*digest, fail=False):
         s = session()
         s.watcher.digest = lambda: digest
+        if fail:  # a failed send is sent again by the next update
+            send, s.ws.send = s.ws.send, None
+            with pytest.raises(TypeError):
+                await s.send_context("[tmux update] something")
+            s.ws.send = send
         await s.send_context("[tmux update] something")
-        return [e["content"] for e in s.ws.sent if e["type"] == "session.thinking.append"]
+        return [e["content"].split("\n\n") for e in s.ws.sent
+                if e["type"] == "session.thinking.append"]
 
-    [hint] = asyncio.run(hints([{"pane_id": "%2", "label": "a"}, {"pane_id": "%3", "label": "b"}]))
-    assert hint == ('[tmux update] ## "a" (id=%2) — unknown\n\n[tmux update] ## "b" (id=%3) — '
-                    "unknown\n\n[tmux update] Pane %1 is no longer present.")
-    [hint] = asyncio.run(hints([{"pane_id": f"%{i}", "label": f"o{i}" + "x" * 600 * (i == 41),
-                                 "activity": "waiting", "needs_you": i == 41}
-                                for i in range(2, 42)]))
-    first, count = hint.split("\n\n")  # a long first notice is cut, never the count
-    assert len(hint.encode()) <= 480 and first.startswith('[tmux update] ## "o41')
+    assert asyncio.run(hints(pane(2), pane(3), fail=True)) == [[
+        '[tmux update] ## "x" (id=%2) — unknown', '[tmux update] ## "x" (id=%3) — unknown', gone]]
+    [[long, closed]] = asyncio.run(hints(pane(2, 600)))  # all of it fits: nothing counted
+    assert len(long.encode()) == 400 and closed == gone
+    [[urgent, closed, count]] = asyncio.run(hints(pane(3, 600), pane(2, needs_you=True)))
+    assert "(id=%2)" in urgent and closed == gone and count == "[tmux update] 1 more panes changed."
+    [[_, count]] = asyncio.run(hints(*[pane(i, 600) for i in range(2, 42)]))
     assert count == "[tmux update] 40 more panes changed."
 
 

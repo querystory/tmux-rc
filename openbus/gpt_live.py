@@ -310,9 +310,11 @@ class Session:
         news = [h for pane, h in hints.items() if self.pane_hints.get(pane) != h] + [
             f"[tmux update] Pane {pane} is no longer present."
             for pane in self.pane_hints.keys() - hints.keys()]
+        notes = [n.encode(errors="ignore")[:400].decode(errors="ignore") for n in news]
+        room = 480 if len("\n\n".join(notes).encode()) <= 480 else 440  # 40 for the count
         text, left = "", 0
-        for note in (n.encode(errors="ignore")[:400].decode(errors="ignore") for n in news):
-            if len(f"{text}\n\n{note}".encode()) > 440:  # leaves room for the count
+        for note in notes:
+            if len(f"{text}\n\n{note}".encode()) > room:
                 left += 1
             else:
                 text = f"{text}\n\n{note}".lstrip()
