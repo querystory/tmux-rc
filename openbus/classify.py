@@ -1585,15 +1585,11 @@ def classify(  # noqa: PLR0913
             and result.get("activity") in ("idle", "unknown", None)):
         result["activity"] = "running"
     blocked = result.get("activity") == "quota_blocked"  # its ask already dropped
-    claude, listed = result.get("tool") == "claude", result.pop("offers", None)
-    offers = screen_offers(listed, text, reply if claude else None)
+    claude = result.get("tool") == "claude"
+    offers = screen_offers(result.pop("offers", None), text, reply if claude else None)
     ran = _ran(offers, text) if claude else []
-    # What the turn handed over is done, or the agent has written past it: nothing waits on it.
-    past = bool(claude and reply and not offers and result.get("waiting_on") != "external"
-                and screen_offers(listed, text))
-    if (past or (ran == offers and ran)) and not result.get("question") \
-            and result.get("activity") == "waiting":
-        result["activity"] = "idle"
+    if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
+        result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them
         result.pop("waiting_on", None)
     if offers := [] if blocked else [o for o in offers if o not in ran]:
         result["offers"] = list(dict.fromkeys(_from_reply(offer, reply) for offer in offers))

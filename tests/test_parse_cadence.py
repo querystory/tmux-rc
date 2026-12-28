@@ -654,7 +654,8 @@ def test_failed_parse_keeps_a_question_missing_mid_repaint(monkeypatch):
     pane = _Pane(current_command="node")
     w._forced_this_tick = set()
     assert w._tick_pane(pane)["question"] == ask
-    frame[0] = frame[0].replace(" Allow the kiln to fire?\n", "")
+    frame[0] = frame[0].replace(f"{said}\n\n Allow the kiln to fire?\n", f"{said}\n\n")
+    assert "● Allow the kiln to fire?" in frame[0]
     w._forced_this_tick = set()
     assert w._tick_pane(pane)["question"] == ask
 

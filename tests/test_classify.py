@@ -1230,9 +1230,9 @@ def test_a_reread_sent_for_another_reason_still_drops_a_superseded_ask():
 ])
 def test_an_offer_is_read_from_the_last_message(newest, kept):
     """An offer counts from the last message's own rows, not an older message or a notice
-    below it; a pane that waited only on an offer written past is idle."""
+    below it."""
     ask = "Paint it blue? Say if you'd rather have green."
-    offering = {"tool": "claude", "activity": "waiting", "waiting_on": "user", "offers": ["green"]}
+    offering = {"tool": "claude", "activity": "idle", "offers": ["green"]}
     screen = _kiln_screen(ask, newest, 'Agent "green" completed')
     result = classify(_pane("claude"), screen, lambda *_: dict(offering), reply=newest)
     assert result.get("offers", []) == kept
