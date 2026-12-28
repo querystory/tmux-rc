@@ -240,9 +240,9 @@ export function setupPrs({ searching, repaint, showMoves, licon, picker, entries
     asking = true;
     const n = ++asks;
     try { data = keep(await request("/api/prs")); reads = n; entries.states(data.states); failed = false; } catch { failed = true; } finally { asking = false; }
+    timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS); // before the painting, whose `hits` asks when none is due
     showMoves(() => { render(); repaint(); })();
     if (again) { again = false; return refresh(); }
-    timer = setTimeout(refresh, data?.complete || failed ? POLL_MS : FIRST_MS);
   }
   document.addEventListener("visibilitychange", refresh);
   const redraw = () => { showMoves.forget(2); render(); }; // the reader's own sort or fold
