@@ -21,17 +21,13 @@ syntax-check the modules).
 """
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
 
-TERMINAL_JS = Path(__file__).resolve().parent.parent / "web" / "terminal.js"
+from tests.helpers import node
 
-pytestmark = pytest.mark.skipif(
-    shutil.which("node") is None, reason="node is required to exercise web/terminal.js"
-)
+TERMINAL_JS = Path(__file__).resolve().parent.parent / "web" / "terminal.js"
 
 # Each case pairs a name with a capture. ESC is written as \x1b so the file stays
 # ASCII-clean (embedding raw control bytes makes tools read the file as binary).
@@ -93,6 +89,7 @@ for (const [name, text] of Object.entries(cases)) {
       allBalanced: lines.every(balanced),
       noRawNewline: lines.every((l) => !l.includes("\n")),
       noNewAttrs: lines.every((l) => attrs(l).every((a) => wholeAttrs.has(a))),
+      lines,
       hrefs: lines.flatMap((l) => [...l.matchAll(/href="([^"]*)"/g)].map((m) => m[1])),
     };
   }
@@ -106,15 +103,7 @@ def rendered(tmp_path_factory):
     """Render every case through the real module once; assert per-property below."""
     probe = tmp_path_factory.mktemp("probe") / "probe.mjs"
     probe.write_text(_PROBE)
-    res = subprocess.run(
-        ["node", str(probe), str(TERMINAL_JS), json.dumps(CASES)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,  # the assert below reports node's stderr on failure
-    )
-    assert res.returncode == 0, f"probe failed:\n{res.stderr}"
-    return json.loads(res.stdout)
+    return json.loads(node(probe, TERMINAL_JS, json.dumps(CASES)))
 
 
 @pytest.mark.parametrize("name", sorted(CASES))
@@ -160,28 +149,11 @@ def test_wrapped_url_anchors_every_fragment_to_the_same_href(rendered):
     assert "\n" not in hrefs[0]
 
 
-def test_markdown_link_shows_label_only():
+def test_markdown_link_shows_label_only(rendered):
     """The label-only rendering must survive the split (OSC 8 arrives as markdown)."""
-    probe_src = (
-        # same data: URL import as the main probe, for the same portability reason
-        'const src = await (await import("node:fs/promises"))'
-        '.readFile(process.argv[1], "utf8");'
-        'const { renderCaptureLines } = await import('
-        '"data:text/javascript;base64," + Buffer.from(src).toString("base64"));'
-        "process.stdout.write(JSON.stringify("
-        'renderCaptureLines("see [PR #7](https://x.io/pr/7) done\\ntail", {})));'
-    )
-    res = subprocess.run(
-        ["node", "--input-type=module", "-e", probe_src, str(TERMINAL_JS)],
-        capture_output=True,
-        text=True,
-        timeout=60,
-        check=False,  # the assert below reports node's stderr on failure
-    )
-    assert res.returncode == 0, res.stderr
-    lines = json.loads(res.stdout)
+    lines = rendered["markdown_link"]["plain"]["lines"]
     assert len(lines) == 2
     assert 'href="https://x.io/pr/7"' in lines[0]
     assert ">PR #7</a>" in lines[0]
     assert "](https://x.io/pr/7)" not in lines[0], "the URL must stay hidden"
-    assert lines[1] == "tail"
+    assert lines[1] == "next line"
