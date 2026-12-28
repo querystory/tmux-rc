@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import openbus.server as S
 import openbus.tmux as T
 from openbus import agents
+from tests.helpers import executable
 
 PATH = "/tmux-path-for-tests"
 # The known agents the host below has installed: each follows a configured list, by default.
@@ -42,9 +43,7 @@ def test_more_agents_lists_the_missing_and_drops_their_launchers():
 
 
 def test_a_launcher_by_its_own_path_stays(monkeypatch, tmp_path):
-    exe = tmp_path / "codex"
-    exe.write_text("#!/bin/sh\n")
-    exe.chmod(0o755)
+    exe = executable(tmp_path / "codex", "#!/bin/sh\n")
     mine = {"label": "Mine", "command": str(exe), "icon": "codex"}
     monkeypatch.setenv("TMUXRC_LAUNCHERS", json.dumps([mine]))
     got = TestClient(S.app).get("/api/launchers").json()
@@ -145,13 +144,14 @@ def test_a_configured_launcher_stays_even_if_it_matches_a_default(monkeypatch):
     assert "codex" in got["launchers"][0]["unavailable"]
 
 
-def test_an_agent_on_the_daemons_path_alone_is_missing(monkeypatch):
-    """Its pane would get tmux's PATH, so Try another agent offers it."""
+def test_an_agent_no_pane_would_find_is_missing(monkeypatch):
+    """In the daemon's virtualenv, say: its pane would not get that folder, so only Try
+    another agent offers it."""
     monkeypatch.setattr(S.shutil, "which",
                         lambda c, path=None: c if path is None or c in ("npm", "node") else None)
     got = TestClient(S.app).get("/api/launchers").json()
     assert "codex" in [m["name"] for m in got["more"]]
-    assert "Codex" in [e["label"] for e in got["launchers"]]  # a session that has it still runs it
+    assert "Codex" not in [e["label"] for e in got["launchers"]]
 
 
 def test_single_pane_mode_offers_no_install(monkeypatch):

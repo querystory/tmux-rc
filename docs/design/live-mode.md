@@ -45,7 +45,38 @@ in both directions; audio messages carry their playback rate, and the server req
 40 ms microphone batches. Muting the mobile mic disables the capture track but keeps
 silent audio flowing, so the Live clock and backend speech continue. There is no VAD
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
-timestamps provide display-only gap grouping; overlapping fragments never run tools.
+timestamps group captions for display, and never run tools. GPT-Live sends no event when
+the user talks over its voice, and its docs leave the queued audio to the client, so each
+caption of the user's words tells the phone the user is speaking, and the phone drops the
+voice queued to start more than 0.3 s past what it is playing: the backlog a stall leaves,
+which it otherwise played out after the user said stop. The cut is by a chunk's start, so a
+chunk that starts inside the 0.3 s plays whole, and the voice can run on by up to 0.3 s plus
+that chunk's length; cutting mid-chunk would buy a few tenths of a second for more code. With no backlog nothing is dropped, so a
+caption that is not the user talking over it (a late one, or a pane hint GPT-Live has
+captioned as the user's words) costs nothing; while the phone is muted it is ignored.
+
+A caption comes only once the words are transcribed, so the phone also listens for itself
+(`web/m/bargein.js`). Its echo-cancelled mic counts as the user talking when a 20 ms frame is
+well above both the room's noise floor and the share of Live's own voice that comes back
+through the speaker. The echo share is learned while the user is silent and Live's
+voice is sounding, against that voice in 20 ms pieces. Below the
+loudness that counts as talking, the floor rises only while the user and Live are both
+silent. A loud frame nudges it up slowly too, by a thousandth of the gap each frame: always
+between interruptions (the first word spoken over Live included), and mid-interruption only
+for a level that stays steady; and a level that has held Live stopped for 10 s while swinging
+far less than speech does from syllable to pause becomes the floor at once. So a fan that
+starts mid-call becomes the room. A fixed loudness bar was tried and
+dropped: it never heard a quiet speaker. The first such frame ducks Live; a quarter second
+more stops everything playing. The reply that was cut keeps streaming in, because GPT-Live
+never stops sending and marks no end of a response, so it is dropped for as long as the user
+talks. Voice after a pause in it may be the answer: that is held, and plays whole once the mic
+hears the user stop. With no pause, playing resumes 1.5 s after the user finishes or mutes. And because GPT-Live does not
+talk over a speaking user, whatever it sends once the mic has listened 4 s past the stop plays
+even if the mic still hears sound, so a noise mistaken for talking cannot silence Live for longer.
+What is held is capped at 2 s of audio and dropped past it, and nothing held or paused
+survives a stall of the mic longer than 2 s; after a shorter one, what was held within the
+cap plays once the mic hears the user stop. A cough only ducks Live for a moment,
+and a muted phone hears nothing. The caption path stays as a backup.
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every
@@ -608,10 +639,9 @@ pane idle for two days over the window titled "acmelinux codex installation", an
 named it only by its tmux address, so nothing on it said which window that was. The card
 now names the pane as the list row does (title, tool and session chip, "example-app · codex in
 example-app"), and Open lets the user look before answering. It used to lead with the window
-number and append the tmux address, but the phone shows the number only in a row's small
-print and the address nowhere, so leading with them read as jargon on the one surface
+number and append the tmux address, but the phone's rows show neither, so leading with them read as jargon on the one surface
 where the user must recognise the target; the address now goes only to the audit record. The window number comes back only to tell two otherwise
-identical panes apart, since nothing else on their rows differs. Opening does not answer
+identical panes apart, on the card, their list rows and the Send sheet alike. Opening does not answer
 the card: it stays pending on the chat bubble until Send or Cancel, since looking is the
 point and a card that resolved on navigation would force a choice before the look.
 

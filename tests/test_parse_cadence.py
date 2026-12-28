@@ -23,8 +23,41 @@ class _Pane:
         self.fit = ""  # never fitted (openbus/fit.py)
 
 
-def needs_you(state):  # the phone's needsYou (web/m/pane-model.js)
-    return state.get("activity") == "waiting" and state.get("waiting_on") != "external"
+def _tick(w, pane, forced=False):
+    """One pane tick, `forced` as input from the phone forces a read: its card."""
+    w._forced_this_tick = {pane.id} if forced else set()
+    return w._tick_pane(pane)
+
+
+def _reads_as(monkeypatch, **card):
+    """classify() reads every pane as an idle one with `card`'s fields, looked up at each read."""
+    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
+        "pane_id": pane.id, "label": pane.label, "activity": "idle", "events": [], **card})
+
+
+def _unread(prev_activity):
+    """What classify() returns when the model call failed."""
+    return {"activity": prev_activity or "unknown", "tool": "unknown",
+            "events": [], "parse_ok": False}
+
+
+def _reads_then_fails(monkeypatch, calls, *cards):
+    """classify() answers `cards` in turn, then fails. Returns the cards left, to add to."""
+    left = list(cards)
+
+    def classify(pane, text, prev_activity=None, **_kw):
+        calls["n"] += 1
+        return dict(left.pop(0)) if left else _unread(prev_activity)
+
+    monkeypatch.setattr(W, "classify", classify)
+    return left
+
+
+def _lists(monkeypatch, *panes):
+    """tmux lists `panes`, the first of them active: for a full tick."""
+    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
+    monkeypatch.setattr(W.tmux, "list_panes", lambda: list(panes))
+    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: panes[0].id)
 
 
 def _harness(monkeypatch, frame_holder):
@@ -50,8 +83,7 @@ def test_states_carry_session_identity(monkeypatch):
     w, _ = _harness(monkeypatch, frame)
     pane = _Pane()
     for _ in range(2):  # parse path first, then the cached (unchanged-screen) path
-        w._forced_this_tick = set()
-        s = w._tick_pane(pane)
+        s = _tick(w, pane)
         assert (s["session"], s["window_index"], s["window_name"], s["session_active"]) \
             == ("work", "0", "work", True)
 
@@ -68,16 +100,14 @@ def test_transcript_model_wins_over_the_screens(monkeypatch):
     monkeypatch.setattr(W.transcript, "model", lambda pane, text: ran[0])
     pane = _Pane()
     for _ in range(2):  # parse tick, then a cached (unchanged) tick
-        w._forced_this_tick = set()
-        assert w._tick_pane(pane)["model"] == "Opus 5.5"
+        assert _tick(w, pane)["model"] == "Opus 5.5"
     ran[0] = "Fable 5.2"  # a later reply under /model: the screen needn't move for it
     w._forced_this_tick = set()
     before = Watcher._deck_fp([{**w._state[pane.id], "model": "Opus 5.5"}])
     assert w._tick_pane(pane)["model"] == "Fable 5.2"
     assert Watcher._deck_fp([w._state[pane.id]]) != before  # the phone is told
     frame[0], ran[0] = "> another prompt", None  # no transcript: the screen's read, if any
-    w._forced_this_tick = set()
-    assert "model" not in w._tick_pane(pane)
+    assert "model" not in _tick(w, pane)
 
 
 def test_refined_label_survives_idle_ticks(monkeypatch):
@@ -85,45 +115,35 @@ def test_refined_label_survives_idle_ticks(monkeypatch):
     # tick must NOT revert it to the tmux label. A tmux-side RENAME still wins.
     frame = ["$ x"]
     w, _ = _harness(monkeypatch, frame)
-    monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
-        "activity": "idle", "events": [], "tool": "shell",
-        "label": "agent-name", "tmux_label": pane.label})  # as classify.py emits
     pane = _Pane()
+    _reads_as(monkeypatch, tool="shell", label="agent-name",
+              tmux_label=pane.label)  # as classify.py emits
     for _ in range(2):  # parse tick, then a cached (unchanged) tick
-        w._forced_this_tick = set()
-        assert w._tick_pane(pane)["label"] == "agent-name"
-    w._forced_this_tick = set()
-    assert w._tick_pane(_Pane(label="renamed"))["label"] == "renamed"
+        assert _tick(w, pane)["label"] == "agent-name"
+    assert _tick(w, _Pane(label="renamed"))["label"] == "renamed"
 
 
 def test_explicit_title_wins_over_inferred_name_on_parse_cache_and_rename(monkeypatch):
     w, _ = _harness(monkeypatch, ["Webhook Retry Queue · GPT-6-Astra medium"])
-    monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
-        "activity": "idle", "events": [], "tool": "codex",
-        "session": "Webhook Retry Queue",
-        "label": "Webhook Retry Queue", "tmux_label": pane.label})
     pane = _Pane(label="shop-api-0:17")
+    _reads_as(monkeypatch, tool="codex", session="Webhook Retry Queue",
+              label="Webhook Retry Queue", tmux_label=pane.label)
     pane.display_title = "Working | shop-api | docs/order-sync"
     for _ in range(2):
-        w._forced_this_tick = set()
-        state = w._tick_pane(pane)
+        state = _tick(w, pane)
         assert state["title"] == pane.display_title
     pane.label = "renamed:17"
-    w._forced_this_tick = set()
-    renamed = w._tick_pane(pane)
+    renamed = _tick(w, pane)
     assert renamed["title"] == pane.display_title
     assert renamed["label"] == "renamed:17"
 
 
 def test_codex_title_matching_tmux_label_is_still_a_conversation_name(monkeypatch):
     w, _ = _harness(monkeypatch, ["work · GPT-6-Astra medium"])
-    monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
-        "activity": "idle", "events": [], "tool": "codex", "session": pane.label,
-        "label": pane.label, "tmux_label": pane.label})
     pane = _Pane()
+    _reads_as(monkeypatch, tool="codex", session=pane.label, tmux_label=pane.label)
     pane.display_title = None
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["title"] == "work"
+    assert _tick(w, pane)["title"] == "work"
 
 
 @pytest.mark.parametrize("initial_title", [None, "Set title"])
@@ -133,17 +153,13 @@ def test_bootstrap_title_survives_cached_ticks_but_explicit_title_wins(
     monkeypatch, initial_title, initial_tool, replacement,
 ):
     w, _ = _harness(monkeypatch, ["unchanged idle screen"])
-    monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
-        "pane_id": pane.id, "label": pane.label, "tool": "codex",
-        "activity": "idle", "events": []})
+    _reads_as(monkeypatch, tool="codex")
     pane = _Pane()
     pane.display_title = initial_title
     pane.pid = "100"
     w._birth[pane.id] = pane.pid
     w._boot[pane.id] = {"name": "Fix search", "summary": "Worked on search", "tool": initial_tool}
-    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
-    monkeypatch.setattr(W.tmux, "list_panes", lambda: [pane])
-    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: pane.id)
+    _lists(monkeypatch, pane)
     w._tick()
     assert w.states[0]["title"] == (initial_title or "Fix search")
     pane.display_title = None
@@ -153,17 +169,13 @@ def test_bootstrap_title_survives_cached_ticks_but_explicit_title_wins(
     # Even the full tick (which merges bootstrap again) must not resurrect the
     # old conversation name after an explicit tool change.
     pane.display_title = None
-    monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
-        "pane_id": pane.id, "label": pane.label, "tool": replacement,
-        "activity": "idle", "events": []})
+    _reads_as(monkeypatch, tool=replacement)
     assert w.states[0]["session_summary"] == "Worked on search"
     w._force_parse.add(pane.id)
     w._tick()
     assert w.states[0]["title"] is None
     assert w.states[0]["session_summary"] is None  # the old program's story, gone with it
-    monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
-        "pane_id": pane.id, "label": pane.label, "tool": "codex",
-        "activity": "idle", "events": []})
+    _reads_as(monkeypatch, tool="codex")
     w._force_parse.add(pane.id)
     w._tick()
     assert w.states[0]["title"] is None
@@ -171,12 +183,10 @@ def test_bootstrap_title_survives_cached_ticks_but_explicit_title_wins(
 
 def test_bootstrap_title_survives_fresh_parse_before_outer_tick_merge(monkeypatch):
     w, _ = _harness(monkeypatch, ["conversation output"])
-    monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
-        "activity": "idle", "tool": "codex", "events": [], "label": pane.label})
+    _reads_as(monkeypatch, tool="codex")
     pane = _Pane()
     pane.display_title = None
-    w._forced_this_tick = set()
-    state = w._tick_pane(pane)
+    state = _tick(w, pane)
     state.update(bootstrap_title="Fix search", bootstrap_tool="codex")
     w._forced_this_tick = {pane.id}
     # Startup/new-pane progressive publication happens before the outer bootstrap
@@ -193,8 +203,7 @@ def test_semantic_title_survives_omission_but_new_name_and_tool_win(monkeypatch)
     pane.display_title = None
 
     def parse():
-        w._forced_this_tick = {pane.id}
-        return w._tick_pane(pane)["title"]
+        return _tick(w, pane, forced=True)["title"]
 
     assert parse() == "Fix search"
     parsed.pop("session")
@@ -228,12 +237,10 @@ def test_unowned_semantic_title_is_not_assigned_to_a_replacement(
         "activity": "idle", "events": [], "label": pane.label, **parsed})
     pane = _Pane()
     pane.display_title = None
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["title"] == "Old conversation"
+    assert _tick(w, pane)["title"] == "Old conversation"
     parsed.clear()
     parsed["tool"] = replacement
-    w._forced_this_tick = {pane.id}
-    assert w._tick_pane(pane)["title"] is None
+    assert _tick(w, pane, forced=True)["title"] is None
 
 
 @pytest.mark.parametrize("tool_fields", [{}, {"tool": None}, {"tool": "unknown"}])
@@ -271,12 +278,8 @@ def test_initial_shell_bootstrap_does_not_name_the_shell_from_agent_history(monk
     pane = _Pane()
     pane.pid, pane.display_title = "100", None
     w._birth[pane.id] = pane.pid
-    monkeypatch.setattr(W, "classify", lambda pane, text, **kw: {
-        "pane_id": pane.id, "label": pane.label, "tool": "shell",
-        "activity": "idle", "events": []})
-    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
-    monkeypatch.setattr(W.tmux, "list_panes", lambda: [pane])
-    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: pane.id)
+    _reads_as(monkeypatch, tool="shell")
+    _lists(monkeypatch, pane)
     w._tick()
     monkeypatch.setattr(W, "backing_off", lambda: False)
     monkeypatch.setattr(W.tmux, "capture_pane", lambda *a, **kw: "old conversation\nuser@host:~$ ")
@@ -300,8 +303,7 @@ def test_unchanged_screen_parses_once(monkeypatch):
     w, calls = _harness(monkeypatch, frame)
     pane = _Pane()
     for _ in range(50):  # 50 ticks, identical frame — a pane sitting idle
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     assert calls["n"] == 1, "an unchanged screen must never re-parse (no heartbeat)"
 
 
@@ -312,16 +314,14 @@ def test_reply_landing_after_the_screen_settled_reparses_once(monkeypatch):
     pane = _Pane()
     for i in range(6):
         reply[0] = "Run this:\n```\nmake check\n```" if i >= 2 else None
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     assert calls["n"] == 2
     # A restored card (no parse yet this run) takes the first reply it sees as the one
     # it was parsed with, so a later one still re-parses.
     w._parsed_reply.clear()
     for r in ("first", "first", "second"):
         reply[0] = r
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     assert calls["n"] == 3
 
 
@@ -341,25 +341,21 @@ def test_an_ask_whose_agent_moved_on_reparses_with_its_new_turn(monkeypatch):
     pane = _Pane()
     for turn in ("s.jsonl:10", "s.jsonl:10", "s.jsonl:20", "s.jsonl:20"):
         said[0] = turn
-        w._forced_this_tick = set()
-        assert w._tick_pane(pane)["turn"] == turn
+        assert _tick(w, pane)["turn"] == turn
     assert calls["n"] == 2
     # A turn whose parse keeps failing retires like a screen: no call past the retries.
     monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: (
         classify(pane, text) and {"activity": "unknown", "parse_ok": False, "events": []}))
     said[0] = "s.jsonl:25"
     for _ in range(W.PARSE_RETRIES + 3):
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     assert calls["n"] == 2 + W.PARSE_RETRIES
     monkeypatch.setattr(W, "classify", classify)
     calls["n"] = 2
     activity[0], said[0] = "idle", "s.jsonl:30"
-    w._forced_this_tick = {pane.id}
-    w._tick_pane(pane)
+    _tick(w, pane, forced=True)
     said[0] = "s.jsonl:40"
-    w._forced_this_tick = set()
-    w._tick_pane(pane)
+    _tick(w, pane)
     assert calls["n"] == 3
 
 
@@ -372,33 +368,27 @@ def test_a_reflow_keeps_a_screen_s_turn(monkeypatch):
     w, calls = _harness(monkeypatch, frame)
     monkeypatch.setattr(W.transcript, "turn", lambda _pane, _text: None)
     pane = _Pane()
-    w._forced_this_tick = set()
-    turn = w._tick_pane(pane)["turn"]
+    turn = _tick(w, pane)["turn"]
     frame[0] = f"$ make\nRun ls?\n{vs} 1. Yes\n 2. No"
-    w._forced_this_tick = {pane.id}
-    assert w._tick_pane(pane)["turn"] == turn and calls["n"] == 2
+    assert _tick(w, pane, forced=True)["turn"] == turn and calls["n"] == 2
     monkeypatch.setattr(W, "CARD_VERSION", -1)
     restarted, _ = _harness(monkeypatch, frame)
     restarted._forced_this_tick = set()
     assert restarted._tick_pane(pane)["turn"] == turn
     for changed in ("Run l s?", "Run ls 20s?"):  # however alike: not a reflow
         frame[0] = f"$ make\nRun ls?\n{vs} 1. Yes\n 2. No".replace("Run ls?", changed)
-        w._forced_this_tick = {pane.id}
-        assert w._tick_pane(pane)["turn"] != turn
+        assert _tick(w, pane, forced=True)["turn"] != turn
 
 
 def test_content_change_reparses(monkeypatch):
     frame = ["$ idle prompt"]
     w, calls = _harness(monkeypatch, frame)
     pane = _Pane()
-    w._forced_this_tick = set()
-    w._tick_pane(pane)  # parse 1
+    _tick(w, pane)  # parse 1
     for _ in range(10):
-        w._forced_this_tick = set()
-        w._tick_pane(pane)  # no change
+        _tick(w, pane)  # no change
     frame[0] = "$ ls\nfile.txt"                          # real content change
-    w._forced_this_tick = set()
-    w._tick_pane(pane)  # parse 2
+    _tick(w, pane)  # parse 2
     assert calls["n"] == 2
 
 
@@ -411,8 +401,7 @@ def test_slow_drift_reparses_against_last_parse(monkeypatch):
     pane = _Pane()
     for i in range(5):
         frame[0] = f"line {i}"
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     assert calls["n"] == 5
 
 
@@ -422,10 +411,8 @@ def test_forced_reparse_ignores_unchanged(monkeypatch):
     frame = ["question? > "]
     w, calls = _harness(monkeypatch, frame)
     pane = _Pane()
-    w._forced_this_tick = set()
-    w._tick_pane(pane)  # parse 1
-    w._forced_this_tick = {pane.id}
-    w._tick_pane(pane)  # forced -> parse 2
+    _tick(w, pane)  # parse 1
+    _tick(w, pane, forced=True)  # forced -> parse 2
     assert calls["n"] == 2
 
 
@@ -439,8 +426,7 @@ def test_a_pane_never_read_stays_pending(monkeypatch):
         "activity": "idle", "tool": "claude", "events": [], "parse_ok": oks.pop(0)})
     stamps = []
     for _ in range(4):
-        w._forced_this_tick = {"%1"}
-        stamps.append(w._tick_pane(_Pane()).get("parsed_at"))
+        stamps.append(_tick(w, _Pane(), forced=True).get("parsed_at"))
     assert stamps[:2] == [None, None], "failed first reads leave the card pending"
     assert stamps[2] and stamps[3], "once read, a later failure keeps it read"
 
@@ -450,8 +436,7 @@ def test_a_first_read_given_up_on_stops_pending(monkeypatch):
     """Copilot: a screen that exhausts its retries is retired unread and never re-parsed
     while it stays the same, so leaving parsed_at unset would spin "Summarizing…" forever."""
     w, _ = _harness(monkeypatch, ["agent finished · done 10:28 PM"])
-    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
-        "activity": "idle", "tool": "claude", "events": [], "parse_ok": False})
+    _reads_as(monkeypatch, tool="claude", parse_ok=False)
     stamps = [w._tick_pane(_Pane()).get("parsed_at") for _ in range(W.PARSE_RETRIES + 1)]
     assert stamps[:W.PARSE_RETRIES - 1] == [None] * (W.PARSE_RETRIES - 1), "still retrying: pending"
     assert stamps[-2] and stamps[-1], "retired: the card stops spinning and stays so"
@@ -469,22 +454,19 @@ def test_failed_parse_retries_the_same_screen_instead_of_retiring_it(monkeypatch
     def flaky(pane, text, prev_activity=None, **_kw):
         calls["n"] += 1
         got = outcomes.pop(0) if outcomes else {"activity": "idle", "events": [], "tool": "claude"}
-        if got is None:  # what classify() returns when the model call failed
-            return {"activity": prev_activity or "unknown", "tool": "unknown",
-                    "events": [], "parse_ok": False}
+        if got is None:
+            return _unread(prev_activity)
         return dict(got, label=pane.label)
 
     monkeypatch.setattr(W, "classify", flaky)
     pane = _Pane()
     for _ in range(3):
-        w._forced_this_tick = set()
-        state = w._tick_pane(pane)
+        state = _tick(w, pane)
     assert calls["n"] == 3, "each failure must leave the screen unread for the next tick"
     assert state["activity"] == "idle", "the parse that finally succeeded must win"
     # And once it HAS been read, the screen is retired again: no heartbeat re-parse.
     for _ in range(10):
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     assert calls["n"] == 3
     assert "parse_ok" not in state, "internal flag must not reach the UI"
 
@@ -497,20 +479,13 @@ def test_repeated_failures_dont_restart_the_pane_clocks(monkeypatch):
     pane never aged out of "Recent" for as long as it lasted."""
     frame = ["agent finished · done 10:28 PM"]  # an agent TUI: no bare shell prompt
     w, calls = _harness(monkeypatch, frame)
-
-    def always_fails(pane, text, prev_activity=None, **_kw):
-        calls["n"] += 1
-        return {"activity": prev_activity or "unknown", "tool": "unknown",
-                "events": [], "parse_ok": False}
-
-    monkeypatch.setattr(W, "classify", always_fails)
+    _reads_then_fails(monkeypatch, calls)
     now = [1000.0]
     monkeypatch.setattr(W.time, "time", lambda: now[0])
     pane = _Pane()
     since = []
     for _ in range(6):
-        w._forced_this_tick = set()
-        since.append(w._tick_pane(pane)["state_since"])
+        since.append(_tick(w, pane)["state_since"])
         now[0] += 10.0
     # Retried, but BOUNDED: a screen that reliably breaks the parse is retired after
     # PARSE_RETRIES rather than re-sent every tick forever (Copilot, round 5).
@@ -534,20 +509,17 @@ def test_service_backoff_does_not_spend_the_pane_budget(monkeypatch):
     def refused(pane, text, prev_activity=None, **_kw):
         calls["n"] += 1
         if braked["on"]:
-            return {"activity": prev_activity or "unknown", "tool": "unknown",
-                    "events": [], "parse_ok": False}
+            return _unread(prev_activity)
         return {"activity": "idle", "events": [], "tool": "claude", "label": pane.label}
 
     monkeypatch.setattr(W, "classify", refused)
     pane = _Pane()
     for _ in range(3 * W.PARSE_RETRIES):  # far past the per-pane budget
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     assert "%1" not in w._parse_fails, "a refused call is not this pane's failure"
     assert "%1" not in w._prev_fp, "the screen stays unread through the outage"
     braked["on"] = False
-    w._forced_this_tick = set()
-    state = w._tick_pane(pane)
+    state = _tick(w, pane)
     assert state["activity"] == "idle", "first tick after the brake lifts re-parses"
     assert w._prev_fp.get("%1"), "and that read retires the screen"
 
@@ -558,21 +530,13 @@ def test_a_new_screen_clears_the_failure_budget(monkeypatch):
     session."""
     frame = ["screen one"]
     w, calls = _harness(monkeypatch, frame)
-
-    def always_fails(pane, text, prev_activity=None, **_kw):
-        calls["n"] += 1
-        return {"activity": prev_activity or "unknown", "tool": "unknown",
-                "events": [], "parse_ok": False}
-
-    monkeypatch.setattr(W, "classify", always_fails)
+    _reads_then_fails(monkeypatch, calls)
     pane = _Pane()
     for _ in range(W.PARSE_RETRIES - 1):  # change the screen MID-budget, not after it
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     frame[0] = "screen two — genuinely different content"
     for _ in range(5):
-        w._forced_this_tick = set()
-        w._tick_pane(pane)
+        _tick(w, pane)
     assert calls["n"] == 2 * W.PARSE_RETRIES - 1, "a new screen earns a FULL new budget"
 
 
@@ -588,8 +552,7 @@ def test_no_llm_shell_prompt_retires_the_screen(monkeypatch):
     w = Watcher(target=None, use_llm=False)
     pane = _Pane()
     for _ in range(5):
-        w._forced_this_tick = set()
-        state = w._tick_pane(pane)
+        state = _tick(w, pane)
     assert state["activity"] == "idle"
     assert len(w.snapshots["%1"]) == 1, "an unchanged shell prompt is ONE snapshot"
 
@@ -606,28 +569,17 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     good = {"activity": "waiting", "waiting_on": "user", "tool": "claude", "events": [],
             "headline": "Asking to proceed",
             "question": {"answer_style": "menu", "prompt": "Proceed?", "options": ["Yes", "No"]}}
-    seq = [good]
-
-    def then_fails(pane, text, prev_activity=None, **_kw):
-        calls["n"] += 1
-        if seq:
-            return dict(seq.pop(0))
-        return {"activity": prev_activity or "unknown", "tool": "unknown",
-                "events": [], "parse_ok": False}
-
-    monkeypatch.setattr(W, "classify", then_fails)
+    seq = _reads_then_fails(monkeypatch, calls, good)
     now = [1000.0]
     monkeypatch.setattr(W.time, "time", lambda: now[0])
     pane = _Pane(current_command="node")
-    w._forced_this_tick = set()
-    first = w._tick_pane(pane)
+    first = _tick(w, pane)
     assert first["state_since"] == 1000.0
     # A REAL content change (trailing whitespace is stripped by the fingerprint), so the
     # pane re-parses — and that parse fails.
     now[0] = 1050.0
     frame[0] = "? Do you want to proceed?  1. Yes  2. No  3. Later"
-    w._forced_this_tick = set()
-    state = w._tick_pane(pane)
+    state = _tick(w, pane)
     assert state["question"] == good["question"], "the answer affordance must survive"
     assert state["waiting_on"] == "user" and state["activity"] == "waiting"
     assert state["headline"] == good["headline"] and state["tool"] == "claude"
@@ -641,21 +593,18 @@ def test_failed_parse_keeps_the_whole_card_not_just_the_activity(monkeypatch):
     frame[0] = "? Use the browser too?  1. Yes  2. No"
     for _ in range(W.PARSE_RETRIES):
         assert state["question"] == good["question"]
-        w._forced_this_tick = set()
-        state = w._tick_pane(pane)
+        state = _tick(w, pane)
     assert state["question"] is None and state["waiting_on"] is None
     assert state["activity"] == "unknown" and state["headline"] == good["headline"]
     assert state["state_since"] == 1100.0
     # Cached tick after retirement keeps that timestamp; if the same ask later returns,
     # its new wait starts fresh instead of reusing the retired ask's 1000.0 clock.
     now[0] = 1150.0
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["state_since"] == 1100.0
+    assert _tick(w, pane)["state_since"] == 1100.0
     now[0] = 1200.0
     seq.append(good)
     frame[0] = "? Do you want to proceed?  1. Yes  2. No"
-    w._forced_this_tick = set()
-    returned = w._tick_pane(pane)
+    returned = _tick(w, pane)
     assert returned["question"] == good["question"]
     assert returned["state_since"] == 1200.0
 
@@ -679,26 +628,22 @@ def test_failed_parse_keeps_an_open_codex_turn_running(monkeypatch):
     failed = seq[-1]
     monkeypatch.setattr(W, "classify", lambda *_a, **_kw: dict(seq.pop(0) if seq else failed))
     pane = _Pane(current_command="node")
-    w._forced_this_tick = set()
-    assert w._tick_pane(pane)["activity"] == "idle"
+    assert _tick(w, pane)["activity"] == "idle"
     live[0] = True
     frame[0] = "• Yes. I'll do that next.\n› Ask Codex to do anything"
-    w._forced_this_tick = set()
-    state = w._tick_pane(pane)
+    state = _tick(w, pane)
     assert state["activity"] == "running" and state["headline"] == "Done"
     assert w._state_key[pane.id][0] == "running", "the fallback's activity keys the clock"
     assert pane.id not in w._prev_fp, "the unread screen is still retried"
     for text in ("Run it?  1. Yes  2. No", "Run it?  1. Yes  2. No  3. Later"):
         frame[0] = text
-        w._forced_this_tick = set()
-        state = w._tick_pane(pane)
+        state = _tick(w, pane)
     assert state["activity"] == "waiting" and state["question"] == ask
     # Answered: its words gone through every retry, the question retires and the open
     # turn is running, not unknown.
     frame[0] = "• Running it now.\n› Ask Codex to do anything"
     for _ in range(W.PARSE_RETRIES + 1):
-        w._forced_this_tick = set()
-        state = w._tick_pane(pane)
+        state = _tick(w, pane)
     assert state["question"] is None and state["activity"] == "running"
 
 
@@ -716,8 +661,7 @@ def test_failed_parse_still_publishes_the_links_it_read(monkeypatch):
     pane = _Pane(current_command="node")
     for text in ("Working", "Open this link to sign in", "Open this link to sign in now"):
         frame[0] = text
-        w._forced_this_tick = set()
-        state = w._tick_pane(pane)
+        state = _tick(w, pane)
         assert state["headline"] == "Working", "the rest of the card is kept whole"
         links = [{k: v for k, v in x.items() if k != "seen"} for x in state.get("links") or []]
         assert links == ([] if text == "Working" else [link])  # stamped when first shown
@@ -735,8 +679,7 @@ def test_failed_parse_never_restores_the_last_cards_offers(monkeypatch):
     pane = _Pane(current_command="node")
     for text, offers in (("Done merge 415", ["merge 415"]), ("Done\n> merge 415", None)):
         frame[0] = text
-        w._forced_this_tick = set()
-        state = w._tick_pane(pane)
+        state = _tick(w, pane)
         assert state["headline"] == "Done" and state.get("offers") == offers
 
 
@@ -752,32 +695,8 @@ def test_an_unreparsed_screen_still_holds_offers_to_itself(monkeypatch):
     pane = _Pane(current_command="node")
     for duration, offers in (("10s", ["! timeout 10s make deploy"]), ("20s", None)):
         frame[0] = screen.format(duration)
-        w._forced_this_tick = set()
-        assert w._tick_pane(pane).get("offers") == offers
+        assert _tick(w, pane).get("offers") == offers
     assert calls["n"] == 1, "the second screen was not reparsed"
-
-
-def test_failed_forced_reparse_still_advances_parsed_at(monkeypatch):
-    """The phone stops spinning an answered control when `parsed_at` advances. A forced
-    reparse that FAILS still has to move it, or the control spins forever."""
-    frame = ["? Proceed?"]
-    w, calls = _harness(monkeypatch, frame)
-    seq = [{"activity": "waiting", "waiting_on": "user", "tool": "claude", "events": [],
-            "question": {"prompt": "Proceed?"}}]
-
-    def then_fails(pane, text, prev_activity=None, **_kw):
-        calls["n"] += 1
-        if seq:
-            return dict(seq.pop(0))
-        return {"activity": prev_activity or "unknown", "tool": "unknown",
-                "events": [], "parse_ok": False}
-
-    monkeypatch.setattr(W, "classify", then_fails)
-    pane = _Pane(current_command="node")
-    w._forced_this_tick = set()
-    first = w._tick_pane(pane)["parsed_at"]
-    w._forced_this_tick = {"%1"}  # phone sent input; screen unchanged
-    assert w._tick_pane(pane)["parsed_at"] > first
 
 
 def test_failed_forced_reparse_still_retries(monkeypatch):
@@ -787,28 +706,20 @@ def test_failed_forced_reparse_still_retries(monkeypatch):
     SET it on failure was not enough: the stale matching value kept `changed` False, so
     the retry never came and the answered question sat on the card until the screen
     moved on its own. That is the same stuck-card failure this PR exists to fix, reached
-    by the path the user actually notices. The failure has to CLEAR the mark."""
+    by the path the user actually notices. The failure has to CLEAR the mark.
+
+    It also has to move `parsed_at`, which is what stops the phone's spinner on an answered
+    control."""
     frame = ["? Proceed?"]
     w, calls = _harness(monkeypatch, frame)
-    seq = [{"activity": "waiting", "waiting_on": "user", "tool": "claude", "events": [],
-            "question": {"prompt": "Proceed?"}}]
-
-    def then_fails(pane, text, prev_activity=None, **_kw):
-        calls["n"] += 1
-        if seq:
-            return dict(seq.pop(0))
-        return {"activity": prev_activity or "unknown", "tool": "unknown",
-                "events": [], "parse_ok": False}
-
-    monkeypatch.setattr(W, "classify", then_fails)
+    _reads_then_fails(monkeypatch, calls, {
+        "activity": "waiting", "waiting_on": "user", "tool": "claude", "events": [],
+        "question": {"prompt": "Proceed?"}})
     pane = _Pane(current_command="node")
-    w._forced_this_tick = set()
-    w._tick_pane(pane)                      # 1: succeeds, retires the screen
-    w._forced_this_tick = {"%1"}
-    w._tick_pane(pane)                      # 2: forced reparse on the SAME screen, fails
-    assert calls["n"] == 2
-    w._forced_this_tick = set()             # 3: an ordinary tick must pick it back up
-    state = w._tick_pane(pane)
+    first = _tick(w, pane)["parsed_at"]  # 1: succeeds, retires the screen
+    forced = _tick(w, pane, forced=True)  # 2: forced reparse on the SAME screen, fails
+    assert calls["n"] == 2 and forced["parsed_at"] > first
+    state = _tick(w, pane)
     assert calls["n"] == 3, "a failed forced reparse must leave the screen unread"
     assert state["question"] == {"prompt": "Proceed?"}, "and the card stays answerable"
 
@@ -817,8 +728,7 @@ def test_a_links_first_seen_stamp_is_the_watchers_not_the_models(monkeypatch):
     frame = ["Open this link"]
     w, _calls = _harness(monkeypatch, frame)
     link = {"href": "https://example.com/report", "text": "Report", "seen": 1}
-    monkeypatch.setattr(W, "classify", lambda *_a, **_kw: {
-        "activity": "idle", "tool": "claude", "events": [], "links": [dict(link)]})
+    _reads_as(monkeypatch, tool="claude", links=[link])
     [shown] = w._tick_pane(_Pane(current_command="node"))["links"]
     assert shown["seen"] > 1
 
@@ -830,8 +740,7 @@ def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_p
     from pathlib import Path
 
     w, _calls = _harness(monkeypatch, ["$ idle prompt"])
-    monkeypatch.setattr(W, "classify", lambda pane, text, **_kw: {
-        "activity": "idle", "events": [], "label": pane.label, "tool": "claude"})
+    _reads_as(monkeypatch, tool="claude")
     sessions_dir = tmp_path / "claude/sessions"
     sessions_dir.mkdir(parents=True)
     old_tty = tmp_path / "tty"
@@ -847,9 +756,7 @@ def test_watcher_tick_scans_claude_sessions_once_across_panes(monkeypatch, tmp_p
         p.cwd = "/x"
         p.secret = False
         panes.append(p)
-    monkeypatch.setattr(W.tmux, "server_running", lambda: True)
-    monkeypatch.setattr(W.tmux, "list_panes", lambda: panes)
-    monkeypatch.setattr(W.tmux, "active_pane_id", lambda: "%1")
+    _lists(monkeypatch, *panes)
     scans, read_lookups, stale_lookups = [], [], []
     real_scandir = os.scandir
     real_claude = W.transcript.claude_session

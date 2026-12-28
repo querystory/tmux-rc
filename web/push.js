@@ -4,6 +4,10 @@ function decodeKey(value) {
   return Uint8Array.from(raw, (char) => char.charCodeAt(0));
 }
 
+const post = (action, body) => fetch(`/api/push/${action}`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+});
+
 // The bell's one state, from the browser's permission and subscription and the endpoint the daemon acked.
 const pushState = (permission, subscription, saved) => !subscription ? "Off"
   : permission !== "granted" ? "Orphaned" : saved === subscription.endpoint ? "On" : "NeedsRepair";
@@ -44,16 +48,12 @@ export async function setupPush(button, announce = () => {}, bell = "") {
     registration = await navigator.serviceWorker.ready;
   } catch {
     button.title = "Notifications unavailable";
-    button.disabled = true;
     return;
   }
   let subscription, saved = null; // saved: the endpoint the daemon last acknowledged
   const state = () => pushState(Notification.permission, subscription, saved);
   const save = async (held) => {
-    const response = await fetch("/api/push/subscribe", {
-      method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(held.toJSON()),
-    }).catch(() => null);
+    const response = await post("subscribe", held).catch(() => null);
     saved = response?.ok ? held.endpoint : null;
     return !!saved;
   };
@@ -81,10 +81,7 @@ export async function setupPush(button, announce = () => {}, bell = "") {
     let held = subscription; // the tap acts on its own copy: a refresh may land meanwhile
     try {
       if (state() === "On") {
-        const response = await fetch("/api/push/unsubscribe", {
-          method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ endpoint: held.endpoint }),
-        });
+        const response = await post("unsubscribe", { endpoint: held.endpoint });
         if (!response.ok) throw new Error("Could not turn off notifications");
         saved = null; // the daemon has dropped it, even if the browser fails to below
         await held.unsubscribe();
