@@ -73,7 +73,7 @@ export function setupDive({ stage, licon, send, stop }) {
   stage.addEventListener("pointerdown", (e) => {
     if (!size || e.target.closest("button, .dive-ask")) return;
     stage.setPointerCapture(e.pointerId); fingers.set(e.pointerId, local(e));
-    start = fingers.size === 1 ? { ...local(e), on: under(e), way: null } : null; gap = fingers.size === 2 && spread();
+    start = fingers.size === 1 ? { ...local(e), on: { ...under(e), n: drawn }, way: null } : null; gap = fingers.size === 2 && spread();
   });
   stage.addEventListener("pointermove", (e) => {
     const was = fingers.get(e.pointerId), now = local(e), b = box();
@@ -91,7 +91,7 @@ export function setupDive({ stage, licon, send, stop }) {
   });
   const lift = (e) => {
     if (!fingers.delete(e.pointerId)) return;
-    if (start && !start.way && e.type === "pointerup") send({ action: "dive_hand", n: drawn, ...start.on });
+    if (start && !start.way && e.type === "pointerup") send({ action: "dive_hand", ...start.on });
     start = null; gap = false;
   };
   stage.addEventListener("pointerup", lift); stage.addEventListener("pointercancel", lift);

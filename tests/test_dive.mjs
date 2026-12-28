@@ -30,17 +30,18 @@ async function dived(api) {
   await page.getByText("Dive", { exact: true }).click();
   await page.waitForFunction(() => /Listening/.test(document.querySelector("#voice-status").textContent));
   const say = (message) => daemon.send(JSON.stringify(message));
-  say({ type: "dive_frame", n: 7, jpeg: await page.evaluate(() => { const c = new OffscreenCanvas(1120, 700); c.getContext("2d").fillRect(0, 0, 9, 9); return c.convertToBlob({ type: "image/jpeg" }).then((b) => b.arrayBuffer()).then((b) => btoa(String.fromCharCode(...new Uint8Array(b)))); }) });
+  const frame = { type: "dive_frame", n: 7, jpeg: await page.evaluate(() => { const c = new OffscreenCanvas(1120, 700); c.getContext("2d").fillRect(0, 0, 9, 9); return c.convertToBlob({ type: "image/jpeg" }).then((b) => b.arrayBuffer()).then((b) => btoa(String.fromCharCode(...new Uint8Array(b)))); }) };
+  say(frame);
   await page.waitForFunction(() => document.querySelector("#dive canvas").width === 1120);
   const told = async (action, n = 1) => { // once it has all come over the socket
     for (let i = 0; i < 50 && sent.filter((m) => m.action === action).length < n; i++) await page.waitForTimeout(50);
     return sent.filter((m) => m.action === action);
   };
-  return { page, say, told };
+  return { page, say, told, frame };
 }
 
 demoTest("a phone sees where Dive acts, answers its card, takes over with a finger, and stops it", async (api) => {
-  const { page, say, told } = await dived(api);
+  const { page, say, told, frame } = await dived(api);
   assert.equal((await told("dive_seen")).length, 1); // so the next picture may come
   assert.ok(await page.locator("#voice-dialog #launch-kind").isHidden()); // the picture gets its room
   say({ type: "dive_at", x: 1000, y: 600, press: true });
@@ -66,7 +67,11 @@ demoTest("a phone sees where Dive acts, answers its card, takes over with a fing
   assert.deepEqual(await told("dive_answer"), [{ action: "dive_answer", id: "a", ok: false }]);
   assert.ok(await page.locator(".dive-ask").isHidden());
 
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.mouse.down();
+  say({ ...frame, n: 8 }); // drawn while the finger is down
+  await told("dive_seen", 2);
+  await page.mouse.up();
   const [tap] = await told("dive_hand");
   assert.ok(Math.abs(tap.x - (1120 - 220)) < 30, JSON.stringify(tap)); // the zoomed view's middle, not the picture's
   assert.equal(tap.by, undefined);

@@ -56,7 +56,7 @@ class Recorder:
         self.t0 = time.monotonic()
         self._files: dict = {}
         self._queue: queue.Queue = queue.Queue()
-        self._overflowed = False
+        self._stopped = False
         self._picture, self._room = ("", ""), PICTURES_BYTES  # the last kept, and its name
         self._pictures = 0
         self.thread = threading.Thread(target=self._drain, name="live-record", daemon=True)
@@ -86,6 +86,7 @@ class Recorder:
             except Exception:  # best-effort: whatever failed, the session goes on
                 logger.warning("[live] recording to %s failed; stopped", self.folder,
                                exc_info=True)
+                self._stopped = True  # at once: nothing more is taken while the files close
                 break
         self._finish()
 
@@ -105,7 +106,7 @@ class Recorder:
         if self._queue.qsize() < BACKLOG:
             self._queue.put(fn)
         else:
-            self._overflowed = True
+            self._stopped = True
             logger.warning("[live] recording to %s fell behind the disk; stopped", self.folder)
             self._queue.put(None)
 
@@ -131,7 +132,7 @@ class Recorder:
         self._line("events.jsonl", kind=kind, **fields)
 
     def on(self) -> bool:
-        return self.thread.is_alive() and not self._overflowed
+        return self.thread.is_alive() and not self._stopped
 
     def picture(self, jpeg: str) -> str | None:
         """Keep a picture the user was shown (base64); its file's name, or None if not kept. A
@@ -167,7 +168,7 @@ class Recorder:
     def close(self) -> None:
         """Finish the files once the queued writes are done, without waiting for them."""
         self._put(None)
-        self._overflowed = True  # nothing after the end
+        self._stopped = True  # nothing after the end
 
 
 def _prune(base: Path) -> None:

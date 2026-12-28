@@ -174,17 +174,16 @@ async def main():
         d.rec.event = lambda kind, /, **fields: kept.append([kind, fields])
         await d._run(d.ui, '''document.body.insertAdjacentHTML("beforeend", `<div id="signs"
             style="position: fixed; inset: 0 auto auto 0; z-index: 99"><input type="password"
-            aria-label="Pass"><input data-private aria-label="Code"></div>`)''')
-        for field in ("Pass", "Code"):
-            await d.run([{"do": "type", "ref": await at(d, f'field "{field}"'), "text": "hunter2"}])
-        await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"), "text": "zz"}])
+            aria-label="Pass"><input data-private aria-label="Code">
+            <input aria-label="Plain"></div>`)''')
+        for field, text in (("Pass", "hunter2"), ("Code", "hunter2"), ("Plain", "zz")):
+            await d.run([{"do": "type", "ref": await at(d, f'field "{field}"'), "text": text}])
         assert "hunter2" not in json.dumps(kept) + d.screen
         assert [(e["step"]["text"], e["result"]) for kind, e in kept if kind == "step"] == [
             ("(not kept)", "ok"), ("(not kept)", "ok"), ("zz", "ok")]
         assert await d._run(d.ui, '''getComputedStyle(document.querySelector("[data-private]"))
             .webkitTextSecurity''') == "disc"
         await d._run(d.ui, 'document.getElementById("signs").remove()')
-        await d.run([{"do": "type", "ref": await at(d, "field", "Find a session"), "text": ""}])
         # A list that reorders between the look and the click: the row now holds another.
         row = await at(d, "link", "terraform plan review")
         await d._run(d.ui, '''(() => { const a = [...document.querySelectorAll("a")].find((e) =>

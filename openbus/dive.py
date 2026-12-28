@@ -856,7 +856,7 @@ class Dive:
         if not (0 <= x <= WIDTH and 0 <= y <= HEIGHT):
             return
         page, shot, on = self.at, None if by else self.rec.picture(
-            dict(self.frames).get(data.get("n"), "")), None
+            next((jpeg for n, jpeg in self.frames if n == data.get("n")), "")), None
         # Between two steps, never inside one: a tap while a message is typed would move it.
         with suppress(StepError):  # a page still loading misses a tap; the call goes on
             async with self.hands:

@@ -61,7 +61,7 @@ doctor:
 
 # A recorded voice call as a timeline, what the user said was wrong first: the last one, or CALL=<folder>.
 live-call:
-	@uv run python -m openbus.live_record $(CALL)
+	@uv run python -m openbus.live_record $(if $(CALL),"$(CALL)")
 
 # Hosts that restrict unprivileged user namespaces (Ubuntu 23.10+) kill the thumbnail
 # browser's sandbox at launch; this profile lets that one binary have it back (needs sudo).
