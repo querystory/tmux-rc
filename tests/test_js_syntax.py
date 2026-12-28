@@ -8,11 +8,9 @@ vm.SourceTextModule parses with node's ESM grammar, the one that matters, and on
 node process checks every file.
 """
 
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
+from tests.helpers import node
 
 WEB = Path(__file__).resolve().parent.parent / "web"
 
@@ -25,12 +23,8 @@ for (const f of process.argv.slice(1)) {
 }"""
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_modules_parse_as_esm():
     names = ["terminal.js", "push.js", "live-close.js", "live-chat.js", "sw.js", "m/app.js",
              "m/overscroll.js", "m/drag-dismiss.js", "m/keys.js", "m/composer.js", "m/live.js",
              "m/resample.js", "m/pane-model.js"]
-    res = subprocess.run(
-        ["node", "--experimental-vm-modules", "--no-warnings", "-e", CHECK,
-         *(str(WEB / n) for n in names)], capture_output=True, text=True, timeout=60)
-    assert res.returncode == 0, res.stderr
+    node("--experimental-vm-modules", "--no-warnings", "-e", CHECK, *(WEB / n for n in names))

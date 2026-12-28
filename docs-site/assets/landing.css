@@ -6,7 +6,6 @@
   --ink:#202c25;
   --muted:#5e7165;
   --accent:#16734a;
-  --green:#16734a;
   --wash:#e9f3ed;
   --code:#21573d;
   --accent-hover:#105e3c;
@@ -20,7 +19,6 @@
   --ink:#edf2ef;
   --muted:#a1ada6;
   --accent:#83ddb3;
-  --green:#83ddb3;
   --wash:#193c2c;
   --code:#bdebd4;
   --accent-hover:#a4e8c9
@@ -46,8 +44,7 @@ a:hover {
   text-decoration:underline
 }
 /* A link inside prose is told apart by more than its colour; chrome links stay bare. */
-p a,
-figcaption a {
+p a {
   text-decoration:underline;
   text-underline-offset:2px
 }
@@ -62,8 +59,16 @@ button:focus-visible,a:focus-visible {
   outline:2px solid var(--accent);
   outline-offset:5px
 }
-button[hidden],[hidden] {
+[hidden] {
   display:none!important
+}
+/* Every icon is line art in its text's colour. */
+svg {
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linecap:round;
+  stroke-linejoin:round
 }
 .wrap {
   width:min(1120px,calc(100% - 64px));
@@ -97,11 +102,7 @@ button[hidden],[hidden] {
 .brand svg {
   width:29px;
   height:29px;
-  fill:none;
-  stroke:var(--green);
-  stroke-width:2;
-  stroke-linecap:round;
-  stroke-linejoin:round
+  stroke:var(--accent)
 }
 .nav nav {
   display:flex;
@@ -136,7 +137,7 @@ button[hidden],[hidden] {
   height:7px;
   width:7px;
   border-radius:50%;
-  background:var(--green)
+  background:var(--accent)
 }
 h1 {
   font-size:clamp(40px,5.1vw,68px);
@@ -189,38 +190,10 @@ h1 span {
   margin-top:30px
 }
 .agent-line span {
-  color:var(--muted);
   margin:0 9px
-}
-.tabs {
-  display:flex;
-  gap:4px
-}
-.tabs button {
-  background:transparent;
-  border:1px solid transparent;
-  padding:9px 17px;
-  border-radius:5px;
-  color:var(--muted);
-  font-size:13px
-}
-.tabs button:hover {
-  color:var(--ink)
-}
-.tabs button:is([aria-selected=true],[aria-pressed=true]) {
-  background:var(--surface);
-  border-color:var(--line);
-  color:var(--ink)
 }
 figure {
   margin:0
-}
-figcaption {
-  min-height:3.2em;
-  text-align:center;
-  color:var(--muted);
-  font-size:14px;
-  margin-top:18px
 }
 .capabilities {
   display:grid;
@@ -265,6 +238,8 @@ figcaption {
 }
 .setup-tabs {
   grid-area:1/1;
+  display:flex;
+  gap:4px;
   border-bottom:1px solid var(--line);
   padding:8px;
   background:var(--bg)
@@ -275,11 +250,17 @@ figcaption {
   display:flex;
   gap:13px;
   align-items:center;
-  padding:13px 18px
+  padding:13px 18px;
+  background:transparent;
+  border:1px solid transparent;
+  border-radius:5px;
+  color:var(--muted);
+  font-size:13px
 }
 .setup-tabs button[aria-selected=true] {
   background:var(--wash);
-  border-color:var(--accent)
+  border-color:var(--accent);
+  color:var(--ink)
 }
 .install-panel {
   grid-area:2/1;
@@ -299,7 +280,7 @@ figcaption {
 }
 .badge {
   font-size:10px;
-  color:var(--green);
+  color:var(--accent);
   white-space:nowrap
 }
 .install-panel>p {
@@ -334,7 +315,8 @@ figcaption {
   padding:7px 11px;
   flex-shrink:0
 }
-.copy:hover {
+/* Quiet controls darken under the pointer. */
+:is(.setup-tabs,.chips,.strip-filter) button:hover,.copy:hover {
   color:var(--ink)
 }
 .install-panel .panel-note {
@@ -434,12 +416,6 @@ footer p,footer>a:last-child {
   .agent-line span {
     margin:0 4px
   }
-  .tabs button {
-    padding:8px 14px
-  }
-  figcaption {
-    font-size:12px
-  }
   .capabilities {
     grid-template-columns:1fr;
     gap:30px;
@@ -538,11 +514,7 @@ footer p,footer>a:last-child {
 .theme-toggle svg {
   width:20px;
   height:20px;
-  fill:none;
-  stroke:currentColor;
-  stroke-width:1.7;
-  stroke-linecap:round;
-  stroke-linejoin:round
+  stroke-width:1.7
 }
 .theme-sun {
   display:none
@@ -552,9 +524,6 @@ footer p,footer>a:last-child {
 }
 :root[data-theme=dark] .theme-moon {
   display:none
-}
-.demo-note {
-  grid-area:3/1
 }
 .feature-links {
   display:flex;
@@ -609,7 +578,8 @@ footer p,footer>a:last-child {
   font-size:12px
 }
 .feature-detail>img {
-  width:100%
+  width:100%;
+  height:auto
 }
 /* Every screenshot that stands as a card gets its own frame. */
 .feature-detail>img,.shot img {
@@ -637,7 +607,6 @@ footer p,footer>a:last-child {
 }
 
 @media(min-width:701px) and (max-width:1000px) { .capabilities { grid-template-columns:repeat(2,1fr); } }
-.feature-detail>img { height:auto; }
 /* Wide screens alternate the image's side; phones keep the one-column stack. */
 @media(min-width:701px) {
   .feature-detail:nth-of-type(even) { grid-template-columns:minmax(0,1.4fr) minmax(0,.85fr); }
@@ -649,7 +618,7 @@ footer p,footer>a:last-child {
 .zoom::backdrop { background:#000d; }
 .zoom img { display:block; width:100%; height:100%; object-fit:contain; }
 .zoom-close { position:fixed; top:12px; right:12px; display:inline-flex; padding:6px; border:0; border-radius:5px; background:#0008; color:#fff; cursor:pointer; }
-.zoom-close svg { width:22px; height:22px; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; }
+.zoom-close svg { width:22px; height:22px; }
 /* A portrait screen would only shrink a wide shot again: fit its height and pan sideways. */
 @media(max-aspect-ratio:1/1) { .zoom { overflow:auto; } .zoom img { width:auto; max-width:none; } }
 /* One sideways strip of screenshots, desktop and phone interleaved at one height (landing.js). */
@@ -672,9 +641,6 @@ footer p,footer>a:last-child {
   background:var(--surface);
   color:var(--muted);
   font-size:12px
-}
-.chips button:hover {
-  color:var(--ink)
 }
 .chips button[aria-pressed=true] {
   background:var(--wash);
@@ -707,9 +673,6 @@ footer p,footer>a:last-child {
   background:transparent;
   color:var(--muted)
 }
-.strip-filter button:hover {
-  color:var(--ink)
-}
 .strip-filter button[aria-pressed=true] {
   background:var(--wash);
   color:var(--accent)
@@ -717,11 +680,7 @@ footer p,footer>a:last-child {
 .strip-filter svg {
   width:18px;
   height:18px;
-  fill:none;
-  stroke:currentColor;
-  stroke-width:1.7;
-  stroke-linejoin:round;
-  stroke-linecap:round
+  stroke-width:1.7
 }
 /* The fade and the peeking next shot say there is more; the end padding lets the last shot clear the fade. */
 .strip {
@@ -758,9 +717,8 @@ footer p,footer>a:last-child {
   box-shadow:0 8px 20px #0002
 }
 .shot figcaption {
-  min-height:0;
   margin-top:10px;
-  text-align:left;
+  color:var(--muted);
   font-size:13px;
   line-height:1.45
 }
@@ -791,12 +749,7 @@ footer p,footer>a:last-child {
 }
 .strip-arrow svg {
   width:20px;
-  height:20px;
-  fill:none;
-  stroke:currentColor;
-  stroke-width:2;
-  stroke-linecap:round;
-  stroke-linejoin:round
+  height:20px
 }
 .demo-note {
   text-align:center;
