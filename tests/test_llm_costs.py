@@ -12,6 +12,7 @@ import research.eval as evals
 from openbus import gpt_live, live, live_chat, live_providers, llm
 from openbus.config import metrics_log
 from openbus.live_providers import LiveModel
+from openbus.llm_compatible import classifier_endpoint as real_endpoint
 from research.eval.__main__ import _vertex_caller
 from research.eval.live.__main__ import Backend, _load_keys
 from research.eval.live.__main__ import _rates as live_card
@@ -277,11 +278,16 @@ def test_a_replay_keeps_the_shells_credential_and_the_files_gateway(monkeypatch,
 
 def test_a_digest_eval_on_a_compatible_endpoint_needs_no_google(lines, monkeypatch, tmp_path):
     from scripts import digest, digest_eval
-    for v in ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY", "TMUXRC_LLM_TIMEOUT_MS"):
+    for v in ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY", "TMUXRC_LLM_TIMEOUT_MS",
+              "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL"):
         monkeypatch.delenv(v, raising=False)
-    monkeypatch.setenv("TMUXRC_LLM_API", "openai")
     monkeypatch.setenv("TMUXRC_METRICS_LOG", str(tmp_path / "log"))
-    evals.require_eval_env(google=not digest_eval.llm_compatible.classifier_configured())
+    monkeypatch.setenv("TMUXRC_LLM_API", "openai")  # half named: stops before any call
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", real_endpoint)
+    with pytest.raises(SystemExit, match="TMUXRC_LLM_BASE_URL"):
+        digest_eval.preflight(tmp_path)
+    monkeypatch.setattr(llm.llm_compatible, "classifier_endpoint", lambda: Endpoint())
+    digest_eval.preflight(tmp_path)  # a named endpoint needs no Google
     monkeypatch.setattr(llm.llm_compatible, "complete", lambda *_a, **_k: ('{"ok": 1}', (9, 0, 3)))
     ask, _ = digest.model(kind="eval")
     ask("system", "the tomato bed")

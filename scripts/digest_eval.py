@@ -73,14 +73,23 @@ def score(model: dict, base: dict, before: dict | None = None) -> dict:
             "notes": [f"-{n} {why}" for n, why in lost if n]}
 
 
+def preflight(folder: Path) -> None:
+    """Gemini unless a compatible endpoint is named, the route the scheduled digest takes;
+    a half-named endpoint stops here, before a fallback answer could be graded."""
+    try:
+        endpoint = llm_compatible.classifier_endpoint()
+    except llm_compatible.ClassifierConfigError as e:
+        sys.exit(str(e))
+    require_eval_env(google=endpoint is None,
+                     files=[folder / f"{n}.json" for n in ("facts", "baseline", "themes", "model")])
+
+
 def main(folder: Path) -> None:
     facts, baseline = (json.loads((folder / name).read_text())
                        for name in ("facts.json", "baseline.json"))
     base = {**baseline, **digest.lay(baseline, facts)}
     seed = folder / "themes.json"  # optional: the registry the model starts from
-    # Gemini unless a compatible endpoint is named: the route the scheduled digest takes.
-    require_eval_env(google=not llm_compatible.classifier_configured(),
-                     files=[folder / f"{n}.json" for n in ("facts", "baseline", "themes", "model")])
+    preflight(folder)
     (ask, usage), start = digest.model(kind="eval"), time.time()
     reg = json.loads(seed.read_text()) if seed.exists() else {}
     first, model = (digest.build(facts, reg, ask) for _ in range(2))
