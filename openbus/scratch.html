@@ -51,6 +51,7 @@ article { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding
    (the app keeps Grid/List: each side posts it). Room under the last card for a phone's tab bar, which floats over this frame. */
 .find-bar :is(.act, .seg) { min-height: 36px; background: none; }
 .find-bar svg { flex: none; }
+html { scroll-padding-top: 64px; } /* focus moving up lands below the pinned filter, as in the app's lists */
 .find-back { position: relative; } .find-back::before { content: ""; position: absolute; top: 10px; right: 9px; width: 8px; height: 8px; border-radius: 50%; background: var(--amber); box-shadow: 0 0 0 2px var(--raised); } .online .find-back::before { background: var(--accent); }
 .empty .find-bar > :not(.find-back, #shelf) { display: none; } /* nothing to filter, select or lay out: Back and Archived stay */
 .empty #shelf { margin-left: auto; }
@@ -224,8 +225,8 @@ const apart = ([a, b]) => Math.hypot(a.clientX - b.clientX, a.clientY - b.client
 cards.addEventListener("touchstart", (e) => { spread = e.touches.length === 2 && [...e.touches].every((t) => cards.contains(t.target)) && phone.matches && !cards.classList.contains("list") && apart(e.touches); });
 document.addEventListener("touchmove", (e) => { if (!spread || e.touches.length !== 2) return;
   e.preventDefault();
-  const r = apart(e.touches) / spread, n = Math.min(3, Math.max(1, shown + (r < 0.75) - (r > 1.33)));
-  if (r < 0.75 || r > 1.33) { if (n !== shown) { across(n); keep("across", n); } spread = apart(e.touches); } }, { passive: false }); // a step, or the limit: measured afresh, so a reversal counts
+  const steps = Math.trunc(Math.log(apart(e.touches) / spread) / Math.log(4 / 3)), n = Math.min(3, Math.max(1, shown - steps)); // every third crossed, however few events carried it
+  if (steps) { if (n !== shown) { across(n); keep("across", n); } spread = apart(e.touches); } }, { passive: false }); // at the limit too: measured afresh, so a reversal counts
 for (const type of ["touchend", "touchcancel"]) document.addEventListener(type, (e) => { if (e.touches.length < 2) spread = 0; });
 back.onclick = () => parent.postMessage({ back: true }, "*");
 addEventListener("message", (e) => { if (e.source !== parent) return; // the app: its view and theme, or a change made
