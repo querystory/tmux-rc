@@ -1,6 +1,7 @@
 """The export behind the Pull requests page when it is in a bucket (openbus/pr_export.py); a
 folder's is tested with the page (test_pull_requests.py)."""
 import pytest
+from google.auth.exceptions import RefreshError
 
 from openbus import pr_export, pr_titles
 from openbus.pr_export import Export
@@ -276,19 +277,20 @@ def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
     monkeypatch.setattr(type(bucket), "get", down)
     with pytest.raises(OSError, match="no route"):
         bucket.export.look_up(REFS)
+    assert bucket.export.failed and not bucket.export.expired  # only a lapsed login says so
 
 
 def test_a_daemon_with_no_login_shows_the_copy_there_is(bucket, monkeypatch, caplog, tmp_path):
     bucket.export.look_up(REFS)  # before the restart
     up = type(bucket).get
-    def lapsed(*_, **__): raise ValueError("Reauthentication is needed")
+    def lapsed(*_, **__): raise RefreshError("Reauthentication is needed")
     monkeypatch.setattr(type(bucket), "get", lapsed)
     started = Export(tmp_path / "copy", old=True)
     for _ in range(5):
         started.look_up(REFS)
         assert started.title("example-org/garden", 1)["title"] == "Bed"
         bucket.now += 100
-    assert started.prs["example-org/garden", 1]["title"] == "Bed" and started.failed
+    assert started.prs["example-org/garden", 1]["title"] == "Bed" and started.expired
     assert started.at == 1767225600.0  # its real age
     assert len(caplog.records) == 2  # once for each file, not at each look
     monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://another-bucket")
