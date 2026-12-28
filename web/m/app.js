@@ -355,11 +355,11 @@ const accounts = setupAccounts({ request, post, licon, notice, repaint: (first) 
 
 // Every move the app makes. A push marks the entry it leaves `under` when what it adds is a scratch page
 // over it (viewScratch's `viewer`), and clears it otherwise, as that drops the page that was ahead (pageAhead).
-const moveTo = (url, how, state) => {
+const setUrl = (url, how, state) => {
   if (how === "push") history.replaceState({ ...history.state, under: !!state?.viewer }, "");
   history[`${how}State`](state, "", url);
 };
-const writeHash = (next, how = "replace", state = history.state) => moveTo(next ? `#${next}` : location.pathname + location.search, how, state);
+const writeHash = (next, how = "replace", state = history.state) => setUrl(next ? `#${next}` : location.pathname + location.search, how, state);
 // The hash a move writes, so a row's or a nav item's href is the view it opens: a middle or
 // modified click (new tab, new window) is the browser's, and lands on the same view.
 const hashFor = (id = null, nextView = "summary", acct = accounts.key()) => {
@@ -3528,7 +3528,7 @@ window.addEventListener("hashchange", route);
 // screen already showing (a cold start opened at it) is replaced, as navigate() would.
 const openLink = (url) => {
   const how = historyMode(location.hash, new URL(url, location.href).hash);
-  moveTo(url, how, how === "replace" ? history.state : null); route();
+  setUrl(url, how, how === "replace" ? history.state : null); route();
 };
 // iOS opens a declarative push's address (push.py) only to start the app: tapped while the
 // home-screen app runs, in view or behind another app, it leaves the app on its screen, and
