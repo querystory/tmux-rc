@@ -1007,12 +1007,9 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     page it finds joins at the next ask. One batched lookup, which can take seconds to fail,
     asks where every session resolve will use runs: each read page's writer as resolve takes it
     (_writers), and the unread ones' saved authors."""
-    noted = dict(_found)
-    writers = lambda listed: {i["session_id"] or noted.get(_key(i)) for i in listed}  # noqa: E731
     idx = _active_index(root)
     if (listed := idx and idx.try_listing()) is not None:
-        listed = list(listed)
-        known = _locate(sorted(writers(listed) - {None}), pane_of)
+        listed, unread = list(listed), []
     else:
         try:
             claims = makers(root)
@@ -1020,12 +1017,13 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
             claims = []
         first = {c["name"] for c in claims
                  if c["pane"] == pane or c["updating"] or not c["session"]}
-        listed = _read_all(root, first)
-        known = _locate(sorted((writers(listed) | {
-            c["session"] for c in claims if c["name"] not in first}) - {None}), pane_of)
-        moved = {n for n, p in _bound(states).items() if p == pane}  # after the scan, as resolve
-        listed += _read_all(root, {c["name"] for c in claims if c["name"] not in first and (
-            c["name"] in moved or (known.get(c["session"]) or ((), None))[1] == pane)})
+        listed, unread = _read_all(root, first), [c for c in claims if c["name"] not in first]
+    noted = dict(_found)
+    known = _locate(sorted(({i["session_id"] or noted.get(_key(i)) for i in listed}
+                            | {c["session"] for c in unread}) - {None}), pane_of)
+    moved = {n for n, p in _bound(states).items() if p == pane}  # after the scan, as resolve
+    listed += _read_all(root, {c["name"] for c in unread if c["name"] in moved
+                               or (known.get(c["session"]) or (None, None))[1] == pane})
     listed.sort(key=lambda i: (-i["updated"], i["name"]))
     resolve(listed, states, profiles, pane_of, known=known)
     return [thumbed(i) for i in listed if i["pane"] == pane]
