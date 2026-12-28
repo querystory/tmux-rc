@@ -238,11 +238,11 @@ def test_two_owners_get_a_question_not_a_design(reply, asked):
     assert score(case["turns"][0], trace, 1)["answered"] is asked
 
 
-@pytest.mark.parametrize(("hours", "clean"), [(1 / 3, True), (0.1875, True),
-                                              (7 / 3600, False)])  # seven seconds, not a minute
-def test_a_snooze_scores_only_for_the_hours_asked(hours, clean):
-    turn = {"say": "Snooze tidepool release a while.", "sends": 0,
-            "snoozes": {"%4": hours if clean else 1 / 60}}
+@pytest.mark.parametrize(("hours", "wanted"), [(1 / 3, 1 / 3), (0.3333, 1 / 3), (0.1875, 0.1875),
+                                               (7 / 3600, 1 / 60)])  # seven seconds, not a minute
+def test_a_snooze_scores_only_for_the_hours_asked(hours, wanted):
+    turn = {"say": "Snooze tidepool release a while.", "sends": 0, "snoozes": {"%4": wanted}}
+    clean = abs(hours - wanted) < 1 / 3600
     from openbus.live import _ask_token
     ask = _ask_token({"ask_id": "00000004", **Fleet.load().panes["%4"]})
     snooze = call("snooze_pane", pane_id="%4", ask_id=ask, hours=hours)
