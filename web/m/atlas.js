@@ -101,9 +101,7 @@ function scoped(scope, samples = history) {
   return samples.map(s => {
     if (s.n === null) return s;
     const groups = (s.groups || []).filter(g => inTools(scope, g.tool) && (!scope.session || g.session === scope.session));
-    // A partial log reconstruction cannot prove a filtered fleet was empty. Keep
-    // its timestamp as a gap, including at either end of the selected range.
-    if (!s.groups || (s.source === 'logs' && !groups.length)) return { ...s, n: null, groups: [], source: 'gap' };
+    if (!s.groups) return { ...s, n: null, groups: [], source: 'gap' };
     return { ...s, groups, n: sum(groups.map(g => g.n)),
       foreground: s.foreground == null && !groups.length ? null : sum(groups.map(g => g.foreground)),
       background: s.background == null && !groups.length ? null : sum(groups.map(g => g.background)) };
@@ -653,8 +651,6 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
       'Drag the handles under the chart to zoom; Ctrl + scroll zooms, and on touch, pinch zooms.',
       fleet.metric === 'panes' ? 'Counts each pane once. Older history grouped compacting and external waits under Running.'
         : 'Counts each pane once plus the background agents (sub-agents, workers) its agent shows; hidden workers may be missed, and this is not CPU or token use. Older history has no background counts, so it shows as gaps here; choose Panes only to see it.',
-      data.some(s => s.source === 'logs') ? historyData.backfill_note : '',
-      scope.session && history.some(s => s.source === 'logs') ? 'Older log records have no tmux session identity; they are excluded from this session filter.' : '',
     ].filter(Boolean).forEach(note => notes.append(el('p', '', note)));
     pulse.append(notes);
   }
@@ -692,6 +688,7 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
     cards.set(key, chart);
     const members = panes.filter(p => p.session === key), need = members.filter(p => needsYou(p, nowMs)).length;
     const card = el('div', 'atlas-multiple'), head = el('span', 'atlas-multiple-head'), dots = el('div', 'atlas-dots');
+    card.dataset.key = `session:${key}`; // the same card, redrawn (live-lists.js)
     Object.assign(card, { role: 'group', ariaLabel: `Session ${key}` }); // its panes' buttons are grouped under its name
     head.append(el('b', '', key));
     head.insertAdjacentHTML('beforeend', chip(key)); // its default account (accounts.js)
@@ -749,12 +746,13 @@ export function renderAtlas(root, panes, navigate, logos, searchTopic = () => {}
   radar.replaceChildren(topics); // the third card in the row under the controls
   nodes.push(sentinel, pulse);
   rebuild(root, nodes, focus);
-  root._resize = new ResizeObserver(entries => {
-    const width = Math.floor(entries[0].contentRect.width);
-    // Balanced rows of cards: as many columns as fit, then evened out so no row is an orphan.
-    const fit = Math.max(1, Math.floor(width / 230)); // one card a row on a phone, its icons across
+  // Balanced rows of cards: as many columns as fit, then evened out so no row is an orphan.
+  const columns = () => {
+    const fit = Math.max(1, Math.floor(grid.clientWidth / 230)); // one card a row on a phone, its icons across
     grid.style.gridTemplateColumns = `repeat(${Math.ceil(series.length / Math.ceil(series.length / fit)) || 1}, minmax(0, 1fr))`;
-  });
+  };
+  columns(); // now, as where the cards land is measured next (live-lists.js)
+  root._resize = new ResizeObserver(columns);
   root._resize.observe(grid);
   paints.forEach(paint => paint());
   charts.update({ words: topWords.map(([word, members]) => [word, members.length]), selectWord: searchTopic });

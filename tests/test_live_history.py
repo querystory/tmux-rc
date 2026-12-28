@@ -423,7 +423,7 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
 
 def test_new_window_passes_argv_without_a_shell(monkeypatch):
     calls = []
-    monkeypatch.setattr(tmux, "_run", lambda args: calls.append(args) or "%7\n")
+    monkeypatch.setattr(tmux, "_run", lambda args, **_: calls.append(args) or "%7\n")
     assert tmux.new_window("work", "n", ["claude", "--resume", "a b;c"], "/repo") == "%7"
     assert calls[-1][-6:] == ["-n", "n", "--", "claude", "--resume", "a b;c"]
     assert calls[-1][calls[-1].index("-c") + 1] == "/repo"

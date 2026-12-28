@@ -18,6 +18,7 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
 import termios
 import threading
 import time
@@ -180,8 +181,30 @@ def _prompt_capture_args(pane_id: str) -> list[str]:
     return ["capture-pane", "-p", "-J", "-t", pane_id, "-S", "-8", "-E", "#{cursor_y}"]
 
 
-def _prompt_line(text: str) -> bool:
-    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2]))
+def _agent_draft(tty: str) -> bool:
+    """The cursor's row is a draft in an agent's input box: the tty edits no lines and
+    passes ^C on as a key, as agents keep it, and one is in its foreground group (not always
+    leading it: a script may have started it). Can't tell reads as no."""
+    try:
+        fd = os.open(tty, os.O_RDONLY | os.O_NOCTTY | os.O_NONBLOCK)
+        try:
+            if termios.tcgetattr(fd)[3] & (termios.ICANON | termios.ISIG):
+                return False
+        finally:
+            os.close(fd)
+        rows = subprocess.check_output(
+            ["ps", "-ww", "-t", tty.removeprefix("/dev/"), "-o", "pid=,pgid=,tpgid=,args="],
+            text=True, timeout=2).splitlines()
+    except _UNREADABLE:
+        return False
+    # /proc has the exact arguments; ps's text, where there is none, splits a path at a space.
+    return any(argv and group == foreground and (program(pid) or _program(argv)) in PROCESS_TOOLS
+               for pid, group, foreground, *argv in map(str.split, rows))
+
+
+def _prompt_line(text: str, tty: str) -> bool:
+    return bool(_PASSWORD_PROMPT.search(text.removesuffix("\n").rpartition("\n")[2])
+                ) and not _agent_draft(tty)
 
 
 def _password_prompt(
@@ -197,7 +220,7 @@ def _password_prompt(
     # is cut off only if the prompt is taller than the pane.
     line = _run(_prompt_capture_args(pane_id))
     # ECHO again after the screen read: a prompt answered meanwhile left its row behind.
-    return _prompt_line(line) and _quiet_reader(tty, shell_pid)
+    return _prompt_line(line, tty) and _quiet_reader(tty, shell_pid)
 
 
 @dataclass(frozen=True)
@@ -268,7 +291,8 @@ class Pane:
         The tty's ECHO is off — sudo, ssh, getpass and `read -s` all turn it off, but so
         do agent TUIs, editors and an idle shell's readline, so it only rules out; an
         idle shell is ruled out outright (see _quiet_reader). And
-        the row the cursor sits on ends in a password prompt. ICANON is not a signal:
+        the row the cursor sits on ends in a password prompt that is not an agent's draft
+        (see _agent_draft). ICANON is not a signal:
         sudo keeps whatever mode it finds, and a tty a crashed app left raw (-icanon)
         is common in the field. Cached on the `Pane` until invalidated (the watcher
         clears it before publishing slow-classified updates): `capture_pane(..., pane=p)`
@@ -499,13 +523,15 @@ def _boot_id(*, strict: bool) -> str:
 
 
 def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None = None,
-         env: dict[str, str] | None = None) -> str:
+         env: dict[str, str] | None = None, path: str | None = None) -> str:
     """Run a tmux command, returning stdout. Raises on non-zero exit.
 
     Every tmux call goes through here, so TMUXRC_TMUX_SOCKET (a `tmux -L` socket name)
     points the whole daemon at a server other than the default one: a dev daemon or test
     can then create and kill sessions without touching the user's own server. `prefix`
-    and `env` exist for new_session alone — see there.
+    and `env` exist for new_session alone — see there. `path` is the PATH a command it starts
+    runs on: tmux takes that from the client that asks, over the server's and any `-e`, so
+    without it an agent would run on the daemon's own, which may not have it.
 
     Bounded by a timeout so a wedged tmux (server hang, blocked pipe) can't block the poll
     thread forever and silently freeze all cards (the 'stale, no error' failure). A
@@ -517,6 +543,8 @@ def _run(args: list[str], stdin: str | None = None, *, prefix: list[str] | None 
         path_env = os.environ.get("PATH") if env is None else env.get("PATH", "")
         # Wrapper launches (systemd-run --scope) resolve tmux themselves against env PATH.
         binary = "tmux" if prefix else _tmux_bin(path_env)
+        if path is not None:
+            env = {**(os.environ if env is None else env), "PATH": path}
         cmd = [*(prefix or []), binary, *(["-L", sock] if sock else []), *args]
         try:
             return subprocess.run(
@@ -835,11 +863,13 @@ def _owned(pid: str) -> str:
     return f"#{{==:#{{pane_pid}},{int(pid)}}}"
 
 
-def _run_if(pane_id: str, guard: str, command: str) -> list[str] | None:
+def _run_if(pane_id: str, guard: str, command: str,
+            path: str | None = None) -> list[str] | None:
     """The output lines of tmux `command`, or None if `guard` declined it. The server checks
     and runs in one command, so nothing can change in between."""
     lines = [line for line in _run(["if-shell", "-F", "-t", pane_id, guard, command,
-                                    "display-message -p kept"]).splitlines() if line]
+                                    "display-message -p kept"], path=path).splitlines()
+             if line]
     return None if lines == ["kept"] else lines
 
 
@@ -896,9 +926,46 @@ def rename(pane: Pane, session: str | None, name: str | None) -> bool:
     return True
 
 
+# Where the known agents' own installers and Homebrew put programs. The PATH of a tmux server
+# or a service often lacks some: a Mac's service PATH has no Homebrew, and Claude Code's local
+# install is only ever a shell alias, which no PATH lookup sees.
+AGENT_DIRS = ("~/.local/bin", "~/.claude/local", "~/.opencode/bin", "~/.bun/bin",
+              "/opt/homebrew/bin", "/usr/local/bin")
+
+
+def widened(path: str) -> str:
+    """`path`, then the folders it lacks of AGENT_DIRS and of the daemon's own PATH (but its
+    virtualenv, as in server_env): last, so what the user's own PATH finds always wins."""
+    # A Python outside any virtualenv shares its folder with other programs: /usr/local/bin.
+    venv = os.environ.get("VIRTUAL_ENV") or (sys.prefix if sys.prefix != sys.base_prefix else "")
+    own = os.environ.get("PATH", "").split(os.pathsep)
+    return _extended(path, [*map(os.path.expanduser, AGENT_DIRS),
+                            *(d for d in own if not venv or d != os.path.join(venv, "bin"))])
+
+
+def _extended(path: str, more: list[str]) -> str:
+    """`path`, then each folder of `more` that exists and it lacks."""
+    have = path.split(os.pathsep)
+    extra = [d for d in dict.fromkeys(more) if d and d not in have and os.path.isdir(d)]
+    return os.pathsep.join([path, *extra] if path else extra)
+
+
+def session_path(session: str) -> str | None:
+    """The PATH a command tmux-rc starts in `session` is looked up in, and runs on: the
+    session's own if it sets one, else the server's, widened. None if tmux can't say."""
+    env = show_env(session, fresh=True)
+    return widened(env["PATH"]) if "PATH" in env else server_path()
+
+
 def server_path() -> str | None:
-    """PATH from the tmux SERVER's global environment — the list a new window's command is
-    actually looked up in — or None if tmux can't say.
+    """The PATH a command tmux-rc starts is looked up in: the tmux server's, widened to where
+    agents install."""
+    path = _server_path()
+    return None if path is None else widened(path)
+
+
+def _server_path() -> str | None:
+    """PATH from the tmux SERVER's global environment, or None if tmux can't say.
 
     The daemon rarely starts the server (only new_session with none running, after a
     reboot); it normally connects to whatever is already running. A server started from a
@@ -937,8 +1004,8 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
     arguments are never parsed as shell syntax, but each still goes through _literal."""
     return _run(
         ["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", cwd or "#{session_path}",
-         "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)]
-    ).strip()
+         "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)],
+        path=session_path(session)).strip()
 
 
 def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
@@ -947,7 +1014,8 @@ def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
     the restarted agent. False when it declined."""
     restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
                           *([command] if isinstance(command, str) else command)])
-    return _run_if(pane_id, _owned(pid), restart) is not None
+    session = _run(["display-message", "-p", "-t", pane_id, "#{session_name}"]).strip()
+    return _run_if(pane_id, _owned(pid), restart, path=session_path(session)) is not None
 
 
 # What a tmux server this daemon STARTS may inherit. The server's environment becomes every
@@ -989,7 +1057,7 @@ def server_env() -> dict[str, str]:
     except (OSError, subprocess.SubprocessError):
         logger.warning("Login shell did not report a PATH; the new tmux server gets the "
                        "daemon's", exc_info=True)
-    return env
+    return env | {"PATH": widened(env.get("PATH", ""))}
 
 
 def new_session(name: str, cwd: str, command: str | list[str] | None = None, window: str = "",
@@ -1003,8 +1071,9 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
     `systemctl --user restart tmux-rc` would kill it along with every session in it.
     `command` (a configured launcher's) runs in the first window, as in new_window; None
     leaves tmux's default, the user's login shell. `env` is server_env() if the caller
-    already has it. `size` (columns, rows) sizes a session no client is attached to, which
-    tmux would otherwise make 80x24; it becomes the session's default-size too."""
+    already has it. On a server already running, the command gets that server's PATH, where it
+    was looked up, then `env`'s. `size` (columns, rows) sizes a session no client is attached
+    to, which tmux would otherwise make 80x24; it becomes the session's default-size too."""
     scope = []
     if os.environ.get("INVOCATION_ID"):  # set by systemd for the units it runs
         # Absolute: _run resolves argv[0] on the login shell's PATH, which may lack it.
@@ -1020,9 +1089,11 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
         argv += ["-n", window]
     if size:
         argv += ["-x", str(size[0]), "-y", str(size[1])]
+    env = server_env() if env is None else env
+    if (path := _server_path()) is not None:
+        env = {**env, "PATH": _extended(path, env.get("PATH", "").split(os.pathsep))}
     try:
-        return _run([*argv, *_argv(command)], prefix=scope,
-                    env=server_env() if env is None else env).strip()
+        return _run([*argv, *_argv(command)], prefix=scope, env=env).strip()
     finally:
         _invalidate_server(_socket_key())
 
@@ -1335,7 +1406,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
     check_secret = isinstance(pane, Pane) and pane.id == pane_id and "secret" not in pane.__dict__
     if check_secret:
         # Piggyback the cursor-row capture only when a cheap local foreground sample
-        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` in capture_pane().
+        # (tcgetpgrp or Linux /proc) is available — never spawn `ps` for it.
         before = _tty_state(pane.tty, pane.pid)
         if before and before[0] and before[2] is not None:
             prompt_nonce = os.urandom(16).hex()
@@ -1357,7 +1428,7 @@ def capture_pane(pane_id: str, lines: int = LIVE_ROWS, mark_dim: bool = False,
             pane.__dict__["secret_state"] = False
         elif prompt_out is not None and after == before:
             quiet = after[1] or after[2] != int(pane.pid)
-            val = quiet and _prompt_line(prompt_out)
+            val = quiet and _prompt_line(prompt_out, pane.tty)
             pane.__dict__["secret"] = val
             pane.__dict__["secret_state"] = val
     if mark_dim:
@@ -1648,11 +1719,16 @@ def executable(pid: int | str) -> str:
 
 
 def program(pid: int | str) -> str:
-    """The program a process runs: its argv[0], or the script or -m module an interpreter
+    """The program a process runs (_program), from /proc."""
+    # an empty value counts
+    return _program(proc_read(pid, "cmdline").removesuffix("\0").split("\0"))
+
+
+def _program(argv: list[str]) -> str:
+    """The program a command line runs: its argv[0], or the script or -m module an interpreter
     runs. bun/node: the word after it. Python: past its own switches, which may share a
     dash and take their value attached or as the next word (-umfreehand, -W ignore); inline
     -c code names no program, so the interpreter stands."""
-    argv = proc_read(pid, "cmdline").removesuffix("\0").split("\0")  # an empty value counts
     cmd = os.path.basename(argv[0])
     if cmd in INTERPRETERS:
         return os.path.basename(argv[1]) if len(argv) > 1 else cmd
