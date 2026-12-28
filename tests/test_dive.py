@@ -803,29 +803,14 @@ def test_a_scratch_page_says_how_old_it_is(tmp_path):
     files = scratch_markdown.Files(directory=tmp_path, html=True, web=server.WEB_DIR)
     send, _ = through(app=Starlette(routes=[Mount("/scratch", files)]))
     pages = ("beans/", "beans/index.html", "peas/", "peas/index.html", "figs/", ".archive/figs/")
-    for page in (*pages, "gone/"):
-        assert send("GET", f"/scratch/{page}").is_success == (page != "gone/")
-    assert through.dive.dated == {f"/scratch/{page}": made for page in pages}
+    for page in pages:
+        assert send("GET", f"/scratch/{page}").is_success
+        assert float(through.dive.dated[f"/scratch/{page}"]) == made
+    (tmp_path / "beans/index.html").unlink()  # and none for what is there no more
+    assert send("GET", "/scratch/beans/").status_code == 404
+    assert not through.dive.dated["/scratch/beans/"]
     dive = D.Dive(None, "America/New_York")
     assert dive.day(made) == "Tuesday, November 14, 2023, 5:13 PM"
     dive.zone = "Nowhere/None"
     assert dive.day(made).startswith(
         f"{dt.datetime.fromtimestamp(made).astimezone():%A, %B %-d, %Y}")
-
-
-def test_a_page_opened_within_a_report_is_seen_too():
-    dive, shots = D.Dive(None), []
-    dive.ui = "ui"
-
-    async def go(step):  # in the frame alone: the app's own address stays
-        if step["do"] == "back":
-            dive._heard("ui", "Page.frameNavigated", {"frame": {"parentId": "app", "url": "/x"}})
-
-    async def shoot():
-        shots.append(1)
-
-    async def nothing(*_):
-        pass
-    dive._do, dive._settle, dive.look, dive._shoot = go, nothing, nothing, shoot
-    asyncio.run(dive.run([{"do": "back"}, {"do": "scroll"}, {"do": "scroll"}]))
-    assert len(shots) == 2

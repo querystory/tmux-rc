@@ -159,8 +159,8 @@ class Gate:
         async def noted(message):
             nonlocal status, reply
             status = message.get("status", status)
-            if (at := dict(message.get("headers", ())).get(scratch_markdown.CHANGED)):
-                dive.dated[path] = float(at)
+            if "headers" in message:  # what is served now, or that nothing is
+                dive.dated[path] = dict(message["headers"]).get(scratch_markdown.CHANGED)
             if verdict != "read":
                 reply += message.get("body", b"")
             await send(message)
@@ -555,7 +555,7 @@ class Dive:
         self.held: list[asyncio.Future] = []
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.used = 0  # the last number given: none is given twice
-        self.dated: dict[str, float] = {}  # scratch page -> when what was served had last changed
+        self.dated: dict[str, bytes | None] = {}  # path -> when what it served had last changed
         self.moves = 0  # how often a page or a frame of it went elsewhere
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
@@ -954,7 +954,7 @@ class Dive:
                     page = f"({e})"
                 at = inner["url"].removeprefix(self.base)
                 since = self.dated.get(unquote(urlsplit(at).path))  # it reads as if of today
-                since = f", last changed {self.day(since)}" if since else ""
+                since = f", last changed {self.day(float(since))}" if since else ""
                 screen += f"\n\nInside the scratch page {at}{since}:\n{page}"
         if screen != self.screen:
             self.screen = screen
@@ -1054,11 +1054,13 @@ class Dive:
 
     async def _settle(self) -> None:
         await asyncio.sleep(0.03)  # a click's navigation starts
-        with suppress(StepError):
-            main, inner = await self._frames()
-            await self._on(main, "settled()")
-            if inner:
-                await self._on(inner["id"], "settled()")
+        # A report that a link in another opened runs no timers, so settled() never ends in it.
+        with suppress(StepError, TimeoutError):
+            async with asyncio.timeout(2):
+                main, inner = await self._frames()
+                await self._on(main, "settled()")
+                if inner:
+                    await self._on(inner["id"], "settled()")
 
     async def drawn(self) -> None:
         """Once the app has started and held still, so the first request needs no look, or has

@@ -163,7 +163,20 @@ async def main():
         await tap(d, "document.getElementById('viewer-get')")
         assert "own tmux-rc" in await d._run(
             d.ui, "document.getElementById('viewer-notice').innerText")
-        await d.run([{"do": "key", "key": "Escape"}])
+        # From one report to another the app's own address stays: what Back returns to is seen too.
+        _, page = await d._frames()
+        await d._on(page["id"], '''meant(0, document.body.insertAdjacentHTML("afterbegin",
+            "<a href=/scratch/digest-daily/>Next</a>"))''')
+        await click(d, 'link "Next"')
+        shoot, showed = d._shoot, []
+        async def shot():
+            showed.append(((await d._frames())[1] or {}).get("url", "").removeprefix(d.base))
+            await shoot()
+        d._shoot = shot
+        await d.run([{"do": "back"}, {"do": "click", "name": "Back to Scratch"}])
+        d._shoot = shoot
+        assert [url.partition("?")[0] for url in showed] == [
+            "/scratch/ab-sweep-interim/", "/scratch/"], showed
         asked = len(out["cards"])
         await click(d, "link", "refunds")
         send = {"do": "click", "ref": await at(d, 'button "Send message"',
