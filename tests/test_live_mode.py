@@ -1815,9 +1815,15 @@ def test_a_yes_told_to_retry_still_goes_after_another_held_text_does(monkeypatch
     _run(L._transcript(ws, meter, "user", "no, only draft pwd there"))
     assert send(2, "pwd", press_enter=False, confirmed=True) == "sent"
     assert send(1, "ls") == "rejected"
+    meter = L._Meter("s", "a", P._DEFAULT[0])  # a replacement, never held, told to retry
+    assert send(1, "date") == "rejected"
+    assert send(2, "pwd", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "pwd instead; fine, date too"))
+    assert send(3, "date", confirmed=True) == "sent"
+    assert send(2, "pwd", confirmed=True) == "sent"
     for task in list(L._tasks):
         task.cancel()
-    assert typed == ["ls", "date", "pwd"]
+    assert typed == ["ls", "date", "pwd", "date", "pwd"]
 
 
 def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
