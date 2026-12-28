@@ -27,7 +27,7 @@ from pathlib import Path
 
 from dotenv import dotenv_values
 
-from . import accounts, config, history, live_record, push, scratch_publish
+from . import accounts, config, history, live_record, push, scratch_publish, session_pins
 
 FORMAT = 2
 DONE = "complete"  # the archive's last member
@@ -43,7 +43,7 @@ PARTS = {
                                 "every sign-in and key: keep it private."),
                 False),
 }
-STORES = ("accounts.json", "published.json")  # tmux-rc's records, in the state dir
+STORES = ("accounts.json", "published.json", "session_pins.json")  # records in the state dir
 SECRETS = ("push.json", "config", ".env")  # the VAPID key and push endpoints; credentials
 LOGINS = (".credentials.json", "auth.json")  # an agent dir's sign-in: Claude's, Codex's
 IDENTITY = (*LOGINS, ".claude.json")  # the sign-in and who it is: they stay together
@@ -63,6 +63,7 @@ def places() -> dict[str, Path]:
     scratch = os.environ.get("TMUXRC_SCRATCH_DIR")
     return {"history.sqlite3": history.default_path(), "accounts.json": accounts.store_path(),
             "published.json": scratch_publish.store(),  # what unpublish removes
+            "session_pins.json": session_pins.store(),
             "push.json": push.default_path(), "config": Path.home() / ".config/tmux-rc",
             ".env": config.dotenv_path(),
             "scratch": Path(scratch) if scratch else _data() / "scratch"}
