@@ -193,11 +193,12 @@ test("a question's pull request opens where it is asked, and reads a file's chan
   const demo = await shared();
   try {
     const asked = [], diffs = [];
-    let answered;
-    const exported = new Promise((done) => { answered = done; });
+    let answered, release;
+    const exported = new Promise((done) => { answered = done; }), held = new Promise((done) => { release = done; });
     const page = await demo.open(browser.PHONE, "light", "#pane=%2548", undefined, async (p) => {
       await p.route("**/api/prs?**", async (route) => { // the export doesn't know #414
         asked.push(route.request().url());
+        await held;
         const response = await route.fetch(), data = await response.json();
         await route.fulfill({ json: { ...data, prs: data.prs.filter((pr) => pr.number !== 414) } });
         if (route.request().url().includes("pull%2F414")) answered();
@@ -205,9 +206,11 @@ test("a question's pull request opens where it is asked, and reads a file's chan
       p.on("request", (r) => r.url().includes("/api/prs/diff") && diffs.push(r.url()));
     });
     const entry = page.locator("#ask-link .pr-entry").first(), bare = page.locator("#ask-link .pr-entry").nth(1);
-    await exported; // still a row once the export has said it doesn't know #414
+    await bare.waitFor(); // a row before the export answers
+    assert.equal(await page.locator("#ask-link > a").count(), 0);
+    release();
+    await exported; // and still one once it has said it doesn't know #414
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => done())));
-    await bare.waitFor();
     assert.equal(await bare.locator("[data-pr-open]").count(), 0); // nothing to open: its title is GitHub's link
     assert.equal(await bare.locator(".pr-name > a:not(.pr-ref)").getAttribute("href"), "https://github.com/example-org/shop-api/pull/414");
     assert.equal(await page.locator("#ask-link > a").count(), 0); // nothing to open is a plain PR row too, never a box

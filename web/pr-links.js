@@ -60,13 +60,14 @@ export function askPrs(pane) {
   const q = pane?.question || {}, named = askLink(pane), pr = named && prUrl(named.href), said = `${q.prompt || ""} ${q.ask || ""}`;
   const linked = (p) => !!named && samePr(named, p.href);
   const own = groups(pane, []).prs.filter((pr) => linked(pr) || new RegExp(`#${pr.href.split("/").pop()}(?!\\d)`).test(said)).toSorted((a, b) => linked(b) - linked(a));
-  return [...pr && !own.some(linked) ? [{ ...named, href: pr, open: named.href }] : [], ...own].slice(0, 8); // open: where a tap goes (a comment, say)
+  // open: where the question's link goes (a comment, a tab), kept for a tap.
+  return [...pr && !own.some(linked) ? [{ ...named, href: pr }] : [], ...own].map((p) => linked(p) ? { ...p, open: named.href } : p).slice(0, 8);
 }
 
-// The pull request `href` opens on GitHub (with a trailing slash, query or #comment too), as its own URL; else null.
+// The pull request `href` opens on GitHub (one of its tabs, a query or a #comment too), as its own URL; else null.
 export function prUrl(href) {
   try {
-    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)\/?$/) || [];
+    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|commits|checks))?\/?$/) || [];
     return url.host === "github.com" && repo ? `https://github.com/${repo}/pull/${number}` : null;
   } catch { return null; }
 }

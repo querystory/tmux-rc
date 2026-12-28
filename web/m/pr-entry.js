@@ -101,11 +101,11 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   function draw(p, isOpen, own) {
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size), more = p.state || p.files; // with neither, nothing to open: its title is GitHub's link
-    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> ${more ? `<b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button>` : `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(p.title)}</b></a>`}</span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
+    const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> ${more ? `<b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button>` : `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer"><b>${esc(p.title)}</b></a>`}</span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
       <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${GOOD.includes(c) ? "good" : ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen || !more) return row;
-    const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
+    const link = `<a href="${esc(p.open || p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
     return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
       <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · `}${link}</p></div>`;
@@ -168,7 +168,8 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
   }
   // Ask again at the next paint, as after a merge sent: a PR shown here may be Merging now.
   const forget = () => { for (const had of known.values()) had.until = 0; repaint(); };
-  // The entry to draw for a PR row: the export's, else plainPr's from `change` (none: null).
-  const entry = (link, change, diffs) => at(link.href) || plainPr(link, change, diffs);
+  // The entry to draw for a PR row: the export's, else plainPr's from `change` (none: null). Its
+  // links go to `link.open` where the row has one (askPrs).
+  const entry = (link, change, diffs) => { const p = at(link.href); return p ? { ...p, open: link.open } : plainPr(link, change, diffs); };
   return { paint, at, entry, forget, reveal: (fold) => open.add(fold), states: (s) => { words = s; } };
 }
