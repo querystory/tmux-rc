@@ -28,6 +28,7 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       const first = page.locator(rows).first();
       assert.match(await first.textContent(), /docs/);
       assert.equal(await page.locator(`${rows}${need}`).count(), 0); // refunds and preview deploy miss "docs"
+      if (needs) assert.equal(await needCount(), needs); // the heading and its count stay
       // The search box sits right above the first match.
       const box = await page.locator("#search").boundingBox(), row = await first.boundingBox();
       assert.ok(row.y - (box.y + box.height) < 120, `first match ${row.y - box.y - box.height}px under the box`);
@@ -48,6 +49,15 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       await page.fill("#search", "");
       await page.waitForFunction((sel) => document.querySelector(sel)?.offsetParent, "#nudge");
       assert.equal((await visible(CARDS)).length, cards);
+      // The agent filter (Gemini's one pane) holds the list, but not a search; clearing it applies again.
+      const docs = async () => (await visible(rows)).filter((t) => t.includes("docs")).length;
+      await page.evaluate(() => { location.hash = "agent=gemini"; });
+      await page.locator('[data-n="1"]').first().waitFor({ state: "attached" }); // the filter button counts it
+      const filtered = await docs();
+      await page.fill("#search", "docs");
+      await page.waitForFunction(([sel, n]) => [...document.querySelectorAll(sel)].filter((e) => e.textContent.includes("docs")).length > n, [rows, filtered]);
+      await page.fill("#search", "");
+      await page.waitForFunction(([sel, n]) => [...document.querySelectorAll(sel)].filter((e) => e.offsetParent && e.textContent.includes("docs")).length === n, [rows, filtered]);
       await page.context().close();
     }
   } finally { await api.close(); }

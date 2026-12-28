@@ -30,7 +30,7 @@ const bySession = () => prefs.by === "session" && !oneSession(); // one session 
 // Pinned first (in the order pinned, whatever the sort), then Needs you, then the groups; a
 // group with nothing in it is not drawn.
 const searched = { query: "", fold: {} };
-function groups(subset, query, sort) {
+function groups(subset, query, sort, need = 0) { // need: Needs you's count, kept through a search
   if (searched.query !== query) Object.assign(searched, { query, fold: {} });
   const now = Date.now();
   // Session order is the order the watcher publishes, tmux's own: a stable sort that ties keeps it.
@@ -47,7 +47,7 @@ function groups(subset, query, sort) {
       panes.forEach((p) => rest.splice(rest.indexOf(p), 1)); // each pane lands in its first matching state
       return { id, label, panes };
     });
-  list.unshift({ id: "pinned", label: "Pinned", panes: pinnedOf(quiet), icon: "pin" }, { id: "need", label: "Needs you", panes: subset.filter((p) => needsYou(p, now)).sort(order), icon: "alert" });
+  list.unshift({ id: "pinned", label: "Pinned", panes: pinnedOf(quiet), icon: "pin" }, { id: "need", label: "Needs you", panes: subset.filter((p) => needsYou(p, now)).sort(order), icon: "alert", count: query ? need : undefined });
   for (const g of list) {
     g.cards = prefs.cards[g.id] ?? g.id === "need";
     // Open unless folded (only explicit folds are stored). A search opens every section, and a
@@ -55,7 +55,7 @@ function groups(subset, query, sort) {
     g.folds = query ? searched.fold : prefs.fold;
     g.open = !g.folds[g.id];
   }
-  return list.filter((g) => g.panes.length);
+  return list.filter((g) => g.panes.length || query && g.count);
 }
 
 export function setupSidebar(ctx) {
@@ -176,7 +176,7 @@ export function setupSidebar(ctx) {
     node._g = g;
     const fold = node.firstChild, density = node.lastChild, running = g.panes.filter(isRunning).length;
     fold.setAttribute("aria-expanded", String(g.open));
-    ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.icon ? licon(g.icon, 13) : g.id === "snoozed" ? licon("clock", 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.id === "need" ? ctx.needing() : g.panes.length}</span>`);
+    ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.icon ? licon(g.icon, 13) : g.id === "snoozed" ? licon("clock", 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.count ?? g.panes.length}</span>`);
     fold.lastChild.dataset.s = g.id; // its state's colour; set as data, since a session's id holds its name
     text(fold.querySelector(".l"), g.label);
     density.setAttribute("aria-pressed", String(g.cards));
@@ -414,7 +414,7 @@ export function setupSidebar(ctx) {
     if (hoverOn) { if (hoverOn.isConnected) fill(hoverOn); else unhover(); }
   }
   function list(subset, query) {
-    shown = groups(subset, query, ctx.sort());
+    shown = groups(subset, query, ctx.sort(), ctx.needing());
     // A folded group still shows the open pane, so the selection never disappears. A pane
     // with offers to tap is a card in any group, as Needs you is.
     const of = (g) => [{ g }, ...g.panes.filter((p) => g.open || p.pane_id === ctx.active()).map((p) => ({ p, g, card: g.cards || ctx.offers(p).length > 0 }))];

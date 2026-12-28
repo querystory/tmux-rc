@@ -561,11 +561,11 @@ function renderList() {
   // Panes that need you show whatever the account filter says (marked as outside it), unless
   // the state filter leaves Needs you out or the setting is off.
   const pin = pinNeeds && (!filter.length || filter.includes("attention"));
-  outside = new Set(pin ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p))).map((p) => p.pane_id) : []);
+  outside = new Set(pin && !query ? panes.filter((p) => needsYou(p) && !(accounts.matches(p) && ofAgent(p))).map((p) => p.pane_id) : []);
   // A search looks through every session, whatever the tab and filters say, and lists only its
   // matches; Needs you still counts every pane that needs you, as its tab does.
   const subset = panes.filter((p) => query ? matchesSearch(p, query) : outside.has(p.pane_id) || accounts.matches(p) && ofAgent(p) && matchesFilter(p, filter));
-  needCount = (pinNeeds ? panes : mine).filter((p) => needsYou(p)).length;
+  needCount = (pinNeeds || query ? panes : mine).filter((p) => needsYou(p)).length;
   // The menu's Agent and Session groups: the kinds of pane and the tmux sessions there are.
   const counts = {}; // not Object.groupBy: iOS 16.4–17.3 lack it
   for (const p of panes.filter(accounts.matches)) counts[p.tool || "other"] = (counts[p.tool || "other"] || 0) + 1;
@@ -575,8 +575,8 @@ function renderList() {
   // One composer per pane, in either layout: an open pane takes over its sidebar Reply draft.
   const inline = renderSidebar.drafts.get(active);
   if (inline) { draft().append(inline); inline.editor.remove(); renderSidebar.drafts.delete(active); }
-  renderSidebar.answers.prune(subset);
-  if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset); } // a folded sidebar's class would hide the chips
+  renderSidebar.answers.prune(query ? panes : subset); // a Reply hidden by a search comes back with it
+  if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
   show("empty", !subset.length);
   text($("empty"), emptyMessage(query));
   // Empty, while panes the filter hides need you: say so, a click from them.
@@ -634,8 +634,8 @@ function renderList() {
 // it, then the newest, whatever the saved sort. Pinned sessions lead the list, in the order
 // pinned, and one that starts asking becomes a card in its place there. Only a list that is about
 // who needs you (their tab, a shared link's) has no such group.
-function renderPhoneList(subset) {
-  const pinned = shared || String(filter) === "attention" ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
+function renderPhoneList(subset, query) {
+  const pinned = shared || String(filter) === "attention" && !query ? [] : pinnedOf(subset.filter((p) => !outside.has(p.pane_id))); // a pin brings none past the filter
   subset = subset.filter((p) => !pinned.includes(p));
   const rest = sort === "updated" || shared ? subset.sort((a, b) => (shared ? needsYou(b) - needsYou(a) : 0) || newestFirst(a, b)) : oneSession() ? subset
     // Sessions as the watcher lists them: tmux's own order.
