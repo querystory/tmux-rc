@@ -1303,7 +1303,7 @@ def screens(body: ScreensRead):
         cut = card.get("input_below", 0)
         sid = f"{got[0]}-{cut}" if cut else got[0]
         if body.have.get(pane_id) != sid:
-            rows = got[1].rstrip().split("\n")
+            rows = tmux.strip_dim(got[1]).rstrip().split("\n")
             tail = rows[:len(rows) - cut][-body.rows:]
             out[pane_id] = {"id": sid, "text": "\n".join(line[:SCREEN_COLS] for line in tail)}
     return out

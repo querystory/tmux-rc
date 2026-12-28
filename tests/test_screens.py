@@ -39,6 +39,11 @@ def test_the_wall_gets_each_panes_screen_and_only_what_moved(monkeypatch):
     assert read(have={"%1": "8"}).json() == {"%1": {"id": "8-2", "text": "out\n❯"}}
     assert read(rows=1, have={"%1": "8"}).json() == {"%1": {"id": "8-2", "text": "❯"}}
     assert read(have={"%1": "8-2"}).json() == {}
+    # An empty box's greyed suggestion is no part of the row the card keeps.
+    hint = f"❯ {tmux.PLACEHOLDER_OPEN}try this{tmux.PLACEHOLDER_CLOSE}"
+    watcher._append_snapshot(w.snapshots["%1"], "8s",
+                             f"{tmux.VISIBLE_SCREEN}\nout\n{hint}\n{footer}", 1.0)
+    assert read().json()["%1"] == {"id": "8s-2", "text": "out\n❯ try this"}
     # A newer snapshot the card was not read from (a menu in the input's place) shows whole.
     menu = f"Run it?\n❯ 1. Yes\n  2. No\n{footer}"
     watcher._append_snapshot(w.snapshots["%1"], "9", f"{tmux.VISIBLE_SCREEN}\n{menu}", 1.0)

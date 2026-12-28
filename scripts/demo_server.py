@@ -84,7 +84,8 @@ def _no_tmux(args, *_a, **_kw):
 
 FLEET = {p["pane_id"]: p for p in demo.fleet()}
 for card in FLEET.values():  # the input row the pane read quotes, kept as classify() keeps it
-    if row := card.get("input_row"):
+    # A screenshot diff's base predates place_input.
+    if (row := card.get("input_row")) and hasattr(classify, "place_input"):
         card["input_row"] = classify._row_key(row, card["pane_id"])  # noqa: SLF001
         classify.place_input(card, tmux._ANSI.sub("", demo.capture(card)), card["pane_id"])  # noqa: SLF001
 # The add-account shots: once one opens the sign-in window, its pane joins the fleet and the
