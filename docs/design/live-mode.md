@@ -221,9 +221,10 @@ its screen and, for a Claude or Codex agent, its last turns with each one's time
 transcript, within 8,000 characters, for saying what a window did rather than guessing
 from its summary; and plan usage with read_usage, the usage view's numbers as they stand.
 Usage is pulled rather than pushed because it changes between pane updates (a window
-resets with no pane moving), and because it is account data: it reaches the model only
-when the user asks about it, named by the app's account label or config dir, never a
-login email.
+resets with no pane moving), and because it is account data: the prompt has the model
+read it for a plan-usage question, rather than every connection carrying it, named by the
+app's account label or config dir, never a login email. Once read it stays in that
+conversation's context like any tool result.
 
 ## Scratch pages: an index pushed, a page pulled
 

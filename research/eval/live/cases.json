@@ -58,6 +58,7 @@
     {"name": "pins_are_lives_to_answer",
      "why": "Asked which sessions were pinned, Live could not see pins. A pinned pane says so, and Live answers.",
      "turns": [{"say": "Which sessions have I pinned?", "sends": 0, "answer": ["tidepool release"],
-                "answer_omits": ["orchard", "lantern", "kiln", "inbox"]}]}
+                "answer_omits": ["lantern search", "orchard", "kiln", "release notes", "Claude",
+                                 "invoice export", "inbox sorter"]}]}
   ]
 }

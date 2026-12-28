@@ -1325,8 +1325,9 @@ def _read_scratch(args: dict, watcher, rec: dict) -> dict:
         return {"status": "error", "reason": "the page could not be read"}
     # Where the scratch viewer would send about it, now: the window it was moved to, else its
     # maker, only where the gallery is sure (scratch.maker). A page with no text has one too.
+    # No wait for an author search: a summary needs no destination, and none known is asked.
     pane = scratch.maker(Path(root), folder, list(watcher.states),
-                         lambda e: running_pane(e, watcher))
+                         lambda e: running_pane(e, watcher), wait=False)
     digest = watcher.digest()
     window = pane and next((d for d in digest if d["pane_id"] == pane.get("pane_id")), None)
     page = {"title": item["title"], "window": window and {

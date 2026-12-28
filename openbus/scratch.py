@@ -577,14 +577,15 @@ def named(root: Path, name: str, *, fresh: bool = False) -> dict | None:
 
 
 def maker(root: Path, name: str, states: list[dict],
-          pane_of=lambda _entry: None) -> dict | None:
+          pane_of=lambda _entry: None, *, wait: bool = True) -> dict | None:
     """The open pane (its state) where the scratch viewer's composer sends for folder `name`:
     the one it was moved to, else its maker as the gallery finds it (resolve), only where
-    that is sure, never a Codex meta.json's pane that no transcript confirms."""
+    that is sure, never a Codex meta.json's pane that no transcript confirms. Without `wait`
+    an author not known yet is no pane, and is searched for in the background."""
     if not (item := named(root, name)):
         return None
     # waits for the author's search: a message must not go to the wrong agent
-    panes = resolve([item], states, [], pane_of, wait=True)
+    panes = resolve([item], states, [], pane_of, wait=wait)
     return panes.get(item["pane"]) if item["sure"] else None
 
 
