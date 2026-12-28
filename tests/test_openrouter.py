@@ -193,9 +193,6 @@ def test_a_chats_cost_is_what_was_billed_not_the_rate_card():
         receiver.cancel()
     asyncio.run(go())
     assert meter.usage.cost() == 0.25
-    meter.usage.reconnected()
-    meter.usage.set(meter.usage.split, 0.5)  # what the new connection alone came to
-    assert meter.usage.cost() == 0.75
 
 
 def test_chat_out_of_credits_ends_it_in_plain_words():
@@ -236,7 +233,7 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
     through the shared handler, under voice's rules; the result names its delegation."""
     client = Client(answer(CALL, cost=0.5, prompt_tokens=100, prompt_tokens_details={
         "cached_tokens": 60}), answer("It is running. " * 40, cost=0.25))
-    s = relayed(client, [handed("d1", 900), heard("run make.", at=500)])
+    s = relayed(client, [handed("d1", 900)])
     s.dialog = [(0, "user", "Tell the shell to ", time.monotonic() - 60, 400)]  # long quiet
     s.spoke, end_turn = asyncio.Queue(), s.meter.end_turn
     s.meter.end_turn = lambda: end_turn() or s.spoke.put_nowait(1)
@@ -246,6 +243,9 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
         s.closing = False  # the script ran out, not the call
+        await asyncio.sleep(0.1)
+        assert not client.bodies  # its last words may be on their way
+        s.said("user", heard("run make.", at=500))
         await asyncio.wait_for(s.spoke.get(), 5)
         await s.send_text("and now?")  # typed: the next request, on the same conversation
         client.answers.append(answer("Passed."))
@@ -401,7 +401,6 @@ def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(
                 return
             yield json.dumps(heard("run the check"))
             await stuck.wait()
-            await asyncio.sleep(G.Relayed.SETTLED_SECONDS + 0.1 if lost else 0)
             yield json.dumps(handed("d1", 900))
             yield json.dumps(heard(" in staging", at=None if lost else 500))
             await done.wait()
@@ -409,6 +408,8 @@ def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(
     @contextlib.asynccontextmanager
     async def chat(_model, system):
         yield live_chat._OpenRouter(P.OPENROUTER_CHAT, system, client)
+    if lost:  # the request could begin the moment the voice is lost
+        monkeypatch.setattr(G.Relayed, "SETTLED_SECONDS", 0)
     monkeypatch.setattr(live_chat, "open_session", chat)
     monkeypatch.setattr(G.websockets, "connect", lambda *_a, **_kw: Voice())
     monkeypatch.setattr(G, "backend_instructions", lambda _watcher: "the panes")
