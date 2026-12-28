@@ -950,11 +950,13 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 
 @functools.lru_cache(maxsize=4096)
 def _claims(folder: str, _mtime: int, _inode: int) -> dict:
-    """Keyed on its inode too: an author noted (rewrite) keeps meta.json's mtime."""
+    """Keyed on its inode too: an author noted (rewrite) keeps meta.json's mtime. Its writer
+    and update as _item has them, for _key."""
     meta = _meta(Path(folder)) or {}
+    updating = meta.get("updating", "")
     return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
-            "created": _when(meta.get("created")), "session": meta.get("agent_session"),
-            "updating": bool(meta.get("updating"))}
+            "created": _when(meta.get("created")), "updating": updating,
+            "session": None if updating else meta.get("agent_session")}
 
 
 def stopped(i: dict, states: list[dict]) -> bool:
@@ -976,10 +978,10 @@ def makers(root: Path) -> list[dict]:
                 if d.name.startswith(".") or not d.is_dir(follow_symlinks=False):
                     continue
                 # Uncached: one written since the stat is not kept for the folder rebuilt bare.
-                claims = _claims.__wrapped__(d.path, 0, 0)
+                claims, since = _claims.__wrapped__(d.path, 0, 0), 0
             else:
-                claims = _claims(d.path, meta.st_mtime_ns, meta.st_ino)
-            found.append(claims | {"inode": d.inode()})
+                claims, since = _claims(d.path, meta.st_mtime_ns, meta.st_ino), meta.st_mtime
+            found.append(claims | {"inode": d.inode(), "since": since})
     return found
 
 
@@ -987,22 +989,20 @@ def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict], pan
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve), so one made before a
     restore still finds the session in its new pane. Only the folders that may be its are
-    read (makers): those naming the pane, its sessions or a move to it, being updated (its
-    reviser is known only in memory), or with no author saved, for resolve to search. Reading
+    read (makers): those naming the pane, its sessions or a move to it, or with no writer
+    saved (an update's reviser is known only in memory), for resolve to search. Reading
     every folder took seconds on a busy daemon, and an author search is never waited on:
     a page it finds joins at the next ask."""
     claims = makers(root) if root.is_dir() else []  # scratch unmounted: none, not a 500
-    # Every session resolve may ask about, one scan (which can take seconds to fail) for
-    # all: saved authors, and those found (_found) that resolve will use, a reviser while
-    # its update runs or an author meta.json refused, never a past reviser.
-    at = {(c["name"], c["inode"]): c for c in claims}
-    known = _locate(sorted({c["session"] for c in claims if c["session"]} | {
-        sid for key, sid in dict(_found).items() if (c := at.get(key[:2]))
-        and any(key[2:]) == c["updating"] and (c["updating"] or not c["session"])}), pane_of)
+    # Every session resolve may ask about, saved or found (_found, as resolve keys it): one
+    # scan, which can take seconds to fail, for all.
+    noted = dict(_found)
+    known = _locate(sorted({c["session"] or noted.get(_key(c)) for c in claims} - {None}),
+                    pane_of)
     mine = {sid for sid, hit in known.items() if hit and hit[1] == pane}
     moved = {n for n, p in _bound(states).items() if p == pane}
-    names = moved | {c["name"] for c in claims if c["pane"] == pane or c["updating"]
-                     or not c["session"] or c["session"] in mine}
+    names = moved | {c["name"] for c in claims
+                     if c["pane"] == pane or not c["session"] or c["session"] in mine}
     if not names or _active_index(root) is not None:  # from memory
         found = [read(root, root / n) for n in names]
     else:  # one find for them all
