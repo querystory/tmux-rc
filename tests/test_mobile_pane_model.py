@@ -635,7 +635,7 @@ function app({
   };
   const context = {
     ...paneBindings, active, panes, launched, stateStale, machines: [], STALE, UNTAKEN, inputQueue,
-    sending: false, sendingFrom: null, sendingTo: null, block, sendBlock, draftForm,
+    sending: false, composing: new Map(), block, sendBlock, draftForm,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },

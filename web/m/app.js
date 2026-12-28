@@ -220,7 +220,8 @@ try { pinNeeds = localStorage.getItem("tmuxrc-pin-needs") !== "off"; } catch {}
 const setPinNeeds = (v) => { pinNeeds = v === "on"; store("tmuxrc-pin-needs", v); renderList(); paintSettings(); };
 const setSort = (v) => { sort = v; store("tmuxrc-sort", v); renderList(); paintSettings(); };
 let machines = [], offline = ""; // the fleet's machines, this one first ([] alone), and those not answering
-let sending = false, sendingFrom = null, sendingTo = null, prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
+let sending = false, prefix = "C-b", host = "", stateController, detailController, detailId = null, fitCols = 0, fitAlt; // see fitTo; fitAlt: is the streamed app full screen
+const composing = new Map(); // each message in flight: its box -> the pane it goes to. Only that box's Send spins.
 let streamedLayout = null;
 let eventsKey = null, latestCapture = "", fontSize = 13;
 // Answers tapped and not yet reflected, per pane (pane id -> { key, option, index, note }): the
@@ -538,7 +539,7 @@ function updateRow(button, pane) {
   html(where.lastChild, accounts.dot(pane.pane_id));
 }
 const renderSidebar = setupSidebar({ licon, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
-  active: () => active, wide: () => WIDE.matches, sending: () => sending, sendingFrom: () => sendingFrom, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
+  active: () => active, wide: () => WIDE.matches, sending: () => sending, composing, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
 // The Fleet graph's one option in the filter menu, shown on its page (render()): the card's pick too.
@@ -1202,7 +1203,7 @@ function paintViewerForm() {
   const pick = panes.find((q) => viewerKey(q) === moving?.key), p = (!pick || pick === shown) && shown, chip = pick || p;
   html($("viewer-move"), (chip ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === chip).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = chip ? viewerKey(chip) : ""; paintMove();
-  $("viewer-to").hidden = !p; block($("viewer-send"), viewerWhy(p), !!p && sendingFrom === viewerDrafts.get(viewerKey(p)));
+  $("viewer-to").hidden = !p; block($("viewer-send"), viewerWhy(p), !!p && composing.has(viewerDrafts.get(viewerKey(p))));
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
   $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
@@ -2169,7 +2170,7 @@ function updateComposer() {
   // The editor is never locked: a newly opened pane takes typing before its state lands.
   // Only delivery waits: Send, and Enter (the submit checks Send), do nothing until the pane
   // exists, keeping the text; a password prompt arriving with it empties the draft instead.
-  block($("send"), sendWhy(), sendingTo === active && [draft(), $("secret")].includes(sendingFrom)); // spins only for its own message, not keys, another box's or another pane's password
+  block($("send"), sendWhy(), [draft(), $("secret")].some((box) => composing.get(box) === active)); // the password field is every pane's
   block($("attach"), sendBlock({ sending }));
   const why = sendBlock({ sending, available, online: online() });
   $("keys").querySelectorAll("button").forEach((button) => block(button, why));
@@ -2376,7 +2377,7 @@ async function compose(id, value, birth, fields = {}) {
   if (secret) value.value = "";
   else value.replace([]);
   let asked = false; // until then no key can have gone
-  sending = true; sendingFrom = value; sendingTo = id;
+  sending = true; composing.set(value, id);
   try {
     notice(); render(); // inside the try, as sendKeys
     // In the pane's input queue from Send on, so keys typed during the uploads follow the draft;
@@ -2415,7 +2416,7 @@ async function compose(id, value, birth, fields = {}) {
       notice(`Held, not sent. ${error.detail} Pick on its card, or send it ${offer ? "anyway" : owner === value ? "again" : "from the pane, where it was kept"}.`, 0, offer && ["Send anyway", () => compose(id, owner, error.birth, same(owner.segments(), sent) ? { anyway: "1" } : {})]);
     }
     settle(false); return error?.held ? null : false; // last: it renders, and a render that throws must not lose the draft
-  } finally { sending = false; sendingFrom = null; render(); }
+  } finally { sending = false; composing.delete(value); render(); }
 }
 $("reply-form").onsubmit = (event) => {
   event.preventDefault();
