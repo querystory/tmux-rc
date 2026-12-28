@@ -2795,12 +2795,12 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     _audit(request, "move_session", new, f"from={pane.id} {detail}")
     if watcher := getattr(app.state, "watcher", None):
         watcher.carry_prs(pane.id, s.session_id, new, moved.session_id)
-    # Closed only once the new window shows the session, and, checked again after the source
-    # is, still does while the source took no turn since it was sent. Not shown: reported as
-    # not started, so the sheet asks to check first.
+    # Closed only once the new window shows the session, checked again before the source is,
+    # and the source took no turn since it was sent, checked last. Not shown: reported as not
+    # started, so the sheet asks to check first.
     opened = body.close and _resumed(new, moved.session_id)
-    closed = opened and _close_source(request, pane.id, body, lambda: _shows(
-        new, moved.session_id) and _sizes(agent_move.transcripts(s)) == sent)
+    closed = opened and _shows(new, moved.session_id) and _close_source(
+        request, pane.id, body, lambda: _sizes(agent_move.transcripts(s)) == sent)
     return {**_opened(new), "copied": copied, "closed": closed,
             **({"started": opened} if body.close else {})}
 

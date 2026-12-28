@@ -12,15 +12,15 @@ short brief, written by a model and checked by the person, covers all three.
 
 ## Design
 
-**AI Handoff** is the default for "Send to another agent…" when a model is set up to write
-briefs, from any agent tmux-rc knows to any
+**AI Handoff** is the default for "Send to another agent…" unless the brief-writing
+model is turned off, from any agent tmux-rc knows to any
 that takes an opening prompt (`prompt` in `web/m/agents.js`). The sheet and the server read the
 same registry, so the menu never offers a move the server refuses. Between Claude Code and
 Codex the port stays one tap away as **Full transcript**, and the sheet offers AI Handoff, when
-a model is set up, if it fails.
+it is on, if it fails.
 
-**Paste** is the third choice, for every target, and the default when no model is set up to
-write briefs: the same chosen turns (each cut to 8,000
+**Paste** is the third choice, for every target, and the default when the brief-writing model is
+turned off: the same chosen turns (each cut to 8,000
 characters) or the screen, word for word, as the opening message, the newest kept and the
 oldest dropped to fit 10 kB, with the same facts and the same review step. No model writes it,
 so it works when the daemon's model is off and nothing is paraphrased away; the target's own

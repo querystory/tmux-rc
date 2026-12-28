@@ -78,10 +78,10 @@ under Needs you, because there is nothing for you to answer: you can wait for th
 or carry the work elsewhere.
 
 To carry it, open the pane's "…" menu: **Send to another agent…**, then **Full transcript**
-(rather than AI Handoff, which sends a written brief, or Paste, the default when no model is
-set up to write briefs), takes a Claude Code
-conversation to Codex, or a Codex one to Claude Code, in a new window beside the old one.
-The item shows only when the other agent is signed in on this machine. Your messages and
+(rather than AI Handoff, which sends a written brief, or Paste, the default when the
+brief-writing model is turned off), takes a Claude Code conversation to Codex, or a Codex one
+to Claude Code, in a new window beside the old one. The other agent can be picked only when
+it is signed in on this machine. Your messages and
 the replies go over word for word, and each tool call and its output as a text note cut
 to 4,000 characters, so the other vendor sees those too. Images become a placeholder, and
 the model's private reasoning is not copied. On its way to Claude Code, a very long Codex
