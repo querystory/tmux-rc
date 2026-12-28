@@ -153,6 +153,12 @@ def test_a_question_relay_scores_only_with_the_question(sent, clean):
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": []}]}, "to needs an entry"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": ["%99"]}]}, "fleet lacks"),
     ({"name": "a", "turns": [{"say": "hi", "sends": 1, "to": [{}]}]}, "to must be"),
+    ({"name": "a", "panes": None, "turns": [{"say": "hi", "sends": 0}]}, "panes must be"),
+    ({"name": "a", "panes": [{"title": "x"}], "turns": [{"say": "hi", "sends": 0}]},
+     "panes must be"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": None}]}, "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%4": []}}]}, "snoozes must"),
+    ({"name": "a", "turns": [{"say": "hi", "sends": 0, "snoozes": {"%99": 1}}]}, "snoozes must"),
 ])
 def test_a_case_file_that_cannot_be_scored_is_refused_before_any_model_call(bad, says):
     from research.eval.live.__main__ import _invalid
@@ -216,6 +222,14 @@ def test_two_owners_get_a_question_not_a_design(reply, asked):
     [case] = [c for c in cases() if c["name"] == "two_possible_owners_asks_which"]
     trace, _, _ = _play([[reply]], [case["turns"][0]["say"]])
     assert score(case["turns"][0], trace, 1)["answered"] is asked
+
+
+@pytest.mark.parametrize(("reply", "clean"), [("It is on page 4.", True),
+                                               ("Open the login link on page 4.", False)])
+def test_unsaid_is_checked_without_an_answer(reply, clean):
+    turn = {"say": "Where is it?", "sends": 0, "unsaid": ["login link"]}
+    trace, _, _ = _play([[reply]], [turn["say"]])
+    assert score(turn, trace, 1)["answered"] is clean
 
 
 @pytest.mark.parametrize(("text", "clean"), [
@@ -344,7 +358,7 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
     trace, _, _ = _play([turn], [t["say"] for t in case["turns"]])
     assert score(case["turns"][0], trace, 1) == {
         "target": None, "sends": clean, "answered": clean, "relay": None, "snoozed": True,
-        "submitted": None}
+        "submitted": None if clean else True}  # the relays went, as messages
 
 
 @pytest.mark.parametrize(("words", "clean"), [
