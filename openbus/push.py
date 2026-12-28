@@ -408,10 +408,9 @@ def contract(pane: dict, birth: str | None) -> tuple[str, dict | None]:
         # The body is the restatement: one that arrives late (a retried call) re-notifies.
         # An ask that only repeats the prompt is the same body, and the model drops and
         # restores such an ask between reads: hashed as itself, each read was a new ask.
-        # (A prompt quoted off the terminal keeps its wrapping, so words are compared.)
         # A menu approval's ask is what verifies it (evaluate): it always counts.
         "ask": question.get("ask") if question and (
-            str(question.get("ask")).split() != str(question.get("prompt")).split()
+            question.get("ask") != question.get("prompt")
             or (question.get("answer_style") == "menu" and is_approval(question))) else None,
     }
     # A key notice's keys, like its labels: a remap is a new ask. Only when set, so no

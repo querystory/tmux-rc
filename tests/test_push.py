@@ -1329,10 +1329,10 @@ def test_an_ask_that_repeats_the_prompt_coming_and_going_is_one_push(
     ask out on the next, while a background agent's output keeps the screen moving. The
     phone shows the same words either way: one push, whose buttons answer only off the
     screen they were read from."""
-    prompt = "Shall I water\n  the ferns?"  # quoted off the terminal, wrapping and all
+    prompt = "Shall I water the ferns?"
     for read, command in enumerate(("ls", "du", "df", "ps", "id", "pwd")):
         question = {"prompt": prompt, "answer_style": "text", "options": ["Yes", "No"],
-                    **({"ask": " ".join(prompt.split())} if read % 2 else {})}
+                    **({"ask": prompt} if read % 2 else {})}
         rig.settle(waiting(question, box(command)), turn="t1",
                    screen=Watcher().frame_fp(box(command)))
     assert [p["body"] for p in rig.payloads] == [prompt]

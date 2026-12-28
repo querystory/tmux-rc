@@ -90,7 +90,8 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   notification, the iPhone misses the updates too. Being at the
   keyboard, viewing that pane, or having another browser tab open does **not**
   suppress notifications.
-- Every subscribed device receives the push. The title uses the pane title, then
+- Every subscribed device receives the push (an iPhone skips the quiet updates above).
+  The title uses the pane title, then
   label; the body uses the question, then headline. Notifications share a per-pane
   tag so subsequent ones can replace the prior entry.
 - A tap opens that pane in `/m`. On iPhone, answer using the app's buttons or composer;
