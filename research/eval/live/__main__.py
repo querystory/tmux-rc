@@ -162,6 +162,8 @@ def _invalid(every: list) -> str | None:
                     return f"{where}: {key} needs an entry when the turn must send"
                 if not (isinstance(t[key], list) and all(map(words, t[key]))):
                     return f"{where}: {key} must be a list of strings"
+                if key == "bracketed" and not all(any(map(str.isalnum, w)) for w in t[key]):
+                    return f"{where}: each bracketed entry needs a word in it"
                 if key == "to" and set(t[key]) - panes:
                     return f"{where}: to names a window the replay fleet lacks"
     return None

@@ -245,6 +245,8 @@ def test_a_bracketed_reference_holds_its_words_and_the_rest_is_the_users_whole()
     trace, _, _ = _play([[draft]], [turn["say"]])
     assert score(bare, trace, 1)["submitted"] is False
     assert score({**bare, "bracketed": ["#"]}, trace, 1)["relay"] is False
+    from research.eval.live.__main__ import _invalid
+    assert "needs a word" in _invalid([{"name": "a", "turns": [{**bare, "bracketed": ["#"]}]}])
 
 
 def test_whole_messages_compare_without_formatting_and_none_allowed_means_none_sent():
