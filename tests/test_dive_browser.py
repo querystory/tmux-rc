@@ -73,6 +73,7 @@ async def main():
     async with server.app.router.lifespan_context(server.app), D.surface(server.app, tell) as d:
         async def refused(*words):  # and nothing after a Cancel
             d.heard("User", "do it", new=True)
+            d.spoke, d.order, d.draft = 0, (None, d.said_at), (d.draft[0], d.said_at)
             ended = await d.run([{"do": "click", "ref": await at(d, *words), "again": "do it"},
                                  {"do": "key", "key": "Escape"}])
             assert "tapped Cancel" in ended.get("reason", ""), [words, ended]
@@ -91,6 +92,7 @@ async def main():
         await click(d, "link", "tmux-rc sessions")
         row = await at(d, 'button "ship it" in the row of "preview deploy')
         d.heard("User", "ship it", new=True)
+        d.spoke, d.order = 0, (None, d.said_at)
         home = await d.run([{"do": "click", "ref": row, "again": "Ship it."}])
         assert "tapped Cancel" in home["reason"]
         again = await d.run([{"do": "click", "ref": row}])

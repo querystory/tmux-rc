@@ -20,7 +20,6 @@ from collections import deque
 from contextlib import ExitStack, asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
@@ -166,7 +165,7 @@ class Gate:
                 end.set_result(f"nothing was sent: {to} no longer asks that")
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
             if verdict != "read" and not by_hand:
-                settled = await dive.unsaid(verdict == "typed", asks, same, receive)
+                settled = await dive.unsaid(order, asks, _said(fields), same, receive)
                 if settled is None:  # they talk on and on, so only they can say
                     verdict = kept["verdict"] = "ask"
             if settled:
@@ -182,9 +181,10 @@ class Gate:
                 return await answer(
                     {"detail": "you tapped Cancel, or the Dive ended"}, 403)
             await self.app(scope, replay, noted)
+            if status < 300 and not by_hand and path.endswith("/compose"):
+                dive.sent[asks] = order
             if status < 300 and verdict == "typed":
                 said = _said(fields)
-                dive.sent[asks] = order, dive.said_at
                 await dive.tell({"type": "typed", "pane_id": pane, "label": pane,
                                  "text": said, "payload": said, "submitted": True})
         finally:
@@ -436,11 +436,14 @@ class Dive:
         self.past: deque[list[str]] = deque(maxlen=16)
         self.spoken: list[list[str]] = []
         self.settled: dict[int, tuple[str, int] | None] = {}
-        # Where on the call's clock the user's last word began, when it came, up to where the
-        # order now carried out goes (gpt_live), and by which one each agent was last messaged.
-        self.said_at, self.spoke, self.order = 0, 0.0, SimpleNamespace(until=0)
-        self.sent: dict[str, tuple[SimpleNamespace, int]] = {}
-        self.half: int | None = None  # the message held back last, which is still in its box
+        # Where on the call's clock the user's last word is, and when it came.
+        self.said_at, self.spoke = 0, 0.0
+        # The order now carried out: which handoff, and how far on that clock it goes (gpt_live);
+        # further, once told of more; what was typed last, and how far that went; and the order
+        # by which each agent was last messaged.
+        self.order: tuple[str | None, int] = None, 0
+        self.more, self.draft = 0, ("", 0)
+        self.sent: dict[str, tuple[str | None, int]] = {}
         self.again = ""  # the user's words that ask for one of those again, as a step quotes them
         self.late: set[asyncio.Future] = set()
         self.say = None  # tells the voice what came late
@@ -484,6 +487,7 @@ class Dive:
         said, showing = _said(fields), self._showing()
         if what == "compose" and said and said == self.typed and showing == [pane] and (
                 dict(fields).get("birth", "") == self.typed_for) and (
+                self.draft[1] == self.order[1]) and (
                 {k for k, _ in fields} <= {"text", "birth"}):
             self.typed = ""
             return "typed"
@@ -578,11 +582,11 @@ class Dive:
             if who == "User":
                 self.spoken.append(line)
 
-    async def unsaid(self, typed: bool, asks: str, same: int, receive) -> str | None:
+    async def unsaid(self, order, asks: str, words: str, same: int, receive) -> str | None:
         """Why a step's request may not go, once the user has stopped talking: an order is handed
         over while they still speak it, in parts, and more than once. Empty if it may; None if
         they talk on."""
-        order, again, by = self.order, self.again, time.monotonic() + TALK_SECONDS
+        again, by = self.again, time.monotonic() + TALK_SECONDS
         gone, wait = asyncio.ensure_future(receive()), 0
         try:
             while True:
@@ -594,15 +598,15 @@ class Dive:
                     break
         finally:
             gone.cancel()
-        if wait <= 0 and self.said_at > order.until:
-            order.until, self.half = self.said_at, same if typed else None  # it is told now
+        if wait <= 0 and self.said_at > order[1]:
+            self.more = self.said_at
             return ("the user said more after this order was handed over, and it goes only whole. "
                     "Do now what all of it asks for, typing it anew: "
                     f'"{" ".join(self.spoken[-1][1].split())[-300:]}"')
-        if same == self.half and not typed:
-            return "that message is from before they finished: type it anew first"
-        by_order, then = self.sent.get(asks, (order, 0))
-        if by_order is not order and then == self.said_at:
+        if words and words == self.draft[0] and self.draft[1] != order[1]:
+            return "that message was typed for an earlier order: type it anew first"
+        last = self.sent.get(asks, order)
+        if last[0] != order[0] and self.said_at <= last[1]:
             return "this agent has been sent a message for these same words, and that one stands"
         return self.already(same, again) or (None if wait > 0 else "")
 
@@ -788,6 +792,8 @@ class Dive:
                                ms=round((time.monotonic() - began) * 1000), picture=shot)
                 if why:
                     break
+            if self.more:
+                self.order, self.more = (self.order[0], self.more), 0
             with suppress(StepError):
                 await self.look()
             return {"status": "stopped" if why else "ok", "steps_done": done,
@@ -904,6 +910,7 @@ class Dive:
             if what == "type":
                 await self._key("a", 65, commands=["selectAll"])
                 self.typed = str(step.get("text") or "")
+                self.draft = self.typed, self.order[1]
                 pane = self._pane((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")
                 await self.cdp.call("Input.insertText", self.ui, text=self.typed)

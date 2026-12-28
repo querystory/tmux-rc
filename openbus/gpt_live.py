@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import collections
 import contextlib
 import json
 import logging
@@ -18,7 +19,6 @@ import os
 import re
 import time
 from contextlib import asynccontextmanager
-from types import SimpleNamespace
 
 import httpx
 import websockets
@@ -201,6 +201,8 @@ UI_TOOL = {
         "required": ["steps"],
     },
 }
+CLOCK_MS = 200  # the step of a call's clock: a handoff may be stamped where its last word starts
+LATE_SECONDS = 2  # speech that waited longer for a Dive's phone is dropped, as it is stale
 STANDBY_SECONDS = 60  # without speech, then the cheaper standby until the user speaks
 
 
@@ -353,9 +355,22 @@ class _Phone:
 
     def __init__(self, dive, browser):
         self.dive, self.browser = dive, browser
+        self.waiting, self.busy = collections.deque(), False
 
     async def send_json(self, message):
-        self.dive._soon(self.browser.send_json(message))  # noqa: SLF001 - its own tasks
+        self.waiting.append((time.monotonic(), message))
+        if not self.busy:
+            self.busy = True
+            self.dive._soon(self._send())  # noqa: SLF001 - its own tasks
+
+    async def _send(self):
+        try:
+            while self.waiting:
+                at, message = self.waiting.popleft()
+                if message["type"] != "audio" or time.monotonic() - at < LATE_SECONDS:
+                    await self.browser.send_json(message)
+        finally:
+            self.busy = False
 
 
 class Session:
@@ -437,7 +452,7 @@ class Session:
         # refused rather than reached.
         if self.dive:
             self.dive.heard("User", text, new=True)
-            self.orders[None] = SimpleNamespace(until=self.dive.said_at)
+            self.orders[None] = self.dive.said_at
         if not self.composing:
             self.meter.answered = True
         self.composing += 1
@@ -583,7 +598,7 @@ class Session:
                 self.caption_end[role] = event.get("end_ms", start)
                 if self.dive:  # before the phone, which may be slow to take it
                     self.dive.heard("User" if role == "user" else "You, aloud", event["delta"], new,
-                                    start)
+                                    max(start, event.get("end_ms", start) - CLOCK_MS))
                     if role == "user" and (not self.telling or self.telling.done()):
                         self.telling = asyncio.create_task(self._tell())
                 await live._transcript(  # noqa: SLF001 - shared Live adapter internals
@@ -600,8 +615,7 @@ class Session:
                 # The handoff: when, and its ids. GPT-Live never sends the task text it
                 # hands the backend, so the transcript before this is what was asked.
                 self.meter.rec.event("handoff", provider_event=event)
-                self.orders[event.get("delegation", {}).get("id")] = SimpleNamespace(
-                    until=event.get("offset_ms", 0))
+                self.orders[event.get("delegation", {}).get("id")] = event.get("offset_ms", 0)
             elif kind == "response.event":
                 nested = event.get("event", {})
                 delegation = event.get("delegation_id")
@@ -656,7 +670,7 @@ class Session:
         while True:
             delegation, calls = await self.work.get()
             if self.dive:
-                self.dive.order = self.orders.setdefault(delegation, SimpleNamespace(until=0))
+                self.dive.order = delegation, self.orders.get(delegation, 0)
             for item in calls:
                 if self.closing:
                     return
@@ -674,6 +688,8 @@ class Session:
                 await live._handle_tool_call(  # noqa: SLF001 - shared Live adapter internals
                     self.browser, self, fc, self.watcher, self.meter, delegation
                 )
+            if self.dive:
+                self.orders[delegation] = max(self.orders.get(delegation, 0), self.dive.order[1])
             if not self.closing:
                 # All outputs must precede continuation, even if a backend emits
                 # several calls despite parallel_tool_calls=false.

@@ -705,11 +705,12 @@ def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone(
         s.ws.events = [
             {"type": "session.input_transcript.delta", "delta": "run it", "start_ms": 400},
             {"type": "session.delegation.created", "offset_ms": 600, "delegation": {"id": "d"}},
-            {"type": "session.input_transcript.delta", "delta": " later", "start_ms": 900},
+            {"type": "session.input_transcript.delta", "delta": " later", "start_ms": 500,
+             "end_ms": 1100},  # one fragment, across the handoff
             {"type": "session.closed"}]
         async with asyncio.timeout(1):
             await drain(s)
-        return s.orders["d"].until, made.said_at
+        return s.orders["d"], made.said_at
     assert asyncio.run(go()) == (600, 900)
 
 
