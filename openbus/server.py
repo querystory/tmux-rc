@@ -1070,7 +1070,7 @@ def get_pr_diff(repo: str, number: int, at: str, path: str):
     return diff
 
 
-@app.get("/api/prs/explain")
+@app.post("/api/prs/explain")
 def explain_pr(repo: str, number: int):
     """What a PR the page has does and how, in the model's words (explain.py), out of local git;
     kept until a push changes what it reads."""

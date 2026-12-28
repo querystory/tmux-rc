@@ -1,8 +1,8 @@
 """A pull request explained, for the person who decides on it without reading every line: what
 changes for whoever uses it, how it works, and what is risky. The model reads its title,
-description and diff out of local git, every file by name and code first. Only bulk nobody reads
-line by line is cut (lock files, generated files, the tail of a large test file), and the answer
-names what was. Kept, as report.py's answers are, until what it reads changes: a new push."""
+description and diff out of local git, every file by name and code first. Lock files, generated
+and binary files and the tail of a large test file are cut, as is any file once the diff passes
+BUDGET; the answer names each. Kept, as report.py's answers are, until what it reads changes."""
 from __future__ import annotations
 
 import threading
@@ -27,6 +27,7 @@ def evidence(f: dict) -> tuple[str, list[str]]:
         head = f"FILE {path} (+{added} -{removed})"
         diff = "" if kind(path) == "unread" else git(f["clone"], "-c", LARGE, *_DIFF, f["at"],
                                                      "--", path, *old) or ""
+        diff = diff if "\n@@" in diff else ""  # a binary file's notice is no lines read
         lines = diff.splitlines()
         cut = kind(path) == "tests" and len(lines) > FIXTURE
         if cut:
@@ -52,5 +53,5 @@ def build(f: dict) -> dict | None:
     def said(key: str) -> list[str]:
         got = out.get(key)
         return [str(x)[:300] for x in got][:6] if isinstance(got, list) else []
-    return {"head": f["head"], "what": str(out["what"])[:300], "how": said("how"),
+    return {"at": f["at"], "what": str(out["what"])[:300], "how": said("how"),
             "risks": said("risks"), "trimmed": trimmed}

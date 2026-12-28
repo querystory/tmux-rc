@@ -704,14 +704,15 @@ def test_activity_goes_to_the_repository_its_link_names(world):
 
 
 def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monkeypatch, tmp_path):
-    """Explain (explain.py): the whole diff by file, code before docs before tests; a lock file
-    and a long test file's tail cut, and said so. Kept until what it reads changes."""
+    """Explain (explain.py): the whole diff by file, code before docs before tests; a lock file,
+    a binary file and a long test file's tail cut, and said so. Kept until what it reads changes."""
     monkeypatch.setattr(accounts, "store_path", lambda: tmp_path / "state/accounts.json")
     stale._judged.cache_clear()
     monkeypatch.setitem(COLUMNS, "github_prs.csv", [*COLUMNS["github_prs.csv"], "pr_body"])
     world.prs[0]["pr_body"] = "Beds water themselves."
     world.write()
     world.branch("bed-1", {"beds/plan.py": "a\nb\nc\nwater\n", "docs/beds.md": "How.\n",
+                           "art/logo.ico": "\0ico\0",
                            "tests/test_plan.py": "t\n" * 500, "poetry.lock": "pinned\n"})
     world.pane(1, 2)
     world.look()
@@ -719,11 +720,12 @@ def test_explain_reads_every_file_code_first_and_names_what_it_cuts(world, monke
                            "risks": "not a list"}]
     monkeypatch.setattr(report.llm, "classify_text",
                         lambda _s, text, **how: asked.append((text, how["kind"])) or answers[0])
-    def get(n=1): return world.client.get("/api/prs/explain", params={"repo": REPO, "number": n})
+    def get(n=1): return world.client.post("/api/prs/explain", params={"repo": REPO, "number": n})
     got = get().json()
-    assert got | {"head": ""} == {"head": "", "what": "Beds water themselves.",
+    assert got | {"at": ""} == {"at": "", "what": "Beds water themselves.",
                                   "how": ["`water` runs daily."], "risks": [],
-                                  "trimmed": ["tests/test_plan.py", "poetry.lock"]}
+                                  "trimmed": ["art/logo.ico", "tests/test_plan.py",
+                                              "poetry.lock"]}
     text, kind = asked[0]
     assert kind == "explain" and "Beds water themselves." in text and "+water" in text
     order = [text.index(f"FILE {p}") for p in ("beds/plan.py", "docs/beds.md",

@@ -54,11 +54,14 @@ test("Explain in an opened PR asks once and shows what it changes", { skip: !bro
       await page.close();
     }
     const page = await demo.open(browser.PHONE, "light", "#view=prs"), line = page.locator(".prs-view article", { hasText: "#413" });
+    let asks = 0;
+    page.on("request", (r) => { asks += r.url().includes("/api/prs/explain") && r.method() === "POST"; });
     await line.locator("[data-pr-open]").click();
     await line.getByRole("button", { name: "Explain" }).click();
     await line.getByText("How it works").waitFor();
     assert.match(await line.textContent(), /tried again a few minutes later.*Look twice at.*not at all: poetry\.lock/s);
     assert.equal(await line.getByRole("button", { name: "Explain" }).count(), 0);
+    assert.equal(asks, 1);
   } finally { await demo.close(); }
 });
 

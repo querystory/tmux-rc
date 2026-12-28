@@ -763,7 +763,7 @@ EXPLAIN = {
             "An idempotency key on each call stops the provider paying out twice.",
             "Tests cover a provider that is down, then up again."],
     "risks": ["A refund that fails three times only raises: nothing tells support."],
-    "trimmed": ["poetry.lock"]}
+    "trimmed": ["poetry.lock"], "at": "demo"}
 
 
 # The session report (openbus/report.py) on the pane its screenshots open, a closed PR

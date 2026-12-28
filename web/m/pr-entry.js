@@ -85,18 +85,18 @@ export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
 // Its explanation in the model's words (GET /api/prs/explain): `t` is what is known of it, `head`
-// the commit shown now. Asked for on a tap; one written for an older commit stays until asked again.
+// the diff range (base...head) shown now. Asked for on a tap; one written for an older range stays until asked again.
 // Its button and its box: the button joins the entry's moves, the box goes under them.
 const said = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
 const bullets = (items) => `<ul>${items.map((i) => `<li>${said(i)}</li>`).join("")}</ul>`;
 const cell = (label, body) => `<div><span class="stale-k">${label}</span>${body}</div>`;
-export function explainHtml(t, head, licon) {
-  const { got } = t, old = got && got.head !== head, cut = got?.trimmed || [];
+export function explainHtml(t, at, licon) {
+  const { got } = t, old = got && got.at !== at, cut = got?.trimmed || [];
   const word = got || t.error ? "Explain again" : "Explain"; // one more move in the row: its word only where the row has room
   const button = !got || old || t.error ? `<button type="button" data-explain aria-label="${word}" title="${word}"${t.asking ? " disabled" : ""}>${licon("sparkles", 16)}<span class="pr-wide"> ${word}</span></button>` : "";
   const now = t.asking ? '<p class="muted">Reading this pull request...</p>' : t.error ? `<p class="muted">Can't tell: ${esc(t.error)}</p>` : "";
   return [button, now || got ? `<div class="stale-over">${now}${got ? `${cell("What changes", said(got.what))}${cell("How it works", bullets(got.how))}${got.risks.length ? cell("Look twice at", bullets(got.risks)) : ""}
-    ${cut.length ? `<p class="muted">Read in part or not at all: ${esc([...cut.slice(0, 5), ...cut.length > 5 ? [`${cut.length - 5} more`] : []].join(", "))}</p>` : ""}${old ? '<p class="muted">Written for an older commit.</p>' : ""}` : ""}</div>` : ""];
+    ${cut.length ? `<p class="muted">Read in part or not at all: ${esc([...cut.slice(0, 5), ...cut.length > 5 ? [`${cut.length - 5} more`] : []].join(", "))}</p>` : ""}${old ? '<p class="muted">Written before its latest changes.</p>' : ""}` : ""}</div>` : ""];
 }
 
 export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint(), licon = () => "", slow }) {
@@ -132,7 +132,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     for (const d of node.querySelectorAll("details")) keep(node, d);
     node._pr = p; node._paint = () => paint(node, p, place, own); node._fold = `${place} ${p.url}`;
     node.classList.add("pr-entry");
-    const isOpen = open.has(node._fold), [ask, box] = p.head ? explainHtml(told.get(p.url) || {}, p.head, licon) : [];
+    const isOpen = open.has(node._fold), [ask, box] = p.at ? explainHtml(told.get(p.url) || {}, p.at, licon) : [];
     // Explain joins the opened line's moves, or, with none, the line holding its counts and age.
     const go = !isOpen || !ask ? {} : own.acts ? { acts: own.acts + ask } : { from: (own.from || "") + ask };
     html(node, draw(p, isOpen, { ...own, ...go, said: box }));
@@ -142,12 +142,14 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     if (late) text(late, (p.stale ?? null) === null ? "" : `These lines may be old. Can't update ${p.repo} from GitHub (${lastFetched(p)}).`);
     own.after?.(node);
   }
-  async function explain(node) {
-    const p = node._pr, t = { got: told.get(p.url)?.got, asking: true };
-    told.set(p.url, t); node._paint();
-    try { t.got = await request(`/api/prs/explain?${new URLSearchParams({ repo: p.repo, number: p.number })}`, {}, slow); }
+  async function explain(node) { // every copy of the PR shown shares the one ask
+    const p = node._pr;
+    if (told.get(p.url)?.asking) return;
+    const t = { got: told.get(p.url)?.got, asking: true };
+    told.set(p.url, t); node._paint(); repaint();
+    try { t.got = await request(`/api/prs/explain?${new URLSearchParams({ repo: p.repo, number: p.number })}`, { method: "POST" }, slow); }
     catch (err) { t.error = err.detail || err.message; }
-    t.asking = false; live(() => node._paint()); if (!node.isConnected) repaint();
+    t.asking = false; live(() => { node._paint(); repaint(); });
   }
   document.addEventListener("click", (e) => {
     const node = e.target.closest("[data-pr-open]")?.closest(".pr-entry");
