@@ -594,7 +594,8 @@ def _stamp(log: deque, entry: dict) -> None:
 
 
 class PushManager:
-    def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,
+    # PLR0913: each keyword is one seam the server or a test plugs in, defaulted to a no-op.
+    def __init__(self, watcher, store: PushStore | None = None, *, clock=time.monotonic,  # noqa: PLR0913
                  wall_clock=time.time, sender=None, scratch: Path | None = None,
                  scratch_index=None, shoot=lambda _item: None,
                  settled=lambda _item: None, recent=list, fleet=None):
