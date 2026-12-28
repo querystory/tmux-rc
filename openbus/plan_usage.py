@@ -109,20 +109,26 @@ def _elsewhere(tool: str, agent: str, environ: str, config: Path) -> bool:
     """Whether the agent signs in by a name in ELSEWHERE: set in its environment or, for
     Claude, in its settings (the user's, in its config dir, and the project's, under its
     cwd: their env block and apiKeyHelper). A value is only compared with OFF, never kept.
-    Settings that cannot be read, or an unknown cwd, are not known to be clear."""
+    Settings passed at launch (--settings), not a plain file, or unreadable, and an unknown
+    cwd, are not known to be clear."""
     pairs = [v.partition("=")[::2] for v in environ.split("\0") if v]
     if tool == "claude":
+        if any(a.partition("=")[0] == "--settings"
+               for a in tmux.proc_read(agent, "cmdline").split("\0")):
+            return True
         try:
             cwd = Path(os.readlink(f"/proc/{agent}/cwd"))
         except OSError:
             return True
         for path in (config / "settings.json", cwd / ".claude/settings.json",
                      cwd / ".claude/settings.local.json"):
-            try:
-                settings = json.loads(path.read_text())
-            except FileNotFoundError:
+            if not path.exists():
                 continue
+            try:  # a FIFO would block the poll for every account
+                settings = json.loads(path.read_text()) if path.is_file() else None
             except (OSError, ValueError):
+                settings = None
+            if settings is None:
                 return True
             s = settings if isinstance(settings, dict) else {}
             env = s.get("env") if isinstance(s.get("env"), dict) else {}

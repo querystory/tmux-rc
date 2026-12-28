@@ -199,7 +199,9 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     # holds it, %2's is suspended, and %3's env is unreadable (another user's).
     monkeypatch.setattr(plan_usage, "_held", lambda pid, tool: {"1": "a1", "3": "a3"}.get(pid))
     environ = {"a1": "\0".join(f"{k}={v}" for k, v in envs["1"].items()), "a3": ""}
-    monkeypatch.setattr(plan_usage.tmux, "proc_read", lambda pid, name: environ[pid])
+    argv = {"a1": "claude\0"}
+    monkeypatch.setattr(plan_usage.tmux, "proc_read", lambda pid, name: (
+        environ if name == "environ" else argv).get(pid, ""))
     project = tmp_path / "project"
     (project / ".claude").mkdir(parents=True)
     monkeypatch.setattr(plan_usage.os, "readlink", lambda path: str(project))  # its cwd
@@ -210,7 +212,8 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
     def sole() -> bool:
         return bool(usage.discover(panes, lambda p: p[1:])[("claude", "u-work")]["sole"])
     # Off, or another provider's: still this login. Signed in elsewhere, by the env or
-    # by either settings file (env block or apiKeyHelper), or settings unreadable: not.
+    # by either settings file (env block or apiKeyHelper), or settings unreadable, not a
+    # plain file or passed at launch: not.
     environ["a1"] += "\0OPENAI_API_KEY=x\0CLAUDE_CODE_USE_BEDROCK= False "
     (work / "settings.json").write_text('{"env": {"CLAUDE_CODE_USE_VERTEX": "0"}}')
     assert sole()
@@ -220,6 +223,13 @@ def test_two_claude_config_dirs_are_two_accounts_fetched_once_each(tmp_path, mon
         path.write_text(text)
         assert not sole()
         path.write_text("{}")
+    (project / ".claude/settings.json").unlink()
+    (project / ".claude/settings.json").mkdir()
+    assert not sole()
+    (project / ".claude/settings.json").rmdir()
+    argv["a1"] += "--settings\0{}\0"
+    assert not sole()
+    argv["a1"] = "claude\0"
     assert sole()
     environ["a1"] += "\0CLAUDE_CODE_USE_BEDROCK=1"
     assert not sole()
