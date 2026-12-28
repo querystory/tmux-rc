@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import itertools
 import json
 import logging
 import math
@@ -239,6 +240,7 @@ class Usage:
     def relayed(self, split, cost):
         """A chat backend's totals so far (gpt_live.Relayed), priced by who served it."""
         self.in_tokens, self.out_tokens = split.text_in + split.text_cached, split.text_out
+        self.cached = split.text_cached
         self.backend_cost = cost
 
     def cost(self):
@@ -638,15 +640,19 @@ class Relayed(Session):
         mine = [line for line in self.dialog if line[0] < at]
         self.dialog = [line for line in self.dialog if line[0] >= at]
         self.taken = max(self.taken, at)
-        text, last, ended = self.REQUEST, None, None
+        passages, last = [], {}  # last: each speaker's own, and when it ended
         for start, role, words, _, end in mine:
-            if role != last:
-                text += "\nUser:" if role == "user" else "\nVoice assistant:"
-                text += " " * (not words.startswith(" "))
-            elif ended is not None and start - ended > 1500:  # else one word may span the two
-                text += "\n"
-            text, last, ended = text + words, role, end
-        return text if whole else None
+            passage, ended = last.get(role, (None, None))
+            # A fragment goes on from its speaker's last, unless after a pause; when the other
+            # spoke in between, only if it follows at once (talked over, not answering).
+            follows = passage is not None and passages[-1] is passage
+            if not (follows if ended is None else start - ended <= (1500 if follows else 200)):
+                passage = ["\nUser: " if role == "user" else "\nVoice assistant: "]
+                passages.append(passage)
+                words = words.lstrip()  # noqa: PLW2901 - the passage's first
+            passage.append(words)
+            last[role] = passage, end
+        return self.REQUEST + "".join(itertools.chain(*passages)) if whole else None
 
     async def _say(self, delegation, text):
         for part in textwrap.wrap(text, self.APPEND_CHARS):

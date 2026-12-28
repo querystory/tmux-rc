@@ -208,7 +208,8 @@ def relayed(client, events=()):
 def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typed):  # noqa: F811
     """The request is what was said, last words after the handoff included; the tool runs
     through the shared handler, under voice's rules; the result names its delegation."""
-    client = Client(answer(CALL, cost=0.5), answer("It is running. " * 40, cost=0.25))
+    client = Client(answer(CALL, cost=0.5, prompt_tokens=100, prompt_tokens_details={
+        "cached_tokens": 60}), answer("It is running. " * 40, cost=0.25))
     s = relayed(client, [heard("Tell the shell to "), handed("d1", 900),
                          heard("run make.", at=500)])
     s.spoke, end_turn = asyncio.Queue(), s.meter.end_turn
@@ -232,7 +233,7 @@ def test_a_spoken_request_is_worked_here_and_its_result_goes_back_to_be_said(typ
     assert [e["delegation_id"] for e in said] == ["d1"] * (len(said) - 1) + [None]
     assert len(said) > 2 and all(len(e["content"]) <= 300 for e in said)
     assert "and now?" in client.messages()[-1]["content"][0]["text"] and len(client.messages()) > 5
-    assert s.meter.usage.cost() == 0.75
+    assert s.meter.usage.cost() == 0.75 and s.meter.usage.cached == 60
 
 
 def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
@@ -276,7 +277,7 @@ def test_overlapping_requests_keep_their_own_words_and_order(monkeypatch):
 
 def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
     """Cut off by late captions, it isn't run. A line breaks only at a pause the clock shows
-    (half a path is not a line of its own), whatever the voice says in between."""
+    (half a path is not a line of its own), even when the voice talks over it."""
     monkeypatch.setattr(L, "HEARD_WAIT_SECONDS", 0.2)
     s = relayed(Client())
     s.said("user", heard("run the check"))
@@ -291,13 +292,17 @@ def test_a_request_is_whole_as_said_or_asked_for_again(monkeypatch):
             heard(" in staging", at=500),  # late, and not the next one's
             *({**heard(words, at=at), "end_ms": end} for words, at, end in (
                 ("Read /tmp/pro", 1000, 2700), ("ject/", 2700, None), ("report", 4700, 5000))),
-            {**heard("Sure.", at=9900), "type": "session.output_transcript.delta"},
-            heard("Then stop", at=9000)]
+            {**heard("Sure.", at=6000), "type": "session.output_transcript.delta"},
+            heard("s", at=5000),
+            {**heard("Stop it?", at=8000), "type": "session.output_transcript.delta"},
+            heard("Yes", at=9000)]
         with pytest.raises(G.ProviderError, match="connection_closed"):
             await s.receive()
         s.SETTLED_SECONDS = 0
         return await s._request(9800)
-    assert asyncio.run(go()) == s.REQUEST + "\nUser: Read /tmp/project/report\nThen stop"
+    assert asyncio.run(go()) == s.REQUEST + (
+        "\nUser: Read /tmp/project/reports\nVoice assistant: Sure."
+        "\nVoice assistant: Stop it?\nUser: Yes")
 
 
 @pytest.mark.parametrize("event", [
@@ -325,7 +330,8 @@ def test_words_or_a_handoff_with_no_place_on_the_clock_end_the_call_and_say_so(
 
 
 @pytest.mark.parametrize("lost", [False, True])
-def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(monkeypatch, lost):
+def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(
+        monkeypatch, typed, lost):  # noqa: F811
     """A whole call, its phone stuck from the first caption: the request is worked in full, a
     typed turn after it. A caption off the clock beside the handoff stops both."""
     class Last(Client):
@@ -335,7 +341,10 @@ def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(monkeypa
             finally:
                 if not self.answers:
                     done.set()
-    client = Last(answer("Done."), answer("Yes."))
+    said = "From the user: run the check in staging"  # verbatim, though the phone never got it
+    client = Last(answer({"role": "assistant", "tool_calls": [{
+        "id": "c1", "type": "function", "function": {"name": "type_in_pane", "arguments":
+            json.dumps({"pane_id": "%1", "text": said})}}]}), answer("Done."), answer("Yes."))
     stuck, typed_it, done = asyncio.Event(), asyncio.Event(), asyncio.Event()
 
     class Phoneless(Browser):
@@ -377,8 +386,7 @@ def test_a_stuck_phone_holds_up_no_request_and_a_lost_voice_begins_none(monkeypa
              ] if client.bodies else []
     assert [a.rpartition("User: ")[2] for a in asked] == (
         [] if lost else ["run the check in staging", "which one?"])
-    relay = "From the user: run the check in staging"  # verbatim, though the phone never got it
-    assert lost or not L._not_theirs(meter, relay)
+    assert [args[:2] for args in typed] == ([] if lost else [("%1", said)])
 
 
 def test_a_phone_too_far_behind_ends_the_call(monkeypatch):
