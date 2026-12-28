@@ -569,7 +569,7 @@ const functions = functionNames.map((name) => {
   return match[0];
 });
 const consts = [
-  "KEPT", "warnings", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
+  "KEPT", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf",
   "staleFor",
 ];
 for (const name of consts) {
@@ -789,8 +789,11 @@ test("compose sends to its explicit target while another pane is active", async 
 test("a send in flight holds only its own pane", async () => {
   const panes = [{ pane_id: active }, { pane_id: other }];
   const { context, draft, requests } = app({ panes });
-  const request = context.request, releases = [];
-  const held = (...args) => new Promise((done) => releases.push(() => done(request(...args))));
+  const request = context.request, releases = [], started = [];
+  const held = (url, ...rest) => {
+    started.push(url);
+    return new Promise((done) => releases.push(() => done(request(url, ...rest))));
+  };
   context.request = held;
   const pending = context.compose(other, draft);
   await setImmediate();
@@ -802,6 +805,8 @@ test("a send in flight holds only its own pane", async () => {
   draft.replace(message);
   context.request = held;
   const queued = context.compose(other, draft);
+  await setImmediate();
+  assert.equal(started.length, 1); // the queued message waits for the pane's send
   releases[0]();
   assert.equal(await pending, true);
   await setImmediate();
