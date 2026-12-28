@@ -218,34 +218,34 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     let step = null;
     const paint = () => {
       const session = select.value;
-      // A step with an account tapped stays; if that one signed out elsewhere, with no account picked and
-      // Start off, so nothing (Enter on a focused Start included) launches on one the user did not pick.
-      // Untapped, with one account left, the agents again.
+      // The account tapped signed out elsewhere, or one account left: the agents again, said in the
+      // sheet, so nothing launches on an account the user did not pick.
       const gone = step?.tapped && !byDir(step.tapped)?.signed_in;
-      if (step && !step.tapped && !several(step.provider)) step = null;
+      if (gone) document.getElementById("launch-error").textContent = "The account you picked signed out. Pick again.";
+      if (step && (gone || !several(step.provider))) step = null;
       choices.hidden = !!step; box.hidden = !step;
       // A redraw puts keyboard focus back on the same control (named by its data- attributes) unless it is
-      // now disabled (a default saving or Start with no pick), else on an account, else (the step gone) on an agent.
+      // now disabled (a default saving), else on the account picked, else (the step gone) on the session,
+      // which launches nothing on Enter.
       const name = (el) => [...el.attributes].filter((a) => a.name.startsWith("data-")).map((a) => `${a.name}=${a.value}`).join();
       const was = box.contains(document.activeElement) && name(document.activeElement);
-      draw(box, PROFILED.map((provider) => {
+      draw(box, PROFILED.filter(several).map((provider) => {
         if (provider !== step?.provider) return "";
         // The account shown: the one tapped, else the session's default (what would start today).
         const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
-        const pick = gone ? null : mine.find((p) => p.dir === step.tapped) || def || mine[0], held = saving[`${session}\n${provider}`];
-        step.pick = pick?.dir;
+        const pick = mine.find((p) => p.dir === step.tapped) || def || mine[0], held = saving[`${session}\n${provider}`];
+        step.pick = pick.dir;
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
           + `${provider in ENV ? '<button type="button" class="add" data-add>+ Add account</button>' : ""}</div>`
-          + (pick ? "" : '<p class="acct-default" role="status">The account you picked signed out. Pick another to start.</p>')
           // The session's default, as a sentence: make the picked account every new window's
           // here (tmux set-environment on change), and what happens otherwise.
-          + (!pick || !(provider in ENV) ? "" : !session ? `<p class="acct-default">${startsOn(def)}</p>`
+          + (!(provider in ENV) ? "" : !session ? `<p class="acct-default">${startsOn(def)}</p>`
             : `<label class="acct-default"><input type="checkbox" data-default-for="${provider}" ${(held ? held.checked : set(session, provider) && pick === def) ? "checked" : ""}${held ? " disabled" : ""}> Use <b>${esc(held?.name ?? pick.name)}</b> for every new window in <b>${esc(session)}</b></label>`
             + `<small class="acct-else">${set(session, provider) && pick !== def ? `Now new windows use ${def ? `<b>${esc(def.name)}</b>` : esc(defaults[session][provider])}` : `Otherwise new windows use the standard ~/.${provider} login`}</small>`)
-          + btns('<button type="button" data-back>Back</button>', `<button type="button" class="primary" data-start${pick ? "" : " disabled"}>Start</button>`);
+          + btns('<button type="button" data-back>Back</button>', '<button type="button" class="primary" data-start>Start</button>');
       }).join("")); // unchanged, it keeps its buttons through a refresh
-      if (was && !box.contains(document.activeElement)) ([...box.querySelectorAll("button, input")].find((el) => !el.disabled && name(el) === was) || box.querySelector("[aria-pressed=true], button[data-dir]") || choices.querySelector("button:enabled"))?.focus();
+      if (was && !box.contains(document.activeElement)) ([...box.querySelectorAll("button, input")].find((el) => !el.disabled && name(el) === was) || (step ? box.querySelector("[aria-pressed=true]") : select))?.focus();
     };
     const back = () => { step = null; paint(); };
     box.onclick = (e) => {

@@ -99,7 +99,7 @@ test("a default still saving stays held, in a reopened sheet too, until it lands
   } finally { await api.close(); }
 });
 
-test("the account picked signing out leaves Start off, so Enter on it launches nothing", { skip: !demo && "no Playwright" }, async () => {
+test("the account picked signing out returns to the agents, says so, and Enter launches nothing", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo(undefined, { TMUXRC_DEMO_ACCOUNTS: "2" });
   try {
     const page = await open(api);
@@ -112,12 +112,12 @@ test("the account picked signing out leaves Start off, so Enter on it launches n
       json.profiles = json.profiles.map((p) => p.dir === personal ? { ...p, signed_in: false } : p);
       await route.fulfill({ response, json });
     });
-    await page.waitForSelector("#launch-dialog .acct-picker [data-start]:disabled", { timeout: 30000 });
-    assert.deepEqual(await shown(page), { agents: false, step: true, pick: undefined });
-    assert.equal(await page.evaluate(() => document.activeElement.dataset.dir), "~/.claude", "focus moves to an account, not a launcher");
+    await page.waitForSelector("#launch-dialog .acct-picker[hidden]", { state: "attached", timeout: 30000 });
+    assert.match(await page.textContent("#launch-error"), /signed out/);
+    assert.equal(await page.evaluate(() => document.activeElement.id), "launch-session", "focus moves to the session, not a launcher");
     let launched = false;
     page.on("request", (r) => { launched ||= r.method() === "POST" && /\/api\/(sessions|windows)$/.test(r.url()); });
-    await page.keyboard.press("Enter"); // picks that account, and only that
-    assert.deepEqual([(await shown(page)).pick, launched], ["~/.claude", false]);
+    await page.keyboard.press("Enter");
+    assert.equal(launched, false);
   } finally { await api.close(); }
 });
