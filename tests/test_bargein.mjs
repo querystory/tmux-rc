@@ -218,3 +218,14 @@ test("Live's leak landing after its syllables, short delay or long, never reads 
     assert.deepEqual(acts, [], `${on_ms}/${off_ms} ms, leak ${delay_ms} ms late`);
   }
 });
+
+test("steady room noise around faint syllables is not taken for their echo", () => {
+  // A room at 0.003 and syllables played at 0.004 with pauses, then a loud syllable the user
+  // talks over: the room heard in the pauses taught no echo that would mask them.
+  const heard = bargeIn(), acts = [];
+  for (let i = 0; i < 100; i++) heard(0.003, 0);
+  for (let i = 0; i < 100; i++) heard(0.003, i % 12 < 4 ? 0.004 : i % 12 < 11 ? 0.004 : 0,
+                                      FRAME_S, i % 12 < 4);
+  for (let i = 0; i < 20; i++) { const act = heard(0.2, 0.1); if (act) acts.push(act); }
+  assert.deepEqual(acts, ["duck", "stop"]);
+});

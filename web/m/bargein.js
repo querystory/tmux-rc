@@ -54,7 +54,7 @@ export function bargeIn() {
     // Learned against voice that played (the caller counts none of its silence). Under it,
     // either way; in the tail just after a syllable, where a delayed leak lands, only up:
     // once the leak has died away there, a quiet tail frame is not a smaller echo.
-    const share = Math.min(level / played, 1);
+    const share = Math.min(Math.max(level - floor, 0) / played, 1);  // what it hears over the room
     if (state === "idle" && played > MIN_LEVEL && (armed || share > echo)) echo += 0.05 * (share - echo);
     gap += seconds;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
