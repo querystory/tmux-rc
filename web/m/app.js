@@ -477,7 +477,7 @@ function route() {
   if (!opening) viewer.close(); else if (!viewer.open || viewer.querySelector("iframe")?.src !== opening) viewScratch(opening, "");
   if (page !== "scratch") scratchFrom = null; // and its pane filter
   if (page !== "restore") restoreFresh = false;
-  if (page === "restore" && page !== wasPage && restore.spent()) queueMicrotask(leaveRestore); // Back or Forward to an offer known spent, offline too
+  if (page === "restore" && !viewer.open && restore.spent()) queueMicrotask(leaveRestore); // shown again (Back, Forward, a page over it closed) and known spent, offline too
   if (state.draft || state.compose) writeHash(dropOneShots(location.hash)); // offered once: a reload or Back offers nothing
   if (state.compose) startState(); // a poll already out may predate the push's ask, and would spend its focus
   if (changed) {

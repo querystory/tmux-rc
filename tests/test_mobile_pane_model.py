@@ -738,10 +738,10 @@ test("A stalled watcher keeps a launched pane sendable", async () => {
   ]);
 });
 
-test("A walk's step given up while it waits its turn (a page opened over it) is neither sent nor said sent", async () => {
+test("A walk's step given up while it waits (a page opened over it) is not sent", async () => {
   const { context, nodes, requests } = app({ panes: [{ pane_id: active }], launched: null });
   let release, seen = true;
-  context.paneInput.run(active, () => new Promise((done) => { release = done; })); // an earlier input, still out
+  context.paneInput.run(active, () => new Promise((done) => { release = done; })); // still out
   const step = context.sendKeys(keys, active, () => seen);
   await setImmediate();
   seen = false; release(); // the page opened while it waited
