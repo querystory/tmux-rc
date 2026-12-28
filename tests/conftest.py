@@ -36,11 +36,11 @@ class _NoLoginShell:
 
 def _node_itself(found):
     """The node a version manager's shim `found` runs, or `found` if it can't say."""
-    with suppress(OSError, subprocess.SubprocessError):
+    with suppress(OSError, subprocess.SubprocessError, ValueError):
         said = subprocess.run([found, "-p", "process.execPath"], capture_output=True, text=True,
-                              timeout=30, check=False).stdout.splitlines()
-        if said and os.access(said[-1], os.X_OK):  # last: a NODE_OPTIONS preload may print first
-            return said[-1]
+                              timeout=30, check=True).stdout.splitlines()
+        if said and os.path.isfile(said[-1]) and os.access(said[-1], os.X_OK):  # last: a
+            return said[-1]  # NODE_OPTIONS preload may print first
     return found
 
 
