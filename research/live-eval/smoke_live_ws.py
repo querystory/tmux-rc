@@ -9,118 +9,59 @@ Usage: TMUXRC_LIVE_MODELS='[…]' smoke_live_ws.py <label>
 
 import asyncio
 import base64
-import json
 import os
-import struct
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 os.environ.setdefault("TMUXRC_LIVE_MODE", "1")
+os.environ["TMUXRC_ALLOWED_HOSTS"] = "testserver"  # TestClient's own host
 from fastapi.testclient import TestClient
+from speech import tts_pcm16k
 
-from openbus import (
-    live,
-    llm,
-    server,
-    telemetry,
-    tmux,
-)
+from openbus import llm, server, telemetry, tmux
+from research.eval.live import Fleet
 
 LABEL = sys.argv[1] if len(sys.argv) > 1 else "GPT 2.1 mini"
 UTTERANCE = "Tell the work pane yes."
 
 
-class Watcher:
+class Watcher(Fleet):
     """Two panes; the active one has a pending yes/no question. One state change fires ~1s
     in so the context-updater sends an ambient update before anyone speaks."""
 
-    use_llm = False  # no model reads these panes, so push.typed_held holds no send
-    snapshots = {  # noqa: RUF012 - one fake watcher, one instance; nothing shares it
-        "%1": [{"id": "s1", "text": "Run the tests? 1) yes 2) no", "ts": 1.0}],
-        "%2": [{"id": "s2", "text": "$ ", "ts": 1.0}],
-    }
-    v = 1
+    version = 1
 
-    def digest(self):
-        return [
-            {
-                "pane_id": "%1",
-                "label": "work",
-                "window_index": "1",
-                "tool": "claude",
-                "activity": "waiting",
-                "tmux_active": True,
-                "headline": "asking whether to run tests",
-                "summary": None,
-                "question": "Run the tests? 1) yes 2) no",
-                "history": [],
-            },
-            {
-                "pane_id": "%2",
-                "label": "shell",
-                "window_index": "2",
-                "tool": "shell",
-                "activity": "idle",
-                "tmux_active": False,
-                "headline": None,
-                "summary": None,
-                "question": None,
-                "history": [],
-            },
-        ]
+    def __init__(self):
+        ask = "Run the tests? 1) yes 2) no"
+        super().__init__([
+            {"pane_id": "%1", "label": "work", "window_index": "1", "tool": "claude",
+             "activity": "waiting", "tmux_active": True, "question": ask, "screen": ask,
+             "headline": "asking whether to run tests"},
+            {"pane_id": "%2", "label": "shell", "window_index": "2", "tool": "shell",
+             "activity": "idle", "tmux_active": False, "screen": "$ "},
+        ])
 
     def state_version(self):
-        return self.v
+        return self.version
 
     async def wait_for_state_change(self, since, timeout):  # noqa: ASYNC109 - the real Watcher's signature
-        if self.v == 1:
+        if self.version == 1:
             await asyncio.sleep(1.0)
-            self.v = 2
+            self.version = 2
         else:
             await asyncio.sleep(timeout)
-        return self.v
-
-    def request_reparse(self, pane_id):
-        pass
-
-
-def tts_pcm16k(text: str) -> bytes:
-    """OpenAI TTS → 24 kHz PCM16 → 16 kHz by linear interpolation (the browser's capture rate)."""
-    req = urllib.request.Request(
-        "https://api.openai.com/v1/audio/speech",
-        method="POST",
-        headers={
-            "Authorization": "Bearer " + os.environ["OPENAI_API_KEY"],
-            "Content-Type": "application/json",
-        },
-        data=json.dumps(
-            {"model": "gpt-4o-mini-tts", "input": text, "voice": "alloy", "response_format": "pcm"}
-        ).encode(),
-    )
-    pcm24 = urllib.request.urlopen(req, timeout=60).read()
-    x = struct.unpack(f"<{len(pcm24) // 2}h", pcm24[: len(pcm24) & ~1])
-    n = len(x)
-    out = []
-    for j in range(n * 2 // 3):
-        pos = j * 1.5
-        i = int(pos)
-        a = x[i]
-        b = x[i + 1] if i + 1 < n else a
-        out.append(int(a + (b - a) * (pos - i)))
-    return struct.pack(f"<{len(out)}h", *out)
+        return self.version
 
 
 def main():
     server.app.state.watcher = Watcher()
     typed, emitted, folded = [], [], {}
-    tmux.send_keys = lambda *a: typed.append(a)  # never touch a real pane
+    tmux.send_keys = lambda *a, **_: typed.append(a)  # never touch a real pane
     telemetry.emit_action = lambda **k: None
     telemetry.emit_live_turn = lambda **k: emitted.append(k)
     llm.record_live_usage = lambda **k: folded.update(k)
-    live.telemetry, live.tmux, live.llm = telemetry, tmux, llm
 
     speech = tts_pcm16k(UTTERANCE) + b"\0" * (16000 * 2 * 2)  # + 2s silence so VAD sees the end
     frames = [

@@ -21,6 +21,14 @@ def _capture(monkeypatch):
     return seen
 
 
+def _emitted(monkeypatch, **fields):
+    """The attributes recorded for a report of `fields`, every other one None."""
+    seen = _capture(monkeypatch)
+    telemetry.emit_client_error(**{**dict.fromkeys(
+        ("kind", "name", "endpoint", "ua_class", "session", "actor", "message")), **fields})
+    return seen["attrs"]
+
+
 def test_valid_report_forwards_structural_fields(monkeypatch):
     seen = _capture(monkeypatch)
     c = TestClient(server.app)
@@ -44,34 +52,16 @@ def test_valid_report_forwards_structural_fields(monkeypatch):
 
 def test_message_dropped_without_qsdebug(monkeypatch):
     monkeypatch.setattr(telemetry, "QSDEBUG", False)
-    seen = _capture(monkeypatch)
-    telemetry.emit_client_error(
-        kind="poll",
-        name="TypeError",
-        endpoint="/api/state",
-        ua_class="ios",
-        session="s",
-        actor=None,
-        message="secret in the URL",
-    )
-    a = seen["attrs"]
+    a = _emitted(monkeypatch, kind="poll", name="TypeError", endpoint="/api/state",
+                 ua_class="ios", session="s", message="secret in the URL")
     assert "message" not in a  # free-text is fail-closed by default
     assert a["name"] == "TypeError" and a["endpoint"] == "/api/state"  # structure stays
 
 
 def test_message_included_with_qsdebug(monkeypatch):
     monkeypatch.setattr(telemetry, "QSDEBUG", True)
-    seen = _capture(monkeypatch)
-    telemetry.emit_client_error(
-        kind="poll",
-        name=None,
-        endpoint=None,
-        ua_class=None,
-        session=None,
-        actor=None,
-        message="the real error text",
-    )
-    assert seen["attrs"]["message"] == "the real error text"
+    a = _emitted(monkeypatch, kind="poll", message="the real error text")
+    assert a["message"] == "the real error text"
 
 
 def test_oversized_body_rejected(monkeypatch):
@@ -85,17 +75,7 @@ def test_oversized_body_rejected(monkeypatch):
 def test_kind_is_capped(monkeypatch):
     # kind is client-controlled — capped like every other field so a crafted value can't
     # bloat the attribute set even under the endpoint's overall body cap.
-    seen = _capture(monkeypatch)
-    telemetry.emit_client_error(
-        kind="k" * 500,
-        name=None,
-        endpoint=None,
-        ua_class=None,
-        session=None,
-        actor=None,
-        message=None,
-    )
-    assert len(seen["attrs"]["kind"]) == 64
+    assert len(_emitted(monkeypatch, kind="k" * 500)["kind"]) == 64
 
 
 def test_untrusted_ua_class_ignores_client_claim(monkeypatch):

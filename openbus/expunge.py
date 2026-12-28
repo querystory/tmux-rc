@@ -15,6 +15,7 @@ import tempfile
 import threading
 import time
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -200,6 +201,14 @@ def codex_rollout_since(home: Path, start: str, thread: str = "") -> bool:
                for p in home.glob(f"sessions/*/*/*/rollout-*-{thread}*.jsonl"))
 
 
+def open_files(pid: int | str) -> Iterator[str]:
+    """Where each descriptor the process holds open points; none once it is gone."""
+    with contextlib.suppress(OSError):
+        for fd in os.listdir(f"/proc/{pid}/fd"):
+            with contextlib.suppress(OSError):  # closed meanwhile: the rest still count
+                yield os.readlink(f"/proc/{pid}/fd/{fd}")
+
+
 def config_dir(pid: int, harness: str) -> Path:
     """The config dir the agent runs on: agy's from its command line (antigravity.py)."""
     if harness == "antigravity":
@@ -214,15 +223,10 @@ def _agent(pid: int, screen: str, title: str) -> Session | None:
     if tmux.proc_read(pid, "comm").strip() == "agy":  # holds presence/<id>.lock for the one shown
         home = config_dir(pid, "antigravity")
         presence = str((home / antigravity.PRESENCE).resolve()) + os.sep
-        fds = []
-        with contextlib.suppress(OSError):
-            fds = os.listdir(f"/proc/{pid}/fd")
-        for fd in fds:
-            with contextlib.suppress(OSError):  # closed meanwhile: the rest still count
-                held = os.readlink(f"/proc/{pid}/fd/{fd}")
-                if held.startswith(presence) and held.endswith(".lock"):
-                    return Session("antigravity", held[len(presence):-5], home,
-                                   _index(pid, "antigravity"), pid, start)
+        for held in open_files(pid):
+            if held.startswith(presence) and held.endswith(".lock"):
+                return Session("antigravity", held[len(presence):-5], home,
+                               _index(pid, "antigravity"), pid, start)
         raise Empty("this agent has not opened a conversation yet")
     home = config_dir(pid, "claude")
     # Claude Code registers each running session as sessions/<pid>.json. A file left by an
@@ -378,15 +382,11 @@ def _drop_lines(path: Path, key: str, sid: str) -> int:
 def expunge(s: Session) -> dict:
     """Delete everything targets() names. Call only once the agent is gone (wait_gone)."""
     with lock:
-        return _expunge(s)
-
-
-def _expunge(s: Session) -> dict:
-    own, shared = targets(s)
-    for path in own:  # never a symlink: targets() refuses those
-        if path.is_dir():
-            shutil.rmtree(path)
-        else:
-            path.unlink(missing_ok=True)
-    lines = sum(_drop_lines(p, _LINES[s.harness][p.name], s.session_id) for p in shared)
+        own, shared = targets(s)
+        for path in own:  # never a symlink: targets() refuses those
+            if path.is_dir():
+                shutil.rmtree(path)
+            else:
+                path.unlink(missing_ok=True)
+        lines = sum(_drop_lines(p, _LINES[s.harness][p.name], s.session_id) for p in shared)
     return {"files": [p.name for p in own], "lines": lines}
