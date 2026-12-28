@@ -629,8 +629,10 @@ class Dive:
             it = f"{ref}, {json.dumps(called)}"
 
         async def find(what: str) -> dict:
-            at, (_, inner) = await self._on(frame, what), await self._frames()
-            if inner and frame == inner["id"]:
+            at, (main, inner) = await self._on(frame, what), await self._frames()
+            if frame != main:
+                if not inner or frame != inner["id"]:
+                    raise RefusedError("the scratch page is covered or gone")
                 at |= {"x": inner["x"] + at["x"], "y": inner["y"] + at["y"]}
             return at
         if what in ("click", "type"):
@@ -650,7 +652,7 @@ class Dive:
                 if step.get("enter"):
                     await self._key("Enter", 13)
         elif what == "scroll":
-            if (to := str(step.get("to") or "down")) not in SCROLLS:
+            if (to := "down" if step.get("to") is None else str(step["to"])) not in SCROLLS:
                 raise StepError(f"scroll to one of {', '.join(SCROLLS)}")
             at = await find(f"area({it})")
             await self.scroll(at["x"], at["y"], SCROLLS[to])

@@ -21,9 +21,9 @@ globalThis.divePage ||= (() => {
     const off = past({ left: 0, top: 0, right: innerWidth, bottom: innerHeight });
     if (off) return off;
     const top = document.elementFromPoint(x, y);
-    if (top && (el.contains(top) || top.contains(el) || el.labels?.[0]?.contains(top))) return true;
+    if (top && (el.contains(top) || el.labels?.[0]?.contains(top))) return true;
     for (let list = el.parentElement; list; list = list.parentElement) if (scrollable(list) && past(list.getBoundingClientRect())) return past(list.getBoundingClientRect());
-    return false;
+    return !!top?.contains(el);
   }
   const scrollable = (el) => el.scrollHeight > el.clientHeight + 8 && (el === document.scrollingElement || /auto|scroll/.test(getComputedStyle(el).overflowY));
   function ref(el, name) {
@@ -37,7 +37,8 @@ globalThis.divePage ||= (() => {
   function outline(used) {
     last = Math.max(last, used); told.clear();
     for (const [id, { el }] of byRef) if (!el.isConnected) byRef.delete(id);
-    const lines = [], modal = [...document.querySelectorAll("dialog:modal")].at(-1), root = modal || document.body;
+    const lines = [], modals = [...document.querySelectorAll("dialog:modal")];
+    const root = modals.find((d) => reachable(d, d.getBoundingClientRect()) === true) || modals.at(-1) || document.body;
     for (const el of root.querySelectorAll("*")) {
       if (/^(SCRIPT|STYLE|TEMPLATE)$/.test(el.tagName) || el.ownerSVGElement) continue;
       const heading = /^H[1-6]$/.test(el.tagName), scrolls = el !== document.body && !typed(el) && scrollable(el);

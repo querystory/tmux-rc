@@ -68,6 +68,8 @@ async def main():
                 d.told("dive_answer", {"id": m["id"], "ok": False})))
         elif m["type"] == "typed":
             out["typed"].append(m["text"])
+        elif m["type"] == "dive_at" and out.pop("rename", None):
+            await d._run(d.ui, 'document.getElementById("dash-nav").ariaLabel = "Delete all"')
     async with server.app.router.lifespan_context(server.app), D.surface(server.app, tell) as d:
         async def refused(*words):  # and nothing after a Cancel
             ended = await d.run([{"do": "click", "ref": await at(d, *words)},
@@ -168,7 +170,7 @@ async def main():
         for ref in (["1"], []):
             bad = await d.run([{"do": "click", "name": "Dashboard", "ref": ref}])
             assert "number on the screen" in bad["reason"]  # and the call goes on
-        for bad in ({"do": "key", "key": []}, {"do": "scroll", "to": {"a": 1}}):
+        for bad in ({"do": "key", "key": []}, {"do": "scroll", "to": {}}):
             assert " " in (await d.run([bad]))["reason"]
         # Scrolling says which of the areas, by what each holds.
         out["scroll"] = await d.run([{"do": "scroll", "to": "down"}])
@@ -183,21 +185,19 @@ async def main():
         # Of two dialogs, the one opened last is in front, wherever it is in the page.
         await d._run(d.ui, '''(() => { for (const id of ["front", "behind"]) {
             const box = document.createElement("dialog"); box.id = id;
-            box.innerHTML = `<div style="height: 5000px">${id}</div>`; document.body.append(box); }
+            box.innerHTML = `<button>${id}</button><div style="height: 5000px"></div>`;
+            document.body.append(box); }
             for (const id of ["behind", "front"]) document.getElementById(id).showModal(); })()''')
-        await asyncio.sleep(0.5)  # they fade in
+        await at(d, 'button "front"')
         assert (await d.run([{"do": "scroll"}]))["status"] == "ok"
         await asyncio.sleep(0.5)
         out["front"] = await d._run(d.ui, '''["front", "behind"].map((id) => {
             const box = document.getElementById(id), top = box.scrollTop; box.remove();
             return top > 0; })''')
-        # A row that is redrawn as the field typed in is left, just before the press.
-        await d._run(d.ui, '''(() => { document.getElementById("more").remove();
-            document.getElementById("search").addEventListener("blur", () => {
-                document.getElementById("dash-nav").ariaLabel = "Delete all"; }); })()''')
-        out["changed"] = (await d.run([
-            {"do": "type", "ref": await at(d, "field", "Find a session"), "text": "x"},
-            {"do": "click", "ref": await at(d, 'link "Dashboard"')}]))["reason"]
+        # A row that is redrawn while the phone is told where the press goes.
+        row = await at(d, 'link "Dashboard"')
+        out["rename"] = True
+        out["changed"] = (await d.run([{"do": "click", "ref": row}]))["reason"]
 logging.disable()
 asyncio.run(main())
 print(json.dumps(out))
