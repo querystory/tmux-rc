@@ -15,11 +15,11 @@ logger = logging.getLogger(__name__)
 REFRESH = 900  # a scan is a git call per pane and per repository
 
 
-def _git(*args: str) -> str | None:
+def _git(*args: str, timeout: float = 10) -> str | None:
     """No optional locks: a scan must never take an index.lock an agent then hits."""
     try:
         return subprocess.run(["git", "--no-optional-locks", *args], capture_output=True,
-                              text=True, timeout=10, check=True).stdout
+                              text=True, timeout=timeout, check=True).stdout
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -67,6 +67,7 @@ class Worktrees:
 
     def __init__(self):
         self.rows, self.stopping = [], Event()  # set on shutdown, so a scan stops early
+        self.scanned = False  # until then, no rows says nothing
 
     async def run(self, watcher) -> None:
         while not watcher.booted():  # before the first tick there are no panes to place
@@ -80,6 +81,7 @@ class Worktrees:
                         self.rows = rows
                 except Exception:  # one bad scan must not end the loop
                     logger.warning("worktree scan failed", exc_info=True)
+                self.scanned = True
                 await asyncio.sleep(REFRESH)
         finally:  # cancelling the task cannot stop its thread; this lets the thread stop
             self.stopping.set()

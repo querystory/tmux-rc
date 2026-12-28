@@ -13,8 +13,25 @@ import pytest
 import openbus.llm as L
 
 
-def _clear():
+def _reset():
     L._backoff.update(delay=0.0, until=0.0)
+    L.last_error["msg"] = None
+
+
+@pytest.fixture(autouse=True)
+def _no_brake_left_over():
+    _reset()
+    yield
+    _reset()
+
+
+def _answer_with(monkeypatch, generate=lambda **_k: types.SimpleNamespace(
+        text="{}", usage_metadata=None)):
+    """A client whose calls run `generate`; an empty, unbilled success by default."""
+    monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(
+        models=types.SimpleNamespace(generate_content=generate)))
+    monkeypatch.setattr(L, "_record", lambda *args: None)
+    monkeypatch.setattr(L, "_emit", lambda *a, **k: None)
 
 
 def _raise(exc_type_name: str, msg: str):
@@ -30,12 +47,12 @@ def test_service_health_failures_arm_the_backoff():
         ("RefreshError", "Reauthentication is needed"),
         ("TimeoutError", "deadline timeout exceeded"),
         ("ClientError", "429 RESOURCE_EXHAUSTED"),
+        ("ClientError", "RESOURCE_EXHAUSTED"),
     ):
-        _clear()
+        _reset()
         _raise(name, msg)
         assert L.backing_off(), f"{name} must arm the backoff"
         assert 0 < L._backoff_remaining() <= 15.0
-    _clear()
 
 
 def test_a_per_pane_content_failure_does_not_pause_every_other_pane():
@@ -45,76 +62,57 @@ def test_a_per_pane_content_failure_does_not_pause_every_other_pane():
     every other pane for up to two minutes — and under this PR the refusals handed to
     those panes are themselves failed parses, so they spin unread until the window ends.
     That pane's own retry is bounded per-pane in the watcher (PARSE_RETRIES) instead."""
-    _clear()
     _raise("JSONDecodeError", "Expecting value")
     assert not L.backing_off(), "one pane's junk must not pause the other 26"
-    _clear()
 
 
 def test_backoff_doubles_to_a_cap_then_a_success_clears_it():
-    _clear()
     seen = []
     for _ in range(6):
         _raise("TimeoutError", "timeout")
         seen.append(L._backoff["delay"])
-    assert seen[:3] == [15.0, 30.0, 60.0]
-    assert seen[-1] == 120.0, "caps so a long outage settles at one try per 2min"
+    # Caps, so a long outage settles at one try per 2min.
+    assert seen == [15.0, 30.0, 60.0, 120.0, 120.0, 120.0]
     # Any success resets it — recovery must be immediate, not wait out the last window.
     L._backoff.update(delay=0.0, until=0.0)
     assert not L.backing_off()
 
 
-def test_an_armed_backoff_skips_the_call_entirely():
+@pytest.mark.parametrize(("exc", "msg", "reason"), [
+    ("TimeoutError", "timeout", "timed out"),
+    ("ClientError", "429 RESOURCE_EXHAUSTED", "429"),
+    # The skip used to say "rate limited (429)" here too, hiding the one remedy that works:
+    # running gcloud.
+    ("RefreshError", "Reauthentication is needed", "Google auth expired"),
+])
+def test_an_armed_backoff_skips_the_call_and_says_why(monkeypatch, exc, msg, reason):
     """The brake only works if the guard actually returns before the network call."""
-    _clear()
-    _raise("TimeoutError", "timeout")
-    called = []
-    real_client = L._client
-    L._client = lambda: called.append(1)  # would blow up if reached
-    try:
-        assert L.classify_text("system", "text") is None
-        assert not called, "must not call Vertex while backing off"
-        assert L.last_error["msg"], "and it says why, so the UI can show the degradation"
-    finally:
-        L._client = real_client
-        _clear()
-
-
-def test_a_skipped_call_reports_the_reason_the_brake_was_armed(monkeypatch):
-    """During an expired-credentials outage the skip used to say "rate limited (429)",
-    hiding the one remedy that works: running gcloud."""
-    _clear()
-    _raise("RefreshError", "Reauthentication is needed")
+    _raise(exc, msg)
     monkeypatch.setattr(L, "_client", lambda: pytest.fail("must not call Vertex"))
     assert L.classify_text("system", "text") is None
-    assert L.last_error["msg"].startswith("Google auth expired")
-    _clear()
+    assert reason in L.last_error["msg"]
 
 
 def test_a_burst_of_parallel_failures_doubles_the_delay_once():
     """Panes are read in parallel, so one outage fails every call in flight. Each of
     those started before the first armed the brake, and must not double it again."""
-    _clear()
     t0 = time.time()
     for _ in range(8):
         L._handle_llm_error(Exception("429 RESOURCE_EXHAUSTED"), t0)
     assert L._backoff["delay"] == 15.0
     _raise("TimeoutError", "timeout")  # the next attempt, after the window, fails again
     assert L._backoff["delay"] == 30.0
-    _clear()
 
 
 def test_a_hung_call_fails_at_the_overall_deadline(monkeypatch):
     """The HTTP timeout never covered the token refresh or DNS before it; the overall
     deadline does, and its expiry is handled like any Vertex timeout."""
-    _clear()
     release = threading.Event()
 
     def hang(**_kwargs):
         release.wait(5)
 
-    monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(
-        models=types.SimpleNamespace(generate_content=hang)))
+    _answer_with(monkeypatch, hang)
     monkeypatch.setattr(L, "_DEADLINE_S", 0.05)
     try:
         started = time.monotonic()
@@ -124,36 +122,25 @@ def test_a_hung_call_fails_at_the_overall_deadline(monkeypatch):
         assert L.backing_off()
     finally:
         release.set()
-        _clear()
 
 
 def test_a_call_in_flight_does_not_lift_a_brake_armed_after_it_started(monkeypatch):
     """Panes are read in parallel: a success that began before another pane's 429 must
     not clear that pane's brake, nor the reason the UI shows for it."""
-    _clear()
 
     def generate(**_kwargs):  # another pane fails meanwhile, as classify_text records it
         L.last_error["msg"] = L._handle_llm_error(Exception("429 RESOURCE_EXHAUSTED"))
         return types.SimpleNamespace(text="{}", usage_metadata=None)
 
-    monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(
-        models=types.SimpleNamespace(generate_content=generate)))
-    monkeypatch.setattr(L, "_record", lambda resp: None)
-    monkeypatch.setattr(L, "_emit", lambda *a, **k: None)
-    try:
-        assert L.classify_text("system", "text") == {}
-        assert L.backing_off()
-        assert L.last_error["msg"]
-    finally:
-        _clear()
-        L.last_error["msg"] = None
-
+    _answer_with(monkeypatch, generate)
+    assert L.classify_text("system", "text") == {}
+    assert L.backing_off()
+    assert L.last_error["msg"]
 
 
 def test_a_brake_armed_while_a_call_is_admitted_stays_on(monkeypatch):
     """Copilot: another pane arming between this call's admission check and its start
     stamp made the brake look older than the call, so the call's success lifted it."""
-    _clear()
     check, armer = L._backoff_remaining, []
 
     def remaining():  # another pane fails just after this one passed the check
@@ -165,23 +152,17 @@ def test_a_brake_armed_while_a_call_is_admitted_stays_on(monkeypatch):
         return wait
 
     monkeypatch.setattr(L, "_backoff_remaining", remaining)
-    monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(models=types.SimpleNamespace(
-        generate_content=lambda **_k: types.SimpleNamespace(text="{}", usage_metadata=None))))
-    monkeypatch.setattr(L, "_record", lambda resp: None)
-    monkeypatch.setattr(L, "_emit", lambda *a, **k: None)
-    try:
-        L.classify_text("s", "t")
-        armer[0].join(5)
-        assert check() > 0, "the call's success lifted a brake armed after it was admitted"
-    finally:
-        _clear()
+    _answer_with(monkeypatch)
+    L.classify_text("s", "t")
+    armer[0].join(5)
+    assert check() > 0, "the call's success lifted a brake armed after it was admitted"
+
 
 def test_hung_calls_are_capped_not_accumulated(monkeypatch):
     """Each timed-out call leaves its thread running until the hang ends; past the cap a
     call fails fast as a timeout instead of starting yet another thread."""
     release = threading.Event()
-    monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(
-        models=types.SimpleNamespace(generate_content=lambda **_k: release.wait(5))))
+    _answer_with(monkeypatch, lambda **_k: release.wait(5))
     monkeypatch.setattr(L, "_DEADLINE_S", 0.01)
     monkeypatch.setattr(L, "_slots", threading.BoundedSemaphore(2))
     started = threading.active_count()
@@ -200,14 +181,9 @@ def test_hung_calls_are_capped_not_accumulated(monkeypatch):
 def test_lifting_the_brake_waits_for_one_being_armed(monkeypatch):
     """The success path's check-and-reset holds the same lock _arm_backoff does, so a
     failure arming between the check and the reset cannot be erased."""
-    _clear()
-    monkeypatch.setattr(L, "_client", lambda: types.SimpleNamespace(models=types.SimpleNamespace(
-        generate_content=lambda **_k: types.SimpleNamespace(text="{}", usage_metadata=None))))
-    monkeypatch.setattr(L, "_record", lambda resp: None)
-    monkeypatch.setattr(L, "_emit", lambda *a, **k: None)
+    _answer_with(monkeypatch)
     done = threading.Event()
     with L._backoff_lock:
         threading.Thread(target=lambda: (L.classify_text("s", "t"), done.set())).start()
         assert not done.wait(0.3), "the reset ran without the lock"
     assert done.wait(5)
-    _clear()

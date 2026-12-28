@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import functools
 import hashlib
-import json
 import os
 import shlex
 import signal
@@ -15,14 +14,14 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import accounts, agent_history, llm, tmux, transcript
+from . import accounts, agent_history, llm, scratch, tmux, transcript
 from .classify import _load_prompt
 from .restore import SHELLS, identity
 
 DAYS = float(os.environ.get("TMUXRC_STALE_DAYS") or 7)
 SWAP_WARN = 75  # % of swap in use: systemd-oomd offers to kill things at 90
 PRESSURE_WARN = 10  # % of the last minute some task stalled waiting on memory
-_LOCK = threading.Lock()  # the stopped list and the verdicts: read-modify-write from threads
+_LOCK = threading.RLock()  # the stopped list and the verdicts: read-modify-write from threads
 # The verdict on each stale session (docs/design/stale-verdicts.md): judged by one call, off
 # the watcher's tick, one session at a time; kept on disk for the most recent KEPT sessions.
 VERDICTS = ("done", "unclear", "loose")
@@ -31,6 +30,7 @@ RETRY = 900  # seconds after a judging fails before it is asked for again
 KEPT = 500
 _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="stale-verdict")
 _asked: dict[str, tuple[list, float]] = {}  # transcript -> (key, not before) while queued or failed
+_expunged: set[str] = set()  # sessions deleted since the daemon started: nothing late is kept
 # One Stop or Resume at a time, each reading its record and pane afresh inside: two taps
 # can't start a session twice, nor one Stop turn a pane's input back on (select-pane -e)
 # while another still reads its prompt.
@@ -90,12 +90,8 @@ def verdict(facts: dict, said: dict) -> dict | None:
                                     f"{':draft' if p.get('draft') else ''}" for p in prs)]
     sid, now = facts["transcript"], time.time()  # a copy in another account: its own file
     with _LOCK:
-        judged = _judged()
-        found = judged.pop(sid, None)
-        if found:
-            judged[sid] = found  # read last: the sessions still stale are the last evicted
-        if found and found["key"] == key:
-            return found["out"]
+        if found := recall(sid, key):
+            return found
         asked = _asked.get(sid)
         if asked and asked[0] == key and now < asked[1]:
             return None
@@ -125,9 +121,25 @@ def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
             if _asked.get(sid, (None,))[0] == key:  # not a newer judging queued since
                 _asked[sid] = (key, time.time() + RETRY)
         return
-    out = {"verdict": out.get("verdict") if out.get("verdict") in VERDICTS else "unclear",
-           **{k: str(out.get(k) or "")[:240] for k in ("reason", "about", "ask", "answer")}}
+    remember(sid, key, {
+        "verdict": out.get("verdict") if out.get("verdict") in VERDICTS else "unclear",
+        **{k: str(out.get(k) or "")[:240] for k in ("reason", "about", "ask", "answer")}})
+
+
+def recall(sid: str, key) -> object | None:
+    """What the model said of `sid`, if it was asked this same `key` (report.py's too)."""
     with _LOCK:
+        judged = _judged()
+        found = judged.pop(sid, None)
+        if found:
+            judged[sid] = found  # read last: the sessions still asked about are the last evicted
+        return found["out"] if found and found["key"] == key else None
+
+
+def remember(sid: str, key, out) -> None:
+    with _LOCK:
+        if any(gone in sid for gone in _expunged):  # asked before its session was deleted
+            return
         judged = _judged()
         judged.pop(sid, None)
         judged[sid] = {"key": key, "out": out}
@@ -135,7 +147,18 @@ def _judge(sid: str, key: list, path: str, said: dict, prs: list[dict]) -> None:
             del _asked[sid]
         while len(judged) > KEPT:
             del judged[next(iter(judged))]
-        _save("verdicts.json", judged)
+        scratch.save(_path("verdicts.json"), judged)
+
+
+def expunged(session_id: str) -> None:
+    """Drop what was kept of an expunged session: a verdict paraphrases its conversation."""
+    with _LOCK:
+        _expunged.add(session_id)
+        judged = _judged()
+        if kept := [k for k in judged if session_id in k]:
+            for sid in kept:
+                del judged[sid]
+            scratch.save(_path("verdicts.json"), judged)
 
 
 def close() -> None:
@@ -146,11 +169,7 @@ def close() -> None:
 @functools.cache
 def _judged() -> dict[str, dict]:
     """The verdicts kept on disk, read once; _judge adds to this same dict."""
-    try:
-        data = json.loads(_path("verdicts.json").read_text())
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    return scratch.load(_path("verdicts.json"), {})
 
 
 def rss(pid: int | str) -> int:
@@ -183,31 +202,28 @@ def _path(name: str = "stopped.json") -> Path:
     return accounts.store_path().with_name(name)
 
 
-def _save(name: str, data) -> None:
-    path = _path(name)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    # Owner-only: the verdicts paraphrase the conversations. fchmod: an older tmp kept its mode.
-    with os.fdopen(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
-        os.fchmod(f.fileno(), 0o600)
-        f.write(json.dumps(data))
-    tmp.replace(path)
-
-
 def stopped() -> list[dict]:
     """The sessions stopped here and not yet resumed or forgotten, oldest first."""
-    try:
-        data = json.loads(_path().read_text())
-    except (OSError, ValueError):
-        return []
-    return data if isinstance(data, list) else []
+    return scratch.load(_path(), [])
+
+
+def read(session_id: str, n: int, path: str | None = None) -> dict:
+    """The reader's last `n` turns of a session (transcript.turns), and whether earlier ones
+    are left to show. From `path`, the copy the row is (a session Move copied to another
+    account has one per account), else found by id through the agent-history index."""
+    entry = {"source": path} if path else \
+        agent_history.get(session_id) or agent_history.indexed([session_id]).get(session_id)
+    if not entry or not entry.get("source"):
+        raise LookupError("its transcript isn't indexed")
+    said = transcript.turns(Path(entry["source"]), n + 1, reader=True)
+    return {"turns": said[-n:], "more": len(said) > n}
 
 
 def _keep(session_id: str, record: dict | None = None) -> None:
     with _LOCK:
         items = [r for r in stopped() if r.get("session_id") != session_id]
         items += [record] if record else []
-        _save("stopped.json", items)
+        scratch.save(_path(), items)
 
 
 @_one_at_a_time  # a Stop still reading its prompt writes its record again: Forget waits
@@ -255,9 +271,13 @@ def stop(state: dict, pane: tmux.Pane, session_id: str) -> dict:
                 raise ValueError("it is no longer stale")
             record = {"session_id": session_id, "cwd": facts["cwd"], "home": facts["home"],
                       "pane_id": pane.id, "birth": pane.pid, "session": pane.session,
+                      "transcript": facts["transcript"],  # this account's copy, for the reader
                       "server": _server(),
                       "title": state.get("title") or pane.window_name, "rss": facts["rss"],
-                      "stopped_at": time.time()}
+                      "stopped_at": time.time(),
+                      # What its row and reader showed, kept: the verdict, PRs and headline.
+                      **{k: (state.get("stale") or {}).get(k) for k in ("verdict", "prs")},
+                      **{k: state.get(k) for k in ("headline", "session_summary")}}
             _keep(session_id, record)
             if fd is None:
                 os.kill(pid, signal.SIGTERM)

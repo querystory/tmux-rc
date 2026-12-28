@@ -5,7 +5,7 @@ HOME) from its environment, so two panes may draw on two plans. Codex writes its
 into its own session logs, so reading them needs no credential. Claude publishes them
 only through an undocumented OAuth endpoint, polled at most every CLAUDE_TTL per account.
 An omp pane counts toward the Claude accounts its omp profile is signed in to, as omp's own
-usage report names them.
+usage report names them. Antigravity CLI and Gemini CLI logins come from google_quota.
 See docs/design/plan-usage.md.
 """
 from __future__ import annotations
@@ -21,10 +21,11 @@ import time
 import urllib.error
 import urllib.request
 from contextlib import suppress
-from datetime import datetime
+from functools import partial
 from pathlib import Path
 
-from . import tmux
+from . import antigravity, expunge, google_quota, tmux
+from .google_quota import OPENER, _epoch, window_name
 
 logger = logging.getLogger(__name__)
 POLL = 60  # Codex logs are local and cheap; the Claude endpoint is still CLAUDE_TTL
@@ -36,19 +37,16 @@ STALE_OK = 3 * CLAUDE_TTL
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 CLAUDE_WINDOWS = {"five_hour": ("5h", 5 * 3600), "seven_day": ("7d", 7 * 86400)}
 ENV = {"claude": "CLAUDE_CONFIG_DIR", "codex": "CODEX_HOME"}
+# The Google CLIs' processes, and the variables that pick their login (google_quota).
+GOOGLE_ENV = {"antigravity": ("agy", ("HOME", "AGY_ADC_AUTH")),
+              "gemini": ("gemini", ("HOME", "GEMINI_CLI_HOME", "GOOGLE_CLOUD_PROJECT",
+                                    "GOOGLE_CLOUD_PROJECT_ID"))}
 OMP = ["usage", "--json", "--provider", "anthropic"]  # ~1s; every provider takes ~15s
 TAIL = 1 << 20  # Codex session logs reach hundreds of MB; the newest limits sit at the end
 CODEX_FILES = 20  # bounds the scan when recent logs hold no limits event at all
 SPARK_POINTS = 120  # samples sent per window: a sidebar sparkline's width, not a week of polls
+USED_DAYS = 30  # how far back a Google model family's use keeps it shown: the usage view's range
 PACE_BASIS = 0.2  # of a window: early on, a pace is the use so far over at least this long
-
-
-def window_name(minutes: int) -> str:
-    return f"{minutes // 1440}d" if minutes % 1440 == 0 else f"{minutes // 60}h"
-
-
-def _epoch(stamp: str) -> float:
-    return datetime.fromisoformat(stamp).timestamp()
 
 
 def canonical(config: str) -> str:
@@ -66,11 +64,29 @@ def home(provider: str, env: dict) -> Path:
     return Path(canonical(env.get(ENV[provider]) or str(default)))
 
 
+def _iter_agents(pid: str, tool: str):
+    for p in tmux.processes(pid):
+        if tmux.proc_read(p, "comm").strip() == tool or tmux.program(p) == tool:
+            yield p
+
+
 def _agent(pid: str, tool: str) -> str:
     """The tool's own process under the pane, by name or the script bun/node runs, else the
     pane's (an inline `VAR=… tool` sets VAR only in the tool's process)."""
-    return next((p for p in tmux.processes(pid)
-                 if tool in (tmux.proc_read(p, "comm").strip(), tmux.program(p))), pid)
+    return next(_iter_agents(pid, tool), pid)
+
+
+def personal_agy(pid: str) -> bool:
+    """Whether agy runs under this pane now on its personal login, not gcloud ADC: what a
+    restart on the ADC launcher would replace (server.new_window)."""
+    agy = [p for p in _iter_agents(pid, "agy") if _foreground(p)]
+    return bool(agy) and not google_quota.adc("antigravity", _environ(agy[0], ("AGY_ADC_AUTH",)))
+
+
+def _foreground(pid: str) -> bool:
+    """Whether the process's group holds its terminal: not a job suspended behind another."""
+    stat = tmux.proc_stat(pid)  # state ppid pgrp ... tpgid
+    return len(stat) > 5 and stat[2] == stat[5]
 
 
 def _environ(pid: str, keys: tuple[str, ...]) -> dict:
@@ -82,6 +98,21 @@ def _environ(pid: str, keys: tuple[str, ...]) -> dict:
 def pane_env(pid: str, tool: str) -> dict:
     """HOME and the tool's config override, from the agent process under the pane."""
     return _environ(_agent(pid, tool), ("HOME", ENV[tool]))
+
+
+def google_envs(panes: list[dict], birth) -> list[tuple[str, dict, str]]:
+    """(tool, the variables picking its login, pane id) for each live agy or Gemini CLI pane.
+    An agy pane's account is its dir (antigravity.py), under the flag's name."""
+    out = []
+    for p in panes:
+        if (tool := p.get("tool")) in GOOGLE_ENV and (pid := birth(p["pane_id"])):
+            agent = _agent(pid, GOOGLE_ENV[tool][0])
+            env = _environ(agent, GOOGLE_ENV[tool][1])
+            if tool == "antigravity":
+                with suppress(expunge.Refused):  # a relative dir, and its cwd gone
+                    env[antigravity.FLAG] = canonical(str(expunge.config_dir(int(agent), tool)))
+            out.append((tool, env, p["pane_id"]))
+    return out
 
 
 def omp_launch(pid: str) -> tuple[list[str], tuple]:
@@ -166,8 +197,8 @@ def codex_samples(event: dict) -> list[dict]:
             continue
         resets = w.get("resets_at") or (t + w["resets_in_seconds"] if "resets_in_seconds" in w
                                         else None)
-        out.append({"window": window_name(w["window_minutes"]),
-                    "seconds": w["window_minutes"] * 60, "t": t,
+        seconds = w["window_minutes"] * 60
+        out.append({"window": window_name(seconds), "seconds": seconds, "t": t,
                     "pct": float(w["used_percent"]), "resets_at": resets})
     return out
 
@@ -237,14 +268,6 @@ def oauth_account(config: Path, env: dict) -> dict:
     except (OSError, ValueError, AttributeError):
         return {}
     return account if isinstance(account, dict) else {}
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_):  # urllib would carry the token to any redirect target
-        return None  # so a 3xx is an HTTPError: "unavailable"
-
-
-OPENER = urllib.request.build_opener(_NoRedirect)
 
 
 def token(config: Path, now: float) -> str:
@@ -324,11 +347,31 @@ def ended(name: str, seconds: int, rows: list[tuple], now: float) -> list[dict]:
             for resets, samples in windows if resets <= now]
 
 
+def by_family(entry: dict, used) -> list[dict]:
+    """A Google login's report, one row per model family: its pools are stored as windows
+    named "5h Gemini" (google_quota), but each is a series of its own on the plain "5h"
+    window, beside Claude's and Codex's, so the family names the row, not the window. A
+    family nobody has used (its window not started, and `used(window name)` false: no
+    reading above 0% in USED_DAYS) is left out: agy offers every family it serves, and a
+    Claude pool at 0% beside the Gemini one in use is noise."""
+    rows: dict[str, list[dict]] = {}
+    for window in entry["windows"]:
+        if window["resets_at"] is None and not used(window["window"]):
+            continue
+        span, _, fam = window["window"].partition(" ")
+        w = {**window, "window": span}
+        if "past" in w:
+            w["past"] = [{**p, "window": span} for p in w["past"]]
+        rows.setdefault(fam, []).append(w)
+    rows_out = [{**entry, "family": fam, "windows": ws} for fam, ws in rows.items()]
+    return rows_out or ([entry] if entry["error"] else [])
+
+
 class PlanUsage:
     """Discovers accounts from the panes, samples them into History, reports for the UI."""
 
-    def __init__(self, history, fetch=fetch_claude, read=read_codex, profiles=None):
-        self.history, self.fetch, self.read = history, fetch, read
+    def __init__(self, history, fetch=fetch_claude, read=read_codex, profiles=None, google=None):
+        self.history, self.fetch, self.read, self.google = history, fetch, read, google
         # The config dirs worth metering with no pane on them: the daemon passes the listed
         # accounts; alone, each provider's default dir.
         self.profiles = profiles or (lambda: [(t, Path.home() / f".{t}") for t in ENV])
@@ -340,7 +383,7 @@ class PlanUsage:
         """Every account a live agent pane uses, plus the known profiles' (accounts.py)."""
         found: dict[tuple[str, str], dict] = {}
         listed = self.profiles()
-        sources = [(t, env_for(t, d), None) for t, d in listed] + pane_envs(
+        sources = [(t, env_for(t, d), None) for t, d in listed if t in ENV] + pane_envs(
             panes, birth, [d for t, d in listed if t == "claude"], fresh=True)
         for tool, env, pane_id in sources:
             config = home(tool, env)
@@ -354,6 +397,9 @@ class PlanUsage:
                                                                   "panes": []})
                 account["homes"] += [config] if config not in account["homes"] else []
                 account["panes"] += [pane_id] if pane_id not in (None, *account["panes"]) else []
+        if self.google:  # off unless the daemon passes it: a test must not read the keyring
+            found |= self.google.accounts(google_envs(panes, birth),
+                                          [d for t, d in listed if t == "antigravity"])
         return found
 
     def _fetch_any(self, homes: list[Path], now: float) -> list[dict]:
@@ -374,6 +420,12 @@ class PlanUsage:
             try:
                 if tool == "codex":
                     samples, account["error"] = self.read(account["homes"][0]), None
+                elif tool not in ENV:  # a Google login: at most every CLAUDE_TTL too
+                    samples = []
+                    if now - self._fetched.get(f"{tool} {key}", 0) >= CLAUDE_TTL:
+                        self._fetched[f"{tool} {key}"] = now
+                        samples = self.google.fetch(tool, account, now, self._prior(tool, key, now))
+                        account["error"] = None
                 elif now - self._fetched.get(key, 0) >= CLAUDE_TTL:
                     self._fetched[key] = now
                     samples, account["error"] = self._fetch_any(account["homes"], now), None
@@ -389,6 +441,19 @@ class PlanUsage:
         self.accounts = accounts  # first: a failed write (logged by run()) loses only samples
         if rows and self.history:
             self.history.record_usage(rows)
+
+    def _used(self, tool: str, key: str, now: float, name: str) -> bool:
+        """Whether this window's family read above 0% lately, under any window length: a
+        pool read as 7d that refills is read as 5h next (google_quota.span)."""
+        fam = name.split(" ", 1)[-1]
+        return bool(self.history) and any(
+            self.history.used_since(tool, key, f"{google_quota.window_name(s)} {fam}",
+                                    now - USED_DAYS * 86400) for s in google_quota.SPANS)
+
+    def _prior(self, tool: str, key: str, now: float) -> dict:
+        """The length each window still open was read as (google_quota.span)."""
+        rows = self.history.latest_usage(tool, key) if self.history else []
+        return {name: seconds for name, seconds, _, _, resets in rows if resets and resets > now}
 
     async def run(self, watcher) -> None:
         while True:
@@ -436,8 +501,11 @@ class PlanUsage:
             error = None if rows else account["error"] or (
                 "no data yet" if self.history else "unavailable")  # not "no limits": unknown
             # Named by the UI, from the profile its dirs belong to (accounts.py).
-            out.append({"provider": tool, "dirs": [str(h) for h in account.get("homes", [])],
-                        "panes": account["panes"], "error": error,
-                        "as_of": newest * 1000 if rows and account["error"] else None,
-                        "windows": [self._window(tool, key, row, now, past) for row in rows]})
-        return sorted(out, key=lambda a: (a["provider"], a["dirs"]))
+            entry = {"provider": tool, "dirs": [str(h) for h in account.get("homes", [])],
+                     # A Google login's email: no profile names it (google_quota).
+                     **({"name": account["name"]} if account.get("name") else {}),
+                     "panes": account["panes"], "error": error,
+                     "as_of": newest * 1000 if rows and account["error"] else None,
+                     "windows": [self._window(tool, key, row, now, past) for row in rows]}
+            out += [entry] if tool in ENV else by_family(entry, partial(self._used, tool, key, now))
+        return sorted(out, key=lambda a: (a["provider"], a["dirs"], a.get("family", "")))

@@ -54,7 +54,8 @@ tick. A row whose verdict is pending simply shows no chip.
 
 A session waits for every PR's state before it is judged. Judging on half the facts would
 only be judged again a second later. The cost is that a machine with no working `gh` never
-judges a session that has PRs; those rows stay chipless rather than guessed.
+judges a session that has PRs; those rows say there is no state from GitHub yet rather than
+guess: an empty row would read as still being judged, for ever.
 
 ## The prompt says how a session ends
 
@@ -79,6 +80,7 @@ words of the transcript, since they show on a phone that others may see over a s
   and it needs the conversation and the PR states.
 - **Judge every idle session, not just stale ones.** That would mean many more calls for
   sessions the user is still about to come back to. The verdict exists to make stopping safe,
-  so it is spent only where stopping is on offer.
+  so it is spent only where stopping is on offer. The
+  [session report](session-report.md) reads any session, but only when its card is opened.
 - **Auto-stop sessions judged Done.** That would put a model's guess between the user and
   their sessions with no review. Stopping stays a deliberate tap.

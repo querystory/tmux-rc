@@ -9,16 +9,17 @@ import signal
 import subprocess
 import threading
 import time
-import uuid
 from dataclasses import replace
-from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from openbus import accounts, agent_history, server, stale, tmux, transcript
 from openbus.tmux import Pane
+from tests.helpers import jsonl as _write
+from tests.helpers import until
 
 SID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 NOW = time.time()
@@ -33,11 +34,6 @@ IDLE = {"tool": "claude", "activity": "idle", "agents": 0, "subagents": [], "tit
 
 def _iso(t):
     return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
-
-
-def _write(path, entries):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(e) + "\n" for e in entries), encoding="utf-8")
 
 
 @pytest.fixture
@@ -217,27 +213,23 @@ def test_a_pane_whose_claude_is_slow_to_exit_stays_kept(pane, monkeypatch):
     assert "prompt" not in record  # Resume opens a new window
 
 
-def test_a_pane_kept_for_its_exit_comes_back_as_a_shell(monkeypatch):
-    """On a tmux server of its own, never the user's: the pane's own process exits with
-    remain-on-exit set, and _prompt respawns it as the user's shell."""
-    if not shutil.which("tmux"):
-        pytest.skip("tmux is not installed")
-    socket = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
-    monkeypatch.delenv("TMUX", raising=False)
-    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", socket)
+def test_a_pane_kept_for_its_exit_comes_back_as_a_shell(monkeypatch, private_tmux):
+    """On a tmux server of its own: the pane's own process exits with remain-on-exit set, and
+    _prompt respawns it as the user's shell."""
     monkeypatch.setenv("SHELL", "env PS1='$ ' bash --norc --noprofile")
-    pane, pid, path = tmux._run(["new-session", "-d", "-P", "-F",
-                                 "#{pane_id} #{pane_pid} #{socket_path}", "sleep 600"]).split()
-    try:
-        tmux.run("set-option", "-p", "-t", pane, "remain-on-exit", "on")
-        os.kill(int(pid), signal.SIGTERM)
-        assert stale._prompt(pane) == [2, "$"]
-        assert tmux.cursor(pane)[0] == "bash" and tmux.pane_pid(pane) != pid
-    finally:
-        subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], check=False,
-                       env={k: v for k, v in os.environ.items() if k != "TMUX"},
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        Path(path).unlink(missing_ok=True)
+    pane = private_tmux("sleep 600")
+    pid = tmux.run("display-message", "-p", "-t", pane, "#{pane_pid}")
+    tmux.run("set-option", "-p", "-t", pane, "remain-on-exit", "on")
+    os.kill(int(pid), signal.SIGTERM)
+    assert stale._prompt(pane) == [2, "$"]
+    assert tmux.cursor(pane)[0] == "bash"
+    assert tmux.run("display-message", "-p", "-t", pane, "#{pane_pid}") != pid
+
+
+def _settling(pane_id):
+    """A cursor() slow to answer: the shell's prompt is still settling."""
+    time.sleep(0.05)
+    return ("bash", 2, "$", "")
 
 
 def _typing(typed):
@@ -260,12 +252,14 @@ def test_stop_then_resume_in_the_same_pane(pane, monkeypatch):
     with pytest.raises(ValueError, match="no longer stale"):  # not the session the list drew
         stale.stop(IDLE, pane, "another")
     assert not SENT and stale.stopped() == []
-    stale.stop(IDLE, pane, SID)
+    stale.stop({**IDLE, "headline": "Tidied", "stale": {"verdict": {"verdict": "done"}}}, pane, SID)
     # Through a pidfd, never a pid reused meanwhile; no keys reach the pane until its empty
     # prompt is read, so nothing typed then can pass for the prompt.
     assert SENT == [ASK, KEEP, OFF, signal.SIGTERM, UNKEEP, ON]
     [record] = stale.stopped()
     assert record["title"] == "Tidy docs" and record["pane_id"] == "%5"
+    assert record["verdict"] == {"verdict": "done"}  # what the reader shows once it is stopped
+    assert record["headline"] == "Tidied" and record["transcript"].endswith(f"{SID}.jsonl")
     # Back at its shell prompt, the same pane resumes it, in its directory and account.
     monkeypatch.setattr(agent_history, "live", lambda home=None: {"sessions": {}, "unknown": []})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, current_command="bash")])
@@ -297,11 +291,7 @@ def test_resume_refuses_a_shell_prompt_with_text_typed_at_it(pane, monkeypatch):
 def test_a_resume_waits_for_a_stop_reading_its_prompt(pane, monkeypatch):
     stale.stop(IDLE, pane, SID)
 
-    def slow(pane_id):  # the shell's prompt still settling
-        time.sleep(0.05)
-        return ("bash", 2, "$", "")
-
-    monkeypatch.setattr(tmux, "cursor", slow)
+    monkeypatch.setattr(tmux, "cursor", _settling)
     monkeypatch.setattr(agent_history, "live",  # its first look, of two, marks the Resume
                         lambda *home: {"sessions": {}} if home else SENT.append("resume") or {})
     monkeypatch.setattr(tmux, "list_panes", lambda: [replace(pane, id="%9", pid="77")])
@@ -317,11 +307,7 @@ def test_a_resume_waits_for_a_stop_reading_its_prompt(pane, monkeypatch):
 
 
 def test_a_forget_during_a_stop_is_never_undone_by_it(pane, monkeypatch):
-    def slow(pane_id):  # the shell's prompt still settling
-        time.sleep(0.05)
-        return ("bash", 2, "$", "")
-
-    monkeypatch.setattr(tmux, "cursor", slow)
+    monkeypatch.setattr(tmux, "cursor", _settling)
     stop = threading.Thread(target=stale.stop, args=(IDLE, pane, SID))
     stop.start()
     time.sleep(0.02)  # its record is kept; it is reading the prompt to add that
@@ -365,43 +351,32 @@ def test_two_resumes_at_once_start_it_once(pane, monkeypatch):
     assert len(opened) == 1 and sorted(results) == ["%10", "gone"]
 
 
-def test_cursor_sees_text_typed_at_a_real_shell_prompt(monkeypatch):
-    """On a tmux server of its own, never the user's: a draft moves the cursor off the
-    column where the prompt ends, or (Ctrl-A) sits after it, or wraps back to it; a line
-    left open shows the continuation prompt."""
-    if not shutil.which("tmux"):
-        pytest.skip("tmux is not installed")
-    socket = f"tmuxrc-test-{uuid.uuid4().hex[:8]}"
-    monkeypatch.delenv("TMUX", raising=False)
-    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", socket)
-    pane, path = tmux._run(["new-session", "-d", "-P", "-F", "#{pane_id} #{socket_path}",
-                            "-x", "20", "-y", "10", "env PS1='$ ' bash --norc --noprofile"]).split()
+def test_cursor_sees_text_typed_at_a_real_shell_prompt(private_tmux):
+    """On a tmux server of its own: a draft moves the cursor off the column where the prompt
+    ends, or (Ctrl-A) sits after it, or wraps back to it; a line left open shows the
+    continuation prompt."""
+    pane = private_tmux("-x", "20", "-y", "10", "env PS1='$ ' bash --norc --noprofile")
 
-    def until(want):  # the shell runs on its own clock
-        for _ in range(100):
-            if (at := tmux.cursor(pane)) and at[:3] == want[:3] and at[3].strip() == want[3]:
-                return
-            time.sleep(0.02)
-        pytest.fail(f"{tmux.cursor(pane)!r} never became {want!r}")
+    def shows(want):  # the shell runs on its own clock
+        until(lambda: (at := tmux.cursor(pane)) and (*at[:3], at[3].strip()) == want)
+        *at, rest = tmux.cursor(pane)
+        assert (*at, rest.strip()) == want
 
-    try:
-        until(("bash", 2, "$", ""))
-        tmux._run(["send-keys", "-t", pane, "-l", "git sta"])
-        until(("bash", 9, "$ git sta", ""))
-        tmux._run(["send-keys", "-t", pane, "C-a"])
-        until(("bash", 2, "$ ", "git sta"))
-        tmux._run(["send-keys", "-t", pane, "C-e"])
-        tmux._run(["send-keys", "-t", pane, "-l", "x" * 13])  # 20 cells on: back to column 2
-        until(("bash", 2, "xx", "$ git staxxxxxxxxxxxxx"))
-        tmux._run(["send-keys", "-t", pane, "C-u"])
-        tmux._run(["send-keys", "-t", pane, "-l", "true &&"])
-        tmux._run(["send-keys", "-t", pane, "Enter"])  # a line left open: the "> " prompt
-        until(("bash", 2, ">", ""))
-    finally:
-        subprocess.run(["tmux", "-L", socket, "kill-pane", "-t", pane], check=False,
-                       env={k: v for k, v in os.environ.items() if k != "TMUX"},
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        Path(path).unlink(missing_ok=True)
+    def keys(*args):
+        tmux.run("send-keys", "-t", pane, *args)
+
+    shows(("bash", 2, "$", ""))
+    keys("-l", "git sta")
+    shows(("bash", 9, "$ git sta", ""))
+    keys("C-a")
+    shows(("bash", 2, "$ ", "git sta"))
+    keys("C-e")
+    keys("-l", "x" * 13)  # 20 cells on: back to column 2
+    shows(("bash", 2, "xx", "$ git staxxxxxxxxxxxxx"))
+    keys("C-u")
+    keys("-l", "true &&")
+    keys("Enter")  # a line left open: the "> " prompt
+    shows(("bash", 2, ">", ""))
 
 
 def test_resume_opens_a_new_window_when_the_pane_is_gone(pane, monkeypatch):
@@ -573,3 +548,106 @@ def test_the_model_reads_the_last_turns_by_who_said_them(tmp_path):
                                          ("assistant", "Fixed.\n\nWant a test?"),
                                          ("message", "A peer's note.")]
     assert transcript.turns(path, 1, chars=4) == [("message", "ote.")]
+
+
+def test_the_reader_folds_each_tool_call_to_a_line_and_shows_only_the_two_speakers(tmp_path):
+    path = tmp_path / "t.jsonl"
+    _write(path, [
+        {"type": "user", "origin": {"kind": "human"}, "message": {"content": "Rename the page."}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "text", "text": "Renaming it."},
+            {"type": "tool_use", "name": "Bash",
+             "input": {"command": "git mv a.md b.md\necho"}}]}},
+        {"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}},
+        {"type": "user", "message": {"content": "A peer's note."}},
+        {"type": "assistant", "message": {"content": [
+            {"type": "tool_use", "name": "Read", "input": {"path": "b.md"}},
+            {"type": "text", "text": "Done."}]}},
+    ])
+    assert transcript.turns(path, 5, reader=True) == [  # each call where it was made
+        ("user", "Rename the page."),
+        ("assistant", "Renaming it.\n\n> Bash git mv a.md b.md\n\n> Read b.md\n\nDone.")]
+
+
+def test_the_reader_finds_a_transcript_by_id_and_says_when_more_is_left(tmp_path, monkeypatch):
+    path = tmp_path / "t.jsonl"
+    _write(path, [{"type": "user", "origin": {"kind": "human"},
+                   "message": {"content": f"Step {i}."}} if i % 2 == 0
+                  else {"type": "assistant", "message": {"content": f"Did {i}."}}
+                  for i in range(4)])
+    monkeypatch.setattr(agent_history, "get",
+                        lambda sid: {"source": str(path)} if sid == SID else None)
+    monkeypatch.setattr(agent_history, "indexed", lambda ids: {})
+    assert stale.read(SID, 2) == {"turns": [("user", "Step 2."), ("assistant", "Did 3.")],
+                                  "more": True}
+    assert stale.read(SID, 4)["more"] is False
+    with pytest.raises(LookupError):
+        stale.read("unknown", 2)
+
+
+def test_the_reader_answers_only_for_sessions_in_the_view(monkeypatch):
+    read = []
+    monkeypatch.setattr(stale, "stopped", lambda: [{"session_id": "gone-1"}])
+    monkeypatch.setattr(stale, "read", lambda *a: read.append(a) or {"turns": [], "more": False})
+    monkeypatch.setattr(server.app.state, "watcher", SimpleNamespace(states=[
+        {"pane_id": "%5", "stale": {"session_id": SID, "transcript": "/a/t.jsonl"}},
+        {"pane_id": "%6"}]), raising=False)
+    client = TestClient(server.app)
+    asks = [{"session_id": SID, "transcript": "/a/t.jsonl"}, {"session_id": "gone-1"},
+            {"session_id": SID}, {"session_id": "another"},
+            {"session_id": SID, "transcript": "/b/t.jsonl"}]  # only a row's own copy
+    assert [client.get("/api/stale/turns", params=q).status_code for q in asks] == \
+        [200, 200, 200, 404, 404]
+    assert read[0] == (SID, 6, "/a/t.jsonl")
+
+
+def test_the_reader_reads_back_past_a_large_tool_result_for_earlier_turns(tmp_path):
+    path = tmp_path / "t.jsonl"
+    big = {"type": "user",
+           "message": {"content": [{"type": "tool_result", "content": "x" * (2 << 20)}]}}
+    _write(path, [{"type": "user", "origin": {"kind": "human"}, "message": {"content": "First."}},
+                  big, {"type": "assistant", "message": {"content": "Second."}}])
+    assert transcript.turns(path, 3, reader=True) == [("user", "First."), ("assistant", "Second.")]
+    assert transcript.turns(path, 3) == [("assistant", "Second.")]  # the verdict's tail alone
+    assert transcript.turns(path, 3, dated=True) == [  # Live's read_pane reads back too
+        ("user", "First.", None), ("assistant", "Second.", None)]
+    damaged = tmp_path / "d.jsonl"  # an older record the reader can't take keeps the newer
+    _write(damaged, [{"type": "event_msg", "payload": {"type": [1]}},  # unhashable: TypeError
+                     big, {"type": "assistant", "message": {"content": "Second."}}])
+    assert transcript.turns(damaged, 3, dated=True)[-1] == ("assistant", "Second.", None)
+    gone = tmp_path / "g.jsonl"  # archived between the first read and the longer one
+    _write(gone, [big, {"type": "assistant", "message": {"content": "Second."}}])
+    with mock.patch.object(transcript._entries, "__wrapped__", lambda *_: ()):
+        assert transcript.turns(gone, 3, dated=True) == [("assistant", "Second.", None)]
+    def deep(*_):
+        raise RecursionError  # a deeply nested older record, on the longer read only
+    with mock.patch.object(transcript._entries, "__wrapped__", deep):
+        assert transcript.turns(gone, 3, dated=True) == [("assistant", "Second.", None)]
+    assert transcript.turns(path, 1, chars=3, reader=True) == [("assistant", "...\nnd.")]
+
+
+def test_the_reader_cuts_a_long_turn_where_its_markdown_still_reads(tmp_path):
+    assert transcript._clip("x" * 50 + " `a.md and **b** \n- **c**` d", 12) == \
+        "...\n`- **c**` d"  # at the line, inside the span it cut
+    assert transcript._clip("one ``two ` three four`` five", 17) == "...\n``four`` five"
+    fenced = "```py\n" + "a = 1\n" * 9 + "```\nDone `x`."
+    assert transcript._clip(fenced, 30) == "...\n```\na = 1\na = 1\n```\nDone `x`."
+    closed = "```\nsay `hi\n```\n" + "y" * 30 + "\nSee `a.md`."  # a closed fence, whatever it holds
+    assert transcript._clip(closed, 20) == "...\nSee `a.md`."
+    assert transcript._clip("Result." + " " * 30, 20) == "...\n"
+    assert transcript._clip(r"Type \` then \\`a b` and " + "y" * 20 + " see `c.md`.", 14) == \
+        "...\nsee `c.md`."  # an escaped backtick opens nothing; an escaped backslash does
+    tilde = "~~~py\n" + "a = 1\n" * 9 + "~~~\nDone `x`."  # a tilde fence is a fence too
+    assert transcript._clip(tilde, 30) == "...\n~~~\na = 1\na = 1\n~~~\nDone `x`."
+    trailed = "```\na = 1\n``` literal\n" + "b = 2\n" * 9 + "```\nDone."  # text after it: no close
+    assert transcript._clip(trailed, 20) == "...\n```\nb = 2\n```\nDone."
+    inline = "```x```\n" + "y" * 30 + "\nSee `a.md`."  # backticks after the run: a span, no fence
+    assert transcript._clip(inline, 20) == "...\nSee `a.md`."
+    # a backtick nothing closes is literal: its paragraph ends it, and so does a tail without one
+    assert transcript._clip("A lone ` here.\n\n" + "y" * 30 + " see `c.md` now.", 16) == \
+        "...\n`c.md` now."
+    assert transcript._unclosed("```\na\n```\nb") == ""  # the closing line opens nothing
+    assert transcript._clip("A lone ` here " + "y" * 30 + " and done now.", 14) == "...\ndone now."
+    path = tmp_path / "t.jsonl"  # the person's turn shows as typed, so it is cut as before
+    _write(path, [{"type": "user", "origin": {"kind": "human"}, "message": {"content": "`a ``x`"}}])
+    assert transcript.turns(path, 1, chars=4, reader=True) == [("user", "...``x`")]

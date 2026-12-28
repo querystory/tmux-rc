@@ -36,8 +36,14 @@ description: the search runs once per folder, not once per daemon restart, which
 the first visit after each restart take seconds. A miss is remembered in memory only and
 retried after ten minutes, because agent-history indexes a session some time after it
 starts, but only for a day: a folder still unclaimed by then never will be, and retrying
-it grepped weeks of transcripts for seconds every ten minutes, holding up each load. The
-page stays under the scratch sandbox like every other `/scratch/` response: one policy
+it grepped weeks of transcripts for seconds every ten minutes. No page waits for the
+search: it runs in the background and the open gallery reloads once it finds an author,
+since on a busy machine it held a blank gallery for a minute to label a few cards. Until
+then a pane that may not be the writer's (Codex's shared daemon names one) is not shown
+as if it were. What
+cannot take a partial answer still waits: the viewer's message box (a message sent to the
+wrong agent costs more), a pane's Links (kept a minute) and Live (told once a connection).
+The page stays under the scratch sandbox like every other `/scratch/` response: one policy
 for the whole prefix is easier to trust than an exception for one path. That costs it the
 app's saved theme (no `localStorage` in an opaque origin), so it follows the system's, and
 it inlines the app's colour tokens rather than loading the stylesheet with the viewer's
@@ -120,12 +126,21 @@ or a dot name) and refuses a `.archive` that is a link. It raises the Delete con
 itself, so a page that got into the gallery's frame could at worst archive something,
 which can be undone.
 
+**The daemon keeps the gallery drawn, and saved.** Drawing it means finding who made each
+of hundreds of pages, seconds of work, so the daemon draws it ahead of any visit, again
+when what it shows changes and every five minutes for what it cannot see change. Each drawn page is saved beside tmux-rc's state, so the
+first visit after a restart doesn't wait for the first draw either. The saved copy is
+served only under the same tmux server, since another one reuses the pane ids its cards
+link; otherwise that first visit waits for the draw. For those seconds it may be stale; the fresh draw changes the tag (below), so an open
+copy reloads to it.
+
 **The open gallery checks for changes, by image.** A gallery left open used to miss a
 folder made after it loaded. Its sandbox forbids fetch, so it can't make a conditional
-request. Instead it loads `?seen=<its listing's tag>` as an image every five seconds while
-on screen. The answer is a pixel only when the listing changed, and the page then
-reloads. The tag hashes each folder's name, newest file, whether it is in progress, and
-its thumbnail, so a reload means there is something new to see. A page in progress
+request. Instead it loads `?seen=<its tag>` as an image every five seconds while on
+screen. The answer is a pixel only when the tag changed, and the page then reloads. The
+main gallery's tag is the hash of the page the daemon keeps drawn; the archive's hashes
+each folder's name, newest file, whether it is in progress, and its thumbnail. Either way
+a reload means there is something new to see. A page in progress
 changes the tag when it stops, read from the panes as its card is. It used to change
 the tag every minute instead, to catch the stop whenever it came. Some page is nearly
 always being made or revised, and three abandoned ones counted forever, so every open

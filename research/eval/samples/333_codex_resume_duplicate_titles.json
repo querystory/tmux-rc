@@ -9,7 +9,7 @@
     "question": {
       "answer_style": "cursor",
       "selected": 1,
-      "picker_layout": true,
+      "picker": true,
       "options": ["Sort garden seeds", "Sort garden seeds", "Repair the greenhouse"]
     },
     "headline": "The resume picker is open and waiting for a session selection"

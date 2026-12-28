@@ -10,6 +10,7 @@ python -m research.eval                                   # whole corpus, produc
 python -m research.eval --sample 03_overfire_are_you_good # one sample
 python -m research.eval --model gemini-3.5-flash-lite     # A/B a different model
 python -m research.eval --prompt path/to/candidate.txt    # A/B a candidate prompt edit
+python -m research.eval --jobs 4                          # fewer at once (default 12), if Vertex rate-limits; leave macOS at its default of 1
 ```
 
 Exit code 0 = all pass, 1 = at least one failed — so it drops into CI and into an A/B
@@ -78,7 +79,8 @@ strictness is correct:
   be reported or left out, for a PR whose association the model can fairly miss.
 - `question` — compared by *shape*: present-or-absent, and if present its
   `answer_style` (`menu` vs `text` — the phone sends a keystroke vs typed text, so this
-  is behavior). The prompt body is prose, left to the judge.
+  is behavior). The prompt body is prose, left to the judge, unless the sample pins
+  `question.prompt`, which is then that exact string — a translation of the question fails.
 - `question.items` — opt-in: the numbered or lettered rows above a typed question that
   its prompt names ("do 1 now?", "A or B?"), which the model quotes and classify() keeps
   only where the screen shows them. Scored by the labels the rows lead with ("1", "B").
@@ -86,6 +88,9 @@ strictness is correct:
   says what the question decides. Scored by presence.
 - `question.context` — opt-in exact string: the widget rows classify() reads around a
   menu's prompt (deterministic, so pinned exactly).
+- `question.rows_hold` — opt-in string: the rows a tap is held to (classify.question_rows,
+  from the dialog's edge above the prompt the model quotes down to its last option) must
+  hold it: the command an approval asks about.
 - `copyable_texts` — opt-in exact list of copyable texts, for payloads lifted from the
   agent's transcript (`reply`), which are deterministic.
 - `copyables_include` — opt-in list of texts that must each be a copyable, compared with
@@ -104,6 +109,8 @@ strictness is correct:
   options and the offers, together), so a list put to the user stays one ask's few replies.
 - `question.prompt_excludes` — opt-in list of strings the question's prompt must not
   contain (text drawn beside the message, such as a side panel's rows).
+- `question.prompt_is` — opt-in: the exact text the question's prompt must be (stripped),
+  for a screen where one line, such as a heading over a list, is the ask.
 - `question.shown_includes` / `question.shown_excludes` — opt-in: the question as the phone
   prints it away from the screen (its `ask`, else its prompt) must carry each included
   string, and neither it nor a reply button may hold an excluded word (a bare row number).
@@ -129,6 +136,9 @@ sentence; two different phrasings of the same situation are both correct. A seco
 Vertex call (temperature 0) is given the screen + expected headline + candidate headline
 and rules `PASS`/`FAIL` on whether the candidate describes the **same situation**. It's
 lenient on wording, strict on "is this about a materially different thing / misleading?".
+When the sample sets `summary_language`, the headline must also be in the same language
+as the expected one: the same situation in another language fails, and a different
+writing system is rejected even if the judge would pass it on meaning.
 
 **A sample PASSES only if structured matches AND the judge agrees.** Both columns show
 in the table, so a failure tells you which half broke — a structured drift (a badge
@@ -143,6 +153,18 @@ and author captures so the load-bearing signal is unambiguous — the corpus is 
 regression gate, not a coin flip. If a sample flakes, tighten the capture rather than
 loosen the score.
 
+A single run still cannot tell a fix from luck: one full run of the corpus moves by a
+few samples on an unchanged tree, so an A/B read off one run each credits or blames a
+change for noise. `--repeat N` runs every sample N times and scores it by majority, and
+the table shows how many runs passed ("(2/3)"). Use it to compare a change with main:
+a sample that drops from 3/3 to 1/3 points at a possible regression (an unchanged
+sample that passes half the time does that about one comparison in twenty, so read its
+failures or run more before blaming the change), and one at 2/3 on both sides is a
+flake to tighten. Majority rather than "all runs pass" keeps a flaky sample from failing
+every comparison; the count beside it is what keeps the flake visible. Each run asks
+the reply-button call afresh (its cache is cleared per sample run), so repeats sample
+that call too.
+
 ## The corpus
 
 `samples/*.json` — one file per sample, bundling everything so a case is atomic:
@@ -152,10 +174,12 @@ loosen the score.
   "description": "why this sample exists / what it asserts",
   "current_command": "node",          // the pane's tmux foreground process
   "repository": "owner/name",         // optional local GitHub repository context
+  "known_repositories": ["owner/b"],  // optional: other local checkouts' repositories
   "capture": "…the pane text…",       // what the model sees
   "prior": ["…an earlier frame…"],    // optional: earlier captures, sent as production does
   "reply": "…agent message…",         // optional: the agent's last message, from its transcript
   "processes": ["node …/bin/codex"],  // optional: argv under the pane, for node/bun-hosted agents
+  "summary_language": "zh-CN",        // optional: run this sample with that summary language
   "expected": { "tool": "claude", "activity": "idle", "headline": "…" }
 }
 ```
@@ -193,6 +217,7 @@ actually hit:
 | `26_pr_list_is_not_work` | a visible `gh pr list` does not create associations |
 | `101_bare_pr_numbers_outside_a_checkout` | synthetic: a pane outside any checkout → only the PR written with its repo; bare `#N`s get no repo guessed from the folder or another mention |
 | `104_bare_pr_numbers_beside_another_repos_link` | synthetic: outside a checkout, bare `#N`s beside a status-line link to another repo → only the PR whose github.com URL is on screen |
+| `331_claude_bare_prs_in_another_known_checkout` | synthetic: a pane in one checkout, bare `#N`s the screen ties to another known checkout by its short name → that repository, not the cwd's, not a third listed one merely mentioned |
 | `28_opencode_claude_model` | OpenCode using Claude/Bedrock → tool=opencode, not claude |
 | `29_opencode_interrupt_spinner` | OpenCode `esc interrupt` spinner → running, not idle |
 | `54_claude_user_turn_is_not_question` | the user's own ❯ turn above a live spinner → running, no question |
@@ -247,6 +272,8 @@ actually hit:
 | `326_antigravity_login_method_cursor_picker` | synthetic: Antigravity CLI's sign-in picker, digits on its rows under a `>` highlight; agy drops a typed digit → a cursor question selected on row 0 with the arrow keymap |
 | `329_claude_mode_is_its_status_line` | synthetic: a finished turn whose status line reads "⏵⏵ auto mode on" → mode "auto mode" from the status line, not `plan` |
 | `332_claude_question_names_rows_reads_alone` | synthetic: a closing "go ahead with 1 and rewrite 4?" under a numbered list → `question.ask` names the two rows' work, and no reply button keeps a row number |
+| `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
+| `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
 question's supporting list but also to omit tables unless an actual table was shown.
@@ -380,6 +407,35 @@ production prompt against the `live-relay-request` candidate ("the words that pi
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
 case unchanged (26/33 to 29/33 in all).
+
+`snooze_those_two` and `snooze_named_from_the_list` come from a Dec 18 session: asked to snooze
+two panes it had just read out, Live had no way to snooze, typed the words into one of them,
+and that agent acted on them. Without a snooze tool both cases fail every run (0/8: Escape
+pressed in a pane and called a snooze, or a refusal); with `snooze_pane`, which is the phone's
+own snooze, 16/16. A replay's snooze stands in for the phone's: it snoozes a pane waiting on
+the user and refuses any other, as the watcher does.
+
+`what_needs_me` and `reminder_meant_for_the_assistant` came from the Dec 15 session: asked
+what needed the user, Live typed the question into an agent's pane. The pane list had one
+word, "waiting", for a pane with an ask and for one waiting on its own background work, and
+no Needs you list. It now opens with that list, fleet-wide and by the rule the phone badges a pane with, rebuilt on
+every deck change. A tool to fetch the list was the alternative; it would cost a round trip
+for something the prompt can hold. GPT-Live backend, before to after: 0/5 to 5/5 for both (in
+this small fleet the old prompt answers wrong rather than sending).
+`back_to_what_needs_me`
+is the case those two missed: asked again, with a coordinating pane on screen that asks about
+the same panes, the model typed the request into it. Saying only that the list is current did
+not help (9/18); saying in the targeting rules that going back to those panes is the
+assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
+`misheard_window_name` varies from run to run with or without the change (3/10 on the
+old code): when it misses, it asks which window was meant and sends nothing.
+
+## Session report (`research/eval/report/`)
+
+`python -m research.eval.report` runs the session report's two prompts over the invented cases
+in `cases.json`, through the report's own code: how a session was left
+(`openbus/report_prompt.txt`), and which pull request took over a closed one's work
+(`openbus/replaced_prompt.txt`). Add a case with any change to either prompt.
 
 ## Inline replies experiment (closing-question buttons: separate call vs the main parse)
 

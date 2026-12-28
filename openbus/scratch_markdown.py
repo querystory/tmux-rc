@@ -107,18 +107,23 @@ _CONFIG = {"toc": {"permalink": "¶"},
                {"name": "mermaid", "class": "mermaid", "format": _mermaid}]}}
 
 
-@lru_cache(maxsize=64)
-def _render(path: str, _mtime: float, _size: int) -> tuple[str, str, str | None]:
+def convert(source: str) -> tuple[markdown.Markdown, str]:
     md = markdown.Markdown(extensions=_EXTENSIONS, extension_configs=_CONFIG)
+    return md, md.convert(source)
+
+
+@lru_cache(maxsize=64)
+def _render(path: str, *_version: int) -> tuple[str, str, str | None]:
     source = Path(path).read_text(errors="replace")
-    return source, md.convert(source), unescape(md.toc_tokens[0]["name"]) if md.toc_tokens else None
+    md, html = convert(source)
+    return source, html, unescape(md.toc_tokens[0]["name"]) if md.toc_tokens else None
 
 
 def render(path: Path) -> tuple[str, str, str | None]:
     """The file's Markdown, its HTML and its first heading (None without one), kept until
     the file changes."""
     st = path.stat()
-    return _render(str(path), st.st_mtime, st.st_size)
+    return _render(str(path), st.st_mtime_ns, st.st_ctime_ns, st.st_size)
 
 
 # A link off the site leaves the app as the app's own do (a tab: iOS hands a github.com one
@@ -133,7 +138,14 @@ OUT = (b'<style>html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
        # In the app's viewer, where the page is: a reload for its update keeps it (app.js).
        b' addEventListener("scroll", () => parent.postMessage({ scrolled: scrollY }, "*"));'
        b' addEventListener("message", (e) => e.source === parent'
-       b' && typeof e.data?.scroll === "number" && scrollTo(0, e.data.scroll));</script>')
+       b' && typeof e.data?.scroll === "number" && scrollTo(0, e.data.scroll));'
+       # And what is selected, for its Quote chip, once settled: dragging a handle changes it
+       # many times, and a tap on the chip may clear it before the tap lands. Only to the
+       # app, at its URL's origin (the sandboxed document's own is opaque): a site framing
+       # the page learns nothing of it.
+       b' { let t; document.addEventListener("selectionchange", () => { clearTimeout(t); t ='
+       b' setTimeout(() => parent.postMessage({ selected: String(getSelection()).slice(0, 4096) },'
+       b' location.origin), 300); }); }</script>')
 
 
 async def _out(response: Response) -> Response:
@@ -176,6 +188,9 @@ PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c"
 WIDE = PIXEL[:6] + b"\x02" + PIXEL[7:]
 
 
+IMMUTABLE = "private, max-age=31536000, immutable"  # for the browser alone (server.no_cache)
+
+
 class Files(StaticFiles):
     """scratch's files, with a .md served as its page (`?raw` for the file itself), a
     folder's index.md as its index when it has no index.html, and, while it has neither,
@@ -208,8 +223,13 @@ class Files(StaticFiles):
 
     async def get_response(self, path, scope):
         response = await self._response(path, scope)
-        if "download" not in parse_qs(scope["query_string"].decode()):
+        query = parse_qs(scope["query_string"].decode())
+        if "download" not in query:
             ranged = any(k == b"range" for k, _ in scope["headers"])  # a FileResponse's own
+            st = getattr(response, "stat_result", None)  # a thumbnail by its version
+            if (st and response.status_code == 200 and query.get("v") == [str(st.st_mtime)]
+                    and Path(response.path).name == "thumb.webp"):  # (scratch._thumb)
+                response.headers["cache-control"] = IMMUTABLE
             return response if ranged else await _out(response)
         if response.status_code == 202:  # nothing to save yet (a placeholder): stay on the app
             return Response(status_code=204)
