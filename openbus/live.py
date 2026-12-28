@@ -2029,9 +2029,10 @@ async def live_mode(websocket: WebSocket) -> None:
             if not await dives.Line.rejoined(websocket, session_id):
                 await websocket.close(code=1008, reason="That Dive has ended")
             return
-        if dives.Line.current:
-            await dives.Line.current.end("Another Dive started")
-        line = dives.Line.current = dives.Line(websocket, session_id)
+        before, line = dives.Line.current, dives.Line(websocket, session_id)
+        dives.Line.current = line
+        if before:
+            await before.end("Another Dive started")
     meter = _Meter(session_id, telemetry.actor(websocket), model, text=text)
     meter.push = getattr(websocket.app.state, "push", None)
     _audit(meter, "live_session", detail="start",
@@ -2070,7 +2071,7 @@ async def live_mode(websocket: WebSocket) -> None:
             "[live] session failed%s", f": {e}" if fatal else ""
         )
         with contextlib.suppress(Exception):
-            await websocket.send_json(
+            await (line if dive else websocket).send_json(
                 {"type": "error", "message": str(e) if fatal else "live session failed"}
             )
     finally:

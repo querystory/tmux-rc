@@ -54,9 +54,10 @@ the user's own.
 One function decides each request:
 
 - **Runs:** reading, except the export, which hands over everything.
-- **Runs:** a message in exactly the words Dive has just typed into the box, once. The user asked
-  for it aloud, and sees it in the conversation as it goes. The same message from a button, as
-  Merge, an offer or a canned reply sends it, is held.
+- **Runs:** a message in exactly the words Dive has just typed, once, to the agent open on
+  screen. The user asked for it aloud, sees who gets it, and has it in the conversation once it
+  is sent. A message from a button, as Merge, an offer or a canned reply sends it, is held, and
+  so is one from a scratch page, which does not show the agent.
 - **Only seems to run:** what would change the user's own view of a real pane (its size, its
   focus, its scroll), or speak for a real device, such as push alerts.
 - **Waits for Allow on the user's device:** all the rest, key presses into a pane included,

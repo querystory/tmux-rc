@@ -18,7 +18,7 @@ import time
 from contextlib import asynccontextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import parse_qs, urlsplit
 
 import uvicorn
 from starlette.responses import JSONResponse
@@ -34,6 +34,7 @@ ANSWER_SECONDS = 20  # the browser, to one command
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
 UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
 CARD = 500  # characters of a request shown on its card
+READ_SECONDS = 1  # for what a step looks up, before the next
 STEPS = 8  # one call's, at most: then the model looks again
 VIEW_SECONDS = 1.0  # between looks for a change the user or the app made
 _PAGE, _PEER = (Path(__file__).with_name(n).read_text() for n in ("dive_page.js", "dive_peer.js"))
@@ -59,6 +60,7 @@ MARK = b"x-tmuxrc-dive"  # goes with a request the hub passes to another machine
 # Said on no card: which screen a request was made on, and how a key press is sent as usual.
 _INNER = {"birth", "ask_id", "question", "picker", "prompt"}
 _USUAL = {("enter", "True"), ("literal", "True"), ("literal", "False"), ("prefix", "False")}
+_POLLS = ("/api/state", "/live")  # open for as long as nothing changes, so no step waits for one
 _TAKES = {"/api/export"}  # a GET that hands over everything
 
 
@@ -88,7 +90,10 @@ class Gate:
             if message["type"] == "http.disconnect":
                 return None
             body, more = body + message.get("body", b""), message.get("more_body", False)
-        fields = _fields(dict(scope["headers"]).get(b"content-type", b""), body)
+        try:
+            fields = _fields(dict(scope["headers"]).get(b"content-type", b""), body)
+        except ValueError as e:
+            return await JSONResponse({"detail": str(e)}, 400)(scope, receive, send)
         verdict = self.dive.verdict(scope["method"], path, fields)
         if verdict == "pretend":
             return await JSONResponse({"ok": True, "sent": False, "attached": False})(
@@ -97,11 +102,11 @@ class Gate:
 
         async def replay():
             return next(whole, None) or await receive()
-        if verdict == "read":
+        if path.endswith(_POLLS):
             return await self.app(scope, replay, send)
         # What became of it, for the step that made it: None once done, or why it was not.
         end = asyncio.get_running_loop().create_future()
-        self.dive.held.append(end)
+        (self.dive.asked if verdict == "read" else self.dive.held).append(end)
         status = 500
 
         async def noted(message):
@@ -133,18 +138,20 @@ def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
     """What a request of this content type carries, by field; a file by its name."""
     if kind.startswith(b"multipart/"):
         form = email.message_from_bytes(b"Content-Type: " + kind + b"\r\n\r\n" + body)
+        if not form.is_multipart():
+            raise ValueError("not a form")
         return [(str(part.get_param("name", header="content-disposition")), part.get_filename()
                  or (part.get_payload(decode=True) or b"").decode(errors="replace"))
-                for part in (form.get_payload() if form.is_multipart() else ())]
+                for part in form.get_payload()]
     try:
-        return [(k, str(v)) for k, v in json.loads(body).items()]
+        return [(k, str(v)) for k, v in json.loads(body).items() if v is not None]
     except (ValueError, AttributeError):
         return [("body", body.decode(errors="replace"))] if body else []
 
 
 def _said(fields: list[tuple[str, str]]) -> str:
     """A message's words, with a form's newlines as the page had them."""
-    return "".join(v for k, v in fields if k == "text").replace("\r\n", "\n").strip()
+    return "".join(v for k, v in fields if k == "text").replace("\r\n", "\n")
 
 
 def _words(fields: list[tuple[str, str]]) -> str:
@@ -152,8 +159,9 @@ def _words(fields: list[tuple[str, str]]) -> str:
     key = ("literal", "False") in fields
     words = "\n".join(
         "a password" if k == "secret" else f"the key {v}" if k == "keys" and key
-        else v if k in ("keys", "text") else f"{k}: {v}" for k, v in fields
-        if k not in _INNER and (k, v) not in _USUAL and v not in ("", "None"))
+        else v if k in ("keys", "text")  # and an address without its query, where codes are
+        else f"{k}: {v.partition('?')[0] if k == 'url' else v}" for k, v in fields
+        if v and k not in _INNER and (k, v) not in _USUAL)
     return words if len(words) <= CARD else f"{words[:CARD]}… ({len(words) - CARD} more characters)"
 
 
@@ -172,6 +180,8 @@ class Line:
         self.ws, self.session, self.dive = ws, session, None
         self.changed = asyncio.Event()
         self.over = False
+        self.status = {"type": "status", "status": "connecting"}  # as last told
+        self.late: list[dict] | None = None  # what is new while a page is told what it missed
 
     @classmethod
     async def rejoined(cls, ws, session: str) -> bool:
@@ -179,10 +189,16 @@ class Line:
         line = cls.current
         if not line or line.over or line.session != session:
             return False
-        await ws.send_json({"type": "status", "status": "listening", "frame_ms": 40})
-        for again in line.dive.showing() if line.dive else ():
-            await ws.send_json(again)
+        line.late = late = []
         line._to(ws)  # noqa: SLF001
+        try:
+            for missed in (line.status, *(line.dive.showing() if line.dive else ())):
+                await ws.send_json(missed)
+            while late:
+                await ws.send_json(late.pop(0))
+        finally:
+            if line.late is late:
+                line.late = None
         while line.ws is ws and not line.over:
             await line.changed.wait()
         return True
@@ -193,14 +209,19 @@ class Line:
         self.changed = asyncio.Event()
 
     async def end(self, why: str = "") -> None:
-        """No more of this Dive; with `why`, its page is told so, or it would try to rejoin."""
+        """No more of this Dive, and its page is told so, or it would try to rejoin; with `why`,
+        for a reason it shows."""
         self.over, ws = True, self.ws
         self._to(None)
-        if ws and why:
+        if ws:
             with suppress(Exception):
-                await ws.close(1008, why)
+                await ws.close(1008 if why else 1000, why)
 
     async def send_json(self, message: dict) -> None:
+        if message["type"] == "status":
+            self.status = message
+        if self.late is not None:
+            return self.late.append(message)
         ws = self.ws
         try:
             if ws:
@@ -245,12 +266,11 @@ class _Cdp:
         self.count, self.waiting = 0, {}
 
     async def call(self, method: str, session: str | None = None, /, **params) -> dict:
-        self.count += 1
-        answer = self.waiting[self.count] = asyncio.get_running_loop().create_future()
-        self.writer.write(json.dumps({"id": self.count, "method": method, "params": params, **(
-            {"sessionId": session} if session else {})}).encode() + b"\0")
-        mine = self.count
+        self.count = mine = self.count + 1
+        answer = self.waiting[mine] = asyncio.get_running_loop().create_future()
         try:
+            self.writer.write(json.dumps({"id": mine, "method": method, "params": params, **(
+                {"sessionId": session} if session else {})}).encode() + b"\0")
             return await asyncio.wait_for(answer, ANSWER_SECONDS)
         except TimeoutError:  # one stuck page is a step to retry, not the end of the call
             raise StepError("the app did not answer in time") from None
@@ -278,7 +298,9 @@ class Dive:
     def __init__(self, tell, zone: str | None = None):
         self.base, self.tell, self.zone, self.looked = "", tell, zone, None
         self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
-        self.held: list[asyncio.Future] = []  # how each write of the step under way ended (Gate)
+        # How each read and each write of the step under way ended (Gate).
+        self.asked: list[asyncio.Future] = []
+        self.held: list[asyncio.Future] = []
         self.worlds: dict[str, int] = {}  # frame -> the context divePage runs in
         self.screen, self.doing = "", ""
         self.turn = 0  # moves on when the user takes over, which drops the steps left
@@ -304,11 +326,11 @@ class Dive:
         # A message in the very words this Dive just typed into the box (_do), which the user
         # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
         # and is asked about, as are a password, a file, and any key press.
-        # A page naming a pane sends to that pane alone; leaving the page forgets the words.
-        said = _said(fields)
-        if what == "compose" and said and said == _said([("text", self.typed)]) and (
-                "pane=" not in self.at or f"pane={pane}" in unquote(self.at)) and (
-                {k for k, _ in fields} <= {"text", "birth", "scratch", "view", "shot"}):
+        # Only to the agent open on screen, so the user sees who gets it; leaving that forgets
+        # the words.
+        said, showing = _said(fields), parse_qs(urlsplit(self.at).fragment).get("pane")
+        if what == "compose" and said and said == self.typed and showing == [pane] and (
+                {k for k, _ in fields} <= {"text", "birth"}):
             self.typed = ""
             return "typed"
         return "ask"
@@ -474,7 +496,7 @@ class Dive:
         async with self.lock:
             mine, done, why = self.turn, 0, None
             for step in steps[:STEPS]:
-                self.held = held = []
+                self.asked, self.held = asked, held = [], []
                 try:
                     async with self.hands:
                         if mine != self.turn:
@@ -484,6 +506,9 @@ class Dive:
                         await self._do(step)
                     done += 1
                     await self._settle()
+                    if asked:  # a send may look something up first
+                        await asyncio.wait(asked, timeout=READ_SECONDS)
+                        await self._settle()
                 except StepError as e:
                     why = str(e)[:300]
                     break

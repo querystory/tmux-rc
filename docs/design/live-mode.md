@@ -35,8 +35,9 @@ Only the newest GPT-Live is offered: 1.2 speaks the same session protocol as 1.1
 audio price, and OpenAI describes it as better at following instructions. Its live video is
 WebRTC only: [Dive mode](dive-mode.md) uses it, this WebSocket adapter does not.
 `TMUXRC_GPT_LIVE_VOICE` chooses the voice (default `marin`).
-`TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model; changing it requires explicit
-input/cached/output prices (see `.env.example`). This adapter reaches OpenAI directly —
+`TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model, for Dive mode too. A model
+other than the two that ship as defaults requires explicit input/cached/output prices (see
+`.env.example`), and prices set there apply whichever backend runs, so set them only with it. This adapter reaches OpenAI directly —
 Azure serves the Realtime protocol, which the table's `azure-openai` backend uses, but
 not the Live delegation protocol this one speaks.
 

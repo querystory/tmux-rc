@@ -151,9 +151,10 @@ def test_only_the_very_words_it_typed_go_without_a_tap():
         assert send("POST", "/api/panes/%1/compose", **body).status_code == 403
         assert cards
     # To another agent than the one on screen, they are not what the user saw typed.
-    send, cards = through(answer=False, typed="typed")
-    assert send("POST", "/api/panes/%2/compose", **message("typed")).status_code == 403
-    assert cards
+    for at in ("/m/#pane=%252", "/m/#pane=%2510", "/m/#scratch=report", ""):
+        send, cards = through(answer=False, typed="typed", at=at)
+        assert send("POST", "/api/panes/%1/compose", **message("typed")).status_code == 403
+        assert cards
     # And a message its agent never got is not shown as sent.
     send, cards = through(typed="a\nb", at="/m/#pane=%259")
     assert send("POST", "/api/panes/%9/compose", **message("a\r\nb")).status_code == 409
@@ -168,10 +169,16 @@ def test_a_card_says_what_the_request_carries():
     for body, words in (({"json": {"keys": "C-c", "literal": False}}, "the key C-c"),
                         ({"files": {"secret": (None, "hunter2")}}, "a password"),
                         ({"json": {"text": "x" * 510}}, "x" * 500 + "… (10 more characters)"),
-                        ({"content": b"--", "headers": {"content-type": "multipart/x"}}, "")):
+                        ({"json": {"text": "None", "birth": None}}, "None"),
+                        ({"json": {"url": "http://localhost/cb?code=s3cret"}},
+                         "url: http://localhost/cb")):
         send, cards = through(answer=False)
         assert send("POST", "/api/panes/%3/send", **body).status_code == 403
         assert cards[0]["words"] == words
+    send, cards = through(answer=True)
+    assert send("POST", "/api/panes/%3/compose", content=b"--",
+                headers={"content-type": "multipart/x"}).status_code == 400
+    assert not cards
 
 
 def test_it_opens_no_socket_of_its_own():
@@ -190,6 +197,7 @@ class Phone:
         self.inbox, self.got = asyncio.Queue(), []
 
     async def send_json(self, message):
+        await asyncio.sleep(0)
         self.got.append(message)
 
     async def close(self, code, reason):
@@ -215,10 +223,14 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
         await line.send_json({"type": "lost"})
         assert not await D.Line.rejoined(other, "someone else")
         back = asyncio.ensure_future(D.Line.rejoined(second, "mine"))
+        await asyncio.sleep(0)  # what changes while it is caught up comes after, in order
+        await line.send_json({"type": "dive_asked", "id": "a"})
         second.inbox.put_nowait({"action": "stop"})
         assert await asyncio.wait_for(reading, 1) == {"action": "stop"}
+        await asyncio.sleep(0.01)
         assert [m["type"] for m in second.got] == ["status", "dive_back", "dive_frame",
-                                                   "dive_ask"]
+                                                   "dive_ask", "dive_asked"]
+        assert second.got[0]["status"] == "connecting"  # as it still is
         await line.end("Another Dive started")
         assert second.closed == (1008, "Another Dive started")  # or it would try to rejoin
         assert await asyncio.wait_for(back, 1)
