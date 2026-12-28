@@ -251,8 +251,10 @@ async def main():
         await d._run(d.ui, 'document.getElementById("signs").remove()')
         # A list that reorders between the look and the click: the row now holds another.
         row = await at(d, "link", "terraform plan review")
-        await d._run(d.ui, '''(() => { const a = [...document.querySelectorAll("a")].find((e) =>
-            /terraform plan review/.test(e.innerText)); a.innerText = "prod deploy"; })()''')
+        async with d.lock, d.looking:  # its own look, each second, does not see this first
+            await d._run(d.ui, '''(() => { const a = [...document.querySelectorAll("a")].find(
+                (e) => /terraform plan review/.test(e.innerText)); a.innerText = "prod deploy";
+            })()''')
         out["moved"] = await d.run([{"do": "click", "ref": row}])
         # A backend goes by its own old steps: a number since redrawn, or none, still finds the
         # one control of that name, and an answer that two rows give is not guessed at.

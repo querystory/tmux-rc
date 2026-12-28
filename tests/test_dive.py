@@ -345,9 +345,9 @@ def test_nothing_starts_once_the_user_has_hung_up(typed, by_hand, late):
     dive = through.dive
     dive.by_hand, dive.hung_up, allowed = by_hand, not late, dive.allowed
 
-    async def allow(*a):  # late: once it is on a card
-        dive.hung_up = True
-        return await allowed(*a)
+    async def allow(*a):  # late: just after the Allow
+        dive.hung_up = await allowed(*a)
+        return dive.hung_up
     dive.allowed = allow
     assert send("POST", "/api/panes/%1/compose", files={
         "text": (None, "go"), "birth": (None, "42")}).status_code == 403
