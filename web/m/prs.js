@@ -258,8 +258,8 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   $(".search-clear").onclick = () => { input.value = ""; redraw(); input.focus(); };
   card.addEventListener("toggle", (e) => data && e.target.matches(".pr-group") && redraw(), true); // it doesn't bubble
   // A long press on a line, or a click on its tick or with shift, starts select mode with it picked; then a tap on a line picks it, not opens it.
-  // A long press is a plain one. A modified or middle click on a link is the browser's (a new tab, say), as everywhere,
-  // but for the session disc that select mode draws as the tick; the context menu stays off.
+  // A long press is a plain one. A Cmd-, Ctrl- or Shift-click on a link is the browser's (a new tab, say), as everywhere,
+  // but for the session disc that select mode draws as the tick (a narrow window); the context menu stays off.
   const line = (e) => !e.target.closest(".pr-body") && e.target.closest(".pr-group article");
   card.addEventListener("pointerdown", (e) => {
     held = false; clearTimeout(hold);
