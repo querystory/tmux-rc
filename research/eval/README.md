@@ -145,7 +145,8 @@ A sample with `"bootstrap": true` runs the session-summary read (`classify.boots
 `openbus/bootstrap_prompt.txt`) instead of the parser. The judge then grades only its
 `summary`, in a call of its own: the same story of the work as the expected one, failing
 on any mention of the user's mood or tone or a quote of what they said. `--prompt`
-swaps only the parser prompt and so leaves these samples out; to A/B the summary
+swaps only the parser prompt and so leaves these samples out (run the baseline as
+`--prompt openbus/parser_prompt.txt` so both sides grade the same samples); to A/B the summary
 prompt, run the eval in a second worktree of the same revision (same harness and samples)
 that differs only in `bootstrap_prompt.txt`.
 
@@ -284,6 +285,7 @@ actually hit:
 | `340_claude_chinese_summary_language` | synthetic: `summary_language` zh-CN → a Chinese headline, and the question prompt left as the English sentence on screen |
 | `437_bootstrap_summary_not_mood` | synthetic: a session summary whose user mostly swears at a CLI's approval prompts → the summary tells the three settings fixed, not the user's mood |
 | `438_bootstrap_codex_summary_not_mood` | synthetic: the same in Codex, about a notifier's popups → the three places it was configured, not the user's mood |
+| `439_bootstrap_summary_no_problem` | synthetic: a routine feature request with nothing broken → the summary leads with the work done, inventing no problem |
 | `372_codex_auto_review_row_is_running` | synthetic: Codex's "Reviewing approval request (…)" row over the command its own reviewer weighs, no menu → running, no question |
 
 Sample 16 originally exposed a table-extraction failure: the prompt said to carry a
