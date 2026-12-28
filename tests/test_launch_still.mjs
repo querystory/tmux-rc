@@ -175,14 +175,18 @@ for (const [engine, browse] of Object.entries(engines)) test(`${engine}: New ses
       assert.equal(await page.evaluate(() => { const r = document.getElementById("launch-error").getBoundingClientRect(); return document.elementFromPoint(r.x + 5, r.bottom + 10).id; }), "launch-error"); // nothing under it takes a tap
       down = false;
       const sent = posts(page);
-      await page.evaluate(([x, y]) => new Promise((done, fail) => { // a double tap, its second once the list is in
-        const tap = () => { const el = document.elementFromPoint(x, y); for (const [type, C] of [["pointerdown", PointerEvent], ["click", MouseEvent]]) el.dispatchEvent(new C(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 })); };
-        const seen = new MutationObserver(() => { if (document.querySelector("#launch-choices button img")) { seen.disconnect(); tap(); done(); } });
+      // A double tap whose second lands once the list is in: both made now, so they stay one
+      // double tap (an event's time is when it was made) however long the list takes.
+      const second = await page.evaluate(([x, y]) => new Promise((done, fail) => {
+        const tap = () => [["pointerdown", PointerEvent], ["click", MouseEvent]].map(([type, C]) => new C(type, { bubbles: true, cancelable: true, clientX: x, clientY: y, detail: 1 }));
+        const send = (events) => { const el = document.elementFromPoint(x, y); events.forEach((e) => el.dispatchEvent(e)); return el.textContent; };
+        const [first, next] = [tap(), tap()];
+        const seen = new MutationObserver(() => { if (document.querySelector("#launch-choices button img")) { seen.disconnect(); done(send(next)); } });
         seen.observe(document.getElementById("launch-choices"), { childList: true });
         setTimeout(() => { seen.disconnect(); fail(new Error("the retried list never came")); }, 5000);
-        tap();
+        send(first);
       }), await middle(page, "#launch-choices button"));
-      await agent(page, "Shell").waitFor();
+      assert.match(second, /Shell/);
       await page.waitForTimeout(300);
       assert.deepEqual(sent, []);
       assert.deepEqual(await line(page), ["", false]);
