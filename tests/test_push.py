@@ -1293,8 +1293,10 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     rig.settle({**waiting(text("Which shelf?")), "offers": ["! wash up"]}, turn="q1")
     assert len(rig.payloads) == 13  # a question's own words decide it, not offers beside it
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # a rewind picker with other entries or notes
-    for entry, pushes in (({"text": "Continue"}, 14), ({"text": "Continue", "note": "2 files"}, 15),
-                          ({"text": "Continue", "note": "2 files", "selected": True}, 15)):
+    for entry, pushes in (({"text": "Continue"}, 14), ({"text": "Continue", "note": " "}, 14),
+                          ({"text": "Continue", "note": "2 files"}, 15),
+                          ({"text": "Continue", "note": "2 files", "selected": True}, 15),
+                          ({"text": "Continue ", "note": " 2 files"}, 15)):
         rig.settle({**waiting(), "rewind": {"entries": [entry]}}, turn=str(entry))
         assert len(rig.payloads) == pushes
     rig.settle({**waiting(), "rewind": {"entries": 3}}, turn="bad")  # a malformed read: no crash
@@ -1307,6 +1309,11 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     settle({"prompt": "Do 1 now?", "answer_style": "text", "subject": "Atlas shelf",
             "items": ["1. " + "x" * push.PUSH_BODY_MAX + "globe "]}, "globe-heading")
     assert len(rig.payloads) == 18
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # two short rows, the first given an edge space
+    for first, pushes in (("1. Dust", 19), ("1. Dust ", 19)):
+        settle({"prompt": "Do 1 now?", "answer_style": "text", "items": [first, "2. Sweep"]},
+               first + "-short")
+        assert len(rig.payloads) == pushes
 
 
 def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(

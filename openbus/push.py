@@ -826,7 +826,7 @@ class PushManager:
         # nothing; classify._restate), else the prompt itself, then the list rows
         # it names ("Do 1 now?" alone says nothing either), led by what is being decided
         # when that still fits: the rows must, the subject is a bonus.
-        items = (question or {}).get("items") or []
+        items = [str(item).strip() for item in (question or {}).get("items") or []]
         # str(): raw model fields are unvalidated, and one bad headline must not stall
         # every pane's notifications.
         lines = [(question or {}).get("ask") or (question or {}).get(
@@ -860,10 +860,11 @@ class PushManager:
         rewind = pane.get("rewind") if isinstance(pane.get("rewind"), dict) else {}
         entries = rewind.get("entries") if isinstance(rewind.get("entries"), list) else []
         waits = () if question else (sorted(map(str, pane.get("offers") or ())), [
-            (e.get("text"), e.get("note")) for e in entries if isinstance(e, dict)])
+            (str(e.get("text") or "").strip(), str(e.get("note") or "").strip())
+            for e in entries if isinstance(e, dict)])
         asked = (key, fp if offered else (
             body, (question or {}).get("context"), *renderable_options(question or {}),
-            str([str(item).strip() for item in items]), str(waits)))
+            str(items), str(waits)))
         return offered, body, asked
 
     def evaluate(self) -> None:
