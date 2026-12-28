@@ -609,8 +609,8 @@ def test_a_revision_in_its_own_agents_pane_stays_there_whoever_mentioned_it(tmp_
         meta = tmp_path / "new" / "meta.json"
         meta.write_text(json.dumps({**json.loads(meta.read_text()), "updating": "it"}))
         os.utime(tmp_path / "quick" / "meta.json", (time.time() + 5,) * 2)
-        return dict.fromkeys(("new", "quick", "marked", "broken", "locked", "racy"),
-                             {"session_id": "c"})
+        return {n: {"session_id": "c"}
+                for n in ("new", "quick", "marked", "broken", "locked", "racy")}
     _folder(tmp_path, "new", time.time(), {"pane": "%29"})
     _folder(tmp_path, "quick", time.time(), {"pane": "%29"})
     _folder(tmp_path, "marked", time.time() - 60, {"pane": "%29"})
