@@ -327,7 +327,7 @@ const restore = setupRestore({ mount: $("restore"), request, slow: NO_TIMEOUT, l
 // A spent offer leaves Restore as its Back button does, but in place when anything is ahead of it (setUrl), so
 // Forward still leads on.
 function leaveRestore() { if (page === "restore") globalThis.navigation?.canGoForward ?? history.state?.ahead ? navigate(null, "dashboard", { mode: "replace" }) : closePage(); }
-const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon });
+const report = setupReport({ mount: $("report-section"), live: paintLive, request, slow: NO_TIMEOUT, licon, unseen: () => unseen() });
 const stale = setupStale({ mount: $("stale"), warning: $("memory-warning"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, notice: (...a) => notice(...a), open: () => openPage("stale"), link: (...a) => paneLink(...a) }); // paneLink is defined below
 const sideBySide = setupSideBySide({ row: $("side-by-side"), dialog: $("launch-dialog"), choices: $("launch-choices"), toggle: $("launch-several"), request, slow: NO_TIMEOUT, licon, logos: LOGOS, accounts: () => accounts, states: SHOW, live: paintLive, notice: (...a) => notice(...a), open: () => openPage("compare"), link: (...a) => paneLink(...a), pages: (el, list) => renderLinks(el, list.map((p) => ({ ...pageLink(p), ...(p.description && { detail: p.description }) }))),
   copy: (el, value) => copyHere(el, value, "copy"), go: (id, draft) => { openLaunched(id, Date.now(), draft || undefined); if (!draft) requestAnimationFrame(() => $("reply").focus()); }, launch: (opener) => openLaunch(true, opener) }); // a new session's agents: this machine's, not a peer's
@@ -1520,7 +1520,7 @@ function drawPage(moved = false) {
   });
   for (const fold of $("offers").querySelectorAll('[aria-expanded="false"]')) fold.classList.toggle("fits", fold.firstChild.scrollWidth <= fold.firstChild.clientWidth);
   renderFresh(pane);
-  if (!unseen()) report(pane, $("pane-summary").hidden); // under a page: asks nothing new until it closes
+  report(pane, $("pane-summary").hidden);
   renderTasks(pane);
   renderRichContent(pane);
   updateComposer();

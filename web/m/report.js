@@ -30,7 +30,7 @@ export function reportHtml(r, { licon, working = false, all = false }) {
     ${cell("You stepped in", r.stepped_in == null ? unknown("your messages to this session aren't indexed.") : r.stepped_in ? `${plural(r.stepped_in, "message")} after your first${since && `,${since}`}` : "Not once after your first message")}</div>`;
 }
 
-export function setupReport({ mount, live = (paint) => paint(), request, slow, licon }) {
+export function setupReport({ mount, live = (paint) => paint(), request, slow, licon, unseen = () => false }) {
   let pane = null, key = "", open = false, all = false, got = null, error = "", asked = "", drawn = "", loads = 0;
   const [button, body] = ["button", "div"].map((t) => document.createElement(t));
   Object.assign(button, { type: "button", className: "report-open" });
@@ -68,7 +68,7 @@ export function setupReport({ mount, live = (paint) => paint(), request, slow, l
     mount.hidden = !pane || fresh || !AGENTS[pane.tool];
     if (key !== was || mount.hidden) { open = all = false; got = null; error = asked = ""; }
     if (mount.hidden) return; // a new conversation in the same pane starts from here, folded
-    if (open && !isRunning(pane) && asked !== `${key} ${pane.state_since} false`) load();
+    if (open && !isRunning(pane) && !unseen() && asked !== `${key} ${pane.state_since} false`) load(); // unseen: at the render that shows it
     render();
   };
 }
