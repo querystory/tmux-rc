@@ -1226,12 +1226,13 @@ $("viewer-form").onsubmit = async (event) => {
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked. While the
-  // daemon can't say (down, a 5xx, or no panes yet as it starts) it is asked again, up to ten
-  // times, Send greyed and the message kept; the last answer stands, and an edit drops the send.
+  // daemon can't say (down, a 5xx, no pane yet as it starts, the folder mid-rewrite) it is asked
+  // again, up to ten times, Send greyed and the message kept; the last answer stands, and an edit
+  // drops the send. A try that times out ends it: its search still runs, and more would pile up.
   let check; const to = viewerTo, gone = () => sendCheck !== check || moving || viewerTo !== to || !viewer.open; // an edit, a pick, or another visit (findMaker and a navigation reset viewerTo)
   check = sendCheck = (async () => { for (let tries = 10; ;) {
     let failed; const now = await request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch((e) => { failed = e; });
-    if (!(failed ? !(failed.status < 500) : !now || now.about && !now.pane) || !--tries) return now; // a page gone has no about
+    if (!(failed ? failed.name !== "AbortError" && !(failed.status < 500) : !now?.pane) || !--tries) return now;
     await pause(2000); if (gone()) return;
   } })();
   paintViewerForm(); text($("viewer-status"), viewerWhy(p));
@@ -1240,7 +1241,7 @@ $("viewer-form").onsubmit = async (event) => {
   if (left) return paintViewerForm();
   text($("viewer-status"), ""); paintViewerForm(); // the frame measured without the checking line
   if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
-  if (!now.about) { viewerTo = null; paintViewerForm(); return notice("This page is no longer in scratch: it can't take replies."); } // as findMaker leaves it
+  if (!now.about) { viewerTo = null; paintViewerForm(); return notice("This page is no longer in scratch: it can't take replies.", 8000); } // as findMaker leaves it
   if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), now.pane ? "This page was moved: check the To chip, then send again." : "No open pane takes this page now: choose one in the To chip."); }
   const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // "Sent" only on the visit it was sent from, and not over a next draft typed meanwhile; a
