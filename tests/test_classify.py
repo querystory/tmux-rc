@@ -2286,7 +2286,7 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
             seen.append(user)  # noqa: B023
             return reads.pop(0)  # noqa: B023
         r = classify(_pane("claude"), f"{VISIBLE_SCREEN}\n{screen}", read)
-        assert "plant the tomatoes first" in seen[-1]
+        assert len(seen) == 2 and "plant the tomatoes first" in seen[-1]
         assert not {"fresh", "resumable"} & r.keys()
     typed = _NEW_SESSION.replace("❯ ", "❯ plant the tomatoes first")
     r = classify(_pane("claude"), typed, _llm({**fresh}))
@@ -2294,11 +2294,16 @@ def test_a_draft_under_a_blank_first_row_is_not_fresh():
     # Panels under the box, ruled off as wide as it, are not in it: Resume stays.
     panels = f"{_NEW_SESSION}\n  {'─' * 40}\n  Active sessions:\n  live  Water the seedlings"
     assert classify(_pane("claude"), panels, _llm({**fresh})).get("resumable") is True
-    # A box with no bottom rule on screen runs to the screen's end: a draft there is draft.
-    cut = _NEW_SESSION[:_NEW_SESSION.index("❯ ")] + "❯ \n  plant the tomatoes first"
-    assert "resumable" not in classify(_pane("claude"), cut, _llm({**fresh}))
+    # A box with no bottom rule on screen runs to the screen's end: a draft there, a short
+    # typed rule included, is draft. So is Claude's turn stamp under the welcome.
+    cut = _NEW_SESSION[:_NEW_SESSION.index("❯ ")] + "❯ \n  ───\n  plant the tomatoes first"
+    stamp = _NEW_SESSION.replace("❯ ", "✻ Worked for 4s\n\n❯ ")
+    for screen in (cut, stamp):
+        assert "resumable" not in classify(_pane("claude"), screen, _llm({**fresh}))
     # Codex's box has no bottom rule: it runs to its footer, the screen's last row.
     codex = {"tool": "codex", "activity": "idle", "fresh": True}
-    for draft, want in (("", True), ("\n  plant the tomatoes first\n", None)):
-        screen = f">_ OpenAI Codex (v0.1)\n\n› \n{draft}\n  ? for shortcuts"
-        assert classify(_pane("codex"), screen, _llm(codex)).get("resumable") is want, draft
+    # With no blank row setting a footer off, the last row is draft too.
+    for tail, want in (("\n  ? for shortcuts", True), ("  plant it\n\n  ? for shortcuts", None),
+                       ("  plant it", None)):
+        screen = f">_ OpenAI Codex (v0.1)\n\n› \n{tail}"
+        assert classify(_pane("codex"), screen, _llm(codex)).get("resumable") is want, tail

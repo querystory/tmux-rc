@@ -199,15 +199,16 @@ def _input_end(visible: str, box: re.Match, ruled: bool) -> int:
     """Where the input box an empty prompt row (_EMPTY_INPUT_RE) opens ends: past the rows a
     draft begun on a blank first row goes on to, blank rows included, up to the box's edge.
     A ruled box's (Claude Code's) edge is the first rule as wide as the one atop the box, so a
-    shorter typed rule-like row is draft and the rules of the panels under it are not; with
-    no such rule, the last on screen, and with none at all the screen's end, so every row
-    below counts as draft. Any other box's (Codex's) is the last row on screen, its footer."""
+    shorter typed rule-like row is draft and the rules of the panels under it are not. Any
+    other box's (Codex's) is its footer, the last row on screen when a blank row sets it off.
+    With no edge found, every row below is draft."""
     rows = visible[box.end() + 1:].split("\n")
     shown = [i for i, r in enumerate(rows) if r.strip(" \t\xa0│")]
-    rules = [i for i in shown if not rows[i].strip(" \t\xa0│╰╯─━")] if ruled else []
     top = len(["", *visible[:box.start()].split("\n")][-2].strip(" \t\xa0"))
-    edge = next((i for i in rules if len(rows[i].strip(" \t\xa0")) == top),
-                rules[-1] if rules else len(rows) if ruled else (shown or [0])[-1])
+    edges = [i for i in shown if not rows[i].strip(" \t\xa0│╰╯─━")
+             and len(rows[i].strip(" \t\xa0")) == top] if ruled else \
+        [i for i in shown[-1:] if i and not rows[i - 1].strip(" \t\xa0│")]
+    edge = (edges or [len(rows)])[0]
     end = stop = box.end()
     for i, row in enumerate(rows[:edge]):
         stop += len(row) + 1
@@ -1284,10 +1285,10 @@ def _ground_fresh(result: dict, visible: str) -> None:
     fresh, recent = result.pop("fresh", None), result.pop("recent_sessions", None)
     result.pop("resumable", None)
     tool = result.get("tool")
-    # A turn under the banner, or a sent prompt row, rules out the model's "fresh" as much
-    # as the banner's.
+    # A turn under the banner, a sent prompt row or Claude's turn stamp rules out the
+    # model's "fresh" as much as the banner's.
     turned = (tool in _TURN_LEFT_RE and _TURN_LEFT_RE[tool].search(visible)) \
-        or _USER_ROW_RE.search(visible)
+        or _USER_ROW_RE.search(visible) or _CLAUDE_TURN_RE.search(visible)
     fresh = not turned and (fresh is True or bool(
         tool in _BANNER_RE and _BANNER_RE[tool].search(visible)))
     box = _EMPTY_INPUT_RE.search(visible)
