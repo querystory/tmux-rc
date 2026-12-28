@@ -15,6 +15,7 @@ import argparse
 import asyncio
 import base64
 import json
+import os
 import re
 import sys
 import time
@@ -24,14 +25,14 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-from openbus import gpt_live, live_record
+from openbus import gpt_live, live, live_record
 
 from . import Fleet, Phone, replay
 
 GAP = 1.5  # seconds of silence that end a stretch of speech, as gpt_live's captions take it
 TAIL = 20  # seconds the call stays up after its last frame, for the answer it was waiting on
-HEDGES = ("maybe", "might", "perhaps", "probably", "not sure", "idea", "what if", "why don't",
-          "i think")
+HEDGES = re.compile(r"\b(maybe|might|perhaps|probably|not sure|an? idea|what if|why don't"
+                    r"|i think)\b")
 MUSTS = re.compile(r"\b(should|must|needs? to|have to)\b")
 # Live saying a send is going, or went; not one it says did not.
 PROMISE = re.compile(r"\b(i'll|i will|i'm|let me)\s+(\w+\s+)?(send|pass|relay|forward|tell)"
@@ -64,16 +65,25 @@ def block(text: str) -> dict:
             d["prs"] = [{"repo": r, "number": n} for r, _, n in
                         (p.rpartition("#") for p in value.split(", ")) if r]
         elif key in LINES:  # quoted, unless the cut fell inside the quotes
-            quoted = key in ("window name", "cwd") and len(value) > 1 and value[-1] == '"'
-            d[LINES[key]] = json.loads(value) if quoted else value
+            try:
+                d[LINES[key]] = json.loads(value) if key in ("window name", "cwd") else value
+            except ValueError:
+                d[LINES[key]] = value
     return d
 
 
 def changes(folder: Path) -> list[tuple[float, str, dict | None]]:
-    """What the call saw of the fleet, as (ms, pane, change): a hint's pane state, a screen
-    Live read ({"screen": ...}), or None for a pane gone."""
+    """What the call saw of the fleet, as (ms, pane, change): a pane's state from the panes
+    at the start or a hint, a screen Live read ({"screen": ...}), or None for a pane gone.
+    A hint went out once the updater had waited out its burst, which the replay's updater
+    waits again, so it is moved that much earlier."""
     out = []
     for e in live_record.events(folder):
+        for hint in e.get("hints", []) if e["kind"] == "panes" else ():
+            d = block(hint)
+            out.append((e["t_ms"], d.pop("pane_id"), d))
+        if e["kind"] == "hint":
+            e["t_ms"] -= live.UPDATE_MIN_SECONDS * 1000
         if e["kind"] == "hint" and (gone := re.match(
                 r"\[tmux update\] Pane (%\d+) is no longer present", e["text"])):
             out.append((e["t_ms"], gone[1], None))
@@ -87,14 +97,18 @@ def changes(folder: Path) -> list[tuple[float, str, dict | None]]:
 
 
 def apply(pane: str, change: dict | None, screen: str | None = None):
-    """A step that makes one change to the replay's fleet. A new pane shows `screen`, the
-    first the call read of it, so a read earlier than the call's finds something."""
+    """A step that makes one change to the replay's fleet. A hint replaces the pane's state
+    but its screen; a new pane shows `screen`, the first the call read of it, so a read earlier
+    than the call's finds something. A screen read of a pane gone changes nothing."""
     def step(fleet: Fleet) -> None:
+        old = fleet.panes.get(pane)
         if change is None:
             fleet.panes.pop(pane, None)
-        else:
-            fleet.panes[pane] = {**fleet.panes.get(pane, {"pane_id": pane, "screen": screen}),
+        elif "screen" not in change:
+            fleet.panes[pane] = {"pane_id": pane, "screen": (old or {}).get("screen", screen),
                                  **change}
+        elif old:
+            old.update(change)
         fleet.version += 1
     return step
 
@@ -102,35 +116,31 @@ def apply(pane: str, change: dict | None, screen: str | None = None):
 class SoundPhone(Phone):
     """The phone, playing (seconds, step) pairs from "listening" on: PCM is a mic frame, a
     callable a change to the fleet. Every frame it is sent is kept with its time (`_t`, from
-    "listening"), but Live's voice, which goes to `voice`; a card is approved at once."""
+    "listening"), but Live's voice, which goes to `voice` at the time it came. A voice call
+    shows no cards (live._approved is the composer's), so there is nothing to tap."""
 
     def __init__(self, *args, voice: bytearray) -> None:
         super().__init__(*args)
-        self.voice, self.t0 = voice, 0.0
-        self.listening, self.taps = asyncio.Event(), asyncio.Queue()
+        self.voice, self.t0, self.listening = voice, 0.0, asyncio.Event()
+
+    def now(self) -> float:
+        return time.monotonic() - self.t0 if self.listening.is_set() else 0.0
 
     async def send_json(self, frame: dict) -> None:
         if frame.get("status") == "listening" and not self.listening.is_set():
             self.t0 = time.monotonic()
             self.listening.set()
-        if frame["type"] == "audio":
+        if frame["type"] == "audio":  # silence for any stall, so a time finds its words
+            self.voice += bytes(max(0, int(self.now() * 16000) * 2 - len(self.voice)))
             self.voice += base64.b64decode(frame["data"])
-            return
-        if frame["type"] == "propose":
-            self.taps.put_nowait(frame["id"])
-        t = time.monotonic() - self.t0 if self.listening.is_set() else 0.0
-        self.trace.frames.append({**frame, "_turn": 0, "_t": t})
+        else:
+            self.trace.frames.append({**frame, "_turn": 0, "_t": self.now()})
 
     async def receive_json(self) -> dict:
         await self.listening.wait()
-        while not self.taps.empty() or self.steps:
-            if not self.taps.empty():
-                return {"action": "approve", "id": self.taps.get_nowait(), "ok": True}
-            at, step = self.steps[0]
-            if (wait := self.t0 + at - time.monotonic()) > 0:
-                await asyncio.sleep(min(wait, 0.1))  # a card may come up meanwhile
-                continue
-            self.steps.pop(0)
+        while self.steps:
+            at, step = self.steps.pop(0)
+            await asyncio.sleep(self.t0 + at - time.monotonic())
             if callable(step):
                 step(self.fleet)
             else:
@@ -143,16 +153,25 @@ def words(text: str) -> list[str]:
     return re.findall(r"[\w']+", text.casefold().replace("’", "'"))
 
 
+def spoken(f: dict) -> tuple[float, float]:
+    """When a caption's words were spoken, in seconds of the call: the provider's audio clock,
+    which starts with the session, or the caption's arrival where it gives none."""
+    if f.get("end_ms"):
+        return f["start_ms"] / 1000, f["end_ms"] / 1000
+    return f["_t"], f["_t"]
+
+
 def stretches(frames: list[dict], role: str) -> list[list]:
-    """[start, end, words said] of each stretch of one side's speech, by its captions'
-    arrival: a new one after GAP seconds without a word."""
+    """[start, end, words said] of each stretch of one side's speech: a new one after GAP
+    seconds without a word."""
     out = []
     for f in frames:
         if f["type"] == "transcript" and f["role"] == role:
-            if out and f["_t"] - out[-1][1] <= GAP:
-                out[-1][1:] = f["_t"], out[-1][2] + f["text"]
+            start, end = spoken(f)
+            if out and start - out[-1][1] <= GAP:
+                out[-1][1:] = end, out[-1][2] + f["text"]
             else:
-                out.append([f["_t"], f["_t"], f["text"]])
+                out.append([start, end, f["text"]])
     return out
 
 
@@ -176,13 +195,13 @@ def needing(steps: list) -> list[tuple[float, float, str]]:
 def score(frames: list[dict], needs: list[tuple[float, float, str]]) -> dict[str, list[str]]:
     """What went wrong, by kind, one line each, with its time. All counts and words, no judge:
     - unsent: Live said a send was going or went, and none was delivered from 15 s before it
-      to 30 s after;
-    - added: a word under the user's label they had not said by then;
+      to 30 s after (any delivery: which request a sentence means is not a count);
+    - added: a word under the user's label, before any assistant's note, they had not said;
     - hardened: "should" (must, need to, have to) said or sent more often than the user said
       it in the 90 s before, when they hedged (maybe, might, ...);
-    - early_send: delivered while the user was still talking (more words within GAP after);
+    - early_send: delivered while the user was still talking (spoke on, within GAP);
     - cut_in: Live began three words or more while the user was in the middle of talking;
-    - needs_you: a pane came to need the user, and Live never said a word of its title (five
+    - needs_you: a pane came to need the user, and Live never said a word of its title (three
       letters or more) while it did."""
     user, model = stretches(frames, "user"), stretches(frames, "model")
     sends = [f for f in frames if f["type"] == "typed"]
@@ -192,7 +211,7 @@ def score(frames: list[dict], needs: list[tuple[float, float, str]]) -> dict[str
         return f"[{int(t) // 60}:{int(t) % 60:02d}]"
 
     def talking(t: float) -> bool:
-        return any(s < t and e > t + GAP for s, e, _ in user)
+        return any(s < t < e for s, e, _ in user)
 
     def heard(start: float, end: float) -> str:
         return "".join(f["text"] for f in frames if f["type"] == "transcript"
@@ -200,6 +219,7 @@ def score(frames: list[dict], needs: list[tuple[float, float, str]]) -> dict[str
 
     for f in sends:
         label, colon, said = f["text"].partition(":")
+        said = said.partition("(assistant's note")[0]
         if colon and label.casefold().startswith("from the user"):
             known = set(words(heard(0, f["_t"])))
             if added := [w for w in words(said) if w not in known]:
@@ -207,21 +227,21 @@ def score(frames: list[dict], needs: list[tuple[float, float, str]]) -> dict[str
         if talking(f["_t"]):
             out["early_send"].append(f"{at(f['_t'])} {f['text'][:120]}")
     for start, _, said in model:
-        low = said.casefold()
         if len(words(said)) >= 3 and talking(start):
             out["cut_in"].append(f"{at(start)} {said[:120]}")
-        if PROMISE.search(low) and not DENIAL.search(low) and not any(
-                -15 <= f["_t"] - start <= 30 for f in sends):
-            out["unsent"].append(f"{at(start)} {said[:120]}")
+        claims = [c for c in re.split(r"(?<=[,.!?;—])\s*", said.casefold())
+                  if PROMISE.search(c) and not DENIAL.search(c)]
+        if claims and not any(-15 <= f["_t"] - start <= 30 for f in sends):
+            out["unsent"].append(f"{at(start)} {claims[0][:120]}")
     for t, text, who in [(f["_t"], f["text"], "sent") for f in sends] + [
             (s, said, "said") for s, _, said in model]:
         before = heard(t - 90, t).casefold()
-        if any(h in before for h in HEDGES) and len(MUSTS.findall(text.casefold())) > len(
+        if HEDGES.search(before) and len(MUSTS.findall(text.casefold())) > len(
                 MUSTS.findall(before)):
             out["hardened"].append(f"{at(t)} {who}: {text[:120]}")
     for start, end, title in needs:
-        names = {w for w in words(title.split(" · ")[0]) if len(w) >= 5}
-        if not any(start <= s <= end and names & set(words(said)) for s, _, said in model):
+        names = {w for w in words(title.split(" · ")[0]) if len(w) >= 3}
+        if not any(s <= end and e >= start and names & set(words(said)) for s, e, said in model):
             out["needs_you"].append(f"{at(start)} {title}")
     return out
 
@@ -232,22 +252,22 @@ def load(folder: Path) -> list[tuple[float, object]]:
     frames, seen = live_record.mic_frames(folder), changes(folder)
     zero, first = frames[0][0], {}
     for _, p, d in seen:
-        first.setdefault(p, (d or {}).get("screen"))
+        if d and d.get("screen"):
+            first.setdefault(p, d["screen"])
     steps = [((t - zero) / 1000, pcm) for t, pcm in frames] + [
-        (max(0, t - zero) / 1000, apply(p, d, first[p])) for t, p, d in seen]
+        (max(0, t - zero) / 1000, apply(p, d, first.get(p))) for t, p, d in seen]
     return sorted(steps, key=lambda s: (s[0], not callable(s[1])))  # a change before a frame
 
 
-async def play(steps: list) -> tuple[list[dict], bytes, float]:
-    """The call's steps through GPT-Live: the frames the phone got, Live's voice and the
-    session's cost in dollars."""
+async def play(steps: list) -> tuple[list[dict], bytes, float, str]:
+    """The call's steps through GPT-Live: the frames the phone got, Live's voice, the
+    session's cost in dollars and how it ended ("ok", or the error)."""
     voice = bytearray()
     trace = await replay(Fleet([]), steps, None, model=gpt_live.ENTRY,
                          phone=partial(SoundPhone, voice=voice),
                          seconds=steps[-1][0] + TAIL + 120)
-    cost = next((a.get("cost_usd", 0) for a in trace.audits
-                 if a["action"] == "live_session" and "cost_usd" in a), 0)
-    return trace.frames, bytes(voice), cost
+    end = next(a for a in trace.audits if a["action"] == "live_session" and "cost_usd" in a)
+    return trace.frames, bytes(voice), end["cost_usd"], end["outcome"]
 
 
 def main() -> int:
@@ -259,15 +279,20 @@ def main() -> int:
     folder = args.recording if args.recording.is_dir() else live_record.root() / args.recording
     if not (folder / "mic.wav").exists():
         ap.error(f"{folder}: no mic.wav")
+    if args.out.resolve().is_relative_to(Path(__file__).resolve().parents[3]):
+        ap.error("--out is inside the checkout; a replay is the user's own, never the repo's")
+    os.umask(0o077)  # as private as the recording
+    args.out.mkdir(parents=True, exist_ok=True)  # before the call is billed
     load_dotenv(Path.home() / ".config/tmux-rc/openai.env")  # keys live outside every checkout
     steps = load(folder)
-    print(f"{folder.name}: {steps[-1][0]:.0f} s of sound, playing in real time")
-    frames, voice, cost = asyncio.run(play(steps))
+    start = "" if any(e["kind"] == "panes" for e in live_record.events(folder)) else (
+        "; recorded without the panes at its start, so only those it mentioned are there")
+    print(f"{folder.name}: {steps[-1][0]:.0f} s of sound, playing in real time{start}")
+    frames, voice, cost, outcome = asyncio.run(play(steps))
     found = score(frames, needing(steps))
-    args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "trace.json").write_text(json.dumps(
-        {"recording": folder.name, "cost_usd": cost, "scores": found, "frames": frames},
-        indent=1, ensure_ascii=False))
+        {"recording": folder.name, "outcome": outcome, "cost_usd": cost, "scores": found,
+         "frames": frames}, indent=1, ensure_ascii=False))
     with wave.open(str(args.out / "voice.wav"), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -275,6 +300,9 @@ def main() -> int:
         w.writeframes(voice)
     sends = sum(f["type"] == "typed" for f in frames)
     print(f"{sends} sends, ${cost:.2f}; written to {args.out}")
+    if outcome != "ok":
+        print(f"the call failed ({outcome}): {[f for f in frames if f['type'] == 'error']}")
+        return 2
     for kind, lines in found.items():
         print(f"{kind:<11} {len(lines)}")
         for line in lines:

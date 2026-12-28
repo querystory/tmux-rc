@@ -442,9 +442,9 @@ replay skips the voice front end, where all of that happens, so it cannot see an
 `openbus/live_record.py` recorded back into GPT-Live: the phone sends each mic frame when it
 first arrived, through `live.live_mode` and `gpt_live.run_session` as a real call does, on the
 same replay as above (fleet, fake tmux, audit). The fleet is rebuilt from what the call
-recorded: each pane appears with its first `[tmux update]` hint and changes with each later
-one, and shows the screens Live read. That is the panes the call mentioned, not the whole
-fleet, so routing among a hundred panes is the typed cases' job. Cards are approved at once.
+recorded: the panes at its start, each `[tmux update]` hint at the time the updater sent it,
+and the screens Live read. Calls recorded before the start was kept have only the panes they
+mentioned. A voice call shows no cards, so nothing waits for a tap.
 
 It scores what the user's fixed words cannot change, in counts and words, no judge: a send
 Live said it made that was never delivered, words under the user's label they never said,
@@ -454,8 +454,10 @@ named. Everything is printed with its time, to check against `voice.wav`, what L
 
 The user still answers what Live said then, not what it says now: after a fix their
 "not should" may answer nothing. Read a score against the call, not as a pass mark. A
+replay sends the user's recorded voice and panes to OpenAI, as the call did. The
 recording, its replays and their scores are the user's own voice and work: they stay on
-their machine, never in this repo or a test (`tests/test_live_sound.py` plays a tone).
+their machine (`--out` may not be in the checkout), never in this repo or a test
+(`tests/test_live_sound.py` plays invented frames).
 
 ## Session report (`research/eval/report/`)
 

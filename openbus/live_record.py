@@ -189,4 +189,6 @@ def mic_frames(folder: Path) -> list[tuple[int, bytes]]:
         size = f["bytes"] & ~1
         out.append((f["t_ms"], pcm[at:at + size]))
         at += size
+    if at != len(pcm):  # the WAV header is written last, on close
+        raise ValueError(f"{folder}: {at} bytes of frames, {len(pcm)} in mic.wav; unfinished?")
     return out
