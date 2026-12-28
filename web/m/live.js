@@ -378,7 +378,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     // What comes back into the mic: the voice heard just now, each piece at the volume it
     // played at (recent(): kept past its end for the echo).
     const heard = recent(current).filter((s) => s.at <= now);
-    const played = Math.max(0, ...heard.map((s) => s.level));
+    const played = Math.max(0, ...heard.filter((s) => s.voiced).map((s) => s.level));  // its silence leaks nothing
     const voiced = heard.some((s) => s.voiced && now < s.end);  // Live talking this moment
     // Back from a stall of the mic (capture suspended): what was held or paused meanwhile is
     // stale; from now, a hold can be trusted again.
@@ -453,18 +453,6 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (!current.rendered) return;
     current.rendered = current.rendered.filter((s) => (cut ? s.at : s.from) <= at)
       .map((s) => (cut ? { ...s, end: Math.min(s.end, at) } : s));
-  }
-  // The user is speaking (a provider with no interruption event of its own): drop the voice
-  // queued beyond what is playing, the backlog a stall leaves. What is playing, and audio
-  // that keeps pace, plays on; while muted, nothing the user says reaches the model.
-  function catchUp(current) {
-    if (current.muted || !current.play) return;
-    const keep = current.play.currentTime + CATCH_UP_S;
-    current.queued.forEach((source) => {
-      if (source.at > keep) { try { source.stop(); } catch {} current.queued.delete(source); }
-    });
-    current.playAt = Math.max(current.play.currentTime,
-      ...[...current.queued].map((source) => source.at + source.buffer.duration));
   }
   async function keepAwake(current) {
     if (run !== current || document.hidden || !navigator.wakeLock || current.wakePending ||

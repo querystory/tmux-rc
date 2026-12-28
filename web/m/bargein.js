@@ -46,12 +46,14 @@ export function bargeIn() {
       if (state === "ducked" && speech >= STOP_S && armed) { state = "stopped"; return "stop"; }
       return undefined;
     }
-    // The room is learned between bursts: during one, the quieter syllables are still speech.
-    // Nor does it rise under Live's voice, whose leak is not the room.
+    // A quiet frame: the room is learned between bursts (during one, the quieter syllables
+    // are still speech), and it rises only with Live silent too, its leak not being the room.
+    // (The slow rise on loud frames, above, is separate.)
     if (level < floor) floor += 0.3 * (level - floor);
     else if (state === "idle" && played <= MIN_LEVEL) floor += 0.02 * (level - floor);
-    // Only under its voice: in its pauses the mic holds the room, not the echo.
-    if (state === "idle" && armed && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
+    // Only while its voice was heard (played counts voice still in the echo tail, never its
+    // silence): its leak can reach the mic after a syllable ends; in a pause the mic holds the room.
+    if (state === "idle" && played > MIN_LEVEL) echo += 0.05 * (Math.min(level / played, 1) - echo);
     gap += seconds;
     if (state === "ducked" && gap > GAP_S) { state = "idle"; speech = 0; return "release"; }
     if (state === "stopped" && gap >= QUIET_S) { state = "idle"; speech = 0; return "ended"; }
