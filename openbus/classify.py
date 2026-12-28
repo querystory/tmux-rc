@@ -1243,18 +1243,21 @@ def _from_reply(offer: str, reply: str | None) -> str:
 
 def _named_answer(pick: object, replies: list, offers: dict[str, str]) -> str | None:
     """The card's own text for the answer `pick` names: a reply it is exactly, else an offer
-    (`offers`: as the screen shows each -> as the card does), else a reply it is but for case
-    (lower(), as the phone compares them).
-    An offer a reply says but for case is drawn as that reply, so the pick is the reply. A
-    `! command` is its own offer's to send, never a pick."""
+    (`offers`: as the screen shows each -> as the card does), else the one reply it is but
+    for case (lower(), as the phone compares them). An offer a reply says is drawn as that
+    reply, so the pick is the reply. A `! command` is its own offer's to send, never a pick."""
     if not isinstance(pick, str) or not (pick := pick.strip()) or pick.startswith("! "):
         return None
     said = [r for r in replies if isinstance(r, str)]
-    def blind(text: str) -> str | None:
-        return next((r for r in said if r.strip().lower() == text.strip().lower()), None)
+
+    def reply_of(text: str) -> str | None:
+        exact = [r for r in said if r.strip() == text.strip()]
+        blind = [r for r in said if r.strip().lower() == text.strip().lower()]
+        return exact[0] if exact else blind[0] if len(blind) == 1 else None
     offer = next((o for seen, o in offers.items() if pick in (seen, o)), None)
-    return next((r for r in said if r.strip() == pick), None) or (
-        offer and (blind(offer) or offer)) or blind(pick)
+    if offer and not any(r.strip() == pick for r in said):
+        return reply_of(offer) or offer
+    return reply_of(pick)
 
 
 def _fold_sends(result: dict) -> None:
@@ -1633,7 +1636,7 @@ def classify(  # noqa: PLR0913
             question["ask"] = worded
         # An agent's typed question's kind, one of the list the card names. A program that is
         # no known agent (agents.py) reads its own input: it gets no kind, nor a pick (below).
-        agent = result.get("tool") in AGENTS
+        agent = isinstance(result.get("tool"), str) and result["tool"] in AGENTS
         if style != "text" or not agent or str(question.get("kind")) not in ASK_KINDS:
             question.pop("kind", None)
         if style != "text" or not agent:

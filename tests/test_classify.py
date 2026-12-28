@@ -1886,6 +1886,8 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
     (["Push"], ["push"], "push", None, "push --tags origin"),  # an exact offer beats case
     (["Push --tags origin"], ["push"], "push", None, "Push --tags origin"),  # drawn as the reply
     (["Straße"], [], "STRASSE", None, None),  # equal casefolded, but the phone lowers
+    (["Prod", "prod"], [], "PROD", None, None),  # two replies but for case: neither
+    (["Push --tags origin", "push --tags origin"], ["push"], "push", None, "push --tags origin"),
     ([], ["push"], "ship", {"options": [], "pick": "push"}, "push --tags origin"),
     # A reply keeps its own words beside a code block that starts with them.
     ([], [], "run it", {"options": ["Yes, run it", "No"], "pick": "Yes, run it "}, "Yes, run it"),
