@@ -6,9 +6,7 @@ import json
 import os
 import shutil
 import stat
-import subprocess
 import sys
-import time
 import uuid
 from dataclasses import replace
 from pathlib import Path
@@ -19,6 +17,7 @@ import pytest
 import openbus.server as S
 import openbus.tmux as T
 from openbus import accounts, agent_move, expunge
+from tests.helpers import executable, git, until
 
 TID = "01a10000-0000-7000-8000-00000000000a"
 PANE_PID = T.pane_pid  # before conftest stubs it
@@ -175,9 +174,7 @@ def garden(tmp_path, monkeypatch):
     """A Claude session, the Codex account beside it, and a move between them."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "never passed on")
-    fake = tmp_path / "codex"
-    fake.write_text(FAKE.format(python=sys.executable))
-    fake.chmod(0o755)
+    fake = executable(tmp_path / "codex", FAKE.format(python=sys.executable))
     claude, codex = tmp_path / ".claude-personal", tmp_path / ".codex"
     log = claude / "projects/-srv-garden/ab12.jsonl"
     log.parent.mkdir(parents=True)
@@ -338,11 +335,6 @@ def _turn(*content, role="user", **more):
     return {"type": role, "message": {"role": role, "content": list(content)}, **more}
 
 
-def _git(cwd, *args):
-    subprocess.run(["git", "-C", str(cwd), "-c", "user.name=t", "-c", "user.email=t@example.com",
-                    *args], check=True, capture_output=True)
-
-
 def _note(s, cwd):
     return agent_move.note(s, str(cwd), os.environ["PATH"])
 
@@ -366,6 +358,22 @@ def test_the_note_names_only_the_calls_still_open(tmp_path):
     assert agent_move._open_calls(_rollout(tmp_path / "b.jsonl", open_call, asked)) == []
 
 
+def test_the_note_names_the_copy_that_was_moved(tmp_path):
+    root = tmp_path / ".claude"
+    for n, (name, call) in enumerate([("old-dir", "Grep"), ("new-dir", "Bash")]):
+        log = _rollout(root / "projects" / name / f"{TID}.jsonl",
+                       _turn({"type": "tool_use", "id": "1", "name": call}, role="assistant"))
+        os.utime(log, (n, n))
+    s = expunge.Session("claude", TID, root, tmp_path, 0, "")
+    moved = agent_move.transcripts(s)
+    assert moved == [log]
+    os.utime(root / "projects/old-dir" / log.name)  # written to after the import
+    note = agent_move.note(s, str(tmp_path), None, moved)
+    assert "new-dir" in note and "Bash" in note and "old-dir" not in note and "Grep" not in note
+    log.unlink()  # gone by the time the note is written: never a path to search
+    assert "transcript is gone" in agent_move.note(s, str(tmp_path), None, moved)
+
+
 def test_the_note_stays_short_and_one_line_per_name(tmp_path, monkeypatch):
     day = tmp_path / ".codex/sessions/2026/10/09"
     for n in range(1, 8):
@@ -380,8 +388,8 @@ def test_the_note_stays_short_and_one_line_per_name(tmp_path, monkeypatch):
     monkeypatch.setattr(agent_move, "PATHS", 300)
     plain = _note(s, cwd)
     assert f"{TID}_1.jsonl" not in plain and f"{TID}_7.jsonl" in plain and " earlier parts" in plain
-    _git(cwd, "init", "-b", "spring")
-    _git(cwd, "config", "core.fsmonitor", f"touch {tmp_path}/ran; false")
+    git(cwd, "init", "-b", "spring")
+    git(cwd, "config", "core.fsmonitor", f"touch {tmp_path}/ran; false")
     note = _note(s, cwd)
     assert "spring\nUncommitted (git status lines, submodules aside): nothing\n" in note
     assert not (tmp_path / "ran").exists()  # the repository's own program, never run
@@ -422,58 +430,43 @@ ledger = """).replace('["CODEX_HOME"]', '.get("CODEX_HOME") or os.environ["CLAUD
 
 @pytest.mark.skipif(not shutil.which("tmux"), reason="tmux is not installed")
 @pytest.mark.parametrize("to", ["codex", "claude"])
-def test_a_moved_session_opens_on_the_note(tmp_path, monkeypatch, to):
+def test_a_moved_session_opens_on_the_note(tmp_path, monkeypatch, private_tmux, to):
     """Through a real tmux on its own socket, with a stand-in agent."""
-    sock, source = f"move-test-{uuid.uuid4().hex[:8]}", agent_move.NAMES.keys() - {to}
+    source = agent_move.NAMES.keys() - {to}
     frm, sid = source.pop(), str(uuid.uuid4())
     root, target, cwd = tmp_path / f".{frm}-a", tmp_path / f".{to}-b", tmp_path / "garden"
-    for d in (tmp_path / "bin", target, cwd):
+    for d in (target, cwd):
         d.mkdir()
-    fake = tmp_path / "bin" / to
-    fake.write_text(AGENT.format(python=sys.executable))
-    fake.chmod(0o755)
-    _git(cwd, "init", "-b", "spring")
+    executable(tmp_path / "bin" / to, AGENT.format(python=sys.executable))
+    git(cwd, "init", "-b", "spring")
     (cwd / "beds;").touch()
     log = _rollout(root / (f"projects/-garden/{sid}.jsonl" if frm == "claude" else
                            f"sessions/2026/10/09/rollout-2026-10-09T10-00-00-{sid}.jsonl"),
                    *([_turn({"type": "text", "text": "Prune"})] if frm == "claude"
                      else CONVERSATION))
-    for var in ("TMUX", "CODEX_HOME", "CLAUDE_CONFIG_DIR"):
+    for var in ("CODEX_HOME", "CLAUDE_CONFIG_DIR"):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("TMUXRC_TMUX_SOCKET", sock)
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     monkeypatch.setenv("PATH", f"{tmp_path / 'bin'}:{os.environ['PATH']}")
-    tmux = ["tmux", "-f", "/dev/null", "-L", sock]
-    old = subprocess.run([*tmux, "new-session", "-dP", "-F", "#{pane_id} #{pane_pid}", "-s", "work",
-                          "-c", str(cwd), "sleep 60"], check=True, capture_output=True,
-                         text=True).stdout.split()
-    s = expunge.Session(frm, sid, root, tmp_path, int(old[1]), "")
-    for _ in range(100):  # the forked pane enters its folder a moment after tmux returns
-        if os.readlink(f"/proc/{s.pid}/cwd") == str(cwd):
-            break
-        time.sleep(0.05)
-    pane, new = T.Pane("work", "0", "w", "0", old[0], "sleep", "t"), None
+    old = private_tmux("-s", "work", "-c", str(cwd), "sleep 60")
+    s = expunge.Session(frm, sid, root, tmp_path, int(PANE_PID(old)), "")
+    # The forked pane enters its folder a moment after tmux returns.
+    until(lambda: os.readlink(f"/proc/{s.pid}/cwd") == str(cwd))
+    pane = T.Pane("work", "0", "w", "0", old, "sleep", "t")
     monkeypatch.setattr(S, "_pane_session", lambda *_: (pane, s, None))
     monkeypatch.setattr(T, "pane_pid", PANE_PID)
     monkeypatch.setattr(S, "_audit", lambda *_a, **_k: None)
     monkeypatch.setattr(S.accounts, "find", lambda *_: {
         "provider": to, "dir": str(target), "name": "B", "signed_in": True})
-    try:
-        body = S.MoveBody(dir=str(target), birth="1", session_id=sid, agent=to)
-        new = S._move(old[0], body, None)
-        moved = "thread-0" if to == "codex" else next(target.glob("projects/*/*.jsonl")).stem
-        for _ in range(100):  # _move returns as soon as the process is there
-            if (target / "argv.json").exists():
-                break
-            time.sleep(0.05)
-        argv = json.loads((target / "argv.json").read_text())
-        assert argv == [*accounts.RESUME[to][1:], moved, _note(s, cwd)]
-        assert str(log) in argv[-1].split("\n") and "?? beds;\n" in argv[-1]
-        assert argv[-1].startswith("This is") and argv[-1].endswith("in this folder.")
-        # The path in the note holds the source's id: only the moved session runs there.
-        there = replace(s, harness=to, root=target)
-        assert accounts.running(replace(there, session_id=moved), target)
-        assert not accounts.running(there, target) and not accounts.running(s, root)
-    finally:
-        for p in filter(None, [new and new["pane_id"], old[0]]):
-            subprocess.run([*tmux, "kill-pane", "-t", p], check=False)
+    body = S.MoveBody(dir=str(target), birth="1", session_id=sid, agent=to)
+    S._move(old, body, None)
+    moved = "thread-0" if to == "codex" else next(target.glob("projects/*/*.jsonl")).stem
+    until((target / "argv.json").exists)  # _move returns as soon as the process is there
+    argv = json.loads((target / "argv.json").read_text())
+    assert argv == [*accounts.RESUME[to][1:], moved, _note(s, cwd)]
+    assert str(log) in argv[-1].split("\n") and "?? beds;\n" in argv[-1]
+    assert argv[-1].startswith("This is") and argv[-1].endswith("in this folder.")
+    # The path in the note holds the source's id: only the moved session runs there.
+    there = replace(s, harness=to, root=target)
+    assert accounts.running(replace(there, session_id=moved), target)
+    assert not accounts.running(there, target) and not accounts.running(s, root)
