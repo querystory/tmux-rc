@@ -934,6 +934,7 @@ def test_a_writer_not_in_the_panes_yet_is_recorded_on_a_later_scan(tmp_path, mon
     monkeypatch.setattr(push.scratch.expunge, "identify", lambda *_: SimpleNamespace(
         session_id="s-map", start="0", harness="claude"))
     monkeypatch.setattr(push.scratch, "written", lambda _s: {"map", "old"})
+    monkeypatch.setattr(push.scratch, "daemon_panes", set)  # never this machine's Codex
     (root / "old").mkdir(parents=True)
     (root / "old" / "index.html").write_text("<title>Old</title>")
     (root / "old" / "meta.json").write_text('{"pane": "%1"}')
