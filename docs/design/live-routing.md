@@ -68,8 +68,9 @@ where a send leaves the daemon:
 - the user's words reach an agent typed by code, never retyped by the model. An 80% word
   check against the transcript came first; it still let the model add its own sentences
   and turn a "maybe" into a "should" under the user's label, because most of the words
-  were theirs. Now the user's caption lines are numbered (u1, u2, ...) in the backend's
-  instructions, the model names only the line to start from, and code sends everything
+  were theirs. Now the user's caption lines are numbered (u1, u2, ...) in GPT-Live's
+  backend instructions and on typed turns (Gemini and OpenAI Realtime see them only in a
+  refusal, so their first relay takes two tries), the model names only the line to start from, and code sends everything
   from there to the newest line, quoted, with the windows and PRs it points at named
   from the app's own list. A start and an end were tried in Dive: the model picked an
   end that dropped a closing "not today". Text the model writes under the user's label

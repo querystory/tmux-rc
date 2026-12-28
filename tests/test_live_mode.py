@@ -1717,13 +1717,17 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
         _run(L._transcript(_WS(), meter, "user", part, new_segment=new))
     meter.hear("and push", typed=True)
     _run(L._transcript(_WS(), meter, "user", " now"))
-    meter.answered = True  # the model answered: their next words are a line of their own
+    _run(L._transcript(_WS(), meter, "model", "ok"))  # their next words are a line of their own
     _run(L._transcript(_WS(), meter, "user", "not today"))
+    meter.shown = 4
     assert meter.lines(2) == "u3: and push\nu4: not today"
     assert meter.said == ["check the logs", "rebase onto main, then merge now", "and push",
                           "not today"]
-    digest = _Watcher().digest()
-    heading = L._pane_name(digest[0], digest)  # as the pane list shows it
+    w = _Watcher()  # two windows the pane list tells apart only by number
+    twins = [{**d, "label": "work", "tool": "claude", "session": "dev"} for d in w.digest()]
+    w.digest = lambda: twins
+    heading = L._pane_name(twins[0], twins)
+    assert "window 3" in heading
     said = ('From the user (via voice): "rebase onto main, then merge now and push not today" '
             f"[the assistant sees: work, {heading}]")
     asked = "From the assistant: do your tests pass?"
@@ -1732,7 +1736,7 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
                         ({"said": "u2", "text": "rebase"}, None), ({"said": "u9"}, None),
                         ({"text": "From the user (via voice): rebase and deploy"}, None)]:
         _, _, session, keys = _dispatch(_FC(args={"pane_id": "%1", **args}), monkeypatch,
-                                        meter=meter)
+                                        watcher=w, meter=meter)
         assert (keys[0][1] if keys else None) == typed, args
     assert session.responses[0][1]["reason"].endswith("u4: not today")
     meter.shown = 0  # a seam voice, which sees no lines until refused once
@@ -1747,7 +1751,7 @@ def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     monkeypatch.setattr(L, "QUIET_SECONDS", 0.3)
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     meter.hear("publish the plan")
-    meter.lines()
+    meter.shown = 1
 
     async def run():
         async def late():
