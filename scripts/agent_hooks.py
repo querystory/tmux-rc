@@ -105,19 +105,13 @@ def gemini_names() -> list | None:
     """Gemini CLI's context.fileName, cleaned as Gemini cleans it; None when unreadable."""
     path = GEMINI / "settings.json"
     try:
-        text = path.read_text()
+        names = (json.loads(path.read_text()).get("context") or {}).get("fileName") or []
     except FileNotFoundError:  # unset, unless a link to it dangles
-        if path.is_symlink():
-            return None
-        text = "{}"
-    except (OSError, ValueError):
-        return None
-    try:
-        names = (json.loads(text).get("context") or {}).get("fileName") or []
-    except (ValueError, AttributeError):
-        return None
+        names = None if path.is_symlink() else []
+    except (OSError, ValueError, AttributeError):
+        names = None
     names = [names] if isinstance(names, str) else names
-    if not isinstance(names, list):
+    if not isinstance(names, list):  # unreadable
         return None
     names = (str(n).strip().strip("\ufeff").strip() for n in names)
     return [os.path.normpath(n) for n in names if n]
@@ -139,7 +133,9 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
     gemini = shutil.which("gemini")
     names = gemini_names() if gemini else []
     default = names is not None and names[:1] in ([], ["GEMINI.md"])
-    safe = default and memory.resolve() not in {agents.resolve(), SHARED.resolve()}
+    free = not (agents.exists() or agents.is_symlink())  # so setup would link it
+    into = {SHARED.resolve(), *([agents.resolve()] if free else [])}  # the shared rules, or soon
+    safe = default and memory.resolve() not in into
     for path in dict.fromkeys(p for cli, p in paths.items() if shutil.which(cli)):
         if path.is_symlink() or path.exists():
             if path.resolve() != SHARED.resolve():
@@ -153,9 +149,7 @@ def instructions() -> list[tuple[Path, str, Callable[[Path], object] | None]]:
         todo += [(f, f"import {SHARED}", append_import) for f in settings_files("CLAUDE.md")
                  if IMPORT not in read(f).split()]
     for m in [memory] if default else [memory, agents]:  # where Gemini may save memories
-        free = not (agents.exists() or agents.is_symlink())  # so setup would link it
-        to_agents = m == memory and free and m.resolve() == agents.resolve()
-        if m.is_symlink() and (to_agents or m.resolve() == SHARED.resolve()):
+        if m.is_symlink() and m.resolve() in into:
             todo.append((m, "Gemini may save memories into every agent's rules: unlink", None))
     if gemini and not (default and "AGENTS.md" in names):
         todo.append((GEMINI / "settings.json", "context.fileName: GEMINI.md, then AGENTS.md",

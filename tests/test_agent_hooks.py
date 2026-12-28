@@ -272,13 +272,11 @@ def test_link_instructions_keeps_gemini_memories_out(tmp_path, names, linked):
     settings.write_text(json.dumps({"context": names and {"fileName": names}}))
     if names == "unreadable":
         settings.chmod(0)
-    if names == "locked":  # a link into a directory that cannot be entered
+    if names in ("locked", "dangling"):  # a link to a directory that can't be entered, or none
         settings.unlink()
-        settings.symlink_to(tmp_path / "locked/settings.json")
-        (tmp_path / "locked").mkdir(mode=0)
-    if names == "dangling":
-        settings.unlink()
-        settings.symlink_to(tmp_path / "gone.json")
+        settings.symlink_to(tmp_path / "dotfiles/settings.json")
+        if names == "locked":
+            (tmp_path / "dotfiles").mkdir(mode=0)
     if names == "not utf-8":
         settings.write_bytes(b"\xff")
     setup = agent_hooks("link", tmp_path)
