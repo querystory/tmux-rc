@@ -3,6 +3,7 @@ wait_for_state_change holds until it does. This is what makes /api/state return 
 instant a pane switch / add / activity change happens instead of on a fixed interval."""
 
 import asyncio
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -208,6 +209,12 @@ def test_a_client_that_sends_back_since_gets_only_the_panes_that_changed(monkeyp
     assert delta["ids"] == ["%1", "%2", "far:%1"] and delta["panes"] == []
     delta = state({**A, "updated_at": 3}, {**B, "activity": "idle"}, since=delta["since"])
     assert [p["pane_id"] for p in delta["panes"]] == ["%2"]
-    for since in ("gone:1", f"{server.BOOT}:²", f"{server.BOOT}:{10**18}"):  # gone, garbled, ahead
+    # A since this process never issued gets the whole deck: another's, garbled, or one that
+    # only comes due while the request holds (the clock reads `ask` then, `ask + 2` after).
+    ask = time.monotonic_ns()
+    for since in ("gone:1", f"{server.BOOT}:²", f"{server.BOOT}:{ask + 1}"):
+        clock = iter((ask, ask + 2))
+        monkeypatch.setattr(server.time, "monotonic_ns", lambda c=clock: next(c, ask + 2))
         r = client.get("/api/state", params={"since": since})
-        assert r.status_code == 200 and "ids" not in r.json() and len(r.json()["panes"]) == 3
+        assert r.status_code == 200 and "ids" not in r.json()
+        assert [p["pane_id"] for p in r.json()["panes"]] == ["%1", "%2", "far:%1"]
