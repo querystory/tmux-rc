@@ -803,18 +803,21 @@ def test_a_scratch_page_says_how_old_it_is(tmp_path):
     files = scratch_markdown.Files(directory=tmp_path, html=True, web=server.WEB_DIR)
     send, _ = through(app=Starlette(routes=[Mount("/scratch", files)]))
     pages = ("beans/", "beans/index.html", "peas/", "peas/index.html", "figs/", ".archive/figs/")
+    loads, dated = {"Sec-Fetch-Dest": "iframe"}, through.dive.dated
     for page in pages:
-        assert send("GET", f"/scratch/{page}").is_success
-        assert float(through.dive.dated[f"/scratch/{page}"]) == made
-    assert send("GET", "/scratch/peas/?seen=1").headers["content-type"] == "image/gif"
-    fresh = {"If-Modified-Since": "Tue, 14 Nov 2023 22:13:20 GMT"}
-    assert send("GET", "/scratch/beans/index.html", headers=fresh).status_code == 304
-    assert through.dive.dated["/scratch/beans/index.html"]
+        assert send("GET", f"/scratch/{page}", headers=loads).status_code == 200
+        assert float(dated[f"/scratch/{page}"]) == made
+    page, at = tmp_path / "beans/index.html", "/scratch/beans/index.html"
+    unchanged = {**loads, "If-Modified-Since": "Tue, 14 Nov 2023 22:13:20 GMT"}
+    assert send("GET", at, headers=unchanged).status_code == 304
+    page.write_text("newer, and not what is on screen")
+    for asks, status in (({"Range": "bytes=0-3"}, 206), ({"Range": "bytes=99-"}, 416), ({}, 200)):
+        assert send("GET", at, headers=asks).status_code == status
+    assert float(dated[at]) == made
     (tmp_path / "404.html").write_text("Gone")
-    (tmp_path / "beans/index.html").unlink()  # and none for what is there no more
-    assert send("GET", "/scratch/beans/").status_code == 404
-    assert not through.dive.dated["/scratch/beans/"]
-    assert through.dive.dated["/scratch/peas/"]
+    page.unlink()  # and none for what is there no more
+    assert send("GET", at, headers=loads).status_code == 404
+    assert not dated[at]
     dive = D.Dive(None, "America/New_York")
     assert dive.day(made) == "Tuesday, November 14, 2023, 5:13 PM"
     dive.zone = "Nowhere/None"

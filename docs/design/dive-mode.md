@@ -31,8 +31,7 @@ which works through a tunnel and on an iPhone, and the API key never leaves the 
 
 ## Seeing instead of checking
 
-Live mode guards its sends: the words must be the user's own, the window recently used, one
-window a request. Those rules exist because the model could not see where it was typing, and they
+Live mode guards its sends: the words must be the user's own, and one window a request. Those rules exist because the model could not see where it was typing, and they
 refuse good requests along with bad ones. A Dive opens the agent first, so the target is on
 screen, and then passes on what the user said.
 

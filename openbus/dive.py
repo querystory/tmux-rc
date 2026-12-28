@@ -155,13 +155,15 @@ class Gate:
         same, order = hash((asks, *fields)), dive.order  # an answer to a menu names its question
         by_hand, settled = dive.by_hand, ""
         status, reply, began, over = 500, b"", time.monotonic(), None
+        # A page put on screen, not what one there asks for.
+        loads = dict(scope["headers"]).get(b"sec-fetch-dest") in (b"document", b"iframe")
 
         async def noted(message):
             nonlocal status, reply
             status = message.get("status", status)
-            changed = dict(message.get("headers", ())).get(scratch_markdown.CHANGED)
-            if changed or status >= 400:  # not for "unchanged", or a page's own look for news
-                dive.dated[path] = changed if status < 400 else None
+            if loads and "headers" in message and status != 304:  # unchanged
+                dive.dated[path] = dict(message["headers"]).get(
+                    scratch_markdown.CHANGED) if status == 200 else None
             if verdict != "read":
                 reply += message.get("body", b"")
             await send(message)
