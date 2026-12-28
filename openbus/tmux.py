@@ -532,15 +532,15 @@ def _tmux_argv(binary: str, args: list[str]) -> list[str]:
     return [binary, *(["-L", sock] if sock else []), *args]
 
 
-def control_client(session: str) -> subprocess.Popen:
-    """A control-mode client on `session` (openbus/control.py), reading it as long as its
-    stdin stays open. ignore-size: it never sizes a window, and is no terminal to anything
-    that asks which are attached (active_pane_id, Pane.is_attached, fit). -E: the session
-    keeps its environment (attaching applies update-environment from ours); -N: a server
-    gone meanwhile is not started again."""
+def control_client(session_id: str) -> subprocess.Popen:
+    """A control-mode client on session `session_id` ("$3"; openbus/control.py), reading it
+    as long as its stdin stays open. ignore-size: it never sizes a window, and is no terminal
+    to anything that asks which are attached (active_pane_id, Pane.is_attached, fit). -E: the
+    session keeps its environment (attaching applies update-environment from ours); -N: a
+    server gone meanwhile is not started again."""
     return subprocess.Popen(
         _tmux_argv(_tmux_bin(os.environ.get("PATH")),
-                   ["-N", "-C", "attach-session", "-E", "-t", f"={session}", "-f", "ignore-size"]),
+                   ["-N", "-C", "attach-session", "-E", "-t", session_id, "-f", "ignore-size"]),
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
 
 

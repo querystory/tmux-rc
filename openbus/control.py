@@ -18,8 +18,8 @@ from . import tmux
 
 logger = logging.getLogger(__name__)
 
-# A client that exits before it starts reporting (an old tmux without `-f`, a session gone
-# meanwhile) is not retried on every tick.
+# A client that fails to attach (an old tmux without `-f`, a session gone meanwhile) is not
+# retried on every tick.
 RETRY_SECONDS = 60.0
 ATTACH_SECONDS = 2.0  # the longest one attach holds up the next
 # Focus moved: the active pane of a window, a session's current window, or the session a
@@ -28,18 +28,24 @@ _FOCUS = (b"%window-pane-changed ", b"%session-window-changed ", b"%client-sessi
           b"%client-detached ")
 
 
+def _harmless(destroy_unattached: str, detach_on_destroy: str, exit_unattached: str) -> bool:
+    """Our client leaving changes nothing (flag options read 0/1, newer choices off/on)."""
+    return (destroy_unattached in ("off", "0") and detach_on_destroy in ("on", "1")
+            and exit_unattached in ("off", "0"))
+
+
 class _Client:
-    def __init__(self, session: str) -> None:
-        self.proc = tmux.control_client(session)
+    def __init__(self, session_id: str) -> None:
+        self.proc = tmux.control_client(session_id)
         self.live: float | None = None  # when it started reporting; None once it stops
-        self.reported = False  # it ever did
         self.settled = threading.Event()  # attached, or ended trying
 
 
 class Control:
     def __init__(self, on_focus: Callable[[], None]) -> None:
-        self._clients: dict[str, _Client] = {}
-        self._retry: dict[str, float] = {}  # session -> when a failed attach may be retried
+        self._clients: dict[str, _Client] = {}  # session id -> its client
+        self._ids: dict[str, str] = {}  # session name -> id, as last listed
+        self._until = 0.0  # after a failed attach: when to try again
         self._printed: dict[str, float] = {}  # pane id -> wall time of its latest output
         self._focus = threading.Event()
         self._on_focus = on_focus
@@ -53,61 +59,65 @@ class Control:
         return any(c.live for c in list(self._clients.values()))
 
     def watch(self, panes: list[tmux.Pane]) -> None:
-        """Keep one client on every session, or on none; forget printed panes not in `panes`.
+        """Keep one client on every session while there are `panes` to read, or on none;
+        forget printed panes not among them.
 
-        None while any session would notice one leaving: with destroy-unattached, our client
-        leaving last would kill it; with detach-on-destroy other than on, tmux would move our
-        client into another session when it ends. Watching only some would reorder the
-        sessions tmux picks from: it counts an attach as use, and with no terminal attached
-        its focused pane is the most recently used session's. So clients attach least
-        recently used first and tmux's own pick last (session activity has whole-second
-        resolution), and the order tmux had stays."""
-        fmt = "#{session_activity}\t#{destroy-unattached} #{detach-on-destroy}\t#{session_name}"
+        None while leaving would change anything: with destroy-unattached a session would
+        die with our client, its last; with detach-on-destroy other than on tmux would move
+        our client into another session when its own ends; with exit-unattached the server
+        would wait for us to exit. Watching only some would reorder the sessions tmux picks
+        from: it counts an attach as use, and with no terminal attached its focused pane is
+        the most recently used session's. So clients attach least recently used first and
+        tmux's own pick last (session activity has whole-second resolution), and any that
+        fails to attach lets all go for RETRY_SECONDS."""
+        fmt = ("#{session_activity}\t#{destroy-unattached} #{detach-on-destroy} "
+               "#{exit-unattached}\t#{session_id}\t#{session_name}")
         try:
             *rows, picked = tmux.run("list-sessions", "-F", fmt, ";",
-                                     "display-message", "-p", "#{session_name}").split("\n")
+                                     "display-message", "-p", "#{session_id}").split("\n")
         except subprocess.CalledProcessError:
             return
-        listed = [r.split("\t", 2) for r in rows]
-        used = {name: int(at) for at, _, name in listed}
-        safe = all(ends in ("off on", "0 1") for _, ends, _ in listed)
+        listed = [r.split("\t", 3) for r in rows]
+        used = {sid: int(at) for at, _, sid, _ in listed}
+        ok = bool(panes) and time.time() >= self._until and all(
+            _harmless(*ends.split()) for _, ends, _, _ in listed)
+        alive = {p.id for p in panes}
         with self._lock:  # brief: close() never waits on tmux
             if self._closed:  # a tick still running as the watcher stops
                 return
-            wanted = self._prune(list(used) if safe else [], {p.id for p in panes})
-        for name in sorted(wanted, key=lambda n: (n == picked, used[n])):
+            self._ids = {name: sid for _, _, sid, name in listed}
+            for gone in [p for p in list(self._printed) if p not in alive]:
+                self._printed.pop(gone, None)
+            for sid, c in list(self._clients.items()):
+                if not ok or sid not in used or c.proc.poll() is not None:
+                    self._detach(self._clients.pop(sid))
+            wanted = [sid for sid in used if ok and sid not in self._clients]
+        for sid in sorted(wanted, key=lambda s: (s == picked, used[s])):
             with self._lock:  # never one started after close()
                 if self._closed:
                     return
                 try:
-                    c = self._clients[name] = _Client(name)
+                    c = self._clients[sid] = _Client(sid)
                 except OSError:
                     logger.warning("could not start a tmux control client", exc_info=True)
-                    return
-            threading.Thread(target=self._read, args=(c,), daemon=True, name="control").start()
-            c.settled.wait(ATTACH_SECONDS)  # two attaching at once land in either order
-
-    def _prune(self, sessions: list[str], alive: set[str]) -> list[str]:
-        """Let go of clients on sessions gone or ended, forget panes gone; the sessions still
-        to attach."""
-        for gone in [p for p in list(self._printed) if p not in alive]:
-            self._printed.pop(gone, None)
-        self._retry = {n: at for n, at in self._retry.items() if n in sessions}
-        now = time.time()
-        for name in [n for n in self._clients if n not in sessions]:
-            self._detach(self._clients.pop(name))
-        for name, c in list(self._clients.items()):
-            if c.proc.poll() is not None:  # it ended: try again, or later if it never reported
-                del self._clients[name]
-                if not c.reported:
-                    self._retry[name] = now + RETRY_SECONDS
-        return [n for n in sessions if n not in self._clients and self._retry.get(n, 0) <= now]
+                    c = None
+            if c:
+                threading.Thread(target=self._read, args=(c,), daemon=True, name="control").start()
+            # One at a time: two attaching at once land in either order.
+            if not (c and c.settled.wait(ATTACH_SECONDS) and c.live):
+                self._until = time.time() + RETRY_SECONDS
+                with self._lock:
+                    for other in self._clients.values():
+                        self._detach(other)
+                    self._clients.clear()
+                return
 
     def silent_since(self, session: str, pane_id: str, at: float) -> bool | None:
         """Whether `pane_id` has printed nothing since `at` (wall time), or None when no client
         has been watching its session since then, so only tmux's activity clock can tell."""
-        c = self._clients.get(session)
-        if c is None or not c.live or c.live > at:
+        c = self._clients.get(self._ids.get(session, ""))
+        live = c and c.live
+        if not live or live > at:
             return None
         return self._printed.get(pane_id, 0.0) < at
 
@@ -128,7 +138,7 @@ class Control:
             elif line.startswith(_FOCUS):
                 self._focus.set()
             elif line.startswith(b"%session-changed "):  # attached: what follows is reported
-                c.live, c.reported = time.time(), True
+                c.live = time.time()
                 c.settled.set()
         c.live = None
         c.settled.set()

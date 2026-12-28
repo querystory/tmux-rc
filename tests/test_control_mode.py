@@ -68,31 +68,67 @@ def test_a_publish_marks_the_latest_focus_read(monkeypatch):
     assert [s["tmux_active"] for s in w.states] == [False, True]
 
 
-@pytest.mark.parametrize("option", [("destroy-unattached", "on"), ("detach-on-destroy", "off")])
-def test_watches_no_session_while_one_would_notice_it_leave(private_tmux, option):
-    """A session that dies with its last client, or sends its clients elsewhere when it ends,
-    keeps every session unwatched, its own (not tmux's pick here) included."""
+def _terminal(session):
+    """Someone at a terminal on `session`: a control-mode client that sizes windows."""
+    return subprocess.Popen(["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "-C", "attach",
+                             "-t", session], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+
+
+def _clients():
+    return len(tmux.run("list-clients").splitlines())
+
+
+@pytest.mark.parametrize("option", [("-t", "old", "destroy-unattached", "on"),
+                                    ("-t", "old", "detach-on-destroy", "off"),
+                                    ("-s", "exit-unattached", "on")])
+def test_watches_nothing_while_leaving_would_change_anything(private_tmux, option):
+    """A session that dies with its last client or sends its clients elsewhere when it ends
+    (not tmux's pick), or a server that exits with its last client, keeps all unwatched."""
     private_tmux("-s", "old", "cat")
     private_tmux("-s", "new", "cat")
-    terminal = subprocess.Popen(  # someone at a terminal on "old", who sets it so
-        ["tmux", "-L", os.environ["TMUXRC_TMUX_SOCKET"], "-C", "attach", "-t", "old"],
-        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    terminals = [_terminal("old")]
+    until(lambda: _clients() == 1)
+    terminals.append(_terminal("new"))  # the most recent: tmux's pick
     c = control.Control(lambda: None)
     try:
-        until(lambda: tmux.run("list-clients") != "")
-        tmux.run("set-option", "-t", "old", *option)
+        until(lambda: _clients() == 2)
+        assert tmux.run("display-message", "-p", "#{session_name}") == "new"
+        tmux.run("set-option", *option)
         c.watch(tmux.list_panes())
-        assert len(tmux.run("list-clients").splitlines()) == 1
-        tmux.run("set-option", "-u", "-t", "old", option[0])  # and back: both watched
+        assert _clients() == 2
+        tmux.run("set-option", "-u", *option[:-1])  # and back: both watched
         c.watch(tmux.list_panes())
-        assert len(tmux.run("list-clients").splitlines()) == 3
-        tmux.run("set-option", "-t", "old", *option)
+        assert _clients() == 4
+        tmux.run("set-option", *option)
         c.watch(tmux.list_panes())  # one turns: all are let go
-        until(lambda: len(tmux.run("list-clients").splitlines()) == 1)
+        until(lambda: _clients() == 2)
+        tmux.run("set-option", "-u", *option[:-1])
+        c.watch([])  # nothing to read: nothing watched
+        assert _clients() == 2
     finally:
         c.close()
-        terminal.terminate()
-        terminal.wait()
+        for t in terminals:
+            t.terminate()
+            t.wait()
+
+
+def test_a_failed_attach_lets_every_client_go(private_tmux, monkeypatch):
+    private_tmux("-s", "old", "cat")
+    private_tmux("-s", "new", "cat")
+    real = tmux.control_client
+    newest = tmux.run("display-message", "-p", "#{session_id}")
+    monkeypatch.setattr(tmux, "control_client", lambda sid: real(
+        "$999" if sid == newest else sid))  # attached last, and refused
+    c = control.Control(lambda: None)
+    try:
+        c.watch(tmux.list_panes())
+        until(lambda: _clients() == 0)
+        assert not c.live
+        monkeypatch.setattr(tmux, "control_client", real)
+        c.watch(tmux.list_panes())  # tried again only after RETRY_SECONDS
+        assert _clients() == 0
+    finally:
+        c.close()
 
 
 @pytest.mark.parametrize("target", [None, "%0"])

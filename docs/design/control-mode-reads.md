@@ -26,9 +26,8 @@ every focus move as they happen.
   terminal reset (`send-keys -R`) changes the screen without printing.
 - **No control mode, no change.** A session without a live client (tmux older than 3.2,
   which lacks `-f`, a client that died, a session just created, or none watched, below)
-  falls back to the activity clock for its panes, and a failed attach is retried after a
-  minute. Nothing is rechecked
-  at startup beyond attaching.
+  falls back to the activity clock for its panes. Nothing is rechecked at startup beyond
+  attaching.
 
 ## Measured
 
@@ -75,16 +74,20 @@ Attaching also counts as use of the session, and with no terminal attached tmux'
 pane is the most recently used session's. So new clients attach least recently used
 first and tmux's own pick last (session activity has whole-second resolution), one at a
 time (two attaching at once land in either order), and the order tmux had is the order it
-keeps. A client that reattaches alone later (after its session was
-renamed, say) does move that session to the front; a command run outside tmux with no
-target would then land there.
+keeps. Clients are keyed by session id, so a rename keeps its client. A client that dies
+and reattaches alone does move its session to the front; a command run outside tmux with
+no target would then land there.
 
 Every session gets a client, or none does (group members and sessions outside a
 `TMUXRC_TARGET` watch included): watching only some would reorder the sessions tmux picks
-from. None does while any session has `destroy-unattached` (our client leaving last would
-kill it) or a `detach-on-destroy` other than `on` (tmux would move our client into another
-session when it ends). That is read every tick (one `list-sessions`), so a session set so
-later lets all clients go, and the watcher polls.
+from. So one failed attach lets all clients go for a minute, and with no pane to read
+(a `TMUXRC_TARGET` that matches nothing) none attaches. None does while leaving would
+change anything: a session with `destroy-unattached` would die with our client, its last;
+one with `detach-on-destroy` other than `on` would move our client into another session
+when it ends; a server with `exit-unattached` would wait for us. That is read every tick
+(one `list-sessions`), so a setting made later lets all clients go, and the watcher polls.
+A session that turns on `destroy-unattached` while only our client is on it dies when we
+leave; without us it would have died the moment the option was set.
 
 Some effects of being attached remain, and are the price of push: each client counts
 toward `#{session_attached}` in a user's own status line and fires `client-attached`
