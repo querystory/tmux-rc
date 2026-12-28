@@ -365,11 +365,11 @@ def test_tools_offered_only_with_agent_history(monkeypatch):
     assert {"find_sessions", "resume_session"} <= offered()
     monkeypatch.setenv("TMUXRC_TARGET", "%3")  # single-pane mode can't address new windows
     assert offered() == {"type_in_pane", "press_key", "send_image_to_pane", "open_pane",
-                         "read_pane"}
+                         "snooze_pane", "read_pane"}
     monkeypatch.delenv("TMUXRC_TARGET")
     monkeypatch.setattr(agent_history, "binary", lambda: None)
     assert offered() == {"type_in_pane", "press_key", "send_image_to_pane", "open_pane",
-                         "read_pane"}
+                         "snooze_pane", "read_pane"}
 
 
 def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
@@ -423,7 +423,7 @@ def test_client_runs_the_binary_with_a_literal_query(monkeypatch, tmp_path):
 
 def test_new_window_passes_argv_without_a_shell(monkeypatch):
     calls = []
-    monkeypatch.setattr(tmux, "_run", lambda args: calls.append(args) or "%7\n")
+    monkeypatch.setattr(tmux, "_run", lambda args, **_: calls.append(args) or "%7\n")
     assert tmux.new_window("work", "n", ["claude", "--resume", "a b;c"], "/repo") == "%7"
     assert calls[-1][-6:] == ["-n", "n", "--", "claude", "--resume", "a b;c"]
     assert calls[-1][calls[-1].index("-c") + 1] == "/repo"

@@ -485,9 +485,10 @@ def test_echo_turning_off_mid_capture_masks_unchanged_screen(monkeypatch):
 
     monkeypatch.setattr(tmux, "_run", fake_run)
     monkeypatch.setattr(tmux, "server_running", lambda: True)
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "srv:1")
     monkeypatch.setattr(
         tmux, "list_panes",
-        lambda: [_pane("bash", "/dev/pts/1", "%1")],
+        lambda: [_pane("bash", "/dev/no-such-tty", "%1")],
     )
     w = _watcher(monkeypatch, "shell")
     w._tick()
@@ -563,7 +564,7 @@ def test_slow_classify_rechecks_secret_before_publishing(
     quiet, prompt = [before_quiet], [before_prompt]
     monkeypatch.setattr(tmux, "_tty_state", lambda tty, pid: (quiet[0], False, 99999))
     monkeypatch.setattr(tmux, "_quiet_reader", lambda tty, pid: quiet[0])
-    pane = _pane("sudo", "/dev/pts/9")
+    pane = _pane("sudo", "/dev/no-such-tty")
     calls = []
 
     def fake_run(args):
@@ -619,6 +620,7 @@ def test_prepublish_masks_existing_and_fresh_panes_and_failed_capture_rechecks(m
 
     monkeypatch.setattr(tmux, "_run", fake_run)
     monkeypatch.setattr(tmux, "server_running", lambda: True)
+    monkeypatch.setattr(tmux, "server_uid", lambda **_kw: "srv:1")
     monkeypatch.setattr(tmux, "list_panes", make_panes)
     w = _watcher(monkeypatch, "codex")
     w._tick()

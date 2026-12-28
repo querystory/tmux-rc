@@ -17,6 +17,7 @@ demoTest("a pull request opens on its files, and a file being read stays open wh
   assert.match((await entry.innerText()).replace(/\s+/g, " "), /^#412 .* Open \+274 −330$/); // and no word for what isn't known
   const ref = entry.getByRole("link", { name: "#412" }); // its #N opens GitHub from the row, which stays shut
   assert.equal(await ref.evaluate((a) => a.closest("button")), null); // a sibling of the row's button, not inside it
+  await page.waitForTimeout(500); // the row has only just come (live-lists.js)
   await page.context().route("https://github.com/**", (route) => route.fulfill({ body: "" }));
   const [tab] = await Promise.all([page.waitForEvent("popup"), ref.click()]);
   assert.equal(tab.url(), "https://github.com/example-org/shop-web/pull/412");
