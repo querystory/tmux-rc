@@ -98,6 +98,7 @@ class Control:
         for sid in sorted(wanted, key=lambda s: (s == picked, used[s])):
             if not self._attach(sid):
                 self._until = time.time() + RETRY_SECONDS
+                self._release()  # first, so the retry has what the batch held
                 if picked in used:  # put tmux's pick back in front (once more, if it was it)
                     self._attach(picked)
                 self._release()

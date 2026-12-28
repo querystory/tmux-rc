@@ -112,20 +112,27 @@ def test_watches_nothing_while_leaving_would_change_anything(private_tmux, optio
             t.wait()
 
 
-@pytest.mark.parametrize("refused", ["b", "c"])
+@pytest.mark.parametrize("refused", ["b", "c", "c hangs"])
 def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tmux, monkeypatch,
                                                                      refused):
-    """Refused: one attached after another, or tmux's pick itself (once)."""
+    """Refused: one attached after another, or tmux's pick itself (once), or a client of the
+    pick's that never attaches in time."""
     for name in ("a", "b", "c"):
         private_tmux("-s", name, "cat")
         time.sleep(0.01)
     real = tmux.control_client
-    sid = tmux.run("display-message", "-p", "-t", refused, "#{session_id}")
-    tries = []
+    sid = tmux.run("display-message", "-p", "-t", refused[0], "#{session_id}")
+    tries, hung = [], []
+    monkeypatch.setattr(control, "ATTACH_SECONDS", 0.3)
 
     def refuse_once(s):
         tries.append(s)
-        return real("$999" if s == sid and tries.count(s) == 1 else s)
+        if s != sid or tries.count(s) > 1:
+            return real(s)
+        if refused.endswith("hangs"):  # says nothing until its stdin closes
+            hung.append(subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.PIPE))
+            return hung[0]
+        return real("$999")
 
     monkeypatch.setattr(tmux, "control_client", refuse_once)
     c = control.Control(lambda: None)
@@ -134,6 +141,7 @@ def test_a_failed_attach_lets_every_client_go_and_tmux_keeps_its_pick(private_tm
         until(lambda: _clients() == 0)
         assert not c.live
         assert tmux.run("display-message", "-p", "#{session_name}") == "c"
+        assert all(h.wait(5) == 0 for h in hung)  # let go: its stdin closed
         monkeypatch.setattr(tmux, "control_client", real)
         c.watch(tmux.list_panes())  # tried again only after RETRY_SECONDS
         assert _clients() == 0
