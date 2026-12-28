@@ -79,6 +79,7 @@ p { margin: 0; overflow-wrap: anywhere; }
    on a phone, above the app's floating tab bar inside the app there, else above the home indicator. */
 #bar { position: fixed; inset: auto 8px 8px; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; padding-bottom: max(10px, env(safe-area-inset-bottom)); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 4px 16px rgb(0 0 0 / .25); }
 .selecting main { padding-bottom: 200px; }
+.selecting { scroll-padding-bottom: 200px; } /* a link focused by Tab scrolls clear of it too */
 #count { margin-right: auto; }
 #bar button:disabled { opacity: .5; cursor: default; }
 #bar [data-act="delete"] { color: var(--bg); background: var(--red); }
