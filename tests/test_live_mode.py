@@ -202,7 +202,7 @@ def test_explicit_pr_target_precedes_conversational_continuity():
     prompt = L._system_prompt(_Watcher())
     window = prompt.index("1. A window the user names")
     pr = prompt.index("2. If the user names a repository and PR number")
-    owner = prompt.index("3. Otherwise a message about one project's work")
+    owner = prompt.index("3. Otherwise a question about one project's work")
     continuity = prompt.index("4. Otherwise the conversation you're already in")
     active = prompt.index("5. Otherwise ACTIVE")
     assert window < pr < owner < continuity < active
