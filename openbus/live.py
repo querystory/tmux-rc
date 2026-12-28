@@ -17,6 +17,7 @@ import concurrent.futures
 import contextlib
 import contextvars
 import functools
+import hashlib
 import json
 import logging
 import os
@@ -70,6 +71,7 @@ def enabled() -> bool:
 # Ambient [tmux update] messages: at most one per this many seconds, and only when the
 # watcher's state_version moved (the same change signal /api/state long-polls on).
 UPDATE_MIN_SECONDS = 2.5
+SCREEN_LABEL = "screen (a link here: say where it is, never copy it out):"
 # Screen tail sent per pane in the connect snapshot and in post-type refreshes. Enough
 # to answer "what's it doing / asking"; SCREEN_BUDGET_CHARS below is what keeps N of
 # these cheap — the per-pane cap alone is not.
@@ -84,6 +86,7 @@ SCREEN_TAIL_CHARS = 4000
 # summary, pending question) and loses only its screen text. ~24k chars ≈ 7k tokens
 # leaves the rest of the window for the conversation itself.
 SCREEN_BUDGET_CHARS = 24_000
+ASK_BUDGET_CHARS = 12_000  # of approval widgets in the Needs you list, shared by its panes
 # After typing, wait this long before sending the acted-on pane's fresh screen — the
 # pane's app needs a beat to react before a capture shows anything new.
 POST_TYPE_REFRESH_SECONDS = 1.5
@@ -174,6 +177,7 @@ class _Meter:
         self.used: set[str] = set()  # panes an action reached this session (_stale)
         self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
+        self.heard_count = 0  # fragments ever heard: moves on every one, unlike a full deque
         self.started = time.monotonic()
         self._lines: list[str] = []
         # Extra OTel fields a provider adapter wants folded into each record (GPT-Live
@@ -355,19 +359,57 @@ async def _focus_line(watcher, pane: str, birth: concurrent.futures.Future,
     return _FOCUS.format(json.dumps(_pane_name(d, digest), ensure_ascii=False), pane)
 
 
+def _handle(d: dict, digest: list[dict]) -> str:
+    """A pane's quoted name and its id. Quoted and escaped: the name is terminal-set text,
+    and must not forge an id or a flag."""
+    return f"{json.dumps(_pane_name(d, digest), ensure_ascii=False)} (id={d['pane_id']})"
+
+
+def _needs_you(digest: list[dict]) -> str:
+    """Every pane that needs the user, fleet-wide, ahead of the panes: on a big fleet the model
+    otherwise has to pick these out of a hundred blocks, and missed most of them. A question
+    nobody restated ("Do you want to proceed?") brings its widget, quoted as drawn; a long
+    one keeps both ends."""
+    needs = [d for d in digest if d.get("needs_you")]
+    widgets = {d["pane_id"]: str(d["context"]) for d in needs
+               if d.get("context") and not d.get("ask")}
+    end = ASK_BUDGET_CHARS // 2 // max(1, len(widgets))
+
+    def line(d: dict) -> str:
+        says = _flat(d.get("ask") or d.get("question") or d.get("headline") or "see its screen")
+        if widget := widgets.get(d["pane_id"]):
+            quoted, half = json.dumps(widget, ensure_ascii=False), end
+            while len(quoted) > 2 * end and half:  # cut as typed, measured as quoted
+                clipped = f"{widget[:half]} … {widget[-half:]}"
+                quoted, half = json.dumps(clipped, ensure_ascii=False), half * 9 // 10
+            says += f" {quoted}"
+        return f"- {_handle(d, digest)}: {says}"
+    return "\n".join([f"Needs you ({len(needs)}):", *map(line, needs)])
+
+
 def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
     """One pane's state as prompt text. `d` is a watcher.digest() entry. The heading
     leads with the user-facing identity (_pane_name) and gives the internal pane id only
     as `id=%N` — the handle for tool calls, never spoken (see live_prompt)."""
-    # Quoted and escaped: the name is terminal-set text, and must not forge an id or a flag.
-    name = json.dumps(_pane_name(d, digest), ensure_ascii=False)
-    head = f"{name} (id={d['pane_id']}) — {d.get('activity') or 'unknown'}"
+    state = d.get("activity") or "unknown"
+    if state == "waiting":  # on the user, or on its own background work: the phone tells them apart
+        state = ("needs you" if d.get("needs_you") else "needs you, but the user snoozed it"
+                 if d.get("snoozed") else "waiting, but not on the user")
+    head = f"{_handle(d, digest)} — {state}"
     # Idle AGE, not just the state: "idle for 2d" and "idle for 40s" are different routing
     # candidates — the prompt tells the model a long-idle pane is rarely where a new
     # instruction is destined (see live_prompt's targeting ladder).
     idle = d.get("idle_seconds")
     if d.get("activity") == "idle" and isinstance(idle, (int, float)) and idle >= 0:
         head += f" for {_fmt_age(idle)}"
+    if d.get("activity") == "waiting" and d.get("ask_id"):
+        head += f" (ask_id={_ask_token(d)})"  # what a snooze of this ask names
+    snooze = d.get("snooze") or {}
+    if snooze and d.get("activity") == "waiting" and (
+            (until := snooze.get("until")) is None or until > time.time()):
+        head += " — snoozed by the user until " + (
+            time.strftime("%a %b %d %H:%M %Z", time.localtime(until)) if until
+            else "its question changes")
     if d.get("tmux_active"):
         head += " — ACTIVE (the pane the user is looking at; 'here'/'this' means this one)"
     parts = [f"## {head}"]
@@ -393,7 +435,9 @@ def _pane_block(d: dict, screen: str | None, digest: list[dict] = ()) -> str:
             f" (a menu: {' / '.join(map(_flat, menu))})" if menu
             else " (a menu)" if menu is not None else ""))
     if screen:
-        parts.append(f"screen:\n{screen}")
+        # Said here, where a link on the screen is read: the replay gave the URL whole in
+        # every run when only the prompt's own guidance said it.
+        parts.append(f"{SCREEN_LABEL}\n{screen}")
     return "\n".join(parts)
 
 
@@ -429,7 +473,7 @@ def _pane_context(watcher, screens: str) -> str:
                 tails[d["pane_id"]] = t
                 budget -= len(t)
     blocks = [_pane_block(d, tails.get(d["pane_id"]), digest) for d in digest]
-    return "\n\n".join(blocks) if blocks else "(no panes)"
+    return "\n\n".join([_needs_you(digest), *(blocks or ["(no panes)"])])
 
 
 # Appended in a text session, whose relayed messages are labelled by how the user really
@@ -640,7 +684,8 @@ def _stale(meter: _Meter, fc, watcher) -> dict | None:
         return None
     meter.asked[pane] = {"status": "rejected", "reason": (
         f"idle {_fmt_age(idle)}; confirm with the user first that they want it in "
-        f"{_pane_name(d)}, and once they say so, send it again")}
+        f"{_pane_name(d)}, sending nothing elsewhere meanwhile, and once they say so, "
+        "send it again")}
     return meter.asked[pane]
 
 
@@ -696,7 +741,7 @@ def _audit_call(meter: _Meter, name: str, result: dict, started: float, rec: dic
     )
 
 
-_DONE = {"sent", "ok", "opened", "button_shown"}  # a call's outcomes that went as asked
+_DONE = {"sent", "ok", "opened", "button_shown", "snoozed"}  # a call's outcomes that went as asked
 _REACHED = {"sent", "opened", "already_running"}  # ones that reached a pane
 _NOT_DONE = {"rejected", "declined"}  # a gate's or the user's no: nothing was sent
 # The tools that change a pane. In a text session each waits for the user to tap Send on
@@ -987,6 +1032,13 @@ async def _dispatch(
         return await _HISTORY_TOOLS[fc.name](websocket, args, watcher, rec)
     if fc.name == "send_image_to_pane":
         return await _send_image(websocket, args, watcher, rec, expected_pid, meter)
+    if fc.name == "snooze_pane":
+        if meter is not None and meter.superseded:  # no card, but the user moved on all the same
+            return {"status": "declined", "reason": _DECLINED["superseded"]}
+        from .server import _attempt  # noqa: PLC0415 - server imports this module
+
+        return await _attempt(
+            _snooze, getattr(websocket.app.state, "push", None), args, watcher, rec)
     if fc.name == "open_pane":
         return await _open_pane(websocket, args, watcher, rec)
     if fc.name == "read_pane":
@@ -1044,67 +1096,124 @@ async def _dispatch(
         tail = await asyncio.to_thread(_screen_tail, watcher, pane_id)
         if tail:
             await _send_ambient(
-                session, f"[tmux update] {label} ({pane_id}) after your input:\n{tail}"
-            )
+                session,
+                f"[tmux update] {label} ({pane_id}) after your input, {SCREEN_LABEL}\n{tail}")
 
     if session is not None:  # none for a resumed card (_resume)
         _background(asyncio.create_task(refresh()))
     return _sent(label, submitted=submitted)
 
 
-# How much of a relay labelled as the user's must be words they said: speech noise may drop out
+# How much of a relay labelled as the user's must be words they said, in their order: speech
+# noise may drop out
 # and a misheard word may be fixed, but a brief the model wrote is not theirs. Words not heard
 # yet get HEARD_WAIT_SECONDS to arrive: the seam's providers (Gemini, OpenAI Realtime) keep
 # no order between the user's transcript and the model's tool calls.
 HEARD_SHARE = 0.8
+HEARD_WORDS = 1500  # of the user's latest words a relay is matched against
 HEARD_WAIT_SECONDS = 1.5
+MATCH_SECONDS = 0.5  # the least any one match is given, however late it starts
 
 
 async def _honest(meter: _Meter, fc) -> dict | None:
-    """Refuse a voice relay labelled as the user's that does not carry their words, before
-    any card, with what they did say, so a retry has their words to send."""
+    """Refuse a voice relay that does not carry the user's words, before any card, with what
+    they did say, so a retry has their words to send. Words not transcribed yet get a moment
+    to arrive; a label or note of the model's own is refused at once."""
     text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
     if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
         return None
-    deadline = time.monotonic() + HEARD_WAIT_SECONDS
-    while _not_theirs(meter, text):
-        if time.monotonic() >= deadline:
-            said = " ".join("".join(meter.heard).split())[-300:]
-            return {"status": "rejected", "reason": (
-                "not the user's words as transcribed; what they said ends "
-                f"{json.dumps(said, ensure_ascii=False)}. Send their words after the label, "
-                "and if that isn't what they asked, ask them to say it again")}
-        await asyncio.sleep(0.1)
-    return None
+    if not _labelled(text):  # a shell command or a menu choice: nothing to hold to their words
+        return None
+    deadline, seen, last = time.monotonic() + HEARD_WAIT_SECONDS, None, False
+    foreign = _foreign(text)
+    while not foreign:
+        # Off the event loop (a long relay against a long transcript takes a while), on a
+        # snapshot (fragments keep arriving meanwhile), and only again once more of the
+        # user's words are in; past the deadline, newer words get one last look, no more.
+        late = time.monotonic() >= deadline
+        if seen != meter.heard_count and not (late and last):
+            last = last or (late and seen is not None)  # the first match is never the last look
+            seen = meter.heard_count
+            match = asyncio.to_thread(_not_theirs, meter, text, list(meter.heard))
+            try:  # every match, its queue for a worker too, ends by one more wait's grace
+                if not await asyncio.wait_for(match, max(
+                        deadline + HEARD_WAIT_SECONDS - time.monotonic(), MATCH_SECONDS)):
+                    return None
+            except TimeoutError:
+                break
+        elif late:
+            break
+        else:
+            await asyncio.sleep(0.1)
+    said = " ".join("".join(meter.heard).split())[-300:]
+    return {"status": "rejected", "reason": (
+        "not the user's words as transcribed; what they said ends "
+        f"{json.dumps(said, ensure_ascii=False)}. If they were talking to you, answer "
+        "them and send nothing; a send carries only what they said for that pane, "
+        'after "From the user (via voice):"')}
 
 
-def _not_theirs(meter: _Meter, text: str) -> bool:
-    """Whether a voice relay labelled "From the user" carries words the user didn't say. Agents
-    take that label as the user's authority, and a voice backend that sees only a handoff
-    once sent its own briefs under it. An "(assistant's note: ...)" that ends the relay is the
-    model's by its own label, and a relay with no words of the user's before it is not theirs.
-    Whether the words keep the user's meaning is the model's
-    judgement; this only checks whose words they are. Fragments are joined both ways, since
-    some providers stream words split."""
+def _labelled(text: str) -> tuple[str, str] | None:
+    """A relay's label and words, the label casefolded with typographic apostrophes folded,
+    or None for an unlabelled send (a literal command, a menu digit)."""
     label, colon, said = text.strip().partition(":")
-    if not colon or not label.startswith("From the user"):
-        return False
-    own, _, note = said.partition("(assistant's note")
-    if not _closes_last(note):  # a note ends the relay; anything after it is checked
-        own = said
-    words = _words(own)
-    heard = {*_words("".join(meter.heard)), *_words(" ".join(meter.heard))}
-    return not words or sum(w in heard for w in words) < HEARD_SHARE * len(words)
+    label = label.casefold().replace("\u2019", "'")
+    return (label, said) if colon and label.startswith("from the ") else None
 
 
-def _closes_last(text: str) -> bool:
-    """Whether the parenthesis already open before `text` closes at its very end."""
-    depth = 1
-    for i, ch in enumerate(text):
-        depth += (ch == "(") - (ch == ")")
-        if depth == 0:
-            return not text[i + 1:].strip()
+def _foreign(text: str) -> bool:
+    """Whether a labelled voice relay carries words of the model's own: a label other than the
+    user's ("From the assistant", which the voice once used for its own requests), or a note
+    (spelled any way). An unlabelled send, a literal command, is never read for either."""
+    return bool(labelled := _labelled(text)) and (
+        not _users(labelled[0]) or _noted(text))
+
+
+def _users(label: str) -> bool:
+    """The user's own label, exactly: nothing added to it can pass for theirs."""
+    return label.strip() in ("from the user", "from the user (via voice)")
+
+
+def _noted(text: str) -> bool:
+    """Whether a relay holds an "(assistant's note" marker, label or words, spelled any way,
+    as the marker alone ("(Assistant's Notebook)" is a title, not a note)."""
+    plain, mark = text.casefold().replace("\u2019", "'"), "(assistant's note"
+    at = plain.find(mark)
+    while at >= 0:
+        if not plain[at + len(mark):at + len(mark) + 1].isalpha():
+            return True
+        at = plain.find(mark, at + 1)
     return False
+
+
+def _not_theirs(meter: _Meter, text: str, heard: list[str] | None = None) -> bool:
+    """Whether a relay labelled "From the user" holds anything but words the user said, in the
+    order they said them. Agents take the label as the user's authority, and the voice once
+    padded the user's words with its own: their words must be most of an ordered match
+    (the longest common subsequence) against what they said, fragments joined both ways,
+    since some providers stream words split. Unlabelled text, a menu digit or a command, is
+    the model's to judge; so is whether the words keep the user's meaning."""
+    if not (labelled := _labelled(text)) or not labelled[0].startswith("from the user"):
+        return False
+    words = _words(labelled[1])
+    # Against the most recent words only: a relay is of what the user just said, and the
+    # match costs heard x words.
+    heard = list(meter.heard) if heard is None else heard  # `heard`: a snapshot of them
+    need = HEARD_SHARE * len(words)
+    return not words or need > HEARD_WORDS or all(  # too long to match, or no join does
+        _in_order(_words(joined)[-HEARD_WORDS:], words) < need
+        for joined in ("".join(heard), " ".join(heard)))
+
+
+def _in_order(heard: list[str], words: list[str]) -> int:
+    """How many of `words` appear in `heard` in the same order: their longest common
+    subsequence, a row at a time (heard is at most the meter's few hundred fragments)."""
+    row = [0] * (len(words) + 1)
+    for h in heard:
+        prev = 0
+        for j, w in enumerate(words, 1):
+            prev, row[j] = row[j], prev + 1 if h == w else max(row[j], row[j - 1])
+    return row[-1]
 
 
 def _held(held: push.Held) -> dict:
@@ -1231,6 +1340,48 @@ async def _open_pane(websocket, args: dict, watcher, rec: dict, *, auto: bool = 
     # Not "done": the model read that as "opened" and told the user so before any tap.
     return {"status": "button_shown", "pane": _pane_name(pane, digest),
             "reason": "the user taps it to open; nothing is open yet"}
+
+
+def _ask_token(d: dict) -> str:
+    """A waiting pane's ask, as its heading names it to a snooze: this question in this
+    process, so the same question asked again in a new pane under the id is another."""
+    return hashlib.sha256(f"{d['ask_id']}:{d.get('birth')}".encode()).hexdigest()[:8]
+
+
+def _snooze(push, args: dict, watcher, rec: dict, *, stop=None) -> dict:
+    """snooze_pane: the phone's own snooze, for one pane by id. Blocking (the snooze lock).
+    The result names the pane and the question it put off, so the voice can say which."""
+    from .server import MAX_SNOOZE_SECONDS, SNOOZE_REFUSED, snooze  # noqa: PLC0415 - server imports this module
+
+    pane, hours, ask = args.get("pane_id"), args.get("hours"), args.get("ask_id")
+    if (set(args) - {"pane_id", "hours", "ask_id"} or not isinstance(pane, str)
+            or not isinstance(ask, str) or not (hours is None or type(hours) in (int, float))):
+        return {"status": "rejected", "reason": "malformed call"}
+    if hours is not None and not 0 < hours <= MAX_SNOOZE_SECONDS / 3600:
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["invalid_until"][1]}
+    digest = watcher.digest()
+    d = next((d for d in digest if d["pane_id"] == pane), {})
+    rec.update(pane_id=d.get("pane_id", "-"),  # never the raw arguments: model-written text
+               detail=f"hours={hours:g}" if hours else "until new ask")
+    # The ask the user heard, by the id its heading showed: a pane that has asked something
+    # else since, or a new process under its id, is refused rather than put off unheard.
+    if not d:
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["not_found"][1]}
+    if not d.get("ask_id") or d.get("activity") != "waiting":
+        return {"status": "rejected", "reason": SNOOZE_REFUSED["not_needs_you"][1]}
+    if ask != _ask_token(d):
+        return {"status": "rejected", "reason": "the question changed; read its new one to the "
+                "user before snoozing it"}
+    status = snooze(watcher, push, pane, None if hours is None else time.time() + hours * 3600,
+                    d.get("birth") or "", d["ask_id"], stop=stop)
+    warn = {"note": "its notification could not be reset, so it may not notify again when "
+                    "the snooze ends: tell the user"} if status == "unreset" else {}
+    if status not in {"ok", "unreset"}:
+        return {"status": "rejected", "reason": SNOOZE_REFUSED[status][1]}
+    return {**warn, "status": "snoozed", "pane": _pane_name(d, digest),
+            "question": d.get("question"),
+            "until": ("until its question changes" if hours is None else
+                      f"for {hours:g} hours, or until its question changes if that is sooner")}
 
 
 def _read_pane(args: dict, watcher, rec: dict) -> dict:
@@ -1543,7 +1694,8 @@ def session_for(panes, cwd: str, home: str = "") -> str | None:
 
 
 _HISTORY_TOOLS = {"find_sessions": _find_sessions, "resume_session": _resume_session}
-_TOOLS = {"type_in_pane", "press_key", "send_image_to_pane", "open_pane", "read_pane",
+_TOOLS = {"type_in_pane", "press_key", "send_image_to_pane", "open_pane", "snooze_pane",
+          "read_pane",
           "read_scratch",
           *_HISTORY_TOOLS}
 
@@ -1562,12 +1714,11 @@ def _background(task: asyncio.Task) -> None:
     task.add_done_callback(_done)
 
 
-async def _send_ambient(session, text: str) -> None:
-    """Inject context WITHOUT prompting a response — the model simply has current state
-    the next time the user speaks. This is the whole 'state is just always up to date'
-    mechanism; the prompt additionally fences [tmux update] messages off from replies."""
+@contextlib.contextmanager
+def _ambient():
+    """Around an ambient send mid-session: a failure is logged, never the session's end."""
     try:
-        await session.send_context(text)
+        yield
     except Exception as e:
         # A closed socket here is the normal stop/reconnect race (the updater lost to the
         # client's stop, or the session dropped — the reconnect loop's job); log it quietly.
@@ -1578,11 +1729,32 @@ async def _send_ambient(session, text: str) -> None:
                    "[live] ambient context update skipped: %s", e, exc_info=not closed)
 
 
-async def _context_updater(session, watcher) -> None:
+async def _send_ambient(session, text: str) -> None:
+    """Inject context WITHOUT prompting a response — the model simply has current state
+    the next time the user speaks. This is the whole 'state is just always up to date'
+    mechanism; the prompt additionally fences [tmux update] messages off from replies."""
+    with _ambient():
+        await session.send_context(text)
+
+
+async def _catch_up(session, watcher, version: int, tries: int = 1) -> int:
+    """Send the pane state if the deck moved past `version`; the version the model now has.
+    A new session does this before it takes questions (connecting takes seconds, and a pane
+    that asked meanwhile is not in the prompt), and a failure there is a failed connect. Its
+    `tries` cover a deck that moves again during the send, and end on one that never rests."""
+    for _ in range(tries):
+        if (now := watcher.state_version()) == version:
+            break
+        await session.send_context(
+            f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}")
+        version = now
+    return version
+
+
+async def _context_updater(session, watcher, version: int) -> None:
     """Push digest-level [tmux update]s whenever the deck actually changes — driven by
     the same state_version the /api/state long-poll uses, throttled so a busy session
-    drips small updates instead of streaming screens."""
-    version = watcher.state_version()
+    drips small updates instead of streaming screens. `version` is what the model has."""
     while True:
         # wait_for_state_change returns the current version even on timeout — only a
         # real advance earns an update (no 30s heartbeat; see docs/design/parse-cadence.md).
@@ -1590,11 +1762,8 @@ async def _context_updater(session, watcher) -> None:
         if new == version:
             continue
         await asyncio.sleep(UPDATE_MIN_SECONDS)  # coalesce a burst into one update
-        version = watcher.state_version()  # whatever landed during the throttle window
-        await _send_ambient(
-            session,
-            f"[tmux update] current pane state:\n\n{_pane_context(watcher, screens='active')}",
-        )
+        with _ambient():  # one that failed leaves `version` behind, so it is sent again
+            version = await _catch_up(session, watcher, version)
 
 
 # A typed turn longer than this is refused, never cut: a cut can drop the very clause
@@ -1646,7 +1815,10 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.note(f"{role}: {text}")
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
-        meter.heard.append(text)
+        # A new utterance (where the provider says so) starts with a space, so a word split
+        # across fragments rejoins while "...run tests" and a following "yes" stay apart.
+        meter.heard.append((" " if extra.get("new_segment") else "") + text)
+        meter.heard_count += 1
         meter.asking()
         meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
         meter.asked.clear()
@@ -1807,7 +1979,8 @@ async def _receiver(websocket: WebSocket, session, watcher, meter: _Meter) -> No
                 await websocket.send_json(
                     {"type": "audio", "data": base64.b64encode(ev.data).decode()})
             elif ev.kind == "transcript":
-                await _transcript(websocket, meter, ev.role, ev.text)
+                await _transcript(websocket, meter, ev.role, ev.text,
+                                  **({"new_segment": True} if ev.new_segment else {}))
             elif ev.kind == "turn_complete":  # sent once its calls are answered
                 meter.answered = True
                 await then(_turn_complete(websocket, meter))
@@ -1891,19 +2064,21 @@ async def _run_session(websocket: WebSocket, watcher, meter: _Meter) -> None:
             # pane snapshot — the connect snapshot is the only place full screens are sent
             # (ambient [tmux update]s omit them), so reusing a stale one would leave a
             # reconnected session answering/acting on minutes-old screen state.
+            version = watcher.state_version()
             prompt = await asyncio.to_thread(_system_prompt, watcher, text=meter.text)
             async with live_providers.connect(model, prompt) as session:
                 logger.info(
                     "[live] session up (model=%s via %s, actor=%s)",
                     model.model, model.backend, meter.actor,
                 )
+                version = await _catch_up(session, watcher, version, tries=3)
                 await websocket.send_json({"type": "status", "status": "listening"})
                 side = [
                     asyncio.create_task(
                         _receiver(websocket, session, watcher, meter), name="live-receiver"
                     ),
                     asyncio.create_task(
-                        _context_updater(session, watcher), name="live-context-updater"
+                        _context_updater(session, watcher, version), name="live-context-updater"
                     ),
                 ]
                 # The mic pump is RACED against the side tasks, not awaited alone. A

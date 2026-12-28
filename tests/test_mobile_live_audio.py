@@ -198,6 +198,7 @@ const window = new EventTarget();
 const audioSession = Object.assign(new EventTarget(), {type: 'auto', state: 'active'});
 const contexts = [], streams = [], sockets = [], outputs = [], locks = [], timers = new Set();
 let initialResumePending = false, initialPlayPending = false;
+const worklets = [];
 class Context {
   constructor() {
     this.state = 'suspended'; this.calls = 0; this.sampleRate = 16000;
@@ -213,16 +214,18 @@ class Context {
   async close() { this.state = 'closed'; }
   createMediaStreamDestination() {
     this.destinationTrack = {stopped: false, stop() {this.stopped = true;}};
-    return {stream: {getTracks: () => [this.destinationTrack]}, disconnect() {}};
+    const stream = {getTracks: () => [this.destinationTrack]};
+    return (this.destination = {stream, disconnect() {}});
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
   // Playback: each source records when it was scheduled and whether it was stopped.
   createBuffer(_channels, length, rate) {
+    if (!length) throw new DOMException("no frames", "NotSupportedError");  // as browsers do
     return {duration: length / rate, getChannelData: () => new Float32Array(length)};
   }
   createBufferSource() {
-    const source = {connect() {}, stop() { this.stopped = true; },
+    const source = {connect(to) { this.to = to; }, stop() { this.stopped = true; },
       start(at) { this.startedAt = at; }};  // not .at: the code under test must set that
     (this.sources ||= []).push(source); return source;
   }
@@ -262,11 +265,16 @@ const caches = {open: async (name) => ({
 // Whether the recorded tap is still unspent (live.js marks each one it acted on).
 const unspent = () =>
   +!tapped.has(`chat-tap /__spent-tap/${tapped.get('chat-tap /__tapped-chat')?.at}`);
-const sandbox = {document, window, navigator, caches, Response, AudioContext: Context,
+const sandbox = {btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+  document, window, navigator, caches, Response, AudioContext: Context,
   WebSocket: Socket, appendChatMarkdown, renderChatText, since, paneName, sessionOf,
-  AudioWorkletNode: class { constructor() {this.port = {};} connect() {} disconnect() {} },
+  AudioWorkletNode: class {
+    constructor() {this.port = {}; worklets.push(this);} connect() {} disconnect() {}
+  },
   Audio: class {
     constructor() {this.paused = true; this.pending = initialPlayPending; outputs.push(this);}
+    get volume() { return this.level ?? 1; }
+    set volume(v) { this.level = v; this.lowest = Math.min(this.lowest ?? 1, v); }  // even a dip
     async play() {
       if (this.pending) return new Promise(() => {});
       this.paused = false; this.onplaying?.();
@@ -1017,6 +1025,26 @@ const say = (type, data) => sockets[0].onmessage({data: JSON.stringify(
   data ? {type, data, sample_rate: 16000} : {type})});
 ctx.currentTime = 0;
 for (let i = 0; i < 40; i++) say('audio', tenth);  // four seconds queued after a stall
+assert.ok(ctx.sources.every((s) => s.to === ctx.destination), 'voice goes to the phone output');
+const mic = (level, n) => { for (let i = 0; i < n; i++) worklets[0].port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+// Sound at the mic (a cough, the user talking) over audible voice stops nothing by itself,
+// even with the server's old talk_over flag: only a caption does.
+sockets[0].onmessage({data: JSON.stringify(
+  {type: 'status', status: 'listening', talk_over: 'phone'})});
+const loud = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base64');
+mic(0.001, 100); say('audio', loud);
+ctx.currentTime = ctx.sources.at(-1).startedAt + 0.01;  // while that audible chunk plays
+mic(0.4, 6); mic(0.001, 20); mic(0.4, 100);  // a cough, then sustained noise
+const during = ctx.sources.length; say('audio', loud);  // a voiced chunk arriving meanwhile
+assert.equal(ctx.sources.length, during + 1, 'is scheduled, not held');
+assert.ok(ctx.sources.every((s) => !s.stopped), 'mic sound alone stops nothing');
+assert.ok(outputs.every((o) => (o.lowest ?? 1) === 1), 'nor lowers the voice, even briefly');
+assert.ok(ctx.sources.every((s) => s.to === ctx.destination), 'every chunk reaches the speaker');
+const rows = document.getElementById('voice-log').children.length;
+sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: '', sample_rate: 16000})});
+assert.equal(ctx.sources.length, 42, 'an empty chunk plays nothing');
+assert.equal(document.getElementById('voice-log').children.length, rows, 'no error shown');
 ctx.currentTime = 0.4;
 say('user_speaking');
 const kept = ctx.sources.filter((s) => !s.stopped);
