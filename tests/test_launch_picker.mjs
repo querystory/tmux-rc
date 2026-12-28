@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
+const demo = await import("../scripts/demo_browser.mjs").catch((e) => { if (process.env.NEED_BROWSER) throw e; return null; }); // CI's job for these must not skip them
 
 // The New window sheet on the two-account demo, once the app has booted (the button waits for it).
 async function openSheet(page) {
@@ -104,14 +104,20 @@ test("the account picked signing out returns to the agents, says so, and Enter l
   try {
     const page = await open(api);
     const personal = "~/.claude-personal";
+    let out = false; // a third account, so two remain once personal signs out elsewhere (the 20s refresh says so)
+    await page.route("**/api/accounts", async (route) => {
+      const response = await route.fetch(), json = await response.json();
+      const work = json.profiles.find((p) => p.dir === "~/.claude");
+      json.profiles = [...json.profiles, { ...work, dir: "~/.claude-spare", tilde: "~/.claude-spare", name: "Spare", panes: [] }]
+        .map((p) => p.dir === personal && out ? { ...p, signed_in: false } : p);
+      await route.fulfill({ response, json });
+    });
+    await page.click("#close-launch");
+    await openSheet(page); // reads the three
     await tapClaude(page);
     await page.click(`#launch-dialog .acct-pick button[data-dir="${personal}"]`);
     await page.focus("#launch-dialog .acct-picker [data-start]");
-    await page.route("**/api/accounts", async (route) => { // signed out elsewhere: the next read (the 20s refresh) says so
-      const response = await route.fetch(), json = await response.json();
-      json.profiles = json.profiles.map((p) => p.dir === personal ? { ...p, signed_in: false } : p);
-      await route.fulfill({ response, json });
-    });
+    out = true;
     await page.waitForSelector("#launch-dialog .acct-picker[hidden]", { state: "attached", timeout: 30000 });
     assert.match(await page.textContent("#launch-error"), /signed out/);
     assert.equal(await page.evaluate(() => document.activeElement.id), "launch-session", "focus moves to the session, not a launcher");

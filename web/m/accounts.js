@@ -218,9 +218,9 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     let step = null;
     const paint = () => {
       const session = select.value;
-      // The account tapped signed out elsewhere, or one account left: the agents again, said in the
-      // sheet, so nothing launches on an account the user did not pick.
-      const gone = step?.tapped && !byDir(step.tapped)?.signed_in;
+      // The account shown signed out elsewhere, or one account left: the agents again, said in the
+      // sheet, so nothing launches on an account the user did not see picked.
+      const gone = step?.pick && !byDir(step.pick)?.signed_in;
       if (gone) document.getElementById("launch-error").textContent = "The account you picked signed out. Pick again.";
       if (step && (gone || !several(step.provider))) step = null;
       choices.hidden = !!step; box.hidden = !step;
