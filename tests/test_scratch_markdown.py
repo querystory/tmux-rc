@@ -209,7 +209,7 @@ def test_the_gallery_reads_a_markdown_page(tmp_path, monkeypatch):
     assert items["loose"]["title"] == "loose" and items["loose"]["href"] == "loose/draft.md"
     assert S.stale(items["doc"])  # shot like any page
     asked = []
-    monkeypatch.setattr(llm, "one_sentence", lambda prompt: asked.append(prompt) or "Plans.")
+    monkeypatch.setattr(llm, "one_sentence", lambda prompt, **_: asked.append(prompt) or "Plans.")
     S.describe(tmp_path / "doc" / "meta.json", items["doc"]["page"], "T", tmp_path)
     assert "Mind the gap Between trains." in asked[0] and "!!!" not in asked[0]
 

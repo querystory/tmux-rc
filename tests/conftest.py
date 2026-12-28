@@ -64,6 +64,14 @@ def _stubs(tmp_path_factory):
 
 
 @pytest.fixture
+def private_files():
+    """A capture or trace others can write is refused, whatever the umask of who runs the tests."""
+    umask = os.umask(0o077)
+    yield
+    os.umask(umask)
+
+
+@pytest.fixture
 def fresh_socket(monkeypatch):
     """Call it to point tmux-rc at a socket of this test's own, never the user's server; it
     returns the socket's name. Call it again for another. No server runs there yet."""
@@ -123,6 +131,8 @@ def _vertex_project(monkeypatch, tmp_path):
     monkeypatch.delenv("TMUXRC_SUMMARY_LANGUAGE", raising=False)  # nor the dev's summary language
     monkeypatch.delenv("TMUXRC_PR_EXPORT", raising=False)  # nor the dev's pull requests
     monkeypatch.setenv("TMUXRC_LIVE_RECORD", "0")  # nor recordings in the dev's state dir
+    monkeypatch.delenv("TMUXRC_LLM_CAPTURE", raising=False)  # nor the dev's replay capture
+    monkeypatch.setattr(llm, "_CAPTURE", "")
     # Nor the dev's agent-history: its index and binary would have tests grep and reconcile
     # every real transcript, for seconds, as CI (which has neither) never does.
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))

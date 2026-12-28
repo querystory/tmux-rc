@@ -468,6 +468,7 @@ def visible(source: str) -> str:
     return parser.text()
 
 
+@llm.dated()  # before the page is read: an Expunge then keeps it out of the capture
 def describe(meta: Path, page: Path, title: str, root: Path, inode: int = 0) -> str | None:
     """Ask the parse model for one sentence on the page and add it to meta.json, marked as
     generated. Never over a description already there, nor into a meta.json that is
@@ -479,7 +480,7 @@ def describe(meta: Path, page: Path, title: str, root: Path, inode: int = 0) -> 
     sentence = llm.one_sentence(
         "Describe this web page in ONE short sentence (under 20 words) for a gallery of "
         f'previews: what it shows, starting with the subject (never "This page"). Plain '
-        f"text.\nTitle: {title}\n\n{body}")
+        f"text.\nTitle: {title}\n\n{body}", kind="describe")
     if not (sentence and scratch.annotate(meta, root, "description", sentence, inode)):
         return None
     return sentence
