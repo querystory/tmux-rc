@@ -122,7 +122,7 @@ reach what is not on screen, and an agent is messaged only when the user asks fo
 
 To send an agent something, first open it, and check from its title and screen that it is the one
 the user means. Then write a message it can act on alone: what the user said, in quotes, then in
-brackets what those words point at, by name and number, as you can see it here. For example:
+brackets the names and numbers those words point at, as you can see them here. For example:
 From the user, by voice: "go ahead with the two we tested" [assistant's note: the CSV import fix,
 PR #12, and the login page, PR #15]. Requests to different agents are separate messages. To take
 back a request, tell that agent so in a message: a key press could break off other work.

@@ -1,0 +1,105 @@
+---
+title: "Dive mode"
+---
+
+# Dive mode: voice that uses the app itself
+
+Live mode answers through tools written for it: one to read a pane, one to type in it, one for
+scratch pages. Every feature of the app needs its own tool before voice knows of it, so most of
+what went wrong in Live was the same bug: it could not see something the user was looking at.
+
+A Dive has no such tools. The daemon opens tmux-rc's desktop app in a headless browser of its
+own, the voice model watches it as live video, and a backend model works it with a mouse and
+keyboard. Whatever the app can show or do, a Dive can, with nothing to wire up. The user watches
+the same picture on their phone, and can put a finger on it at any time.
+
+## Who does what
+
+- **The browser** runs on the daemon's machine, in a throwaway profile, from the moment a Dive
+  starts until it ends. It dies with the daemon.
+- **The voice model** (GPT-Live) hears the user and sees the video. It answers at once what the
+  screen already shows, and hands over anything that needs doing or finding.
+- **The backend model** has one tool, `ui`: click, type, scroll, press a key, go back. It gets
+  pictures of the screen, and an outline of it: each control with its name and a reference.
+- **The phone** sends the microphone, plays the reply, and shows the picture zoomed in on
+  wherever Dive is acting, since a whole desktop is unreadable at a phone's width.
+
+Video needs WebRTC, and the daemon speaks WebSocket. The browser is already there, so a blank
+page in it holds the call. The phone keeps the one connection it has always had to the daemon,
+which works through a tunnel and on an iPhone, and the API key never leaves the daemon.
+
+## Seeing instead of checking
+
+Live mode guards its sends: the words must be the user's own, the window recently used, one
+window a request. Those rules exist because the model could not see where it was typing, and they
+refuse good requests along with bad ones. A Dive opens the agent first, so the target is on
+screen, and then writes what the user said in quotes plus what those words point at, marked as
+added, so that the agent can act on the message alone.
+
+The model reads the screen, so the text must be large enough to read. The window is as narrow
+as the desktop layout allows and drawn at 1.25 times its size: at normal size the voice misread
+names and numbers in the sidebar.
+
+The outline is why a click lands where it was meant to. A reference is resolved again at the
+moment of the click, and one that now names something else is refused, so a list that reordered
+since the model looked costs another look rather than a wrong tap. The outline knows nothing of
+any feature: it lists what is on the page, the inside of a scratch page included.
+
+## What needs a tap
+
+The browser reaches the daemon through a listener of its own, and a request is a Dive's because
+it arrived there. A mark in a header fails the wrong way: a request that lost it would pass as
+the user's own.
+
+One function decides each request:
+
+- **Runs:** reading, except the export, which hands over everything.
+- **Runs:** a message in exactly the words Dive has just typed into the box, once. The user asked
+  for it aloud, and sees it in the conversation as it goes. The same message from a button, as
+  Merge, an offer or a canned reply sends it, is held.
+- **Only seems to run:** what would change the user's own view of a real pane (its size, its
+  focus, its scroll), or speak for a real device, such as push alerts.
+- **Waits for Allow on the user's device:** all the rest, key presses into a pane included,
+  whether or not anyone thought of it. No answer, no device or an ended Dive means no.
+
+It is not counted as the user looking at a pane, and it cannot leave tmux-rc.
+
+**Known gap.** A page or pane can hold instructions meant for the model, which might then type
+and send a message the user did not ask for. The user sees it as it goes, but only after.
+Interrupting work, merging by button and deleting still ask.
+
+### Checking an action against what the user asked (later)
+
+Holding everything else is safe but blunt, and people who are asked about everything stop
+reading. The plan is a better question in the same function: **did the user ask for this, on this
+target?** A route cannot answer that, as a merge and a harmless note are both a sentence typed to
+an agent. A small decision model can, in a fraction of a second, and writes no text for a hostile
+page to steer.
+
+- Only the user's recent words are authority. What is on screen is given to it as data that
+  cannot approve anything, and a bare "yes" comes with the question it answered.
+- Merge, deploy, delete, close, interrupt keys and account changes always ask, whatever the
+  score; for a typed message a second question in the same call says whether it is one of these.
+- No answer within a second, an error or a refusal shows the card.
+- It is a second layer, not a boundary, so the always-ask list does not depend on it. It first
+  runs beside today's rule and is compared with what the user tapped.
+
+Rejected: asking the driving model to judge itself, as whatever misled it would mislead the
+check; and a list of risky words, which cannot tell a request from a mention.
+
+## A phone that drops
+
+Phones lose their connection for seconds at a time. The browser and the call are on the daemon,
+so both outlive it: the same page coming back takes the Dive over where it was, with its picture
+and any card still waiting. With no microphone for a minute it ends, so that nothing bills on.
+A silent but connected Dive falls back to the provider's cheaper standby.
+
+## Considered and rejected
+
+- **Sharing the user's own tab.** It was the first design. A phone cannot share its screen to a
+  web page, and this has to work from a phone.
+- **Feature tools beside the video.** They would answer some questions sooner, and bring back the
+  list of things voice does not know about.
+- **Pictures alone, with clicks by coordinate.** Less code, but see the pull request for how much
+  less often it finished the same tasks.
+- **Telling the browser's requests apart by User-Agent.** It fails open, as above.
