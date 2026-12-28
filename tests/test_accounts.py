@@ -745,6 +745,7 @@ def test_a_copy_running_on_the_target_is_never_replaced_or_resumed_twice(home, m
 
 def test_a_move_closes_only_on_the_window_showing_its_session(monkeypatch):
     monkeypatch.setattr(S, "MOVE_START_S", 0)
+    monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=lambda: 0))  # no time passes
     monkeypatch.setattr(T, "find_pane", lambda _id: T.Pane("work", "2", "w", "0", "%42", "codex",
                                                           "t", pid="7"))
     monkeypatch.setattr(T, "capture_pane", lambda _id: "screen")
@@ -760,6 +761,9 @@ def test_a_move_closes_only_on_the_window_showing_its_session(monkeypatch):
     monkeypatch.setattr(T, "capture_pane", lambda _id: (_ for _ in ()).throw(
         subprocess.CalledProcessError(1, "tmux")))
     assert not S._resumed("%42", "thread-1")  # tmux gone: not shown, never an error
+    monkeypatch.setattr(T, "capture_pane", lambda _id: "screen")
+    monkeypatch.setattr(S, "time", SimpleNamespace(monotonic=iter([0, 6]).__next__))
+    assert not S._resumed("%42", "thread-1")  # shown, but only after the deadline
 
 
 def test_a_bind_mounted_alias_of_its_own_dir_is_refused(home, moving, monkeypatch):
@@ -922,6 +926,9 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, moving
     monkeypatch.setattr(T, "kill_window", lambda *_: [])  # a newer pane under the id: kept
     assert send(close=True).json()["closed"] is False
     monkeypatch.setattr(T, "kill_window", lambda p, pid: kills.append((p, pid)) or [(p, pid)])
+    monkeypatch.setattr(S, "_shows", lambda *_: False)  # gone by the last check
+    assert send(close=True).json()["closed"] is False
+    monkeypatch.setattr(S, "_shows", lambda *_: True)
     grew = iter(range(99))
     monkeypatch.setattr(S, "_sizes", lambda _logs: [next(grew)])  # the source took a turn
     assert send(close=True).json()["closed"] is False

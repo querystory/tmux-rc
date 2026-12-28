@@ -2696,13 +2696,11 @@ def _shows(pane_id: str, session_id: str) -> bool:
 
 
 def _resumed(pane_id: str, session_id: str) -> bool:
-    """_shows, waiting up to MOVE_START_S."""
+    """_shows within MOVE_START_S, a slow probe that answers late included."""
     deadline = time.monotonic() + MOVE_START_S
-    while not _shows(pane_id, session_id):
-        if time.monotonic() >= deadline:
-            return False
+    while not (shown := _shows(pane_id, session_id)) and time.monotonic() < deadline:
         time.sleep(0.2)
-    return True
+    return shown and time.monotonic() <= deadline
 
 
 @app.post("/api/panes/{pane_id}/move")
