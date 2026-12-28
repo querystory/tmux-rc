@@ -139,8 +139,8 @@ cooldown: a held ask's buttons are still updated silently. Nor is anything re-se
 to renew a long-held ask's buttons once they expire after ten minutes: a re-send would bring
 back a notification the user dismissed, and a tap on an expired button opens the pane
 instead, as one on a screen that has moved since already does. Likewise a pane that goes
-back to an ask it was told about, after a push for another, leaves that other one on the
-phone: replacing it would bring back what the user dismissed, and every way to tell a
+back to an ask it was told about, inside its cooldown and after a push for another,
+leaves that other one on the phone: replacing it would bring back what the user dismissed, and every way to tell a
 real return from a model wavering between two readings re-buzzes or re-shows on the
 wavering. The notification still opens the pane, which shows the ask it is on.
 "The same ask" is the
@@ -157,8 +157,7 @@ answer the ask as it now reads, at no buzz, whatever the turn, cooldown or rate 
 pane that stops waiting, takes an answer, moves to another prompt or sends a push
 without buttons ends that hold, as does a new screen whose list heading differs from the
 held one (the model reads a heading only now and then, so on one screen it decides
-nothing). A later read is then a push of its own, under the rules above: the same ask
-still needs ten minutes off the screen.
+nothing).
 Snoozing a pane
 clears its cooldowns with its told turn, so a snooze that ends still reminds. Both
 are kept in memory, not in the push store, to keep the store a plain told-turn map:
