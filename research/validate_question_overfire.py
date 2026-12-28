@@ -59,12 +59,6 @@ AFFECTED = ["%3", "%46", "%53", "%57"]
 CONTROLS = ["%49", "%24", "%54", "%52", "%48", "%16"]
 
 
-def _capture(pid: str) -> str:
-    """A pane's frozen capture, if saved locally. Real captures are NOT committed (they
-    hold live pane content); regenerate them with
-    `openbus.tmux.capture_pane(pid, mark_dim=True)` before running against live panes."""
-    return (_SAMPLES / f"pane_{pid.replace('%', 'pct')}.txt").read_text(encoding="utf-8")
-
 # A genuine tool-held Claude Code permission box — the model MUST still fire a question
 # for this under the patched prompt (the fix must not suppress a real prompt).
 GENUINE_PROMPT_FIXTURE = _HERE / "samples" / "genuine_permission_prompt.txt"
@@ -120,19 +114,20 @@ def main() -> None:
     rows = []
     print(f"question-fire rate over {trials} trials each (temperature 0):\n")
 
-    print("AFFECTED (agent's own trailing '?', idle editable box — should DROP the question):")
-    for pid in AFFECTED:
-        if (_SAMPLES / f"pane_{pid.replace('%', 'pct')}.txt").exists():
-            rows.append(("AFFECTED", *_run_one(f"AFFECTED {pid}", _capture(pid), trials)))
-        else:
-            print(f"  AFFECTED {pid:24} (no local capture — skipped)")
-
-    print("\nCONTROLS (should be UNCHANGED):")
-    for pid in CONTROLS:
-        if (_SAMPLES / f"pane_{pid.replace('%', 'pct')}.txt").exists():
-            rows.append(("CONTROL", *_run_one(f"CONTROL {pid}", _capture(pid), trials)))
-        else:
-            print(f"  CONTROL {pid:24} (no local capture — skipped)")
+    # Real captures are NOT committed (they hold live pane content); see the docstring above.
+    for group, heading, pids in (
+        ("AFFECTED", "agent's own trailing '?', idle editable box — should DROP the question",
+         AFFECTED),
+        ("CONTROL", "should be UNCHANGED", CONTROLS),
+    ):
+        print(f"\n{group} ({heading}):")
+        for pid in pids:
+            capture = _SAMPLES / f"pane_{pid.replace('%', 'pct')}.txt"
+            if capture.exists():
+                text = capture.read_text(encoding="utf-8")
+                rows.append((group, *_run_one(f"{group} {pid}", text, trials)))
+            else:
+                print(f"  {group} {pid:24} (no local capture — skipped)")
 
     if GENUINE_PROMPT_FIXTURE.exists():
         print("\nGENUINE (tool-held permission box — MUST still fire the question):")

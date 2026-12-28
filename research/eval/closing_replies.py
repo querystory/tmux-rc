@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import argparse
 import copy
-import functools
 import inspect
 import json
 import re
@@ -55,18 +54,12 @@ _JUDGE = (
 _tl = threading.local()
 
 
-@functools.cache
-def _client():
-    """One live client for the whole run: a client dropped after each call is closed by GC."""
-    return llm._client()
-
-
 def _call(model: str, system: str, text: str, kind: str) -> dict | None:
     """Production Vertex call settings (temperature 0, JSON mime), recording usage."""
     from google.genai import types
 
     t0 = time.time()
-    resp = _client().models.generate_content(
+    resp = llm._client().models.generate_content(
         model=model, contents=[text],
         config=types.GenerateContentConfig(
             system_instruction=system, response_mime_type="application/json", temperature=0.0),
@@ -136,7 +129,6 @@ def run(args: argparse.Namespace) -> None:
         "closing_replies", {}) for s in samples}
     existing = [Sample.load(p) for p in sorted(SAMPLES_DIR.glob("*.json"))] if args.existing else []
     rows = []
-    _client()  # build before the threads race to
     with ThreadPoolExecutor(args.workers) as pool:
         for i in range(args.runs):
             if hasattr(C, "_replies"):
