@@ -79,6 +79,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // The filter is the URL's `acct` (url-state.js), a list of keys (none is every account):
   // app.js routes it here through follow().
   let profiles = [], defaults = {}, shared = {}, filter = [];
+  let openPicker = null; // the New window sheet's account step, redrawn when the accounts change
   const signedIn = () => profiles.filter((p) => p.signed_in);
   const several = (provider) => signedIn().filter((p) => p.provider === provider).length > 1;
   const any = () => PROFILED.some(several);
@@ -113,7 +114,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     if (mine !== asked) return newest; // whether this one failed or not
     if (!data) return false;
     ({ profiles, sessions: defaults, shared } = data);
-    repaint(paintFilter);
+    repaint(paintFilter); openPicker?.();
     if (dlg.open && F.step === "list" && !F.renaming) render();
     return true;
   }
@@ -213,13 +214,15 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     let step = null; // { provider, start, pick } while the account step shows; pick: the account shown
     const paint = () => {
       const session = select.value;
-      if (step && !several(step.provider)) step = null; // an account signed out elsewhere: the agents again
+      // An account signed out elsewhere: forget its tap, and with one account left, the agents again.
+      for (const provider in picks) if (!byDir(picks[provider])?.signed_in) delete picks[provider];
+      if (step && !several(step.provider)) step = null;
       choices.hidden = !!step; box.hidden = !step;
       box.innerHTML = PROFILED.filter(several).map((provider) => {
         if (provider !== step?.provider) return "";
-        // The account shown: the one tapped while still signed in, else the session's default (what would start today).
+        // The account shown: the one tapped, else the session's default (what would start today).
         const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
-        const pick = mine.find((p) => p.dir === picks[provider]) || def || mine[0];
+        const pick = byDir(picks[provider]) || def || mine[0];
         step.pick = pick.dir;
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
@@ -244,18 +247,18 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
       const provider = e.target.dataset.defaultFor;
       if (!provider) return;
       try { await post("/api/accounts/default", { session: select.value, dir: e.target.checked ? step.pick : "", provider }); } catch { notice("The session default could not be set.", 6000); }
-      await refresh(); paint();
+      await refresh(); if (!done.signal.aborted) paint(); // unless the sheet moved on meanwhile
     };
     // Another session keeps the step and the account tapped; its default line is redrawn.
     select.addEventListener("change", paint, { signal: done.signal });
-    choices.before(box); paint();
+    choices.before(box); paint(); openPicker = paint;
     return {
       account: (provider) => step?.provider === provider ? step.pick : undefined, // the account Start shows
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       // The agents again: the sheet changed what a tap on one does. With a start, only if its step shows.
       back: (start) => (!start || step?.start === start) && back(),
-      remove: () => { done.abort(); box.remove(); choices.hidden = false; },
+      remove: () => { done.abort(); box.remove(); choices.hidden = false; if (openPicker === paint) openPicker = null; },
     };
   }
 

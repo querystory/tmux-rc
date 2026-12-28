@@ -41,15 +41,16 @@ test("another session keeps a launcher's account step and the account tapped", {
     // Untapped, the pick follows each session's default (the demo's research is on personal, ci on work).
     const personal = "~/.claude-personal";
     assert.equal(await pickIn("research"), personal);
-    assert.notEqual(await pickIn("ci"), personal);
+    assert.equal(await pickIn("ci"), "~/.claude");
     await page.click(`#launch-dialog .acct-pick button[data-dir="${personal}"]`);
     const want = { agents: false, step: true, pick: personal };
     for (const session of await page.$$eval("#launch-session option", (o) => o.map((x) => x.value))) {
       await page.selectOption("#launch-session", session);
       assert.deepEqual(await shown(), want, `session ${session || "New session…"}`);
     }
-    await page.selectOption("#launch-session", "ci");
-    const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/windows"));
+    await page.selectOption("#launch-session", ""); // New session…: its first window starts on the pick
+    await page.fill("#launch-name", "picked");
+    const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/sessions"));
     await page.click("#launch-dialog .acct-picker [data-start]");
     assert.equal((await sent).postDataJSON().account, personal, "Start sends the account shown");
   } finally { await api.close(); }
