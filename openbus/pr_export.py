@@ -1,24 +1,31 @@
 """What GitHub says of the pull requests the page tracks, looked up in an export kept outside
 this daemon, so it costs no API quota: two CSV files a job writes, github_prs.csv (a row for each
-pull request) and activity.csv (a row for each review, comment and request).
+pull request) and activity.csv (a row for each review, comment and request). An exporter
+publishes each file whole, by writing it beside and renaming it over the old one (a bucket's
+upload is so already): a file read part-written could drop a later review. As a guard on top,
+github_prs.csv ends its last row with a newline (csv's own), and one that doesn't is read as
+half written.
 
-TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read only while
-someone looks at the page, and only once it has changed."""
+TMUXRC_PR_EXPORT says where they are: a folder, or gs://bucket/prefix. It is read while someone
+looks at the page, for the titles the watcher puts on panes and every five minutes for the merge
+nudge (merge_nudge.py), and only once it has changed."""
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import logging
 import os
 import threading
 import time
-from contextlib import suppress
+from collections.abc import Iterator
 from datetime import datetime
-from functools import cache
+from functools import cache, lru_cache
+from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
 
-from . import accounts
+from . import accounts, scratch_markdown
 
 logger = logging.getLogger(__name__)
 FILES = ("github_prs.csv", "activity.csv")
@@ -31,15 +38,81 @@ IMPACT = {"Complexity": {"lower", "same", "higher", "unclear"},
 CI_SHOTS = "<!-- screenshots-diff -->"  # heads the comment of the CI run that shot the app twice
 QS_REVIEW = "<!-- qs-review -->"  # on a line of each qs-review round, its app's or the author's
 COPILOT = "copilot-pull-request-reviewer"
+LEVELS = ("P0", "P1", "P2")  # what a round counts that keeps a PR from Ready
 BOTS = {COPILOT, "qs-review", "github-actions", "github-advanced-security"}
+COLUMNS = {"pr_url", "pr_number", "pr_title", "pr_state", "pr_author", "pr_is_draft",
+           "pr_head_branch", "pr_base_branch", "pr_created_at", "pr_additions", "pr_deletions",
+           "pr_review_thread_count", "pr_resolved_thread_count", "pr_requested_reviewers",
+           "pr_review_decision"}  # of github_prs.csv, each read here
 csv.field_size_limit(16_000_000)  # a description or a comment is one field
+
+
+def _own(text: str) -> list[str]:
+    """A review's own lines: a reply that quotes a round has its lines behind a ">", and an
+    example of one is in a fenced block."""
+    own, fence = [], ""
+    for raw in (raw for raw in text.splitlines() if not raw.lstrip().startswith(">")):
+        # A fence is indented less than four columns (a tab is four); more is a fence's text.
+        line, cols = raw.strip(), raw.expandtabs(4)
+        mark = line[:len(line) - len(line.lstrip(line[:1]))] \
+            if line[:1] in "`~" and len(cols) - len(cols.lstrip(" ")) < 4 else ""
+        if fence and mark.startswith(fence) and mark == line:  # as long, or longer, and alone
+            fence = ""
+        elif not fence and len(mark) >= 3:  # a fence is three or more
+            fence = mark
+        elif not fence:
+            own.append(line)
+    return own
 
 
 def is_round(text: str) -> bool:
     """Whether a review is one of qs-review's rounds: its marker and its name for itself, each
-    on a line of the review's own. A reply that quotes one has them behind a ">"."""
-    own = [line.strip() for line in text.splitlines() if not line.lstrip().startswith(">")]
+    on a line of the review's own."""
+    own = _own(text)
     return QS_REVIEW in own and any("Codex review, round " in line for line in own)
+
+
+def _clean(fields: str, many: str | None) -> bool:
+    """Read as text: clean is every field a level P0-P3 once with ASCII digits, P0-P2 there and
+    zero, and a total (`many`, if given) that is all P3s. Anything else is not clean."""
+    parts = fields.split(", ")
+    found = dict(f.split(" ") for f in parts if f.count(" ") == 1)
+    return (len(found) == len(parts) and set(LEVELS) <= set(found) <= {*LEVELS, "P3"}
+            and all(n.isascii() and n.isdigit() for n in found.values())
+            and not any(found[p].strip("0") for p in LEVELS)
+            and (many is None or many.lstrip("0") == found.get("P3", "0").lstrip("0")))
+
+
+def to_fix(text: str) -> bool:
+    """Whether a round found something to fix, or can't be read as clean: anything but a zero
+    for each of P0, P1 and P2 on its count line, where a round puts it beside its marker: the
+    footer "<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>" next to it, or "3 findings (P0 0,
+    P1 1, ...)." under the "Codex review, round" heading that follows it. An example anywhere
+    else in the review never counts."""
+    own, summaries = [line for line in _own(text) if line], []
+    if (markers := [i for i, line in enumerate(own) if line == QS_REVIEW])[1:]:
+        return True  # a round has one: two leave it unclear which counts
+    for i in markers:
+        # A count cut short (no closing tag or ").") reads unclean.
+        summaries += [(line[:-6].partition(": ")[2] if line.endswith("</sub>") else "", None)
+                      for line in own[max(i - 1, 0):i + 2]
+                      if line.startswith("<sub>Codex review, round ")]
+        heading, counts = [*own[i + 1:i + 3], "", ""][:2]
+        many, found, rest = counts.partition(" findings (")
+        if heading.startswith("#") and "Codex review, round " in heading:  # a count must follow
+            summaries.append((rest[:-2] if found and rest.endswith(").") else "", many))
+    # Every count beside every marker must read clean: one that differs is not unambiguous.
+    return not (summaries and all(_clean(*summary) for summary in summaries))
+
+
+def finding(text: str) -> dict | None:
+    """A review comment that is a qs-review finding: "**[P2] Its title**", then why. None for any
+    other comment."""
+    head, _, why = text.replace("\r\n", "\n").partition("\n")
+    level, _, title = head.removeprefix("**[").removesuffix("**").partition("] ")
+    if not (head.startswith("**[") and head.endswith("**") and level in (*LEVELS, "P3") and title):
+        return None
+    return {"level": level, "title": title[:200], "text": why.strip()[:2000]}
 
 
 def bot(login: str) -> bool:
@@ -62,13 +135,15 @@ def shared() -> Export:
 
 class Export:
     """`prs` are the rows of the pull requests asked for, as {(repo, number): row}; `newest` is
-    each repository's highest number and when it opened, {repo: (number, stamp)}; `at` is when
+    each repository's highest number, {repo: number}; `at` is when
     the files were written. `old` is whether a copy from before will do while a bucket can't be
     read: for a page that says its age, not for a report that would pass it off as today's."""
 
     def __init__(self, cache: Path, *, old: bool = False):
         self.source = os.environ.get("TMUXRC_PR_EXPORT", "").strip().rstrip("/")
-        self.cache, self.prs, self.newest, self.at = cache, {}, {}, None
+        # A folder per source: one bucket's old copy never stands in for another's.
+        self.cache = cache / hashlib.sha256(self.source.encode()).hexdigest()[:16]
+        self.prs, self.newest, self.at = {}, {}, None
         self._seen, self._http, self._lock = None, None, threading.Lock()
         self.asked: set[tuple[str, int]] = set()
         self.old, self._failed = old, {}  # a bucket's file -> why it can't be read
@@ -85,12 +160,11 @@ class Export:
                 (self.prs, self.newest), self.asked = _read(folder, refs), refs
                 self._seen, self.at = seen, min(at for at, _ in seen)
 
-    def title(self, repo: str, number: int, since: float | None = None) -> dict | None:
+    def title(self, repo: str, number: int) -> dict | None:
         """A pull request's title, state and whether it is a draft, whichever it is; None for
-        one the export doesn't list, or can't be read for. State MISSING for one first named at
-        `since` that it rules out for certain (ruled_out, no guess: a lagging export must not
-        erase a real one), from a bucket's file (a folder's may be half written), which it can
-        only once the board has read it."""
+        one the export doesn't list, or can't be read for. State MISSING for one it rules out
+        (ruled_out), from a bucket's file (a folder's may be half written), which it can only
+        once the board has read it."""
         with self._lock:
             try:
                 folder, seen = self._files(FILES[0])
@@ -103,24 +177,21 @@ class Export:
             found = self._titles[1].get((repo.lower(), number))
             # A bucket's file is published whole; and the board's reading of it must be this one.
             if found is None and self.source.startswith("gs://") and self._seen \
-                    and self._titles[0] == self._seen[:1] \
-                    and self.ruled_out(repo, number, since, guess=False):
+                    and self._titles[0] == self._seen[:1] and self.ruled_out(repo, number):
                 return {"title": None, "state": "MISSING"}
             return found
 
-    def ruled_out(self, repo: str, number: int, since: float | None = None, *,
-                  guess: bool = True) -> bool:
+    def covers(self, repo: str) -> bool:
+        """Whether the titles read last list any PR of `repo`, or none could be read yet (an
+        outage proves no repository absent): one they don't is asked elsewhere."""
+        with self._lock:
+            return self._titles[0] is None or any(r == repo.lower() for r, _ in self._titles[1])
+
+    def ruled_out(self, repo: str, number: int) -> bool:
         """Whether a number the export doesn't list is no PR of `repo` (a bare "#N" about another
         filed under it, or an issue). The export is late, never missing one: so if it passed the
-        number; given `since` and a bucket's dated newest, if that opened after; else, a guess
-        (unless `guess` is off), if another's newest is nearer."""
-        if (mine := self.newest.get(repo.lower())) is None or number <= mine[0]:
-            return mine is not None
-        with suppress(ValueError):  # an unknown time proves nothing; a folder's half written?
-            if since and mine[1] and self.source.startswith("gs://"):
-                return when(mine[1]) > since
-        return guess and any(0 <= m - number < number - mine[0]
-                             for r, (m, _) in self.newest.items() if r != repo.lower())
+        number. Past it, a link may be to one too new for the export, so it stays."""
+        return number <= self.newest.get(repo.lower(), number - 1)
 
     @property
     def failed(self) -> bool:
@@ -199,6 +270,81 @@ def impact(body: str) -> list[dict] | None:
             for name, word, why, _ in rows]
 
 
+def decided(body: str) -> list[str]:
+    """What the author chose without asking the user: the "- " lines under that heading, up to
+    the next. Agents write it in that fixed format (the shared agent rules), so it is read as
+    lines rather than rendered. A long one is cut and says so, as is a long list."""
+    rows, inside, fenced = [], False, False
+    for line in body.splitlines():
+        bare = line.strip()
+        fenced ^= bare.startswith("```")
+        if fenced or bare.startswith("```"):
+            continue
+        if bare.startswith("#") and bare.lstrip("#")[:1] in ("", " "):
+            inside = bare.lstrip("# ") == "Decided without asking"
+        elif inside and bare.startswith("- ") and (row := bare[2:].strip()):
+            rows.append(row[:299] + "…" if len(row) > 300 else row)
+    return rows[:10] + ([f"{len(rows) - 10} more in its description"] if len(rows) > 10 else [])
+
+
+class _Opening(HTMLParser):
+    """The text of a page's first paragraph that has some, outside quotes, folds, tables,
+    code blocks, callouts and footnote marks."""
+
+    # A div folds as a callout or footnotes, a sup as a footnote mark (another is a power, ^).
+    FOLDS = ("blockquote", "details", "table", "pre", "sup", "div")
+    # The tags whose start ends an open <p> (the HTML standard's list).
+    BLOCKS = frozenset((
+        "address", "article", "aside", "blockquote", "center", "dd", "details", "dialog", "dir",
+        "div", "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3",
+        "h4", "h5", "h6", "header", "hgroup", "hr", "li", "listing", "main", "menu", "nav", "ol",
+        "p", "plaintext", "pre", "search", "section", "summary", "table", "ul", "xmp"))
+
+    def __init__(self):
+        super().__init__()
+        self.said, self.folds, self.inside, self.done = [], [], False, False
+        self.powers = []  # where each open sup's text starts in `said`, None for a hidden one
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.BLOCKS:
+            self.handle_endtag("p")
+        if tag in self.FOLDS:
+            got = {k: v or "" for k, v in attrs}
+            kinds = set(got.get("class", "").split())
+            self.folds.append({"div": bool({"admonition", "footnote"} & kinds),
+                               "sup": got.get("id", "").startswith("fnref")}.get(tag, True))
+        shown = self.inside and not any(self.folds)
+        if shown and tag in ("br", "sup"):
+            self.said.append(" " if tag == "br" else "^")
+        self.powers += [len(self.said) if shown else None] if tag == "sup" else []
+        self.inside = self.inside or (tag == "p" and not any(self.folds) and not self.done)
+
+    def handle_endtag(self, tag):
+        if tag in self.FOLDS and self.folds:
+            self.folds.pop()
+        if tag == "sup" and self.powers and (at := self.powers.pop()) is not None:  # 2^(n + 1)
+            power = "".join(self.said[at:])
+            self.said[at:] = [power if power.isalnum() else f"({power})"]
+        if tag == "p" and self.inside:  # one with no text (a screenshot) is passed over
+            self.inside, self.done = False, bool("".join(self.said).strip())
+
+    def handle_data(self, data):
+        if self.inside and not any(self.folds):
+            self.said.append(data)
+
+
+@lru_cache(maxsize=256)  # the export is read again on each change, mostly the same bodies
+def summary(body: str) -> str:
+    """A description's opening paragraph, the one sentence of what the user will notice
+    (AGENTS.md has each open so): rendered as scratch renders Markdown, GitHub's way,
+    and its first paragraph with text, so headings, comments, code, quotes and folds are
+    passed over. Rendered whole, off the export's lock (pull_requests.facts), so a link or
+    footnote defined at the end still reads as prose."""
+    opening = _Opening()
+    opening.feed(scratch_markdown.convert(body)[1])
+    return " ".join("".join(opening.said).split())[:300]
+
+
 def moved(comment: str) -> list[str]:
     """The screenshots CI says a pull request moved, the largest change first (a new or resized
     one is a whole one); [] when it moved none."""
@@ -212,27 +358,43 @@ def moved(comment: str) -> list[str]:
     return sorted((name for name, share in found.items() if share), key=lambda n: -found[n])
 
 
+def _prs(rows) -> Iterator[dict]:
+    """The PR file's rows; ValueError where it doesn't end its last row with a newline, or its
+    header or a row lacks a column read here (a file cut while it is rewritten), so the last
+    that was read stands."""
+    if (size := os.fstat(rows.fileno()).st_size) and os.pread(rows.fileno(), 1, size - 1) != b"\n":
+        raise ValueError(f"{FILES[0]} ends mid-row: written as it was read?")  # this open file's
+    if not set((read := csv.DictReader(rows)).fieldnames or ()) >= COLUMNS:
+        raise ValueError(f"{FILES[0]} lacks columns: written as it was read?")
+    for row in read:
+        if any(row[column] is None for column in COLUMNS):
+            raise ValueError(f"{FILES[0]} has a row cut short: written as it was read?")
+        yield row
+
+
 def _titles(folder: Path) -> dict[tuple[str, int], dict]:
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
+        read = _prs(rows)
         return {("/".join(r["pr_url"].split("/")[3:5]).lower(), int(r["pr_number"])): {
             "title": r["pr_title"].strip()[:300] or None, "state": r["pr_state"],
-            "draft": r["pr_is_draft"] == "True"} for r in csv.DictReader(rows)}
+            "draft": r["pr_is_draft"] == "True"} for r in read}
 
 
 def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int], dict],
-                                                              dict[str, tuple[int, str]]]:
-    prs, newest = {}, {}
+                                                              dict[str, int]]:
+    prs, newest, owners = {}, {}, {}  # owners: (a repository's name, a number) -> its repositories
     with (folder / FILES[0]).open(newline="", encoding="utf-8") as rows:
-        for r in csv.DictReader(rows):
+        for r in _prs(rows):
             repo = "/".join(r["pr_url"].split("/")[3:5])
             key = (repo.lower(), int(r["pr_number"]))
-            newest[key[0]] = max(newest.get(key[0], (0, "")),
-                                 (key[1], r.get("pr_created_at") or ""))  # a cut row: None
+            newest[key[0]] = max(newest.get(key[0], 0), key[1])
+            owners.setdefault((repo.rpartition("/")[2].lower(), key[1]), set()).add(key[0])
             if key not in refs:
                 continue
             total, resolved = r["pr_review_thread_count"], r["pr_resolved_thread_count"]
             prs[repo.lower(), int(r["pr_number"])] = {
                 "repo": repo, "number": int(r["pr_number"]), "title": r["pr_title"],
+                "body": r.get("pr_body") or "",  # an older export has none
                 "url": r["pr_url"], "state": r["pr_state"],
                 "author": r["pr_author"], "draft": r["pr_is_draft"] == "True",
                 "branch": r["pr_head_branch"], "base": r["pr_base_branch"],
@@ -242,25 +404,41 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                 "threads": None if int(total or 0) and not resolved
                 else int(total or 0) - int(resolved or 0),
                 "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
-                "decision": r["pr_review_decision"] or None, "reviews": [], "moved": None}
-    by_name = {(repo.rpartition("/")[2], str(number)): pr for (repo, number), pr in prs.items()}
+                "decision": r["pr_review_decision"] or None, "reviews": [], "findings": [],
+                "moved": None}
+    # Activity names its repository without its owner; its link has both. Where it has no link,
+    # a name two PRs of the export share is no one's: another's approval could make one Ready.
+    by_name = {(repo.rpartition("/")[2], number): pr for (repo, number), pr in prs.items()
+               if len(owners[repo.rpartition("/")[2], number]) == 1}
     if not prs:
         return prs, newest
     with (folder / FILES[1]).open(newline="", encoding="utf-8") as lines:
         # Positions, not a dict for each row: nearly all of a hundred thousand are skipped.
         rows = csv.reader(lines)
         at = {name: i for i, name in enumerate(next(rows))}
-        repo, kind, number, event, actor, stamp, detail, text = (at[name] for name in (
+        repo, kind, number, event, actor, stamp, detail, text, url = (at[name] for name in (
             "repo_name", "parent_type", "parent_number", "event_type", "actor", "event_at",
-            "detail", "text"))
+            "detail", "text", "url"))
         for r in rows:
-            if r[event] not in ("reviewed", "commented") or r[kind] != "pr" \
-                    or not (pr := by_name.get((r[repo].lower(), r[number]))):
+            if r[event] not in ("reviewed", "commented", "review_commented") or r[kind] != "pr" \
+                    or not r[number].isdecimal():
+                continue
+            n, full = int(r[number]), r[url].split("/")[3:5]
+            if r[url].startswith("https://github.com/") and len(full) == 2:
+                pr = prs.get(("/".join(full).lower(), n))
+            else:
+                pr = by_name.get((r[repo].lower(), n))
+            if not pr:
                 continue
             if r[event] == "reviewed":
                 round_ = is_round(r[text])
                 pr["reviews"].append({"who": r[actor], "said": r[detail], "at": when(r[stamp]),
-                                      "round": round_, "impact": round_ and impact(r[text])})
+                                      "round": round_, "impact": round_ and impact(r[text]),
+                                      "fix": round_ and to_fix(r[text])})
+            elif r[event] == "review_commented":
+                if found := finding(r[text]):
+                    pr["findings"].append({**found, "who": r[actor], "at": when(r[stamp]),
+                                           "path": r[detail], "url": r[url]})
             elif bot(r[actor]) and r[text].startswith(CI_SHOTS):  # edited in place on a push
                 pr["moved"] = moved(r[text])
     for pr in prs.values():

@@ -16,7 +16,7 @@ from threading import Event
 
 from . import agent_history, tmux
 from .agents import AGENTS
-from .pr_export import COPILOT, Export, bot
+from .pr_export import COPILOT, Export, bot, decided, summary
 from .pr_git import Clones, running
 from .pr_lines import patch
 from .scratch import load, save
@@ -32,6 +32,7 @@ STATES = {"call": "Your call", "ready": "Ready", "notlive": "Not live", "fix": "
 # fetch after it. One the session couldn't do comes back as it was.
 MERGING = 1200
 SHOTS = 6  # screenshots shown of one, the largest changes
+FINDINGS = 5  # seconds between a review and its inline comments in the export
 DECIDE = ("call", "ready")  # the user's move
 
 
@@ -47,6 +48,8 @@ def facts(row: dict, git: dict | None) -> dict:
     review is taken to stand for them."""
     reviews, author = row["reviews"], row["author"]
     def covers(r: dict) -> bool: return bool(git) and r["at"] >= git["wrote_at"]
+    def behind(r: dict) -> int | None:  # the branch's own commits since, None with no clone
+        return sum(at > r["at"] for at in git["own"]) if git else None
     people, stands = {}, set()  # each other person's last decisive review, else their last
     for r in reviews:  # comment; and whose came after the last commit
         if not bot(r["who"]) and r["who"] != author and (
@@ -57,11 +60,24 @@ def facts(row: dict, git: dict | None) -> dict:
     # Anyone can write the marker: a round is its app's, or the author's own run of it.
     rounds = [r for r in reviews if r["round"] and (bot(r["who"]) or r["who"] == author)]
     last = rounds[-1] if rounds else {"impact": None}
-    bots = rounds + [r for r in reviews if r["who"] == COPILOT]
+    copilot = [r for r in reviews if r["who"] == COPILOT]
+    fix = bool(rounds) and covers(last) and last["fix"]  # the latest round, on these commits
     return {
-        **row, "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
-        "people": people, "stands": stands, "reviewed": bool(bots),
-        "clean": any(covers(r) for r in bots),
+        # Off the export's lock, open ones only: each body is rendered once per edit (cached)
+        "summary": summary(body := row.get("body", "") if row["state"] == "OPEN" else ""),
+        "decided": decided(body), **row,
+        "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
+        "people": people, "stands": stands, "reviewed": bool(rounds or copilot),
+        # Where qs-review runs, only its latest round on these commits makes it clean: a Copilot
+        # review of a fix the round never saw doesn't.
+        "fix": fix, "clean": not fix and any(covers(r) for r in ([last] if rounds else copilot)),
+        # What the merge button shows is outstanding: the latest round's findings (the export
+        # says which threads are open only as a count) and how many commits each bot hasn't seen.
+        "review": {"qs": {"behind": behind(last), "fix": last["fix"], "findings": [
+            {k: c[k] for k in ("level", "title", "text", "path", "url")}
+            for c in row.get("findings", ()) if c["who"] == last["who"]
+            and abs(c["at"] - last["at"]) <= FINDINGS]} if rounds else None,
+            "copilot": {"behind": behind(copilot[-1])} if copilot else None},
         # How long the user has been waited on: since anyone wrote or reviewed.
         "since": max([row["opened_at"], git["wrote_at"] if git else 0]
                      + [r["at"] for r in reviews]),
@@ -80,6 +96,13 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
             "at": "", "head": "", "since": 0, "people": {}, "unlisted": True}
 
 
+def changes(f: dict, *, asked: bool = False) -> list[str]:
+    """Who asked for changes and, unless `asked`, hasn't been asked to review again: asking again
+    hands the state to them, but their request stands on the page until they review."""
+    return [who for who, said in f["people"].items()
+            if said == "CHANGES_REQUESTED" and (asked or who not in f.get("asked", ()))]
+
+
 def status(f: dict) -> tuple[str, str]:
     """(state, why) of a PR (facts): the one open question is the user's to settle."""
     state, why = _status(f)
@@ -96,8 +119,7 @@ def _status(f: dict) -> tuple[str, str]:
     if f.get("unlisted"):
         return "wait", "not in the export yet"
     approved = [who for who, said in people.items() if said == "APPROVED"]
-    blocked = [who for who, said in people.items()
-               if said == "CHANGES_REQUESTED" and who not in f["asked"]]
+    blocked = changes(f)
     if f["draft"]:
         return "wait", "draft: its session is still building it"
     if f["conflicts"]:
@@ -106,12 +128,14 @@ def _status(f: dict) -> tuple[str, str]:
         return "fix", f"{f['threads']} unresolved thread{'s' * (f['threads'] != 1)}"
     if blocked:
         return "fix", f"changes requested by {', '.join(blocked)}"
+    if f["fix"]:
+        return "fix", "its latest review isn't clean"  # or can't be read as clean
     if f["stacked"]:  # GitHub asks no approval to merge there, so it looks ready
         return "wait", f"goes into {f['base']}, which merges first"
-    # GitHub's own decision settles whether an approval still stands; where it makes none,
-    # one given before the latest commits does not.
-    if f["decision"] == "APPROVED" or (
-            f["decision"] is None and not f["asked"] and f["stands"] & set(approved)):
+    # An approval stands only for the commits written before it, the head Merge pins: GitHub may
+    # keep one past a push. With GitHub's word it is enough; with none, so is no review asked for.
+    if f["stands"] & set(approved) and (
+            f["decision"] == "APPROVED" or (f["decision"] is None and not f["asked"])):
         return "ready", f"approved by {', '.join(approved) or 'review'}"
     if f["asked"]:
         return "wait", f"review by {', '.join(f['asked'])}"
@@ -152,6 +176,7 @@ class Board:
         self._running = self._pool.submit(running, root)
         self._looking, self._looked, self._indexed = None, 0.0, 0.0
         self._found: dict[tuple[str, int], dict] = {}
+        self._read_at: float | None = None  # when the export _found came from was written
         self._panes: dict[str, str] = {}  # session -> the pane it is open in
         self._openers: dict[tuple[str, int], tuple[str, float]] = {}  # agent_history.opened's
         self._failed, self._complete, self._finished = "", False, set()
@@ -164,9 +189,10 @@ class Board:
                 if time.time() - at < MERGING and k not in self._finished}
 
     def merging(self, line: str) -> None:
-        """Note a draft sent to a session: "merge <link>" is a merge on its way."""
-        verb, _, link = line.strip().partition(" ")
-        if verb == "merge" and (key := key_of(link.strip())):
+        """Note a draft sent to a session: "merge <link>", and whatever follows, is a merge on its
+        way."""
+        verb, link = [*line.split(maxsplit=2), "", ""][:2]
+        if verb == "merge" and (key := key_of(link)):
             self._merging = {**self._merging, key: time.time()}
 
     def close(self) -> None:
@@ -192,11 +218,12 @@ class Board:
             if key not in self._finished and (key not in self.export.asked or key in self.export.prs
                                               or not self.export.ruled_out(*key))}
         # `stale` first: a look that ends between the two leaves one too many, not too few.
-        return {"merging": self._pending(),
+        # `read_at` before `prs`, too: a list may look older than it is, never newer. And
+        # `complete` before both, so a whole list always has its date.
+        return {"complete": self._complete, "merging": self._pending(), "read_at": self._read_at,
                 "stale": self.clones.stale() if self.export.source else {},
                 "prs": {**named, **self._found}, "panes": self._panes,
-                "openers": self._openers, "read_at": self.export.at,
-                "complete": self._complete, "failed": self._failed,
+                "openers": self._openers, "failed": self._failed,
                 "configured": bool(self.export.source)}
 
     def _look(self, states: list[dict], rows: list[dict]) -> None:
@@ -217,7 +244,7 @@ class Board:
                     self._fill(tracked, rows, states)
             self._complete = True
             # The network after all of that, so nothing known here waits for it.
-            for _ in self._fetched(tracked, states):
+            for _ in self._fetched(states):
                 self._fill(tracked, rows, states)
         except Exception:
             logger.warning("pull requests: can't be read", exc_info=True)
@@ -247,10 +274,13 @@ class Board:
         return {k[1] for k, row in self.export.prs.items() if k[0] == repo and k in on_panes
                 and row["moved"] and row["state"] == "OPEN"}
 
-    def _fetched(self, tracked: dict[tuple[str, int], str | None],
-                 states: list[dict]) -> Iterator[None]:
-        return self.clones.refresh({repo: self._shown(repo, states) for repo, _ in tracked}
-                                   if self.export.source else {}, self._stopping,
+    def _fetched(self, states: list[dict]) -> Iterator[None]:
+        """Fetch for the open PRs shown: a tracked one the export doesn't list yet waits."""
+        shown = set(self._found)
+        repos = {repo for repo, _ in shown} if self.export.source else set()
+        return self.clones.refresh({repo: self._shown(repo, states) for repo in repos},
+                                   self._stopping, {repo: {n for r, n in shown if r == repo}
+                                                    for repo in repos},
                                    frozenset(repo for repo, _ in self._pending()))
 
     def _fill(self, tracked: dict[tuple[str, int], str | None], rows: list[dict],
@@ -278,9 +308,9 @@ class Board:
             for key in (k for k in tracked if k[0] == repo):
                 if row := self.export.prs.get(key):
                     if row["state"] == "OPEN" and self.clones.landed(
-                            repo, row["base"], key[1], row["branch"], row["opened_at"]):
+                            repo, row["base"], key[1], row["opened_at"]):
                         row = {**row, "state": "MERGED"}  # the export is minutes behind git
-                    found[key] = facts(row, self.clones.facts(repo, row["base"], row["branch"])
+                    found[key] = facts(row, self.clones.facts(repo, row["base"], key[1])
                                        if row["state"] == "OPEN" else None)
                 elif (q := on_panes.get(key)) and not self.export.ruled_out(*key):
                     found[key] = unlisted(q["repo"], key[1], q.get("title"))
@@ -297,10 +327,13 @@ class Board:
                 self._found |= {k: f for k, f in found.items() if f["state"] == "OPEN"}
         self._finished = {k for k, f in found.items() if f["state"] != "OPEN"}
         self._found = {k: f for k, f in found.items() if f["state"] == "OPEN"}
-        # One on no pane that the export doesn't list may be long finished: forgotten, unless
-        # the export couldn't be read.
-        gone = self._finished | (set() if self._failed else
-                                 tracked.keys() - found.keys() - on_panes.keys())
+        self._read_at = self.export.at
+        # One on no pane that the export doesn't list is forgotten once the export has passed its
+        # number (or there is no export to wait for): before, it may be too new for the export.
+        # Kept, it is neither shown nor fetched for.
+        gone = self._finished | (set() if self._failed else {
+            k for k in tracked.keys() - found.keys() - on_panes.keys()
+            if not self.export.source or self.export.ruled_out(*k)})
         keep = {f"{k[0]}#{k[1]}": sid for k, sid in tracked.items() if k not in gone}
         if keep != load(self.store, {}):
             save(self.store, keep)
@@ -338,13 +371,16 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
         if key in read["merging"]:
             state, why = "merging", "merge sent to its session, not on its base yet"
         out.append({**{k: f[k] for k in ("repo", "number", "title", "url", "size", "areas", "since",
-                                         "flags", "impact", "at")},
+                                         "flags", "impact", "at", "head")},
+                    "summary": f.get("summary", ""), "decided": f.get("decided", []),
                     "files": len(f["files"]), "shots": f.get("shots", []),
                     "moved": None if f["moved"] is None else len(f["moved"]),
-                    "changed": f["files"][:60] if of or key in on_panes else [],
+                    "changed": f["files"][:60],
                     "state": state, "why": why, "group": group,
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
+                    "review": f.get("review"), "changes": changes(f, asked=True),
+                    **{k: f.get(k, False) for k in ("draft", "conflicts")},
                     # Not before the index was read: a lister would pass for its session.
                     **(whose(f, read["openers"].get(key), panes, on_panes.get(key, (None,))[0])
                        if read["complete"] else {"pane": None, "session_id": None,

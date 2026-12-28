@@ -58,7 +58,7 @@ func creates(line []byte) bool {
 // (||), whose URL may be the fallback's.
 var (
 	prCreate = regexp.MustCompile(`(?:^|[;&|(\n]|\s-l?c)\s*gh(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+pr(?:\s+-\S+(?:\s+[^\s-]\S*)?)*\s+create\b`)
-	quoted   = regexp.MustCompile(`'[^']*'|"(?:\\.|[^"\\])*"`)
+	quoted   = regexp.MustCompile(`\\.|'[^']*'|"(?:\\.|[^"\\])*"`) // an escape first: \' opens no quote
 	prURL    = regexp.MustCompile(`(?m)^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+\s*$`)
 )
 
@@ -289,7 +289,7 @@ func IndexCodex(id string) error {
 // names its pane when it can (codexProcess). A fresh thread (`codex` with no ID) stays
 // live with no process until the daemon exits.
 func RunningCodex() (map[string]Running, error) {
-	return openTranscripts("codex", codexSessionsDir(), codexProcess, codexThreadID)
+	return openTranscripts("codex", ".jsonl", codexProcess, codexThreadID, codexSessionsDir())
 }
 
 // codexProcess reads a codex command line: the app-server daemon holds every client's

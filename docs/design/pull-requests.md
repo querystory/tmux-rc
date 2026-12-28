@@ -1,12 +1,14 @@
 # Pull requests
 
-Status: the list and what a change does are built. Deciding on it from the page comes next.
+Status: the list, what a change does, and the one move each line offers (Merge, Ask again, Check
+threads, drafted to the session that works on it) are built. Assign and Adopt come next.
 
 ## What it lists
 
 The pull requests that come from the panes: those on a pane's own list (the watcher's), and
 those a session open in a pane opened (the agent-history index's). One stays after its pane
-closes, until it merges or closes, so work isn't lost when a session ends. It is never a list of
+closes, until it merges or closes, so work isn't lost when a session ends (one the export
+doesn't list yet returns once it does). It is never a list of
 everything open under the user's name: with many open, old drafts bury the few that matter.
 
 The open part is the user's move: a pull request on a pane's list that is Ready or Your call,
@@ -64,10 +66,12 @@ you card. A question is where the decision is made, and a link to GitHub there w
 go on. There it is text, never a shape: on a card a shape is an answer that gets sent, and drawn
 as one the line read as an action. The question keeps its own answers: a second Merge beside them would be two ways to say
 one thing. In a pane's overview a ready one has Merge, which asks the pane you are in, as any
-message typed there would go. A question is about the pull request it links and every one it names, the session's own or not, up to eight (the linked one leads, the rest follow in the question's order; its Needs you card lists those with an entry first, then the plain links): which PRs a question concerns is the model's judgement, since matching numbers in its words also caught counts and colours and missed PRs the session never touched. One with no entry is a plain link with its title where a lookup found one. One a bucket export proves is no pull request is left out, once the board has read it: the export has passed its number, or its newest pull request of that repository opened after the question named it. The board's guess from another repository's numbers can hide a row on the board, but never a question's link. A link the screen itself offers stays, as the screen's own.
+message typed there would go. A question is about the pull request it links and every one it names, the session's own or not, up to eight (the linked one leads, the rest follow in the question's order; its Needs you card lists those with an entry first, then the plain links): which PRs a question concerns is the model's judgement, since matching numbers in its words also caught counts and colours and missed PRs the session never touched. One with no entry is a plain link with its title where a lookup found one. One a bucket export proves is no pull request is left out, once the board has read it: the export has passed its number. A link the screen itself offers stays, as the screen's own.
 
-Opened, an entry reads in the order a change is judged: lines, impact, the screen before and
-after, then its files, each opening on its changed lines. Those come out of local git one file at
+Opened, an entry reads in the order a change is judged: lines, impact, what its agent decided
+without asking (the bullets under that heading in its description, where the shared agent rules
+put them, so those choices are read where the merge is decided; none, nothing shown), the screen
+before and after, then its files, each opening on its changed lines. Those come out of local git one file at
 a time, on the tap, and only for a file the pull request changes; a long one is cut, and says by
 how much. One that is merged stays the link it was. In a pane's overview an open one the export
 hasn't got, or any with no export set, is the same entry with what its clone alone can say: its
@@ -102,9 +106,11 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
 
 - **An export** (`TMUXRC_PR_EXPORT`): two CSV files some job keeps fresh, `github_prs.csv` with a
   row for each pull request and `activity.csv` with one for each review and comment. It is a lookup by
-  repository and number for what the panes brought, never a source of pull requests. A folder
-  is read when its files change; a bucket is looked at every two minutes at most, and copied
-  only when its generation is new, so a look at an unchanged file costs one small request. The watcher's own lookup of titles reads the same export.
+  repository and number for what the panes brought, never a source of pull requests. The job
+  publishes each file whole (written beside, then renamed over the old one): read half written,
+  activity could lack the round that keeps a pull request from Ready. A folder is read when its
+  files change; a bucket is looked at every two minutes at most, and copied
+  only when its generation is new, so a look at an unchanged file costs one small request. The watcher's own lookup of titles reads the same export, and asks GitHub only of a repository the export has nothing of.
 - **Local git**, in the clones the panes work in or beside them: sizes, conflicts, and when the
   branch was last written to, after one ordinary fetch every five minutes at most. What the clones
   already hold is shown first, and they are fetched side by side after it: one whose login waits on
@@ -114,12 +120,29 @@ Not GitHub's API, whose quota a page that refreshes would keep drawing on. Inste
   restart; an agent may have fetched since, so the page says "may be old". Git is asked
   by one module for this and for pr-lines, so what keeps a clone safe is written once. Only the
   base differs: the export names the branch a pull request goes into, so one that conflicts,
-  which GitHub makes no test merge of, still has its size here.
+  which GitHub makes no test merge of, still has its size here. The head is GitHub's own ref of the
+  pull request, fetched into the app's refs, never a branch of the export's name: a fork's `main`
+  is not the base repository's, and a ref in the user's namespace is theirs to keep. A pull
+  request seen for the first time is fetched at once rather than after the five minutes.
 
-Both only while someone looks. The export is minutes old, which the page says, and has no word
+Both only while someone looks, but for the watcher's titles, which check the export as it reads
+panes, and the merge nudge (merge_nudge.py), which reads the list every five minutes when an
+export is configured: a Ready PR nobody looks at is exactly the one it exists to bring up. The export is minutes old, which the page says, and has no word
 on CI, which it says too rather than guess. The first answer is the panes' list as the watcher
-knows it, at once, less what the export was asked for, lacks and rules out (a bare "#N"
-of another repository filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
+knows it, at once, less what the export was asked for, lacks and rules out (a number at or
+below the newest it lists for that repository: an issue, or a bare "#N" of another repository
+filed under the pane's); the lookups fill it in, and the session index, the slowest, comes last.
+
+## New work waits
+
+Agents opened PRs faster than the user merged them. So the merge nudge also writes the whole Ready
+list, less what the user held and however new, to work-cap.json beside its store: the count, the
+cap (TMUXRC_WORK_CAP, 10), each PR's pane, and when the export it read was written, so a stalled
+export ages out. Over the cap, on a list under an hour old, its title adds "new work waits", and
+with none waiting long enough to be told, the item says just that, with no push. Agents
+run in a vacuum, so tmux-rc cannot stop one opening a PR, and holding sends would block what the
+user asked for; a rule in the machine's own AGENTS.md has agents read the file and land or fix
+instead. A missing file, or one over an hour old, means no cap.
 
 ## After a merge
 
@@ -145,10 +168,38 @@ queue, would vanish with nothing to say so).
 
 ## What "clean" means
 
-A review counts only where nothing was written after it, and merging the base in writes nothing
-of the branch's own. The export has no commit for a review, so this goes by time: a commit made
+A review counts only where nothing was written after it, and merging the base in cleanly writes
+nothing of the branch's own (a merge that resolves a conflict, or changes more, does). The export has no commit for a review, so this goes by time: a commit made
 before a review and pushed after it passes unseen. That holds for qs-review too,
-however many rounds it had. GitHub's own decision on approvals, where it makes one, is used as is.
+however many rounds it had, and for an approval GitHub still counts: it may keep one past a push,
+and Merge pins the head the page judged, so that head needs a review of its own. As reviews carry
+no commit here, Merge also asks its agent to confirm, from GitHub, that the review was of that
+head: a commit dated before the review but pushed after it would otherwise pass for reviewed.
+Exporting each review's commit would let the page itself tell. A round that
+counts something to fix keeps a pull request out of Ready even with no thread left open.
+
+Where qs-review runs on a pull request, only its latest round makes it clean. Fixes for review
+comments bring bugs of their own, and the one automatic Copilot review often predates the last of
+them, so a Copilot review of commits the round never saw doesn't pass for clean.
+
+## What is outstanding, above Merge
+
+An opened line lists, right above its moves, everything that stands between it and a clean
+merge: its state and why, the open threads, what the latest qs-review round found (each finding
+by level, opening on its text and a link to its thread), and how many of the branch's own
+commits qs-review and Copilot have not seen. With anything outstanding, Merge becomes an amber
+**Merge anyway**: on a shut line it first opens the line, where it then stands under the list
+(in a pane's list too, so the warnings are read before the tap that drafts it), and its message
+to the session names what the user saw, so the agent merges rather than stopping on it. It stays tappable rather than
+disabled: the user decides, and sometimes an open finding is one they accept. Lines that are
+not Ready get it too, as that is where an override is needed. There is none for a draft or a
+pull request with conflicts, which GitHub can't merge as they are, nor before its head is known
+here, as the override pins the head the user saw, nor while a hold of the user's stands on it.
+
+What the export can't say, the list says it doesn't know. It counts open threads but not which
+ones, so the findings listed are the latest round's, matched to its review by time; it has no CI
+state at all. Adding check runs to github-etl would fill that line; asking GitHub when a line
+opens would not, as nothing here reads GitHub directly.
 
 A pull request into a branch that is no main one waits for that one: GitHub asks for no approval
 to merge there, so it would otherwise look ready. Where the daemon runs an integration branch

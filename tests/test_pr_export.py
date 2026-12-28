@@ -81,6 +81,55 @@ def test_a_round_of_qs_review(text, is_):
     assert pr_export.is_round(text) is is_
 
 
+@pytest.mark.parametrize(("text", "fix"), [
+    (f"{M}\n### Codex review, round 2\n\n3 findings (P0 0, P1 1, P2 2, P3 0).", True),
+    (f"### Round 5: 1 to fix\n\n<sub>Codex review, round 5: P0 0, P1 0, P2 1</sub>\n{M}", True),
+    (f"### Round 6: clean\n\n<sub>Codex review, round 6: P0 0, P1 0, P2 0, P3 2</sub>\n{M}", False),
+    # No count of its own, one missing a level, or one that is no number: not clean.
+    (f"> <sub>Codex review, round 5: P0 0, P1 0, P2 0</sub>\n> {M}\n\nFixed in abc1234.", True),
+    (f"<sub>Codex review, round 7: P0 0, P1 0</sub>\n{M}", True),
+    (f"<sub>Codex review, round 7: P0 0, P1 1, P1 0, P2 0</sub>\n{M}", True),
+    (f"{M}\n### Codex review, round 2\n\n1 findings (P0 0, P1 0, P2 0, P3 0).", True),
+    (f"{M}\n### Codex review, round 2\n\n1 findings (P0 0, P1 0, P2 0, P3 1).", False),
+    (f"{M}\n### Codex review, round 2\n\n1 findings (P0 0, P1 0, P2 0, P3 1, P1  1).", True),
+    (f"<sub>Codex review, round 7: P0 0, P1 0, P2 0, P3 1, P3 0</sub>\n{M}", True),
+    ((f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}\n### Codex review, round 7\n\n"
+      "1 findings (P0 0, P1 1, P2 0, P3 0)."), True),  # two counts that disagree
+    ((f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}\n### Codex review, round 7\n\n"
+      "0 findings (P0 0, P1 0, P2 0, P3 0)"), True),  # nor one cut short
+    ((f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}\n"
+      f"<sub>Codex review, round 8: P0 0, P1 1, P2 0</sub>\n{M}"), True),  # nor two markers
+    ((f"<sub>Codex review, round 6: P0 0, P1 0, P2 0</sub>\n{M}\n- [P1] a finding\n{M}\n"
+      "### Codex review, round 7\n\nthe count lost"), True),  # nor a second with no count
+    (f"{M}\n### Codex review, round 7\n\nthe count lost", True),
+    (f"{M}\n### Codex review, round 7\n\n0 findings (P0 0, P1 0, P2 0, P3 0", True),
+    (f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}\n<sub>Codex review, round 7: P1 1",
+     True),
+    # A finding's words count for nothing, however they read.
+    (("- [P3] see docs/P2/2026.md, P1 3 and P2 \u00b2\n"
+      f"<sub>Codex review, round 7: P0 0, P1 0, P2 0</sub>\n{M}"), False),
+    (("- [P3] Document why Codex review, round 6 links to docs/P2/2026.md\n"
+      f"<sub>Codex review, round 8: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False),
+    (f"<sub>Codex review, round 9: P0 0, P1 {'9' * 5000}</sub>\n{M}", True),
+    (f"<sub>Codex review, round 9: P0 0, P1 \u00b2, P2 0</sub>\n{M}", True),
+    # An example quoted in a finding, fenced or not, before the real footer.
+    (("- [P3] the summary reads\n```\n3 findings (P0 0, P1 1, P2 2, P3 0).\n"
+      "<sub>Codex review, round 2: P1 1</sub>\n```\n3 findings (P0 0, P1 1, P2 2, P3 0).\n"
+      f"<sub>Codex review, round 10: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False),
+    (("- [P3] for example\n~~~markdown\n<sub>Codex review, round 2: P1 1</sub>\n~~~\n"
+      f"<sub>Codex review, round 11: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False),
+    # A fenced example with its own marker, clean or not, hides nothing and adds nothing.
+    ((f"- [P3] for example\n~~~\n<sub>Codex review, round 2: P0 0</sub>\n{M}\n~~~\n"
+      f"<sub>Codex review, round 12: P0 0, P1 1</sub>\n{M}"), True),
+    ((f"- [P3] for example\n```\n<sub>Codex review, round 2: P1 1</sub>\n{M}\n```\n"
+      f"<sub>Codex review, round 12: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False),
+    (("- [P3] for example\n~~~~markdown\n~~~\n    ~~~~\n\t~~~~\n  \t~~~~\n"
+      f"<sub>Codex review, round 2: P1 1</sub>\n{M}\n~~~~\n"
+      f"<sub>Codex review, round 13: P0 0, P1 0, P2 0, P3 1</sub>\n{M}"), False)])
+def test_a_round_found_something_to_fix(text, fix):
+    assert pr_export.to_fix(text) is fix
+
+
 HEAD = "### Round 1: clean\n\n### Impact\n\n| | | Why | Where |\n|---|---|---|---|\n"
 ROWS = ["| Complexity | higher | A second list of beds. | beds.py:4, plan.py:9 |",
         "| Irreversible | none | - | - |", "| LLM | none | - | - |",
@@ -102,6 +151,54 @@ def test_an_impact_that_is_not_whole_is_none(body):
     assert pr_export.impact(body) is None
 
 
+@pytest.mark.parametrize(("body", "said"), [
+    ("## Why\r\n\n<!-- say\nwhy -->\n> Stacked on #3.\n\nBeds water **themselves**, `U.S.` too.",
+     "Beds water themselves, U.S. too."),
+    ("Seeds sort\nby name.\n\nMore", "Seeds sort by name."),
+    ("## What\n\n| a |\n|---|\n| b |", ""),
+    ("<h2>Why</h2>\n\nIt accepts `<!--` now.", "It accepts <!-- now."),
+    ("Tax shows. <!-- a note -->", "Tax shows."),
+    ("```\ncode\n```\n\nIt globs `src/**/*.js`.", "It globs src/**/*.js."),
+    ("It reads C:\\Users\\Public\\", "It reads C:\\Users\\Public\\"), ("A &amp; B.", "A & B."),
+    ("![shot](a.png)\n\n<details><summary>Log</summary><p>Old.</p></details>\n\nTax shows.\n- a",
+     "Tax shows."),
+    ("   ```py\n   x = 1\n   ```\n\nTax shows.", "Tax shows."),
+    ("![shot](a.png)[^n]\n\n[^n]: A note.", ""),
+    ("It waits 2<sup>n + 1</sup> s.", "It waits 2^(n + 1) s."),
+    ("It waits 2<sup>n<br>+ 1</sup>, 2<sup>2<sup>k</sup></sup>.", "It waits 2^(n + 1), 2^(2^k)."),
+    ("It waits 2<sup>n<sup>k</sup>[^c] + 1</sup>.\n\n[^c]: Capped.", "It waits 2^(n^k + 1)."),
+    ("<table><tr><td><p>Old.</p></td></tr></table>\n\nTax shows.", "Tax shows."),
+    ("<pre><p>Old build output.</p></pre><p>Tax shows.</p>", "Tax shows."),
+    ("<p>One.\n<p>Two.", "One."),
+    ("<p>Tax shows.<h2>Why</h2><p>More.</p>", "Tax shows."),
+    ("<p>Tax shows.<ul><li>More.</li></ul>", "Tax shows."),
+    ("<p>Tax shows.<hr>More.", "Tax shows."),
+    ("<p><img src='a.png'><h2>Why</h2><p>Tax shows.</p>", "Tax shows."),
+    ("> [!NOTE]\n> Stacked on #3.\n\nTax shows.", "Tax shows."),
+    ("Capped at $50[^cap].<br>Shipping below.\n\n[^cap]: Per order.",
+     "Capped at $50. Shipping below."),
+    ("Tax shows. <!-- " + "a note\n" * 600 + "-->\n\nHidden? No.", "Tax shows."),
+    ("Paid by [transfer][t], m<sup>2</sup>.\n\n" + "| a |\n|---|\n" + "| b |\n" * 700
+     + "\n[t]: https://example.org", "Paid by transfer, m^2."),
+    ("Tax shows.\n\n| a | b |\n|---|---|\n" + "| a | b |\n" * 7000, "Tax shows."),
+    ("", "")])
+def test_a_summary_is_the_descriptions_opening_sentence(body, said):
+    assert pr_export.summary(body) == said
+
+
+def test_the_decisions_are_the_bullets_under_their_heading():
+    body = ("Beds water at dawn.\r\n\r\n```\r\n### Decided without asking\r\n- An example\r\n"
+            "```\r\n\r\n### Decided without asking\r\n\r\n- Kept the old file: `jobs` read it\r\n"
+            "  - only on main\r\nA note.\r\n- \r\n- " + "long " * 80 + "\r\n#12 is prose\r\n"
+            "- Named it\r\n\r\n## Testing\r\n\r\n- Ran it")
+    assert pr_export.decided(body) == [
+        "Kept the old file: `jobs` read it", "only on main", "long " * 59 + "long…", "Named it"]
+    many = "### Decided without asking\n\n" + "".join(f"- Choice {n}\n" for n in range(12))
+    assert pr_export.decided(many) == [f"Choice {n}" for n in range(10)] + [
+        "2 more in its description"]
+    assert pr_export.decided("Beds water at dawn.\n\n- Not a decision") == []
+
+
 def test_the_screenshots_ci_moved_largest_first():
     table = "| shot | changed |\n|---|---|\n"
     assert pr_export.moved(
@@ -120,6 +217,8 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
     assert pr_titles.fetch_pr("Example-Org/garden", 1) == {
         "title": "Bed", "state": "OPEN", "draft": False}
     assert pr_titles.fetch_pr("example-org/garden", 2) is None  # not listed: unknown, not missing
+    with pytest.raises(AssertionError, match="asked GitHub"):  # a repository it has nothing of
+        pr_titles.fetch_pr("elsewhere/shed", 1)
     assert bucket.copied == ["github_prs.csv"]  # the other file, twice its size, is not needed
     bucket.export.look_up(REFS)
     assert bucket.copied == ["github_prs.csv", "activity.csv"]  # and neither is copied twice
@@ -128,48 +227,40 @@ def test_a_panes_pr_links_take_their_titles_from_it(bucket, monkeypatch):
         pr_titles.fetch_pr("example-org/garden", 1)
 
 
-def test_a_pr_the_export_rules_out_is_missing_once_the_board_has_read_it(bucket, monkeypatch):
-    """A bare #N put on the pane's repository though it was another's (Export.ruled_out)."""
-    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
-    named = pr_export.when("2026-01-01T00:00:00Z") - 1  # before the newest it lists opened
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, named) is None  # not read yet
-    assert pr_titles.fetch_pr("example-org/garden", 1, None, named)["title"] == "Bed"
-    bucket.export.look_up(REFS)
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, named) == {
-        "title": None, "state": "MISSING"}
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, named + 2) is None  # maybe new
-    assert pr_titles.fetch_pr("example-org/garden", 1, None, named)["title"] == "Bed"
-    # A lagging folder's export only guesses (another repository's newest is nearer): no proof.
-    bucket.export.source, bucket.export.newest["example-org/orchard"] = "~/export", (4, "")
-    assert bucket.export.ruled_out("example-org/garden", 3, named + 2)
-    assert pr_titles.fetch_pr("example-org/garden", 3, None, named + 2) is None
-
-
-def test_a_folder_being_written_rules_out_nothing(tmp_path, monkeypatch):
-    """Read while its writer has put #5 down but not yet #3: #3 is late, not missing."""
-    row = ROW.splitlines()[1]
-    (tmp_path / "activity.csv").write_text(EVENTS)
-    prs = tmp_path / "github_prs.csv"
-    prs.write_text(ROW + row.replace(",1,", ",5,").replace("/pull/1,", "/pull/5,") + "\n")
-    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(tmp_path))
+def test_an_export_never_read_sends_no_title_to_github(bucket, monkeypatch, tmp_path):
+    """An outage proves no repository absent from the export."""
+    def no(*_, **__): raise AssertionError("asked GitHub")
+    def lapsed(*_, **__): raise ValueError("Reauthentication is needed")
+    monkeypatch.setattr(pr_titles, "run_gh", no)
+    monkeypatch.setattr(type(bucket), "get", lapsed)
+    monkeypatch.setattr(pr_export, "shared", lambda: Export(tmp_path / "unread"))
+    assert pr_titles.fetch_pr("elsewhere/shed", 1) is None
+    folder = tmp_path / "local"
+    folder.mkdir()
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", str(folder))
     export = Export(tmp_path / "copy")
     monkeypatch.setattr(pr_export, "shared", lambda: export)
-    export.look_up(REFS)
-    assert export.ruled_out("example-org/garden", 3)  # the board may hide it
-    assert pr_titles.fetch_pr("example-org/garden", 3, None, 1.0) is None
-    with prs.open("a") as rows:
-        rows.write(row.replace(",1,", ",3,").replace("/pull/1,", "/pull/3,") + "\n")
-    assert pr_titles.fetch_pr("example-org/garden", 3, None, 1.0)["title"] == "Bed"
+    (folder / "github_prs.csv").write_text(ROW)
+    (folder / "activity.csv").write_text(EVENTS)
+    assert export.title("example-org/garden", 1)["state"] == "OPEN"
+    # Read while it is rewritten: cut anywhere, the last stands.
+    for cut in ("", "pr_url,pr_num\n", ROW[:ROW.rindex(",1,0,") + 4] + "\n", ROW[:-1]):
+        (folder / "github_prs.csv").write_text(cut)
+        assert export.title("example-org/garden", 1)["state"] == "OPEN"
+        with pytest.raises(ValueError, match=r"lacks columns|cut short|mid-row"):  # the board too
+            export.look_up(REFS)
+    (folder / "github_prs.csv").write_text(ROW.partition("\n")[0] + "\n")  # none at all, truly
+    with pytest.raises(AssertionError, match="asked GitHub"):
+        pr_titles.fetch_pr("elsewhere/shed", 1)
 
 
-def test_the_board_and_the_titles_must_have_read_the_same_file(bucket, monkeypatch):
-    monkeypatch.setattr(pr_export, "shared", lambda: bucket.export)
-    named = pr_export.when("2026-01-01T00:00:00Z") - 1
-    bucket.export.look_up(REFS)
-    bucket.export._titles = ([(0.0, "older")], {})  # their last good read was another file
-    def unreadable(_folder): raise ValueError("a malformed row")
-    monkeypatch.setattr(pr_export, "_titles", unreadable)
-    assert pr_titles.fetch_pr("example-org/garden", 2, None, named) is None
+def test_a_file_cut_as_it_is_opened_stays_cut_though_its_name_is_replaced(tmp_path):
+    (cut := tmp_path / "github_prs.csv").write_text(ROW[:-1])
+    (whole := tmp_path / "whole.csv").write_text(ROW)
+    with cut.open(newline="", encoding="utf-8") as rows:
+        whole.replace(cut)  # the exporter renames the finished file over it
+        with pytest.raises(ValueError, match="mid-row"):
+            list(pr_export._prs(rows))
 
 
 def test_a_half_written_export_keeps_the_titles_it_had(bucket, monkeypatch):
@@ -200,6 +291,10 @@ def test_a_daemon_with_no_login_shows_the_copy_there_is(bucket, monkeypatch, cap
     assert started.prs["example-org/garden", 1]["title"] == "Bed" and started.failed
     assert started.at == 1767225600.0  # its real age
     assert len(caplog.records) == 2  # once for each file, not at each look
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://another-bucket")
+    with pytest.raises(OSError, match="Reauthentication"):  # nor one bucket's copy for another's
+        Export(tmp_path / "copy", old=True).look_up(REFS)
+    monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://a-bucket/some/folder/")
     with pytest.raises(OSError, match="Reauthentication"):  # a report takes no old copy for new
         Export(tmp_path / "copy").look_up(REFS)
     monkeypatch.setattr(type(bucket), "get", up)
@@ -223,18 +318,37 @@ def test_a_bucket_that_refuses_is_not_asked_again_at_once(monkeypatch, tmp_path)
     assert len(asked) == 1
 
 
-def test_a_bucket_rules_out_a_number_named_before_its_repositorys_newest_opened(bucket):
-    """#1 opened at NEW is listed and #2 isn't: named before then, it is no PR of garden. With
-    no time, #2 past #1 may be new; a folder's file proves nothing by its time."""
+def test_a_number_the_export_passed_is_ruled_out(bucket):
+    """#1 is garden's newest: a number at or below it that isn't listed is no PR of garden; one
+    past it may be too new for the export, whatever another repository's newest is."""
     bucket.export.look_up(REFS)
-    new, garden = pr_export.when("2026-01-01T00:00:00Z"), "example-org/garden"
-    assert bucket.export.ruled_out(garden, 2, since=new - 1)
-    assert not bucket.export.ruled_out(garden, 2, since=new + 1)
+    garden = "example-org/garden"
+    bucket.export.newest["example-org/orchard"] = 3
+    assert bucket.export.ruled_out(garden, 1)
     assert not bucket.export.ruled_out(garden, 2)
-    bucket.export.source = "~/export"
-    assert not bucket.export.ruled_out(garden, 2, since=new - 1)
-    bucket.export.source, bucket.export.newest["example-org/orchard"] = "gs://b", (4, "")
-    bucket.export.newest[garden] = (1, "2026-01-0")  # half a date: the numbers decide
-    assert bucket.export.ruled_out(garden, 3, since=new + 1)  # nearer orchard's #4
-    bucket.export.newest[garden] = (1, "2026-01-01T00:00:00Z")  # a date overrides that guess
-    assert not bucket.export.ruled_out(garden, 3, since=new + 1)
+    assert not bucket.export.ruled_out("example-org/unknown", 1)
+
+
+def test_a_number_the_export_passed_is_missing_once_the_board_has_read_that_file(bucket,
+                                                                                 monkeypatch):
+    """A bare #N put on the pane's repository though it was another's: no link for it."""
+    garden = "example-org/garden"
+    assert bucket.export.title(garden, 2) is None  # the board has not read it yet
+    bucket.export.look_up(REFS)
+    bucket.export.newest[garden] = 3
+    assert bucket.export.title(garden, 2) == {"title": None, "state": "MISSING"}
+    assert bucket.export.title(garden, 4) is None  # maybe too new for the export
+    assert bucket.export.title(garden, 1)["title"] == "Bed"
+    bucket.export._titles = ([(0.0, "older")], {})  # their last good read was another file
+    def unreadable(_folder): raise ValueError("a malformed row")
+    monkeypatch.setattr(pr_export, "_titles", unreadable)
+    assert bucket.export.title(garden, 2) is None
+
+
+@pytest.mark.parametrize(("text", "found"), [
+    ("**[P2] Water the new bed**\n\nIt dries out by noon.",
+     {"level": "P2", "title": "Water the new bed", "text": "It dries out by noon."}),
+    ("**[P3] Label the rows**", {"level": "P3", "title": "Label the rows", "text": ""}),
+    ("Looks good to me.", None), ("**[P9] Not a level**\n\nwhy", None), ("**[P1] **", None)])
+def test_a_finding_is_a_comment_headed_by_its_level(text, found):
+    assert pr_export.finding(text) == found
