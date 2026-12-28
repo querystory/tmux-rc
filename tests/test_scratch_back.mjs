@@ -175,9 +175,13 @@ test(`${engine}: leaving a scratch page returns to where it was opened`, { skip:
       await page.context().close();
     });
     await t.test("a page over the PR board pauses its refresh until it closes", async () => {
-      let board = 0;
-      const page = await open("#view=prs", (p) => p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] })));
+      let board = 0, loaded;
+      const page = await open("#view=prs", async (p) => {
+        loaded = p.waitForResponse((r) => new URL(r.url()).pathname === "/api/prs"); // the board's first answer, so none is still out
+        await p.route("**/api/pins", (route) => route.fulfill({ json: [{ name: "checkout-variants", href: "checkout-variants/", title: "Checkout", icon: "" }] }));
+      });
       page.on("request", (r) => { if (new URL(r.url()).pathname === "/api/prs") board++; });
+      await (await loaded).finished(); await page.evaluate(() => new Promise(requestAnimationFrame));
       await pin(page); await frame(page).waitFor();
       const before = board;
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange"))); // the board's own cue to ask again
