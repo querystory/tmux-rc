@@ -487,7 +487,10 @@ class Session:
         if not self.dive or not isinstance(steps, list) or not (steps or noted) or not all(
                 isinstance(s, dict) for s in steps):
             return {"status": "rejected", "reason": "malformed call"}
-        rec["detail"] = ", ".join(str(s.get("do"))[:12] for s in steps[:dives.STEPS])
+        kinds = UI_TOOL["parameters"]["properties"]["steps"]["items"]["properties"]["do"]["enum"]
+        # This leaves the machine: a kind of step, never words given for one.
+        rec["detail"] = ", ".join(k if (k := s.get("do")) in kinds else "?"
+                                  for s in steps[:dives.STEPS])
         return {**await self.dive.run(steps), **noted}
 
     def _hints(self):

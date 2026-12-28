@@ -610,7 +610,8 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps(monkeypa
         if ran[2:]:  # why can quote the user, and the audit leaves this machine
             return {"status": "stopped", "reason": 'They said: "hunter2"'}
         return {"status": "ok"}
-    monkeypatch.setattr(L, "_audit", lambda _, action, **k: audited.append((action, k["outcome"])))
+    monkeypatch.setattr(L, "_audit", lambda _, action, **k: audited.append(
+        (action, k["outcome"], k["detail"])))
     made.flag, made.run = flag, run
 
     async def go():
@@ -621,13 +622,13 @@ def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps(monkeypa
         assert (await s.ui({"steps": [], "problem": " "}, {}))["status"] == "rejected"
         # A step may type a password, so its arguments stay out of what telemetry may export.
         worker = asyncio.create_task(s.execute())
-        s.work.put_nowait(("delegation-1", [{**call("c1", {
-            "steps": [{"do": "type", "ref": 1, "text": "hunter2"}]}), "name": "ui"}]))
+        steps = [{"do": "type", "ref": 1, "text": "hunter2"}, {"do": "hunter2"}]
+        s.work.put_nowait(("delegation-1", [{**call("c1", {"steps": steps}), "name": "ui"}]))
         await asyncio.wait_for(s.ws.continued.wait(), 1)
         await stop(worker)
         assert "[ui]" in s.meter._transcript()
         assert "hunter2" not in s.meter._transcript()
-        assert audited == [("live_ui", "stopped")]
+        assert audited == [("live_ui", "stopped", "type, ?")]
     asyncio.run(go())
     assert flags == ["the export is broken"] * 2
     assert ran[:2] == [[], [{"do": "back"}]]
