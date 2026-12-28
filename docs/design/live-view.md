@@ -260,9 +260,9 @@ every thread. A worker thread cures only the first, so it is worked out in a pro
 own. Caching its past buckets instead would be faster, but one long window outgrows any modest
 cache. What the daemon holds once it has listed the panes is left out of later collections.
 
-What is left is the watcher, which looks at every pane every tick. An unchanged pane should
-cost it a capture and little else, so what it reads from the last few hundred screens is
-kept; a screen over 64 KB is read afresh each time.
+What is left is the watcher. What it reads from a screen it captures (a side panel, the
+viewport, the fingerprint) is kept for the last few hundred screens, so one that has not
+changed costs little past the capture; a screen over 64 KB is read afresh.
 
 ## Rejected alternatives
 
