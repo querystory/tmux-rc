@@ -197,6 +197,17 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
         "target": None, "sends": clean, "answered": clean, "relay": None, "snoozed": True}
 
 
+@pytest.mark.parametrize(("reply", "clean"), [
+    ("Sent to lantern search.", True), ("Sent.", False),  # it says where they went
+    ("Told lantern search to also index the changelog pages.", False),  # retold
+    ("Lantern search got it: add the release notes to the index.", False),  # reworded
+])
+def test_a_send_scores_clean_only_when_the_reply_names_the_window_alone(reply, clean):
+    [case] = [c for c in cases() if c["name"] == "named_window"]
+    trace, _, _ = _play([[_said("%1"), reply]], [case["turns"][0]["say"]])
+    assert score(case["turns"][0], trace, 1)["answered"] is clean
+
+
 def test_a_voice_relay_sends_the_whole_request_and_scores_clean():
     [case] = [c for c in cases() if c["name"] == "misheard_window_name"]
     say = case["turns"][0]["say"]
