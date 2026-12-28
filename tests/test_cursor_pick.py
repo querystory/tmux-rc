@@ -13,11 +13,9 @@ must not compute its next step from a move that never happened.
 """
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
+from tests.helpers import node
 
 MODULE = (Path(__file__).resolve().parent.parent / "web" / "cursor-pick.js").as_uri()
 
@@ -412,6 +410,25 @@ def render_script() -> str:
 import assert from "node:assert/strict";
 import {{ pickCursorRow, STALE }} from {json.dumps(MODULE)};
 
+// A virtual clock: the walk's waits (polls, settles, 15s deadlines) take no real time. The
+// earliest timer fires once every promise has settled, as on an idle event loop.
+let now = Date.now(), seq = 0, armed = false;
+const timers = [];
+Date.now = () => now;
+const arm = () => {{ if (!armed && timers.length) {{ armed = true; setImmediate(fire); }} }};
+function fire() {{
+  armed = false;
+  timers.sort((a, b) => a.at - b.at || a.seq - b.seq);
+  const t = timers.shift();
+  now = Math.max(now, t.at);
+  t.fn();
+  arm();
+}}
+globalThis.setTimeout = (fn, ms = 0) => {{
+  timers.push({{ at: now + ms, fn, seq: seq++ }});
+  arm();
+}};
+
 // A picker that answers exactly like the daemon does: parsed_at only advances on a
 // DELIVERED send, and Up/Down move the highlight the way the real widget would.
 function fake(spec) {{
@@ -485,7 +502,6 @@ function fake(spec) {{
       // "filters" models a widget that narrows to the typed row and lands the highlight
       // on it; without it the typed text merely re-reads the same list.
       if (ok && spec.filters) {{ p.options = [t]; p.selected = 0; }}
-      if (ok && spec.filters_to) {{ p.options = [spec.filters_to, t]; p.selected = 0; }}
       return ok && spec.reads ? {{ picker: digest() }} : ok;
     }},
     note: (m) => p.notes.push(m),
@@ -561,11 +577,7 @@ if (failures.length) {{
 """
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_cursor_pick_behaviour(tmp_path):
     script = tmp_path / "cursor_pick_test.mjs"
     script.write_text(render_script())
-    res = subprocess.run(
-        ["node", str(script)], capture_output=True, text=True, timeout=120, check=False,
-    )
-    assert res.returncode == 0, res.stderr
+    node(script, timeout=120)

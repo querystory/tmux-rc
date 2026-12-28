@@ -6,6 +6,7 @@ tool call may touch a real terminal — the context builder and the reject paths
 
 import asyncio
 import dataclasses
+import json
 import logging
 import subprocess
 import threading
@@ -405,25 +406,41 @@ def test_open_pane_by_name_offers_candidates_rather_than_guess(
     assert [m["pane_id"] for m in ws.sent] == candidates
 
 
+class _Taps(_WS):
+    """The browser: taps Send (`ok`) or Cancel on each card it is shown."""
+
+    def __init__(self, meter, *, ok):
+        super().__init__()
+        self.meter, self.ok = meter, ok
+
+    async def send_json(self, obj):
+        await super().send_json(obj)
+        if obj["type"] == "propose":
+            client = _ScriptedWS([{"action": "approve", "id": obj["id"], "ok": self.ok},
+                                  {"action": "stop"}])
+            await L._forward_client(client, None, self.meter)
+
+
+@pytest.fixture
+def cards(monkeypatch):
+    """No card parked by another test, and a pane process for a card to bind to."""
+    L._parked.clear()
+    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
+    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
+    yield
+    L._parked.clear()
+
+
 @pytest.mark.parametrize("ok", [True, False])
 def test_text_session_runs_a_pane_action_only_once_the_user_approves(monkeypatch, ok):
     """In a text session a pane-changing call is proposed, not run: it types only on the
     user's Send, and Cancel answers the model that the user declined. Both are audited."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0], text=True)
-
-    class Tap(_WS):  # the browser: taps Send or Cancel on the card it is shown
-        async def send_json(self, obj):
-            await super().send_json(obj)
-            if obj["type"] == "propose":
-                client = _ScriptedWS([{"action": "approve", "id": obj["id"], "ok": ok},
-                                      {"action": "stop"}])
-                await L._forward_client(client, None, meter)
-
     typed, audits, bound = [], [], []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: (typed.append(a), bound.append(k)))
     monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
     monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: audits.append({**k, "pane": a[1]}))
-    ws, session = Tap(), _Session()
+    ws, session = _Taps(meter, ok=ok), _Session()
     fc = _FC(args={"pane_id": "%1", "text": "rebase onto main"})
     _run(L._handle_tool_call(ws, session, fc, _Watcher(), meter))
 
@@ -452,22 +469,11 @@ def test_text_session_runs_a_pane_action_only_once_the_user_approves(monkeypatch
     ("type_in_pane", {"text": "ls", "press_enter": "no"}, {}),  # _dispatch refuses it
     ("type_in_pane", {"text": "  "}, {}),
 ])
-def test_a_card_draws_only_a_call_that_would_run(monkeypatch, name, args, drawn):
+def test_a_card_draws_only_a_call_that_would_run(monkeypatch, name, args, drawn, cards):
     """A card draws an action's parts (keycap, quoted text) only for a call _dispatch would
     run; one it refuses keeps the sentence, so it never looks like a real keystroke."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0], text=True)
-
-    class Tap(_WS):
-        async def send_json(self, obj):
-            await super().send_json(obj)
-            if obj["type"] == "propose":
-                client = _ScriptedWS([{"action": "approve", "id": obj["id"], "ok": False},
-                                      {"action": "stop"}])
-                await L._forward_client(client, None, meter)
-
-    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
-    ws, session = Tap(), _Session()
+    ws, session = _Taps(meter, ok=False), _Session()
     session.request = "press escape"  # asked, where unasked keys are refused before a card
     fc = _FC(name=name, args={"pane_id": "%1", **args})
 
@@ -483,7 +489,7 @@ def test_a_card_draws_only_a_call_that_would_run(monkeypatch, name, args, drawn)
 
 
 @pytest.mark.parametrize("viewing", [True, False])
-def test_card_waiting_unseen_pushes_once(monkeypatch, viewing):
+def test_card_waiting_unseen_pushes_once(monkeypatch, viewing, cards):
     """A card the user isn't looking at (sheet minimized, page hidden) pushes "Chat needs
     you" once it has waited a moment; one in view stays quiet. Either way the push stops
     with the answer, so a card notifies at most once, retrying one the push queue was too
@@ -509,8 +515,6 @@ def test_card_waiting_unseen_pushes_once(monkeypatch, viewing):
 
     monkeypatch.setattr(L, "_NUDGE_TICK", 0.01)
     monkeypatch.setattr(L.push, "SETTLE_SECONDS", 0.03)
-    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
     _run(L._handle_tool_call(Answer(), _Session(), _FC(args={"pane_id": "%1", "text": "ls"}),
                              _Watcher(), meter))
     assert pushed == ([] if viewing else ["Send to work · claude in dev: ls"] * 2)
@@ -537,8 +541,7 @@ def _chat(session="chat"):
 _UNANSWERED = object()
 
 
-async def _drop_while_proposed(monkeypatch, session="chat", *, answer=_UNANSWERED,
-                               how="cancel"):
+async def _drop_while_proposed(session="chat", *, answer=_UNANSWERED, how="cancel"):
     """Propose a type_in_pane, then drop the connection before anything ran: before any
     answer, or with `answer` in hand, `how`: the call cancelled with its "decided" in flight,
     that send raising, or ("race") cancelled before the answer it was just given wakes it.
@@ -557,7 +560,6 @@ async def _drop_while_proposed(monkeypatch, session="chat", *, answer=_UNANSWERE
                     raise ConnectionError
                 await asyncio.Event().wait()  # the socket died under it
 
-    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
     ws = Shown()
     call = asyncio.create_task(L._handle_tool_call(
         ws, _Session(), _FC(args={"pane_id": "%1", "text": "rebase"}), _Watcher(), meter))
@@ -571,28 +573,22 @@ async def _drop_while_proposed(monkeypatch, session="chat", *, answer=_UNANSWERE
 
 @pytest.mark.parametrize("drop", [None, "cancel", "raise"])
 @pytest.mark.parametrize("ok", [True, False])
-def test_a_card_survives_its_connection_dropping(monkeypatch, ok, drop):
+def test_a_card_survives_its_connection_dropping(monkeypatch, ok, drop, cards):
     """A phone drops the socket on every lock: the card stays up, so the same chat
     reconnecting can still Send it, bound to the pane process it showed, or Cancel it,
     even when a tap or its answer was lost in a drop, and over a second drop. It runs
     once: a resent tap is told the answer again."""
-    L._parked.clear()
     typed, audits, refreshes = [], [], []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append((a, k)))
     monkeypatch.setattr(L, "_background", lambda task: (refreshes.append(task), task.cancel()))
     monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: audits.append(k))
 
     async def go():
-        proposal = await _drop_while_proposed(
-            monkeypatch, **({"answer": True, "how": drop} if drop else {}))
+        proposal = await _drop_while_proposed(**({"answer": True, "how": drop} if drop else {}))
         assert audits[-1]["consent"] == "parked"
 
-        class Drops(_ScriptedWS):
-            async def send_json(self, obj):
-                raise ConnectionError  # this socket died too
-
         with pytest.raises(ConnectionError):
-            await L._forward_client(Drops([{"action": "approve", "id": proposal, "ok": ok}]),
+            await L._forward_client(_DeadWS([{"action": "approve", "id": proposal, "ok": ok}]),
                                     _Session(), _chat())
         assert [k[2] for k in L._parked] == [proposal]
         tap = {"action": "approve", "id": proposal, "ok": ok}
@@ -612,16 +608,14 @@ def test_a_card_survives_its_connection_dropping(monkeypatch, ok, drop):
     assert refreshes == []  # no update tells the new model of an action it never took
 
 
-def test_a_reconnected_send_that_is_held_says_so(monkeypatch):
+def test_a_reconnected_send_that_is_held_says_so(monkeypatch, cards):
     """The model that could explain a hold went with the old connection: the phone that
     tapped Send is told that nothing was sent."""
-    L._parked.clear()
     typed = []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
 
     async def go():
-        proposal = await _drop_while_proposed(monkeypatch)
+        proposal = await _drop_while_proposed()
         monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
         ws = _ScriptedWS([{"action": "approve", "id": proposal, "ok": True}, {"action": "stop"}])
         await L._forward_client(ws, _Session(), _chat())
@@ -635,16 +629,14 @@ def test_a_reconnected_send_that_is_held_says_so(monkeypatch):
 
 
 @pytest.mark.parametrize("how", ["cancel", "race"])
-def test_a_superseded_card_stays_superseded_over_a_drop(monkeypatch, how):
+def test_a_superseded_card_stays_superseded_over_a_drop(monkeypatch, how, cards):
     """A new message answered the card, and its "decided" died with the socket: a later
     Send is told so, and never runs what the user moved on from."""
-    L._parked.clear()
     typed = []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
 
     async def go():
-        proposal = await _drop_while_proposed(monkeypatch, answer=None, how=how)
+        proposal = await _drop_while_proposed(answer=None, how=how)
         ws = _ScriptedWS([{"action": "approve", "id": proposal, "ok": True}, {"action": "stop"}])
         await L._forward_client(ws, _Session(), _chat())
         return proposal, ws
@@ -657,7 +649,7 @@ def test_a_superseded_card_stays_superseded_over_a_drop(monkeypatch, how):
 @pytest.mark.parametrize(
     "back", [None, "shown", "hidden", "shown, dropped", "expired", "tapped", "undelivered",
              "taken over", "shown, taken over", "tapped, parked"])
-def test_a_card_parked_by_a_drop_still_pushes(monkeypatch, back):
+def test_a_card_parked_by_a_drop_still_pushes(monkeypatch, back, cards):
     """Locking the phone drops the socket, the moment a push matters most: the parked card
     counts as out of view and still pushes once, on the wait it began with, even over a
     reconnect that stays hidden, or one that takes over a half-open socket still holding
@@ -665,14 +657,11 @@ def test_a_card_parked_by_a_drop_still_pushes(monkeypatch, back):
     showed it drops in turn, or is taken over hidden, the wait starts over. A card the
     user tapped, parked only because its "decided" died with the socket (on its own
     connection or a reconnect), is answered: no push. Nor does one the phone never received."""
-    L._parked.clear()
     pushed = []
     monkeypatch.setattr(L, "_chats", {})
     monkeypatch.setattr(L, "_NUDGE_TICK", 0.01)
     monkeypatch.setattr(L.push, "SETTLE_SECONDS", 0.2)
     monkeypatch.setattr(L, "PARKED_SECONDS", 0.02 if back == "expired" else 60)
-    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
     meter = _chat()
     meter.push = SimpleNamespace(chat=lambda card, text: pushed.append(text) or True)  # queued
 
@@ -701,13 +690,8 @@ def test_a_card_parked_by_a_drop_still_pushes(monkeypatch, back):
         L._disconnect(meter)
         if back == "tapped, parked":  # Send on a reconnect whose socket died before "decided"
             tap = {"action": "approve", "id": ws.sent[0]["id"], "ok": True}
-
-            class Dead(_ScriptedWS):
-                async def send_json(self, obj):
-                    raise ConnectionError  # this socket died too
-
             with pytest.raises(ConnectionError):
-                await L._forward_client(Dead([tap]), _Session(), _chat())
+                await L._forward_client(_DeadWS([tap]), _Session(), _chat())
         await asyncio.sleep(0.15)
         if back in {"shown", "hidden", "shown, dropped", "shown, taken over"}:
             again = _chat()  # the same chat reconnects, its view in the handshake
@@ -723,16 +707,13 @@ def test_a_card_parked_by_a_drop_still_pushes(monkeypatch, back):
                      "shown, taken over", "tapped, parked"}
     assert pushed == ([] if quiet else ["Send to work · claude in dev: ls"])
     assert L._parked == {} if back == "expired" else len(L._parked) == 1
-    L._parked.clear()
 
 
-def test_a_reconnected_phone_learns_what_became_of_its_untapped_cards(monkeypatch):
+def test_a_reconnected_phone_learns_what_became_of_its_untapped_cards(monkeypatch, cards):
     """Sync settles the cards answered meanwhile (one a new message superseded, its
     "decided" lost in a drop) and the ones the daemon no longer has, and leaves the ones
     still waiting, parked or live, open. Each parked card a new message claims is recorded
     before any is sent, so a socket dying mid-way loses none."""
-    L._parked.clear()
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
 
     class Drops(_ScriptedWS):
         async def send_json(self, obj):
@@ -740,11 +721,11 @@ def test_a_reconnected_phone_learns_what_became_of_its_untapped_cards(monkeypatc
                 raise ConnectionError  # this socket died on the first answer
 
     async def go():
-        first, second, waiting = [await _drop_while_proposed(monkeypatch) for _ in range(3)]
+        first, second, waiting = [await _drop_while_proposed() for _ in range(3)]
         with pytest.raises(ConnectionError):
             await L._forward_client(Drops([{"action": "text", "text": "never mind"}]),
                                     _TypedSession(), _chat())
-        await _drop_while_proposed(monkeypatch)  # parked after the new message
+        await _drop_while_proposed()  # parked after the new message
         meter = _chat()
         meter.approvals["live"] = asyncio.get_running_loop().create_future()
         later = next(k[2] for k in L._parked)
@@ -756,17 +737,14 @@ def test_a_reconnected_phone_learns_what_became_of_its_untapped_cards(monkeypatc
     ws, first, second, waiting = _run(go())
     superseded = [{"type": "decided", "id": p, "ok": None} for p in (first, second, waiting)]
     assert ws.sent == [*superseded, {"type": "expired", "id": "restarted"}]
-    L._parked.clear()
 
 
-def test_a_parked_card_expires_for_real(monkeypatch):
+def test_a_parked_card_expires_for_real(monkeypatch, cards):
     """Another chat's card, one parked past PARKED_SECONDS, or one lost to a restart is
     answered "expired"; a new message supersedes the chat's parked cards."""
-    L._parked.clear()
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
 
     async def go():
-        other, stale, current = [await _drop_while_proposed(monkeypatch, s)
+        other, stale, current = [await _drop_while_proposed(s)
                                  for s in ("other", "chat", "chat")]
         key = next(k for k in L._parked if k[2] == stale)
         L._parked[key] = (L._parked[key][0] - L.PARKED_SECONDS - 1, *L._parked[key][1:])
@@ -782,21 +760,17 @@ def test_a_parked_card_expires_for_real(monkeypatch):
     assert ws.sent[:4] == [*({"type": "expired", "id": p} for p in (other, stale, "restarted")),
                            {"type": "decided", "id": current, "ok": None}]
     assert [k[1] for k in L._parked] == ["other"]
-    L._parked.clear()
 
 
 @pytest.mark.parametrize("fresh", [False, True])
-def test_a_reconnect_takes_the_cards_of_the_connection_it_replaces(monkeypatch, fresh):
+def test_a_reconnect_takes_the_cards_of_the_connection_it_replaces(monkeypatch, fresh, cards):
     """The phone saw its socket die and reconnected, but the daemon still holds the old,
     half-open one until its ping timeout: the new connection takes the old one's cards,
     parked by the time it can read a frame, so its sync leaves them open and a Send runs
     them, rather than "expired" while the old one parks them for nobody. A new chat (an
     earlier one ended offline) expires them instead, even the ones still parking."""
-    L._parked.clear()
     typed = []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
-    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
 
     shown = asyncio.Event()
 
@@ -834,43 +808,27 @@ def test_a_reconnect_takes_the_cards_of_the_connection_it_replaces(monkeypatch, 
     assert L._parked == {} and L._chats == {}
 
 
-def test_approval_is_refused_when_the_pane_had_no_process_to_bind(monkeypatch):
+def test_approval_is_refused_when_the_pane_had_no_process_to_bind(monkeypatch, cards):
     """A failed pid lookup must not approve an unguarded send: it binds to "", which no
     live pane matches, so send_keys's identity check refuses it."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0], text=True)
-
-    class Approve(_WS):
-        async def send_json(self, obj):
-            await super().send_json(obj)
-            if obj["type"] == "propose":
-                meter.approvals[obj["id"]].set_result(True)
-
     bound = []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: bound.append(k))
     monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: None)
-    monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: None)
-    _run(L._handle_tool_call(Approve(), _Session(), _FC(args={"pane_id": "%1", "text": "x"}),
-                             _Watcher(), meter))
+    _run(L._handle_tool_call(_Taps(meter, ok=True), _Session(),
+                             _FC(args={"pane_id": "%1", "text": "x"}), _Watcher(), meter))
     assert bound == [{"expected_pid": ""}]
 
 
-def test_proposal_says_when_approving_will_not_press_enter(monkeypatch):
+def test_proposal_says_when_approving_will_not_press_enter(monkeypatch, cards):
     meter = L._Meter("s1", "tester", P._DEFAULT[0], text=True)
-
-    class Cancel(_WS):
-        async def send_json(self, obj):
-            await super().send_json(obj)
-            if obj["type"] == "propose":
-                meter.approvals[obj["id"]].set_result(False)
-
     audits = []
     monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: audits.append(k))
-    monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
     class Titled(_Watcher):  # an unnamed window, whose list label is a bare tmux address
         def digest(self):
             return [{**super().digest()[0], "title": "Prevent leaks", "label": "misc-1:3"}]
 
-    ws = Cancel()
+    ws = _Taps(meter, ok=False)
     fc = _FC(args={"pane_id": "%1", "text": "draft", "press_enter": False})
     _run(L._handle_tool_call(ws, _Session(), fc, Titled(), meter))
     assert ws.sent[0]["text"] == "Type (no Enter) into Prevent leaks · claude in dev: draft"
@@ -1053,10 +1011,32 @@ class _ScriptedWS(_WS):
 _SILENT = object()
 
 
+class _DeadWS(_ScriptedWS):
+    """A socket that died under its first answer."""
+
+    async def send_json(self, obj):
+        raise ConnectionError
+
+
 async def _park(*args, **kwargs):
     # Stand in for the receiver/context-updater: run until cancelled, so the finally's
     # cancel() actually produces a CancelledError for the drain to absorb.
     await asyncio.Event().wait()
+
+
+def _run_session(monkeypatch, ws, *connects, meter=None, receiver=_park):
+    """One whole session over scripted connects, with no backoff to wait out; leaves how
+    many connects it made in ws.connects. The timeout is for a runner that would hang here."""
+    hold, client = L._hold, _FakeClient(connects)
+    monkeypatch.setattr(L, "_receiver", receiver)
+    monkeypatch.setattr(L, "_context_updater", _park)
+    monkeypatch.setattr(L, "_hold", lambda ws, _, m: hold(ws, 0.01, m))
+    monkeypatch.setattr(L.live_providers, "connect", client.connect)
+    try:
+        _run(asyncio.wait_for(
+            L._run_session(ws, _Watcher(), meter or L._Meter("s", "a", P._DEFAULT[0])), 5))
+    finally:
+        ws.connects = client.attempts
 
 
 def _statuses(ws):
@@ -1066,16 +1046,10 @@ def _statuses(ws):
 def test_run_session_clean_stop_absorbs_cancellation(monkeypatch):
     # THE regression: a client "stop" ends the session without _run_session raising —
     # the side-task CancelledError is drained, not leaked.
-    monkeypatch.setattr(L, "_receiver", _park)
-    monkeypatch.setattr(L, "_context_updater", _park)
-    client = _FakeClient([_Connect(_Session())])
-    monkeypatch.setattr(L.live_providers, "connect", client.connect)
-
     ws = _ScriptedWS([{"action": "stop"}])
-    # must not raise
-    _run(L._run_session(ws, _Watcher(), L._Meter("s", "a", P._DEFAULT[0])))
+    _run_session(monkeypatch, ws, _Connect(_Session()))  # must not raise
 
-    assert client.attempts == 1  # clean stop → no reconnect
+    assert ws.connects == 1  # clean stop → no reconnect
     assert _statuses(ws)[-1:] == ["listening"] or "listening" in _statuses(ws)
 
 
@@ -1095,17 +1069,13 @@ def test_text_session_sends_typed_turns_as_user_turns(monkeypatch):
         async def send_context(self, text):
             raise AssertionError("a typed turn is not ambient context")
 
-    monkeypatch.setattr(L, "_receiver", _park)
-    monkeypatch.setattr(L, "_context_updater", _park)
     session = Typed()
-    client = _FakeClient([_Connect(session)])
-    monkeypatch.setattr(L.live_providers, "connect", client.connect)
     ws = _ScriptedWS([{"action": "text", "text": "  find my codex session "},
                       {"action": "text", "text": " "},
                       {"action": "text", "text": "x" * (L.TYPED_TURN_CHARS + 1)},
                       {"action": "stop"}])
     meter = L._Meter("s", "a", P._DEFAULT[0], text=True)
-    _run(L._run_session(ws, _Watcher(), meter))
+    _run_session(monkeypatch, ws, _Connect(session), meter=meter)
 
     assert session.texts == ["find my codex session"]
     assert {"type": "transcript", "role": "user", "text": "find my codex session",
@@ -1117,20 +1087,11 @@ def test_text_session_sends_typed_turns_as_user_turns(monkeypatch):
 def test_run_session_reconnects_once_after_a_drop(monkeypatch):
     # A first connect that errors before the session is up reconnects exactly once,
     # then the second connect runs to a clean stop.
-    monkeypatch.setattr(L, "_receiver", _park)
-    monkeypatch.setattr(L, "_context_updater", _park)
-    hold = L._hold
-    monkeypatch.setattr(L, "_hold", lambda ws, _, m: hold(ws, 0.01, m))  # collapse the backoff
-    client = _FakeClient([
-        _Connect(_Session(), boom=RuntimeError("gemini drop")),
-        _Connect(_Session()),
-    ])
-    monkeypatch.setattr(L.live_providers, "connect", client.connect)
-
     ws = _ScriptedWS([_SILENT, {"action": "stop"}])  # silent through the backoff, then stop
-    _run(L._run_session(ws, _Watcher(), L._Meter("s", "a", P._DEFAULT[0])))
+    _run_session(monkeypatch, ws, _Connect(_Session(), boom=RuntimeError("gemini drop")),
+                 _Connect(_Session()))
 
-    assert client.attempts == 2  # exactly one reconnect
+    assert ws.connects == 2  # exactly one reconnect
     assert _statuses(ws).count("reconnecting") == 1
 
 
@@ -1148,22 +1109,12 @@ def test_run_session_reconnects_when_the_provider_stream_ends(monkeypatch):
             return  # first connection: the provider's event stream just stopped
         await asyncio.Event().wait()  # second: a healthy session, until the client stops
 
-    monkeypatch.setattr(L, "_receiver", receiver)
-    monkeypatch.setattr(L, "_context_updater", _park)
-    hold = L._hold
-    monkeypatch.setattr(L, "_hold", lambda ws, _, m: hold(ws, 0.01, m))  # collapse the backoff
-    client = _FakeClient([_Connect(_Session()), _Connect(_Session())])
-    monkeypatch.setattr(L.live_providers, "connect", client.connect)
-
     # A browser that says nothing at all until it finally stops: the EOF has to be noticed
-    # without its help. wait_for so a runner that goes back to awaiting only the pump fails
-    # here instead of hanging the suite.
+    # without its help. A runner that goes back to awaiting only the pump times out here.
     ws = _ScriptedWS([_SILENT, _SILENT, {"action": "stop"}])
-    _run(asyncio.wait_for(
-        L._run_session(ws, _Watcher(), L._Meter("s", "a", P._DEFAULT[0])), 5
-    ))
+    _run_session(monkeypatch, ws, _Connect(_Session()), _Connect(_Session()), receiver=receiver)
 
-    assert client.attempts == 2  # the dead connection was noticed and replaced
+    assert ws.connects == 2  # the dead connection was noticed and replaced
     assert _statuses(ws).count("reconnecting") == 1
 
 
@@ -1174,20 +1125,11 @@ def test_run_session_websocket_disconnect_does_not_reconnect(monkeypatch, caplog
     # nothing to reconnect to, so no second connect attempt is made. A tab closing or
     # sleeping (1005) or a restart (1012) is logged at INFO; an abnormal close still warns.
     caplog.set_level(logging.INFO, logger=L.logger.name)
-    monkeypatch.setattr(L, "_receiver", _park)
-    monkeypatch.setattr(L, "_context_updater", _park)
-    client = _FakeClient([_Connect(_Session())])
-    monkeypatch.setattr(L.live_providers, "connect", client.connect)
-
     ws = _ScriptedWS([L.WebSocketDisconnect(code=code)])
-    try:
-        _run(L._run_session(ws, _Watcher(), L._Meter("s", "a", P._DEFAULT[0])))
-        raised = False
-    except L.WebSocketDisconnect:
-        raised = True
+    with pytest.raises(L.WebSocketDisconnect):  # surfaces, not swallowed as a reconnectable drop
+        _run_session(monkeypatch, ws, _Connect(_Session()))
 
-    assert raised  # the disconnect surfaces, not swallowed as a reconnectable drop
-    assert client.attempts == 1
+    assert ws.connects == 1
     assert [r.levelno for r in caplog.records if "ended in error" in r.message] == [level]
 
 
@@ -1395,12 +1337,6 @@ def _forwarding(monkeypatch, *, ok, text=True, images=((("image/png", b"PNG")),)
     meter.keep_images(list(images))
     events, audits = [], []
 
-    class Tap(_WS):
-        async def send_json(self, obj):
-            await super().send_json(obj)
-            if obj["type"] == "propose":
-                meter.approvals[obj["id"]].set_result(ok)
-
     async def attach(pane_id, pid, data, mime, caption, _watcher):
         events.append(("attach", pane_id, pid, data, mime, caption))
         return "/tmp/x.png", "path"
@@ -1409,7 +1345,7 @@ def _forwarding(monkeypatch, *, ok, text=True, images=((("image/png", b"PNG")),)
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: events.append(("keys", a, k)))
     monkeypatch.setattr(L.tmux, "pane_pid", lambda pane: "4242")
     monkeypatch.setattr(L.telemetry, "audit", lambda *a, **k: audits.append(k))
-    return meter, Tap(), events, audits
+    return meter, _Taps(meter, ok=ok), events, audits
 
 
 def _forward(meter, ws, **args):
@@ -1580,7 +1516,7 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     _run(L._receiver(_WS(), Session(), _Watcher(), meter))
     assert typed[3][0] == "%1"
     refused = session.responses[1][1]
-    assert refused["status"] == "rejected" and "its own request" in refused["reason"]
+    assert refused["status"] == "rejected" and "whether to send it" in refused["reason"]
     assert {"type": "transcript", "role": "note",
             "text": "Not sent to shell: one window per request"} in ws.sent
     resume = _FC("resume_session", {"session_id": "s-1"})  # opens a window, typing nothing
@@ -1589,40 +1525,496 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     assert L._other_pane(text, 1, _FC(args={"pane_id": "%2", "text": "x"})) is None
 
 
+def test_a_refused_send_stays_refused_past_the_users_protest(monkeypatch):
+    """A refused send once went to the second window seconds later: the user's "why?" started
+    a new request, which reset the limit. The refused words stay held from that window,
+    and an aside in a later request that reaches it
+    frees them no more; new words to that window, and the held words to the first one, still
+    go, and so do they to that window once the user asks for it there and the model marks the
+    send confirmed, even after a queued duplicate from the refused request. Delivered, they
+    are free again."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def turn(said, *sends):
+        meter.answered = True  # the model's last turn ended
+        _run(L._transcript(ws, meter, "user", said))
+        for pane, text, *sure in sends:
+            args = {"pane_id": pane, "text": text, **({"confirmed": True} if sure else {})}
+            _run(L._handle_tool_call(ws, session, _FC(args=args), _Watcher(), meter))
+
+    turn("tell the kettle to boil", ("%1", "boil the water"), ("%2", "Paint the fence"))
+    turn("why?", ("%2", "Paint the fence"))
+    turn("now ask the painter", ("%2", "which colour?"), ("%2", "Paint the fence"))
+    turn("fine, the kettle then", ("%1", "Paint the fence"))
+    meter.answered = True
+    _run(L._transcript(ws, meter, "user", "no, tell the painter that"))
+    late = _FC(args={"pane_id": "%2", "text": "Paint the fence"})  # the first request's, queued
+    _run(L._handle_tool_call(ws, session, late, _Watcher(), meter, 1))
+    sure = _FC(args={"pane_id": "%2", "text": "Paint the fence", "confirmed": True})
+    _run(L._handle_tool_call(ws, session, sure, _Watcher(), meter))  # the answer's own call
+    turn("again", ("%2", "Paint the fence"))
+    for task in list(L._tasks):
+        task.cancel()
+    assert [t for t in typed if t[1] not in ("Enter", "C-m")] == [
+        ("%1", "boil the water"), ("%2", "which colour?"), ("%1", "Paint the fence"),
+        ("%2", "Paint the fence"), ("%2", "Paint the fence")]
+
+
 def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
     """Voice types at once into the window on screen or one idle a minute, but a send to a
     window idle for hours that the session has not reached is refused, with no card, so the
-    model asks the user aloud: every call there is refused until they speak (an Enter after
-    the refused text too, however fresh the window looks by then), and the next send after
-    their yes goes hands-free."""
+    model asks the user aloud: every call there is refused until their yes (an Enter after
+    the refused text too, however fresh the window looks by then, or open on their screen),
+    and the next send the model marks as confirmed goes hands-free. Their speaking alone
+    opens nothing: a protest once counted as a yes, and a late caption of the refused request
+    is none for its own calls. A confirmed answer ahead of its caption is told to come
+    again, and a yes to one refused text is none to another."""
     class Idle(_Watcher):
-        def __init__(self, idle):
+        def __init__(self, idle, active=False):
             super().__init__()
-            self.idle = idle
+            self.idle, self.active = idle, active
 
         def digest(self):
-            return [{**d, "idle_seconds": self.idle} if d["pane_id"] == "%2" else d
-                    for d in super().digest()]
+            return [{**d, "idle_seconds": self.idle, "tmux_active": self.active}
+                    if d["pane_id"] == "%2" else d for d in super().digest()]
 
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     shell = _FC(args={"pane_id": " %2 ", "text": "ls"})  # as sent, spaces and all
-    assert not L._stale(meter, shell, Idle(60))
-    assert not L._stale(meter, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))  # ACTIVE
+    assert not L._stale(meter, 1, shell, Idle(60))
+    assert not L._stale(meter, 1, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))
     text = L._Meter("s1", "tester", P._DEFAULT[0], text=True)  # typed: every send has a card
-    assert not L._stale(text, shell, Idle(7200))
+    assert not L._stale(text, 1, shell, Idle(7200))
     typed, ws, session = [], _WS(), _Session()
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
     enter = _FC("press_key", {"pane_id": "%2", "key": "Enter"})
-    for fc, idle in ((shell, 7200), (enter, 5)):  # output since makes it fresh: still held
-        _run(L._handle_tool_call(ws, session, fc, Idle(idle), meter))
-    _run(L._transcript(ws, meter, "user", "yes, there"))
-    _run(L._handle_tool_call(ws, session, shell, Idle(7200), meter))
-    refused, held, sent = (p for _, p in session.responses)
-    assert refused["status"] == held["status"] == "rejected"
-    assert refused["reason"].startswith("idle 2h; confirm with the user first")
+    sure = _FC(args={**shell.args, "confirmed": True})
+    date = _FC(args={"pane_id": "%2", "text": "date"})
+    for fc, watcher in ((shell, Idle(7200)), (enter, Idle(5)), (enter, Idle(5, active=True)),
+                        (date, Idle(7200))):
+        _run(L._handle_tool_call(ws, session, fc, watcher, meter))  # request 1
+    meter.answered = True  # the model asked; its answer's call lands before its caption
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))  # request 2
+    _run(L._transcript(ws, meter, "user", "check the shell"))  # request 1's caption, late
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter, 1))
+    _run(L._transcript(ws, meter, "user", "why?"))
+    assert L._stale(meter, 2, shell, Idle(7200))  # a protest: not marked as a yes
+    pwd = _FC(args={"pane_id": "%2", "text": "pwd"})
+    assert L._stale(meter, 2, pwd, Idle(7200, active=True))  # opened since: still their yes
+    _run(L._handle_tool_call(ws, session, shell, Idle(7200, active=True), meter))
+    _run(L._handle_tool_call(ws, session, sure, Idle(7200), meter))
+    _run(L._handle_tool_call(ws, session, enter, Idle(7200), meter))  # date's is still held
+    _run(L._handle_tool_call(ws, session, date, Idle(7200), meter))  # ls's yes is not date's
+    refused, held, opened, other, early, late, old, sent, entered, unasked = (
+        p for _, p in session.responses)
+    assert other == late == old == unasked == refused and early != refused
+    assert held == opened and held["reason"].startswith("a text this request")
+    assert entered == L._KEY_WAITS  # date's hold, after ls went: held for it, not idle
+    assert refused["reason"].startswith("idle 2h when first asked; confirm with the user first")
+    assert "confirmed true" in refused["reason"]
+    assert early["reason"].startswith("their yes is not heard yet")
     assert sent["status"] == "sent" and typed == [("%2", "ls", True, True)]
     assert not any(m["type"] == "propose" for m in ws.sent)
+
+
+def test_a_yes_to_a_replacement_frees_only_it(monkeypatch):
+    """At a long-idle window the user turns down what was refused and asks for something else:
+    the replacement goes once confirmed (its call may beat its caption), each refused text
+    stays held on its own, exactly as typed, and keys there wait while any is held, so an
+    Enter cannot submit what is already at the prompt."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}), Idle(),
+                                 meter))
+        return session.responses[-1][1]["status"]
+
+    for text in ("cat README.md", "cat readme.md", "cat 'a  b'"):
+        assert send(text=text) == "rejected"
+    meter.answered = True  # the model asked; the user's answer is the next request
+    assert send(text="pwd", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "no, just pwd"))
+    assert send(text="pwd", confirmed=True) == "sent"
+    assert send(text="cat README.md", press_enter=False) == "rejected"
+    assert send("press_key", key="Enter") == "rejected"
+    assert send(text="cat readme.md", confirmed=True) == "sent"
+    assert send(text="cat 'a b'") == "sent"  # never refused
+    assert send(text="cat README.md") == send(text="cat 'a  b'") == "rejected"
+    assert send(text="cat 'a  b'", press_enter=False, confirmed=True) == "sent"
+    assert send("press_key", key="Enter") == "rejected"  # cat README.md is still held
+    for task in list(L._tasks):
+        task.cancel()
+    assert [t[1] for t in typed if t[1] not in ("Enter", "C-m")] == [
+        "pwd", "cat readme.md", "cat 'a b'", "cat 'a  b'"]
+
+
+def test_a_confirmed_key_goes_but_not_behind_its_refused_text(monkeypatch):
+    """A key refused at a long-idle window goes once confirmed after the user's yes, even
+    after an unmarked retry in the same request; a key behind texts refused in its own
+    request waits, however marked, until each of them goes, a confirmed retry that beat its
+    caption included. A text first refused in the answer's request needs its own yes."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
+    ws, session, typed = _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    meter = None
+
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}), Idle(),
+                                 meter))
+        return session.responses[-1][1]["status"]
+
+    def turn(said=None):  # the model's turn over, then the user's words, if any yet
+        meter.answered = True
+        if said:
+            _run(L._transcript(ws, meter, "user", said))
+
+    enter = {"name": "press_key", "key": "Enter", "confirmed": True}
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    assert send("press_key", key="Escape") == "rejected"
+    turn("yes, that one")
+    assert send("press_key", key="Escape") == "rejected"
+    assert send("press_key", key="Escape", confirmed=True) == "sent"
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    assert send(text="date") == "rejected"
+    turn("yes, that one")
+    assert send(text="date", press_enter=False) == send(text="ls") == "rejected"
+    assert send(text="ls", confirmed=True) == "rejected"  # new here: it needs its own yes
+    assert send(text="pwd", confirmed=True, press_enter=False) == "sent"  # the window's yes
+    assert send(**enter) == "rejected"  # behind date and ls
+    turn()  # ls's answer, its confirmed call ahead of its caption; date's was heard
+    assert send(text="ls", press_enter=False, confirmed=True) == "rejected"  # not heard yet
+    assert send(**enter) == "rejected"  # behind ls
+    turn("yes, ls too")
+    assert send(text="date", press_enter=False) == send(text="ls") == "rejected"
+    assert send(text="ls", press_enter=False, confirmed=True) == "sent"
+    assert send(**enter) == "rejected"  # behind date, still
+    assert send(text="date", press_enter=False, confirmed=True) == "sent"
+    assert send(**enter) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["Escape", "pwd", "ls", "date", "Enter"]
+
+
+def test_a_refused_requests_enter_never_submits_a_later_draft(monkeypatch):
+    """A text refused in one request and delivered as a draft in the next, on the user's yes,
+    stays a draft: the first request's queued Enter and queued copy of the text are still
+    refused, the next one's Enter goes. A lone Enter refused at a long-idle window stays so."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    watcher = _Watcher()
+
+    def send(request, pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 watcher, meter, request))
+        return session.responses[-1][1]["status"]
+
+    assert send(1, "%1", text="boil") == "sent"
+    assert send(1, "%2", text="date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes, but leave it unsent"))
+    assert send(2, "%2", text="date", press_enter=False, confirmed=True) == "sent"
+    meter.reached.pop(1)  # aged out: the one-window limit no longer stops the Enter
+    assert send(1, "%2", "press_key", key="Enter") == "rejected"
+    assert send(1, "%2", text="date") == "rejected"
+    assert send(2, "%2", "press_key", key="Enter") == "sent"
+    meter, watcher = L._Meter("s", "a", P._DEFAULT[0]), Idle()
+    assert send(1, "%2", "press_key", key="Enter") == "rejected"
+    _run(L._transcript(ws, meter, "user", "no, draft a date there"))
+    assert send(2, "%2", text="date", press_enter=False, confirmed=True) == "sent"
+    assert send(1, "%2", "press_key", key="Enter") == "rejected"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == [("%1", "boil"), ("%2", "date"), ("%2", "Enter"), ("%2", "date")]
+
+
+def test_only_a_later_request_confirms_and_refusals_never_age_out(monkeypatch):
+    """An older request still running (GPT-Live's ids carry no order) cannot confirm what a
+    newer one had refused; and refusals at many other panes do not free the Enter queued
+    behind a misquoted relay, which would submit an unrelated draft."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    assert send("zeta", "%2", text="pwd", press_enter=False) == "sent"
+    assert send("beta", "%1", text="boil") == "sent"
+    assert send("beta", "%2", text="date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes, water the ferns"))
+    assert send("zeta", "%2", text="date", confirmed=True) == "rejected"
+    assert send("alpha", "%2", text="date", confirmed=True) == "sent"
+    relay = "From the assistant: prune the roses"  # a label #1107 refuses
+    assert send("last", "%2", text=relay) == "rejected"
+    assert send("last", "%2", text="ls", press_enter=False) == "sent"
+    for n in range(L.REQUESTS_KEPT + 2):
+        assert send("last", f"%{n + 10}", text="hi") == "rejected"
+    assert send("last", "%2", "press_key", key="Enter") == "rejected"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["pwd", "boil", "date", "ls"]
+
+
+def test_a_slow_older_request_does_not_reopen_a_finished_one(monkeypatch):
+    """An older request delivering another confirmed text after a later one leaves the
+    refused request in between done: its queued copy must not go out unconfirmed."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, text, **args):
+        _run(L._handle_tool_call(ws, session, _FC("type_in_pane", {
+            "pane_id": "%2", "text": text, **args}), _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    for request in ("first", "older", "refused", "yes"):  # the order of their handoffs
+        meter.nth(request)
+    meter.reached.update(first="%1", refused="%1")
+    assert send("first", "pwd") == send("refused", "date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes, both"))
+    assert send("yes", "date", confirmed=True) == "sent"
+    assert send("older", "pwd", confirmed=True) == "sent"
+    del meter.reached["refused"]  # aged out (REQUESTS_KEPT)
+    assert send("refused", "date") == "rejected"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["date", "pwd"]
+
+
+def test_a_yes_told_to_retry_still_goes_after_another_held_text_does(monkeypatch):
+    """A confirmed call told to come again (ahead of its caption) still goes on its retry
+    after a newer request sends a different held text there; the refused request's other,
+    unconfirmed sends there stay done, a draft sent at a long-idle window on the user's yes
+    included."""
+    class Idle(_Watcher):
+        def digest(self):
+            return [{**d, "idle_seconds": 7200} if d["pane_id"] == "%2" else d
+                    for d in super().digest()]
+
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    watcher = _Watcher()
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, text, **args):
+        _run(L._handle_tool_call(ws, session, _FC("type_in_pane", {
+            "pane_id": "%2", "text": text, **args}), watcher, meter, request))
+        return session.responses[-1][1]["status"]
+
+    for request in ("first", "date", "ls"):  # the order of their handoffs
+        meter.nth(request)
+    meter.reached["first"] = "%1"
+    assert send("first", "date") == send("first", "ls") == "rejected"
+    assert send("date", "date", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "yes, both"))
+    assert send("ls", "ls", confirmed=True) == "sent"
+    assert send("date", "date", confirmed=True) == "sent"
+    assert send("first", "pwd") == "rejected"
+    meter, watcher = L._Meter("s", "a", P._DEFAULT[0]), Idle()
+    assert send(1, "date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "no, only draft pwd there"))
+    assert send(2, "pwd", press_enter=False, confirmed=True) == "sent"
+    assert send(1, "ls") == "rejected"
+    meter = L._Meter("s", "a", P._DEFAULT[0])  # a replacement, never held, told to retry
+    assert send(1, "date") == "rejected"
+    assert send(2, "pwd", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "pwd instead; fine, date too"))
+    assert send(3, "date", confirmed=True) == "sent"
+    assert send(2, "pwd", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["ls", "date", "pwd", "date", "pwd"]
+
+
+def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
+    """A confirmed Enter from between two refusals answers the first only: the second, made
+    after it, still holds the window's keys."""
+    meter, ws, session, sent = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: sent.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    for request in ("first", "between", "third", "last"):  # the order of their handoffs
+        meter.nth(request)
+    meter.reached.update(first="%1", third="%1")
+    assert send("first", text="pwd") == "rejected"
+    _run(L._transcript(ws, meter, "user", "yes"))
+    assert send("third", text="date") == "rejected"
+    _run(L._transcript(ws, meter, "user", "hmm"))
+    assert send("between", "press_key", key="Enter", confirmed=True) == "rejected"
+    assert not sent
+    assert send("last", "press_key", key="Enter", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+
+
+def test_a_blank_text_refused_holds_no_keys(monkeypatch):
+    """A blank text can never be delivered, so a refusal must not hold it: keys to that
+    window would wait for it for the rest of the session."""
+    meter, ws, session, sent = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: sent.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(request, pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]["status"]
+
+    assert send("first", "%1", text="boil") == "sent"
+    for blank in ("", "  "):
+        assert send("first", "%2", text=blank) == "rejected"
+    assert send("next", "%2", text="date", press_enter=False) == "sent"
+    assert send("next", "%2", "press_key", key="Enter") == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert sent[:2] == ["boil", "date"]
+    assert len(sent) == 3
+
+
+def test_an_enter_behind_a_misquoted_relay_waits(monkeypatch):
+    """A relay refused for its label holds its request's separate keys
+    back, a draft typed meanwhile notwithstanding; its correction types and submits."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1:3]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    _run(L._transcript(ws, meter, "user", "tell the shell to water the ferns"))
+
+    def send(name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    relay = "From the user (via voice): {}"
+    assert send(text="From the assistant: prune the roses", press_enter=False) == "rejected"
+    assert send(text="pwd", press_enter=False) == "sent"
+    assert send("press_key", key="Enter") == "rejected"
+    assert send(text=relay.format("water the ferns")) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == [("pwd", False), (relay.format("water the ferns"), True)]
+
+
+def test_holds_outlast_many_refusals_and_cover_images(monkeypatch):
+    """A held send is never aged out by later refusals, and an image is held by its number
+    and caption as delivered, apart from any text."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+
+    def send(pane, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    assert send("%1", text="boil") == "sent"
+    for n in range(L.REQUESTS_KEPT + 2):
+        assert send("%2", text=f"note {n}") == "rejected"
+    meter.answered = True
+    _run(L._transcript(ws, meter, "user", "why?"))
+    assert send("%2", text="note 0") == "rejected"
+    image = {"pane_id": "%2", "image_number": 1}
+    assert L._said(_FC("send_image_to_pane", image)) == L._said(
+        _FC("send_image_to_pane", {**image, "caption": ""}))  # delivered alike
+    assert L._said(_FC("send_image_to_pane", image))[0] != "image 1 ''"  # not a text
+    for task in list(L._tasks):
+        task.cancel()
+    assert typed == ["boil"]
+
+
+def test_a_picker_that_turns_text_away_still_takes_its_keys(monkeypatch):
+    """A window showing choices turns a message with its Enter away and says to move with
+    keys: those keys go in the same request, as no gate refused the message."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    monkeypatch.setattr(L.push, "typed_held", lambda _w, _p: L.push.PICKS)
+    for args in ({"text": "the second one"}, {"key": "Down"}, {"key": "Enter"}):
+        name = "type_in_pane" if "text" in args else "press_key"
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter))
+    for task in list(L._tasks):
+        task.cancel()
+    assert [r["status"] for _, r in session.responses] == ["rejected", "sent", "sent"]
+    assert typed == ["Down", "Enter"]
+
+
+def test_a_refused_image_waits_for_its_confirmed_yes(monkeypatch):
+    """An image refused for a second window stays held, with no caption or an empty one
+    alike, until a confirmed send after the user's yes delivers it; one that cannot be sent
+    at all holds no key there."""
+    meter, ws, events, _ = _forwarding(monkeypatch, ok=True, text=False)
+    session = _Session()
+
+    def send(pane, name="send_image_to_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": pane, **args}),
+                                 _Watcher(), meter))
+        return session.responses[-1][1]["status"]
+
+    def turn(said):
+        meter.answered = True
+        _run(L._transcript(ws, meter, "user", said))
+
+    assert send("%1", "type_in_pane", text="look at this") == "sent"
+    assert send("%2", image_number=1) == send("%2", image_number=99) == "rejected"
+    turn("why?")
+    assert send("%2", image_number=1, caption="") == send("%2", image_number=99) == "rejected"
+    assert send("%2", "press_key", key="Escape", confirmed=True) == "sent"
+    turn("yes, send it to the shell")
+    assert send("%2", image_number=1, caption="", confirmed=True) == "sent"
+    for task in list(L._tasks):
+        task.cancel()
+    assert [e[:2] for e in events if e[0] == "attach"] == [("attach", "%2")]
+    assert [e[1][:2] for e in events if e[0] == "keys"][-1] == ("%2", "Escape")
+
+
+def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
+    """GPT-Live names each request by its delegation and marks no end to the user's words: a
+    send refused in one delegation goes, confirmed, in a later one after the user speaks,
+    never in its own."""
+    meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[:2]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    send = lambda request, **sure: _run(L._handle_tool_call(  # noqa: E731
+        ws, session, _FC(args={"pane_id": "%2", "text": "Paint the fence", **sure}), _Watcher(),
+        meter, request))
+    _run(L._handle_tool_call(ws, session, _FC(args={"pane_id": "%1", "text": "boil"}),
+                             _Watcher(), meter, "d1"))
+    _run(L._transcript(ws, meter, "user", "tell the painter too"))  # captioned before
+    send("d1")
+    for part in ("yes, ", "the painter"):
+        _run(L._transcript(ws, meter, "user", part))
+    send("d1", confirmed=True)
+    send("d2", confirmed=True)
+    for task in list(L._tasks):
+        task.cancel()
+    assert [t for t in typed if t[1] not in ("Enter", "C-m")] == [
+        ("%1", "boil"), ("%2", "Paint the fence")]
 
 
 def test_a_bare_yes_answers_only_this_conversations_question_in_both_modes():
@@ -1659,17 +2051,20 @@ def test_a_voice_relay_goes_under_the_users_label_with_what_their_words_point_at
 
 def test_a_voice_relay_with_a_reference_waits_for_the_users_yes(monkeypatch):
     """The user decided context of the model's waits for them: a relay with a [...] reference
-    is refused once, to be read to them, and the same text goes once they have spoken."""
+    is held, to be read to them, and goes on the model's confirmed retry after they speak."""
     meter = L._Meter("s1", "tester", P._DEFAULT[0])
     text = "From the user (via voice): merge those [the Snooze and talk-over fixes]"
     call = _FC(args={"pane_id": "%1", "text": text})
     _, ws, session, typed = _dispatch(call, monkeypatch, meter=meter)
     assert not typed and "waits for a yes" in session.responses[0][1]["reason"]
     assert any("Not sent" in m.get("text", "") for m in ws.sent)  # the phone says so
+    meter.answered = True
     _run(L._transcript(_WS(), meter, "user", "yes"))
     for edit in (text.replace("Snooze", "snooze"), text + "\n"):  # not what they heard: held
-        assert not _dispatch(_FC(args={"pane_id": "%1", "text": edit}), monkeypatch, meter=meter)[3]
-    assert _dispatch(call, monkeypatch, meter=meter)[3]
+        yes = _FC(args={"pane_id": "%1", "text": edit, "confirmed": True})
+        assert not _dispatch(yes, monkeypatch, meter=meter)[3]
+    assert not _dispatch(call, monkeypatch, meter=meter)[3]  # not marked confirmed
+    assert _dispatch(_FC(args={**call.args, "confirmed": True}), monkeypatch, meter=meter)[3]
 
 
 def test_captions_keep_arriving_while_a_call_is_answered(monkeypatch):
@@ -1858,3 +2253,67 @@ def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypa
     asyncio.run(main())
     assert not staged.exists()
     assert not sent
+
+
+@pytest.mark.parametrize("agent", ["claude", "codex"])
+def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
+        monkeypatch, tmp_path, agent):
+    """Asked what a window did, Live had only its one-line summary. read_pane gives its screen
+    and its agent's last messages, each apart with its own timestamp (or "unknown" where it
+    has none), read by the transcript reader from a Claude or Codex file, each capped and the
+    newest kept within the bound; a pane without one gives its screen alone. The pane is the
+    asked id exactly, never a window named like it."""
+    monkeypatch.setattr(L.time, "time", lambda: 1767326400.0)  # 2026-01-02T04:00:00Z
+    log = tmp_path / "t.jsonl"
+    def entry(i):  # turn i, spoken at 03:i0 and, for an agent, once more at 03:i5
+        who = "user" if i % 2 == 0 else "assistant"
+        text = "w" * 2000 + f" end of turn {i}"
+        def record(minute, said):
+            if agent == "codex":
+                kind = "user_message" if who == "user" else "agent_message"
+                return {"timestamp": f"2026-01-02T03:{minute:02d}:{minute:02d}.5Z",
+                        "type": "event_msg",
+                        "payload": {"type": kind, "message": said}}
+            return {"type": who, "timestamp": f"2026-01-02T03:{minute:02d}:{minute:02d}.5Z",
+                    "origin": {"kind": "human"}, "message": {"role": who, "content":
+                    said if who == "user" else [{"type": "text", "text": said}]}}
+        said = [record(i * 4, text)] + ([record(i * 4 + 2, f"and again {i}")] if who ==
+                                        "assistant" else [])
+        return "\n".join(map(json.dumps, said))
+    undated = {"type": "user", "timestamp": "2026-01-02T03:59:00", "origin": {"kind": "human"},
+               "message": {"role": "user", "content": "the undated one"}}  # no offset
+    log.write_text("\n".join([*map(entry, range(12)), json.dumps(undated)]) + "\n")
+    other = tmp_path / "o.jsonl"  # a window named like the asked one's id, listed first
+    other.write_text(json.dumps({"type": "user", "origin": {"kind": "human"},
+                                 "message": {"role": "user", "content": "not this one"}}) + "\n")
+    def pane(pid, name):
+        return L.tmux.Pane(session="w", window_index="1", window_name=name, pane_index="0",
+                           id=pid, current_command="claude", title="")
+    panes = [pane("%3", "%1"), pane("%1", "api"), pane("%2", "docs")]
+    monkeypatch.setattr(L.tmux, "list_panes", lambda: panes)
+    monkeypatch.setattr(L.transcript, "_path",
+                        lambda p, _screen: {"%1": log, "%3": other}.get(p.id))
+    session = _Session()
+    _run(L._handle_tool_call(_WS(), session, _FC("read_pane", {"pane_id": "%1"}), _Watcher(),
+                             L._Meter("s", "a", P._DEFAULT[0])))
+    got = session.responses[0][1]
+    said = got["conversation"]
+    assert got["status"] == "ok" and got["screen"] == "one\ntwo\nthree"
+    assert "not this one" not in json.dumps(got)
+    assert got["now"] == "2026-01-02T04:00:00.000000+00:00"
+    # Each message apart, with its own time: the newest that fit (four capped turns and their
+    # short follow-ups, then an undated message, kept with its time unknown), in order.
+    assert said[-1] == {"who": "user", "text": "the undated one", "at": "unknown"}
+    assert [(t["text"].rsplit(" ", 1)[-1], t["at"]) for t in said[:-1]] == [
+        (str(turn), f"2026-01-02T03:{m:02d}:{m:02d}.5Z")
+        for turn, m in [(7, 28), (7, 30), (8, 32), (9, 36), (9, 38), (10, 40), (11, 44), (11, 46)]]
+    assert all(len(t["text"]) <= L.PANE_TURN_CHARS for t in said)
+    assert len(got["screen"]) + sum(len(t["text"]) for t in said) <= L.SCRATCH_TEXT_CHARS
+    assert [L._stamp(x) for x in ("2026-01-02T03:04:05", "2026-01-02", 1e400, "x")] == [
+        "unknown"] * 4  # no time of day, no offset, or not a date: unknown, its text kept
+    assert L._stamp("2026-01-02 03:04:05+00:00") == "2026-01-02 03:04:05+00:00"
+    assert L._stamp("2026-01-02\ud80003:04:05+00:00") == "unknown"  # a lone surrogate
+    assert L._read_pane({"pane_id": "%2"}, _Watcher(), {})["conversation"] == []
+    monkeypatch.setattr(L.transcript, "turns", lambda *_a, **_k: (_ for _ in ()).throw(TypeError))
+    assert L._read_pane({"pane_id": "%1"}, _Watcher(), {})["conversation"] == []  # damaged
+    assert L._read_pane({"pane_id": "%9"}, _Watcher(), {})["status"] == "rejected"
