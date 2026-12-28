@@ -1145,19 +1145,25 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // compose() like the pane's footer and a sidebar Reply.
 // Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
 async function findMaker(href) {
-  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
+  viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const frame = viewer.querySelector("iframe");
   const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
   const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
-  if (!viewer.open || $("viewer-out").href !== out) return; // another page opened meanwhile
+  if (!viewer.open || viewer.querySelector("iframe") !== frame) return; // another visit meanwhile, even to the same page
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   viewerIcon = to.icon; paintTab();
-  if (viewer.querySelector("iframe")?.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
+  if (frame.loads > 1 || !to.about) return; // it navigated, or names no pane or no sendable folder
   shotChip(true); useMaker(to);
+}
+// An edit clears a failed send's warning; on screen, it also marks the page Reload's sheet opens the draft on.
+function viewerEdited(own) {
+  own.failed = "";
+  if ($("viewer-form").contains(own.editor)) { text($("viewer-status"), ""); own.page = { href: viewer.querySelector("iframe").src, title: $("viewer-title").textContent }; }
+  paintViewerForm();
 }
 function useMaker(to) {
   const key = viewerKey({ pane_id: to.pane, birth: to.birth });
-  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => { const own = viewerDrafts.get(key); own.failed = ""; if ($("viewer-form").contains(own.editor)) text($("viewer-status"), ""); paintViewerForm(); }, (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
+  if (to.pane && !viewerDrafts.has(key)) viewerDrafts.set(key, new Composer(() => viewerEdited(viewerDrafts.get(key)), (m) => text($("viewer-status"), m), { id: "viewer-reply" }));
   viewerTo = to; text($("viewer-prefix"), to.about); paintViewerForm(); // the line the server opens a send with
   text($("viewer-status"), viewerDrafts.get(key)?.failed || ""); // back from checking the pane
 }
@@ -1204,8 +1210,7 @@ function paintViewerForm() {
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
   $("viewer-quote").hidden = !quote; text($("viewer-quote"), `Quote ${quote}`);
   if (!p) return form.querySelector("#viewer-reply")?.remove(); // no pane found, or it has closed: the chip picks one
-  const value = viewerDrafts.get(viewerKey(p)), { editor } = value;
-  if (frame) value.page = { href: frame.src, title: $("viewer-title").textContent }; // where Reload's sheet opens it
+  const { editor } = viewerDrafts.get(viewerKey(p));
   if (!form.contains(editor)) { form.querySelector("#viewer-reply")?.remove(); $("viewer-send").before(editor); }
   editor.dataset.placeholder = "Message…"; editor.setAttribute("aria-label", `Message ${paneWhere(p)}`); // the chip above names it
   $("viewer-to").href = "#" + formatHash({ pane: p.pane_id }); // the pane it goes to, a tap away

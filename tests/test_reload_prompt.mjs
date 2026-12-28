@@ -198,7 +198,7 @@ test("a draft under a scratch page: its page by title, opened with the draft in 
   assert.equal(await reload(page), "");
 });
 
-test("a scratch draft is its pane's: named by the page last showing it, gone with the pane", opts, async () => {
+test("a scratch draft is its pane's: named by the page it was last typed on, gone with the pane", opts, async () => {
   let closed = false, seq = 0, variants;
   const page = await open(`#view=scratch&open=${VARIANTS}`, { prepare: async (p) => {
     await answer("**/api/state*", async ({ panes }) => {
@@ -212,10 +212,16 @@ test("a scratch draft is its pane's: named by the page last showing it, gone wit
   await page.evaluate((h) => { location.hash = h; }, "view=scratch&open=/scratch/cost-breakdown/");
   await says(page, "#viewer-reply", "use the second"); // the same pane's, so the same box
   await closeViewer(page);
+  assert.equal(await reload(page), `You’ll lose: | ${DRAFT}`); // still the page it was typed on
+  await page.click("#expunge-cancel");
+  await page.evaluate((h) => { location.hash = h; }, "view=scratch&open=/scratch/cost-breakdown/");
+  await says(page, "#viewer-reply", "use the second");
+  await page.locator("#viewer-reply").click(); await page.keyboard.press("End"); await page.keyboard.type(" too"); // typed over there, it is that page's
+  await closeViewer(page);
   const there = "a draft on the scratch page “Monthly cost breakdown”";
   assert.equal(await reload(page), `You’ll lose: | ${there}`);
   await tap(page, there);
-  await says(page, "#viewer-reply", "use the second");
+  await says(page, "#viewer-reply", "use the second too");
   assert.ok(page.url().includes("open=/scratch/cost-breakdown/"));
   await closeViewer(page);
   closed = true;
