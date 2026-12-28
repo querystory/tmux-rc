@@ -224,7 +224,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
         if (provider !== step?.provider) return "";
         // The account shown: the one tapped, else the session's default (what would start today).
         const def = defaultOf(session, provider), mine = signedIn().filter((p) => p.provider === provider);
-        const pick = byDir(picks[provider]) || def || mine[0], held = saving[`${session}\n${provider}`];
+        const pick = mine.find((p) => p.dir === picks[provider]) || def || mine[0], held = saving[`${session}\n${provider}`];
         step.pick = pick.dir;
         return `<label>${title(provider)} account <small class="acct-why">${title(provider)} starts signed in as this account</small></label><div class="acct-pick">`
           + mine.map((p) => `<button type="button" data-provider="${provider}" data-dir="${esc(p.dir)}" aria-pressed="${p === pick}" style="--a:var(--acct-${p.color})" title="${esc(sub(p))}">${dot(p)}<strong>${esc(p.name)}</strong></button>`).join("")
