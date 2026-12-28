@@ -86,29 +86,33 @@ test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", a
   assert.deepEqual(asked, [64, 64, 2]);
 });
 
-test("a pane's PR row shows its lines once an ask that failed is asked again, and none where none are known", async () => {
+test("a pane's PR row shows its lines once a failed ask is asked again on its own, and a lookup that keeps failing backs off", async (t) => {
   globalThis.document ??= { hidden: false, addEventListener() {} };
-  const link = "https://github.com/example-org/shop-api/pull/7", waits = [];
+  t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: 1798000000000 });
+  const link = "https://github.com/example-org/shop-api/pull/7", node = { classList: { add() {} }, querySelectorAll: () => [], querySelector: () => null };
   const pr = { repo: "example-org/shop-api", number: 7, url: link, title: "Retry a payment", state: "wait", size: { code: [12, 3], tests: [40, 0] }, flags: [], shots: [], files: 2, changed: [], areas: [] };
-  let fail = true, markup = "", clock = Date.now();
-  const now = Date.now;
-  Date.now = () => clock;
-  try {
-    const entries = setupPrEntries({ html: (_, said) => { markup = said; }, text() {}, repaint() {},
-      request: async (_, __, wait) => { waits.push(wait); if (fail) throw new Error("timed out"); return { prs: [pr], states: { wait: "In progress" }, complete: true }; } });
-    const settle = () => new Promise((done) => setTimeout(done, 10));
-    entries.at(link); await settle();
-    assert.equal(entries.at(link), null); // a slow machine's answer timed out: a plain row for now
-    fail = false; clock += 5001;
-    entries.at(link); await settle();
-    assert.equal(entries.at(link), pr); // asked again soon, not a minute later
-    assert.ok(waits.every((w) => w > 8000)); // longer than an ordinary request's wait
-    const node = { classList: { add() {} }, querySelectorAll: () => [], querySelector: () => null };
-    entries.paint(node, pr, "list");
-    assert.match(markup, /pr-all"><b class="pr-add">\+52<\/b> <b class="pr-del">−3<\/b>/);
-    entries.paint(node, { ...pr, size: {} }, "list");
-    assert.doesNotMatch(markup, /pr-add|pr-del/);
-  } finally { Date.now = now; }
+  const tick = async (ms) => { t.mock.timers.tick(ms); for (let i = 0; i < 5; i++) await Promise.resolve(); };
+  // A pane whose asks fail `failing` times; its repaint reads the row again, as the app's does.
+  const pane = (failing) => {
+    const seen = { waits: [], markup: "", shown: undefined };
+    const entries = setupPrEntries({ html: (_, said) => { seen.markup = said; }, text() {},
+      repaint: () => { seen.shown = entries.at(link); if (seen.shown) entries.paint(node, seen.shown, "list"); },
+      request: async (_, __, wait) => { seen.waits.push(wait); if (failing-- > 0) throw new Error("timed out"); return { prs: [pr], states: { wait: "In progress" }, complete: true }; } });
+    entries.at(link);
+    return { entries, seen };
+  };
+  const slow = pane(1);
+  await tick(0);
+  assert.equal(slow.seen.shown, null); // a slow machine's answer timed out: a plain row for now
+  await tick(5000); await tick(0); // the scheduled repaint asks again by itself
+  assert.equal(slow.seen.shown, pr);
+  assert.match(slow.seen.markup, /pr-all"><b class="pr-add">\+52<\/b> <b class="pr-del">−3<\/b>/);
+  assert.ok(slow.seen.waits.every((w) => w > 8000)); // longer than an ordinary request's wait
+  slow.entries.paint(node, { ...pr, size: {} }, "list");
+  assert.doesNotMatch(slow.seen.markup, /pr-add|pr-del/);
+  const down = pane(Infinity);
+  for (let i = 0; i < 11; i++) await tick(5000);
+  assert.equal(down.seen.waits.length, 2); // one fast retry, then once a minute
 });
 
 test("a Later reads the simple times people type, and anything else as the next 10pm", () => {

@@ -160,7 +160,8 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const found = new Map((data?.prs || []).map((p) => [p.url.toLowerCase(), p]));
     for (const key of links) {
       const p = found.get(key), full = p && Object.keys(p.size).length ? p : null;
-      known.set(key, { p: full || (data?.complete ? null : known.get(key).p ?? (data ? undefined : null)), until: Date.now() + (data?.complete ? KEPT_MS : FIRST_MS) }); // one that failed, soon again
+      const had = known.get(key), retry = !data?.complete && !(had.failed && !data); // one that failed is asked again soon, once
+      known.set(key, { p: full || (data?.complete ? null : had.p ?? (data ? undefined : null)), until: Date.now() + (retry ? FIRST_MS : KEPT_MS), failed: !data });
     }
     repaint();
     if (!data?.complete) setTimeout(repaint, FIRST_MS);

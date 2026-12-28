@@ -78,7 +78,8 @@ hasn't got, or any with no export set, is the same entry with what its clone alo
 lines, files and their changes ([pr-lines](pr-lines.md)), and no word for what isn't known.
 
 A pane waits for none of this: it shows the link, asks for its own few, and draws the entry when
-they come, at most once a minute for each. Such an ask has everything looked up again only every
+they come, at most once a minute for each; an ask that failed (a busy machine answers past the
+usual wait) is made again once after five seconds. Such an ask has everything looked up again only every
 five minutes, where the page itself does so every half.
 
 ## The session a line leads to
