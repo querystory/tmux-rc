@@ -1132,7 +1132,8 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
             return fc, {"status": "rejected", "reason": "the user is still talking; send later"}
         await asyncio.sleep(0.1)
     seen = meter.seen if meter.saw is None else meter.saw  # a new line may say where it goes
-    if text or len(meter.said) not in seen or said not in [relay.mark(n) for n in seen]:
+    if text or said not in [relay.mark(n) for n in seen] or not seen.issuperset(
+            range(int(said[1:]), len(meter.said) + 1)):  # every line it would quote
         return fc, {"status": "rejected", "reason": (
             "the model's own words under the user's label" if text else
             "said names no line you were shown, or they said more since") + "; give said alone, "

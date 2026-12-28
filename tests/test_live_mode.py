@@ -1744,6 +1744,8 @@ def test_a_voice_relay_types_the_users_lines_from_the_mark_it_names(monkeypatch)
     _, _, session, keys = _dispatch(_FC(args={"pane_id": "%1", "said": "u2"}), monkeypatch,
                                     meter=meter)
     assert not keys
+    meter.saw = frozenset({1, 4})  # shown the ends of a quote but not its middle
+    assert not _dispatch(_FC(args={"pane_id": "%1", "said": "u1"}), monkeypatch, meter=meter)[3]
     meter.saw = None
     meter.seen.clear()  # a seam voice, which sees no lines until refused once
     _, _, session, keys = _dispatch(_FC(args={"pane_id": "%1", "said": "u1"}), monkeypatch,
