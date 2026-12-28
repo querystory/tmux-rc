@@ -37,49 +37,38 @@ def test_system_prompt_is_byte_identical_across_panes_and_hints_move_to_payload(
     assert "Claude Code's review screen" in by_case[5]
 
 
-def test_with_prior_omits_empty_identical_append_only_and_blank_only_frames():
+def test_codex_notes_come_before_the_screen_in_a_labelled_block():
+    calls = []
+    classify(_pane("codex"), "› ", lambda system, payload: calls.append(payload) or {})
+    notes, screen = calls[0].split("]\n\n› ")[0], calls[0].rsplit("\n\n", 1)[-1]
+    assert "[notes on reading this pane, not on its screen:" in notes
+    assert "Reviewing approval request" in notes
+    assert screen == "› "
+
+
+def test_with_prior_sends_the_newest_earlier_frame_whole_unless_unchanged():
     screen = "line 1\nline 2\nline 3"
     assert _with_prior(screen, []) == screen
     assert _with_prior(screen, [screen]) == screen
     assert _with_prior(screen, [screen, screen]) == screen
-    grown = "line 1\nline 2\nline 3\nline 4"
-    assert _with_prior(grown, ["line 1\nline 2", "line 1\nline 2\nline 3"]) == grown
-    assert _with_prior("line 1\nline 2", ["line 1\n   \nline 2"]) == "line 1\nline 2"
-
-
-def test_with_prior_emits_only_removed_or_replaced_lines_for_scrolling_screen():
-    prev = "scrolled off 1\nkept a\nkept b\nstatus: running\nkept c"
-    curr = "kept a\nkept b\nstatus: idle\nkept c\nnew footer"
-    out = _with_prior(curr, [prev])
-    assert out == (
-        "[earlier frame -1 — lines no longer on screen]\n"
-        "scrolled off 1\n"
-        "status: running\n\n"
-        "[current frame — report state for THIS one]\n"
-        f"{curr}"
+    # Scrolled back: the newest frame still vouches for what was live, line for line.
+    live = "\x1e[visible screen]\x1f\n● Working (3s)\n❯ "
+    back = "● Working (3s)\n\x1e[visible screen]\x1f\nolder text"
+    assert _with_prior(back, [live]) == (
+        f"[earlier frame -1]\n{live}\n\n[current frame — report state for THIS one]\n{back}"
     )
 
 
-def test_with_prior_multiple_frames_indexes_and_skips_redundant_frames():
-    frame0 = "old header\nshared 1\nshared 2\nstep 1"
-    frame1 = "shared 1\nshared 2\nstep 2"
-    curr = "shared 1\nshared 2\nstep 3"
-    out = _with_prior(curr, [frame0, frame1])
-    assert out == (
-        "[earlier frame -2 — lines no longer on screen]\n"
-        "old header\n"
-        "step 1\n\n"
-        "[earlier frame -1 — lines no longer on screen]\n"
-        "step 2\n\n"
-        "[current frame — report state for THIS one]\n"
-        f"{curr}"
+def test_with_prior_keeps_only_lines_an_older_frame_lost():
+    frame0 = "old header\n" + "same row\n" * 250 + "step 1"
+    frame1 = "same row\n" * 250 + "step 2"
+    curr = "same row\n" * 250 + "step 3"
+    assert _with_prior(curr, [frame0, frame1]) == (
+        "[earlier frame -2 — lines no longer on screen]\nold header\nstep 1\n\n"
+        f"[earlier frame -1]\n{frame1}\n\n"
+        f"[current frame — report state for THIS one]\n{curr}"
     )
-
-    out_skip = _with_prior(curr, [frame0, curr])
-    assert out_skip == (
-        "[earlier frame -2 — lines no longer on screen]\n"
-        "old header\n"
-        "step 1\n\n"
-        "[current frame — report state for THIS one]\n"
-        f"{curr}"
+    assert _with_prior(curr, [frame0, curr]) == (
+        "[earlier frame -2 — lines no longer on screen]\nold header\nstep 1\n\n"
+        f"[current frame — report state for THIS one]\n{curr}"
     )

@@ -50,8 +50,8 @@ def test_an_added_agent_changes_only_its_own_panes_prompts(monkeypatch):
     backend = " The model shown on screen is its backend, not the host agent.\n"
     report = " Include quill among the allowed tool values and report tool=quill."
     (card, card_payload), (boot, _) = _prompts("quill-cli")
-    assert card == classify.parser_prompt()  # the card's hint rides its payload: one cached prompt
-    assert card_payload.endswith(f"\n\nThis pane runs Quill.{report}{backend.rstrip()}")
+    assert card == classify.parser_prompt()  # its hint rides the payload: one cached prompt
+    assert f"screen:\nThis pane runs Quill.{report}{backend.rstrip()}]\n\n" in card_payload
     # the bootstrap's output has no "tool" to report
     assert boot == f"{classify.bootstrap_prompt()}\nThis pane runs Quill.{backend}"
     assert [_prompts(c) for c in others] == before

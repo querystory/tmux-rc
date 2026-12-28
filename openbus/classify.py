@@ -664,9 +664,9 @@ def _ground_visible_fields(
         evidence = f"{evidence}\n\n{identity_chrome}"
     # With no status chrome, an identity re-read has nothing to read a title from.
     retry = llm_fn(
-        prompt, f"{_parser_context(pane, None, host_tool, visible)}\n\n{evidence}"
-        f"{_auto_mode_trailer(visible) if bad_action else ''}"
-        f"{_pane_hints_trailer(host_tool, text, visible)}",
+        prompt, f"{_parser_context(pane, None, host_tool, visible)}"
+        f"{_pane_hints(host_tool, text, visible)}\n\n{evidence}"
+        f"{_auto_mode_trailer(visible) if bad_action else ''}",
     ) if llm_fn and (bad_action or identity_chrome) else None
     retry = dict(retry) if isinstance(retry, dict) else None
     if retry:
@@ -1041,27 +1041,29 @@ def _with_prior(text: str, prior: list[str]) -> str:
     sees the trajectory. This keeps classification STABLE when content trickles in one
     line at a time (no re-deciding from scratch each frame → no flicker) and gives it
     material to describe what JUST happened. Prompt tokens are cheap, so this is nearly
-    free. The LAST block is the current screen — the one to report state for."""
-    if not prior:
-        return text
+    free. The LAST block is the current screen — the one to report state for.
+    The newest earlier frame goes whole (the scrolled-back rule needs it to vouch for
+    what was live) unless it equals the current one; older frames keep only the lines
+    their successor no longer shows. Split on newlines alone, as splitlines() also
+    breaks on the record separator that opens tmux's markers."""
     frames = [*prior, text]
     blocks: list[str] = []
     for i, prev in enumerate(prior):
-        prev_lines = prev.splitlines()
-        next_lines = frames[i + 1].splitlines()
-        removed = [
-            line
-            for tag, i1, i2, _, _ in difflib.SequenceMatcher(
-                None, prev_lines, next_lines
-            ).get_opcodes()
-            if tag in ("delete", "replace")
-            for line in prev_lines[i1:i2]
-        ]
-        if any(line.strip() for line in removed):
-            delta = "\n".join(removed)
-            blocks.append(
-                f"[earlier frame -{len(prior) - i} — lines no longer on screen]\n{delta}"
-            )
+        old, new = prev.split("\n"), frames[i + 1].split("\n")
+        if i == len(prior) - 1:
+            lines, label = ([] if prev == text else old), ""
+        else:
+            lines, label = [
+                line
+                for tag, i1, i2, _, _ in difflib.SequenceMatcher(
+                    None, old, new, autojunk=False,
+                ).get_opcodes()
+                if tag in ("delete", "replace")
+                for line in old[i1:i2]
+            ], " — lines no longer on screen"
+        if any(line.strip() for line in lines):
+            delta = "\n".join(lines)
+            blocks.append(f"[earlier frame -{len(prior) - i}{label}]\n{delta}")
     if not blocks:
         return text
     blocks.append(f"[current frame — report state for THIS one]\n{text}")
@@ -1374,9 +1376,10 @@ def _ground_fresh(result: dict, text: str, visible: str) -> None:
         result["recent_sessions"] = titles
 
 
-def _pane_hints_trailer(process_tool: str | None, text: str, visible: str) -> str:
-    """The hints only some panes get, sent after the screen rather than appended to the
-    system prompt, so that prompt stays byte-identical across panes for prefix caching."""
+def _pane_hints(process_tool: str | None, text: str, visible: str) -> str:
+    """The notes only some panes get, sent as a labelled block ahead of the screen rather
+    than appended to the system prompt, so that prompt stays byte-identical across panes
+    for prefix caching, and no note reads as text on the screen."""
     parts = [agents.hint(process_tool, report=True)]
     if re.search(
         r"(?im)^\s*(?:Background terminals\s*:|\d+ background terminals? running\b)", text,
@@ -1386,7 +1389,8 @@ def _pane_hints_trailer(process_tool: str | None, text: str, visible: str) -> st
         parts.append(_REVIEW_ANSWERS_HINT)
     if process_tool == "codex":
         parts.append(_CODEX_REVIEW_HINT)
-    return "".join(f"\n\n{p.strip()}" for p in parts if p.strip())
+    notes = "\n\n".join(p.strip() for p in parts if p.strip())
+    return f"\n\n[notes on reading this pane, not on its screen:\n{notes}]" if notes else ""
 
 
 # PLR0913 is suppressed below: each argument is one separate thing the watcher knows of the pane.
@@ -1419,9 +1423,9 @@ def classify(  # noqa: PLR0913
     # Ground truth the model can't hallucinate past: tmux's foreground process for the
     # pane. Anchors tool identity when screen CONTENT mentions agents/models (a server
     # log printing gemini-… lines is not the Gemini CLI).
-    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}\n\n{payload}"
-               f"{_auto_mode_trailer(visible)}"
-               f"{_pane_hints_trailer(process_tool, text, visible)}")
+    payload = (f"{_parser_context(pane, repository, process_tool, visible, known)}"
+               f"{_pane_hints(process_tool, text, visible)}\n\n{payload}"
+               f"{_auto_mode_trailer(visible)}")
     result = None
     prompt = ""
     if llm_fn:
