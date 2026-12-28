@@ -21,9 +21,9 @@ demoTest("the terminal's last line stays in view when the chip bar grows", async
       const polled = route.fetch({ timeout: 0 }).then(async (response) => ({ response, data: await response.json() }));
       const got = await Promise.race([polled, grown.then(() => null)]).catch(() => undefined);
       if (got === undefined) return; // the page closed meanwhile
-      if (!got) { // output above the composer: its seven status rows stay under it
+      if (!got) { // output above the composer: its seven status rows stay under it, blank rows under them
         const rows = last.text.split("\n");
-        return route.fulfill({ json: { ...last, text: [...rows.slice(0, -8), ...Array(30).fill("new row"), ...rows.slice(-8)].join("\n"), frame: "grown" } });
+        return route.fulfill({ json: { ...last, text: [...rows.slice(0, -8), ...Array(30).fill("new row"), ...rows.slice(-8), "   ", ""].join("\n"), frame: "grown" } });
       }
       if (typeof got.data.text === "string") last = got.data;
       await route.fulfill({ response: got.response, json: got.data });
@@ -52,9 +52,9 @@ demoTest("the terminal's last line stays in view when the chip bar grows", async
   await page.waitForFunction((n) => document.getElementById("capture").childElementCount > n, rows);
   await page.evaluate(() => window.release());
   await atTail("grown");
-  // Read further up, a shrink leaves the view where it was.
+  // Read further up, above the input and the rows under it, a shrink leaves the view where it was.
   const first = () => page.evaluate(() => Math.round(document.getElementById("capture").firstElementChild.getBoundingClientRect().top));
-  await page.evaluate(() => { const box = document.getElementById("terminal-scroll"); box.scrollTop = box.scrollHeight - box.clientHeight - 200; });
+  await page.evaluate(() => { const box = document.getElementById("terminal-scroll"); box.scrollTop = box.scrollHeight - box.clientHeight - 600; });
   await page.waitForTimeout(500);
   const before = await first();
   await page.evaluate(() => { document.getElementById("session-chips").style.paddingBottom = "240px"; });
