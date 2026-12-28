@@ -1257,13 +1257,13 @@ label:has([value="auto"]) > .thumb { border-style: dashed; }
    in flight (block's busy), in place of its arrow. */
 .ending { opacity: .55; }
 .ending .badge:is(.running, .waiting, .idle) { position: static; width: auto; height: auto; clip-path: none; }
-:is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending, button[aria-busy="true"])::before { content: ""; display: inline-block; width: .7em; height: .7em; margin-right: .35em; vertical-align: -.05em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
+:is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending, button[aria-busy="true"])::before { content: ""; display: inline-block; width: var(--spin, .7em); height: var(--spin, .7em); margin-right: var(--spin-gap, .35em); vertical-align: -.05em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) { :is(.ending :is(.badge, .sb-open .a, .m), button.picked, .pending, button[aria-busy="true"])::before { animation: logo-spin .8s linear infinite; } }
 /* On iOS this spinner sat unturned, a static "C", inside the list's line-clamped boxes (display:
    -webkit-box). "Summarizing…" is one line, so a waiting line drops the clamp. */
 :is(.row-status, .sb-open p, #side-hover .x).pending { display: block; }
 button.picked:is(:disabled, [aria-disabled="true"]), button[aria-busy="true"] { opacity: 1; }
-button[aria-busy="true"]::before { width: 1.1em; height: 1.1em; margin: 0; } button[aria-busy="true"] svg { display: none; }
+button[aria-busy="true"] { --spin: 1.1em; --spin-gap: 0; } button[aria-busy="true"] svg { display: none; } /* properties: the shared rule's :is() outranks a plain override */
 
 /* Agent accounts (accounts.js): drawn only for a provider with two or more. */
 .acct-dot { display: inline-block; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--a); }

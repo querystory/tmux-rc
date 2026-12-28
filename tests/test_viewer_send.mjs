@@ -8,8 +8,9 @@ const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
 test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
+  let maker = {}, moved, sent;
   try {
-    let maker = {}, moved, sent;
+    const until = async (ready, what) => { for (let i = 0; !ready(); i++) { assert.ok(i < 200, `no ${what} request`); await page.waitForTimeout(50); } };
     const page = await api.open(demo.WIDE, "light", "", undefined, async (page) => {
       await page.route("**/scratch/t/a.html", (route) => route.fulfill({ contentType: "text/html", body: "A page" }));
       await page.route("**/api/scratch/t/pane", async (route) => {
@@ -41,7 +42,7 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
       return document.querySelector("#viewer-move-picker summary").textContent; }, `${p.pane_id}@${p.birth}`);
     assert.notEqual(chip, "Choose a pane");
     assert.match(chip, new RegExp(p.session));
-    while (!moved) await page.waitForTimeout(50); // the save reaches the server
+    await until(() => moved, "save"); // the save reaches the server
     moved();
     await page.waitForFunction(() => !document.getElementById("viewer-to").hidden);
 
@@ -54,10 +55,10 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
     assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById("viewer-send")).opacity), "1"); // spinning, not greyed
     assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector("#viewer-send svg")).display), "none");
     await page.screenshot({ path: process.env.VIEWER_SHOT || "/dev/null", clip: await page.locator("#viewer-form").boundingBox() }).catch(() => {});
-    while (!sent) await page.waitForTimeout(50);
+    await until(() => sent, "send");
     sent();
     await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
     const done = await look();
     assert.equal(done.spin, false); assert.equal(done.label, "Send message");
-  } finally { await api.close(); }
+  } finally { moved?.(); sent?.(); await api.close(); }
 });
