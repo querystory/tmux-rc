@@ -1,6 +1,8 @@
 """The lines a pull request changes (openbus/pr_lines.py), over a real clone and its origin."""
+import shutil
 import subprocess
 import time
+from functools import partial
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -10,22 +12,21 @@ from fastapi import HTTPException
 
 from openbus import pr_lines, server
 from openbus.pr_lines import PrLines
+from tests import helpers
 
 REPO = "example-org/garden"
 LINK = f"https://github.com/{REPO}/pull/"
 
 
-@pytest.fixture
-def garden(tmp_path, monkeypatch):
+@pytest.fixture(scope="module")
+def template(tmp_path_factory):
     """An origin with PR 7 into main, PR 8 stacked on it, PR 9, whose test merge is of an older
-    commit, and PR 6, which moves a file and makes another a folder; and a clone of its main."""
-    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    commit, and PR 6, which moves a file and makes another a folder; and a clone of its main.
+    Built once: each test gets its own copy."""
+    top = tmp_path_factory.mktemp("garden")
+    origin, clone = top / "origin", top / "clone"
     origin.mkdir()
-
-    def git(*args):
-        return subprocess.run(
-            ["git", "-C", str(origin), "-c", "user.name=a", "-c", "user.email=a@b", *args],
-            check=True, capture_output=True, text=True).stdout.strip()
+    git = partial(helpers.git, origin)
 
     def pr(number, base, files):
         git("checkout", "-q", "-B", f"pr{number}", base)
@@ -45,7 +46,7 @@ def garden(tmp_path, monkeypatch):
     (origin / "pot").write_text("clay\n")
     git("add", "-A")
     git("commit", "-q", "-m", "x")
-    subprocess.run(["git", "clone", "-q", str(origin), str(clone)], check=True)
+    git("clone", "-q", ".", clone)
     pr(7, "main", {"bed.py": b"one\n2\n", "é [a].py": b"x\n" * 500, "leaf.png": b"\0\1",
                    "min.js": b"y" * 600, "vast.js": b"z" * 3_000_000})
     pr(8, "pr7", {"top.py": b"top\n"})
@@ -54,6 +55,16 @@ def garden(tmp_path, monkeypatch):
     git("checkout", "-q", "pr9")
     git("commit", "-q", "--allow-empty", "-m", "newer")
     git("update-ref", "refs/pull/9/head", "HEAD")
+    return top
+
+
+@pytest.fixture
+def garden(template, tmp_path, monkeypatch):
+    """A copy of the template for one test: its origin, and the clone that fetches from it."""
+    shutil.copytree(template, tmp_path, symlinks=True, dirs_exist_ok=True)
+    clone = tmp_path / "clone"
+    subprocess.run(["git", "-C", str(clone), "remote", "set-url", "origin",
+                    str(tmp_path / "origin")], check=True)
     monkeypatch.setattr(pr_lines, "github_repository", lambda _path: REPO)
     return [{"key": str(clone / ".git"), "path": str(clone)}]
 
@@ -124,7 +135,7 @@ def test_numbers_go_when_they_can_no_longer_be_known(garden, gone):
 
 def test_no_clone_or_no_fetch_leaves_a_plain_link(garden, monkeypatch):
     assert PrLines().read([{"repo": REPO, "number": 7}], []) == {"pending": False, "prs": {}}
-    monkeypatch.setattr(pr_lines, "_git", lambda *_a, **_k: None)
+    monkeypatch.setattr(pr_lines, "git", lambda *_a, **_k: None)
     assert _read(PrLines(), garden, 7) == {}
 
 

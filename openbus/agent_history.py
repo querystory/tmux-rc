@@ -26,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 # Harnesses whose resume command the daemon will start. resume_argv comes from the
 # index, but it is still data from disk, so argv[0] must be a known agent.
-RESUMABLE = frozenset({"claude", "codex", "omp", "freehand"})
+RESUMABLE = frozenset({"claude", "codex", "omp", "freehand", "agy"})
 
 
 def binary() -> str | None:
@@ -82,12 +82,18 @@ def get(session_id: str, account: str | None = None) -> dict | None:
         **found, "running_unknown": True}
 
 
+# Where each harness's transcript sits in its config dir: the folder above it at a depth.
+_SOURCE = {"claude": ("projects", 2),  # <home>/projects/<p>/<id>.jsonl
+           "codex": ("sessions", 4),  # <home>/sessions/<y>/<m>/<d>/<rollout>
+           # <home>/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl
+           "antigravity": ("antigravity-cli", 5)}
+
+
 def account_of(entry: dict) -> str | None:
-    """The config dir a Claude or Codex session was written in: Claude's is the one of
-    <home>/projects/<p>/<id>.jsonl."""
+    """The config dir a Claude, Codex or agy session was written in."""
+    marker, depth = _SOURCE.get(entry.get("harness"), ("", 0))
     up = Path(entry.get("source") or "/").parents
-    return codex_home(entry) or (str(up[2]) if entry.get("harness") == "claude" and len(up) > 2
-                                 and up[1].name == "projects" else None)
+    return str(up[depth]) if depth and len(up) > depth and up[depth - 1].name == marker else None
 
 
 def scans(config: str) -> bool:
@@ -99,24 +105,42 @@ def scans(config: str) -> bool:
     return path.parent == Path.home() and f"{path.name}-".startswith(".claude-")
 
 
-def codex_home(entry: dict) -> str | None:
-    """The config dir a Codex session was written in: <home>/sessions/<y>/<m>/<d>/<rollout>."""
-    up = Path(entry.get("source") or "/").parents
-    return str(up[4]) if entry.get("harness") == "codex" and len(up) > 4 \
-        and up[3].name == "sessions" else None
-
-
 def get_many(session_ids: list[str]) -> dict[str, dict] | None:
     """get for several sessions, sharing one liveness scan: {session_id: entry}, an
-    unknown id left out; None if agent-history is unavailable or failed."""
+    unknown id left out; None if agent-history is unavailable or failed. Liveness is
+    scanned across every default account, as for live(), and also in each Claude config
+    dir outside them that no default scan sees: an inherited CLAUDE_CONFIG_DIR, and the
+    account a writer not seen running was written in (one a pane chose for itself). A
+    writer is running if any scan finds it so, and has exited only if all say so. One
+    scan cannot vouch for another's account, so a writer an extra scan failed on, or
+    could not check (`running_unknown`), stays unknown rather than a confirmed exit."""
     exe = binary()
     if not exe:
         return None
     if not session_ids:
         return {}
+    env = _every_account()
+    found = _get(exe, session_ids, env)
+    if found is None:
+        return None
+    extras = {os.environ.get("CLAUDE_CONFIG_DIR")} | {
+        account_of(e) for e in found.values()
+        if e.get("harness") == "claude" and not e.get("running")}
+    for extra in sorted(d for d in extras if d and not _default_account(d)):
+        other = _get(exe, session_ids, {**env, "CLAUDE_CONFIG_DIR": extra})
+        for sid in session_ids if other is None else other:
+            e, mine = (other or {}).get(sid), found.get(sid)
+            if e and (e.get("running") or mine is None):
+                found[sid] = e
+            elif mine and not mine.get("running") and (e is None or e.get("running_unknown")):
+                found[sid] = {**mine, "running_unknown": True}
+    return found
+
+
+def _get(exe: str, session_ids: list[str], env: dict[str, str]) -> dict[str, dict] | None:
     try:  # exit 1 only means some id was unknown; the rest are still printed
         out = subprocess.run([exe, "get", *session_ids], capture_output=True, text=True,
-                             timeout=_TIMEOUT, check=False)
+                             timeout=_TIMEOUT, check=False, env=env)
         found = [json.loads(line) for line in out.stdout.splitlines() if line]
     except (subprocess.SubprocessError, OSError, ValueError):
         return None
@@ -124,6 +148,12 @@ def get_many(session_ids: list[str]) -> dict[str, dict] | None:
         logger.warning("agent-history get exited %d: %s", out.returncode, out.stderr.strip())
         return None
     return {e["session_id"]: e for e in found if isinstance(e, dict) and "session_id" in e}
+
+
+def _default_account(path: str) -> bool:
+    """Whether the binary's default scan (~/.claude and each ~/.claude-<name>) covers path."""
+    p, home = Path(path).expanduser().resolve(), Path.home().resolve()
+    return p.parent == home and (p.name == ".claude" or p.name.startswith(".claude-"))
 
 
 def indexed(session_ids: list[str]) -> dict[str, dict]:
@@ -148,6 +178,12 @@ def reconcile(codex_home: str | None = None, claude_home: str | None = None) -> 
                                 **({"CLAUDE_CONFIG_DIR": claude_home} if claude_home else {})})
         except (subprocess.SubprocessError, OSError):
             pass
+
+
+def _every_account() -> dict[str, str]:
+    """The daemon's env minus an inherited CLAUDE_CONFIG_DIR, which would narrow the
+    binary's liveness scan to that one account: a writer under another looks exited."""
+    return {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
 
 
 def refresh(harness: str, session_id: str, transcript: Path, home: Path, root: Path) -> None:
@@ -177,7 +213,7 @@ def live(claude_home: str | None = None) -> dict | None:
     `claude_home`, Claude's are that config dir's: a custom CLAUDE_CONFIG_DIR is in no
     default scan (~/.claude and ~/.claude-*). Without it, every account: an override the
     daemon inherited would narrow the scan to one."""
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    env = _every_account()
     result = _run("live", env={**env, "CLAUDE_CONFIG_DIR": claude_home} if claude_home else env)
     if result is None:
         _warn_unavailable(binary())
@@ -293,6 +329,18 @@ def _root(e: dict, by_id: dict) -> dict:
         seen.add(id(parent))
         e = parent
     return e
+
+
+def opened() -> dict[str, tuple[str, float]]:
+    """{PR link: (the session that opened it, when that began)}, a subagent's counted as its
+    parent's. Claude links a PR to every session that works on it, so its opener is the first
+    of them to have started, unless even that was after the PR was: then none is known to be."""
+    entries = sorted(_entries(), key=lambda e: _when(e.get("started")))
+    by_id, first = {e.get("session_id"): e for e in entries}, {}
+    for e in entries:
+        for link in e.get("prs") or []:
+            first.setdefault(link, (_root(e, by_id)["session_id"], _when(e.get("started"))))
+    return first
 
 
 def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:

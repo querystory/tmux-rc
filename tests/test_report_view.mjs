@@ -1,13 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import "./helpers/web.mjs";
 
-// The modules import each other by served path: load each as a data URL pointing at files.
-const at = (name) => new URL(`../web/m/${name}`, import.meta.url);
-const asUrl = (source) => `data:text/javascript,${encodeURIComponent(source)}`;
-const load = (name) => readFileSync(at(name), "utf8").replaceAll("/m/pane-model.js", at("pane-model.js").href)
-  .replace('"/chat-markdown.js"', `"${at("../chat-markdown.js").href}"`);
-const { reportHtml, setupReport } = await import(asUrl(load("report.js").replace("/m/stale.js", asUrl(load("stale.js")))));
+const { reportHtml, setupReport } = await import("../web/m/report.js");
 
 const licon = () => "";
 const pr = (number, state, more = {}) => ({ repo: "example-org/garden", number, state, title: `Bed ${number}`, draft: false, ...more });
@@ -24,7 +19,7 @@ test("where it ended and what became of it are told apart", () => {
 test("a part with no evidence says it can't tell, never a guess", () => {
   const text = said(report({ left: null, prs: [], stepped_in: null }));
   assert.equal(text.match(/Can't tell/g).length, 4);
-  assert.match(said(report({ prs: [pr(7, null)] })), /Can't tell: GitHub gave no state for 1 pull request/);
+  assert.match(said(report({ prs: [pr(7, null)] })), /Can't tell: no state from GitHub yet for 1 pull request/);
 });
 
 test("a closed PR names the one its work moved to", () => {

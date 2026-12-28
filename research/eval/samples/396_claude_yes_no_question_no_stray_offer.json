@@ -1,0 +1,17 @@
+{
+  "description": "Claude auto-mode turn ending with a plain single-step yes/no question, after a message quoting the user's earlier \"No\": the question's accept and decline are its buttons, and no \"No\" offer repeats the decline.",
+  "current_command": "claude",
+  "capture": "\u001e[visible screen]\u001f\n● Holding off. When you said \"No, not before the tasting\", I stopped: the new winter menu is drafted but not published, and the\n  old menu is still live on the site.\n\n✻ Baked for 4s · done 2:15 PM\n\n❯ the tasting is done\n\n● Good. Nothing changed while we waited: the draft still has the six new dishes and the updated prices, and no orders\n  reference the old items, so swapping it in won't break any open order.\n\n  Should I publish the winter menu now?\n\n✻ Brewed for 5s · done 4:31 PM\n\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────── bistro ─\n❯\n──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/bistro-site on main | Opus 5.5 | dev@example.com | telemetry: •stats •prompts •tools\n  session: +96/-3 lines · 21% ctx · 5h02m · $7.30   |  history: 58 prompts · 61 tools · 1.9MB · 0 imgs\n  ⏵⏵ auto mode on (shift+tab to cycle)\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "waiting",
+    "waiting_on": "user",
+    "question": {
+      "answer_style": "text",
+      "reply_buttons": true
+    },
+    "offers": null,
+    "buttons_at_most": 2,
+    "headline": "Asked whether to publish the winter menu now"
+  }
+}

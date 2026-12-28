@@ -2,9 +2,14 @@
 what a description may overwrite, and that a shot never runs in the user's browser
 profile."""
 
+import contextlib
 import io
 import json
 import os
+import shlex
+import signal
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -17,6 +22,7 @@ from PIL import Image
 from openbus import llm, scratch
 from openbus import scratch_sidecars as S
 from openbus.server import WEB_DIR
+from tests.helpers import executable, until
 
 
 def _page(root, name="p", at=1000, page="<title>T</title><p>Hello</p>"):
@@ -141,26 +147,24 @@ def test_the_renderer_is_served_scratch_and_nothing_else(tmp_path):
 
 def test_a_shot_runs_the_bundled_shell_in_a_throwaway_profile(tmp_path, monkeypatch):
     shell = tmp_path / "ms-playwright/chromium_headless_shell-9/chrome-linux/chrome-headless-shell"
-    shell.parent.mkdir(parents=True)
-    shell.write_text("")
-    shell.chmod(0o755)
+    Image.new("RGB", (1280, 800), "red").save(red := tmp_path / "red.png")
+    executable(shell, f"""#!/bin/sh
+printf '%s\\n' "$0" "$@" > {shlex.quote(str(tmp_path / "argv"))}
+echo "$DBUS_SESSION_BUS_ADDRESS" > {shlex.quote(str(tmp_path / "bus"))}
+for a; do case $a in
+  --user-data-dir=*) l=$(ls -A "${{a#*=}}") && [ -z "$l" ] || exit 3 ;;  # fresh and empty
+  --screenshot=*) cp {shlex.quote(str(red))} "${{a#*=}}" ;;
+esac; done
+""")
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path / "ms-playwright"))
     monkeypatch.delenv("TMUXRC_THUMB_BROWSER", raising=False)
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/inherited")
     monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
-    runs = []
-
-    def run(argv, **_):
-        runs.append(argv)
-        profile = Path(next(a for a in argv if a.startswith("--user-data-dir="))[16:])
-        assert profile.is_dir() and not list(profile.iterdir())  # fresh and empty
-        Image.new("RGB", (1280, 800), "red").save(next(a for a in argv
-                                                       if a.startswith("--screenshot="))[13:])
-
-    monkeypatch.setattr(S.subprocess, "run", run)
     out = tmp_path / "thumb.webp"
     assert S.shoot("http://127.0.0.1:1/scratch/p/", out, tmp_path, 1234)
-    [argv] = runs
+    argv = (tmp_path / "argv").read_text().splitlines()
     assert argv[0] == str(shell) and "--headless" in argv
+    assert (tmp_path / "bus").read_text() == "disabled:\n"  # off the session bus
     assert "--proxy-bypass-list=<-loopback>;127.0.0.1:1" in argv  # nothing else reachable
     profile = next(a for a in argv if a.startswith("--user-data-dir="))[16:]
     assert Path(profile).parent == Path(tempfile.gettempdir()) and not Path(profile).exists()
@@ -175,37 +179,116 @@ def test_a_browser_that_hangs_or_cannot_start_draws_nothing(tmp_path, monkeypatc
     monkeypatch.setattr(S, "browser", lambda: "/no/such/shell")
     monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
     fail = lambda error: lambda *a, **k: (_ for _ in ()).throw(error)  # noqa: E731
-    for error in (OSError("cannot start"), S.subprocess.TimeoutExpired("shell", 20)):
-        monkeypatch.setattr(S.subprocess, "run", fail(error))
-        assert S.render("http://127.0.0.1:1/scratch/p/") is None
     monkeypatch.setattr(S.subprocess, "Popen", fail(OSError("cannot start")))
+    assert S.render("http://127.0.0.1:1/scratch/p/") is None
     assert S.whole("http://127.0.0.1:1/scratch/p/", (390, 844), 2, dark=False) is None
-    shell = tmp_path / "shell"  # starts, then dies at once (a missing library, say)
-    shell.write_text("#!/bin/sh\necho 'FATAL: No usable sandbox!' >&2\nexit 1\n")
-    shell.chmod(0o755)
+    # starts, then dies at once (a missing library, say)
+    shell = executable(tmp_path / "shell", f"""#!/bin/sh
+echo "$DBUS_SESSION_BUS_ADDRESS" > {shlex.quote(str(tmp_path / "bus"))}
+echo 'FATAL: No usable sandbox!' >&2; exit 1
+""")
     monkeypatch.undo()  # the real Popen, with only the shell and the preflight stubbed
+    monkeypatch.setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/inherited")
     monkeypatch.setattr(S, "browser", lambda: str(shell))
     monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
     started = time.monotonic()
     assert S.whole("http://127.0.0.1:1/scratch/p/", (390, 844), 2, dark=False) is None
     assert time.monotonic() - started < 5  # not the whole 20s
+    assert (tmp_path / "bus").read_text() == "disabled:\n"  # attachments too, off the bus
     assert S.render("http://127.0.0.1:1/scratch/p/") is None
     assert "No usable sandbox" in caplog.text  # says why, not just "No preview"
+
+
+def _fake_shell(tmp_path, helper):
+    """A "browser" that starts a helper process, notes its own pid, and hangs."""
+    return executable(tmp_path / "shell", f"""#!{sys.executable}
+import os, time
+r, w = os.pipe()
+if os.fork() == 0:
+    os.close(w)
+    {helper}
+    os._exit(0)
+open({str(tmp_path / "pid")!r}, "w").write(str(os.getpid()))
+time.sleep(300)
+""")
+
+
+def _running(group: int) -> bool:
+    """Whether a process in `group` has not exited. On Linux a zombie counts as exited:
+    where PID 1 never reaps orphans, they would otherwise linger forever."""
+    try:
+        os.killpg(group, 0)
+    except ProcessLookupError:
+        return False
+    stats = []
+    for stat in Path("/proc").glob("[0-9]*/stat"):
+        with contextlib.suppress(OSError):  # exited while we looked
+            stats.append(stat.read_bytes().rsplit(b")", 1)[1].split())  # state, ppid, pgrp...
+    return not stats or any(s[2] == b"%d" % group and s[0] != b"Z" for s in stats)
+
+
+def _gone(group: int) -> bool:
+    """Whether every process in `group` has exited, waiting up to 5s."""
+    try:
+        return until(lambda: not _running(group))
+    except AssertionError:
+        os.killpg(group, signal.SIGKILL)  # only what this test started
+        return False
+
+
+def test_a_shell_that_hangs_is_killed_with_every_helper(tmp_path, monkeypatch):
+    # A helper that never notices the shell is gone: only killing the group ends it.
+    monkeypatch.setattr(S, "browser", lambda: str(_fake_shell(tmp_path, "time.sleep(300)")))
+    monkeypatch.setattr(S, "urlopen", lambda url, timeout: open(os.devnull))  # noqa: SIM115
+    assert S.render("http://127.0.0.1:1/scratch/p/", timeout=1) is None
+    assert _gone(int((tmp_path / "pid").read_text()))
+
+
+@pytest.mark.skipif(not S._orphanless(), reason="setpriv (Linux) is what ties the shell to us")
+def test_a_shell_dies_with_the_process_that_started_it(tmp_path):
+    # Chrome's helpers quit once the shell's end of their channel closes, as this one does.
+    shell = _fake_shell(tmp_path, "os.read(r, 1)")
+    parent = subprocess.Popen([sys.executable, "-c", f"""
+import os
+from openbus import scratch_sidecars as S
+S.browser, S.urlopen = lambda: {str(shell)!r}, lambda url, timeout: open(os.devnull)
+S.render("http://127.0.0.1:1/scratch/p/", timeout=300)
+"""], env={**os.environ, "TMPDIR": str(tmp_path)})  # its abandoned profile: in the fixture
+    pid = tmp_path / "pid"
+    try:
+        until(lambda: pid.is_file() and pid.read_text(), within=10)
+        parent.kill()  # mid-shot, with no chance to clean up
+    finally:
+        parent.wait()
+    assert _gone(int(pid.read_text()))
 
 
 def test_no_bundled_shell_means_no_shot(tmp_path, monkeypatch):
     monkeypatch.setenv("PLAYWRIGHT_BROWSERS_PATH", str(tmp_path))  # however Chrome is on PATH
     monkeypatch.delenv("TMUXRC_THUMB_BROWSER", raising=False)
-    monkeypatch.setattr(S.subprocess, "run", lambda *a, **k: pytest.fail("ran a browser"))
+    monkeypatch.setattr(S.subprocess, "Popen", lambda *a, **k: pytest.fail("ran a browser"))
     assert S.browser() is None and not S.shoot("http://127.0.0.1:1/", tmp_path / "t.webp", tmp_path)
 
 
+@pytest.fixture
+def fresh(monkeypatch):
+    """Nothing shot or described yet."""
+    monkeypatch.setattr(S, "_tried", set())
+    monkeypatch.setattr(S, "_done", set())
+
+
+def _work(root, listed=None, **kwargs):
+    """Queue what the gallery lists (now, by default), and wait for the worker to finish it."""
+    S.queue(root, WEB_DIR, scratch.items(root) if listed is None else listed, **kwargs)
+    while (worker := S._worker) is not None:
+        worker.join()
+
+
+@pytest.mark.usefixtures("fresh")
 def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     done = []
     monkeypatch.setattr(S, "shoot", lambda url, out, root, at, inode=0: done.append(("shot", url)))
     monkeypatch.setattr(S, "describe", lambda meta, page, title, *_: done.append(("said", title)))
-    monkeypatch.setattr(S, "_tried", set())
-    monkeypatch.setattr(S, "_done", set())
     monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
     _page(tmp_path)
     shots = []
@@ -222,17 +305,15 @@ def test_each_folder_version_is_worked_once(tmp_path, monkeypatch):
     _page(tmp_path)
     (tmp_path / "old" / "index.html").unlink()
     (tmp_path / "old").rmdir()
-    S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))
-    while (worker := S._worker) is not None:
-        worker.join()
+    _work(tmp_path)
     assert len(done) == 5
     S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path), describe=False)
     assert S._worker is None  # nothing new to do
 
 
+@pytest.mark.usefixtures("fresh")
 def test_a_worker_that_cannot_serve_lets_the_next_listing_start_another(tmp_path, monkeypatch):
     said = []
-    monkeypatch.setattr(S, "_tried", set())
     monkeypatch.setattr(S, "shoot", lambda *_: None)
     monkeypatch.setattr(S, "describe", lambda *a: said.append(a[2]))
     monkeypatch.setattr(S.threading, "excepthook", lambda _: None)  # the bind error, expected
@@ -244,36 +325,29 @@ def test_a_worker_that_cannot_serve_lets_the_next_listing_start_another(tmp_path
         worker.join()
     assert S._worker is None and not said
     monkeypatch.setattr(S, "serving", real)
-    S.queue(tmp_path, WEB_DIR, [])  # the folder is still waiting: the next listing serves it
-    while (worker := S._worker) is not None:
-        worker.join()
+    _work(tmp_path, [])  # the folder is still waiting: the next listing serves it
     assert said == ["T"]
 
 
+@pytest.mark.usefixtures("fresh")
 def test_a_failed_shot_still_gets_a_description(tmp_path, monkeypatch):
     said = []
-    monkeypatch.setattr(S, "_tried", set())
     monkeypatch.setattr(S, "shoot", lambda *_: 1 / 0)
     monkeypatch.setattr(S, "describe", lambda *a: said.append(a[2]) or "Said.")
     _page(tmp_path)
-    S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))
-    while (worker := S._worker) is not None:
-        worker.join()
+    _work(tmp_path)
     assert said == ["T"]
 
 
+@pytest.mark.usefixtures("fresh")
 def test_a_description_missed_while_the_model_is_out_is_asked_again(tmp_path, monkeypatch):
     calls = []
-    monkeypatch.setattr(S, "_tried", set())
-    monkeypatch.setattr(S, "_done", set())
     monkeypatch.setattr(S, "shoot", lambda *_: calls.append("shot"))
     monkeypatch.setattr(S, "describe", lambda *_: calls.append("said"))
     monkeypatch.setattr(llm, "backing_off", lambda: True)
     _page(tmp_path)
     for _ in range(2):
-        S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))
-        while (worker := S._worker) is not None:
-            worker.join()
+        _work(tmp_path)
     assert calls == ["shot", "said", "said"]  # the failed shot is not redone with it
 
 
@@ -290,7 +364,16 @@ def test_a_capture_draws_the_viewed_page_and_nothing_outside_its_folder(tmp_path
     assert S.capture(tmp_path, WEB_DIR, "p", "", (390, 844), 2, dark=False) == 2  # sharp on a phone
 
 
-@pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
+BROWSER = S.browser()  # read at collection, before conftest keeps it from every test
+
+
+@pytest.fixture
+def real_browser(monkeypatch):
+    monkeypatch.setenv("TMUXRC_THUMB_BROWSER", BROWSER)
+
+
+@pytest.mark.skipif(not BROWSER, reason="no bundled headless shell here")
+@pytest.mark.usefixtures("real_browser")
 def test_a_whole_page_is_drawn_at_its_width_and_ratio_and_cut_when_tall(tmp_path):
     _page(tmp_path, "tall", page="".join(f"<p>row {i}</p>" for i in range(400)))
     png, drawn, height = S.capture(tmp_path, WEB_DIR, "tall", "", (390, 700), 2, dark=True)
@@ -302,7 +385,8 @@ def test_a_whole_page_is_drawn_at_its_width_and_ratio_and_cut_when_tall(tmp_path
 GREEN = "<body style='margin:0;background:#0a0'>"
 
 
-@pytest.mark.skipif(not S.browser(), reason="no bundled headless shell here")
+@pytest.mark.skipif(not BROWSER, reason="no bundled headless shell here")
+@pytest.mark.usefixtures("real_browser")
 @pytest.mark.parametrize("page", [  # what a sandboxed frame draws below the fold; a footer
     # under a section as tall as the window, which a taller window would push out of the shot
     (f"<div style='height:2000px'></div><iframe sandbox srcdoc=\"{GREEN}\" "
@@ -319,30 +403,23 @@ def test_the_foot_of_a_page_is_in_its_shot(tmp_path, page):
         assert (0, 170, 0) in {px for _, px in im.convert("RGB").getcolors()}
 
 
+@pytest.mark.usefixtures("fresh")
 def test_a_folder_archived_before_its_shot_is_shot_once_restored(tmp_path, monkeypatch):
     shots = []
-    monkeypatch.setattr(S, "_tried", set())
-    monkeypatch.setattr(S, "_done", set())
     monkeypatch.setattr(S, "describe", lambda *_: "Said.")
     _page(tmp_path)
     listed = scratch.items(tmp_path)
     S.forget(scratch.act(tmp_path, "archive", ["p"]))  # listed, not yet shot (as the server does)
     monkeypatch.setattr(S, "shoot", lambda url, out, root, at, inode=0: shots.append(out.exists()))
-    S.queue(tmp_path, WEB_DIR, listed)
-    while (worker := S._worker) is not None:
-        worker.join()
+    _work(tmp_path, listed)
     S.forget(scratch.act(tmp_path, "unarchive", ["p"]))  # the same inode and times: same version
-    S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))
-    while (worker := S._worker) is not None:
-        worker.join()
+    _work(tmp_path)
     assert len(shots) == 2  # asked again, not taken as done
     # a job already running when its folder moves (and comes back) counts for nothing
     monkeypatch.setattr(S, "_done", set())
     monkeypatch.setattr(S, "shoot", lambda *_: S.forget(["p"]) or shots.append("moved"))
     (tmp_path / "p" / "index.html").write_text("<title>T2</title>")
-    S.queue(tmp_path, WEB_DIR, scratch.items(tmp_path))
-    while (worker := S._worker) is not None:
-        worker.join()
+    _work(tmp_path)
     assert not S._done and not S._tried
 
 
