@@ -1,12 +1,12 @@
-// The scratch viewer's Send: a spinner while a message is in flight, a greyed Send with no pane
-// that says why when tapped, and a To chip that names the pick at once, before its save lands.
+// Send spins while its message is out (a sidebar Reply, the scratch viewer); the viewer's Send
+// greyed with no pane says why when tapped, and its To chip names the pick before its save lands.
 // Needs the Makefile's Playwright; skipped without it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 const demo = await import("../scripts/demo_browser.mjs").catch(() => null);
 
-test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "no Playwright" }, async () => {
+test("Send spins in the sidebar and viewer; viewer: no-pane reason, instant To chip", { skip: !demo && "no Playwright" }, async () => {
   const api = await demo.startDemo();
   let maker = {}, moved, sent;
   try {
@@ -25,6 +25,16 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
     const look = () => page.evaluate(() => { const b = document.getElementById("viewer-send");
       return { chip: document.querySelector("#viewer-move-picker summary").textContent, disabled: b.getAttribute("aria-disabled"), busy: b.getAttribute("aria-busy"),
         label: b.getAttribute("aria-label"), spin: getComputedStyle(b, "::before").content !== "none", status: document.getElementById("viewer-status").textContent }; });
+
+    // A sidebar Reply's own Send spins while its message is out.
+    await page.locator("#side-list").getByRole("button", { name: "Reply", exact: true }).first().click();
+    await page.click("#side-reply"); await page.keyboard.type("hello");
+    const side = page.locator("form:has(#side-reply) button[type=submit]");
+    await side.click({ force: true });
+    await until(() => sent, "sidebar send");
+    assert.equal(await side.getAttribute("aria-busy"), "true");
+    sent(); sent = undefined;
+    await page.waitForFunction(() => !document.querySelector('button[aria-busy="true"]')); // and stops when it lands
 
     // No pane: the chip asks for one, and a tap on the greyed Send says so.
     maker = { about: "Re scratch t:", folder: "t" };
@@ -69,7 +79,7 @@ test("viewer Send: spinner, no-pane reason, instant To chip", { skip: !demo && "
     assert.notEqual(other, chip); assert.match(other, new RegExp(q.session));
     await until(() => sent, "send");
     const delivered = page.waitForResponse("**/api/panes/*/compose");
-    sent(); await delivered;
+    sent(); await delivered; await page.waitForTimeout(200); // the submit handler has the answer; the move is still saving
     await page.waitForFunction(() => document.getElementById("viewer-send").getAttribute("aria-busy") === "false");
     const done = await look();
     assert.equal(done.spin, false); assert.equal(done.label, "Send message"); assert.equal(done.status, "");
