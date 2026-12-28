@@ -184,6 +184,7 @@ class _Meter:
         self.refused: set = set()  # (request, pane) a gate refused, which a later yes ends (_over)
         self.closed: dict[str, int] = {}  # pane -> the last request (nth) that sent a held send
         self.early: set = set()  # (request, _said) confirmed ahead of its caption (_NOT_HEARD)
+        self.spent: set = set()  # held sends a yes delivered: a confirmed copy is done (_over)
         self.order: dict = {}  # request -> its place among them (nth)
         self.spoken = 0  # the user's transcript fragments: GPT-Live marks no utterance's end
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
@@ -626,12 +627,13 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             if result["status"] == "sent":  # input went in: the window is in the conversation
                 meter.used.add(rec["pane_id"])
                 meter.reached.setdefault(request, rec["pane_id"])
-                # Its yes is spent: an older request's early retry of it would send it twice.
-                meter.early = {e for e in meter.early if e[1] != _said(call)}
+                meter.early.discard((request, _said(call)))
                 yes = (meter.held.pop((_what(call), rec["pane_id"]), None),  # a key frees none
                        meter.held.pop(_key_hold(call), None),  # but its own refusal (_other_pane)
                        meter.asked.pop(rec["pane_id"], None))
                 if any(yes):
+                    if done := _said(call) or _key_hold(call):  # its yes is used up
+                        meter.spent.add(done)
                     meter.closed[rec["pane_id"]] = max(  # a slow older request reopens none
                         meter.nth(request), meter.closed.get(rec["pane_id"], -1))
                 _pending(meter, request, call)
@@ -696,13 +698,16 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
 def _over(meter: _Meter, request, fc) -> bool:
     """Whether a request refused at a pane is done there: a later one sent what was held, on
     the user's yes, so its own queued copy or key would act again, or submit a draft. A
-    confirmed send still held, or confirmed ahead of the user's words, is not: another send
-    going leaves it its own."""
-    pane = _pane_arg(fc)
-    return ((request, pane) in meter.refused
-            and meter.nth(request) < meter.closed.get(pane, -1)
-            and not (_arg(fc, "confirmed") is True
-                     and ((request, _said(fc)) in meter.early or _said(fc) in meter.held)))
+    confirmed send still held is not, nor one confirmed ahead of the user's words (another
+    send going leaves it its own); one a yes already delivered is, whichever request asked
+    first."""
+    pane, said = _pane_arg(fc), _said(fc) or _key_hold(fc)
+    later = (request, pane) in meter.refused and meter.nth(request) < meter.closed.get(pane, -1)
+    if _arg(fc, "confirmed") is not True:
+        return later
+    if said in meter.held:
+        return False
+    return said in meter.spent or (later and (request, _said(fc)) not in meter.early)
 
 
 def _said(fc) -> tuple | None:

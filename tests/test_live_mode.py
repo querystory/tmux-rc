@@ -2029,6 +2029,21 @@ def test_a_yes_goes_once_and_a_held_send_outlasts_another_ones_yes(monkeypatch):
     _run(L._transcript(ws, meter, "user", "yes"))
     assert send(3, text="date", confirmed=True) == "sent"
     assert send(2, text="date", confirmed=True) == "rejected"  # its yes went with request 3
+    meter = L._Meter("s", "a", P._DEFAULT[0])  # the older request delivers it this time
+    meter.reached[1] = "%1"
+    assert send(1, text="date") == "rejected"
+    meter.nth(2)
+    assert send(3, text="date", confirmed=True) == "rejected"  # ahead of its caption
+    _run(L._transcript(ws, meter, "user", "yes"))
+    assert send(2, text="date", confirmed=True) == "sent"
+    assert send(3, text="date", confirmed=True) == "rejected"
+    meter = L._Meter("s", "a", P._DEFAULT[0])  # a held key outlasts a held text's yes
+    meter.reached[1] = "%1"
+    assert send(1, "press_key", key="Escape") == send(1, text="pwd") == "rejected"
+    assert send(2, "press_key", key="Escape", confirmed=True) == "rejected"  # ahead
+    _run(L._transcript(ws, meter, "user", "yes, both"))
+    assert send(3, text="pwd", confirmed=True) == "sent"
+    assert send(2, "press_key", key="Escape", confirmed=True) == "sent"
     meter = L._Meter("s", "a", P._DEFAULT[0])
     meter.reached[1] = "%1"
     assert send(1, text="date") == send(1, text="pwd") == "rejected"
@@ -2044,7 +2059,7 @@ def test_a_yes_goes_once_and_a_held_send_outlasts_another_ones_yes(monkeypatch):
     assert send(3, "press_key", key="Enter", confirmed=True) == "sent"
     for task in list(L._tasks):
         task.cancel()
-    assert typed == ["date", "pwd", "date", "Enter"]
+    assert typed == ["date", "date", "pwd", "Escape", "pwd", "date", "Enter"]
 
 
 def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
