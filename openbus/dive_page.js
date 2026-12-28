@@ -46,11 +46,13 @@ globalThis.divePage ||= (() => {
         lines.push(`${ref(el, name)} ${roleOf(el)} "${name}"${value ? ` = "${value}"` : ""}${on.length ? ` [${on.join(", ")}]` : ""}${off}`);
       } else if (heading && name) lines.push(`# ${name}${off}`);
     }
+    for (const words of said(String)) lines.push(`the app says "${words}"`);
     // What is in view first when there is too much: the rest can be scrolled to.
     if (lines.length > LINES) for (let i = lines.length - 1; i >= 0 && lines.length > LINES; i--) if (/\((below|above|off side)\)$/.test(lines[i])) lines.splice(i, 1);
     if (scrollable(document.scrollingElement)) lines.unshift(`page ${Math.round(100 * scrollY / (document.scrollingElement.scrollHeight - innerHeight))}% down`);
     return lines.slice(0, LINES).map((line) => (/^e\d/.test(line) ? prefix + line : line)).join("\n");
   }
+  const said = (as = lasting) => [...document.querySelectorAll("[role=status],[role=alert]")].filter(seen).map((el) => flat(as(el.innerText), 200)).filter(Boolean);
   const refuse = (why) => { throw new Error(why); };
   // The element a ref names, if it still has the name the step was meant for: gone, hidden or
   // renamed (a list redrawn into the same row) is refused rather than guessed at, as the click
@@ -72,19 +74,18 @@ globalThis.divePage ||= (() => {
     if (reachable(el, el.getBoundingClientRect()) === null) el.scrollIntoView({ block: "center", behavior: "instant" });
     const box = el.getBoundingClientRect(), select = el.tagName === "SELECT";
     if (reachable(el, box) !== true) refuse(`${id} is covered by something else`);
-    const form = el.closest("form");
-    if (type) wrote = form;
-    return { x: box.left + box.width / 2, y: box.top + box.height / 2, select, own: !!form && form === wrote };
+    if (type) wrote = el.closest("form");
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, select };
   }
   // Where what is at a point ends up once the field being typed in is left, as a press leaves it:
   // the app may redraw then (the bar under a pane comes back), and move a button from under it.
   async function steady(x, y) {
-    const el = document.elementFromPoint(x, y), field = document.activeElement;
-    if (!el || !typed(field) || field.contains(el)) return { x, y };
+    const el = document.elementFromPoint(x, y), field = document.activeElement, own = !!wrote && el?.closest("form") === wrote;
+    if (!el || !typed(field) || field.contains(el)) return { x, y, own };
     const was = el.getBoundingClientRect(); field.blur();
     await new Promise((drawn) => { requestAnimationFrame(() => requestAnimationFrame(drawn)); });
     const now = el.getBoundingClientRect();
-    return { x: x + now.left - was.left, y: y + now.top - was.top };
+    return { x: x + now.left - was.left, y: y + now.top - was.top, own };
   }
   // A native select draws its menu outside the page, where no click reaches: set it here.
   function choose(id, text) {
@@ -104,5 +105,5 @@ globalThis.divePage ||= (() => {
     const most = setTimeout(done, 1000), again = () => { clearTimeout(quiet); quiet = setTimeout(done, 120); };
     const watch = new MutationObserver(again); watch.observe(document, { subtree: true, childList: true, attributes: true }); again();
   });
-  return { outline, place, steady, choose, area, settled };
+  return { outline, said, place, steady, choose, area, settled };
 })();

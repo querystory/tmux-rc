@@ -19,7 +19,8 @@ the same picture on their phone, and can put a finger on it at any time.
   starts until it ends. It dies with the daemon.
 - **The voice model** (GPT-Live) hears the user and sees the video. It answers at once what the
   screen already shows, and hands over anything that needs doing or finding.
-- **The backend model** has one tool, `ui`: click, type, scroll, press a key, go back. It gets
+- **The backend model** (GPT-6 Luna) is its hands. Live mode already has one, GPT-5.6 Luna, with
+  written tools; a Dive's has one tool, `ui`: click, type, scroll, press a key, go back. It gets
   pictures of the screen, and an outline of it: each control with its name and a reference.
 - **The phone** sends the microphone, plays the reply, and shows the picture zoomed in on
   wherever Dive is acting, since a whole desktop is unreadable at a phone's width.
@@ -107,6 +108,6 @@ A silent but connected Dive falls back to the provider's cheaper standby.
 - **Pictures alone, with clicks by coordinate.** Less code, and it was the first choice if good
   enough. On twelve requests to the demo fleet it finished five where the outline finished nine, with
   the same backend and one run of each; with a model at five times the price, eight.
-- **A larger backend model.** The smallest one finished every request that did something, and
+- **A larger backend model.** The smallest one finished 27 of 28 requests that did something, and
   missed only parts of what it was asked to read out. A larger one took about as long.
 - **Telling the browser's requests apart by User-Agent.** It fails open, as above.

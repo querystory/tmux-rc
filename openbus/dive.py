@@ -35,6 +35,7 @@ TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says o
 UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
 CARD = 500  # characters of a request shown on its card
 READ_SECONDS = 5  # for what a step looks up, before the steps after it are dropped
+CLOSE_SECONDS = 2  # for a phone on a bad link to take the last word
 STEPS = 8  # one call's, at most: then the model looks again
 VIEW_SECONDS = 1.0  # between looks for a change the user or the app made
 _PAGE, _PEER = (Path(__file__).with_name(n).read_text() for n in ("dive_page.js", "dive_peer.js"))
@@ -138,7 +139,7 @@ def _fields(kind: bytes, body: bytes) -> list[tuple[str, str]]:
     """What a request of this content type carries, by field; a file by its name."""
     if kind.startswith(b"multipart/"):
         form = email.message_from_bytes(b"Content-Type: " + kind + b"\r\n\r\n" + body)
-        if not form.is_multipart() or form.defects:
+        if not form.is_multipart() or any(part.defects for part in form.walk()):
             raise ValueError("not a form")
         return [(str(part.get_param("name", header="content-disposition")), part.get_filename()
                  or (part.get_payload(decode=True) or b"").decode(errors="replace"))
@@ -207,13 +208,14 @@ class Line:
         for a reason it shows."""
         self.over = True
         with suppress(TimeoutError):  # what was said before this, an error above all, gets there
-            async with asyncio.timeout(2), self.telling:
+            async with asyncio.timeout(CLOSE_SECONDS), self.telling:
                 pass
         ws = self.ws
         self._to(None)
         if ws:
             with suppress(Exception):
-                await ws.close(1008 if why else 1000, why)
+                async with asyncio.timeout(CLOSE_SECONDS):
+                    await ws.close(1008 if why else 1000, why)
 
     async def send_json(self, message: dict) -> None:
         if message["type"] == "status":
@@ -325,7 +327,7 @@ class Dive:
         # asked for aloud. One a button wrote (Merge, an offer, a canned reply) looks the same
         # and is asked about, as are a password, a file, and any key press.
         # Only to the agent open on screen, so the user sees who gets it. Leaving that forgets
-        # the words, as does any step but the box's own Send or Enter (_do).
+        # the words, as does any click but on the box's own Send, whoever makes it (click).
         said, showing = _said(fields), parse_qs(urlsplit(self.at).fragment).get("pane")
         if what == "compose" and said and said == self.typed and showing == [pane] and (
                 {k for k, _ in fields} <= {"text", "birth"}):
@@ -490,6 +492,7 @@ class Dive:
             mine, done, why = self.turn, 0, None
             for step in steps[:STEPS]:
                 self.asked, self.held = asked, held = [], []
+                at, said = self.at, await self._said()
                 try:
                     async with self.hands:
                         if mine != self.turn:
@@ -514,10 +517,21 @@ class Dive:
                                    e.result() for e in held)), None)):
                         break
                     await self._settle()
+                # A notice, as why nothing was sent; not a page's own, nor "Sent".
+                if done < len(steps) and not held and at == self.at and (
+                        new := await self._said() - said):
+                    why = f"the app says: {' '.join(new)}"[:300]
+                    break
             with suppress(StepError):
                 await self.look()
             return {"status": "stopped" if why else "ok", "steps_done": done,
                     **({"reason": why} if why else {})}
+
+    async def _said(self) -> set[str]:
+        """What the app's own notices say now."""
+        with suppress(StepError):
+            return set(await self._on((await self._frames())[0], "said()"))
+        return set()
 
     async def _settle(self) -> None:
         await asyncio.sleep(0.03)  # a click's navigation starts
@@ -550,8 +564,6 @@ class Dive:
             name = json.dumps(step["name"]) if isinstance(step.get("name"), str) else "undefined"
             typing = json.dumps(what == "type")
             at = await self._on(frame, f"place({ref}, {name}, {{ type: {typing} }})")
-            if not at["own"]:
-                self.typed = ""
             if at["select"] and what == "type":
                 await self._on(frame, f"choose({ref}, {json.dumps(str(step.get('text') or ''))})")
                 return
@@ -582,7 +594,10 @@ class Dive:
 
     async def click(self, x: float, y: float) -> None:
         main, _ = await self._frames()
-        x, y = (await self._on(main, f"steady({x}, {y})")).values()
+        at = await self._on(main, f"steady({x}, {y})")
+        x, y = at["x"], at["y"]
+        if not at["own"]:  # not the box it typed in, nor that box's Send
+            self.typed = ""
         await self.tell({"type": "dive_at", "x": x, "y": y, "press": True})
         await self._mouse("mouseMoved", x, y)
         for kind in ("mousePressed", "mouseReleased"):
@@ -638,7 +653,8 @@ class Dive:
                     await asyncio.wait_for(self.seen.wait(), UNSEEN_SECONDS)
         self._soon(user())
         while True:
-            await self.picture.wait()
+            with suppress(TimeoutError):  # a still screen says nothing of a call cut off
+                await asyncio.wait_for(self.picture.wait(), VIEW_SECONDS)
             self.picture.clear()
             with suppress(StepError):  # one picture lost, not the call
                 if await self._run(self.peer, f'divePeer.see("{self.jpeg}")') == "failed":

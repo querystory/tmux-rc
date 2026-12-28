@@ -616,7 +616,7 @@ def test_a_dive_that_never_connects_or_was_replaced_never_listens(monkeypatch, a
         screen, work = "", []
 
         async def offer(self):
-            calls.append("offer")
+            dive.Line.current.over = replaced  # while the browser makes its offer
             return "sdp"
 
         async def accept(self, _):
@@ -627,11 +627,10 @@ def test_a_dive_that_never_connects_or_was_replaced_never_listens(monkeypatch, a
 
     @contextlib.asynccontextmanager
     async def surface(*_):
-        if replaced:
-            dive.Line.current.over = True
         yield Blocked()
 
     async def post(*_, **__):
+        calls.append("paid")
         return httpx.Response(201, json={"transport": {"sdp": ""}, "session": {"id": "x"}})
     monkeypatch.setattr(dive, "surface", surface)
     monkeypatch.setattr(httpx.AsyncClient, "post", post)
@@ -643,7 +642,7 @@ def test_a_dive_that_never_connects_or_was_replaced_never_listens(monkeypatch, a
     assert {m.get("status") for m in told if m["type"] == "status"} == {"connecting"}
     assert dive.Line.current.status["status"] == "connecting"  # all a rejoining page is told
     assert [m["type"] for m in told if m["type"] == "error"] == ([] if replaced else ["error"])
-    assert calls == ([] if replaced else ["offer"])
+    assert calls == ([] if replaced else ["paid"])
 
 
 def test_provider_diagnostic_reaches_browser(monkeypatch, app):

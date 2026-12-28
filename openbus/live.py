@@ -2049,8 +2049,6 @@ async def live_mode(websocket: WebSocket) -> None:
                 async with dives.surface(websocket.app, line.send_json,
                                          websocket.query_params.get("tz")) as made:
                     line.dive = made
-                    if line.over:  # another took its place while it started
-                        raise WebSocketDisconnect(1001)  # noqa: TRY301 - ends as a phone gone does
                     await gpt_live.run_session(line, watcher, meter, dive=made)
             else:
                 await gpt_live.run_session(websocket, watcher, meter)
@@ -2073,9 +2071,10 @@ async def live_mode(websocket: WebSocket) -> None:
             "[live] session failed%s", f": {e}" if fatal else ""
         )
         with contextlib.suppress(Exception):
-            await (line if dive else websocket).send_json(
-                {"type": "error", "message": str(e) if fatal else "live session failed"}
-            )
+            async with asyncio.timeout(dives.CLOSE_SECONDS):
+                await (line if dive else websocket).send_json(
+                    {"type": "error", "message": str(e) if fatal else "live session failed"}
+                )
     finally:
         if dive:
             await line.end()

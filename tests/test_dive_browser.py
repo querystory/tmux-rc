@@ -82,7 +82,21 @@ async def main():
             await d.run([{"do": "key", "key": "Escape"},
                          {"do": "type", "ref": await at(d, "field", "Message"),
                           "text": out["cards"][-1].partition("compose ")[2]}])
+        # Nor by the user's own finger on the picture.
+        await click(d, 'button "Merge"')
+        send = re.escape((await at(d, 'button "Send"')).partition(".")[2])
+        spot = await d._on((await d._frames())[0], f"place('{send}')")
+        await d.told("dive_hand", spot)
+        await asyncio.sleep(1)
+        await d.run([{"do": "key", "key": "Escape"}])
         assert out["cards"][-1] == out["cards"][-2]
+        # The provider's yes with no way through is not yet a call.
+        far = await d._run(d.peer, f'''(async () => {{ const far = new RTCPeerConnection();
+            await far.setRemoteDescription({{ type: "offer", sdp: {json.dumps(await d.offer())} }});
+            return (await far.createAnswer()).sdp; }})()''')
+        ready = asyncio.ensure_future(d.accept(far))
+        assert not (await asyncio.wait({ready}, timeout=1))[0]
+        ready.cancel()
         await click(d, "link", "Pull requests")
         await click(d, 'button "Drop the old search box')
         await click(d, 'button "Merge"')
@@ -94,6 +108,12 @@ async def main():
                       "text": "Hold until Friday\\nthen ask"}])
         await click(d, 'button "Send message"')
         assert len(out["cards"]) == asked, out
+        # A notice, as why the app itself sent nothing, reaches the model and drops the rest.
+        await d._run(d.ui, '''document.getElementById("keyboard").onclick = () => {
+            const n = document.getElementById("notice");
+            n.hidden = false; n.textContent = "Not sent"; }; 1''')
+        out["notice"] = await d.run([{"do": "click", "ref": await at(d, "Terminal keys")},
+                                     {"do": "scroll"}])
         await d._run(d.ui, "location.href = 'http://example.org/'; 1")
         await asyncio.sleep(0.5)
         out["at"] = await d._run(d.ui, "location.pathname")
@@ -106,13 +126,15 @@ logging.disable()
 asyncio.run(main())
 print(json.dumps(out))
 """, tmp_path)
-    for card, words in zip(got["cards"], ("%48/send Merge both", "%5/send ! make test", "ship it",
-                                          "resume", "%48/compose merge", "%48/compose merge",
-                                          "erge", "/api/export"), strict=True):
+    asked = ("%48/send Merge both", "%5/send ! make test", "ship it", "resume",
+             *["%48/compose merge"] * 3, "erge", "/api/export")
+    for card, words in zip(got["cards"], asked, strict=True):
         assert words in card, got
     assert got["export"] == 403
     assert got["typed"] == ["Hold until Friday\nthen ask"], got
     assert got["at"] == "/m/"
+    assert got["notice"] == {"status": "stopped", "steps_done": 1,
+                             "reason": "the app says: Not sent"}
     assert got["moved"]["status"] == "stopped"
     assert "prod deploy" in got["moved"]["reason"]
 

@@ -87,8 +87,8 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
                     end.set_result(ended)
 
         async def nothing(*_):
-            pass
-        dive._do, dive._settle, dive.look = step, nothing, nothing
+            return set()
+        dive._do, dive._settle, dive.look, dive._said = step, nothing, nothing, nothing
         return await dive.run([{"do": "click"}, {"do": "click"}])
     got = asyncio.run(go())
     why = got.pop("reason", None)
@@ -178,8 +178,9 @@ def test_a_card_says_what_the_request_carries():
         assert send("POST", "/api/panes/%3/send", **body).status_code == 403
         assert cards[0]["words"] == words
     send, cards = through(answer=True)
-    for kind, content in (("x", b"--"), ("form-data; boundary=a", (  # cut short
-            b'--a\r\nContent-Disposition: form-data; name="text"\r\n\r\nhi'))):
+    part = b'--a\r\nContent-Disposition: form-data; name="text"\r\n'
+    for kind, content in (("x", b"--"), ("form-data; boundary=a", part + b"\r\nhi"),  # cut short
+                          ("form-data; boundary=a", part + b"hi\r\n--a--\r\n")):
         assert send("POST", "/api/panes/%3/compose", content=content,
                     headers={"content-type": f"multipart/{kind}"}).status_code == 400
     assert not cards
@@ -214,7 +215,7 @@ class Phone:
         return message
 
 
-def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
+def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkeypatch):
     async def main():
         first, second, other = Phone(), Phone(), Phone()
         line = D.Line.current = D.Line(first, "mine")
@@ -248,6 +249,11 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card():
         with pytest.raises(WebSocketDisconnect):
             await line.receive_json()
         assert not await D.Line.rejoined(second, "mine")
+        monkeypatch.setattr(D, "CLOSE_SECONDS", 0.01)  # a page that never takes it in
+        line = D.Line(Phone(), "stuck")
+        await line.telling.acquire()
+        await asyncio.wait_for(line.end(), 1)
+        assert line.over
     asyncio.run(main())
 
 
