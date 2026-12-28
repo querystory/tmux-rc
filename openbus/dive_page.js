@@ -111,7 +111,7 @@ globalThis.divePage ||= (() => {
   // Where to point for a step on `id`, brought into view first; or why it can't be done.
   function place(id, called, { type = false } = {}) {
     const el = find(id, called), link = el.closest("a[href]");
-    if (type && !/^(field|select)$/.test(roleOf(el))) refuse(`${id} is not a field`);
+    if (type && !/^(field|select)$/.test(roleOf(el))) refuse(`${id} is not a field: words for an agent go in the message box on its page`);
     if (el.disabled || el.ariaDisabled === "true") refuse(`${id} is greyed out`);
     if (link && (link.host !== location.host || link.hasAttribute("download"))) refuse("that link leaves tmux-rc: only the user can open it");
     if (reachable(el) !== true) el.scrollIntoView({ block: "center", behavior: "instant" });

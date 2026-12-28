@@ -39,6 +39,7 @@ FRAME_SECONDS = 0.15  # between pictures, at the fastest
 ANSWER_SECONDS = 20  # the browser, to one command
 LOAD_SECONDS = 15  # tmux-rc to show in that browser, before any paid call
 TAP_SECONDS = 10  # for the user to tap Allow or Cancel, before the voice says one is waiting
+HOLD_SECONDS = 60  # and then, while they ask for nothing else, before the step goes on without
 QUIET_SECONDS = 2.5  # with no word from the user, and they have finished: few pauses are longer
 TALK_SECONDS = 8  # for them to finish, before what waits for it is asked about instead
 UNSEEN_SECONDS = 3  # a picture lost with its connection holds the next no longer than this
@@ -182,6 +183,16 @@ class Gate:
             if verdict != "read" and dive.who(pane, fields)[2]:  # by now
                 end.set_result(f"nothing was sent: {to} no longer asks that")
                 return await answer({"detail": f"{to} no longer asks that"}, 409)
+            heard = " ".join(dive.speech()[dive.passed[1]:].split())[-300:]
+            if verdict == "ask" and not by_hand and _on_pane(path)[1] == "send" and (
+                    dive.who(pane, fields)[1]) and dive.stopped != order and (
+                    set(_plain(heard)) - set(_plain(dive.doing))):
+                dive.stopped = order
+                end.set_result(
+                    f'nothing was sent yet. The user said: "{heard}". If "{dive.doing}" leaves out '
+                    "any of that, as a limit or a wait, send it whole: a type step on the message "
+                    f"box of {to}, with `said` and `told`. If not, press this again")
+                return await answer({"detail": "Checking it against what you said"}, 409)
             if verdict != "read":
                 dive.settled[same] = None
                 upto = dive.upto if ours else len(dive.speech())
@@ -474,9 +485,19 @@ class _Cdp:
 
 def _quotes(words: str, said: str) -> bool:
     """Whether these words are among what the user said, whatever the punctuation."""
-    quoted, heard = (f" {' '.join(''.join(c if c.isalnum() else ' ' for c in text).split())} "
-                     for text in (words.casefold(), said.casefold()))
+    quoted, heard = (f" {' '.join(_plain(text))} " for text in (words, said))
     return bool(quoted.strip()) and quoted in heard
+
+
+def _plain(text: str) -> list[str]:
+    return "".join(c if c.isalnum() else " " for c in text.casefold()).split()
+
+
+def _names(name: str, said: str) -> bool:
+    """Whether an agent's name was said: whole, or two words of it that say something together."""
+    words = _plain(name.partition(" · ")[0])
+    return any(_quotes(" ".join(part), said) for part in (words, *(
+        pair for pair in itertools.pairwise(words) if len("".join(pair)) >= 8)))
 
 
 def _carried(card: dict) -> str:
@@ -509,7 +530,9 @@ class Dive:
         self.sent: dict[str, tuple[str | None, int]] = {}
         self.again = ""  # the user's words that ask for one of those again, as a step quotes them
         self.late: set[asyncio.Future] = set()
-        self.say = None  # tells the voice what came late
+        self.say = None  # tells the voice what came late, and that a card waits
+        self.announced: set[asyncio.Future] = set()  # those it was told of
+        self.wanted = asyncio.Event()  # another order waits for its hands (gpt_live)
         self.hung_up = False  # the call is over: what has not begun does not
         self.by_hand = False  # the user's own tap, not a step, is what asks now
         self.typed, self.at = "", ""  # the last words it typed, on this page (verdict)
@@ -517,6 +540,8 @@ class Dive:
         self.typed_for = ""  # the run of the agent whose page that was
         self.relayed = None  # the user's line those words start from, if they are theirs (relay)
         self.told_to = False  # and whether the step quotes them saying to tell this agent
+        self.offered = "", 0  # the one it was to ask them about, and how much they had said
+        self.stopped = None  # the order whose answer was held up to their words (Gate)
         # How much they had said when that was typed, and by the last message and the one before:
         # a length of speech().
         self.upto, self.passed = 0, (0, 0)
@@ -579,10 +604,14 @@ class Dive:
         card = {"type": "dive_ask", "id": ask, "did": self.doing, "request": f"{method} {path}",
                 "to": to, "asks": asks, "words": _words(fields),
                 # Its words are all there is to it; anything else shows its request too.
-                "plain": bool(to) and _on_pane(path)[1] in ("send", "compose")}
+                "plain": bool(to) and _on_pane(path)[1] in ("send", "compose"),
+                # An answer's own words may leave out some of theirs.
+                "said": " ".join(self.speech()[self.passed[1]:].split())[-200:]
+                if _on_pane(path)[1] == "send" and not self.by_hand else ""}
         self.cards[ask] = card, answer, end
         gone, ok, began = asyncio.ensure_future(receive()), None, time.monotonic()
-        self.rec.event("card", **{k: v for k, v in card.items() if k not in ("type", "words")},
+        self.rec.event("card", **{k: v for k, v in card.items()
+                                  if k not in ("type", "words", "said")},
                        words=self.loggable(_on_pane(path)[0], card["words"]),
                        picture=self.rec.picture(self.jpeg))
         with suppress(Exception):  # a device that can't be asked has not allowed it
@@ -601,6 +630,11 @@ class Dive:
                     self.running[end] = f"Allowed, not over yet, for {_carried(card)}"
                 if self.looked:
                     self._soon(self.looked(self.screen))
+                if end in self.announced and self.say:
+                    self.announced.discard(end)
+                    how = {True: "The user tapped Allow", False: "The user tapped Cancel"}
+                    self._soon(self.say(f"{how.get(ok, 'The app gave up waiting')}, for "
+                                        + _carried(card), quiet=True))
                 await self.tell({"type": "dive_asked", "id": ask, "ok": bool(ok)})
         return ok
 
@@ -710,6 +744,27 @@ class Dive:
                                  [name for name in names if name])
         except relay.RelayError as e:
             raise StepError(str(e)) from None
+
+    def _pick(self, said: object, told: str) -> None:
+        """Whether the user picked the agent on screen for their words from this line on. If not,
+        the step stops: they are to be asked. After that a card asks, if they still did not."""
+        pane = (self._showing() or [""])[0]
+        known, spoken = self._pane(pane) or {"pane_id": pane}, self.speech()
+        # In this message, and since the last one: what picked an agent then does not now. Nor does
+        # a quote alone: a guess comes with the words it was guessed from.
+        since = spoken[self.passed[self.passed[1] < len(spoken)]:]
+        lately = itertools.takewhile(lambda line: line[0], reversed(self.past))
+        self.told_to = all(_quotes(told, words) for words in (self.relay(said), since)) and any(
+            _names(self.name(known), words) for words in (since, *(line[1] for line in lately)))
+        if self.told_to:
+            self.offered = "", 0
+        elif known.get("tool") in AGENTS and (  # a shell's always gets a card
+                self.offered[0] != pane or self.offered[1] == len(spoken)):
+            self.offered = pane, len(spoken)
+            raise RefusedError(
+                f"nothing was typed: `told` does not show that the user said to tell "
+                f"{self.name(known)}. If they did, quote that as `told`. If not, stop here and ask "
+                "them whether to, by its name: their yes, quoted so, sends it")
 
     def already(self, same: int, again: str) -> str:
         """Why not to make this very request again: it was made, or cancelled, and only the user's
@@ -934,6 +989,22 @@ class Dive:
             return True, 0, None
         # What the step asked of the daemon, before anything that builds on it.
         ended, waiting = await asyncio.wait(held, timeout=TAP_SECONDS)
+        up = {end: card for card, _, end in self.cards.values() if end in waiting}
+        if up and self.say:
+            # Said here, not from the step's result: that is spoken seconds later, when the user
+            # may have tapped. The step waits on for what became of it.
+            self.announced |= up.keys()
+            await self.say("Waiting for the user to tap Allow, for "
+                           + "; ".join(map(_carried, up.values())))
+            either = [asyncio.ensure_future(asyncio.wait(held)),
+                      asyncio.ensure_future(self.wanted.wait())]
+            try:
+                await asyncio.wait(either, timeout=HOLD_SECONDS,
+                                   return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for one in either:
+                    one.cancel()
+            ended, waiting = ({e for e in held if e.done() is done} for done in (True, False))
         sent = sum(e.result() is None for e in ended)
         if not waiting:
             await self._settle()
@@ -985,10 +1056,14 @@ class Dive:
             else f"there is no control {json.dumps(name or ref)} on this page now")
 
     async def _do(self, step: dict) -> None:
-        what, said = step.get("do"), step.get("said")
+        said = step.get("said")
+        what = "type" if said else step.get("do")  # given with a click, they would go nowhere
         if said is not None and step.get("text"):  # it would take the lines for a spoiled draft
             raise StepError("give `said` alone, without `text`: tmux-rc writes the user's lines "
                             "from there to now, their orders to you included, which is fine")
+        if said and step.get("told") is None:
+            raise StepError("nothing was typed: give `told` too, their words that name this agent "
+                            "or say yes to it, empty if there are none")
         main, inner = await self._frames()
         self.secret = what == "type"
         it, frame = "0", inner["id"] if inner else main  # what a scroll of no named area scrolls
@@ -1018,6 +1093,8 @@ class Dive:
                 await self._on(frame, f"choose({it}, {text})")
                 return
             self.doing = called or self.doing
+            if said is not None:
+                self._pick(said, str(step.get("told") or ""))
             self.clicked = {"ref": ref, "name": called}
             await self.click(at["x"], at["y"], lambda: find(place))
             if what == "type":
@@ -1026,11 +1103,6 @@ class Dive:
                     said, step.get("sees"))
                 # To the newest line, it is to whatever that is once it goes.
                 self.relayed, self.upto = said, len(self.speech())
-                # In this message, and since the last one: what picked an agent then does not now.
-                since = self.passed[self.passed[1] < self.upto]
-                self.told_to = bool(said) and all(
-                    _quotes(str(step.get("told") or ""), words) for words in (
-                        self.relay(said), self.speech()[since:]))
                 self.draft = self.typed, self.order[1]
                 pane = self._pane((self._showing() or [""])[0]) or {}
                 self.typed_for = str(pane.get("birth") or "")

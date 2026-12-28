@@ -444,7 +444,7 @@ def test_a_dive_is_ready_once_the_app_has_started_and_been_read(screens):
 
 def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     monkeypatch.setattr(D, "TAP_SECONDS", 0.05)
-    said, screens, events = [], [], []
+    said, notes, screens, events = [], [], [], []
 
     class Kept(D.Recorder):
         def event(self, kind, /, **fields):
@@ -459,8 +459,8 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     async def looked(_):
         screens.append(dive.standing())
 
-    async def say(news):
-        said.append(news)
+    async def say(news, *, quiet=False):
+        (notes if quiet or news.startswith("Waiting") else said).append(news)
     dive = D.Dive(tell)
     dive.rec, dive.looked, dive.say = Kept(), looked, say
     dive.name = lambda pane: pane["label"]
@@ -482,10 +482,23 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
                     assert not sending[-1].done(), sending[-1].result().text
                     await asyncio.sleep(0.01)
             dive._do = step
+            # Nothing else to do: the step waits, and says how it was answered, not that it waits.
+            keys, before = "2", len(events)
+            running = asyncio.ensure_future(dive.run([{"do": "click"}]))
+            await asyncio.wait({running}, timeout=0.5)
+            assert notes == ['Waiting for the user to tap Allow, for docs: "2"']
+            assert not running.done()
+            await dive.told("dive_answer", {"id": next(iter(dive.cards)), "ok": True})
+            assert (await running)["status"] == "ok"
+            assert notes[1:] == ['The user tapped Allow, for docs: "2"']
+            assert not said
+            del events[before:]
+            dive.past.clear()
+            dive.wanted.set()  # the user asks for something else, so the step goes on without
             for keys, ok in (("Yes, merge", True), ("Yes, merge", False), ("1", True)):
                 dive.heard("User", " merge ", new=False)
                 dive.heard("User", "it", new=False)
-                dive.order = None, dive.said_at
+                dive.order = dive.stopped = None, dive.said_at
                 got = await dive.run([{"do": "click", "name": keys, "again": "Merge it!"}])
                 assert next(iter(dive.cards.values()))[0]["asks"] == "Merge?"
                 assert "waiting for the user" in got["reason"]
@@ -539,6 +552,49 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     assert dive.loggable("%1", "hunter2") == "(not kept)"
     # And no card is up:
     assert 'User u1: merge it\nAllowed, not over yet, for docs: "Yes, merge"' in screens
+
+
+def test_an_answer_button_never_drops_the_rest_of_what_they_said():
+    send, cards = through(answer=True)
+    dive = through.dive
+    dive.who = lambda *_: ("docs", "Merge both?", False)
+    dive.heard("User", "Just the first, but not today", new=True)
+    dive.order, dive.doing = ("d1", dive.said_at), "Just the first"
+    press = partial(send, "POST", "/api/panes/%1/send", json={"keys": "Just the first"})
+    assert press().status_code == 409  # there is more, which can go as a message
+    assert not cards
+    assert press().status_code == 200  # and if not, they see what they said beside it
+    assert cards[0]["said"] == "Just the first, but not today"
+
+
+def test_only_an_agent_they_named_is_written_to_without_asking():
+    dive = D.Dive(None)
+    dive.at, dive.name = "/m/#pane=%251", lambda pane: pane["label"]
+
+    def picks(label, told, *lines, tool="claude"):
+        """Whether a step for the last line goes with no tap, needs one, or is stopped to ask."""
+        dive.panes = {"%1": {"pane_id": "%1", "label": label, "tool": tool}}
+        for who, words in lines:
+            dive.past.append([who, words])
+            if who == "User":
+                dive.spoken.append(dive.past[-1])
+        try:
+            dive._pick(f"u{len(dive.spoken)}", told)
+        except D.RefusedError:
+            return "ask"
+        return "go" if dive.told_to else "tap"
+    wish = "User", "I want the changelog titles shorter, can you change that?"
+    bot = "changelog bot · docs"
+    assert picks(bot, "changelog titles", wish) == "ask"  # what it was guessed from
+    assert picks(bot, "change that") == "ask"  # nor for a second try
+    assert picks(bot, "Yes, do", ("Voice", "Shall I tell the changelog bot?"),
+                 ("User", "Yes, do that.")) == "go"
+    assert picks(bot, "tell it", ("", "Done: it went"), ("User", "Also tell it why")) == "ask"
+    assert picks(bot, "Yes", ("Voice", "Shall I pass it on?"), ("User", "Yes.")) == "tap"
+    assert picks("lint autofix ci", "tell Lint-Autofix", (
+        "User", "Tell Lint-Autofix to go on")) == "go"
+    assert picks("move it to the end", "", ("User", "Put it to the end")) == "ask"
+    assert picks("zsh", "", tool="shell") == "tap"
 
 
 def test_a_card_says_what_the_request_carries():

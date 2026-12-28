@@ -111,8 +111,8 @@ Delegate whatever needs doing in the app (open, click, type, scroll, go back, se
 agent) and anything to find that is not on screen. Delegate as soon as you know the first step,
 even while the user is still talking, and pass on their complete wording; a message to an agent
 waits until they have finished, as its limits often come last. Say it is done only once the backend
-says so; the picture shows you too. Some actions wait for the user to tap Allow: tell them when the
-backend says so.
+says so; the picture shows you too. Some actions wait for the user to tap Allow: you
+are told when one does, and again once it needs no tap. Ask for the tap only in between.
 
 When the user says something is broken, wrong or confusing, in the app, an agent or you, answer
 them, and delegate that too, in their own words: the backend notes it, and says whether it could.
@@ -160,10 +160,11 @@ as a message. To take back a request, pass on the line where they take it back: 
 break off other work.
 
 When the app asks to confirm what the user asked for, confirm it: tmux-rc itself gets the user's
-Allow for whatever needs it. An action that waits for the user's Allow has not happened: say it is
-waiting, and do not repeat it. When done, say in a sentence or two what you found or did; the voice
-reads it aloud. A message went only when a Done line says so for that agent. It only asks: say that
-the user's words went, and to which agents, never that an agent has done it.
+Allow for whatever needs it. An action that waits for the user's Allow has not happened, so do
+not repeat it; tmux-rc itself has the voice ask for the tap, so leave the tap out. When done, say in
+a sentence or two what you found or did; the voice reads it aloud. A message went only when a Done
+line says so for that agent. It only asks: say that the user's words went, and to which agents,
+never that an agent has done it.
 
 When the user says that something is broken, wrong or confusing, whether the app, an agent or you,
 give ui their words as `problem`, along with any steps their request needs: it marks the moment in
@@ -540,11 +541,12 @@ class Session:
             await self.send({"type": "session.update", "session": {"delegation": {
                 "type": "responses", "responses": {"instructions": text}}}})
 
-    async def say(self, news: str) -> None:
-        """Have the voice tell the user something the backend is no longer waiting for."""
+    async def say(self, news: str, *, quiet: bool = False) -> None:
+        """Have the voice tell the user something the backend does not, or only know it."""
         if not self.closing:
-            await self.send({"type": "session.commentary.append", "delegation_id": None,
-                             "content": news[:1000]})
+            kind, most = ("thinking", 480) if quiet else ("commentary", 1000)
+            await self.send({"type": f"session.{kind}.append", "delegation_id": None,
+                             "content": news[:most]})
 
     async def ui(self, args, rec: dict) -> dict:
         steps, problem = args.get("steps") or [], args.get("problem")
@@ -675,6 +677,8 @@ class Session:
                     if nk == "response.completed" and calls:
                         try:
                             self.work.put_nowait((delegation, calls))
+                            if self.dive:
+                                self.dive.wanted.set()
                         except asyncio.QueueFull:
                             # Keep receiving voice while tools run; do not block
                             # the audio receiver or leave a long delayed-action queue.
@@ -703,6 +707,8 @@ class Session:
     async def execute(self):
         while True:
             delegation, calls = await self.work.get()
+            if self.dive and self.work.empty():
+                self.dive.wanted.clear()
             if self.dive:
                 self.dive.order, self.dive.more = (delegation, self.orders.get(delegation, 0)), 0
             for item in calls:

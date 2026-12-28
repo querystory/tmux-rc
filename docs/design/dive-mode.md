@@ -53,8 +53,12 @@ The user talks to Dive, not to the agents. "Can you look into" and "summarize" a
 answer. For work only an agent can do, with none named, it asks which one to tell. The prompt alone
 did not hold: "can you change that" still went to whichever agent seemed to fit. So a message goes
 without a tap only when the step also quotes the user's words that pick that agent, and those are
-checked to be theirs, part of this message, and said since the last one. Whether they truly pick it
-stays the model's judgement. Any other becomes a card.
+checked to be theirs, part of this message, and said since the last one. That was not enough
+either: for a guess, the model quoted the words it had guessed from ("changelog titles"). So the
+agent's name must also have been said since the last message, by the user or by the voice asking:
+all of it, or two words of it in a row. If not, nothing is typed, and the model is told to ask; if
+they answer without the name coming up, a card asks. A title that states the very subject can still
+be matched by a wish about it, which leaves that one case to the model.
 
 The model reads the screen, so the text must be large enough to read, and the window large enough
 that a list shows more than its first rows. The window is 1440 by 1300, drawn at 1.25 times its
@@ -124,8 +128,16 @@ One function decides each request:
   whether or not anyone thought of it. No answer, no device or an ended Dive means no.
 
 The card leads with the agent that gets it and what that agent asked, as it stood when the request
-was held. An Allow can come long after the step that asked gave up waiting, so what waits, what was
-allowed and how it ended are part of the model's prompt, and the voice is told of the late ones.
+was held. Between a step's result and the voice speaking of it lie seconds, in which the user may
+have tapped, so a result never says that a card waits while nothing else is wanted: tmux-rc tells
+the voice itself, once when a card has been up for a while and once when it is answered, and the
+step waits for the outcome, a minute at most. A new order ends that wait. What waits, what was
+allowed and how it ended are part of the model's prompt too, and the voice is told of the late ones.
+
+An answer button can say less than the user did ("just the first, but not today"). The first press
+in an order is therefore held up to their words, and the model chooses: those words as a message,
+or the button after all. The card then shows them beside the answer. This costs one more round on
+most answers; a field for the model to fill in instead was left empty too often.
 
 It is not counted as the user looking at a pane, and it cannot leave tmux-rc.
 

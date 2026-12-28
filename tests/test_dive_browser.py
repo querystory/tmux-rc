@@ -76,6 +76,7 @@ async def main():
         async def refused(*words):  # and nothing after a Cancel
             d.heard("User", "do it", new=True)
             d.spoke, d.order, d.draft = 0, (None, d.said_at), (d.draft[0], d.said_at)
+            d.stopped = d.order  # it has been shown their words
             ended = await d.run([{"do": "click", "ref": await at(d, *words), "again": "do it"},
                                  {"do": "key", "key": "Escape"}])
             assert "tapped Cancel" in ended.get("reason", ""), [words, ended]
@@ -95,6 +96,7 @@ async def main():
         row = await at(d, 'button "ship it" in the row of "preview deploy')
         d.heard("User", "ship it", new=True)
         d.spoke, d.order = 0, (None, d.said_at)
+        d.stopped = d.order
         home = await d.run([{"do": "click", "ref": row, "again": "Ship it."}])
         assert "tapped Cancel" in home["reason"]
         again = await d.run([{"do": "click", "ref": row}])
@@ -167,16 +169,18 @@ async def main():
         send = {"do": "click", "ref": await at(d, 'button "Send message"',
                                                "disabled")}  # until it is typed
         box = await at(d, "field", "Message")
-        for words in ("hold until  Friday", "then ask"):
+        d.name = lambda pane: pane.get("label")
+        for words in ("tell refunds", "hold until  Friday", "then ask"):
             d.heard("User", words, new=True)
         d.spoke, d.order = 0, (None, d.said_at)
         told = await d.run([{"do": "type", "ref": box, "text": "Hold; ask on Friday"}, send])
         assert "gets the user's own words" in told["reason"], told
-        for told, picks in (("then ask", True), ("via voice", False), ("#413", False)):
+        for told, picks in (("via voice", False), ("#413", False), ("then ask", True)):
             await d.run([{"do": "click", "ref": box}, {"do": "type", "told": told, "sees": ["#413"],
                                                        "said": f"u{len(d.spoken)}"}])
             assert d.told_to == picks, told  # in the message's own quote, not an older line
-        for bad in ({"ref": [], "text": "x"}, {"ref": box, "said": "u1", "text": "x"}):
+        for bad in ({"ref": [], "text": "x"}, {"ref": box, "said": "u1", "text": "x"},
+                    {"ref": box, "said": "u1"}):
             assert (await d.run([{"do": "type", **bad}]))["status"] == "stopped"
         told = await d.run([{"do": "click", "ref": box}, {  # typed where it just clicked
             "do": "type", "told": "Hold until friday.",
@@ -187,7 +191,7 @@ async def main():
         # and there for context, and the user the one who sent the first.
         assert len(out["cards"]) == asked, out
         d.heard("User", "tell refunds to see openbus/", new=True)
-        again = {"do": "type", "ref": box, "said": f"u{len(d.spoken)}", "told": "tell refunds"}
+        again = {"do": "click", "ref": box, "said": f"u{len(d.spoken)}", "told": "tell refunds"}
         await d.run([again])
         for words in ("dive.py", ", and", " could it be shorter"):
             d.heard("User", words, new=False)
@@ -195,6 +199,9 @@ async def main():
         await asyncio.sleep(0.5)
         assert len(out["typed"]) == 2, out
         d.spoke, d.order = 0, (None, d.said_at)
+        held = await d.run([again, {"do": "click", "name": "Send message"}])
+        assert "does not show that the user said to tell refunds" in held["reason"], held
+        d.offered = d.offered[0], 0  # they were asked, and spoke
         held = await d.run([again, {"do": "click", "name": "Send message"}])
         assert "tapped Cancel" in held["reason"], held
         assert "openbus/dive.py, and could it be shorter" in out["cards"].pop()
