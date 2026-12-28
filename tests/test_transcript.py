@@ -259,7 +259,8 @@ def test_a_number_counts_only_where_the_conversation_names_it(homes):
     for text in ("fix #418", "418", "PR 418.", "see\n418 and 419", "(418,419)",
                  "Review PR \u201c418\u201d", "PR \x1b[1m418\x1b[0m",
                  "https://github.com/example-org/garden/pull/418", '{"number":418}',
-                 '[{"number":418,"url":"https://github.com/example-org/garden/pull/418"}' + "," * 300):
+                 '[{"number":418,"url":"https://github.com/example-org/garden/pull/418"}'
+                 + "," * 300, "#418/419"):
         transcript._named.clear()
         path.write_text(_line(text))
         assert transcript.mentions(pane, SID, 418, GARDEN) is True, text
@@ -313,9 +314,12 @@ def test_a_missing_number_is_looked_for_again_only_in_what_is_new(homes, monkeyp
     assert transcript.mentions(pane, SID, 418, GARDEN) is False
     path.write_text(_line("PR 418"))
     assert transcript.mentions(pane, SID, 418, GARDEN) is True
-    path.write_text('{"text": "PR 418"\n')  # a broken record: can't tell
+    path.write_text('{"text": "PR 418"\n')  # a broken record: can't tell, and never will
     transcript._named.clear()
-    assert transcript.mentions(pane, SID, 418, GARDEN) is None
+    assert [transcript.mentions(pane, SID, 418, GARDEN) for _ in "ab"] == [None, None]
+    transcript._named.clear()
+    path.write_text(_line("grep: 4\x1b[31m18\x1b[0m"))  # a colour splits the number
+    assert transcript.mentions(pane, SID, 418, GARDEN) is True
 
 
 def test_a_first_look_reads_only_the_transcripts_end(homes, monkeypatch):

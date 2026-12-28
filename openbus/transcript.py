@@ -407,7 +407,7 @@ _BLOB = string.ascii_letters + string.digits + "+/=_-"  # an image's or a signat
 # from holds only the conversation's latest turns, so its own words are there; one long
 # session's whole transcript ran to 819 MB, and reading it per link froze the daemon. Records,
 # not bytes, so a screenshot after the PR leaves it in reach; no look reads past _CAP.
-_RECORDS, _CAP = 1000, 1 << 24
+_RECORDS, _CAP = 500, 1 << 23
 _WORKERS = 4  # of a long session's hundreds of subagent files, the newest hold the screen's turns
 
 
@@ -435,61 +435,66 @@ def mentions(pane: Pane, session: str, number: int, repo: str) -> bool | None:
 
 def _names(path: Path, number: int, repo: str) -> frozenset[str] | None:
     """How the file's records name `number`: "" for standing alone, and each repository it is
-    written with (a PR link, "owner/name#N"), stopping once that is `repo`. A first look starts
-    _RECORDS records from the end; the next where it ended, so each record is read once. None
-    when it can't tell: unreadable, a record with the number not readable whole (still being
-    written, or broken), or more to read than one look's _CAP."""
-    want, unsure = str(number), False
+    written with (a PR link, "owner/name#N"), stopping once that is `repo`. A first look takes
+    the last _RECORDS records; the next goes on where it ended, so each record is read once,
+    and no look reads more than _CAP. None when it can't tell: unreadable, a record with the
+    number broken or not yet whole, or records out of this look's reach."""
+    want = str(number).encode()
     try:
         with path.open("rb") as f:
             ino, size = (st := os.fstat(f.fileno())).st_ino, st.st_size
             seen, pos, names = _named.get((path, number), (None, 0, frozenset()))
             if seen != ino or size < pos:  # first look, or replaced (a session copied over it)
-                pos, names = _start(f, size), frozenset()
-            f.seek(pos)
-            budget = _CAP
-            while repo not in names and (line := f.readline(max(budget, 1))):
-                if not line.endswith(b"\n"):  # still being written, or past the budget
-                    unsure = True
-                    pos += len(line) if len(line) == _CAP else 0  # one over _CAP alone is skipped
-                    break
-                budget, pos = budget - len(line), pos + len(line)
-                if want.encode() not in line:
-                    continue
-                try:
-                    text = tmux._ANSI.sub("", "\n".join(_strings(json.loads(line))))  # noqa: SLF001
-                except (ValueError, RecursionError):
-                    unsure = True
-                    continue
-                if _alone(text, want):
-                    names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
-                                    if int(m[3]) == number)}
-                    if repo in names:
-                        break
+                pos, data, unsure = _tail(f, size)
+                names = frozenset()
+            else:
+                f.seek(pos)
+                data = f.read(_CAP)
+                unsure = pos + len(data) < size  # the rest waits for the next look
     except OSError:
         return None
+    *lines, rest = data.split(b"\n")
+    for line in lines:
+        pos += len(line) + 1
+        if want in line or b"\\u001b" in line:  # a colour can split the number
+            try:
+                text = tmux._ANSI.sub("", "\n".join(_strings(json.loads(line))))  # noqa: SLF001
+            except (ValueError, RecursionError):  # broken, or a piece of one skipped
+                names |= {"?"} if want in line else set()  # with the number: never told
+                continue
+            if _alone(text, want.decode()):
+                names |= {"", *(m[2].lower() for m in _QUALIFIED_PR_RE.finditer(text)
+                                if int(m[3]) == number)}
+                if repo in names:
+                    break
+    else:
+        unsure |= want in rest  # still being written
+        if not lines and len(rest) == _CAP:
+            pos, unsure = pos + _CAP, True  # a record over _CAP alone is skipped
     with _named_lock:
         _named.pop((path, number), None)  # to the end: the one looked for longest ago goes first
         if len(_named) >= 1024:
             del _named[next(iter(_named))]
         _named[path, number] = ino, pos, names
-    return None if unsure and repo not in names else names
+    return None if (unsure or "?" in names) and repo not in names else names
 
 
-def _start(f, size: int) -> int:
-    """Where the file's last _RECORDS records begin, at most _CAP from its end."""
+def _tail(f, size: int) -> tuple[int, bytes, bool]:
+    """Where the file's last _RECORDS records start, and their bytes, read from the end but no
+    more than _CAP; and whether the cap cut them short."""
     buf, lines = b"", 0
     while len(buf) < min(size, _CAP) and lines <= _RECORDS:
-        step = min(size - len(buf), 1 << 20)
-        f.seek(size - len(buf) - step)
-        block = f.read(step)
+        step = min(size, _CAP) - len(buf)
+        f.seek(size - len(buf) - min(step, 1 << 20))
+        block = f.read(min(step, 1 << 20))
         buf, lines = block + buf, lines + block.count(b"\n")
     end = len(buf) - 1  # before the last record's own line break
     for _ in range(_RECORDS):
-        end = buf.rfind(b"\n", 0, end)
-        if end < 0:
-            return 0 if len(buf) == size else size - len(buf) + buf.find(b"\n") + 1
-    return size - len(buf) + end + 1
+        if (end := buf.rfind(b"\n", 0, end)) < 0:
+            break
+    short = end < 0 and len(buf) < size
+    cut = end + 1 if end >= 0 else buf.find(b"\n") + 1 if short else 0
+    return size - len(buf) + cut, buf[cut:], short
 
 
 def _strings(value) -> list[str]:
@@ -508,7 +513,7 @@ def _alone(text: str, number: str) -> bool:
     while at >= 0:
         before, after = text[max(0, at - 2):at], text[at + len(number):at + len(number) + 2]
         if not ((after[:1] and after[0] in _WORD)
-                or (after[:1] in (".", ":", "/") and after[1:].isdigit())
+                or (after[:1] in (".", ":", "/") and after[1:].isdigit() and before[-1:] != "#")
                 or (before[-1:] and before[-1] in _WORD)
                 or (before[-1:] in (".", ":", "/") and before[:1].isdigit())):
             return True
