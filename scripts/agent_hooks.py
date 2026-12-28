@@ -103,8 +103,10 @@ def gemini_reads_agents(path: Path) -> None:
 
 def gemini_names() -> list | None:
     """Gemini CLI's context.fileName, cleaned as Gemini cleans it; None when unreadable."""
+    path = GEMINI / "settings.json"  # exists() is False when it cannot be reached; reading fails
     try:
-        names = (load(GEMINI / "settings.json").get("context") or {}).get("fileName") or []
+        text = path.read_text() if path.is_symlink() or path.exists() else "{}"
+        names = (json.loads(text).get("context") or {}).get("fileName") or []
     except (ValueError, AttributeError, OSError):
         return None
     names = [names] if isinstance(names, str) else names
