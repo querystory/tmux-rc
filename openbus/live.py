@@ -1126,18 +1126,21 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
     text = args.get("text")
     if said is None and not (isinstance(text, str) and text.lstrip().startswith("From the user")):
         return fc, None
+    seen = frozenset(meter.seen if meter.saw is None else meter.saw)  # what the call went by
     by = time.monotonic() + TALK_SECONDS
     while not text and time.monotonic() < meter.spoke + QUIET_SECONDS:  # no event says it
         if time.monotonic() > by:
             return fc, {"status": "rejected", "reason": "the user is still talking; send later"}
         await asyncio.sleep(0.1)
-    seen = meter.seen if meter.saw is None else meter.saw  # a new line may say where it goes
-    if text or said not in [relay.mark(n) for n in seen] or not seen.issuperset(
-            range(int(said[1:]), len(meter.said) + 1)):  # every line it would quote
+    if text or not _whole(seen, said, len(meter.said)):  # a new line may say where it goes
+        lines, newest = meter.show(), len(meter.said)
+        lost = said in [relay.mark(n) for n in range(1, newest + 1)] and not _whole(
+            meter.seen, said, newest)  # past what an excerpt holds
         return fc, {"status": "rejected", "reason": (
             "the model's own words under the user's label" if text else
             "said names no line you were shown, or they said more since") + "; give said alone, "
-            f"the mark of their line to start from, and tmux-rc types theirs:\n{meter.show()}"}
+            f"the mark of their line to start from, and tmux-rc types theirs:\n{lines}" + (
+                "\nFrom that mark it is too long to show: ask them to say it again" * lost)}
     digest = watcher.digest()
     names = [name for d in digest for name in (
         _pane_name(d, digest), d.get("label"), d.get("title"), d.get("window_name"),
@@ -1153,6 +1156,12 @@ async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
     # On one line: send-keys types a line break as Enter, which would send a part early.
     text = " ".join(filter(None, text.split("\n")))
     return ToolCall(fc.id, fc.name, {**args, "text": text}), None
+
+
+def _whole(seen, said, newest: int) -> bool:
+    """Whether every line a quote from `said` would carry is among those `seen`."""
+    return said in [relay.mark(n) for n in seen] and seen.issuperset(
+        range(int(said[1:]), newest + 1))
 
 
 SAID_CHARS = 6000  # of the latest lines a model is shown; a relay can start further back

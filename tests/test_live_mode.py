@@ -1777,12 +1777,17 @@ def test_a_voice_relay_waits_for_the_user_to_pause(monkeypatch):
     async def again():
         async def late():
             await asyncio.sleep(0.1)
-            meter.hear("no, to the guide window", new=True)
+            meter.hear("no, to the guide window", typed=True)
+            meter.seen.add(3)  # shown with the typed turn, but not to the call waiting
         fc = _FC(args={"pane_id": "%1", "said": "u1"})
         return (await asyncio.gather(L._quoted(meter, fc, _Watcher()), late()))[0]
     _, refused = _run(again())
     assert refused["reason"].endswith("u3: no, to the guide window")
-    meter.said[1:] = []
+    chars, L.SAID_CHARS, meter.seen = L.SAID_CHARS, 40, {1, 3}  # longer than an excerpt
+    _, refused = _run(L._quoted(meter, _FC(args={"pane_id": "%1", "said": "u1"}), _Watcher()))
+    L.SAID_CHARS = chars
+    assert refused["reason"].endswith("ask them to say it again")
+    meter.said[1:], meter.typed = [], set()
     hint = "[tmux update] build: Do not publish before Friday"
     meter.hear(hint, typed=True)  # pasted: theirs
     meter.seen.update({2})

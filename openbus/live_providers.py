@@ -20,7 +20,6 @@ import logging
 import math
 import os
 import re
-import time
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
@@ -192,9 +191,6 @@ def models() -> list[LiveModel]:
         logger.warning("TMUXRC_LIVE_MODELS has duplicate labels; using defaults")
         table = _DEFAULT
     return table if any(m.text for m in table) else table + _CHAT_DEFAULT
-
-
-PAUSE_SECONDS = 1.5  # between Gemini's captions with no end marked: the user's next line
 
 
 # Named keys press_key can send — a fixed whitelist, mapped to the tmux key names
@@ -566,7 +562,7 @@ class _GeminiSession:
         )
 
     async def events(self) -> AsyncIterator[Event]:
-        fresh, said = True, 0.0
+        fresh = True
         while True:  # receive() ends at each turn boundary; the session outlives it
             async for r in self._s.receive():
                 if r.usage_metadata:
@@ -580,11 +576,7 @@ class _GeminiSession:
                 sc = r.server_content
                 if sc:
                     if heard := sc.input_transcription:  # words, each to the end of the user's turn
-                        if heard.text:  # or at a word past a pause, if it marks no end
-                            now, edge = time.monotonic(), heard.text[:1]
-                            fresh = fresh or ((edge.isspace() or edge.isupper())
-                                              and now - said > PAUSE_SECONDS)
-                            said = now
+                        if heard.text:
                             yield Event("transcript", role="user", text=heard.text, new=fresh)
                         fresh = bool(getattr(heard, "finished", False)) or (
                             fresh and not heard.text)
@@ -597,7 +589,6 @@ class _GeminiSession:
                     if sc.interrupted:
                         yield Event("interrupted")
                     if sc.turn_complete:
-                        said = 0.0  # their next word starts a line, as after a pause
                         yield Event("turn_complete")
 
 

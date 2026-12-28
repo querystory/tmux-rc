@@ -262,22 +262,17 @@ def test_nothing_offered_greys_every_row_and_names_the_cause(monkeypatch):
     assert "key" in _refused(c, "/api/live-mode").reason
 
 
-def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypatch):
-    """Gemini captions a few words at a time: they join until a caption is marked finished, or
-    at a word (a space or a capital) after a pause or the model's turn when none is, so a split
-    word stays whole."""
-    clock = iter([0, 2.0, 2.2, 5.0, 5.1, 9.0, 12.0, 15.0, 18.0, 18.5, 18.6])
-    monkeypatch.setattr(P, "time", SimpleNamespace(monotonic=lambda: next(clock)))
-
+def test_gemini_starts_the_users_line_only_at_a_finished_caption():
+    """Gemini captions a few words at a time, with nothing but its finished flag to say where
+    the user's words end: a split word or number stays whole however late its rest comes, and
+    words with no end marked share a line (the user's own, quoted together)."""
     def heard(text, finished=None, *, turn=False):
         said = SimpleNamespace(input_transcription=SimpleNamespace(text=text, finished=finished),
                                output_transcription=None, interrupted=False, turn_complete=turn)
         return SimpleNamespace(usage_metadata=None, tool_call=None, data=None, server_content=said)
 
-    replies = [heard("please reba"), heard("se onto main", finished=True),  # a late rest
-               heard("then merge."), heard(" check docs"), heard(" first."),  # words past a pause
-               heard("Run tests"), heard("Push it"), heard("Deploy 2."),
-               heard("10 today", turn=True), heard("Then tag"), heard("ged")]  # then quickly
+    replies = [heard("Turn off the U", turn=True), heard("SB drive", finished=True),
+               heard("Deploy 2."), heard("10 today")]
 
     class Live:
         async def receive(self):
@@ -285,16 +280,11 @@ def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypat
                 yield r
             raise RuntimeError  # ends the test's read
 
-    s = P._GeminiSession(Live(), images=False)
-
     async def read():
         out = []
         with pytest.raises(RuntimeError):
-            async for ev in s.events():
+            async for ev in P._GeminiSession(Live(), images=False).events():
                 out += [(ev.text, ev.new)] if ev.kind == "transcript" else []
         return out
-    assert asyncio.run(read()) == [("please reba", True), ("se onto main", False),
-                                   ("then merge.", True), (" check docs", True), (" first.", False),
-                                   ("Run tests", True), ("Push it", True), ("Deploy 2.", True),
-                                   ("10 today", False),  # a capital opens a line; a digit not
-                                   ("Then tag", True), ("ged", False)]
+    assert asyncio.run(read()) == [("Turn off the U", True), ("SB drive", False),
+                                   ("Deploy 2.", True), ("10 today", False)]
