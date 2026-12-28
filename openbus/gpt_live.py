@@ -318,7 +318,7 @@ class Session:
 
     def prompt(self) -> str:
         """The backend's instructions: the fleet, then the user's lines by mark (live._quoted)."""
-        lines = live.said_lines(self.meter)
+        lines = self.meter.lines()
         return self.fleet + (f"\n\n{SAID}{lines}" if lines else "")
 
     async def _instruct(self):

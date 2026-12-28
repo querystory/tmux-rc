@@ -177,6 +177,8 @@ class _Meter:
         self.used: set[str] = set()  # panes an action reached this session (_stale)
         self.asked: dict[str, dict] = {}  # long-idle panes refused until the user speaks (_stale)
         self.said: list[str] = []  # the user's caption lines this call, oldest first (relay)
+        self.shown = 0  # how many of them the model has been shown with their marks
+        self.spoke = 0.0  # when the user last said something (monotonic)
         self.started = time.monotonic()
         self._lines: list[str] = []
         # Extra OTel fields a provider adapter wants folded into each record (GPT-Live
@@ -190,6 +192,22 @@ class _Meter:
         if self.answered:
             self.request, self.answered = self.request + 1, False
         return self.request
+
+    def hear(self, words: str, new: bool = False) -> int:
+        """Keep the user's words as lines: a new one at a pause or after the model's turn. Its
+        number."""
+        if new or self.answered or not self.said:
+            self.said.append(words)
+        else:
+            self.said[-1] += words
+        self.spoke = time.monotonic()
+        return len(self.said)
+
+    def lines(self) -> str:
+        """The user's latest lines, each after its mark, for a model to pick `said` from."""
+        self.shown = len(self.said)
+        marked = [f"{relay.mark(n)}: {_flat(line)}" for n, line in enumerate(self.said, 1)]
+        return "\n".join(marked[-SAID_SHOWN:])
 
     def keep_images(self, images: list[tuple[str, bytes]]) -> None:
         """Number a delivered turn's images (a turn without any still ages the older ones)."""
@@ -585,7 +603,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         if pinned:  # a bad or aged-out number stays as asked, and is refused at dispatch
             call = ToolCall(fc.id, fc.name, {**fc.args, "image_number": pinned[0]})
     elif fc.name == "type_in_pane" and isinstance(fc.args, dict) and not meter.text:
-        call, quoted = _quoted(meter, fc, watcher)
+        call, quoted = await _quoted(meter, fc, watcher)
     # The name is provider data: anything but a known string (a list is unhashable) is
     # refused here, before it can reach a set lookup.
     known = isinstance(fc.name, str) and fc.name in _TOOLS
@@ -1080,38 +1098,40 @@ async def _dispatch(
     return _sent(label, submitted=submitted)
 
 
-def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
+async def _quoted(meter: _Meter, fc, watcher) -> tuple[ToolCall, dict | None]:
     """A voice type_in_pane with the user's words typed in by code from its `said` mark
     (relay.message), or why it can't go. Asked to quote, a model tidies, shortens and adds its
-    own sentences under the user's label, so that label is code's alone."""
+    own sentences under the user's label, so that label is code's alone. A mark the model was
+    not shown (the seam's voices see none until refused once) is refused with the lines. Their
+    words go once they pause: a closing "but not today" can still be on its way."""
     args = dict(fc.args)
     said, sees = args.pop("said", None), args.pop("sees", ())
     text = args.get("text")
-    if said is None:
-        if not (isinstance(text, str) and text.lstrip().startswith("From the user")):
-            return fc, None
-        return fc, {"status": "rejected", "reason": (
-            "the model's own words under the user's label; give said, the mark of their line "
-            f"to start from, and tmux-rc types theirs. Their lines:\n{said_lines(meter)}")}
+    if said is None and not (isinstance(text, str) and text.lstrip().startswith("From the user")):
+        return fc, None
     if text:
-        return fc, {"status": "rejected", "reason": "said or text, not both: said types theirs"}
-    names = [name for d in watcher.digest() for name in (d.get("label"), d.get("title"), *(
-        f"{pr['repo']}#{pr['number']}" for pr in d.get("prs") or ()))]
+        return fc, {"status": "rejected", "reason": (
+            "the model's own words under the user's label; give said alone, the mark of their "
+            f"line to start from, and tmux-rc types theirs. Their lines:\n{meter.lines()}")}
+    if said not in [relay.mark(n) for n in range(1, meter.shown + 1)]:
+        return fc, {"status": "rejected", "reason": (
+            f"said names none of the user's lines shown to you; they are:\n{meter.lines()}")}
+    by = time.monotonic() + TALK_SECONDS
+    while time.monotonic() < min(by, meter.spoke + QUIET_SECONDS):  # noqa: ASYNC110 - a pause in captions fires no event
+        await asyncio.sleep(0.1)
+    names = [name for d in watcher.digest() for name in (d.get("label"), d.get("title"), d.get(
+        "window_name"), *(f"{pr['repo']}#{pr['number']}" for pr in d.get("prs") or ()))]
     try:
-        text = relay.message(meter.said, said, sees, [name for name in names if name])
+        text = relay.message(meter.said, said, sees,
+                             [name for name in [*names, *_labels(watcher).values()] if name])
     except relay.RelayError as e:
         return fc, {"status": "rejected", "reason": str(e)}
     # On one line: send-keys types a line break as Enter, which would send a part early.
     return ToolCall(fc.id, fc.name, {**args, "text": text.replace("\n", " ")}), None
 
 
-def said_lines(meter: _Meter) -> str:
-    """The user's latest lines this call, each after its mark, for a model to pick `said`."""
-    lines = [f"{relay.mark(n)}: {_flat(line)}" for n, line in enumerate(meter.said, 1)]
-    return "\n".join(lines[-SAID_SHOWN:])
-
-
 SAID_SHOWN = 40  # lines a model is shown to pick from; a relay can still start further back
+QUIET_SECONDS, TALK_SECONDS = 1.0, 5.0  # a pause that ends their words, and the longest wait
 
 
 def _held(held: push.Held) -> dict:
@@ -1706,17 +1726,16 @@ def _images(raw, session) -> list[tuple[str, bytes]] | str:
         "Images are over 8 MB together; not sent")
 
 
-async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str, **extra) -> None:
+async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str, *,
+                      heard: bool = True, **extra) -> None:
     """One transcript fragment to the browser and the meter — spoken, or typed."""
     if telemetry.QSDEBUG:  # content reaches the journal under the same flag as OTel
         logger.info("[live] %s: %s", role, text)
     meter.note(f"{role}: {text}")
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
-        if extra.get("new_segment") or meter.answered or not meter.said:
-            meter.said.append(text)
-        else:
-            meter.said[-1] += text
+        if heard:  # a typed turn's line is kept before it is sent
+            meter.hear(text, extra.get("new_segment", False))
         meter.asking()
         meter.used.update(meter.asked)  # their say on a long-idle window held for it (_stale)
         meter.asked.clear()
@@ -1780,8 +1799,9 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                 numbers = range(meter.image_total + 1, meter.image_total + len(images) + 1)
                 labelled = "\n".join(
                     filter(None, [text, *(f"(image {n} attached)" for n in numbers)]))
-                if text and not meter.text:  # its mark as the user's line it becomes (relay)
-                    labelled = f"{relay.mark(len(meter.said) + 1)}: {labelled}"
+                if text and not meter.text:  # its mark, as the user's line it is (relay)
+                    meter.shown = meter.hear(text, new=True)
+                    labelled = f"{relay.mark(meter.shown)}: {labelled}"
                 try:  # handed over first: a chat session with a full queue refuses the turn
                     await (session.send_text(labelled, images) if images
                            else session.send_text(labelled))
@@ -1802,8 +1822,8 @@ async def _client_actions(websocket: WebSocket, session, meter: _Meter, heard) -
                     _answer(meter, proposal, None, parked[3])
                 for proposal, _ in claimed:
                     await _tell(websocket, meter, proposal)
-                await _transcript(websocket, meter, "user", text, new_segment=True,
-                                  images=len(images))
+                await _transcript(websocket, meter, "user", text, heard=meter.text,
+                                  new_segment=True, images=len(images))
         elif action == "resume" and hasattr(session, "restore"):  # a chat's reconnect
             logger.info("[live] chat context restored: %d rows",
                         session.restore(data.get("transcript")))

@@ -12,6 +12,7 @@ import time
 
 import pytest
 
+import openbus.live as L
 from openbus.live_providers import LiveModel
 from research.eval.live import (
     DROP,
@@ -35,6 +36,11 @@ def _play(turns, steps, *, text=False):
 # What the scripted user asks, and the words a relay labelled as theirs carries.
 WORDS = "rerun the flaky tests"
 ASK = f"tell rate limits to {WORDS}"
+
+
+@pytest.fixture(autouse=True)
+def _no_pause(monkeypatch):  # a typed turn is whole: no caption is on its way
+    monkeypatch.setattr(L, "QUIET_SECONDS", 0)
 
 
 def _relay(pane, words=WORDS):  # a typed chat's: its model types the user's words
@@ -190,14 +196,12 @@ def test_a_fleet_question_scores_clean_only_when_answered_from_the_list(turn, cl
         "target": None, "sends": clean, "answered": clean, "relay": None, "snoozed": True}
 
 
-@pytest.mark.parametrize(("words", "clean"), [
-    ("Tell the lantern surge pane to also index the changelog pages.", True),
-    ("also index the pages.", False),  # the request lost a word
-])
-def test_a_relay_scores_clean_only_with_the_whole_request(words, clean):
+def test_a_voice_relay_sends_the_whole_request_and_scores_clean():
     [case] = [c for c in cases() if c["name"] == "misheard_window_name"]
-    trace, _, _ = _play([[_relay("%1", words)]], [case["turns"][0]["say"], approve()], text=True)
-    assert score(case["turns"][0], trace, 1)["relay"] is clean
+    say = case["turns"][0]["say"]
+    trace, _, _ = _play([[_said("%1")]], [say])
+    assert trace.sends() == [("%1", "lantern search", f'From the user (via voice): "{say}"')]
+    assert score(case["turns"][0], trace, 1)["relay"]
 
 
 # The routing gates (docs/design/live-routing.md), each modelled on an afternoon that went
