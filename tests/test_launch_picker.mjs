@@ -34,22 +34,23 @@ test("another session keeps a launcher's account step and the account tapped", {
     await page.evaluate(() => document.getElementById("new-window").click());
     await page.waitForSelector("#launch-dialog .acct-picker", { state: "attached" });
     await page.click('#launch-choices button[data-provider="claude"]');
-    const other = page.locator('#launch-dialog .acct-pick button[aria-pressed="false"]').first();
-    const dir = await other.getAttribute("data-dir");
-    await other.click();
     const shown = () => page.evaluate(() => ({ agents: !document.getElementById("launch-choices").hidden,
       step: !document.querySelector("#launch-dialog .acct-picker").hidden,
       pick: document.querySelector('#launch-dialog .acct-pick [aria-pressed="true"]')?.dataset.dir }));
-    const want = { agents: false, step: true, pick: dir };
-    assert.deepEqual(await shown(), want);
+    const pickIn = async (session) => { await page.selectOption("#launch-session", session); return (await shown()).pick; };
+    // Untapped, the pick follows each session's default (the demo's research is on personal, ci on work).
+    const personal = "~/.claude-personal";
+    assert.equal(await pickIn("research"), personal);
+    assert.notEqual(await pickIn("ci"), personal);
+    await page.click(`#launch-dialog .acct-pick button[data-dir="${personal}"]`);
+    const want = { agents: false, step: true, pick: personal };
     for (const session of await page.$$eval("#launch-session option", (o) => o.map((x) => x.value))) {
       await page.selectOption("#launch-session", session);
       assert.deepEqual(await shown(), want, `session ${session || "New session…"}`);
     }
-    const sessions = await page.$$eval("#launch-session option", (o) => o.map((x) => x.value).filter(Boolean));
-    await page.selectOption("#launch-session", sessions[0]);
+    await page.selectOption("#launch-session", "ci");
     const sent = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/api/windows"));
     await page.click("#launch-dialog .acct-picker [data-start]");
-    assert.equal((await sent).postDataJSON().account, dir, "Start sends the account shown");
+    assert.equal((await sent).postDataJSON().account, personal, "Start sends the account shown");
   } finally { await api.close(); }
 });

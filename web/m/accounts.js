@@ -204,8 +204,8 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
   // ---- New window: after an agent with several accounts is picked, its account step, preset
   // to the session's default (what would start today), then Start; Back returns to the agents ----
   const set = (session, provider) => !!defaults[session]?.[provider]; // its tmux env names a dir
-  // New session mode: what it starts on (its default is set once it exists).
-  const startsOn = (def) => def ? `A new session starts on <b style="color:var(--acct-${def.color})">${esc(def.name)}</b>.` : "A new session starts on none of these accounts.";
+  // New session mode: what its later windows start on (its default is set once it exists); Start uses the pick.
+  const startsOn = (def) => def ? `Later windows in a new session start on <b style="color:var(--acct-${def.color})">${esc(def.name)}</b>.` : "Later windows in a new session start on none of these accounts.";
   function picker(choices, select) {
     const box = document.createElement("div");
     box.className = "acct-picker";
@@ -250,7 +250,7 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     select.addEventListener("change", paint, { signal: done.signal });
     choices.before(box); paint();
     return {
-      account: (provider) => several(provider) ? step?.pick : undefined,
+      account: (provider) => step?.provider === provider ? step.pick : undefined, // the account Start shows
       // An agent picked: its account step when it has several accounts, else straight to start.
       pick: (provider, start) => { if (!several(provider)) return start(); step = { provider, start }; paint(); box.querySelector("[aria-pressed=true]")?.focus(); },
       // The agents again: the sheet changed what a tap on one does. With a start, only if its step shows.
