@@ -179,6 +179,7 @@ export function setupSidebar(ctx) {
     ctx.html(fold, `${licon(g.open ? "chevronDown" : "chevron", 14)}${g.icon ? licon(g.icon, 13) : g.id === "snoozed" ? licon("clock", 13) : ""}<span class="l"></span><span class="c acct-badge">${running && g.id !== "run" ? `<i></i>${running} · ` : ""}${g.count ?? g.panes.length}</span>`);
     fold.lastChild.dataset.s = g.id; // its state's colour; set as data, since a session's id holds its name
     text(fold.querySelector(".l"), g.label);
+    fold.disabled = density.hidden = !g.panes.length; // a search's Needs you count, with none of its panes matching
     density.setAttribute("aria-pressed", String(g.cards));
     density.title = density.ariaLabel = `${g.cards ? "Compact rows" : "Show the latest activity"} for ${g.label}`;
     ctx.html(density, licon("rows", 15));

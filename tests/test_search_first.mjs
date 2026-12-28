@@ -31,20 +31,21 @@ test("a search lists its matches first, in both layouts", { skip: !demo && "no P
       if (needs) assert.equal(await needCount(), needs); // the heading and its count stay
       // The search box sits right above the first match.
       const box = await page.locator("#search").boundingBox(), row = await first.boundingBox();
-      assert.ok(row.y - (box.y + box.height) < 120, `first match ${row.y - box.y - box.height}px under the box`);
+      assert.ok(row.y >= box.y + box.height && row.y - (box.y + box.height) < 120, `first match ${row.y - box.y - box.height}px under the box`);
       await page.fill("#search", "refunds");
       await page.waitForFunction((sel) => [...document.querySelectorAll(sel)].map((e) => e.textContent).join().includes("refunds"), rows);
       assert.equal(await page.locator(rows).count(), 1);
       if (needs) assert.equal(await needCount(), needs);
-      else { // the phone's Needs you tab
+      else { // the phone's Needs you tab (its bar shows once the keyboard is down)
+        const tab = async (f) => { await page.locator("#search").blur(); await page.click(`#list-nav [data-filter="${f}"]`); };
         await page.fill("#search", "");
-        await page.click('#list-nav [data-filter="attention"]');
+        await tab("attention");
         await page.fill("#search", "docs");
         await page.waitForFunction((sel) => document.querySelector(sel)?.textContent.includes("docs"), rows);
-        await page.click('#list-nav [data-filter="all"]');
-        await page.click('#list-nav [data-filter="attention"]'); // opening the tab ends the search
+        await tab("all");
+        await tab("attention"); // opening the tab ends the search
         assert.equal(await page.inputValue("#search"), "");
-        await page.click('#list-nav [data-filter="all"]');
+        await tab("all");
       }
       await page.fill("#search", "");
       await page.waitForFunction((sel) => document.querySelector(sel)?.offsetParent, "#nudge");

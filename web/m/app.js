@@ -690,7 +690,7 @@ const renderLanding = steady(() => {
     filter = [];
     renderList();
     navigate();
-    $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0;
+    listTop();
   }, licon, [$("landing-cards")], $("heat-card"), () => openPage("heat"), $("radar-card"), accounts.sessionBadge);
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
 });
@@ -2649,7 +2649,8 @@ addEventListener("touchend", (e) => {
   edge = drag = null;
 });
 // Typing only rewrites the URL's q (url-state.js) in place: a whole route() per keystroke would refetch the pane.
-const searched = () => { writeHash(formatHash({ ...parseHash(location.hash), q: $("search").value })); renderList(); };
+const listTop = () => { $("sessions").scrollTop = $("sb-scroll").scrollTop = $("side-list").scrollTop = 0; }; // a search's first match, under the box
+const searched = () => { writeHash(formatHash({ ...parseHash(location.hash), q: $("search").value })); renderList(); listTop(); };
 $("search").oninput = searched;
 $("clear-search").onclick = () => { $("search").value = ""; searched(); $("search").focus(); };
 function setUsageMode(mode) {
