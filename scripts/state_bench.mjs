@@ -18,16 +18,15 @@ async function prepare(page) {
   await cdp.send("Network.emulateNetworkConditions", { offline: false, latency: 150, downloadThroughput: 1.6e6 / 8, uploadThroughput: 750e3 / 8 });
   await page.route("**/*", (route) => ["GET", "HEAD"].includes(route.request().method()) ? route.fallback() : route.fulfill({ json: { ok: true } }));
   await page.route("**/api/state*", (route) => { const url = new URL(route.request().url()); url.searchParams.set("bg", "1"); return route.fallback({ url: url.href }); });
-  page.on("response", (r) => r.url().includes("/api/state") && r.ok() && answers.push(Promise.all([r.request().sizes(), r.body()]).then(([s, b]) => ({ gz: s.responseBodySize, json: b.length }), () => null)));
-  // The first list: rows, or the empty list's own message once it stops saying it is loading.
+  // A state answer as the phone takes it, timed when it has all arrived.
+  page.on("requestfinished", async (r) => {
+    if (new URL(r.url()).pathname !== "/api/state") return;
+    const at = Date.now(), body = await (await r.response())?.body().catch(() => null);
+    try { if (Array.isArray(JSON.parse(body).panes)) answers.push({ at, gz: (await r.sizes()).responseBodySize, json: body.length }); } catch { /* not a state */ }
+  });
+  // The first list's first row (a fleet with no panes never draws one, and is no benchmark).
   await page.addInitScript(() => {
-    let loading;
-    const look = () => {
-      const empty = document.getElementById("empty");
-      loading ??= empty?.textContent;
-      if (document.querySelector("#pane-list > *") || (empty && !empty.hidden && empty.textContent !== loading)) window.firstList = performance.now();
-      else requestAnimationFrame(look);
-    };
+    const look = () => { if (document.querySelector("#pane-list > *")) window.firstList = performance.now(); else requestAnimationFrame(look); };
     requestAnimationFrame(look);
   });
 }
@@ -37,10 +36,12 @@ try {
   const firstList = await (await page.waitForFunction(() => window.firstList, null, { timeout: 60000 })).jsonValue();
   await page.cdp.send("Performance.enable");
   const busy = async () => (await page.cdp.send("Performance.getMetrics")).metrics.find((m) => m.name === "TaskDuration").value;
-  const [from, skip] = [await busy(), answers.length];
+  // The demo's version must move every TICK, or a tree without the tick is measured idle.
+  const version = async () => (await (await fetch(`${demo.base}/api/state`)).json()).version;
+  const [from, start, v0] = [await busy(), Date.now(), demo && await version()];
   await page.waitForTimeout(seconds * 1000);
-  const took = await busy() - from, got = (await Promise.all(answers.slice(skip))).filter(Boolean);
-  if (demo && got.length < seconds / TICK / 2) throw new Error(`${got.length} answers in ${seconds}s: does ${target}'s demo_server tick (TMUXRC_DEMO_TICK)?`);
+  const took = await busy() - from, end = Date.now(), got = answers.filter((a) => a.at >= start && a.at <= end);
+  if (demo && await version() - v0 < Math.floor(seconds / TICK) - 1) throw new Error(`${target}'s demo fleet does not change every ${TICK}s (TMUXRC_DEMO_TICK)`);
   const sum = (k) => got.reduce((a, x) => a + x[k], 0), each = (k) => got.length ? Math.round(sum(k) / got.length) : null;
   console.log(JSON.stringify({ target, seconds, first_list_ms: Math.round(firstList), answers: got.length,
     gz_per_answer: each("gz"), json_per_answer: each("json"), gz_per_minute: Math.round(sum("gz") * 60 / seconds),
