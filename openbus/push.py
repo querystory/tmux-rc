@@ -826,7 +826,7 @@ class PushManager:
         # nothing; classify._restate), else the prompt itself, then the list rows
         # it names ("Do 1 now?" alone says nothing either), led by what is being decided
         # when that still fits: the rows must, the subject is a bonus.
-        items = [str(item).strip() for item in (question or {}).get("items") or []]
+        items = [" ".join(str(item).split()) for item in (question or {}).get("items") or []]
         # str(): raw model fields are unvalidated, and one bad headline must not stall
         # every pane's notifications.
         lines = [(question or {}).get("ask") or (question or {}).get(
