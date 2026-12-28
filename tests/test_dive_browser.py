@@ -176,7 +176,8 @@ async def main():
             await d.run([{"do": "click", "ref": box}, {"do": "type", "told": told, "sees": ["#413"],
                                                        "said": f"u{len(d.spoken)}"}])
             assert d.told_to == picks, told  # in the message's own quote, not an older line
-        assert (await d.run([{"do": "type", "ref": [], "text": "x"}]))["status"] == "stopped"
+        for bad in ({"ref": [], "text": "x"}, {"ref": box, "said": "u1", "text": "x"}):
+            assert (await d.run([{"do": "type", **bad}]))["status"] == "stopped"
         told = await d.run([{"do": "click", "ref": box}, {  # typed where it just clicked
             "do": "type", "told": "Hold until friday.",
             "said": f"u{len(d.spoken) - 1}", "sees": ["#413", "do it now"]},

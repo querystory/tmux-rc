@@ -965,6 +965,9 @@ class Dive:
 
     async def _do(self, step: dict) -> None:
         what, said = step.get("do"), step.get("said")
+        if said is not None and step.get("text"):  # it would take the lines for a spoiled draft
+            raise StepError("give `said` alone, without `text`: tmux-rc writes the user's lines "
+                            "from there to now, their orders to you included, which is fine")
         main, inner = await self._frames()
         self.secret = what == "type"
         it, frame = "0", inner["id"] if inner else main  # what a scroll of no named area scrolls
