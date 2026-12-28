@@ -264,18 +264,20 @@ def test_nothing_offered_greys_every_row_and_names_the_cause(monkeypatch):
 
 def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypatch):
     """Gemini captions a few words at a time: they join until a caption is marked finished, or
-    at a word (a space or a capital) after a pause when none is, so a split word stays whole."""
-    clock = iter([0, 2.0, 2.2, 5.0, 5.1, 9.0, 12.0, 15.0, 18.0])
+    at a word (a space or a capital) after a pause or the model's turn when none is, so a split
+    word stays whole."""
+    clock = iter([0, 2.0, 2.2, 5.0, 5.1, 9.0, 12.0, 15.0, 18.0, 18.5, 18.6])
     monkeypatch.setattr(P, "time", SimpleNamespace(monotonic=lambda: next(clock)))
 
-    def heard(text, finished=None):
+    def heard(text, finished=None, *, turn=False):
         said = SimpleNamespace(input_transcription=SimpleNamespace(text=text, finished=finished),
-                               output_transcription=None, interrupted=False, turn_complete=False)
+                               output_transcription=None, interrupted=False, turn_complete=turn)
         return SimpleNamespace(usage_metadata=None, tool_call=None, data=None, server_content=said)
 
     replies = [heard("please reba"), heard("se onto main", finished=True),  # a late rest
                heard("then merge."), heard(" check docs"), heard(" first."),  # words past a pause
-               heard("Run tests"), heard("Push it"), heard("Deploy 2."), heard("10 today")]
+               heard("Run tests"), heard("Push it"), heard("Deploy 2."),
+               heard("10 today", turn=True), heard("Then tag"), heard("ged")]  # then quickly
 
     class Live:
         async def receive(self):
@@ -289,9 +291,10 @@ def test_gemini_starts_the_users_line_at_a_finished_caption_or_a_pause(monkeypat
         out = []
         with pytest.raises(RuntimeError):
             async for ev in s.events():
-                out.append((ev.text, ev.new))
+                out += [(ev.text, ev.new)] if ev.kind == "transcript" else []
         return out
     assert asyncio.run(read()) == [("please reba", True), ("se onto main", False),
                                    ("then merge.", True), (" check docs", True), (" first.", False),
                                    ("Run tests", True), ("Push it", True), ("Deploy 2.", True),
-                                   ("10 today", False)]  # a capital opens a line; a digit not
+                                   ("10 today", False),  # a capital opens a line; a digit not
+                                   ("Then tag", True), ("ged", False)]

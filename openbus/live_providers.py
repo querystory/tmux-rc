@@ -597,6 +597,7 @@ class _GeminiSession:
                     if sc.interrupted:
                         yield Event("interrupted")
                     if sc.turn_complete:
+                        said = 0.0  # their next word starts a line, as after a pause
                         yield Event("turn_complete")
 
 
