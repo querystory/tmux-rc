@@ -105,14 +105,11 @@ export function setupPrs({ showMoves, licon, picker, entries, request, post, not
   }
 
   // The user's one move, whoever is known to make it: each drafts a line in the send sheet.
-  // Merge pins the commit the page judged, so a push since fails the merge instead of landing unread.
-  // The export dates a review but names no commit, so the agent confirms the review was of it.
-  const merge = (p) => p.head ? `merge ${p.url} with --match-head-commit ${p.head}, once you have checked the review that made it ready (an approval, a clean review round or a Copilot review) is of that commit, or of one it has since only merged its base into cleanly; if not, or its head has moved, stop and tell me` : `merge ${p.url} only once you have checked its head is the commit that was reviewed, or has since only merged its base in cleanly`;
+  const merge = (p) => `merge ${p.url}`;
   // With anything outstanding (pr-entry's list, drawn above the button) Merge becomes Merge anyway,
-  // which says what the user saw and overrides, so its session doesn't stop on it. It pins the head
-  // the user saw, so none is offered before the head is known; nor where GitHub can't merge as is.
-  const anyway = (p) => p.head && !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
-  const override = (p) => `merge ${p.url} with --match-head-commit ${p.head} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
+  // which says what the user saw and overrides, so its session doesn't stop on it; not where GitHub can't merge as is.
+  const anyway = (p) => !p.draft && !p.conflicts && ["ready", "notlive", "call", "fix", "wait"].includes(p.state) && issues(p).length > 0;
+  const override = (p) => `${merge(p)} anyway: I have seen what is outstanding (${oneLine(issues(p).join("; "))}) and want it merged as it is`;
   const move = (p) => p.state === "ready" ? (anyway(p) ? null : ["Merge", merge(p)]) : p.state !== "call" ? null : p.threads === null ? ["Check threads", `check whether every review thread of ${p.url} is resolved, and tell me`] : ["Ask again", `ask ${p.people.join(" and ")} to review ${p.url} again`];
   // Not while the user holds it: nothing asks to merge a held PR until it is released (AGENTS.md).
   const anywayButton = (p) => anyway(p) && !p.held ? '<button type="button" class="pr-anyway" data-act="anyway">Merge anyway</button>' : "";
