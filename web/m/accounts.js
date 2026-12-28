@@ -218,9 +218,11 @@ export function setupAccounts({ request, post, licon, notice, repaint, navigate,
     let step = null;
     const paint = () => {
       const session = select.value;
-      // An account signed out elsewhere: forget its tap, and with one account left, the agents again.
-      if (step && !byDir(step.tapped)?.signed_in) delete step.tapped;
-      if (step && !several(step.provider)) step = null;
+      // The account tapped signed out elsewhere, or one account left: the agents again, so no
+      // Start (or Enter on it) launches on an account the user did not pick.
+      const gone = step?.tapped && !byDir(step.tapped)?.signed_in;
+      if (gone) notice("The account you picked signed out.", 6000);
+      if (step && (gone || !several(step.provider))) step = null;
       choices.hidden = !!step; box.hidden = !step;
       // A redraw puts keyboard focus back on the same control (named by its data- attributes) unless it is
       // now disabled (a default saving), else on the account picked, else (the step gone) on an agent.
