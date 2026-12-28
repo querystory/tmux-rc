@@ -138,9 +138,11 @@ minutes with no successful read (the parser down) count as away, though only for
 cooldown: a held ask's buttons are still updated silently. Nor is anything re-sent
 to renew a long-held ask's buttons once they expire after ten minutes: a re-send would bring
 back a notification the user dismissed, and a tap on an expired button opens the pane
-instead, as one on a screen that has moved since already does. The exception is a pane
-back to an ask it was told about after a push for another: that ask replaces the other on
-the phone once, unbuzzed, so the phone never keeps showing a question the pane has left.
+instead, as one on a screen that has moved since already does. Likewise a pane that goes
+back to an ask it was told about, after a push for another, leaves that other one on the
+phone: replacing it would bring back what the user dismissed, and every way to tell a
+real return from a model wavering between two readings re-buzzes or re-shows on the
+wavering. The notification still opens the pane, which shows the ask it is on.
 "The same ask" is the
 same fingerprint for a push with buttons, since an answer is minted against exactly
 that ask; a push without buttons is the text the phone shows, the rows on offer and the
