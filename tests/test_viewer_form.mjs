@@ -52,7 +52,7 @@ function harness(panes) {
 }
 const agent = { pane_id: "%4", birth: "100", tool: "claude", title: "notes:draft" };
 const other = { ...agent, pane_id: "%5", title: "notes:review" };
-const to = (folder, pane) => ({ pane: pane?.pane_id ?? null, birth: pane?.birth ?? null, folder, about: `Re scratch ${folder}: ` });
+const to = (folder, pane, inode = 1) => ({ pane: pane?.pane_id ?? null, birth: pane?.birth ?? null, folder, inode, about: `Re scratch ${folder}: ` });
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 test("no open pane: the box stays, Send greyed until a pane is chosen", () => {
@@ -78,13 +78,14 @@ test("a page's text stays in its box through a pick, a move and a close", () => 
   assert.equal(h.send.attrs["aria-disabled"], "true");
 });
 
-test("pages sharing a pane never show each other's text, whichever moves", () => {
+test("pages sharing a pane, or a folder's name, never show each other's text", () => {
   const h = harness([agent, other]);
   h.useMaker(to("orchard-map", agent)); h.useMaker(to("orchard-plan", agent));
   h.box().type("the walnut rows");
   h.useMaker(to("orchard-map", agent)); assert.equal(h.box().typed, "");
   h.useMaker(to("orchard-map", other)); assert.equal(h.box().typed, "");
   h.useMaker(to("orchard-plan", agent)); assert.equal(h.box().typed, "the walnut rows");
+  h.useMaker(to("orchard-plan", agent, 2)); assert.equal(h.box().typed, ""); // archived, and a new page took its name
 });
 
 test("a message stays in its box at a password prompt, and can't go meanwhile", () => {

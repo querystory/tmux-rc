@@ -3532,7 +3532,8 @@ if _scratch_dir:
         page = scratch.named(root, name) or scratch.named(scratch.archive(root), name) or {}
         return {"pane": pane.get("pane_id"), "birth": pane.get("birth"),
                 "about": scratch.about(root, name), "title": page.get("title"),
-                "icon": page.get("icon")}
+                "icon": page.get("icon"),
+                "inode": page.get("inode")}  # its draft is this folder's, not a later one's
 
     def _makers() -> tuple:
         """What scratch.update finds a page's agent by."""
