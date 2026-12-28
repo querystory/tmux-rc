@@ -91,11 +91,14 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     assert.ok(await line(412).locator(".pr-tick").isVisible()); // every Ready line's tick, hovered or not
     await line(412).locator(".pr-name").click();
     assert.equal(await bar.locator("[data-pick=merge]").textContent(), "Merge 2");
-    // A Cmd-, Ctrl- or middle click on its link is the browser's new tab, even in select mode: it picks nothing.
+    // A Cmd- or Ctrl-click on its link, or a middle or Cmd-press held there, picks nothing, even in select mode.
     await page.evaluate(() => document.addEventListener("click", (e) => { if (e.target.closest(".pr-ref")) { window.tabbed = (window.tabbed || 0) + !e.defaultPrevented; e.preventDefault(); } }));
     for (const modifiers of [["Meta"], ["Control"]]) await line(413).locator(".pr-ref").click({ modifiers });
-    for (const press of [{ button: 1 }, { metaKey: true }]) { await line(413).locator(".pr-ref").dispatchEvent("pointerdown", press); await page.waitForTimeout(600); } // held past a long press
     assert.deepEqual([await bar.locator("[data-pick=merge]").textContent(), await page.evaluate(() => window.tabbed)], ["Merge 2", 2]);
+    for (const press of [{ button: 1 }, { metaKey: true }]) { // held past a long press
+      await line(413).locator(".pr-ref").dispatchEvent("pointerdown", press); await page.waitForTimeout(600);
+      assert.equal(await bar.locator("[data-pick=merge]").textContent(), "Merge 2");
+    }
     await bar.locator("[data-pick=cancel]").click();
     await line(413).locator(".pr-name").click({ modifiers: ["Shift"] }); // a shift-click starts it too
     assert.deepEqual([await bar.locator("span").textContent(), await line(413).locator(".pr-body").count()], ["1 selected", 0]);
