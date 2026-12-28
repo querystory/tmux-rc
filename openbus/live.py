@@ -483,7 +483,8 @@ def _scratch_index(watcher) -> str:
 # its results to a voice that has speaking rules of its own (gpt_live.VOICE_PROMPT).
 _SPOKEN_NOTE = (
     "\nYou are a voice. Keep replies to one or two spoken sentences, in plain words, the kind "
-    "of thing that sounds natural read aloud, skipping markdown, code, and long identifiers. "
+    "of thing that sounds natural read aloud, skipping markdown, code, and long identifiers "
+    "(but a message you read back for the user's yes goes word for word). "
     "Announce briefly in voice before you type (\"Typing 'make test' into tmux-rc-dev\"): the "
     "spoken line is short; the typed text is full."
 )
@@ -1050,11 +1051,12 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
     elif not said.strip():
         why = "no request after the label: send the user's words for this window after it"
     elif "]" in said.partition("[")[2]:
-        pane, enter = fc.args.get("pane_id"), fc.args.get("press_enter", True) is not False
-        key = text, pane if isinstance(pane, str) else None, enter  # exactly as it would go
-        held = meter.relays.get(key)
         if _typed(fc.args) is None:  # malformed: dispatch refuses it, the hold stays as it was
             return None
+        if not isinstance(fc.args.get("confirmed", False), bool):  # and it never sends unheld
+            return {"status": "rejected", "reason": "malformed call: confirmed is true or false"}
+        key = text, _pane_arg(fc), fc.args.get("press_enter", True)  # exactly as it would go
+        held = meter.relays.get(key)
         if (held and fc.args.get("confirmed") is True and request != held[0]
                 and held[1] < meter.spoken):
             # One yes, one send: every version held for that window goes with it.
@@ -1064,8 +1066,9 @@ def _foreign(meter: _Meter, fc, request=None) -> dict | None:
             meter.relays = {k: v for k, v in meter.relays.items() if k[1] != key[1]}
             meter.relays[key] = request, meter.spoken
         why = ("it adds words in brackets, so it waits for a yes; read the user the whole "
-               "message word for word, the bracketed words too, paths and numbers included (this "
-               "readback is the exception to keeping it brief), ask whether to send it, and once "
+               "message word for word, the bracketed words too, paths, links and numbers included "
+               "(this readback is the exception to keeping it brief and to skipping links, paths "
+               "and codes), ask whether to send it, and once "
                "they say yes send it again unchanged with confirmed true")
     else:
         return None

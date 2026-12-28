@@ -1676,7 +1676,9 @@ def test_a_voice_relay_with_a_reference_waits_for_the_users_yes(monkeypatch):
     _run(L._transcript(_WS(), meter, "user", "yes"))
     meter.answered = True  # the model's turn ended: the yes is a later request
     assert not send(asked)[0]  # their words, but not marked confirmed by the model
-    changed = _FC(args={"pane_id": "%1", "text": text + "\n", "confirmed": True})
+    sloppy = _FC(args={"pane_id": "%1", "text": text + " ", "confirmed": "true"})
+    assert "malformed" in send(sloppy)[1]["reason"] and len(meter.relays) == 1  # untouched
+    changed = _FC(args={"pane_id": " %1 ", "text": text + "\n", "confirmed": True})
     assert not send(changed)[0]  # not the text read back: held, and it replaces it
     assert list(meter.relays) == [(text + "\n", "%1", True)]
     _run(L._transcript(_WS(), meter, "user", "yes"))
