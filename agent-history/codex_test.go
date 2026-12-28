@@ -375,6 +375,7 @@ func TestRunningCodex(t *testing.T) {
 	}
 	// start runs `argv0 args...`, waiting until it holds its file when it will; a
 	// command line is readable at once.
+	noTTY := false // start the next in a session of its own: no terminal, so in no pane
 	start := func(argv0 string, holds bool, args ...string) *exec.Cmd {
 		cmd := exec.Command(codex, args...)
 		cmd.Args[0], cmd.Dir = argv0, bin
@@ -382,7 +383,7 @@ func TestRunningCodex(t *testing.T) {
 		must(t, err)
 		t.Cleanup(func() { stdin.Close() })
 		cmd.Env = append(os.Environ(), "TMUX_PANE=%99")
-		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: !noTTY, Setsid: noTTY}
 		must(t, cmd.Start())
 		for deadline := time.Now().Add(5 * time.Second); holds && time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
 			if _, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/3", cmd.Process.Pid)); err == nil {
@@ -462,6 +463,23 @@ func TestRunningCodex(t *testing.T) {
 		}
 		stop(client)
 		stop(daemon)
+	}
+	// Two clients, one in a pane and one in none: the pane's, whichever starts (and is
+	// read) first. Under CI neither has a terminal, and nothing tells them apart.
+	for i := range copies {
+		for _, paneFirst := range []bool{true, false} {
+			noTTY = !paneFirst
+			first := start(codex, true, "hold", copies[i])
+			noTTY = paneFirst
+			second := start(codex, true, "hold", copies[1-i])
+			noTTY = false
+			inPane := map[bool]*exec.Cmd{true: first, false: second}[paneFirst]
+			if r, ok := running(); pane != "" && (!ok || r.PID != inPane.Process.Pid) {
+				t.Errorf("client in a pane in %s, pane first %v = %+v, %v", copies[i], paneFirst, r, ok)
+			}
+			stop(first)
+			stop(second)
+		}
 	}
 }
 
