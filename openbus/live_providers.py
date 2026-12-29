@@ -279,7 +279,8 @@ TOOLS = [
             "Snooze one pane that needs the user: it leaves their Needs you list and stops "
             "notifying until the time given, or until its question changes. The same as Snooze "
             "on the phone; it types nothing into the pane. Call it once per pane when the user "
-            "asks to snooze, hide, mute or put off panes that need them. Leave hours out to "
+            "asks to snooze, hide, mute or put off panes that need them. A time of day ('until 9 "
+            "tomorrow') goes as until; a length ('for an hour') as hours; leave both out to "
             "snooze until the question changes."
         ),
         "parameters": {
@@ -288,6 +289,9 @@ TOOLS = [
                 "type": "string", "description": "The ask_id in the pane's heading",
             }, "hours": {
                 "type": "number", "description": "How long, in hours (up to 720)",
+            }, "until": {
+                "type": "string", "description": "When it ends, local ISO time, e.g. "
+                "2026-03-14T09:00",
             }},
             "required": ["pane_id", "ask_id"],
         },
@@ -302,6 +306,15 @@ TOOLS = [
         ),
         "parameters": {"type": "object", "properties": {"pane_id": _PANE_ID},
                        "required": ["pane_id"]},
+    },
+    {
+        "name": "read_usage",
+        "description": (
+            "Read the user's AI plan usage as the app's usage view shows it now: each "
+            "account's windows (5h, 7d, a model family's pool) with the percent used and when "
+            "each resets. Use it when the user asks about their plan usage, quota or limits."
+        ),
+        "parameters": {"type": "object", "properties": {}},
     },
     {
         "name": "open_pane",
@@ -407,9 +420,12 @@ _SCRATCH_TOOL = {
     ),
     "parameters": {
         "type": "object",
-        "properties": {"folder": {
-            "type": "string", "description": "The page's folder, as the list gives it",
-        }},
+        "properties": {
+            "folder": {"type": "string", "description": "The page's folder, as the list gives it"},
+            "to_send": {"type": "boolean", "description": (
+                "True when you will pass on a request or feedback about the page: the result "
+                "then names the window that has the page now (window), or null if none is sure")},
+        },
     },
 }
 
@@ -419,6 +435,13 @@ def tools() -> list[dict]:
     read_scratch while scratch exists."""
     return (TOOLS + (_HISTORY_TOOLS if agent_history.offered() else [])
             + ([_SCRATCH_TOOL] if scratch.configured() else []))
+
+
+def gemini_tools() -> list[dict]:
+    """tools() as Gemini declares them: it refuses an object with no properties, so a tool
+    that takes no arguments goes without parameters."""
+    return [t if t["parameters"]["properties"]
+            else {k: v for k, v in t.items() if k != "parameters"} for t in tools()]
 
 
 @dataclass(frozen=True)
@@ -506,7 +529,7 @@ class _GeminiSession:
             tools=[
                 types.Tool(
                     function_declarations=[
-                        types.FunctionDeclaration(**t) for t in tools()
+                        types.FunctionDeclaration(**t) for t in gemini_tools()
                     ]
                 )
             ],
