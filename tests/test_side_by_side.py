@@ -38,6 +38,7 @@ def repo(tmp_path, tmp_path_factory, monkeypatch, sock):  # noqa: F811
     if not made.exists():
         made.mkdir()
         git(made, "init", "-q", "-b", "main")
+        git(made, "config", "maintenance.auto", "false")  # its lock vanishes mid-copy
         git(made, "config", "user.name", "Ada")
         git(made, "config", "user.email", "ada@example.org")
         (made / "loaf.txt").write_text("flour\nwater\n")
