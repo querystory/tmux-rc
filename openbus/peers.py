@@ -262,12 +262,12 @@ class Fleet:
         return Response(data, r.status_code, headers=keep)
 
 
-def public_url(url: str) -> str | None:
+def public_url(url: object) -> str | None:
     """A scratch URL as the phone may see it: no credentials, ending in a slash. None for
     none, or one that is not a whole http(s) address."""
     try:
         u = httpx.URL(url)
-    except httpx.InvalidURL:
+    except (httpx.InvalidURL, TypeError):  # a peer's state is its own to get wrong
         return None
     if u.scheme not in ("http", "https") or not u.host or "?" in url or "#" in url:
         return None

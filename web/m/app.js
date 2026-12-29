@@ -1578,7 +1578,7 @@ const pageLink = (p, machine = "") => {
   return { href: at(p.href), text: p.title, pending: p.pending, detail: `${since({ state_since: p.at })} ago`,
     state: p.pending ? "In progress" : "", thumb: p.thumb && at(p.thumb) };
 };
-// What GET /api/panes/{id}/`path` says, as `shape` has it, asked again at most once a minute
+// What GET /api/panes/{id}/`path` says, as `shape` has it (given the id too), asked again at most once a minute
 // while the pane's overview shows, or soon if the answer says more is `pending`.
 function paneAsk(path, shape) {
   const kept = new Map();
@@ -1591,14 +1591,14 @@ function paneAsk(path, shape) {
         kept.set(key, { at: Date.now() - (soon ? 58000 : 0), value }); repaint(); if (soon) setTimeout(repaint, 2100);
       };
       // A 503 is a daemon not ready to answer yet (starting): no answer, so asked again soon too.
-      request(paneUrl(id, path)).then((answer) => settle(shape(answer), answer.pending), (error) => error.status === 503 && settle(had?.value, true));
+      request(paneUrl(id, path)).then((answer) => settle(shape(answer, id), answer.pending), (error) => error.status === 503 && settle(had?.value, true));
     }
     return had?.value;
   };
 }
 // The scratch pages a pane's session made: they stay in Links as long as they exist.
-const scratchPages = paneAsk("scratch", (pages) => pages);
-const pageLinks = (pane) => (scratchPages(pane) || []).map((p) => pageLink(p, machineOf(pane.pane_id)));
+const scratchPages = paneAsk("scratch", (pages, id) => pages.map((p) => pageLink(p, machineOf(id)))); // a peer's under its prefix
+const pageLinks = (pane) => scratchPages(pane) || [];
 // A link to a peer's scratch page is that page here (scratchUrl): titled as one, opened in the viewer.
 const atHere = (href) => scratchUrl(href, location.href, machines) || href;
 const prChanges = paneAsk("prs", (answer) => answer.prs); // the lines its pull requests change, by link
