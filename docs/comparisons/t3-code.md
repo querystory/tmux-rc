@@ -77,9 +77,7 @@ T3 Code's voice support has expanded well beyond iOS local dictation since Octob
 All three capabilities operate inside a single thread. They do not provide a real-time
 spoken fleet assistant that answers cross-session questions, reads reports aloud on
 demand, follows up on work requested through Live Mode, and dispatches instructions
-across arbitrary panes — asking for confirmation first before typing into an inactive
-pane that has been idle for over an hour and has not already been reached in that Live
-session — which is what tmux-rc's [Live Mode](../design/live-mode.md) is built for.
+across arbitrary panes, which is what tmux-rc's [Live Mode](../design/live-mode.md) is built for.
 [T3 voice input](https://github.com/pingdotgg/t3code/blob/main/docs/user/voice-input.md),
 [read replies aloud](https://github.com/pingdotgg/t3code/blob/main/docs/user/composer.md#read-replies-aloud).
 

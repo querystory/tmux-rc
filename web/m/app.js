@@ -33,6 +33,8 @@ const refreshViewPicker = headerPicker(document.getElementById("review-layout"))
 // Ordinary API calls: long enough for a slow tmux host, short enough that a dead link
 // surfaces as an error before the user retries by hand.
 const REQUEST_TIMEOUT_MS = 8000;
+const DIVING = globalThis.inDive === true; // the desktop a Dive works (openbus/dive.py)
+document.documentElement.classList.toggle("in-dive", DIVING);
 // Long polls (/api/state, /live) must outlast the server's 25s hold, or every idle poll
 // would abort just before the server answers.
 const LONG_POLL_TIMEOUT_MS = 35000;
@@ -266,6 +268,7 @@ function reconcile(parent, values, keyOf, build, update) {
 }
 
 async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
+  if (DIVING) timeout = 600000; // the daemon may hold it for the user's Allow (openbus/dive.py)
   const controller = new AbortController();
   const abort = () => controller.abort();
   const external = options.signal;
@@ -941,7 +944,7 @@ const scratchFrame = Object.assign(document.createElement("iframe"), { src: "/sc
 // the app's theme, so the app keeps the one and tells the page both (scratch.html listens).
 let scratchView = stored("tmuxrc-scratch-view", "grid");
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
-const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
+const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
@@ -950,7 +953,8 @@ scratchFrame.addEventListener("load", tellScratch);
 addEventListener("message", (e) => {
   const { pane, view, open, title, scratch, names, draft: offered, intent, reload } = e.data || {}, href = scratchUrl(open, location.href);
   const shown = viewer.querySelector("iframe");
-  if (reload && e.source === shown?.contentWindow) return reloadViewer(); // a placeholder or an updating page (viewerFrame)
+  if (e.data?.hello && e.source === shown?.contentWindow) return tellScratch();
+  if (reload && e.source === shown?.contentWindow) return reload === "offer" ? paintUpdate(true) : reloadViewer(); // an updating page or a placeholder (viewerFrame)
   // The page the viewer opened (a pinned one included) may ask to send a line, and only ask
   // (askSend). Only that document runs script in its frame (viewScratch), so an ask from the frame
   // is the page the sheet names. Its origin is opaque, so "null".
@@ -1000,7 +1004,7 @@ function viewerFrame(href, title) {
   const old = viewer.querySelector("iframe"), { scrolled, hash } = old?.src === new URL(href, location.href).href ? old : {}; // the same page only
   old?.remove();
   const frame = Object.assign(document.createElement("iframe"), { src: href, title, onload() {
-    if (++this.loads > 1) { viewerTo = null; paintViewerForm(); return; }
+    if (++this.loads > 1) { viewerTo = null; paintUpdating({ version: true }); paintViewerForm(); return; }
     this.sandbox = "allow-popups allow-popups-to-escape-sandbox";
     if (typeof scrolled === "number") this.contentWindow.postMessage({ scroll: scrolled }, "*"); // scratch_markdown.OUT
   }, loads: 0, scrolled, hash });
@@ -1020,11 +1024,29 @@ function paintUpdate(available) {
   if (available && $("viewer-auto").checked) return reloadViewer();
   $("viewer-reload").hidden = !available; $("viewer-auto-box").hidden = !available && !$("viewer-auto").checked;
 }
+// Meanwhile a line above the page says it is `updating` (its meta.json), as its gallery card does.
+// It spins only while that is known: not once its agent has stopped, nor after two asks
+// unanswered, when the line stays and says so.
+let viewerUpdating = null, missed = 0, polls = 0, pollHeard = 0; // asks made, and the last answered
+function paintUpdating({ version, update }) {
+  missed = version ? 0 : missed + 1;
+  if (version && (!update || update.label)) viewerUpdating = update; // empty: its meta.json is being written
+  const lost = missed > 1, still = lost || !!viewerUpdating?.stopped, line = $("viewer-updating");
+  line.classList.toggle("pending", !!viewerUpdating && !still); line.classList.toggle("stopped", still);
+  text(line, viewerUpdating ? `${viewerUpdating.label}: ${viewerUpdating.what}${lost ? " · can’t check now, trying again" : ""}` : "");
+}
 async function checkUpdate() {
+  const turn = ++polls;
   const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
-  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`).catch(() => ({})), { version } = answer;
-  if (!version || frame !== viewer.querySelector("iframe")) return; // no answer, or another page meanwhile
+  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
+  if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
+  if (turn < pollHeard) return; // one asked since was answered first
+  pollHeard = turn;
+  const was = viewerUpdating;
+  if (frame.loads < 2) paintUpdating(answer); // else it navigated: not the page asked about
+  if (was && !viewerUpdating && viewerVersion !== null) viewerVersion = ""; // done: offered, whatever its files' times say
+  if (!version) return; // no answer
   paintPublish(answer);
   if (!$("viewer-reload").hidden) return; // an update already shown
   if (viewerVersion !== null && version !== viewerVersion) paintUpdate(true); else viewerVersion = version;
@@ -1060,7 +1082,7 @@ $("viewer-auto").onchange = () => {
 };
 function viewScratch(href, title) {
   const out = new URL(href, location.href); out.searchParams.set("bare", ""); // a tab, not the viewer again (server.py)
-  $("viewer-out").href = out; paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
+  $("viewer-out").href = out; paintUpdating({ version: true }); paintPublish({}); // till its folder's answer (checkUpdate); a "Ready" push's link names no title, a pane's link only its URL: the folder, till findMaker
   title = !title || /^\w+:\/\//.test(title) ? viewedFolder() || "Scratch page" : String(title);
   text($("viewer-title"), title);
   viewerFrame(href, title);
@@ -1097,7 +1119,7 @@ const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
 // anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.title || a.firstChild.textContent); };
+const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent); };
 const scratchLink = (a) => !!scratchUrl(a?.href, location.href);
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.
@@ -2190,7 +2212,8 @@ async function sendKeys(body, id = active) {
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
-    else notice("Delivery could not be confirmed. Check the terminal before retrying.");
+    // 403: a Dive's, which did not get past the daemon or the user's Cancel.
+    else notice(error?.status === 403 ? `Nothing was sent: ${error.detail || "it was refused."}` : "Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending = false; render(); }
   return delivered;
 }
@@ -3143,6 +3166,7 @@ $("teleport-id").onkeydown = (e) => { if (e.key === "Enter") $("teleport-go").cl
 
 const standalone = () => navigator.standalone || matchMedia("(display-mode: standalone)").matches; // installed, not a browser tab
 function fitViewport() {
+  if (DIVING) return; // no on-screen keyboard to make room for, and its zoom would stretch a height in px
   const viewport = window.visualViewport, root = document.documentElement;
   const focused = document.activeElement;
   const textInput = focused?.tagName === "INPUT"
@@ -3280,6 +3304,7 @@ async function submitSnooze(paneId, until, birth = "", askId = "") {
     const target = panes.find((p) => p.pane_id === paneId);
     if (target) target.snooze = res?.snooze ?? { until };
     $("snooze-dialog").close();
+    if (res?.warning) notice(res.warning, 8000);
     render(); startState();
   } catch (error) {
     showSnoozeError("Could not snooze", error);
@@ -3371,6 +3396,10 @@ const exportSum = () => {
 };
 $("export-parts").onchange = exportSum;
 $("close-export").onclick = $("export-go").onclick = () => $("export-dialog").close();
+if (DIVING) { // whose browser has nowhere to put a file
+  $("viewer-get").onclick = (e) => { e.preventDefault(); notice("Download it from your own tmux-rc.", 4000); };
+  text($("export-open"), "Export all: only from your own tmux-rc"); block($("export-open"), $("export-open").textContent);
+}
 $("export-open").onclick = async () => {
   $("export-dialog").showModal();
   for (const sizes of [false, true]) { // the labels at once, the sizes when the walk is done

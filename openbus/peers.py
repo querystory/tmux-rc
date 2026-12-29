@@ -37,6 +37,7 @@ from starlette.responses import PlainTextResponse, Response, StreamingResponse
 
 from . import peer_auth
 from .config import dotenv_path
+from .dive import MARK, driving
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable
@@ -268,6 +269,8 @@ class PeerProxy:
         self.app = app
 
     async def __call__(self, scope, receive, send):
+        if any(k == MARK for k, _ in scope.get("headers", ())):  # a Dive on the hub is no viewer
+            driving.set(True)
         fleet = scope["type"] == "http" and getattr(scope["app"].state, "fleet", None)
         if not fleet or not scope["path"].startswith("/api/"):
             return await self.app(scope, receive, send)
