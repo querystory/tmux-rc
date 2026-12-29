@@ -28,13 +28,14 @@ from pathlib import Path
 from openbus.scratch_publish import finished, stamp
 
 COPILOT = "copilot-pull-request-reviewer"
+TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}  # GitHub's word on who a commenter is here
 MARKER = "<!-- pr-loop -->"  # tags our own replies, so a rerun can tell them apart
 SIGNATURE = "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
 POLL = 30
 FAILED = {"fail", "cancel"}
 READ_TOOLS = ["Read", "Grep", "Glob"]
 EDIT_TOOLS = [*READ_TOOLS, "Edit", "Write", "Bash(make lint)", "Bash(make test)",
-              "Bash(make fmt)", "Bash(uv run *)",
+              "Bash(make fmt)",
               "Bash(git diff*)", "Bash(git status*)", "Bash(node --test*)"]
 DENY_TOOLS = ["Bash(git commit*)", "Bash(git push*)", "Bash(git reset*)",
               "Bash(git checkout*)", "Bash(gh *)"]
@@ -63,6 +64,17 @@ def ci_status(checks):
 def copilot_reviewed(reviews, head):
     mine = [r for r in reviews if (r.get("author") or {}).get("login") == COPILOT]
     return bool(mine) and ((mine[-1].get("commit") or {}).get("oid") == head)
+
+
+def trusted_threads(threads):
+    """The threads the reviewer or someone with a place in the repository started, with only
+    such people's comments: on a public repository anyone can write one, and the model acts on
+    what it reads. A stranger's is left for a person."""
+    def known(c):
+        return (c.get("authorAssociation") in TRUSTED
+                or (c.get("author") or {}).get("login") == COPILOT)
+    return [{**t, "comments": {"nodes": [c for c in nodes if known(c)]}}
+            for t in threads if (nodes := t["comments"]["nodes"]) and known(nodes[0])]
 
 
 def pending_threads(threads, handled):
@@ -345,7 +357,7 @@ THREADS_Q = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r)
 number:$n){headRefOid headRefName state isDraft mergeable isCrossRepository
 reviews(last:50){nodes{author{login} commit{oid}}}
 reviewThreads(first:100){nodes{id isResolved path line comments(last:50){nodes{
-databaseId author{login} body diffHunk}}}}}}}"""
+databaseId author{login} authorAssociation body diffHunk}}}}}}}"""
 RESOLVE_Q = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
 
 
@@ -360,7 +372,8 @@ def observe(repo, pr, st):
             "isDraft": d["isDraft"], "mergeable": d["mergeable"],
             "fork": d["isCrossRepository"], "checks": checks, "ci": ci_status(checks),
             "reviewed": copilot_reviewed(d["reviews"]["nodes"], head),
-            "threads": pending_threads(d["reviewThreads"]["nodes"], st["threads"])}
+            "threads": pending_threads(
+                trusted_threads(d["reviewThreads"]["nodes"]), st["threads"])}
 
 
 def state_path(repo, pr):

@@ -47,6 +47,18 @@ def test_copilot_reviewed_uses_latest_copilot_review():
     assert not P.copilot_reviewed([human], HEAD)
 
 
+def test_only_known_people_reach_the_model():
+    def by(login, association):
+        return {"author": login and {"login": login}, "authorAssociation": association}
+    copilot, member = by(P.COPILOT, "NONE"), by("rosa", "MEMBER")
+    stranger, gone = by("stranger", "CONTRIBUTOR"), by(None, "NONE")
+    threads = [{"id": n, "comments": {"nodes": nodes}} for n, nodes in enumerate(
+        ([copilot, stranger, member], [member, gone], [stranger, member], [gone], []))]
+    assert [(t["id"], t["comments"]["nodes"]) for t in P.trusted_threads(threads)] == [
+        (0, [copilot, member]), (1, [member])]
+    assert "authorAssociation" in P.THREADS_Q
+
+
 def test_pending_threads_skips_resolved_ours_and_already_triaged():
     ours = thread("T2", last_body=f"Done.\n{P.MARKER}")
     done = thread("T3")
