@@ -469,7 +469,8 @@ export class Composer {
       return;
     }
     if (html && /<img\b/i.test(html)) {
-      this.parseWithPlaceholder(html, {}, (owner, anchor, parts, started) => owner.pasteHtmlParts(parts, anchor, started), (owner, anchor) => {
+      // With no plain text to fall back on, the HTML's own text is kept even if no image is usable.
+      this.parseWithPlaceholder(html, { includeTextOnly: !plain }, (owner, anchor, parts, started) => owner.pasteHtmlParts(parts, anchor, started), (owner, anchor) => {
         if (plain) anchor.before(document.createTextNode(plain));
         owner.drop(anchor);
       });

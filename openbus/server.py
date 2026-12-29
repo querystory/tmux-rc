@@ -3108,12 +3108,22 @@ class ParsePasteBody(BaseModel):
 
 
 async def _parse_paste_body(request: Request) -> ParsePasteBody:
+    return await _bounded_model(request, ParsePasteBody, fetch_image.MAX_HTML_CHARS, "pasted HTML")
+
+
+async def _fetch_image_body(request: Request) -> FetchImageBody:
+    return await _bounded_model(request, FetchImageBody, fetch_image.MAX_URL_LENGTH, "image URL")
+
+
+async def _bounded_model[M: BaseModel](
+    request: Request, model: type[M], chars: int, what: str,
+) -> M:
     # Four bytes a character: the longest in UTF-8, and room for JSON's escapes.
-    raw = await _bounded_body(request, 4 * fetch_image.MAX_HTML_CHARS, "pasted HTML too large")
+    raw = await _bounded_body(request, 4 * chars, f"{what} too large")
     try:
-        return ParsePasteBody.model_validate_json(raw)
+        return model.model_validate_json(raw)
     except ValidationError:
-        raise HTTPException(422, "invalid paste") from None
+        raise HTTPException(422, f"invalid {what}") from None
 
 
 async def _wait_disconnect(request: Request) -> None:
@@ -3164,7 +3174,8 @@ async def parse_paste(body: Annotated[ParsePasteBody, Depends(_parse_paste_body)
 
 
 @app.post("/api/fetch-image")
-async def fetch_remote_image(body: FetchImageBody, request: Request):
+async def fetch_remote_image(body: Annotated[FetchImageBody, Depends(_fetch_image_body)],
+                             request: Request):
     """Fetch a public http(s) image pasted from clipboard HTML, with SSRF protection."""
     try:
         ok, result = await _run_until_disconnect(

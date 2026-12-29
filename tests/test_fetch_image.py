@@ -313,36 +313,39 @@ def test_server_routes_headers_origin_disconnect_and_parse_paste(monkeypatch):
     huge = "a" * (fetch_image.MAX_HTML_CHARS + 1)
     assert client.post("/api/parse-paste", json={"html": huge}).status_code == 413
     assert client.post("/api/parse-paste", json={"html": 1}).status_code == 422
+    assert client.post("/api/fetch-image", json={"url": ""}).status_code == 422
 
     # Through the whole app: an endless body is refused at the cap, not buffered whole first,
     # and a client that leaves mid-upload is a 499, not a server error.
-    def post_paste(receive) -> int:
+    def post(path: str, receive) -> int:
         sent = []
 
         async def send(message):
             sent.append(message)
 
-        scope = {"type": "http", "method": "POST", "path": "/api/parse-paste", "query_string": b"",
+        scope = {"type": "http", "method": "POST", "path": path, "query_string": b"",
                  "headers": [(b"host", b"testserver"), (b"content-type", b"application/json")],
                  "scheme": "http", "server": ("testserver", 80), "client": ("127.0.0.1", 1),
                  "http_version": "1.1", "root_path": ""}
         asyncio.run(server.app(scope, receive, send))
         return sent[0]["status"]
 
-    reads, cap_reads = 0, 4 * fetch_image.MAX_HTML_CHARS // 2**20 + 1
-
-    async def endless():  # fails fast, rather than filling memory, should the cap stop holding
-        nonlocal reads
-        reads += 1
-        assert reads <= cap_reads, "read past the body cap"
-        return {"type": "http.request", "body": b"a" * 2**20, "more_body": True}
-
     async def leaves():
         return {"type": "http.disconnect"}
 
-    assert post_paste(endless) == 413
-    assert reads == cap_reads
-    assert post_paste(leaves) == 499
+    for path, chars in (("/api/parse-paste", fetch_image.MAX_HTML_CHARS),
+                        ("/api/fetch-image", fetch_image.MAX_URL_LENGTH)):
+        reads, cap_reads = 0, 4 * chars // 2**20 + 1
+
+        async def endless():  # fails fast, rather than filling memory, should the cap stop holding
+            nonlocal reads
+            reads += 1
+            assert reads <= cap_reads, "read past the body cap"  # noqa: B023
+            return {"type": "http.request", "body": b"a" * 2**20, "more_body": True}
+
+        assert post(path, endless) == 413
+        assert reads == cap_reads
+        assert post(path, leaves) == 499
 
     started, cancelled = asyncio.Event(), asyncio.Event()
 

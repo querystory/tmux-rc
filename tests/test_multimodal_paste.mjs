@@ -327,7 +327,12 @@ test("pasting text + images in Chromium decodes real images and survives sidebar
     assert.deepEqual(await chips(), [...Array.from({ length: 15 }, (_, i) => `chart${i}.png`), "handoff.png"]);
     assert.match(await page.textContent("#notice"), /At most 16 files/);
 
-    // 4. A paste the server could not parse keeps its plain text and says so.
+    // 4. HTML with no usable image and no plain text beside it still pastes its words.
+    await dispatchPaste("#reply", { html: '<p>Weather <img src="https://cdn.example.org/sun.svg" alt="[sun]"> report</p>' });
+    await settled();
+    assert.match(await page.textContent("#reply"), /Weather \[sun\] report/);
+
+    // 5. A paste the server could not parse keeps its plain text and says so.
     await page.route("**/api/parse-paste", (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));
     await dispatchPaste("#reply", { html: `<p>Kept</p>${imgs("lost", 1)}`, plain: "Kept words" });
     await settled();
