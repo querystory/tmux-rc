@@ -26,6 +26,7 @@ def _fresh_cache(monkeypatch, tmp_path):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "agent-history"))
     monkeypatch.setattr(scratch, "_missed", {})
     monkeypatch.setattr(scratch, "_found", {})
+    monkeypatch.setattr(scratch, "_roots", {})
     monkeypatch.setattr(agent_history, "get_many", lambda _ids: {})
     monkeypatch.setattr(agent_history, "reconcile", lambda: None)  # never this machine's index
     monkeypatch.setattr(scratch, "daemon_panes", set)  # nor this machine's Codex daemons
@@ -368,6 +369,28 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
     assert {n: e["session_id"] for n, e in found.items()} == {"mock": "a", "mockup": "b",
                                                               "report": "a", "resumed": "t1",
                                                               "mock+draft": "b", "design v2": "b"}
+
+
+def test_a_page_saved_as_a_subagents_goes_to_its_root_session(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path / "history"))
+    index, when = tmp_path / "history" / "index", "2026-01-01T10:00:00Z"
+    for sid, parent in (("a", None), ("mid", "a"), ("sub", "mid")):
+        _entry(index, "codex", sid, "/none", when, when, parent, noted=False)
+    (index / "codex" / "a" / "torn.md").write_text("")  # incomplete: no session's
+    assert [e["session_id"] for e in agent_history.family("a", tmp_path / "history")] == [
+        "a", "mid", "sub"]
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        sid: {"session_id": sid, "harness": "codex", "running": sid == "a"} for sid in ids})
+    root = tmp_path / "scratch"
+    root.mkdir()
+    _folder(root, "tides", 1000, {"agent_session": "sub", "generated": ["agent_session"]})
+    _folder(root, "named", 1000, {"agent_session": "sub"})  # an agent's own word stands
+    states = [{"pane_id": "%4", "tool": "codex", "session": "s"}]
+    items, _ = _resolved(root, states, pane_of=lambda e: "%4" if e["running"] else None)
+    assert (items["tides"]["pane"], items["named"]["pane"]) == ("%4", None)
+    assert [json.loads((root / n / "meta.json").read_text())["agent_session"]
+            for n in ("tides", "named")] == ["a", "sub"]
+    assert scratch.tag(list(items.values())) == scratch.tag(scratch.items(root))  # no reload
 
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):

@@ -241,8 +241,9 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
                         meta[key] = json.loads(value)
         except (OSError, ValueError, UnicodeDecodeError):
             continue
-        if path.parent.parent != root / "index":  # nested under its parent's: Codex's v2
-            meta.setdefault("parent_session", path.parent.name)  # subagents name no parent
+        # Nested under its parent's (Codex's v2 subagents name none), unless torn: no session's.
+        if path.parent.parent != root / "index" and meta.get("session_id"):
+            meta.setdefault("parent_session", path.parent.name)
         yield {**meta, "entry": str(path)}
 
 
@@ -331,6 +332,16 @@ def _root(e: dict, by_id: dict) -> dict:
         seen.add(id(parent))
         e = parent
     return e
+
+
+def roots(session_ids: list[str]) -> dict[str, str]:
+    """{id: the id of its top-level session} for each of these the index has. Reads only
+    their entries and their parents'."""
+    by_id, todo = {}, set(session_ids)
+    while todo and (more := indexed(list(todo))):
+        by_id |= more
+        todo = {p for e in more.values() if (p := e.get("parent_session"))} - by_id.keys()
+    return {sid: _root(by_id[sid], by_id)["session_id"] for sid in session_ids if sid in by_id}
 
 
 def opened() -> dict[str, tuple[str, float]]:
