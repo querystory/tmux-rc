@@ -184,6 +184,7 @@ def test_a_peers_scratch_is_served_from_it():
     r = client.put("/api/scratch/plan%20%231/pane?machine=lab", json={"pane": "lab:%3"})
     assert (r.json(), seen[-1]) == ({"pane": "lab:%3"}, "/api/scratch/plan%20%231/pane")
     assert client.get("/scratch/.peer/other/x/").status_code == 404
+    assert client.get("/scratch/.peer/lab/.peer/far/x/").status_code == 404
     # A climb out of its Scratch, as a raw client sends it (a browser or httpx would resolve it).
     sent = []
 

@@ -305,7 +305,9 @@ class PeerProxy:
         if fleet and scope["path"].startswith(SCRATCH):
             name, slash, rest = scope["path"].removeprefix(SCRATCH).partition("/")
             qs = scope["query_string"].decode("latin-1")
-            if name not in fleet.peers or {".", ".."} & set(rest.split("/")):
+            # Nor a peer's own peers: only the machines named here answer.
+            if name not in fleet.peers or {".", ".."} & set(rest.split("/")) or (
+                    rest.split("/")[0] == ".peer"):
                 resp = PlainTextResponse("No such page", 404)
             elif not slash:  # its gallery's relative links need the slash
                 resp = RedirectResponse(f"{SCRATCH}{quote(name)}/" + (f"?{qs}" if qs else ""))
