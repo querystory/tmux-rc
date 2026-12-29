@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -665,7 +666,8 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
         timed = call(pane_id="%4", hours=2)
     assert forgot == [("%4", "100")]
     assert timed["status"] == "snoozed" and timed["question"] == "Approve deploy?"
-    assert timed["until"] == "for 2 hours, or until its question changes if that is sooner"
+    assert timed["until"] == time.strftime("until %a %b %d %H:%M %Z", time.localtime(
+        w.states[0]["snooze"]["until"])) + ", or until its question changes if that is sooner"
     done = call(pane_id="%5")
     assert done["status"] == "snoozed" and done["until"] == "until its question changes"
     assert w.is_snoozed("%4") and w.is_snoozed("%5")
@@ -700,7 +702,22 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
         assert hours * 3600 - 100 < row["until"] - time.time() <= hours * 3600, hours
     w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
                       record_history=False)
+    # A time of day is the local clock's, whatever offset the model's clock had.
+    at = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() + 5400))
+    assert call(pane_id="%4", until=at)["status"] == "snoozed"
+    assert w.states[0]["snooze"]["until"] == pytest.approx(
+        time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M")), abs=0.01)
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
+                      record_history=False)
+    assert call(pane_id="%4", until=at + "+05:00")["status"] == "snoozed"  # an offset copied
+    assert w.states[0]["snooze"]["until"] == pytest.approx(
+        time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M")), abs=0.01)
     for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
+                         ({"pane_id": "%4", "until": "9 tomorrow"}, "not a local date"),
+                         ({"pane_id": "%4", "until": ""}, "not a local date"),
+                         ({"pane_id": "%4", "until": at[:10]}, "not a local date"),
+                         ({"pane_id": "%4", "until": None}, "malformed call"),
+                         ({"pane_id": "%4", "until": "2001-01-01T09:00"}, "within 30 days"),
                          ({"pane_id": "%9"}, "pane not found"),
                          ({"pane_id": "%4", "hours": -1}, "within 30 days"),
                          ({"pane_id": "%4", "hours": 10 ** 400}, "within 30 days"),
@@ -716,6 +733,19 @@ def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
     w._birth["%4"] = "101"
     w._publish_states([_waiting_state(birth="101")], record_history=False)
     assert call(pane_id="%4", ask_id=heard)["reason"].startswith("the question changed")
+    # A wall time the clock skips is refused, and a date with an offset is no time of day.
+    tz = os.environ.get("TZ")
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        for until in ("2027-03-14T02:30", "2027-03-14T02:30-08:00", "2027-01-01-08:00"):
+            assert "not a local date" in call(pane_id="%4", until=until)["reason"], until
+    finally:
+        if tz is None:
+            monkeypatch.delenv("TZ")
+        else:
+            monkeypatch.setenv("TZ", tz)
+        time.tzset()
 
 
 def test_live_shows_a_snooze_only_until_it_ends():

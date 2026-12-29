@@ -100,6 +100,7 @@
   <link rel="modulepreload" href="/v/0/terminal.js">
   <link rel="modulepreload" href="/v/0/m/live.js">
   <link rel="modulepreload" href="/v/0/m/resample.js">
+  <link rel="modulepreload" href="/v/0/m/dive.js">
   <link rel="modulepreload" href="/v/0/live-close.js">
   <link rel="modulepreload" href="/v/0/live-chat.js">
   <link rel="modulepreload" href="/v/0/m/composer.js">
@@ -244,6 +245,7 @@
       <div class="dialog-heading"><h2 id="voice-title">Live Mode</h2><select id="voice-switch" aria-label="Chat model" hidden></select><button id="voice-close" class="icon-button" aria-label="Close panel" title="Close panel"></button><button id="voice-end" class="icon-button" aria-label="End chat and close" title="End chat and close" hidden></button><button id="voice-max" class="icon-button" aria-pressed="false"></button></div>
       <input id="voice-model" type="hidden"><div id="voice-models" class="choice-list" aria-label="Live Mode model"></div>
       <p id="voice-status" role="status"></p>
+      <div id="dive" class="dive" aria-label="What Dive sees" hidden><canvas></canvas><i class="dive-pointer" hidden></i><button type="button" class="dive-follow" hidden></button><button type="button" class="dive-full icon-button"></button><button type="button" class="dive-stop icon-button" aria-label="End Dive" title="End Dive"></button><div class="dive-ask" role="alertdialog" aria-label="Dive asks" hidden><strong></strong><small></small><div class="voice-actions"><button type="button" class="primary">Allow</button><button type="button">Cancel</button></div></div></div>
       <div id="chat-starters" class="chat-starters" role="group" aria-label="Suggested questions" hidden></div>
       <div id="voice-log" role="log" aria-label="Conversation"></div>
       <form id="voice-compose" class="voice-compose chat-compose" hidden></form>
