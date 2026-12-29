@@ -85,9 +85,10 @@ export function inputQueue(send) {
 // Desk shortcuts outside the terminal: N opens the next pane that needs you, 1-9 press the
 // open pane's answer in that place, Space shows its latest output. Never while typing (a
 // text field, or anywhere in a composer, its chips and buttons too), in the terminal (its
-// keys are the pane's), in a dialog (the live view, a sheet), on a held key or with a
-// modifier (Shift too, for Space), so typing and chords stay where they were going. Space
-// on a focused control is that control's.
+// keys are the pane's), in a dialog (the live view, a sheet), on a held key or with Ctrl, Cmd
+// or Alt (or Shift-Space, the browser's page up), so typing and chords stay where they were
+// going. Shift on a digit is fine: it is how a French keyboard types one. Space on a focused
+// control is that control's.
 export function deskKey(e) {
   const t = e.target;
   if (e.defaultPrevented || e.isComposing || e.repeat || e.ctrlKey || e.metaKey || e.altKey || t.isContentEditable || t.closest?.("input, textarea, select, dialog, #composer, .sb-compose, #terminal-scroll")) return null;

@@ -120,6 +120,7 @@ test("desk keys act outside the terminal, never on typing, chords or a focused c
   const desk = (k, t = on(), mods = {}) => deskKey({ key: k, target: t, ...mods });
   assert.deepEqual(desk("1"), { answer: 0 });
   assert.deepEqual(desk("9", on("button")), { answer: 8 });
+  assert.deepEqual(desk("1", on(), { shiftKey: true }), { answer: 0 }); // AZERTY's digits are shifted
   assert.deepEqual(desk("n", on("a")), { next: true });
   assert.deepEqual(desk(" "), { latest: true });
   for (const [k, t, mods] of [["0"], ["N"], ["x"], [" ", on("button")], [" ", on("summary")], ["1", on("#terminal-scroll")], ["n", on("textarea")], ["1", on("input")], ["n", on("dialog")], ["1", on("#composer")], ["n", on(".sb-compose")],
