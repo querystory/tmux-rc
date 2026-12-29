@@ -143,7 +143,8 @@ def _place(e: dict, known: dict) -> tuple[str, str, list[str], list[str]]:
             origin, next(r[2] for p in prs if (r := _remote(p, pr=True))))
     if not found:  # Antigravity may know no folder at all
         name = "temp folders" if _throwaway(cwd) else Path(cwd).name or cwd or "no folder"
-        found = (name, name)
+        # Its whole path is its identity: two folders of one name are not one project.
+        found = (name if _throwaway(cwd) else cwd or name, name)
     return found[0], found[1], [b for b in e.get("branches") or [] if b not in TRUNK], prs
 
 

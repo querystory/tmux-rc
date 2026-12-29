@@ -108,11 +108,14 @@ def test_a_headless_family_is_one_circle_and_a_resumed_thread_keeps_its_person(
     entry(tmp_path, "codex", "child", parent="run", cwd=cwd)
     entry(tmp_path, "codex", "grandchild", parent="child", cwd=cwd)
     entry(tmp_path, "codex", "resumed", entrypoint="exec", cwd=cwd, typed=2, ran=4)
+    other = "/srv/other-org/w"  # no repository here either: the same name is not the same place
+    entry(tmp_path, "codex", "elsewhere", entrypoint="exec", cwd=other, branches=["review"])
     nodes = {n["id"]: n for n in history_graph.sessions(7)}
-    assert nodes["loop\0w\0branch\0w\0review"]["runs"] == 3
+    assert nodes[f"loop\0{cwd}\0branch\0{cwd}\0review"]["runs"] == 3
+    assert nodes[f"loop\0{other}\0branch\0{other}\0review"]["runs"] == 1
     assert nodes["codex:/resumed"]["steered"]
     assert nodes["codex:/resumed"]["messages"] == 2  # the exec prompts are not theirs
-    assert len(nodes) == 2
+    assert len(nodes) == 3
 
 
 def test_censor_hides_repositories_and_titles(graph, tmp_path):
