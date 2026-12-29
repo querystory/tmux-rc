@@ -1527,7 +1527,8 @@ function drawPage(moved = false) {
 // A card's link chip: a real <a>, so a long press offers the system's own link menu, and a
 // Copy link button beside it, so a link (a sign-in, say) can be opened in another browser
 // even where that menu is missing (a home-screen app).
-function linkPair(href) {
+function linkPair(href, id) {
+  href = atHere(href, id); // a peer pane's page as this machine serves it, whichever pane is open
   const pair = document.createElement("span"), anchor = document.createElement("a"), copy = document.createElement("button");
   pair.className = "link-pair";
   Object.assign(anchor, { href, target: "_blank", rel: "noopener noreferrer" });

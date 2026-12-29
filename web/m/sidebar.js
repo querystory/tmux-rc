@@ -267,7 +267,7 @@ export function setupSidebar(ctx) {
       if (o.tail) return Object.assign(document.createElement("span"), { className: "sb-tail" });
       if (o.note != null) return Object.assign(document.createElement("span"), { className: "sb-note", role: "status" });
       if (o.part === "text") return Object.assign(document.createElement("code"), { className: "sb-offer" });
-      if (o.link) return ctx.linkPair(o.link.href);
+      if (o.link) return ctx.linkPair(o.link.href, p.pane_id);
       const button = document.createElement("button");
       button.type = "button";
       button.onclick = () => o.reply ? openReply(node._p.pane_id, node._p.secret) : o.snooze ? ctx.snooze(node._p.pane_id) : o.wake ? ctx.wake(node._p.pane_id) : o.part === "copy" ? ctx.copy(o.offer) : ctx.answer(node._p.pane_id, o.option, o.index, !!o.part || !!o.offer);

@@ -26,6 +26,7 @@ import sys
 import time
 from contextlib import suppress
 from dataclasses import dataclass
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 from typing import TYPE_CHECKING
 from urllib.parse import quote, unquote, urlsplit
 
@@ -122,7 +123,9 @@ class Fleet:
         self.peers = {p.name: p for p in peers}
         self.seq = 0  # bumps on every change to any peer's state; part of the hub's version
         self._changed = asyncio.Event()
-        self.client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=FORWARD_READ))
+        # A jar that keeps nothing: one peer's cookie is never another's, nor the next request's.
+        self.client = httpx.AsyncClient(timeout=httpx.Timeout(10.0, read=FORWARD_READ),
+                                        cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])))
 
     @classmethod
     def from_env(cls) -> Fleet | None:
@@ -248,7 +251,7 @@ class Fleet:
         # A redirect of its Scratch (a folder's slash) stays under it; any other is dropped.
         # Checked as a browser reads it: %2e decoded, a backslash a slash.
         if under and (to := keep.pop("location", "")).startswith("/scratch/") and not (
-                {".", ".."} & set(unquote(to.split("?")[0]).replace("\\", "/").split("/"))):
+                {".", ".."} & set(unquote(urlsplit(to).path).replace("\\", "/").split("/"))):
             keep["location"] = under + to.removeprefix("/scratch/")
         if under or not r.headers.get("content-type", "").startswith("application/json"):
             return StreamingResponse(r.aiter_bytes(), r.status_code, headers=keep,
