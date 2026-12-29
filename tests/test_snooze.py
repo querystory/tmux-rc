@@ -728,6 +728,7 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     show(90)  # one more left open, whose pane then closes before any read of it
     asyncio.run(w.stop())
     w = start([pane])
+    w._server = None  # in a tick that could not look the server up
     w._forget("%4")
     w._publish_states([], record_history=False)
     assert rows()[6][:2] == (90, 90)

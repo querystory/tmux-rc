@@ -1437,7 +1437,7 @@ class Watcher:
     def _end_ask_locked(self, pid: str, now: float) -> None:
         """End the pane's showing, and any the last run left on it that no read took up."""
         left = [{"uid": u, "asked": a[1]} for u, a in (self._resumed or {}).items()
-                if u.startswith(f"{self._server}:{pid}:")]
+                if f":{pid}:" in u]  # by pane: this tick's server lookup may have failed
         for was in (self._showing.pop(pid, None), *left):
             if was:
                 (self._resumed or {}).pop(was["uid"], None)
