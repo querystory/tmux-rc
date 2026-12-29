@@ -52,7 +52,7 @@ export function plainPr({ href, text, state }, change, diffs) {
 // list above its Merge, the button's look and what an override says. Null where the export knows
 // nothing of it. The export counts open threads but names only the latest qs-review round's
 // findings, and has no CI.
-const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here (no clone)" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
+const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
 export function outstanding({ state, why, threads, review, changes = [], approved }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
@@ -65,8 +65,10 @@ export function outstanding({ state, why, threads, review, changes = [], approve
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
     [false, "CI: not in the export"]];
   // The state's why first, unless a line below says it already (pull_requests.status words them alike;
-  // the approval line, which knows each approval's version, says who approved).
-  return why.startsWith("approved by ") || lines.some(([, line]) => line.toLowerCase() === why.toLowerCase()) ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
+  // the approval line, which knows each approval's version, says who approved): then that line is outstanding.
+  const said = lines.find(([, line]) => line.toLowerCase() === why.toLowerCase());
+  if (said) said[0] ||= state !== "ready";
+  return why.startsWith("approved by ") || said ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
 function checks(p, words) {

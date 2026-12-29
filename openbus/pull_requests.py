@@ -89,7 +89,7 @@ def facts(row: dict, git: dict | None) -> dict:
         # With no clone to count by kind, the export's totals.
         **(git or {"at": "", "head": "", "size": {"all": row["lines"]}, "files": [], "areas": [],
                    "flags": [],
-                   "conflicts": False, "stacked": False}), "local": bool(git)}
+                   "conflicts": False, "stacked": False})}
 
 
 def unlisted(repo: str, number: int, title: str | None = None) -> dict:
@@ -153,8 +153,8 @@ def _status(f: dict) -> tuple[str, str]:
     if not f["reviewed"]:
         return "wait", "no review yet"
     if f["decision"] is None:
-        return "wait", "new commits have not been reviewed" if f["local"] else \
-            "its branch is in no clone here, so newer commits can't be ruled out"
+        return "wait", "new commits have not been reviewed" if f.get("wrote_at") is not None else \
+            "its commits can't be read here, so newer ones can't be ruled out"
     return "wait", "not sent for human review"
 
 

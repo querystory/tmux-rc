@@ -184,8 +184,7 @@ class Clones:
         ours, head = heads.get(base), (self._pulls.get(repo) or {}).get(number)
         if not (ours and head):
             return None
-        # Measured again where its history couldn't be read: that may pass.
-        if (key := (repo, ours, head)) not in self._facts or self._facts[key]["own"] is None:
+        if (key := (repo, ours, head)) not in self._facts:
             self._facts[key] = self._measure(self._at[repo], ours, head)
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
