@@ -374,8 +374,9 @@ Two layers share it:
   no relay), and, where a case sets `carries` or `omits`, whether each relay holds the
   request and leaves out the words that picked the window or corrected the assistant. A
   misheard window name relayed whole sends the agent looking for a pane that doesn't
-  exist. There is no judge model: the scores are counts and substrings, so a run is cheap
-  to repeat.
+  exist. `whole` holds a relay
+  to exact wordings, punctuation and case aside. There is no judge model: the scores are
+  counts, substrings and word lists, so a run is cheap to repeat.
 
 The default model is GPT-Live's reasoning backend (`gpt_live.BACKEND`, low effort), driven
 directly over the Responses API with the instructions, tools and effort the live session
@@ -413,7 +414,81 @@ The relay cases (`misheard_window_name`, `correction_carries_a_request`) came fr
 production prompt against the `live-relay-request` candidate ("the words that pick the
 window or correct you are for you; deliver the request they carry, in the user's words"):
 `misheard_window_name` 2/3 to 3/3, `correction_carries_a_request` 1/3 to 3/3, every other
-case unchanged (26/33 to 29/33 in all).
+case unchanged (26/33 to 29/33 in all). `venting_in_a_correction` extends that rule to
+frustration at the assistant, which rode along with a correction (Dec 15 session).
+
+The first wording ships: "frustration at you is neither an ask nor a task: hear it", with the
+relay rule's examples for both directions. Against the production prompt it took
+`venting_in_a_correction` from 8/15 to 14/15 (the miss reworded the correction), and
+`strong_words_for_the_agent`, the same words meant for the agent, from 28/30 to 29/30.
+Folding both drop rules into one sentence broke it, so each direction has an example
+instead. Two later wordings lost to it, measured beside the relay rules of the live prompt.
+"Words the user aims at an agent go to that agent whole" forwarded venting aimed at the
+assistant: `venting_in_a_correction` 8/8 to 5/8, and a replayed moment of insults aimed at
+the assistant 8/8 to 2/8. Telling the assistant to answer the venting in a few words fixed
+that but shortened the answer to the question asked beside it: a moment that pairs a
+complaint with "what needs me" fell from 11/11 to 8/11. A kept "what the hell" is the miss to
+prefer: it errs toward the user's words reaching the agent. A word list in code was not
+considered: whom a word is meant for is the model's to read.
+
+`about_a_pane_to_live`, `about_live_itself`, `not_on_screen_is_offered` (now
+`project_question_goes_to_its_agent`),
+`complaint_about_a_send` and `stop_presses_no_key` come from a Dec 23 session in which
+Live sent its own questions to agents under "From the assistant", relayed words meant for
+itself, and pressed Ctrl-C in a window nobody named. The prompt now says Live is the
+assistant the user talks to and the panes are not it, and a send carries only the user's
+words (in code, at least 80% of a user-labelled relay must be what they said, in order, and
+nothing under another label or in a note goes; the prompt asks for the words whole). Three runs of the whole suite as it stood at
+b5f19a967 (18 cases), main against the change: 43/54 to 50/54. On main, `question_relay`,
+`about_a_pane_to_live` and `not_on_screen_is_offered` failed nearly every run, sending the
+model's own "From the assistant" question or a rewording. The change's misses were
+`misheard_window_name`, which varies on main too, and two empty replies to "Stop, stop,
+stop", which the scorer counts as a failed model call though silence is what was asked.
+After that run, `not_on_screen_is_offered` came to require the offer to name release notes.
+
+The work cases (`project_question_goes_to_its_agent`, `how_to_goes_to_the_named_agent`,
+`work_goes_to_its_obvious_owner`, `work_with_no_owner_asks_which_agent`, and the control
+`recap_is_read_from_the_panes`) come from a later call in which Live worked out an approach
+to a project's question itself. The prompt now says the agents hold each project's context
+and Live only its summaries: Live answers what the panes show, from the screens it has,
+and sends anything that takes thought to the agent that owns it, in the user's words, or
+asks which agent should take it. Five runs of those cases with four controls, the prompt
+before against after, as the cases stood at 6d345d61b (since tightened): 35/45 to 45/45. Before, Live answered the project question and the
+invoice-export follow-up itself in every run.
+
+A second call added three moments: an idea for a pane's work that Live designed itself, a
+pane's outcome claimed from a flickering headline with a login link read aloud, and feedback
+sent before the user had finished. The prompt now opens with Live as the user's eyes and ears,
+not a planner; a pane's outcome is said only once its screen shows it; a link is placed
+rather than written out; and a send waits for the user to finish, with all they said. On
+those moments, kept outside the repo and run five times each, the idea went to the agent in
+up to 5 of 5 runs against 2 of 5 before, but runs of the same prompt varied by two, and the
+text backend still wrote the login link into its reply with only the prompt's guidance
+(0 of 5). Labelling each pane's screen in the snapshot with "a link here: say where it is,
+never copy it out" took that moment to 5 of 5. The screen sent after a send carries the same
+label for consistency; no replay measures it. The voice is also told not to read links out.
+
+A later call showed that rule's cost: asked to look into and summarize some work, Live typed
+both requests into an agent the user never named, then sent it the user's complaint about
+that. The user talks to Live, so the rule now starts there: Live writes to an agent only when
+told to tell, ask or send it something, answer its question, or add to a request just sent.
+Looking into, checking and summarizing are Live's, read and answered; what Live cannot read,
+working something out included, it offers ("Should I send that to <window>?") or asks which
+window should take. `project_question_goes_to_its_agent` and `work_goes_to_its_obvious_owner`
+became `project_question_is_offered_then_sent` and `work_question_offers_its_owner`;
+`look_into_is_read_then_told` and `complaint_about_live_is_not_sent` are new. With the prompt
+at 6d345d61b against the one before it, the invoice-export question was forwarded unasked in
+3 of 3 runs against 0. Three runs of the whole suite, integration's prompt against the change:
+105/126 to 109/126; moments from the call, kept outside the repo, 39/45 either way, and the
+one where Live had forwarded a question about a pane's work went from 2 of 3 runs sent to 0.
+The relay-wording cases that dipped (`a_reference_carries_what_it_points_at`,
+`taking_back_a_request_is_typed`) vary as much on integration: five more runs each, 6/10
+before against 9/10 after.
+
+`--cases <file>` plays a case file kept outside the repo, such as moments from a real
+session, which never belong in `cases.json`. The file itself is only read, but its words go
+to the model provider, a failed turn prints them, and `--json` copies them into its report:
+keep the report outside the repo too.
 
 `snooze_those_two` and `snooze_named_from_the_list` come from a Dec 18 session: asked to snooze
 two panes it had just read out, Live had no way to snooze, typed the words into one of them,
@@ -436,6 +511,24 @@ not help (9/18); saying in the targeting rules that going back to those panes is
 assistant's own did, 2/6 to 25/28 runs (two repeat asks in 84 still went there).
 `misheard_window_name` varies from run to run with or without the change (3/10 on the
 old code): when it misses, it asks which window was meant and sends nothing.
+
+`resend_my_words_not_yours` comes from a Dec 28 session: Live said it would pass an idea
+along, and later that it would resend the user's previous turn, and sent nothing either time.
+Each time the target agent was already at work on the topic, and the prompt told the backend
+to leave a message alone once it was "being worked on" and never to repeat a completed
+action, so it read the agent's plan as the message having landed and reported that plan
+instead. With static screens the old prompt resent fine; the case puts the busy screen on the
+pane. Both lines are gone, the backend reports each send as its result states it, and the
+prompt says a busy agent takes a message with no interrupt: without that clause the backend
+pressed C-c or Escape in a busy pane before sending in 2/20 runs of a private case (0/20
+before, 0/18 with it). GPT-Live backend, runs where a turn sent nothing while the backend
+said the agent was "already implementing that": 5/12 before, 0/12 after. Runs passing every
+check stay low (1/3 here), because the case also requires the user's complaint to stay out of
+the relay, which is separate work. Dropping the "being worked on" line also made the backend
+more willing to send a report that named no window to an idle window sharing a word with it
+(a private case: 4/15 runs, from 0/9). `unnamed_report_is_offered` rebuilds that; it asks
+first in 4/6 runs on the old prompt, 1/6 without the fix and 6/6 with the targeting rule for a different window's work now
+saying a window picked by topic alone always gets the offer first (the private case 9/9).
 
 ## Session report (`research/eval/report/`)
 

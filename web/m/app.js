@@ -33,6 +33,8 @@ const refreshViewPicker = headerPicker(document.getElementById("review-layout"))
 // Ordinary API calls: long enough for a slow tmux host, short enough that a dead link
 // surfaces as an error before the user retries by hand.
 const REQUEST_TIMEOUT_MS = 8000;
+const DIVING = globalThis.inDive === true; // the desktop a Dive works (openbus/dive.py)
+document.documentElement.classList.toggle("in-dive", DIVING);
 // Long polls (/api/state, /live) must outlast the server's 25s hold, or every idle poll
 // would abort just before the server answers.
 const LONG_POLL_TIMEOUT_MS = 35000;
@@ -266,6 +268,7 @@ function reconcile(parent, values, keyOf, build, update) {
 }
 
 async function request(url, options = {}, timeout = REQUEST_TIMEOUT_MS) {
+  if (DIVING) timeout = 600000; // the daemon may hold it for the user's Allow (openbus/dive.py)
   const controller = new AbortController();
   const abort = () => controller.abort();
   const external = options.signal;
@@ -2210,7 +2213,8 @@ async function sendKeys(body, id = active) {
     if ("picker" in body && error.status === 409) delivered = STALE;
     // 409 on a menu answer: the pane holds a different question now, and nothing was sent.
     else if (body.question && error.status === 409) { notice("This question changed — check the pane"); startState(); }
-    else notice("Delivery could not be confirmed. Check the terminal before retrying.");
+    // 403: a Dive's, which did not get past the daemon or the user's Cancel.
+    else notice(error?.status === 403 ? `Nothing was sent: ${error.detail || "it was refused."}` : "Delivery could not be confirmed. Check the terminal before retrying.");
   } finally { sending = false; render(); }
   return delivered;
 }
@@ -3167,6 +3171,7 @@ $("teleport-id").onkeydown = (e) => { if (e.key === "Enter") $("teleport-go").cl
 
 const standalone = () => navigator.standalone || matchMedia("(display-mode: standalone)").matches; // installed, not a browser tab
 function fitViewport() {
+  if (DIVING) return; // no on-screen keyboard to make room for, and its zoom would stretch a height in px
   const viewport = window.visualViewport, root = document.documentElement;
   const focused = document.activeElement;
   const textInput = focused?.tagName === "INPUT"
@@ -3396,6 +3401,10 @@ const exportSum = () => {
 };
 $("export-parts").onchange = exportSum;
 $("close-export").onclick = $("export-go").onclick = () => $("export-dialog").close();
+if (DIVING) { // whose browser has nowhere to put a file
+  $("viewer-get").onclick = (e) => { e.preventDefault(); notice("Download it from your own tmux-rc.", 4000); };
+  text($("export-open"), "Export all: only from your own tmux-rc"); block($("export-open"), $("export-open").textContent);
+}
 $("export-open").onclick = async () => {
   $("export-dialog").showModal();
   for (const sizes of [false, true]) { // the labels at once, the sizes when the walk is done
