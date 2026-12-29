@@ -44,8 +44,8 @@ URL = "wss://api.openai.com/v1/live/sessions"
 # The backend holds 128 messages and 4 MB of ours, and never lets go of a message. A tool's result
 # is in the way only until the reply that reads it, but there must be room, or the call is stuck:
 # so messages have a share, and all the results one reply reads have the rest, in a Dive the larger
-# one, for their pictures.
-MESSAGES, RESULTS, MESSAGE_BYTES = 112, 16, 3_000_000
+# one, for their pictures. Their text is short enough that so many fit, even as \u escapes.
+MESSAGES, RESULTS, MESSAGE_BYTES = 120, 8, 3_000_000
 DIVE_MESSAGE_BYTES, DIVE_RESULT_BYTES = 1_500_000, 2_500_000
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)

@@ -829,13 +829,14 @@ def test_a_call_goes_on_however_much_it_showed_and_was_told(monkeypatch, made):
     image = {"mime": "image/png", "data": base64.b64encode(b"x" * 1_050_000).decode()}
     turns = [{"action": "text", "text": "read it", "images": [image]}] * 5 + [
         {"action": "text", "text": "and"}] * 150
-    shown, ids = [], iter(range(999))
+    shown, ids, text = [], iter(range(999)), [""]
 
     async def run(_):
         s.dive.shots = shown.pop(0)
-        return {"status": "ok"}
+        return {"status": "ok", "screen": text[0]}
     if made:
         s.dive.run = run
+    monkeypatch.setattr(L, "_read_scratch", lambda *_: {"status": "ok", "text": text[0]})
 
     async def results(*shots):
         """What the calls of one response give back, each having shown these."""
@@ -843,7 +844,7 @@ def test_a_call_goes_on_however_much_it_showed_and_was_told(monkeypatch, made):
         before = len(s.ws.sent)
         s.ws.continued.clear()
         s.work.put_nowait(("d", [{**call(f"c{next(ids)}", {"steps": [{"do": "back"}]}),
-                                  "name": "ui"} for _ in shots]))
+                                  "name": "ui" if made else "read_scratch"} for _ in shots]))
         await asyncio.wait_for(s.ws.continued.wait(), 5)
         *items, _ = s.ws.sent[before:]
         assert len(items) == len(shots)
@@ -868,6 +869,8 @@ def test_a_call_goes_on_however_much_it_showed_and_was_told(monkeypatch, made):
             await s.send_context(f"[tmux update] after your input {n}")
         full = await results([b"x" * 400_000] * 5 + [b"last"])
         both = await results(*[[b"x" * 400_000] * 3] * 2)
+        # The longest text a result has: a page's, or a screen's 400 controls of 90 letters.
+        text[0] = "\U0001f680" * L.SCRATCH_TEXT_CHARS if made is None else "\u3042" * 36_000
         await results(*[[b"x" * 400_000]] * G.RESULTS)
         before = len(s.ws.sent)
         s.work.put_nowait(("d", [call(f"over{n}") for n in range(G.RESULTS + 1)]))
