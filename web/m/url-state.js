@@ -89,7 +89,7 @@ export function scratchUrl(href, base, machines = []) {
     let url = new URL(href, base);
     const parsed = (s) => { try { return new URL(s).href; } catch { return null; } }; // a bad address spoils no other link
     const [name, at] = machines.map((m) => [m?.name, parsed(m?.scratch)]).find(([, at]) => at && url.href.startsWith(at)) || []; // at ends in a slash
-    if (name) url = new URL(`${PEER_SCRATCH}${encodeURIComponent(name)}/${url.href.slice(at.length)}`, base);
+    if (name && url.origin !== new URL(base).origin) url = new URL(`${PEER_SCRATCH}${encodeURIComponent(name)}/${url.href.slice(at.length)}`, base);
     scratchWhere(url.pathname); // its machine's name decodes
     return url.origin === new URL(base).origin && url.pathname.startsWith("/scratch/") && !/%(2f|5c)/i.test(url.pathname) ? url.href : null;
   } catch { return null; }
