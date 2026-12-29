@@ -1138,7 +1138,7 @@ const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
 // anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(atHere(a.href), a.dataset?.title || a.title || a.firstChild.textContent); };
+const viewLink = (a) => { const url = atHere(a.href); openPage("scratch"); viewScratch(url, a.dataset?.title || a.title || a.firstChild.textContent); };
 const scratchLink = (a) => !!scratchUrl(a?.href, location.href, peerScratch());
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.
