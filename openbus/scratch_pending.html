@@ -31,8 +31,10 @@ let frame = 0;
 if (document.body.className === "stopped") tab.href = tabIcon(icon, { state: "stopped" });
 else setInterval(() => { tab.href = tabIcon(icon, { frame: frame++ }); }, matchMedia("(prefers-reduced-motion: reduce)").matches ? 500 : 125);
 // In the app's viewer, the pane opens in the app rather than a second app in this frame;
-// in a tab of a hub, a peer's page names that machine's pane (peers.py).
+// in a tab of a hub, a peer's page names that machine's pane, and its newer pages are that
+// machine's in either (peers.py).
 const peer = location.pathname.match(/^\/scratch\/\.peer\/([^/]+)\//)?.[1];
+if (peer) for (const a of document.querySelectorAll('a[href^="/scratch/"]')) a.href = "/scratch/.peer/" + peer + a.getAttribute("href").slice(8);
 for (const a of document.querySelectorAll('a[href^="/m/#pane="]'))
   if (window.top !== window) a.onclick = (e) => { e.preventDefault(); parent.postMessage({ pane: decodeURIComponent(a.getAttribute("href").slice(9)) }, "*"); };
   else if (peer) a.href = a.getAttribute("href").replace("#pane=", "#pane=" + peer + "%3A");
