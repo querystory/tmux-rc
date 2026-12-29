@@ -38,8 +38,8 @@ _THREADS = "reviewThreads(first: 100%s) { pageInfo { hasNextPage endCursor } nod
 # Read, with the body, when the PR has changed.
 _REVIEWS = """reviews(first: 100%s) { pageInfo { hasNextPage endCursor } nodes {
  id state submittedAt body author { __typename login } } }"""
-_FOUND = """node(id: %s) { ... on PullRequestReview { comments(first: 100) { nodes {
- body path url } } } }"""
+_FOUND = """node(id: %s) { ... on PullRequestReview { comments(first: 100%s) {
+ pageInfo { hasNextPage endCursor } nodes { body path url } } } }"""
 CI = {"SUCCESS": "passed", "FAILURE": "failed", "ERROR": "failed", "PENDING": "running",
       "EXPECTED": "running", None: "none"}
 
@@ -52,6 +52,11 @@ def _login(who: dict | None) -> str:
     """An app's login as the export's readers know it: "[bot]" marks one they have no name for."""
     login = (who or {}).get("login") or "ghost"
     return f"{login}[bot]" if (who or {}).get("__typename") == "Bot" and not bot(login) else login
+
+
+def _after(page: dict) -> str:
+    """What asks for the page of a list that follows `page`."""
+    return f", after: {json.dumps(page['pageInfo']['endCursor'])}"
 
 
 class GitHub:
@@ -155,9 +160,13 @@ class GitHub:
                 if pr is None:
                     got.pop(key, None)
                     at = [(e.get("type"), len(e["path"])) for e in wrong]
-                    (self._none.add if ("NOT_FOUND", 2) in at else self._none.discard)(key)
-                    (hidden.add if {("NOT_FOUND", 1), ("FORBIDDEN", 1)} & set(at)
-                     else hidden.discard)(key)
+                    # Any other error says neither, so what was known of it stands.
+                    if ("NOT_FOUND", 2) in at:
+                        self._none.add(key)
+                        hidden.discard(key)
+                    elif {("NOT_FOUND", 1), ("FORBIDDEN", 1)} & set(at):
+                        hidden.add(key)
+                        self._none.discard(key)
                     continue
                 self._none.discard(key)
                 hidden.discard(key)
@@ -172,7 +181,7 @@ class GitHub:
                 else:
                     got[key] = pr
                 if page["pageInfo"]["hasNextPage"]:
-                    more[key] = f", after: {json.dumps(page['pageInfo']['endCursor'])}"
+                    more[key] = _after(page)
         self.hidden = frozenset(hidden)
         return got
 
@@ -187,19 +196,22 @@ class GitHub:
                 for r in pr["reviews"]["nodes"] if r["state"] != "PENDING"),  # the user's draft
                 key=lambda r: r["at"])
             out[key] = {"body": pr["body"], "reviews": reviews, "findings": []}
-            last += [(key, r) for r in reviews
+            last += [(key, r, "") for r in reviews
                      if r["round"] and (bot(r["who"]) or r["who"] == author)][-1:]
-        for at in range(0, len(last), 10):
-            some = last[at:at + 10]
-            data, _ = self._ask([_FOUND % json.dumps(r["id"]) for _, r in some])
-            for i, (key, r) in enumerate(some):
-                found = ((data.get(f"p{i}") or {}).get("comments") or {}).get("nodes")
+        while last:
+            some, last = last[:10], last[10:]
+            data, _ = self._ask([_FOUND % (json.dumps(r["id"]), after) for _, r, after in some])
+            for i, (key, r, _) in enumerate(some):
+                page = (data.get(f"p{i}") or {}).get("comments") or {}
+                found = page.get("nodes")
                 if found is None or None in found:  # not all of them could be read
                     del out[key]
                     continue
-                out[key]["findings"] = [
+                out[key]["findings"] += [
                     {**said, "who": r["who"], "at": r["at"], "path": c["path"], "url": c["url"]}
                     for c in found if (said := finding(c["body"]))]
+                if page["pageInfo"]["hasNextPage"]:
+                    last.append((key, r, _after(page)))
         return out
 
     def _row(self, key: tuple[str, int], pr: dict) -> dict:

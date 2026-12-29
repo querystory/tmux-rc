@@ -31,6 +31,13 @@ def said(body, who=QS, state="COMMENTED", at="2036-01-01T00:00:00Z", node="R1"):
     return {"id": node, "state": state, "submittedAt": at, "body": body, "author": who}
 
 
+def paged(nodes, part):
+    """A hundred of `nodes`, from where the query `part` asks."""
+    at = int((re.search(r'after: "(\d+)"', part) or [0, 0])[1])
+    return {"nodes": nodes and nodes[at:at + 100],
+            "pageInfo": {"hasNextPage": len(nodes or []) > at + 100, "endCursor": str(at + 100)}}
+
+
 class Fake:
     """gh, answering for `prs` as GitHub does, a hundred of a list to a page."""
 
@@ -49,7 +56,7 @@ class Fake:
         data["rateLimit"] = {"remaining": self.remaining, "resetAt": "2030-01-01T00:00:00Z"}
         for name, part in re.findall(r"(p\d+): (.*?)(?= p\d+: | rateLimit )", query, re.DOTALL):
             if part.startswith("node("):
-                body = {"comments": {"nodes": self.prs[1]["found"]}}
+                body = {"comments": paged(self.prs[1]["found"], part)}
             else:
                 number = int(re.search(r"number: (\d+)", part)[1])
                 kind, path = self.wrong.get(number, (None, []))
@@ -64,14 +71,8 @@ class Fake:
         return json.dumps({"data": data, **({"errors": errors} if errors else {})})
 
     def whole(self, pr, part):
-        at = int((re.search(r'after: "(\d+)"', part) or [0, 0])[1])
-
-        def page(nodes):
-            more = len(nodes) > at + 100
-            return {"nodes": nodes[at:at + 100],
-                    "pageInfo": {"hasNextPage": more, "endCursor": str(at + 100)}}
-        return {**pr, "reviews": page(pr["reviews"]),
-                "reviewThreads": page([{"isResolved": r} for r in pr["threads"]]),
+        return {**pr, "reviews": paged(pr["reviews"], part),
+                "reviewThreads": paged([{"isResolved": r} for r in pr["threads"]], part),
                 "reviewRequests": {"nodes": [{"requestedReviewer": a} for a in pr["asked"]]},
                 "commits": {"nodes": [{"commit": {"committedDate": pr["wrote"],
                     "statusCheckRollup": pr["ci"] and {"state": pr["ci"]}}}]}}
@@ -141,11 +142,11 @@ def test_the_page_works_with_gh_alone(page, over, state, why):
     assert answer["failed"] == "" and answer["read_at"] == page.gh.now
 
 
-@pytest.mark.parametrize("unread", [[None], None])
+@pytest.mark.parametrize("unread", [
+    [None], None, [{"body": "", "path": "", "url": ""}] * 100 + [None]])
 def test_the_latest_rounds_findings_come_with_their_threads(page, unread):
-    page.gh.prs[1] |= {"found": [
-        {"body": "**[P2] Water the bed**\n\nIt dries.", "path": "beds.py", "url": "u"},
-        {"body": "Agreed.", "path": "beds.py", "url": "v"}]}
+    page.gh.prs[1] |= {"found": [*[{"body": "Agreed.", "path": "beds.py", "url": "v"}] * 100,
+        {"body": "**[P2] Water the bed**\n\nIt dries.", "path": "beds.py", "url": "u"}]}
     assert page.look()[1]["review"]["qs"]["findings"] == [
         {"level": "P2", "title": "Water the bed", "text": "It dries.", "path": "beds.py",
          "url": "u"}]
@@ -252,6 +253,11 @@ def test_a_number_that_is_none_goes_and_one_out_of_sight_says_so(page):
     got = page.look()
     assert sorted(got) == [1, 5] and "can't see this repository" in got[5]["why"]
     assert (got[1]["state"], got[1]["ci"]) == ("ready", "unread")
+    for n in (4, 5):  # an error that says neither leaves both as they were
+        page.gh.wrong[n] = ("SERVICE_UNAVAILABLE", ["pullRequest"])
+    page.again()
+    got = page.look()
+    assert sorted(got) == [1, 5] and "can't see this repository" in got[5]["why"]
 
 
 def test_with_no_clone_github_says_what_git_would(gh):
