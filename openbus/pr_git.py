@@ -59,6 +59,22 @@ def _own_merge(at: str, tree: str, *parents: str) -> bool:
         return True
 
 
+def _history(at: str, base: str, head: str) -> dict:
+    """When the branch's own commits were written, newest first, and the last; None where its
+    history can't be read, so no review is taken to stand for them. A clean merge of the base
+    changes nothing of it, where one of any other branch (a parent not on the base), or one that
+    changes its tree, does. One list of what the base lacks, each merge's tree checked once ever."""
+    listed = git(at, "rev-list", f"{base}..{head}")  # None: unknown, so every merge is its own
+    mine = None if listed is None else set(listed.split())
+    log = git(at, "log", "--first-parent", "--no-show-signature", "--format=%ct %T %P",
+              f"{base}..{head}")  # a signature's text would break the parse
+    own = None if log is None else [
+        float(stamp) for stamp, tree, *parents in map(str.split, log.splitlines())
+        if len(parents) < 2 or mine is None or mine.intersection(parents[1:])
+        or _own_merge(at, tree, *parents)]
+    return {"own": own, "wrote_at": None if own is None else max(own, default=0.0)}
+
+
 def running(root: Path) -> tuple[str, frozenset[str]] | None:
     """The repository the daemon runs from and the commits its checkout holds beyond main, where
     that is an integration branch (open work merged together for testing); None on plain main or
@@ -186,9 +202,11 @@ class Clones:
         ours, head = heads.get(base), (self._pulls.get(repo) or {}).get(number)
         if not (ours and head):
             return None
-        if (key := (repo, ours, head)) not in self._facts or (
-                self._facts[key]["own"] is None and time.time() - self._measured[key] > UNREAD):
+        if (key := (repo, ours, head)) not in self._facts:
             self._facts[key] = self._measure(self._at[repo], ours, head)
+            self._measured[key] = time.time()
+        elif self._facts[key]["own"] is None and time.time() - self._measured[key] > UNREAD:
+            self._facts[key] = {**self._facts[key], **_history(self._at[repo], ours, head)}
             self._measured[key] = time.time()
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
@@ -243,19 +261,7 @@ class Clones:
             size[kind(path)] = [was[0] + lines[0], was[1] + lines[1]]
             area = path.partition("/")[0] if "/" in path else "the top folder"
             areas[area] = areas.get(area, 0) + lines[0] + lines[1]
-        # The branch's own commits, newest first: a clean merge of the base changes nothing of
-        # it, where one of any other branch (a parent not on the base), or one that changes its
-        # tree, does. One list of what the base lacks, and each merge's tree checked once ever.
-        listed = git(at, "rev-list", f"{base}..{head}")  # None: unknown, so every merge is its own
-        mine = None if listed is None else set(listed.split())
-        log = git(at, "log", "--first-parent", "--no-show-signature", "--format=%ct %T %P",
-                  f"{base}..{head}")  # a signature's text would break the parse
-        own = None if log is None else [  # None: unknown, so no review is taken to stand for them
-            float(stamp) for stamp, tree, *parents in map(str.split, log.splitlines())
-            if len(parents) < 2 or mine is None or mine.intersection(parents[1:])
-            or _own_merge(at, tree, *parents)]
-        return {**changed, "head": head, "size": size, "own": own,
-                "wrote_at": None if own is None else max(own, default=0.0),
+        return {**changed, "head": head, "size": size, **_history(at, base, head),
                 "flags": [flag for flag, has in FLAGS.items() if any(
                     has(path.lower()) for path, *_ in changed["files"])],
                 "areas": sorted(areas, key=areas.get, reverse=True),

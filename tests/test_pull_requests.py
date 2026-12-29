@@ -665,10 +665,12 @@ def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_s
                         lambda at, *a, **k: None if a[0] == "log" else real(at, *a, **k))
     clones._facts.clear()
     assert world.look()[1]["approved"] == {"bo": None, "cy": None}
-    monkeypatch.setattr(pr_git, "git", real)  # read again once it can be, a while on
+    monkeypatch.setattr(pr_git, "git",  # read again once it can be, a while on, and only it
+                        lambda at, *a, **k: None if a[0] == "merge-tree" else real(at, *a, **k))
     assert world.look()[1]["approved"] == {"bo": None, "cy": None}
     clones._measured = dict.fromkeys(clones._measured, 0.0)
-    assert world.look()[1]["approved"] == {"bo": False, "cy": True}
+    card = world.look()[1]
+    assert (card["approved"], card["conflicts"]) == ({"bo": False, "cy": True}, False)
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):
