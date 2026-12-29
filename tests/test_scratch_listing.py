@@ -337,7 +337,7 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
                        "/scratch/mock+draft/x /scratch/design%20v2/",
                        "sub": '{"path":"/x/scratch/report/index.html"}',
                        "late": "/scratch/mock/ again", "long": "/scratch/mock/ passed on",
-                       "w": "K=${TMUXRC_SCRATCH_DIR:-$HOME/s/scratch}/kit; mkdir -p $K",
+                       "w": 'K=${TMUXRC_SCRATCH_DIR:-"$HOME/s/scratch"}/kit; mkdir -p $K',
                        "talk": "why does /scratch/kit/ say choose a pane"}.items():
         (tmp_path / f"{name}.jsonl").write_text(text)
     _entry(index, "claude", "a", tmp_path / "a.jsonl", "2026-01-01T10:00:00Z",
