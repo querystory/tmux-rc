@@ -241,6 +241,8 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
                         meta[key] = json.loads(value)
         except (OSError, ValueError, UnicodeDecodeError):
             continue
+        if path.parent.parent != root / "index":  # nested under its parent's: Codex's v2
+            meta.setdefault("parent_session", path.parent.name)  # subagents name no parent
         yield {**meta, "entry": str(path)}
 
 

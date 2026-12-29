@@ -310,10 +310,11 @@ def test_nothing_outside_scratch_is_listed_or_read(tmp_path, monkeypatch):
     assert "OUTSIDE-TITLE" not in page and "<img src=x" not in page and "&lt;img" in page
 
 
-def _entry(index, harness, sid, source, started, last, parent=None):
+def _entry(index, harness, sid, source, started, last, parent=None, *, noted=True):
+    """`noted`: its parent in its front matter too, not only in where it is filed."""
     path = index / harness / (f"{parent}/{sid}.md" if parent else f"{sid}.md")
     path.parent.mkdir(parents=True, exist_ok=True)
-    fields = {"harness": harness, "session_id": sid, "parent_session": parent,
+    fields = {"harness": harness, "session_id": sid, "parent_session": noted and parent,
               "source": str(source), "title": sid, "started": started, "last_active": last}
     path.write_text("---\n" + "".join(f"{k}: {json.dumps(v)}\n" for k, v in fields.items() if v)
                     + "---\n\n# body\n")
@@ -347,7 +348,7 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
     _entry(index, "claude", "mid", tmp_path / "none.jsonl", "2026-01-01T10:20:00Z",
            "2026-01-01T10:50:00Z", parent="a")
     _entry(index, "claude", "sub", tmp_path / "sub.jsonl", "2026-01-01T10:30:00Z",
-           "2026-01-01T10:40:00Z", parent="mid")
+           "2026-01-01T10:40:00Z", parent="mid", noted=False)  # as Codex's v2 subagents
     _entry(index, "claude", "long", tmp_path / "long.jsonl", "2025-12-01T10:00:00Z",
            "2026-01-03T11:00:00Z")  # open all along: it only passed the link on
     _entry(index, "claude", "late", tmp_path / "late.jsonl", "2026-01-02T10:00:00Z",
@@ -362,8 +363,8 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
                                                      "mockup": at, "missing": at,
                                                      "resumed": at, "mock+draft": at,
                                                      "design v2": at})
-    # "mock" is not "mockup"; a subagent's work, nested or not, is its root's; the later one that
-    # only mentions it is not its writer
+    # "mock" is not "mockup"; a subagent's work, nested or not, its parent noted or only where it
+    # is filed, is its root's; the later one that only mentions it is not its writer
     assert {n: e["session_id"] for n, e in found.items()} == {"mock": "a", "mockup": "b",
                                                               "report": "a", "resumed": "t1",
                                                               "mock+draft": "b", "design v2": "b"}
