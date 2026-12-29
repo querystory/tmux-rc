@@ -1,7 +1,7 @@
-// The Fleet graph's History mode (docs/history-graph.md): your agent sessions of the last days as
-// the picture `tmux-rc history-graph` draws. You and your agents sit in boxes on top, every
-// session is a circle packed with its repository's, and lines join who started what. The server
-// sends the sessions (/api/history-graph); the layout is made here, at the size of the screen.
+// The Fleet graph's sessions picture (docs/design/fleet-graph.md): you and your agents sit in
+// boxes on top, every session is a circle packed with its group's, and lines join who started
+// what. History's sessions come from /api/history-graph; the layout is made here, at the size
+// of the screen.
 import { esc } from './pane-model.js';
 
 export const DAYS = { '1d': 1, '3d': 3, '7d': 7, All: 3650 };
@@ -13,6 +13,7 @@ const mb = n => n.size >= 1e6 ? `${(n.size / 1e6).toFixed(1)} MB` : `${Math.roun
 const most = (xs, f) => xs.reduce((m, x) => Math.max(m, f(x)), -Infinity);
 // A session's cost, from its pane's status line while it is open in one; none on record says so, never $0.
 const usd = n => n.cost == null ? 'no cost data' : `$${n.cost.toFixed(n.cost >= 100 ? 0 : 2)}`;
+const named = n => n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session');
 const runs = ns => ns.reduce((a, n) => a + n.runs, 0); // a folded loop of headless runs counts each run
 const span = days => days === 'All' ? 'all saved history' : `the last ${DAYS[days]} day${days === '1d' ? '' : 's'}`;
 
@@ -28,11 +29,10 @@ export function load(days, redraw) {
 const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, { signal: AbortSignal.timeout(6e4) }).then(r => r.ok ? r.text() : null)
   .then(text => { // an unchanged answer keeps its object: nothing redraws
     if (text === g.text) return true;
-    const data = JSON.parse(text), n = data?.sessions?.length, areas = new Set(data?.areas?.map?.(a => a[0]));
+    const data = JSON.parse(text), n = data?.sessions?.length;
     const index = i => Number.isInteger(i) && i >= 0 && i < n; // what the renderer reads, checked before it replaces a good answer
-    if (![data?.sessions, data?.areas, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
-      || !data.areas.every(a => Array.isArray(a) && a.length === 2 && a.every(x => typeof x === 'string'))
-      || !data.sessions.every(s => areas.has(s.area) && [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string'
+    if (![data?.sessions, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
+      || !data.sessions.every(s => [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string'
         && ['tool', 'account', 'account_dir', 'repo', 'branch'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.cost === undefined || Number.isFinite(s.cost) && s.cost >= 0) && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
     return Object.assign(g, { data, text });
   })
@@ -42,19 +42,19 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
     const calls = [...g.waiting];
     g.waiting.clear(); calls.forEach(f => f());
   });
-// What the card's line and the view say of the range: its counts, or why there are none, and
-// whether the last refresh failed.
 // Try a failed range again now, rather than in a minute: the button beside every failure says.
 export const retry = days => { if (got[days]) got[days].at = 0; };
 export const retryButton = days => got[days]?.failed ? ' <button class="fg-retry" type="button">Try again</button>' : '';
+// What the card's line and the view say of the range: its counts, or why there are none, and
+// whether the last refresh failed.
 export const stale = days => got[days]?.failed && got[days].data ? 'Could not refresh: showing earlier results' : '';
 export const summary = (data, days) => (!data ? (got[days]?.failed ? 'Could not read your sessions; trying again in a minute' : 'Reading your sessions…')
   : !data.sessions.length ? `No agent sessions in ${span(days)}`
   : `${runs(data.sessions)} sessions in ${span(days)} · you typed into ${data.sessions.filter(s => s.steered).length}`) + (stale(days) ? ` (${stale(days).toLowerCase()})` : '');
 const KEY = 'Circle: a session, sized by its transcript; a pale one can be several headless runs on one branch. Solid: you typed into it; pale: an agent started it. Grey line: same branch, PR or parent.';
 
-// Circles along a spiral, each at the first spot touching none placed before (history_graph.py
-// _pack). Placed circles sit in a grid of cells as wide as two of the biggest, so a spot is
+// Circles along a spiral, each at the first spot touching none placed before, as a word cloud
+// places words: no physics, and the same input draws the same. Placed circles sit in a grid of cells as wide as two of the biggest, so a spot is
 // checked against its neighbours only: thousands of sessions lay out in a blink.
 function pack(ms) {
   const C = 2 * most(ms, n => n.r) + 1.5, grid = new Map(), cell = (x, y) => `${Math.floor(x / C)},${Math.floor(y / C)}`;
@@ -177,8 +177,6 @@ const ruler = globalThis.document?.createElement('canvas').getContext('2d');
 const textWidth = t => 6 + (ruler ? (ruler.font = '700 12px system-ui, sans-serif', ruler.measureText(t).width) : [...t].reduce((w, c) => w + (c.codePointAt(0) > 0x2e80 ? 13 : 10), 0));
 const label = (x, y, text, fill, more = '') => `<text x="${x}" y="${y}" style="fill:${fill};stroke:var(--surface)" font-size="12" font-weight="700" stroke-width="3" paint-order="stroke" ${more}>${esc(text)}</text>`;
 
-// The card: the picture at card width, the biggest typed session of the three busiest
-// repositories ringed and numbered, their titles in a key below, so no title covers a circle.
 // The card's picture: the sessions at card width, the biggest typed session of the three
 // busiest repositories outlined and numbered, their titles in a key below.
 export function picture(data, width, top = 'who', note = KEY, by = 'repo') {
@@ -265,10 +263,10 @@ export function view(stage, inset) {
     if (centre) { const f = free(); t.k = Math.max(t.k, home.k * 2); t.x = f.x + f.w / 2 - n.x * t.k; t.y = f.y + f.h / 2 - n.y * t.k; }
     apply();
     const by = n.steered ? 'You started it' : n.parent ? `Started by an agent from “${esc(n.parent.title || 'an untitled session')}”` : 'Started by an agent';
-    say.textContent = n.about ? [n.title || 'Sub-agent', n.area, n.tool, n.about].join(', ') : [n.title || (n.runs > 1 ? `${n.runs} headless runs` : 'Untitled'), n.area, n.branch, n.tool, mb(n), ago(n.last), usd(n), n.steered ? 'you started it' : n.parent ? `an agent from ${n.parent.title || 'an untitled session'} started it` : 'an agent started it',
+    say.textContent = n.about ? [n.title || 'Sub-agent', n.area, n.tool, n.about].join(', ') : [named(n), n.area, n.branch, n.tool, mb(n), ago(n.last), usd(n), n.steered ? 'you started it' : n.parent ? `an agent from ${n.parent.title || 'an untitled session'} started it` : 'an agent started it',
       n.kids && `it started ${n.kids} agent session${n.kids > 1 ? 's' : ''}`].filter(Boolean).join(', ');
     if (n.about) return void (pop.innerHTML = `<b>${esc(n.title || 'Sub-agent')}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''} · ${esc(n.tool)}</p><p class="muted">${esc(n.about)}</p>`); // a live pane
-    pop.innerHTML = `<b>${esc(n.title || (n.runs > 1 ? `${n.runs} headless runs` : n.steered ? 'Untitled session' : 'Agent session'))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
+    pop.innerHTML = `<b>${esc(named(n))}</b><p class="muted">${esc(n.area)}${n.branch ? ` · ${esc(n.branch)}` : ''}${n.tool ? ` · ${esc(n.tool)}` : ''}</p>
       <p class="muted">${mb(n)} transcript · ${ago(n.last)} · ${usd(n)}</p><p class="muted">${by}${n.kids ? ` · started ${n.kids} agent session${n.kids > 1 ? 's' : ''}` : ''}</p>`;
   }
   const zoom = (f, mx, my) => { if (!L?.nodes.length) return; const r = stage.getBoundingClientRect(); mx ??= r.width / 2; my ??= r.height / 2; const k = Math.min(home.k * 40, Math.max(home.k / 2, t.k * f)); t = { k, x: mx - (mx - t.x) * k / t.k, y: my - (my - t.y) * k / t.k }; apply(); };
@@ -327,7 +325,6 @@ export function view(stage, inset) {
   };
 }
 
-// The view's counts, key and jump-to callouts, in the shapes graph.js's Live ones take.
 // The view's counts, key and jump-to callouts, in the shapes graph.js's Live ones take; a
 // callout names its session by id, which both pictures know it by.
 export function hud(data, days, top = 'who') {
@@ -339,7 +336,7 @@ export function hud(data, days, top = 'who') {
     stats: [['', runs(S), 'Sessions'], ['go', you.length, 'You typed into'], ['', runs(S) - you.length, 'Agents started'],
       // What the range cost, of the sessions with a cost on record (those still open in a pane).
       ...(() => { const known = S.filter(s => s.cost != null), sum = known.reduce((a, s) => a + s.cost, 0);
-        return [['', known.length ? `$${sum.toFixed(sum >= 100 ? 0 : 2)}` : '–', known.length ? known.length < S.length ? `Cost · ${known.length} known` : 'Cost' : 'Cost: no data']]; })(),
+        return [['', known.length ? usd({ cost: sum }) : '–', known.length ? known.length < S.length ? `Cost · ${known.length} known` : 'Cost' : 'Cost: no data']]; })(),
       ['opt', new Set(S.map(s => s.repo || s.area)).size, 'Repos'], ['opt', days === 'All' ? `${Math.ceil(Math.max(0, most(ages, a => a)) / 86400)}d` : days, 'Days']],
     legend: `<p>${KEY}</p><div class="fg-key">${[['border:1.5px solid var(--muted)', 'Size: transcript'], ['background:#4e79a7', 'You typed'],
       ['background:#4e79a7;opacity:.42', 'Agent started, or several runs'], // a line's colour is its box's: who started it, or its account or tool
@@ -365,12 +362,11 @@ function scope(data, dirs, tools) {
   const keep = data.sessions.map((s, i) => ({ ...s, id: `hist:${s.id ?? i}` }))
     .map((s, i) => [s, i]).filter(([s]) => (!dirs.length || dirs.includes(s.account_dir)) && (!tools.length || tools.includes(s.tool)));
   const at = new Map(keep.map(([, i], j) => [i, j])), sessions = keep.map(([s]) => ({ ...s, parent: at.get(s.parent) ?? -1 }));
-  return { areas: data.areas.filter(([a]) => sessions.some(s => s.area === a)), sessions,
-    links: data.links.filter(l => l.every(i => at.has(i))).map(l => l.map(i => at.get(i))) };
+  return { sessions, links: data.links.filter(l => l.every(i => at.has(i))).map(l => l.map(i => at.get(i))) };
 }
 
-// Group the sessions by repository (as sent), worktree (repository and branch) or tool: the
-// nine with most work get a colour each, the rest share Other's grey, as history_graph.py does.
+// Group the sessions by repository, worktree (repository and branch) or tool: the nine with
+// most work get a colour each, the rest share Other's grey.
 export const GROUPS = [['repo', 'Repo'], ['worktree', 'Worktree'], ['tool', 'Tool']];
 const COLOURS = ['#4e79a7', '#f28e2b', '#59a14f', '#e15759', '#76b7b2', '#edc948', '#b07aa1', '#ff9da7', '#9c755f'];
 const groupings = new WeakMap(); // one per answer and grouping, so a poll redraws nothing
@@ -382,7 +378,7 @@ export function regroup(data, by) {
   return v;
 }
 function group(data, by) {
-  // From each session's own repository (the server's Other holds several), Other kept last and once.
+  // A repository named Other shares Other's bucket, kept last and once.
   const repo = s => s.repo || s.area, key = s => by === 'repo' ? repo(s) : by === 'tool' ? (Object.hasOwn(TOOL_NAMES, s.tool) ? TOOL_NAMES[s.tool] : s.tool || 'other') : s.branch ? `${repo(s)} @ ${s.branch}` : repo(s);
   const work = new Map();
   data.sessions.forEach(s => work.set(key(s), (work.get(key(s)) || 0) + s.size + 1));
@@ -395,7 +391,7 @@ function group(data, by) {
 // History's sessions as panes, for the radial: each session you typed into is an idle pane of
 // its tool, in its repository and branch, aged by when it last ran. Agents' sessions, nine in
 // ten of a week, stay in the sessions picture: a radial of a thousand reads as a smudge.
-export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.repo || s.area, activity: 'idle', state_since: s.last, account: s.account, account_dir: s.account_dir, cost: usd(s), // its card's Cost row
-  title: s.title || (s.runs > 1 ? `${s.runs} headless runs` : s.steered ? 'Untitled session' : 'Agent session'), cwd: '', model: '',
-  // Its own repository (not the server's Other), and a ring per branch: the radial keys worktrees by path.
-  worktree: { key: s.repo || s.area, repo: s.repo || s.area, path: `${s.repo || s.area}@${s.branch}`, branch: s.branch || undefined } }));
+export const asPanes = data => data.sessions.filter(s => s.steered).map(s => ({ pane_id: s.id, tool: s.tool, session: s.repo, activity: 'idle', state_since: s.last, account: s.account, account_dir: s.account_dir, cost: usd(s), // its card's Cost row
+  title: named(s), cwd: '', model: '',
+  // Its own repository, and a ring per branch: the radial keys worktrees by path.
+  worktree: { key: s.repo, repo: s.repo, path: `${s.repo}@${s.branch}`, branch: s.branch || undefined } }));

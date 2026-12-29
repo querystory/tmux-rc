@@ -183,10 +183,9 @@ view that is opened now and then.
 ## Live and History, radial or sessions
 
 The card and the view switch between two modes. Live is the panes open now; History is your
-agent sessions of the last days, the picture `tmux-rc history-graph` draws (docs/history-graph.md).
-Either can be drawn as the radial above or as the sessions picture: you and your agents in
-boxes on top, a circle per session packed with its group's (the headless runs of one tool and
-account on a branch fold into one pale circle, as the CLI's chart folds a job's runs). Live starts as the radial and
+agent sessions of the last days. Either can be drawn as the radial above or as the sessions
+picture: you and your agents in boxes on top, a circle per session packed with its group's.
+Live starts as the radial and
 History as the picture, because each reads best that way at its usual size, but the range
 menu's "Draw as" group switches either. The style lives in that menu, not a row of its own,
 so the card's title, the switch, the menu and Details share one line on a phone (a card
@@ -207,9 +206,21 @@ five on a phone and six at most anywhere; past that the smallest fold into one O
 agent filters scope History as they scope the panes: each session carries the config dir it was
 written in, which is what an account is in the app.
 
+History reads the agent-history index and local git only: no network, no GitHub and no model
+call, so it works without `gh` and costs nothing. A circle's size is its transcript's bytes on
+a log scale: mostly tool output, so a fair stand-in for work that needs no token counts some
+harnesses do not keep. Solid circles are sessions a person typed into; pale ones an agent
+started (a subagent, Claude's `-p`, Codex's `exec`, a run in a temp folder). Headless runs and
+their subagents fold into one circle per branch, tool and account: a review loop is dozens of
+passes that would bury everything else, as a CI chart folds one job's runs. Grey lines join
+sessions that share a PR, a branch other than trunk, or a parent; a key shared by more than
+twelve links each only to the biggest, or the picture becomes a hairball.
+
 The server sends the sessions and their links (`/api/history-graph`), and the app lays them
 out at the width it has, so the same data draws at card width and full screen, which a fixed
-SVG from the server could not do. Circles shrink together until their area fits the space, so
+SVG from the server could not do. An earlier `tmux-rc history-graph` command drew that fixed
+SVG for posting; it was dropped once the app drew the same picture, rather than keep two
+renderers in step. Circles shrink together until their area fits the space, so
 one repository of hundreds cannot push the rest off the card, and titles are placed in screen
 space where they cover no circle and no other title, or wait for a closer zoom.
 

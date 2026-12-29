@@ -48,14 +48,8 @@ test("the top row shows who started, each account or each tool, folding the smal
   const twinNames = [...layout({ areas, sessions: twins, links: [] }, 358, 1e4, 18, 30, "account").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
   assert.deepEqual(twinNames.sort(), ["claude-work", "codex-work"], "two accounts that would read alike keep their full names");
   const loop = [{ ...mixed[1], tool: "codex", runs: 50 }, ...mixed.filter((s) => s.tool === "claude").slice(0, 3)];
-  assert.equal(names.call(null, "tool") && [...layout({ areas, sessions: loop, links: [] }, 358, 1e4, 18, 30, "tool").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)][0][1], "Codex", "a box ranks by sessions, a loop's runs each counted");
+  assert.equal(layout({ areas, sessions: loop, links: [] }, 358, 1e4, 18, 30, "tool").svg.match(/font-size="13" font-weight="700">([^<]+)</)[1], "Codex", "a box ranks by sessions, a loop's runs each counted");
   assert.ok(names("account").length <= 5, "no more boxes than hold a name at phone width");
-});
-
-test("accounts that fit to the same few letters keep their distinct ends", () => {
-  const four = sessions.map((s, i) => ({ ...s, account: i % 10 ? "claude" : ["codex-company-north", "codex-company-south", "claude-lab", "codex"][(i / 10) % 4] }));
-  const shown = [...layout({ areas, sessions: four, links: [] }, 358, 1e4, 18, 30, "account").svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
-  assert.equal(new Set(shown).size, shown.length, `two boxes read alike: ${shown}`);
 });
 
 test("numbered badges keep clear of each other", () => {
@@ -80,21 +74,13 @@ test("the app's filters scope History: accounts by config dir, agents by tool, p
   assert.equal(regroup(data, "tool"), regroup(data, "tool"));
 });
 
-test("regrouping starts from each session's own repository and draws Other once", async () => {
+test("a repository named Other shares Other's one bucket, drawn last", async () => {
   const { regroup } = await import("../web/m/history-graph.js");
-  // A repository genuinely named Other with the most work, ten more, and one the server folded into Other.
-  const many = [{ ...sessions[0], area: "Other", repo: "Other", branch: "main", size: 1e9 },
-    ...Array.from({ length: 10 }, (_, i) => ({ ...sessions[0], area: `r${i}`, repo: `r${i}`, branch: "main", size: 1000 * (12 - i) })),
-    { ...sessions[0], area: "Other", repo: "zeta", branch: "review", size: 10 }];
-  const byRepo = regroup({ areas: [["Other", "#bab0ac"]], sessions: many, links: [] }, "repo");
+  const many = [{ ...sessions[0], repo: "Other", size: 1e9 }, ...Array.from({ length: 10 }, (_, i) => ({ ...sessions[0], repo: `r${i}`, size: 1000 * (12 - i) }))];
+  const byRepo = regroup({ sessions: many, links: [] }, "repo");
   assert.equal(byRepo.areas.filter(([a]) => a === "Other").length, 1, "one Other bucket");
   assert.equal(byRepo.areas.at(-1)[0], "Other");
-  const byTree = regroup({ areas: [["Other", "#bab0ac"]], sessions: many.filter((s) => s.repo === "zeta" || s.repo === "r0"), links: [] }, "worktree");
-  assert.ok(byTree.areas.some(([a]) => a === "zeta @ review"), "a session the server folded into Other keeps its own repository's name");
-  // An account whose only repository the server folded into Other: filtered to it, the repository is named.
-  const alone = regroup({ areas: [["Other", "#bab0ac"]], sessions: [many.at(-1)], links: [] }, "repo");
-  assert.deepEqual(alone.areas.map(([a]) => a), ["zeta"]);
-  assert.equal(alone.sessions[0].area, "zeta");
+  assert.deepEqual(regroup({ sessions: [{ ...sessions[0], repo: "zeta", branch: "review" }], links: [] }, "worktree").areas.map(([a]) => a), ["zeta @ review"]);
 });
 
 test("a malformed refresh keeps the last good chart and offers Try again", async () => {
@@ -135,14 +121,6 @@ test("ticked together, who and tool break the top row into combined boxes, a lin
   assert.ok(top.length <= 5 && top.at(-1) === "Other", `the rest fold into Other: ${top}`);
 });
 
-test("combined accounts that fit alike keep the distinguishing ends on the account line", () => {
-  const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: i % 10 ? "codex" : ["codex-company-reviewalpha-northern", "codex-company-reviewbravo-northeastorganization", "codex-lab"][(i / 10) % 3], account_dir: "" }));
-  const L = layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["account", "tool"]);
-  const first = [...L.svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
-  assert.equal(new Set(first).size, first.length, `alike: ${first}`);
-  assert.ok(new Set(first).size === first.length && !first.some((t) => /\d$/.test(t)), `the word that tells them apart: ${first}`);
-});
-
 test("the top row's boxes never run past the picture's width", () => {
   for (const top of [["who"], ["tool"], ["who", "tool"], ["account", "tool"]]) {
     const mixed = sessions.map((s, i) => ({ ...s, tool: ["claude", "codex", "omp", "opencode", "freehand"][i % 5], account: `acct-${i % 7}`, runs: i % 50 ? 1 : 400 }));
@@ -161,23 +139,19 @@ test("an account named after an address never shows it, and the busiest box keep
   assert.ok(B[0][1] > B.at(-1)[1] * 1.5, `the busiest box is wider: ${B.map((b) => Math.round(b[1]))}`);
 });
 
-test("accounts that start alike show from where they first differ", () => {
-  for (const pair of [["codex-company-northamerica-southamerica-production", "codex-company-southamerican-northamerican-production"],
-    ["codex-company-reviewalpha-northern", "codex-company-reviewbravo-northeastorganization"]]) {
-    const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: i % 10 ? "codex" : [...pair, "codex-lab"][(i / 10) % 3], account_dir: "" }));
-    const first = [...layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["account", "tool"]).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
-    assert.ok(new Set(first).size === first.length && !first.some((t) => /\d$/.test(t)), `${pair}: ${first}`);
+test("accounts that read alike once cut keep the part that tells them apart, never a bare cut or a number", () => {
+  const cases = [[["codex-company-north", "codex-company-south", "claude-lab", "codex"], "account"],
+    [["codex-company-reviewalpha-northern", "codex-company-reviewbravo-northeastorganization", "codex-lab"], ["account", "tool"]],
+    [["codex-company-northamerica-southamerica-production", "codex-company-southamerican-northamerican-production", "codex-lab"], ["account", "tool"]],
+    [["codex", "codex-production", "codex-production-east", "codex-lab"], ["account", "tool"]]];
+  for (const [names, top] of cases) {
+    const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: names[i % names.length], account_dir: String(i % names.length) }));
+    const first = [...layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, top).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
+    assert.equal(new Set(first).size, first.length, `alike: ${first}`);
+    assert.ok(first.every((t) => t.replace("…", "").length > 1 && !/ \d$/.test(t)), `bare cut or numbered: ${first}`);
   }
-});
-
-test("one account in two boxes (yours and your agents') keeps its name", () => {
-  const acc = sessions.map((s, i) => ({ ...s, account: i % 3 ? "codex-production" : "codex-staging", account_dir: i % 3 ? "p" : "s" }));
-  const lines = [...layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["who", "account"]).svg.matchAll(/font-size="12" font-weight="600">([^<]+)</g)].map((m) => m[1]);
+  // One account in two boxes (yours and your agents') keeps its name on its line.
+  const two = sessions.map((s, i) => ({ ...s, account: i % 3 ? "codex-production" : "codex-staging", account_dir: i % 3 ? "p" : "s" }));
+  const lines = [...layout({ areas, sessions: two, links: [] }, 358, 1e4, 18, 30, ["who", "account"]).svg.matchAll(/font-size="12" font-weight="600">([^<]+)</g)].map((m) => m[1]);
   assert.ok(lines.length && lines.every((t) => t.replace("…", "").length > 1), `bare cuts: ${lines}`);
-});
-
-test("an account whose name is all prefix of another's keeps its cut name", () => {
-  const acc = sessions.map((s, i) => ({ ...s, tool: "codex", account: ["codex", "codex-production", "codex-production-east", "codex-lab"][i % 4], account_dir: String(i % 4) }));
-  const first = [...layout({ areas, sessions: acc, links: [] }, 358, 1e4, 18, 30, ["account", "tool"]).svg.matchAll(/font-size="13" font-weight="700">([^<]+)</g)].map((m) => m[1]);
-  assert.ok(first.every((t) => t.replace("…", "").length > 1), `bare cuts: ${first}`);
 });

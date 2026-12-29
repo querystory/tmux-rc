@@ -33,12 +33,11 @@ const MAX_PARTS = 2400; // particles a frame, at most
 // a pane idle longer is left out, so a fleet of months-old shells doesn't bury the live work.
 const IDLE_KEY = 'tmuxrc-graph-idle-within', IDLE_DAYS = { '1d': 1, '3d': 3, '7d': 7, All: Infinity };
 export const IDLE_PICKS = Object.keys(IDLE_DAYS);
-let within = '3d';
-try { within = IDLE_DAYS[localStorage.getItem(IDLE_KEY)] ? localStorage.getItem(IDLE_KEY) : within; } catch {}
-export const idleWithin = v => { if (v) { within = v; try { localStorage.setItem(IDLE_KEY, v); } catch {} } return within; };
-// Live (the panes now) or History (your sessions, history-graph.js), and History's range, per device.
 const kept = (key, ok, fallback) => { try { const v = localStorage.getItem(key); return ok.includes(v) ? v : fallback; } catch { return fallback; } };
 const keep = (key, v) => { try { localStorage.setItem(key, v); } catch {} return v; };
+let within = kept(IDLE_KEY, IDLE_PICKS, '3d');
+export const idleWithin = v => v ? (within = keep(IDLE_KEY, v)) : within;
+// Live (the panes now) or History (your sessions, history-graph.js), and History's range, per device.
 let mode = kept('tmuxrc-graph-mode', ['Live', 'History'], 'Live'), days = kept('tmuxrc-graph-days', IDLE_PICKS, '7d');
 // What the sessions picture's top row breaks down by: one or more of who, account and tool.
 let top = (() => { try { const v = (localStorage.getItem('tmuxrc-graph-top') || '').split(',').filter(d => hist.TOPS.some(t => t[0] === d)); return v.length ? v : ['who']; } catch { return ['who']; } })();
@@ -94,7 +93,7 @@ function modeControls(redraw) {
 // the context it has used and coloured by its state; its working sub-agents are pale sessions
 // it started.
 const fill = i => idle(i) ? 'var(--muted)' : `var(--chart-s${i})`;
-const fromPanes = (panes, ctx) => { let at = 0; return { areas: [], links: [], sessions: panes.flatMap(p => {
+const fromPanes = (panes, ctx) => { let at = 0; return { links: [], sessions: panes.flatMap(p => {
   const dir = ctx.owner(p.pane_id)?.dir || '', about = `${[STATES[paneState(p)], p.context_pct != null && `${p.context_pct}% context`].filter(Boolean).join(' · ')}`;
   const base = { area: p.worktree?.repo || home(p.cwd || '').split('/').pop() || 'no folder', tool: p.tool || 'shell', branch: p.worktree?.branch || '', last: shownAt(p) || 0,
     runs: 1, messages: 0, account: dir.split('/').pop().replace(/^\./, '') || (agent(p) ? 'Own login' : 'No agent'), account_dir: dir };
@@ -108,12 +107,12 @@ const fromPanes = (panes, ctx) => { let at = 0; return { areas: [], links: [], s
 // panes are, as panes for the radial or as sessions for the picture. History with nothing to
 // draw yet (loading, empty, failed) says so on the picture's stage whatever the style.
 function source(panes, ctx, redraw) {
-  if (mode === 'Live') { const shown = recent(panes); return { shown, radial: style() === 'Radial', data: style() === 'Sessions' && hist.regroup(fromPanes(shown, ctx), group === 'repo' ? 'repo' : group) }; }
+  if (mode === 'Live') { const shown = recent(panes); return { shown, radial: style() === 'Radial', data: style() === 'Sessions' && hist.regroup(fromPanes(shown, ctx), group) }; }
   // Radial History draws the sessions you typed into; with none in range, the picture says so.
   const raw = hist.load(days, redraw), data = raw && hist.scoped(raw, ctx.filters?.() || {}), radial = style() === 'Radial' && !!data?.sessions.some(s => s.steered);
   if (radial && !asPanes.has(data)) asPanes.set(data, hist.asPanes(data)); // one set of pane objects per answer: the radial keeps its places
   const why = style() === 'Radial' && data?.sessions.length && !radial ? 'None you typed into in this range for the radial to draw: draw as Sessions to see your agents’.' : '';
-  return { raw, data: data && !radial ? hist.regroup(data, group) : data, shown: radial ? asPanes.get(data) : [], radial, why };
+  return { data: data && hist.regroup(data, radial ? 'repo' : group), shown: radial ? asPanes.get(data) : [], radial, why };
 }
 const asPanes = new WeakMap();
 const LIVE_KEY = 'Circle: a pane, coloured by its state, sized by the context it has used; pale: a sub-agent it runs.';
@@ -826,13 +825,15 @@ export function renderGraphView(root, panes, ctx) {
     // view keeps its place; a warning alone only moves its line.
     root._sessions = () => {
       const { data } = root._src, said = mode === 'History' ? hist.summary(data, days) : '', key = mode === 'Live' ? JSON.stringify(data.sessions) : data;
-      hv.status(mode === 'History' ? hist.stale(days) : '', mode === 'History' ? hist.retryButton(days) : '');
+      const warn = () => hv.status(mode === 'History' ? hist.stale(days) : '', mode === 'History' ? hist.retryButton(days) : '');
+      warn();
       if (root._drawn === key && root._top === top && root._group === group && root._why === root._src.why && (data?.sessions.length || root._said === said)) return;
       Object.assign(root, { _drawn: key, _said: said, _top: top, _group: group, _why: root._src.why });
-      if (root._src.why) return void hv.draw({ areas: [], sessions: [], links: [] }, esc(root._src.why));
-      if (!data?.sessions.length) return void hv.draw({ areas: [], sessions: [], links: [] }, mode === 'Live' ? 'No panes in this range.' : `${esc(said)}.${hist.retryButton(days)}`);
+      const none = { areas: [], sessions: [], links: [] };
+      if (root._src.why) return void hv.draw(none, esc(root._src.why));
+      if (!data?.sessions.length) return void hv.draw(none, mode === 'Live' ? 'No panes in this range.' : `${esc(said)}.${hist.retryButton(days)}`);
       hv.draw(data, '', top);
-      hv.status(mode === 'History' ? hist.stale(days) : '', mode === 'History' ? hist.retryButton(days) : '');
+      warn();
     };
     root.append(box);
     const paint = () => {
@@ -885,10 +886,8 @@ export function renderGraphCard(card, panes, ctx) {
     card._warn = box.insertAdjacentElement('beforebegin', el('p', 'fg-hist-stale')); // History's warning, over either picture
     card._hist = card.appendChild(el('div', 'fg-hist'));
     card._hist.append(card._pic = el('div'));
-    card._warn.onclick = e => { if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); } };
-    card._hist.onclick = e => { // Try again and the top row's menu are taps that stay in the card
-      if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); }
-    };
+    // Try again is a tap that stays in the card.
+    card._warn.onclick = card._hist.onclick = e => { if (e.target.closest('.fg-retry')) { e.stopPropagation(); hist.retry(days); redraw(); } };
     new ResizeObserver(() => { if (style() === 'Sessions') redraw(); }).observe(card); // a narrower or wider card refits its top row
     card._menu = topMenu(redraw); // laid over the picture's top row
   }
