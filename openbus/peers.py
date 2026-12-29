@@ -33,7 +33,7 @@ import httpx
 from dotenv import load_dotenv
 from starlette.background import BackgroundTask
 from starlette.requests import Request
-from starlette.responses import PlainTextResponse, Response, StreamingResponse
+from starlette.responses import PlainTextResponse, RedirectResponse, Response, StreamingResponse
 
 from . import peer_auth
 from .config import dotenv_path
@@ -212,8 +212,7 @@ class Fleet:
             {"name": p.name, "online": p.state is not None, "error": p.error,
              "stale": bool(p.state and p.state.get("stale")),
              # Where its agents link its scratch pages, which the hub serves (PeerProxy).
-             "scratch": ((p.state or {}).get("scratch_url")
-                         or f"{p.url}/scratch").rstrip("/") + "/",
+             "scratch": _public((p.state or {}).get("scratch_url") or f"{p.url}/scratch"),
              "booted": bool(p.state) and p.state.get("booted") is not False}
             for p in self.peers.values()]
 
@@ -262,6 +261,11 @@ class Fleet:
         return Response(data, r.status_code, headers=keep)
 
 
+def _public(url: str) -> str:
+    """A scratch URL as the phone may see it: no credentials, ending in a slash."""
+    return str(httpx.URL(url).copy_with(username=None, password=None)).rstrip("/") + "/"
+
+
 def _unreachable(peer: Peer, e: Exception) -> Response:
     logger.warning("Forward to %s failed: %s", peer.name, e)
     return PlainTextResponse(f"Machine {peer.name} is unreachable", status_code=502)
@@ -281,13 +285,16 @@ class PeerProxy:
             driving.set(True)
         fleet = scope["type"] == "http" and getattr(scope["app"].state, "fleet", None)
         if fleet and scope["path"].startswith(SCRATCH):
-            name, _, rest = scope["path"].removeprefix(SCRATCH).partition("/")
+            name, slash, rest = scope["path"].removeprefix(SCRATCH).partition("/")
+            qs = scope["query_string"].decode("latin-1")
             if name not in fleet.peers or {".", ".."} & set(rest.split("/")):
-                return await PlainTextResponse("No such page", 404)(scope, receive, send)
-            request = Request(scope, receive)
-            resp = await fleet.forward(request, fleet.peers[name], "/scratch/" + quote(rest),
-                                       request.query_params.multi_items(), None,
-                                       under=f"{SCRATCH}{name}/")
+                resp = PlainTextResponse("No such page", 404)
+            elif not slash:  # its gallery's relative links need the slash
+                resp = RedirectResponse(f"{SCRATCH}{quote(name)}/" + (f"?{qs}" if qs else ""))
+            else:  # its query as sent, never parsed and rebuilt
+                resp = await fleet.forward(Request(scope, receive), fleet.peers[name],
+                                           "/scratch/" + quote(rest) + (f"?{qs}" if qs else ""),
+                                           None, None, under=f"{SCRATCH}{quote(name)}/")
             return await resp(scope, receive, send)
         if not fleet or not scope["path"].startswith("/api/"):
             return await self.app(scope, receive, send)
@@ -326,6 +333,8 @@ class PeerProxy:
             return await PlainTextResponse("One request, one machine",
                                            status_code=400)(scope, receive, send)
         if peer := next(iter(named.values()), None):
+            # A path not rewritten above goes on as sent: decoded, a "#" in it would end it.
+            path = quote(path) if path == scope["path"] else path
             resp = await fleet.forward(request, peer, path, query, body)
             return await resp(scope, receive, send)
         if body is not None:  # read to look for an address: the hub's own route reads it again

@@ -15,5 +15,5 @@ const ask = () => { const img = new Image(); let late; // an ask unanswered in 1
     setTimeout(ask, ok ? {every} : Math.min({every} * 2 ** fails, 30000)); };
   late = setTimeout(() => { end(false); img.src = ""; }, 10000);
   img.onload = () => end(true); img.onerror = () => end(false);
-  img.src = location.pathname.match(/^\/[^/]+\/(\.archive\/)?[^/]+/)[0] + "/?seen=" + SEEN + "&t=" + Date.now(); }; // its folder's
+  img.src = location.pathname.match(/^\/[^/]+\/(\.peer\/[^/]+\/)?(\.archive\/)?[^/]+/)[0] + "/?seen=" + SEEN + "&t=" + Date.now(); }; // its folder's, a peer's through the hub too
 setTimeout(ask, {every});

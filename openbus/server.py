@@ -122,6 +122,7 @@ from .classify import _host_tool, picker_digest, prompt_gone  # noqa: E402
 from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
+from .peers import SCRATCH as PEER_SCRATCH  # noqa: E402
 from .peers import Fleet, PeerProxy  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
@@ -771,7 +772,8 @@ async def no_cache(request, call_next):
         # A browser opening a page from a folder of scratch, in a tab or the app's viewer (not
         # the gallery, a loose file, a thumbnail or an asset, nor an agent's curl checking its
         # page is served) is a visit, for the ☰ drawer's Recent.
-        inner = path.startswith("/scratch/") and request.url.path.count("/") > 2
+        inner = (path.startswith("/scratch/") and request.url.path.count("/") > 2
+                 and not path.startswith(PEER_SCRATCH))  # a peer's page is no visit here
         folder = path.split("/")[2] if inner else ""
         if folder and request.headers.get("sec-fetch-dest") in ("document", "iframe") and (
                 resp.status_code in (200, 202)):  # 202: its placeholder (scratch.placeholder)
