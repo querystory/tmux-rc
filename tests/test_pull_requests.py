@@ -392,6 +392,7 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     world.states[0]["prs"].append({"repo": shed, "number": 1})
     card = world.look()[8]
     assert (card["title"], card["why"]) == (f"{REPO}#8", "not in the export yet")
+    assert (card["review"], card["approved"]) == (None, {})  # approval unknown, not missing
     assert str(clone / ".git") in fetched  # found beside the other, and fetched while shown
     world.states, fetched[:] = [], []
     world.board.clones._fetched.clear()  # past the five minutes
@@ -399,7 +400,9 @@ def test_one_the_export_does_not_have_shows_while_a_pane_has_it(world, monkeypat
     assert fetched == []  # kept, but neither shown nor fetched
     world.prs += [exported(8), exported(1, repo=shed)]  # the export catches up
     world.write()
-    assert sorted(p["repo"] for p in world.look().values()) == [REPO, shed]
+    listed = world.look()
+    assert sorted(p["repo"] for p in listed.values()) == [REPO, shed]
+    assert all(p["review"] and p["approved"] == {} for p in listed.values())  # now Not approved
     assert str(clone / ".git") in fetched
 
 
