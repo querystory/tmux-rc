@@ -41,7 +41,7 @@ _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
 # How an agent names the folder: the served URL, the usual dir, or one of the variables.
 # The whole path component, so "mock" never takes "mock+draft"'s author, up to what
 # ends a path in prose, markdown, JSON or a URL.
-_MENTION = r"(scratch|SCRATCH_[A-Z_]+)/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
+_MENTION = r"(scratch|SCRATCH_[A-Z_]+)\}?/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
@@ -629,15 +629,15 @@ def _due(todo: list[dict]) -> list[dict]:
         or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))]
 
 
-def _writers(todo: list[dict], *, wait: bool) -> set[str]:
+def _writers(todo: list[dict], pane_of, *, wait: bool) -> set[str]:
     """Fill in each item's missing `session_id`, searching the transcripts for it: in the
-    background unless `wait`, for a later load to show. The search takes seconds on an idle
-    machine and a minute on a busy one, and a page held for it was blank that long. Returns
-    the names nothing is known of yet, their first search still to answer."""
+    background unless `wait`, for a later load to show (pane_of: _search). The search takes
+    seconds on an idle machine and a minute on a busy one, and a page held for it was blank
+    that long. Returns the names nothing is known of yet, their first search still to answer."""
     if not (due := _due(todo)):
         return set()
     if wait:
-        _search(due)
+        _search(due, pane_of)
         return set()
     first = {i["name"] for i in due if _key(i) not in _missed}
     with _QUEUE:
@@ -645,11 +645,11 @@ def _writers(todo: list[dict], *, wait: bool) -> set[str]:
         for i in due:  # copies: the caller goes on reading its own
             _queued.setdefault(_key(i), dict(i))
     if idle:
-        threading.Thread(target=_work, daemon=True, name=SEARCHER).start()
+        threading.Thread(target=_work, args=(pane_of,), daemon=True, name=SEARCHER).start()
     return first
 
 
-def _work() -> None:
+def _work(pane_of) -> None:
     """Search for the folders queued, those that came meanwhile together in the next search.
     One of a name at a time: an archived folder and a new one can share theirs, and a search
     answers by name."""
@@ -657,7 +657,7 @@ def _work() -> None:
         with _QUEUE:
             todo = dict({i["name"]: (key, i) for key, i in _queued.items()}.values())
         try:
-            _search(list(todo.values()))
+            _search(list(todo.values()), pane_of)
         except Exception:  # the next load asks again
             logger.warning("scratch: author search failed", exc_info=True)
         with _QUEUE:
@@ -667,9 +667,11 @@ def _work() -> None:
                 return
 
 
-def _search(todo: list[dict]) -> None:
+def _search(todo: list[dict], pane_of) -> None:
     """Search the transcripts for each item's author, saving the one found (an update's
-    reviser is searched for from its mark, and kept only in memory)."""
+    reviser is searched for from its mark, and kept only in memory): of the sessions that
+    name it, the one running in the pane its meta.json names (`pane_of` an entry, resolve),
+    as one that only talked of it since can have started later than its writer."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
         if not (due := _due(todo)):
             return
@@ -677,7 +679,13 @@ def _search(todo: list[dict]) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due})
+        named = {i["name"]: i["pane"] for i in due}
+        def runs_in(name: str, e: dict) -> bool:  # pane_of reads the liveness entry
+            live = named[name] and (agent_history.get_many([e["session_id"]]) or {}).get(
+                e["session_id"])
+            return bool(live) and pane_of(live) == named[name]
+        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due},
+                                     prefer=runs_in)
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
@@ -905,7 +913,7 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # one it noted before the restart (a subagent resumed days later). The named pane stands
     # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
-    searching = _writers(listed, wait=wait)
+    searching = _writers(listed, pane_of, wait=wait)
     ids = sorted({i["session_id"] for i in listed if i["session_id"]})
     running = agent_history.get_many(ids) or {} if ids else {}
     open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session

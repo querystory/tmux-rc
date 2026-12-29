@@ -343,13 +343,15 @@ def opened() -> dict[str, tuple[str, float]]:
     return first
 
 
-def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
+def writers(pattern: str, due: dict[str, float], slack: float = 600,
+            prefer=lambda _name, _entry: False) -> dict:
     """{name: the top-level session that wrote it} for each name in `due` (name -> when it
     appeared): the latest-started session active around that time whose transcript has a
     match of `pattern` (an ERE) ending in "/<name>". Latest, because a long-lived session
     that was merely open then (and passed the link on) started before the one that wrote
-    it. One grep reads every transcript active at some name's time, and no other: Python's
-    re took seconds per gigabyte."""
+    it, unless one of them is to be `prefer`red (name, top-level entry). One grep reads every
+    transcript active at some name's time, and no other: Python's re took seconds per
+    gigabyte."""
     entries = sorted(_entries(), key=lambda e: -_when(e.get("started")))
     by_id = {e.get("session_id"): e for e in entries}
     wanted = {}
@@ -371,9 +373,9 @@ def writers(pattern: str, due: dict[str, float], slack: float = 600) -> dict:
         source, _, match = line.partition(b"\0")
         name = unquote(match.rpartition(b"/")[2].decode(errors="replace"))  # a URL's %20
         hits.add((source.decode(errors="replace"), name))
-    found: dict[str, dict] = {}
-    for source, (e, names) in wanted.items():  # the latest started wins
-        for name in names - found.keys():
+    found: dict[str, list[dict]] = {}
+    for source, (e, names) in wanted.items():  # latest started first
+        for name in names:
             if (source, name) in hits:
-                found[name] = _root(e, by_id)
-    return found
+                found.setdefault(name, []).append(_root(e, by_id))
+    return {n: next((r for r in rs if prefer(n, r)), rs[0]) for n, rs in found.items()}
