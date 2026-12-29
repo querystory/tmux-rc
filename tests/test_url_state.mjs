@@ -148,6 +148,11 @@ test("the gallery opens only a Scratch page on the app's own origin", () => {
     "/m/", "/api/panes", "/scratch", "/scratch/../m/", "/scratch/%2e%2e/api/x", "/scratch\\..\\m/", "/scratch/..%2fm/", "/scratch/..%5Cm/",
     "/docs/mocks/x/", "", undefined, null, 1, { href: "/scratch/x/" }, "http://[bad"])
     assert.equal(scratchUrl(href, base), null, String(href));
+  // A peer's scratch link is its page here, which the hub forwards (peers.py); no other site.
+  const machines = [{ name: "rc" }, { name: "lab", scratch: "https://lab.example/scratch/" }];
+  assert.equal(scratchUrl("https://lab.example/scratch/notes/a.html#b", base, machines), "https://rc.example/scratch/lab:notes/a.html#b");
+  for (const href of ["https://lab.example/scratch", "https://lab.example/m/", "https://lab.example/scratch/..%2fm/", "https://evil.example/scratch/x/"])
+    assert.equal(scratchUrl(href, base, machines), null, href);
 });
 
 test("a link's draft is read once, cut and cleaned, never written back", () => {

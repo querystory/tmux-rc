@@ -77,13 +77,16 @@ export function historyMode(fromHash, toHash) {
   return from.pane !== to.pane || from.dashboard !== to.dashboard || from.page !== to.page || from.open !== to.open ? "push" : "replace";
 }
 
-// The Scratch page the gallery asks the app to show (app.js), as a URL, or null: only a path
-// under /scratch/ on the app's own origin. The parser resolves dot segments (%2e too) and
-// backslashes; an encoded slash, which the daemon decodes into a real one, is refused.
-export function scratchUrl(href, base) {
+// The Scratch page a link names, as a URL the app opens, or null: only a path under /scratch/
+// on the app's own origin, or under a peer machine's scratch URL (`machines`, /api/state),
+// which this machine serves as /scratch/<peer>:… (peers.py). The parser resolves dot segments
+// (%2e too) and backslashes; an encoded slash, which the daemon decodes into a real one, is refused.
+export function scratchUrl(href, base, machines = []) {
   if (typeof href !== "string") return null;
   try {
-    const url = new URL(href, base);
+    let url = new URL(href, base);
+    const peer = machines.find((m) => m?.scratch && url.href.startsWith(m.scratch)); // ends in a slash
+    if (peer) url = new URL(`/scratch/${peer.name}:${url.href.slice(peer.scratch.length)}`, base);
     return url.origin === new URL(base).origin && url.pathname.startsWith("/scratch/") && !/%(2f|5c)/i.test(url.pathname) ? url.href : null;
   } catch { return null; }
 }

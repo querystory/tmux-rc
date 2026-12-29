@@ -1119,8 +1119,8 @@ const loadPins = () => request("/api/pins").then(paintPins, () => {});
 // in the viewer, over Scratch as the gallery's own pages are: route() closes a viewer left
 // anywhere else. Not the viewer's own way out to a tab, nor a click handled already (the
 // drawer's, which shuts first).
-const viewLink = (a) => { openPage("scratch"); viewScratch(a.href, a.dataset?.title || a.title || a.firstChild.textContent); };
-const scratchLink = (a) => !!scratchUrl(a?.href, location.href);
+const viewLink = (a) => { openPage("scratch"); viewScratch(atHere(a.href), a.dataset?.title || a.title || a.firstChild.textContent); };
+const scratchLink = (a) => !!scratchUrl(a?.href, location.href, machines);
 addEventListener("click", (e) => { const a = e.target.closest?.("a"); if (!e.defaultPrevented && !["viewer-out", "viewer-get"].includes(a?.id) && scratchLink(a)) inApp(() => viewLink(a))(e); });
 // One save at a time: each reads the list the one before it wrote, so none drops another's pin.
 let pinSave = Promise.resolve();
@@ -1566,9 +1566,12 @@ function renderLinks(el, links, chevron = false, changes = {}) {
 }
 
 // A scratch page (scratch.thumbed) as a link row: its title, age, state and thumbnail.
-const pageLink = (p) => ({ href: new URL(`/scratch/${p.href}`, location.href).href, text: p.title, pending: p.pending,
-  detail: `${since({ state_since: p.at })} ago`, state: p.pending ? "In progress" : "",
-  thumb: p.thumb && new URL(`/scratch/${p.thumb}`, location.href).href });
+// A peer's page (`machine`) is served here under /scratch/<peer>:… (peers.py).
+const pageLink = (p, machine = "") => {
+  const at = (path) => new URL(`/scratch/${machine && `${machine}:`}${path}`, location.href).href;
+  return { href: at(p.href), text: p.title, pending: p.pending, detail: `${since({ state_since: p.at })} ago`,
+    state: p.pending ? "In progress" : "", thumb: p.thumb && at(p.thumb) };
+};
 // What GET /api/panes/{id}/`path` says, as `shape` has it, asked again at most once a minute
 // while the pane's overview shows, or soon if the answer says more is `pending`.
 function paneAsk(path, shape) {
@@ -1588,12 +1591,15 @@ function paneAsk(path, shape) {
   };
 }
 // The scratch pages a pane's session made: they stay in Links as long as they exist.
-const scratchPages = paneAsk("scratch", (pages) => pages.map(pageLink));
-const pageLinks = (pane) => (!onPeer(pane) && scratchPages(pane)) || [];
+const scratchPages = paneAsk("scratch", (pages) => pages);
+const pageLinks = (pane) => (scratchPages(pane) || []).map((p) => pageLink(p, machineOf(pane.pane_id)));
+// A link to a peer's scratch page is that page here (scratchUrl): titled as one, opened in the viewer.
+const atHere = (href) => scratchUrl(href, location.href, machines) || href;
 const prChanges = paneAsk("prs", (answer) => answer.prs); // the lines its pull requests change, by link
 
 function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
+  if (pane) pane = { ...pane, links: Array.isArray(pane.links) ? pane.links.map((l) => ({ ...l, href: atHere(l?.href) })) : [], question: pane.question && { ...pane.question, link: atHere(pane.question.link) } };
   // The link the question asks you to open leads its card instead of waiting in Links.
   const asks = pane?.question && rawNeedsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
   const asked = (link) => about.some((pr) => pr.href === link.href);

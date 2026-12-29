@@ -153,6 +153,25 @@ def test_chunked_and_scratch_bodies_stay_local():
     assert r.status_code == 400  # a hub page can't be bound to another machine's pane
 
 
+def test_a_peers_scratch_page_is_served_from_it():
+    seen = []
+
+    def peer(request):
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(200, text="<p>page</p>", headers={"content-type": "text/html"})
+    client = hub(fleet_with(peer))
+    assert client.get("/scratch/lab:notes/a%20b.html?bare").text == "<p>page</p>"
+    client.get("/api/scratch/lab:notes/version")
+    assert seen == ["/scratch/notes/a%20b.html?bare=", "/api/scratch/notes/version"]
+    for local in ("/scratch/notes/", "/scratch/lab:../x", "/scratch/lab:/x", "/api/scratch/lab:./x",
+                  "/scratch/lab:a/../../api/x"):
+        assert client.get(local).status_code == 404, local  # the hub's own (none here)
+    assert len(seen) == 2
+    lab = fleet_with(peer).peers["lab"]
+    lab.state = {**STATE, "scratch_url": "https://lab.example/scratch"}
+    assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "https://lab.example/scratch/"
+
+
 def test_unknown_machine_is_refused_not_the_hubs():
     client = hub(fleet_with(lambda r: httpx.Response(500)))
     assert client.get("/api/launchers?machine=missing").status_code == 404
@@ -188,7 +207,8 @@ def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left
     assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": lab.error,
-                                        "stale": False, "booted": False}
+                                        "stale": False, "booted": False,
+                                        "scratch": "http://lab.test:18030/scratch/"}
 
 
 def test_unchanged_version_still_refreshes_state():

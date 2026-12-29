@@ -1165,6 +1165,8 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "prefix": tmux.prefix_key(),  # compatibility fallback for older clients/peers
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
+        # Where this machine's pages are linked, so a hub knows them (peers.py).
+        "scratch_url": (_scratch_dir and os.environ.get("TMUXRC_SCRATCH_URL")) or None,
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
         "nudge": app.state.nudge.shown,  # the Ready PRs that have waited (merge_nudge.py)
