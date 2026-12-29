@@ -22,7 +22,7 @@ from bisect import bisect_left
 from collections import deque
 
 from . import llm
-from .live_providers import Event, LiveModel, Split, ToolCall, Unreachable, tools
+from .live_providers import Event, LiveModel, Split, ToolCall, Unreachable, gemini_tools, tools
 
 logger = logging.getLogger(__name__)
 
@@ -233,7 +233,8 @@ class _Gemini(_Chat):
         t = llm.genai_types()
         self._cfg = t.GenerateContentConfig(
             system_instruction=system,
-            tools=[t.Tool(function_declarations=[t.FunctionDeclaration(**d) for d in tools()])],
+            tools=[t.Tool(function_declarations=[
+                t.FunctionDeclaration(**d) for d in gemini_tools()])],
             automatic_function_calling=t.AutomaticFunctionCallingConfig(disable=True),
             http_options=t.HttpOptions(timeout=60_000),
         )

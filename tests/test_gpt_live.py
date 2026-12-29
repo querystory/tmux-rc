@@ -2,17 +2,20 @@
 
 import asyncio
 import base64
+import contextlib
 import json
+import time
 from pathlib import Path
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 
+from openbus import dive, live_record, server
 from openbus import gpt_live as G
 from openbus import live as L
-from openbus import live_record, server
 from tests.test_live_mode import _ScriptedWS
 
 
@@ -84,11 +87,11 @@ class Browser:
         self.messages.append(message)
 
 
-def session(events=(), *, closed=True):
+def session(events=(), *, closed=True, made=None):
     meter = L._Meter("test", "test", G.ENTRY)
     meter.usage = G.Usage(G.BACKEND)
     events = [*events, {"type": "session.closed"}] if closed else events
-    return G.Session(Wire(events), Browser(), Watcher(), meter)
+    return G.Session(Wire(events), Browser(), Watcher(), meter, made)
 
 
 async def drain(s):
@@ -665,6 +668,275 @@ def test_unavailable_model_never_connects(monkeypatch, app, selection, key):
     ):
         ws.receive_json()
     assert refused.value.code == 1008
+
+
+def test_a_dive_notes_what_the_user_says_is_wrong_with_or_without_steps(monkeypatch):
+    made, flags, ran, audited = dive.Dive(None), [], [], []
+    s = session(made=made)
+
+    async def flag(words):
+        flags.append(words)
+        return len(flags) < 2  # as when recording is off
+
+    async def run(steps):
+        ran.append(steps)
+        if ran[2:]:  # why can quote the user, and the audit leaves this machine
+            return {"status": "stopped", "reason": 'They said: "hunter2"'}
+        return {"status": "ok"}
+    monkeypatch.setattr(L, "_audit", lambda _, action, **k: audited.append(
+        (action, k["outcome"], k["detail"])))
+    made.flag, made.run = flag, run
+
+    async def go():
+        for steps, noted in ([], "noted"), (
+                [{"do": "back"}], "not noted: calls are not being recorded"):
+            assert await s.ui({"steps": steps, "problem": "the export is broken"}, {}) == {
+                "status": "ok", "problem": noted}
+        assert (await s.ui({"steps": [], "problem": " "}, {}))["status"] == "rejected"
+        # A step may type a password, so its arguments stay out of what telemetry may export.
+        worker = asyncio.create_task(s.execute())
+        steps = [{"do": "type", "ref": 1, "text": "hunter2"}, {"do": "hunter2"}]
+        s.work.put_nowait(("delegation-1", [{**call("c1", {"steps": steps}), "name": "ui"}]))
+        await asyncio.wait_for(s.ws.continued.wait(), 1)
+        audits = audited[:]
+        # What the first is told of a correction, only a later response has read.
+
+        async def told(_):
+            made.more = 900
+            ran.append(made.order)
+            return {"status": "stopped"}
+        s.orders["d"], made.run = 600, told
+        for ids in (("c2", "c3"), ("c4",)):
+            s.ws.continued.clear()
+            s.work.put_nowait(("d", [{**call(i, {"steps": steps}), "name": "ui"} for i in ids]))
+            await asyncio.wait_for(s.ws.continued.wait(), 1)
+        assert ran[-3:] == [("d", 600), ("d", 600), ("d", 900)]
+        await stop(worker)
+        assert "[ui]" in s.meter._transcript()
+        assert "hunter2" not in s.meter._transcript()
+        assert audits == [("live_ui", "stopped", "type, ?")]
+    asyncio.run(go())
+    assert flags == ["the export is broken"] * 2
+    assert ran[:2] == [[], [{"do": "back"}]]
+
+
+def test_what_became_of_a_dives_request_goes_to_the_backend_and_the_voice():
+    made = dive.Dive(None)
+    s = session(made=made)
+
+    async def go():
+        end = asyncio.get_running_loop().create_future()
+        made.late.add(end)
+        await made.ended(end, "Done: send for docs", 1, "done")
+        # A phone that comes back leaves its prompt alone: the call never stopped.
+        assert await s.restore([{"role": "user", "text": "hello"}]) == 0
+    asyncio.run(go())
+    told, spoken = s.ws.sent
+    assert told["session"]["delegation"]["responses"]["instructions"].endswith(
+        "Done: send for docs")
+    assert spoken == {"type": "session.commentary.append", "delegation_id": None,
+                      "content": "Done: send for docs"}
+
+
+def test_a_dives_backend_has_what_was_said_and_done_in_order():
+    """GPT-Live's own version can end on old words, which had a cancelled press made again."""
+    made = dive.Dive(None)
+
+    def said(who, words, start):
+        return {"type": f"session.{who}_transcript.delta", "delta": words,
+                "start_ms": start, "end_ms": start + 300}
+
+    async def go():
+        s = session(made=made)
+        phone = s.browser.send_json
+
+        async def taken(message):  # slow or not, words count from when they were said
+            assert "Press the" in made.spoken[0][1]
+            await phone(message)
+        s.browser.send_json = taken
+
+        async def hear(*events):
+            s.ws.events = [*events, {"type": "session.closed"}]
+            await drain(s)
+        await hear(said("input", "Press the", 0), said("output", "Pressing", 200),
+                   said("input", " merge button", 400))
+        made.past.append(["", "Not done: cancelled"])
+        await hear(said("input", " there", 800))
+        send = s.ws.send
+
+        async def slow(event):  # and the last words come while the ones before still go out
+            s.ws.send = send
+            await hear(said("input", "No, go on", 9000))
+            await send(event)
+        s.ws.send = slow
+        await asyncio.sleep(0.5)
+        return s.ws.sent[-1]["session"]["delegation"]["responses"]["instructions"]
+    assert asyncio.run(go()).endswith("""
+User u1: Press the merge button
+You, aloud: Pressing
+Not done: cancelled
+User u2: there
+User u3: No, go on""")
+
+
+def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, monkeypatch):
+    made, wire, news, phone = dive.Dive(None), connect(Connection()), iter(range(9)), Browser()
+    phone.receive_json = asyncio.Event().wait
+    monkeypatch.setattr(Watcher, "state_version", lambda _: next(news))
+    monkeypatch.setattr(L, "_pane_context", lambda *_, **__: "ordinary Live's")
+
+    at_close = []
+
+    async def close(_):  # which waits for the final usage
+        at_close.append(made.hung_up)
+    monkeypatch.setattr(G.Session, "close", close)
+
+    async def call(*_):  # while its watch reads on
+        made.screen = "as it is now"
+        return "wss://example.org"
+    monkeypatch.setattr(G, "_call", call)
+
+    async def go():
+        made.work = [asyncio.ensure_future(asyncio.Event().wait())]
+        await G.run_session(phone, Watcher(), L._Meter("test", "test", G.ENTRY), dive=made)
+    with pytest.raises(G.ProviderError, match="closed"):
+        asyncio.run(go())
+    prompts = [e["session"]["delegation"]["responses"]["instructions"] for e in wire.sent
+               if e["type"] == "session.update"]
+    assert len(prompts) == 1
+    assert "as it is now\n\nNow: " in prompts[0]
+    assert at_close == [True]
+
+
+def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
+    s = session(made=dive.Dive(None))
+    s.dive.shots = [b"jpeg", b"then"]
+
+    async def go():
+        for _ in range(2):
+            await s.send_tool_result(G.live_providers.ToolCall("c1", "ui", {}), {"status": "ok"})
+    asyncio.run(go())
+    result, shot, last, again = (e["item"] for e in s.ws.sent)
+    assert result["type"] == again["type"] == "function_call_output"
+    assert shot["content"][0]["image_url"] == "data:image/jpeg;base64,anBlZw=="
+    assert len(last["content"]) == 2  # each in an event of its own, which has a limit
+
+
+def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():
+    made = dive.Dive(None)
+
+    async def go():
+        s = session(made=made)
+
+        async def never(_):
+            await asyncio.Event().wait()
+        s.browser.send_json = never
+        s.ws.events = [
+            {"type": "session.input_transcript.delta", "delta": "run it", "start_ms": 400},
+            {"type": "session.delegation.created", "offset_ms": 600, "delegation": {"id": "d"}},
+            {"type": "session.input_transcript.delta", "delta": " later", "start_ms": 800},
+            {"type": "session.closed"}]
+        async with asyncio.timeout(1):
+            await drain(s)
+        return s.orders["d"], made.said_at
+    assert asyncio.run(go()) == (600, 800)
+
+
+def test_a_page_coming_back_to_an_ended_dive_does_not_start_another(monkeypatch, app):
+    """Two phones would otherwise end each other's for as long as both kept trying."""
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+    monkeypatch.setattr(G, "run_session", None)  # nothing may get that far
+    url = "/api/live-mode?mode=dive&session=gone&model=GPT-Live%201.2"
+    with pytest.raises(WebSocketDisconnect) as ended, app.websocket_connect(url) as ws:
+        ws.receive_json()
+    assert (ended.value.code, ended.value.reason) == (1008, "That Dive has ended")
+
+
+@pytest.mark.parametrize(("at", "done"), [
+    ("before", []), ("offer", ["browser"]), ("post", ["browser", "paid"]), ("end", ["browser"])])
+def test_a_replaced_dive_stops_wherever_its_start_had_got_to(monkeypatch, app, at, done):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+    calls = []
+
+    async def replaced(here):
+        if here == at:
+            asyncio.get_running_loop().call_soon(lambda: asyncio.ensure_future(
+                dive.Line.current.end("Another Dive started")))
+            await asyncio.sleep(5)
+
+    class Earlier:
+        async def end(self, _):
+            if at == "before":
+                await dive.Line.current.end("Another Dive started")
+
+    class Made(dive.Dive):
+        def __init__(self):
+            super().__init__(None)
+
+        async def offer(self):
+            await replaced("offer")
+            if at == "end":
+                await asyncio.sleep(5)
+
+        async def accept(self, _):
+            calls.append("accepted")
+
+    @contextlib.asynccontextmanager
+    async def surface(*_):
+        calls.append("browser")
+        yield Made()
+
+    async def post(*_, **__):
+        calls.append("paid")
+        await replaced("post")
+    monkeypatch.setattr(dive, "surface", surface)
+    monkeypatch.setattr(dive.Line, "current", Earlier())
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    url = "/api/live-mode?mode=dive&fresh=1&session=new&model=GPT-Live%201.2"
+    with pytest.raises(WebSocketDisconnect) as ended, app.websocket_connect(url) as ws:
+        if at == "end":  # the user's own
+            ws.send_json({"action": "stop"})
+        while True:
+            assert ws.receive_json()["type"] == "status"
+    assert (ended.value.code, ended.value.reason) == (
+        (1000, "") if at == "end" else (1008, "Another Dive started"))
+    assert calls == done
+
+
+@pytest.mark.parametrize("stuck", [False, True])
+def test_a_dive_cut_off_says_why_and_is_accounted_for_whatever_the_phone_does(
+        monkeypatch, app, stuck):
+    monkeypatch.setenv("OPENAI_API_KEY", "test-not-a-key")
+    monkeypatch.setattr(dive, "CLOSE_SECONDS", 0.3)  # for the last word and the close together
+    finished, cut = [], []
+    monkeypatch.setattr(L._Meter, "finish", lambda _: finished.append(time.monotonic()))
+
+    @contextlib.asynccontextmanager
+    async def surface(*_):
+        yield dive.Dive(None)
+
+    class Stalled:
+        async def close(self, *_):
+            await asyncio.sleep(9)
+        receive_json = send_json = close
+
+    async def session(line, *_, **__):
+        await line.send_json({"type": "status", "status": "listening"})
+        if stuck:  # coming back, with what it missed not yet through
+            line._to(Stalled())
+            await line.telling.acquire()
+        cut.append(time.monotonic())
+        raise dive.live_providers.Unreachable("The call's sound and picture were cut off")
+    monkeypatch.setattr(dive, "surface", surface)
+    monkeypatch.setattr(G, "run_session", session)
+    told = []
+    url = "/api/live-mode?mode=dive&fresh=1&session=new&model=GPT-Live%201.2"
+    with pytest.raises(WebSocketDisconnect), app.websocket_connect(url) as ws:
+        while True:
+            told.append(ws.receive_json())
+    assert [m.get("status") or m["message"] for m in told] == ["connecting", "listening", *(
+        [] if stuck else ["The call's sound and picture were cut off"])]
+    assert finished[0] - cut[0] < 0.55
 
 
 def test_provider_diagnostic_reaches_browser(monkeypatch, app):
