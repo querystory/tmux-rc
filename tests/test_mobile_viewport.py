@@ -1,13 +1,10 @@
 """Pin installed-app sizing: CSS at rest, the visual viewport only under the keyboard."""
 
-import shutil
-import subprocess
 from pathlib import Path
 
-import pytest
+from tests.helpers import node
 
 
-@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
 def test_installed_viewport_accounts_for_status_bar_mode():
     script = r"""
 const assert = require('node:assert/strict');
@@ -25,7 +22,7 @@ const viewport = {height: 873, offsetTop: 0, scale: 1};
 const document = {documentElement: root, activeElement: null};
 const navigator = {standalone: true};
 let displayModeStandalone = false;
-const sandbox = {document, navigator, window: {visualViewport: viewport},
+const sandbox = {DIVING: false, document, navigator, window: {visualViewport: viewport},
   matchMedia: () => ({matches: displayModeStandalone})};
 vm.createContext(sandbox);
 vm.runInContext(source.slice(start, end), sandbox);
@@ -54,7 +51,4 @@ assert.equal(classes['standalone-fill'], false);
 document.activeElement = {tagName: 'TEXTAREA'}; viewport.height = 300; viewport.scale = 2; fit();
 assert.deepEqual(properties, {});
 """
-    subprocess.run(
-        ["node", "-e", script, str(Path(__file__).parents[1] / "web/m/app.js")],
-        check=True, capture_output=True, text=True, timeout=10,
-    )
+    node("-e", script, Path(__file__).parents[1] / "web/m/app.js")

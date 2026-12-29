@@ -5,26 +5,20 @@ import json
 
 import httpx
 import pytest
-from fastapi import FastAPI, Request
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from openbus import peers
+from openbus.dive import MARK, driving
+from tests.helpers import fleet_with, follow, proxy_app
 
 TREE = {"key": "/src/app/.git", "path": "/src/app"}
 STATE = {"version": 7, "prefix": "C-a",
          "panes": [{"pane_id": "%3", "session": "main", "tool": "claude", "worktree": TREE}]}
 
 
-def fleet_with(handler):
-    fleet = peers.Fleet(peers.parse("lab=http://lab.test:18030"))
-    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    return fleet
-
-
 def hub(fleet):
-    app = FastAPI()
-    app.state.fleet = fleet
-    app.add_middleware(peers.PeerProxy)
+    app = proxy_app(fleet)
 
     @app.post("/api/windows")
     async def local(request: Request):
@@ -69,6 +63,22 @@ def test_pane_path_goes_to_its_machine():
     assert seen[0].url == "http://lab.test:18030/api/panes/%253/send?x=1"
     assert "origin" not in seen[0].headers
     assert json.loads(seen[0].content) == {"text": "hi"}
+
+
+def test_a_dive_on_the_hub_is_no_viewer_on_the_peer():
+    """Its mark goes along, and the machine that gets it counts no one as looking."""
+    seen = []
+
+    def peer(request):
+        seen.append(request)
+        return httpx.Response(200, json={})
+    mark = {MARK.decode(): "1"}
+    hub(fleet_with(peer)).get("/api/panes/lab%3A%253/live", headers=mark)
+    assert seen[0].headers[MARK.decode()] == "1"
+    app = proxy_app(None)
+    app.get("/api/looking")(lambda: {"dive": driving.get()})
+    assert TestClient(app).get("/api/looking", headers=mark).json() == {"dive": True}
+    assert TestClient(app).get("/api/looking").json() == {"dive": False}
 
 
 def test_machine_query_and_body_addresses():
@@ -155,16 +165,9 @@ def follow_until_down(answers):
             return answers.pop(0)
         raise httpx.ConnectError("refused")
 
-    async def go():
-        fleet = fleet_with(peer)
-        task = asyncio.create_task(fleet.run())
-        for _ in range(100):
-            await asyncio.sleep(0.01)
-            if fleet.peers["lab"].error:
-                break
-        task.cancel()
-        return fleet
-    return asyncio.run(go())
+    fleet = fleet_with(peer)
+    follow(fleet, lambda lab: lab.error)
+    return fleet
 
 
 def test_a_blip_shorter_than_the_grace_keeps_the_peers_panes(monkeypatch):
@@ -180,23 +183,7 @@ def test_a_blip_shorter_than_the_grace_keeps_the_peers_panes(monkeypatch):
 def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     monkeypatch.setattr(peers, "RETRY", 0.01)
     monkeypatch.setattr(peers, "GRACE", 0)
-    answers = [httpx.Response(200, json=STATE), httpx.Response(200, json=STATE)]
-
-    def peer(request):
-        if answers:
-            return answers.pop(0)
-        raise httpx.ConnectError("refused")
-
-    async def go():
-        fleet = fleet_with(peer)
-        task = asyncio.create_task(fleet.run())
-        for _ in range(100):
-            await asyncio.sleep(0.01)
-            if fleet.peers["lab"].error:
-                break
-        task.cancel()
-        return fleet
-    fleet = asyncio.run(go())
+    fleet = follow_until_down([httpx.Response(200, json=STATE), httpx.Response(200, json=STATE)])
     lab = fleet.peers["lab"]
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left

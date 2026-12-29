@@ -11,6 +11,10 @@ from openbus import server
 app = server.app
 
 
+def _web(name):
+    return (Path(__file__).resolve().parents[1] / "web" / name).read_text()
+
+
 @pytest.mark.parametrize("path", ["/m", "/m/", "/m/index.html"])
 @pytest.mark.parametrize("method", ["GET", "HEAD"])
 def test_mobile_entrypoint(path, method):
@@ -45,6 +49,7 @@ def test_mobile_assets_and_manifest():
         "/m/style.css",
         "/m/live.js",
         "/m/resample.js",
+        "/m/dive.js",
         "/m/composer.js",
         "/m/pane-model.js",
         "/m/sidebar.js",
@@ -124,7 +129,7 @@ def test_key_row_can_answer_a_codex_queued_question():
     the key row there is NO way to reach that from a phone — the question is visible and
     unanswerable. tmux sends S-Left as CSI 1;2D, the sequence codex reads, so this needs
     no new machinery: it is a key NAME, sent literal=false like Esc and Ctrl-C."""
-    app = (Path(__file__).resolve().parents[1] / "web/m/app.js").read_text()
+    app = _web("m/app.js")
     lines = app.splitlines()
     start = next(i for i, ln in enumerate(lines) if '"Esc", "Escape"' in ln)
     assert '"S-Left"' in lines[start], "shift+left missing from the mobile key row"
@@ -147,14 +152,13 @@ def test_key_row_can_page_a_tui():
     Ctrl-X then Ctrl-S is Claude Code's "send now" for queued messages; Ctrl-B is a literal
     C-b for when tmux's prefix is something else. Shift-Tab (BTab) cycles agent modes, Ctrl-T
     shows the task list or transcript, Ctrl-K is agy's approve."""
-    root = Path(__file__).resolve().parents[1]
-    text = (root / "web/m/app.js").read_text()
+    text = _web("m/app.js")
     for key in ("PPage", "NPage", "C-x", "C-s"):
         assert f'"{key}"' in text, f"{key} missing from the key row"
     # Label beside key, so a swap (Ctrl-T sending agy's approve) fails here.
     for pair in ('["Ctrl-T", "C-t"]', '["Ctrl-K", "C-k"]', '"BTab", null, "Shift+Tab"]'):
         assert pair in text, f"{pair} missing from the key row"
-    assert '["Ctrl-B", "C-b"]' in (root / "web/m/app.js").read_text(), "phone has no literal Ctrl-B"
+    assert '["Ctrl-B", "C-b"]' in _web("m/app.js"), "phone has no literal Ctrl-B"
 
 
 def test_wide_screens_keep_the_list_and_the_pane_on_screen_together():
@@ -164,9 +168,8 @@ def test_wide_screens_keep_the_list_and_the_pane_on_screen_together():
     UI. So pin the shape: a `wide` read gating the list's visibility, and a re-render when
     the breakpoint is crossed (without which widening leaves the sidebar hidden until the
     next poll repaints)."""
-    root = Path(__file__).resolve().parents[1]
-    app = (root / "web/m/app.js").read_text()
-    css = (root / "web/m/style.css").read_text()
+    app = _web("m/app.js")
+    css = _web("m/style.css")
 
     assert "matchMedia(" in app and "WIDE" in app
     assert 'show("sessions", (!inPane && !dashboard) || wide)' in app
@@ -193,10 +196,9 @@ def test_wide_screens_fill_the_main_column_and_let_the_seam_move():
     the pane's identity lives over the pane: the header spans both columns here, so a
     title there would float above the sidebar it does not describe.
     """
-    root = Path(__file__).resolve().parents[1]
-    app = (root / "web/m/app.js").read_text()
-    css = (root / "web/m/style.css").read_text()
-    html = (root / "web/m/index.html").read_text()
+    app = _web("m/app.js")
+    css = _web("m/style.css")
+    html = _web("m/index.html")
 
     assert 'show("landing", dashboardVisible())' in app
     assert "!active && (WIDE.matches || dashboard)" in app
@@ -218,8 +220,7 @@ def test_wide_usage_strip_resizes_hides_and_draws_once():
     it turns the one usage setting Off (which the wide menu toggles too, so a phone and a
     desktop never disagree about what Off means) with an Undo, and the meters wait for the
     accounts: drawn before them, several accounts' meters flashed as a tall grid on load."""
-    root = Path(__file__).resolve().parents[1]
-    app = (root / "web/m/app.js").read_text()
+    app = _web("m/app.js")
     assert 'seam($("usage-handle")' in app and '"tmuxrc-usage-height"' in app
     assert 'setUsageMode("off")' in app and '["Undo", () => setUsageMode(was)]' in app
     assert 'WIDE.matches && usageMode !== "off" ? "on" : usageMode' in app
@@ -230,34 +231,31 @@ def test_settings_holds_what_the_old_menus_did():
     """The ☰ dropdown and the sidebar's icon row are gone (docs/design/sidebar.md): every
     control they held lives in the one Settings, on desktop and phone alike, and Settings
     and New session dock beside the sidebar through one helper."""
-    root = Path(__file__).resolve().parents[1] / "web/m"
-    html = (root / "index.html").read_text()
+    html = _web("m/index.html")
     start = html.index('<dialog id="settings"')
     settings = html[start:html.index("</dialog>", start)]
     for control in ("accounts-open", "push", "theme", "usage-mode", "sort", "docs"):
         assert f'id="{control}"' in settings, control
     for gone in ("more-menu", "sb-foot"):
         assert f'id="{gone}"' not in html
-    app = (root / "app.js").read_text()
+    app = _web("m/app.js")
     assert 'openBeside($("settings")' in app and 'openBeside($("launch-dialog")' in app
 
 
 def test_chat_pasted_image_keeps_input_height_and_header_ends_chat():
-    root = Path(__file__).resolve().parents[1] / "web"
-    css = (root / "live-chat.css").read_text()
+    css = _web("live-chat.css")
     # A chip taller than the 22px line stretches the field the moment an image is pasted.
     assert "#chat-input .attach-chip { width: 22px; height: 22px;" in css
-    html = (root / "m/index.html").read_text()
+    html = _web("m/index.html")
     assert 'id="voice-end"' in html
-    live = (root / "m/live.js").read_text()
+    live = _web("m/live.js")
     assert '$("voice-end").onclick = () => { stop(); dialog.close(); }' in live
 
 
 def test_new_session_start_row_follows_the_pick_and_comes_back():
     # Picking Chat or Voice moves the Session|Chat|Voice row into that sheet (pressed on the
     # pick), so Session is still a tap away; the row returns when that sheet closes.
-    web = Path(__file__).resolve().parents[1] / "web/m"
-    app, live = (web / "app.js").read_text(), (web / "live.js").read_text()
+    app, live = _web("m/app.js"), _web("m/live.js")
     assert 'pressKind(b); $("launch-dialog").close();' in app
     # Wide, it opens where New session was, not started (live.open[kind](false)): only a
     # first turn or Start docks it right, so a tab is just a tab.
@@ -274,31 +272,29 @@ def test_new_session_start_row_follows_the_pick_and_comes_back():
 def test_voice_sheet_takes_initial_focus_not_its_first_button():
     """showModal() focuses the first button (the minimize button) and its :focus-visible ring
     paints on open; the sheet itself takes focus instead, with no ring on that container."""
-    web = Path(__file__).resolve().parent.parent / "web" / "m"
-    html = (web / "index.html").read_text()
+    html = _web("m/index.html")
     assert 'id="voice-dialog" aria-labelledby="voice-title" tabindex="-1"' in html
-    assert "dialog.showModal(); dialog.focus(); }" in (web / "live.js").read_text()
-    assert "#voice-dialog:focus { outline: none; }" in (web / "style.css").read_text()
+    assert "dialog.showModal(); dialog.focus(); }" in _web("m/live.js")
+    assert "#voice-dialog:focus { outline: none; }" in _web("m/style.css")
 
 
 def test_opening_a_pane_focuses_its_title_not_the_back_button():
     """Focusing Back on navigation painted its :focus-visible ring on open (iOS Safari); the
     pane's title takes focus instead, so focus still lands in the pane, with no ring there. A
     phone's terminal view hides the title (it heads the overview), so the terminal takes it."""
-    web = Path(__file__).resolve().parent.parent / "web" / "m"
-    assert '<h1 id="pane-title" tabindex="-1">' in (web / "index.html").read_text()
-    app = (web / "app.js").read_text()
+    assert '<h1 id="pane-title" tabindex="-1">' in _web("m/index.html")
+    app = _web("m/app.js")
     focus = '($("pane-title").getClientRects().length ? $("pane-title") : $("terminal-scroll"))'
     assert f"if (changed && active) {focus}" in app
     assert '$("back").focus(' not in app
-    css = (web / "style.css").read_text()
+    css = _web("m/style.css")
     assert ":is(#pane-title, .landing-head h2):focus { outline: none; }" in css
 
 
 def test_atlas_offers_no_chip_for_unknown_or_toolless_panes():
     """History groups and live panes carry tool "unknown" (or none, bucketed as "other"), which
     rendered a meaningless tmux-logomark chip with 0 panes; those still count under All."""
-    atlas = (Path(__file__).resolve().parent.parent / "web" / "m" / "atlas.js").read_text()
+    atlas = _web("m/atlas.js")
     assert "const isAgent = tool => tool && tool !== 'unknown' && tool !== 'other';" in atlas
     assert ".filter(isAgent))];" in atlas
 
@@ -309,8 +305,7 @@ def test_wide_sidebar_answers_through_the_pane_views_own_send_path():
     /send (with its pending-answer hold), one /compose. A second copy would drift. And the
     phone keeps its tab bar and header: the sidebar is wide-only, and the header's controls
     are moved there and back (one element each), not duplicated."""
-    root = Path(__file__).resolve().parents[1] / "web/m"
-    app, side = (root / "app.js").read_text(), (root / "sidebar.js").read_text()
+    app, side = _web("m/app.js"), _web("m/sidebar.js")
     assert ("answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, "
             "compose") in app
     # One answerOptions(question, pane) feeds both: a question's answers, then the finished turn's
@@ -326,11 +321,11 @@ def test_wide_sidebar_answers_through_the_pane_views_own_send_path():
     assert "takeOffer" not in app + side
     assert 'show("list-nav", !inPane && !wide)' in app
     # Chat and the mic sit in a pane's heading, by its menu; on the list, the ☰ drawer has them.
-    html = (root / "index.html").read_text()
+    html = _web("m/index.html")
     assert html.index('id="heading"') < html.index('id="chat"') < html.index('id="pane-menu"')
     assert '["chat", "Chat", "message"], ["live-mode", "Voice", "mic"]' in app
     assert "if (WIDE.matches) $(slot).append($(id)); else homes[id].after($(id));" in app
-    assert ".sb-only { display: none !important; }" in (root / "style.css").read_text()
+    assert ".sb-only { display: none !important; }" in _web("m/style.css")
     # Every group starts open (Idle too, by the user's call); only a fold the user made persists
     # (tests/test_sidebar_fold.mjs: a fold made during a search lasts as long as the search).
     assert "g.open = !g.folds[g.id];" in side
@@ -348,7 +343,7 @@ def test_agent_title_is_not_squeezed_by_its_meta():
     it squeezed the title beside it to a word a line. The row wraps instead: the title
     keeps the line by its icon and the meta drops under it. The sidebar's compact lines
     stay one line, ellipsized."""
-    css = (Path(__file__).resolve().parents[1] / "web/m/style.css").read_text()
+    css = _web("m/style.css")
     assert ".task, .agent { display: flex; flex-wrap: wrap;" in css
     assert ".agent > span:nth-child(2) { max-width: calc(100% - 26px); }" in css
     assert ".sb-agents .agent { min-width: 0; flex-wrap: nowrap;" in css
@@ -359,7 +354,7 @@ def test_phone_drawer_scrolls_itself_and_never_the_view_behind_it():
     it. On iOS a swipe the drawer cannot take chains to the scroller under the finger, not up the
     DOM: over the dashboard that scrolled the dashboard behind the scrim. The drawer declares
     its own scrolling and containment, as every other scroller in the app does."""
-    css = (Path(__file__).resolve().parents[1] / "web/m/style.css").read_text()
+    css = _web("m/style.css")
     drawer = next(line for line in css.splitlines() if line.startswith("#drawer {"))
     assert "overflow-y: auto" in drawer and "overscroll-behavior: contain" in drawer
 
@@ -369,7 +364,7 @@ def test_tab_title_keeps_its_count_while_the_tab_is_hidden():
     background tab keeps receiving state. The state long poll (answered only on change) runs
     whatever the visibility; the history and meter fetches still wait for the tab to be seen
     (docs/design/tab-icons.md)."""
-    app = (Path(__file__).resolve().parents[1] / "web/m/app.js").read_text()
+    app = _web("m/app.js")
     start = app.index("function startState()")
     body = app[start:app.index("\n}", start)]
     assert "if (!document.hidden) { refreshHistory(); refreshCached(); }" in body

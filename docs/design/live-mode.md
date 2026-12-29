@@ -33,10 +33,11 @@ entries follow; the two lists have to agree on what is selectable, or the socket
 refuse the one pick the menu just offered.
 Only the newest GPT-Live is offered: 1.2 speaks the same session protocol as 1.1 at the same
 audio price, and OpenAI describes it as better at following instructions. Its live video is
-WebRTC only, so this WebSocket adapter does not use it.
+WebRTC only: [Dive mode](dive-mode.md) uses it, this WebSocket adapter does not.
 `TMUXRC_GPT_LIVE_VOICE` chooses the voice (default `marin`).
-`TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model; changing it requires explicit
-input/cached/output prices (see `.env.example`). This adapter reaches OpenAI directly —
+`TMUXRC_GPT_LIVE_BACKEND` chooses the Responses model, for Dive mode too. A model
+other than the two that ship as defaults requires explicit input/cached/output prices (see
+`.env.example`), and prices set there apply whichever backend runs, so set them only with it. This adapter reaches OpenAI directly —
 Azure serves the Realtime protocol, which the table's `azure-openai` backend uses, but
 not the Live delegation protocol this one speaks.
 
@@ -45,7 +46,17 @@ in both directions; audio messages carry their playback rate, and the server req
 40 ms microphone batches. Muting the mobile mic disables the capture track but keeps
 silent audio flowing, so the Live clock and backend speech continue. There is no VAD
 commit, response trigger for audio, or invented spoken-turn completion. Transcript
-timestamps provide display-only gap grouping; overlapping fragments never run tools.
+timestamps group fragments for display and mark the word boundary a relay's words are checked
+against (a pause starts a new word); they never trigger a tool, and overlapping fragments never run
+one. GPT-Live sends no event when
+the user talks over its voice, and its docs leave the queued audio to the client, so each
+caption of the user's words tells the phone the user is speaking, and the phone drops the
+voice queued to start more than 0.3 s past what it is playing: the backlog a stall leaves,
+which it otherwise played out after the user said stop. The cut is by a chunk's start, so a
+chunk that starts inside the 0.3 s plays whole, and the voice can run on by up to 0.3 s plus
+that chunk's length; cutting mid-chunk would buy a few tenths of a second for more code. With no backlog nothing is dropped, so a
+caption that is not the user talking over it (a late one, or a pane hint GPT-Live has
+captioned as the user's words) costs nothing; while the phone is muted it is ignored.
 
 Each fleet update replaces the backend's instructions (`session.update`): its prompt is
 rebuilt with the panes as they stand now. Appended to its conversation instead, every
@@ -204,10 +215,19 @@ The shared handler:
 
 Deliberately **absent**: pane switching (the model doesn't need focus to act —
 `send_keys` targets any pane), pane creation ("open claude in a new pane in ~/src/x" is
-the obvious v0.2; `POST /api/windows` already opens configured launchers),
+the obvious v0.2; `POST /api/windows` already opens configured launchers), and
 kill/destroy (destructive, needs the risk tiers in
-[the control plane](agentic-control-plane.md)), and any read tool for pane state (state
-is pushed, not pulled). Scratch pages are the one thing pulled; see below.
+[the control plane](agentic-control-plane.md)). Pane state is pushed as summaries; four
+things are pulled on demand: a scratch page (below), the page list as it stands
+(read_scratch with no folder, newest made first), one pane with read_pane: the end of
+its screen and, for a Claude or Codex agent, its last turns with each one's time, from its
+transcript, within 8,000 characters, for saying what a window did rather than guessing
+from its summary; and plan usage with read_usage, the usage view's numbers as they stand.
+Usage is pulled rather than pushed because it changes between pane updates (a window
+resets with no pane moving), and because it is account data: the prompt has the model
+read it for a plan-usage question, rather than every connection carrying it, named by the
+app's account label or config dir, never a login email. Once read it stays in that
+conversation's context like any tool result.
 
 ## Scratch pages: an index pushed, a page pulled
 
@@ -377,6 +397,15 @@ under `~/.local/state/tmux-rc/live-audio/` (beside `history.sqlite3`, honouring
   and result, so what was heard lines up with what was done in one file), errors (the
   provider's full error event, which the browser never sees) and session start and end.
 
+A Dive's `events.jsonl` also has every step (what it did, to which control, the text typed, the page
+before and after, how it ended and how long it took), the outline whenever it changed, every
+request that was held, refused or let through, each Allow card as the user saw it with their answer,
+and the user's own taps. The picture at each step, tap and card is kept beside it, up to 40 MB a
+call. What a password or sign-in field holds is never written. When the user says that something is
+broken or wrong, the model marks the moment, in their words: it is already listening for what they
+mean, so no list of angry phrases is kept and no other model is asked. `make live-call` prints the
+last call as a timeline, those moments first.
+
 These files hold the user's voice and everything said, so they stay on this machine:
 never in the repo, scratch, telemetry or an export. The folders are private to the user
 (mode 0700). Retention is the newest 30 sessions within 2 GB, pruned when a session
@@ -526,18 +555,9 @@ sits in `_handle_tool_call`, the one choke point every Live tool call already pa
 through, so no tool can skip it. find_sessions only reads, so it runs at once. This is the
 control plane's risk-tier idea (agentic-control-plane.md) applied at the smallest scale.
 Voice keeps acting directly, because a tap would end hands-free use and the spoken "Typing
-X into Y" announcement is voice's confirmation. The exception is a window idle over an hour
-that is not on the user's screen and that the session has not reached yet: a send there is
-refused, and the model is told to confirm it with the user. Every call there stays refused
-until the user speaks, so the rest of the request (an Enter after the refused text) cannot
-act for them, and the send after their yes goes through hands-free. Matching a topic once sent work to a window idle for days, and the
-prompt's own "confirm a long-idle pane" was ignored, so the check moved into code. It
-first waited on the same card as a typed turn, which failed in voice: nothing told the
-voice a card was up, so a spoken "yes" arrived as a new request and cancelled the card it
-answered; GPT-Live runs tool calls one at a time, so a waiting card held every later
-request behind it; and the seam's providers answer tool calls inside their event loop, so
-Gemini went silent until the tap. A refusal has none of these: voice confirms by voice, in
-the conversation it is already having.
+X into Y" announcement is voice's confirmation. Which window
+a send belongs in is the model's judgement, from each pane's idle age and the context, not
+an idle cutoff in code: no fixed number fits every gap between working sessions.
 
 **A card outlives its connection.** Cards used to expire the moment the socket dropped,
 because the daemon's half of a proposal lived in the coroutine waiting on the tap. On a
@@ -604,10 +624,9 @@ pane idle for two days over the window titled "acmelinux codex installation", an
 named it only by its tmux address, so nothing on it said which window that was. The card
 now names the pane as the list row does (title, tool and session chip, "example-app · codex in
 example-app"), and Open lets the user look before answering. It used to lead with the window
-number and append the tmux address, but the phone shows the number only in a row's small
-print and the address nowhere, so leading with them read as jargon on the one surface
+number and append the tmux address, but the phone's rows show neither, so leading with them read as jargon on the one surface
 where the user must recognise the target; the address now goes only to the audit record. The window number comes back only to tell two otherwise
-identical panes apart, since nothing else on their rows differs. Opening does not answer
+identical panes apart, on the card, their list rows and the Send sheet alike. Opening does not answer
 the card: it stays pending on the chat bubble until Send or Cancel, since looking is the
 point and a card that resolved on navigation would force a choice before the look.
 
@@ -626,8 +645,19 @@ approved a card they read as the reopen, and the model then described work the p
   already holds. The client's copy is also exactly what the user is answering. It cannot
   skip consent: it is text in a user turn, never a tool call, result or approval (those
   exist only as futures in the live process), and anything in it the user could just as
-  well have typed. It is bounded like a turn, keeping the tail. The log row saying it was
-  handed back is the visible marker.
+  well have typed. It is bounded like a turn, keeping the tail. The log row saying it is
+  being passed back is the visible marker: it claims the send, not that the provider took it
+  (a chat stages it for the next message; GPT-Live writes it to the provider at once).
+- The handed-back log carries a line per Live tool call (what was read, sent, opened or
+  refused), which the phone keeps unseen. Text alone lost what the assistant had looked at:
+  after a tunnel drop the voice no longer knew which page it had just read and named
+  another. Unseen lines have their own budget, so they never push a visible turn out.
+  A GPT-Live voice session takes the same transcript, into its backend's instructions
+  (its backend has no turn to put it in front of), before it reads the next turn; the
+  voice delegates a "repeat that" it has no record of. The "passing the conversation above
+  back" row appears only once the daemon has queued or written it, which is not the
+  provider's receipt: Gemini and OpenAI Realtime voice sessions start fresh, and a marker
+  there would claim a memory they lack.
 - What a bare "yes" agrees to is the chat model's reading, not a word list's. A list of
   agreement words and a question-mark test once refused such turns in code; they judged
   meaning with rules (every new phrasing was a new pattern) and were removed. The consent

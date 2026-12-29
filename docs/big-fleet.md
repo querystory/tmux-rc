@@ -16,7 +16,7 @@ do need the model that reads each pane: with `TMUXRC_NO_LLM=1` no pane is classi
 nothing reaches Quota blocked or the Idle list.
 
 <p align="center">
-  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15% and Antigravity's two pools, its Gemini line dotted at 100%, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89%, its Fable quota dotted in the same colour at 52%, and Codex at 40% with a forecast in red, full Fri 3:36a, beside its reset time" width="280">
+  <img src="../docs/img/website-usage-phone.png" alt="Plan usage on the phone, last 7 days: a 5-hour chart with the Claude plan at 15% and Antigravity's two pools, its Gemini line solid at 100% and its Claude & GPT pool dotted under it, red triangles along the top where past windows hit the limit, and a Weekly chart with the Claude plan at 89%, its Fable quota dotted in the same colour at 52%, and Codex at 40% with a forecast in red, may fill ~Fri 3:36 AM, above its reset, Sun 10:30 PM" width="280">
   <img src="../docs/img/website-stale-phone.png" alt="Old sessions on the phone: Idle and Stopped tabs under a search box, a banner reading 3 look done, nothing left to do in them, with a Select them button, then a row per session with its folder, days idle, memory held, where it ended and a Done, Unclear or Loose end chip with the reason, such as Done: Records removed; PR merged" width="280">
 </p>
 
@@ -38,8 +38,8 @@ in view while you work.
   Claude & GPT pools) is another line in its account's colour, each quota with its own
   pattern (solid, dotted, dashed), and its row names it: "Work · Fable".
 - **Tap a row** to pick its quota out of a busy chart; tap again to let go.
-- **Each plan's row** gives the percent used, the time to its reset, and, when the
-  current pace would fill the window before then, a forecast in red: "full Fri 3:36a".
+- **Each plan's row** gives the percent used, when it resets, and, when the
+  current pace would fill the window before then, a forecast in red: "may fill ~Fri 3:36 AM".
 - **The line is the history.** Each window climbs and drops to zero at its reset. A red
   triangle marks every time a window hit its limit, and a hollow one where the current
   window will at this pace. 1d, 7d, 30d and All set how far back you look.

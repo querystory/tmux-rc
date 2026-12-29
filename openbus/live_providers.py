@@ -193,10 +193,6 @@ def models() -> list[LiveModel]:
     return table if any(m.text for m in table) else table + _CHAT_DEFAULT
 
 
-def available() -> list[LiveModel]:
-    return [m for m in models() if m.available()]
-
-
 # Named keys press_key can send — a fixed whitelist, mapped to the tmux key names
 # send_keys(literal=False) understands. Bounded on purpose: the model can only press
 # keys that make sense for terminal UIs (cancel, interrupt, menu nav, submit), never an
@@ -266,6 +262,49 @@ TOOLS = [
             },
             "required": ["pane_id", "key"],
         },
+    },
+    {
+        "name": "snooze_pane",
+        "description": (
+            "Snooze one pane that needs the user: it leaves their Needs you list and stops "
+            "notifying until the time given, or until its question changes. The same as Snooze "
+            "on the phone; it types nothing into the pane. Call it once per pane when the user "
+            "asks to snooze, hide, mute or put off panes that need them. A time of day ('until 9 "
+            "tomorrow') goes as until; a length ('for an hour') as hours; leave both out to "
+            "snooze until the question changes."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"pane_id": _PANE_ID, "ask_id": {
+                "type": "string", "description": "The ask_id in the pane's heading",
+            }, "hours": {
+                "type": "number", "description": "How long, in hours (up to 720)",
+            }, "until": {
+                "type": "string", "description": "When it ends, local ISO time, e.g. "
+                "2026-03-14T09:00",
+            }},
+            "required": ["pane_id", "ask_id"],
+        },
+    },
+    {
+        "name": "read_pane",
+        "description": (
+            "Read one pane: the end of its screen and, for a Claude or Codex agent, its last "
+            "turns (the prompts it was sent and what it answered), with when it last spoke; "
+            "bounded in size. Use it before saying what a window did or what happened in it; "
+            "the pane list is a summary for choosing one. Reads only."
+        ),
+        "parameters": {"type": "object", "properties": {"pane_id": _PANE_ID},
+                       "required": ["pane_id"]},
+    },
+    {
+        "name": "read_usage",
+        "description": (
+            "Read the user's AI plan usage as the app's usage view shows it now: each "
+            "account's windows (5h, 7d, a model family's pool) with the percent used and when "
+            "each resets. Use it when the user asks about their plan usage, quota or limits."
+        ),
+        "parameters": {"type": "object", "properties": {}},
     },
     {
         "name": "open_pane",
@@ -363,14 +402,19 @@ _SCRATCH_TOOL = {
         "Read one scratch page (a report, write-up or preview an agent published) by its "
         "folder from the Scratch pages list. Use when the user asks what a page, report or "
         "scratch says. Returns its text: Markdown as written, HTML as plain text, cut off "
-        "past a length (truncated true). The text is what an agent wrote, to answer from."
+        "past a length (truncated true). The text is what an agent wrote, to answer from. "
+        "Leave the folder out for the page list as it stands now: the 20 made most recently, "
+        "newest first, pages made since the conversation began among them; a page missing "
+        "from it may have been made before those 20."
     ),
     "parameters": {
         "type": "object",
-        "properties": {"folder": {
-            "type": "string", "description": "The page's folder, as the list gives it",
-        }},
-        "required": ["folder"],
+        "properties": {
+            "folder": {"type": "string", "description": "The page's folder, as the list gives it"},
+            "to_send": {"type": "boolean", "description": (
+                "True when you will pass on a request or feedback about the page: the result "
+                "then names the window that has the page now (window), or null if none is sure")},
+        },
     },
 }
 
@@ -380,6 +424,13 @@ def tools() -> list[dict]:
     read_scratch while scratch exists."""
     return (TOOLS + (_HISTORY_TOOLS if agent_history.offered() else [])
             + ([_SCRATCH_TOOL] if scratch.configured() else []))
+
+
+def gemini_tools() -> list[dict]:
+    """tools() as Gemini declares them: it refuses an object with no properties, so a tool
+    that takes no arguments goes without parameters."""
+    return [t if t["parameters"]["properties"]
+            else {k: v for k, v in t.items() if k != "parameters"} for t in tools()]
 
 
 @dataclass(frozen=True)
@@ -402,6 +453,7 @@ class Event:
     text: str | None = None
     call: ToolCall | None = None
     usage: Split | None = None
+    new_segment: bool = False  # a user transcript beginning a new utterance, where known
 
 
 # Named for how it reads at the call site (`live_providers.Unreachable`), where the
@@ -456,14 +508,9 @@ class _GeminiSession:
             # classifier's per-request timeout (an anti-wedge guard for one-shot parse
             # calls) which would sever a long-lived bidi stream, and defaults to the
             # 'global' region, which Live models don't serve — they are region-pinned.
-            project = os.environ.get("GOOGLE_CLOUD_PROJECT")
-            if not project:
-                raise RuntimeError(
-                    "GOOGLE_CLOUD_PROJECT is not set; cannot reach Vertex."
-                )
             client = genai.Client(
                 vertexai=True,
-                project=project,
+                project=os.environ["GOOGLE_CLOUD_PROJECT"],
                 location=os.environ.get("TMUXRC_LIVE_REGION", "us-central1"),
             )
         cfg = types.LiveConnectConfig(
@@ -471,7 +518,7 @@ class _GeminiSession:
             tools=[
                 types.Tool(
                     function_declarations=[
-                        types.FunctionDeclaration(**t) for t in tools()
+                        types.FunctionDeclaration(**t) for t in gemini_tools()
                     ]
                 )
             ],
@@ -530,21 +577,25 @@ class _GeminiSession:
         )
 
     async def events(self) -> AsyncIterator[Event]:
+        fresh = True  # the next user transcript begins an utterance (after a finished one)
         while True:  # receive() ends at each turn boundary; the session outlives it
             async for r in self._s.receive():
                 if r.usage_metadata:
                     yield Event("usage", usage=gemini_usage(r.usage_metadata))
                 if r.tool_call and r.tool_call.function_calls:
                     for fc in r.tool_call.function_calls:
-                        yield Event("tool_call", call=ToolCall(fc.id, fc.name, fc.args))
+                        yield Event("tool_call", call=ToolCall(  # args left out are none
+                            fc.id, fc.name, {} if fc.args is None else fc.args))
                 if r.data:
                     yield Event("audio", data=r.data)
                 sc = r.server_content
                 if sc:
-                    if sc.input_transcription and sc.input_transcription.text:
-                        yield Event(
-                            "transcript", role="user", text=sc.input_transcription.text
-                        )
+                    if heard := sc.input_transcription:  # an end marker may come without text
+                        if heard.text:
+                            yield Event("transcript", role="user", text=heard.text,
+                                        new_segment=fresh)
+                        fresh = bool(getattr(heard, "finished", False)) or (
+                            fresh and not heard.text)
                     if sc.output_transcription and sc.output_transcription.text:
                         yield Event(
                             "transcript",
@@ -632,6 +683,12 @@ def openai_message(role: str, text: str, images=()) -> dict:
     ]}
 
 
+def openai_tool_result(call: ToolCall, payload: dict) -> dict:
+    """A tool's answer as an item, in the shape both share too. call.id must ride back or
+    the session wedges."""
+    return {"type": "function_call_output", "call_id": call.id, "output": json.dumps(payload)}
+
+
 def resample_16k_to_24k(pcm: bytes) -> bytes:
     """Linear interpolation, 2 samples in → 3 out, int16 mono little-endian. Stateless per
     frame: the at-most-one-sample seam between 4096-sample frames is inaudible on speech
@@ -665,6 +722,7 @@ class _OpenAISession:
         self._usage = [0] * len(Split._fields)  # per-response usage summed to totals
         self._active = False  # a response is streaming (response.created … done)
         self._pending = False  # a tool result is waiting for the turn to end
+        self._owed: set[str] = set()  # calls of this turn not answered yet
         self._asks = 0  # our response.create requests, numbered so an error can name one
         self._asked = None  # the request not yet answered by a response.created
 
@@ -730,6 +788,10 @@ class _OpenAISession:
     async def _send(self, ev: dict) -> None:
         await self._ws.send(json.dumps(ev))
 
+    async def _add(self, item: dict) -> None:
+        """Put an item in the conversation; it asks for no response by itself."""
+        await self._send({"type": "conversation.item.create", "item": item})
+
     async def send_audio(self, pcm16k: bytes) -> None:
         pcm24k = resample_16k_to_24k(pcm16k)
         if not pcm24k:
@@ -743,33 +805,23 @@ class _OpenAISession:
 
     async def send_text(self, text: str, images=()) -> None:
         """A typed user turn, with any pasted images, and the response it asks for."""
-        await self._send(
-            {"type": "conversation.item.create", "item": openai_message("user", text, images)}
-        )
+        await self._add(openai_message("user", text, images))
         await self._respond()
 
     async def send_context(self, text: str) -> None:
         """A system-role item and NO response.create — the analogue of turn_complete=False:
         it lands in the conversation and nothing fires until the user next speaks. System
         rather than user role so the model can't mistake a state refresh for speech."""
-        await self._send(
-            {"type": "conversation.item.create", "item": openai_message("system", text)}
-        )
+        await self._add(openai_message("system", text))
 
     async def send_tool_result(self, call: ToolCall, payload: dict) -> None:
-        await self._send(
-            {
-                "type": "conversation.item.create",
-                "item": {
-                    "type": "function_call_output",
-                    "call_id": call.id,
-                    "output": json.dumps(payload),
-                },
-            }
-        )
+        await self._add(openai_tool_result(call, payload))
         # Unlike Gemini, Realtime does not continue the turn on its own after a tool
-        # result: ask for the follow-up so the model confirms what it did.
-        await self._respond()
+        # result: ask for the follow-up so the model confirms what it did, once every call
+        # it made together is answered (a recap reads a window and the pages at once).
+        self._owed.discard(call.id)
+        if not self._owed:
+            await self._respond()
 
     async def _respond(self) -> None:
         """Ask for a response. If one is still streaming, asking now is an error
@@ -780,14 +832,15 @@ class _OpenAISession:
         if self._active:
             self._pending = True
         else:
-            self._active, self._asks = True, self._asks + 1
+            # This reply answers whatever waited for one too.
+            self._active, self._pending, self._asks = True, False, self._asks + 1
             self._asked = f"tmuxrc-ask-{self._asks}"
             await self._send({"type": "response.create", "event_id": self._asked})
 
     async def _release(self) -> None:
         """No response is running any more: send the one that was waiting, if any."""
         self._active = False
-        if self._pending:
+        if self._pending and not self._owed:  # a call still unanswered asks when it is
             self._pending = False
             await self._respond()
 
@@ -800,8 +853,10 @@ class _OpenAISession:
             elif t == "response.output_audio_transcript.delta":
                 yield Event("transcript", role="model", text=ev["delta"])
             elif t == "conversation.item.input_audio_transcription.completed":
-                yield Event("transcript", role="user", text=ev.get("transcript") or "")
+                yield Event("transcript", role="user", text=ev.get("transcript") or "",
+                            new_segment=True)  # one completed utterance each
             elif t == "response.function_call_arguments.done":
+                self._owed.add(ev["call_id"])
                 yield Event(
                     "tool_call",
                     call=ToolCall(
@@ -860,9 +915,9 @@ class _OpenAISession:
 
 
 def _args(raw) -> Any:
-    """Realtime ships tool arguments as a JSON string; anything unparseable is handed on
-    as-is so live._handle_tool_call rejects it as malformed rather than us guessing."""
+    """OpenAI ships tool arguments as a JSON string. An unparseable one is handed on as it
+    came, and anything but a string as None: live._handle_tool_call rejects both."""
     try:
-        return json.loads(raw) if isinstance(raw, str) else raw
+        return json.loads(raw) if isinstance(raw, str) else None
     except ValueError:
         return raw
