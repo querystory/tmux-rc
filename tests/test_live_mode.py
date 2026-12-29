@@ -2028,6 +2028,38 @@ def test_a_yes_goes_once_and_a_held_send_outlasts_another_ones_yes(monkeypatch):
     assert typed == ["date", "pwd", "date", "Enter", "Enter"]
 
 
+@pytest.mark.parametrize("own", [False, True])
+def test_a_confirmed_key_told_to_retry_goes_once(monkeypatch, own):
+    """A confirmed Enter ahead of its caption, refused for a held text or for itself (own):
+    another request's Enter spends that yes, another request's text does not."""
+    ws, session, sent = _WS(), _Session(), []
+    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: sent.append(a[1]))
+    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
+    enter = {"name": "press_key", "key": "Enter", "confirmed": True}
+
+    def send(request, name="type_in_pane", **args):
+        _run(L._handle_tool_call(ws, session, _FC(name, {"pane_id": "%2", **args}),
+                                 _Watcher(), meter, request))
+        return session.responses[-1][1]
+
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    meter.reached[1] = "%1"
+    if own:
+        send(1, "press_key", key="Enter")
+    send(1, text="date")
+    assert send(2, **enter) == L._NOT_HEARD
+    _run(L._transcript(ws, meter, "user", "yes"))
+    if own:
+        assert send(3, text="date", confirmed=True)["status"] == "sent"
+        assert send(2, **enter)["status"] == "sent"
+    else:
+        assert send(3, **enter)["status"] == "sent"
+        assert send(2, **enter) == L._OVER
+    for task in list(L._tasks):
+        task.cancel()
+    assert sent == (["date", "Enter"] if own else ["Enter"])
+
+
 def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
     """A confirmed Enter from between two refusals answers the first only: the second, made
     after it, still holds the window's keys."""

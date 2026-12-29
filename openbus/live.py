@@ -656,7 +656,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
                 meter.reached.setdefault(request, rec["pane_id"])
                 yes = (meter.held.pop((_what(call), rec["pane_id"]), None),  # a key frees none
                        meter.held.pop(_key_hold(call), None))  # but its own refusal (_other_pane)
-                if any(yes):
+                # A confirmed key spends its yes too, even one that waited behind a text.
+                if any(yes) or (_key_hold(call) and _arg(call, "confirmed") is True):
                     meter.closed[rec["pane_id"]] = max(  # a slow older request reopens none
                         meter.nth(request), meter.closed.get(rec["pane_id"], -1))
                 _pending(meter, request, call)
@@ -748,7 +749,8 @@ def _over(meter: _Meter, request, fc) -> bool:
     pane = _pane_arg(fc)
     return ((request, pane) in meter.refused
             and meter.nth(request) < meter.closed.get(pane, -1)
-            and not (_arg(fc, "confirmed") is True and _said(fc) in meter.held))
+            and not (_arg(fc, "confirmed") is True
+                     and (_said(fc) or _key_hold(fc)) in meter.held))
 
 
 def _said(fc) -> tuple | None:
