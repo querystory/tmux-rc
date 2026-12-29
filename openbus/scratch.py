@@ -41,7 +41,7 @@ _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
 # How an agent names the folder: the served URL, the usual dir, or one of the variables.
 # The whole path component, so "mock" never takes "mock+draft"'s author, up to what
 # ends a path in prose, markdown, JSON or a URL.
-_MENTION = r"(scratch|SCRATCH_[A-Z_]+)(:-[^}[:space:]]*)?\}?/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
+_MENTION = r"(scratch|SCRATCH_[A-Z_]+)(:-[^}]*\})?\}?/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
@@ -679,8 +679,7 @@ def _search(todo: list[dict], pane_of) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        named = lambda i: (_meta(i["folder"]) or {}).get("pane")  # noqa: E731
-        claims, daemons, panes = {i["name"]: named(i) for i in due}, daemon_panes(), {}
+        claims, daemons, panes = {i["name"]: i["pane"] for i in due}, daemon_panes(), {}
         def pick(name: str, roots: list[dict]) -> dict:
             pane = claims[name]  # a Codex pane, daemon's or not, names whoever started Codex
             if len(roots) < 2 or not pane or pane in daemons or roots[0].get("harness") == "codex":
@@ -693,8 +692,6 @@ def _search(todo: list[dict], pane_of) -> None:
         hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due},
                                      pick=pick)
         for i in due:
-            if named(i) != claims[i["name"]]:  # handed to a worker meanwhile: searched again
-                continue
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
                 if not i["updating"]:  # not into a folder rebuilt during the search

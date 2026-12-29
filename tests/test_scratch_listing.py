@@ -337,7 +337,7 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
                        "/scratch/mock+draft/x /scratch/design%20v2/",
                        "sub": '{"path":"/x/scratch/report/index.html"}',
                        "late": "/scratch/mock/ again", "long": "/scratch/mock/ passed on",
-                       "w": "K=${TMUXRC_SCRATCH_DIR:-$HOME/previews}/kit; mkdir -p $K",
+                       "w": 'K="${TMUXRC_SCRATCH_DIR:-$HOME/My Previews}/kit"; mkdir -p $K',
                        "talk": "why does /scratch/kit/ say choose a pane"}.items():
         (tmp_path / f"{name}.jsonl").write_text(text)
     _entry(index, "claude", "a", tmp_path / "a.jsonl", "2026-01-01T10:00:00Z",
@@ -401,6 +401,17 @@ def test_of_sessions_naming_a_page_the_one_in_its_pane_wrote_it(tmp_path, monkey
     pane_of = lambda e: e["running"]["tmux_pane"]  # noqa: E731
     assert scratch.maker(root, "kit", states, pane_of)["pane_id"] == "%5"
     assert json.loads((root / "kit" / "meta.json").read_text())["agent_session"] == "w"
+    # a Codex writer ahead keeps its place: every Codex session stamps the daemon's pane
+    day = history / "sessions" / "2026" / "01" / "01"
+    day.mkdir(parents=True)
+    (rollout := day / "rollout-2026-01-01T10-06-00-cx.jsonl").write_text("/scratch/plan/")
+    _entry(history / "index", "codex", "cx", rollout, "2026-01-01T10:06:00Z",
+           "2026-01-01T11:00:00Z")
+    (tmp_path / "w.jsonl").write_text("talked of /scratch/plan/ in %5")
+    _folder(root, "plan", 1767262200, {"pane": "%5"})
+    at["cx"] = "%9"
+    scratch.maker(root, "plan", states, pane_of)
+    assert json.loads((root / "plan" / "meta.json").read_text())["agent_session"] == "cx"
 
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
