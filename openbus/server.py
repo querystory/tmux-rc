@@ -746,7 +746,8 @@ async def no_cache(request, call_next):
             and path.startswith("/scratch/") and there.count("/") > 2
             and request.headers.get("sec-fetch-dest") == "document"
             and not {"bare", "raw", "download"} & set(parse_qs(query, keep_blank_values=True))):
-        page = quote(request.url.path.removeprefix("/scratch/")) + (f"?{query}" if query else "")
+        page = quote(request.scope["path"].removeprefix("/scratch/"))  # decoded: quoted once
+        page += f"?{query}" if query else ""
         resp = RedirectResponse("/m?" + urlencode({"scratch": page}), 303)
     else:
         resp = await call_next(request)
