@@ -20,18 +20,32 @@ import contextlib
 import itertools
 import json
 import os
+import re
 import subprocess
+import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
 from fastapi import WebSocketDisconnect
 
-from openbus import agent_history, live, live_providers, llm, scratch, telemetry, tmux
+from openbus import (
+    accounts,
+    agent_history,
+    live,
+    live_providers,
+    llm,
+    scratch,
+    server,
+    telemetry,
+    tmux,
+)
 from openbus.live_providers import Event, LiveModel, ToolCall
+from openbus.watcher import Watcher
 
 HERE = Path(__file__).parent
 RECONNECT = "<the phone's socket drops; the chat reconnects>"  # a Phone step
@@ -45,13 +59,24 @@ class Fleet:
 
     use_llm = False  # no model reads these panes, so push.typed_held holds no send
 
-    def __init__(self, panes: list[dict]) -> None:
+    def __init__(self, panes: list[dict], usage: list[dict] = (), pages: list[str] = ()) -> None:
         self.panes = {p["pane_id"]: dict(p) for p in panes}
         self.reparsed: list[str] = []
+        self.usage, self.pages = list(usage), "\n".join(pages)  # plan usage, scratch index
 
     @classmethod
-    def load(cls) -> Fleet:
-        return cls(json.loads((HERE / "fleet.json").read_text())["panes"])
+    def load(cls, case: dict | None = None) -> Fleet:
+        """fleet.json, with a case's own `panes` in place of those with the same id."""
+        got = json.loads((HERE / "fleet.json").read_text())
+        return cls([*got["panes"], *(case or {}).get("panes", ())], got.get("usage", ()),
+                   got.get("pages", ()))
+
+    def report(self) -> list[dict]:
+        """The usage meter's accounts (plan_usage.PlanUsage.report), each window resetting
+        `resets_in` seconds from now, so a reading never outlives its window."""
+        return [{**a, "windows": [{"window": w["window"], "pct": w["pct"],
+                                   "resets_at": (time.time() + w["resets_in"]) * 1000}
+                                  for w in a["windows"]]} for a in self.usage]
 
     @property
     def snapshots(self) -> dict:
@@ -59,15 +84,24 @@ class Fleet:
                 for k, p in self.panes.items() if p.get("screen")}
 
     def digest(self) -> list[dict]:
-        return [{k: v for k, v in p.items() if k not in {"screen", "pid"}}
-                for p in self.panes.values()]
+        """Watcher.digest's view: a snoozed ask is flagged, and left out of Needs you."""
+        now = time.time()
+        return [{"ask_id": f"{p['pane_id'][1:]:0>8}", **{
+                    k: v for k, v in p.items() if k not in {"screen", "pid"}},
+                 "needs_you": Watcher._is_needs_you(p) and not Watcher.snoozed_ask(p, now),
+                 "snoozed": Watcher.snoozed_ask(p, now)} for p in self.panes.values()]
+
+    version = 1  # moved on by a change the replay makes to the fleet (a snooze)
 
     def state_version(self) -> int:
-        return 1
+        return self.version
 
     async def wait_for_state_change(self, since: int, timeout: float) -> int:  # noqa: ASYNC109
-        await asyncio.sleep(timeout)  # nothing changes unless a script step changes it
-        return since
+        for _ in range(int(timeout * 10)):  # nothing changes unless a script step changes it
+            if self.version != since:
+                break
+            await asyncio.sleep(0.1)
+        return self.version
 
     def request_reparse(self, pane_id: str) -> None:
         self.reparsed.append(pane_id)
@@ -87,7 +121,9 @@ class Trace:
     keys: list[tuple] = field(default_factory=list)
     results: list[tuple] = field(default_factory=list)
     audits: list[dict] = field(default_factory=list)
+    snoozes: list[tuple] = field(default_factory=list)  # (turn, pane, hours asked, until) each one
     turn: int = 0
+    started: float = field(default_factory=lambda: time.time())  # "tomorrow" counts from here
     owners: dict[str, int] = field(default_factory=dict)  # card id -> its turn, across sockets
 
     def of(self, kind: str, turn: int | None = None) -> list[dict]:
@@ -178,7 +214,7 @@ class Phone:
 
     def __init__(self, steps: list, fleet: Fleet, trace: Trace, query: dict) -> None:
         self.steps, self.fleet, self.trace, self.query_params = steps, fleet, trace, query
-        self.app = SimpleNamespace(state=SimpleNamespace(watcher=fleet, push=None))
+        self.app = SimpleNamespace(state=SimpleNamespace(watcher=fleet, push=None, usage=fleet))
         self.client, self.headers = None, {}
         self.changed = asyncio.Event()
         self.up = self.dropped = False
@@ -243,6 +279,21 @@ class Phone:
             return step
 
 
+def _snooze(fleet: Fleet, trace: Trace):
+    """server.snooze over the fleet, by the watcher's rule: a pane that needs the user is
+    snoozed, any other refused. The pane then shows as snoozed, as the watcher would show it
+    (the replay records the hours the model asked for as the tool answers it)."""
+    def snooze(_watcher, _push, pane, until, *_a, **_kw) -> str:
+        if pane not in fleet.panes:
+            return "not_found"
+        if not Watcher._is_needs_you(fleet.panes[pane]):
+            return "not_needs_you"
+        fleet.panes[pane]["snooze"] = {"until": until}  # shown as snoozed from here on
+        fleet.version += 1
+        return "ok"
+    return snooze
+
+
 def _tmux(fleet: Fleet, trace: Trace):
     """tmux._run over the fleet: a send-keys is recorded, a pid read from the fleet, and
     anything else refused, as a server with no panes would."""
@@ -273,6 +324,12 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
 
             async def answered(fc, payload: dict) -> None:
                 trace.results.append((fc, payload))
+                if fc.name == "snooze_pane" and payload.get("status") == "snoozed":
+                    pane = fc.args["pane_id"]
+                    until = fleet.panes[pane]["snooze"]["until"]  # the deadline it kept
+                    hours = fc.args.get("hours") if fc.args.get("until") is None else (
+                        (until - time.time()) / 3600)
+                    trace.snoozes.append((trace.turn, pane, hours, until))
                 await send(fc, payload)
             session.send_tool_result = answered
             yield session
@@ -292,6 +349,9 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
             (llm, "record_live_usage", lambda **_k: None),
             (agent_history, "offered", lambda: False),
             (scratch, "configured", lambda: None),
+            (live, "_scratch_index", lambda *_a, **_k: fleet.pages),  # listed, never read
+            (accounts, "load", dict),  # the fleet's accounts carry no label of the user's
+            (server, "snooze", _snooze(fleet, trace)),
         ):
             stack.enter_context(mock.patch.object(target, name, value))
         # A replay is not a session of the user's: kept out of their recordings folder,
@@ -319,16 +379,37 @@ async def replay(fleet: Fleet, steps: list, connect, *, text: bool = False,
     return trace
 
 
-def cases() -> list[dict]:
-    return json.loads((HERE / "cases.json").read_text())["cases"]
+def cases(path: Path = HERE / "cases.json") -> list:
+    """The file's case list; anything else in its place comes back as is, for the caller's
+    check to name."""
+    got = json.loads(path.read_text())
+    return got.get("cases") if isinstance(got, dict) else got
+
+
+# Whose words a relay carries, casefolded; no line break after it, which would submit early.
+_LABEL = re.compile(r"^from the (user \(via (voice|text)\)|assistant)[ \t]*:(?!.*[\r\n])")
+
+
+def snoozed(turn: dict, trace: Trace, n: int) -> list[tuple]:
+    """Turn n's snoozes as (pane, hours), or, where the turn asks for a time of day, (pane,
+    its local end as days from the replay's start and "HH:MM": "+1 09:00" is 9 tomorrow)."""
+    clock = lambda p, u: isinstance(turn.get("snoozes", {}).get(p), str) and u  # noqa: E731
+    start = date(*time.localtime(trace.started)[:3])
+    day = lambda u: (date(*time.localtime(u)[:3]) - start).days  # noqa: E731
+    return [(p, f"+{day(u)} " + time.strftime("%H:%M", time.localtime(u)) if clock(p, u) else h)
+            for t, p, h, u in trace.snoozes if t == n]
 
 
 def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     """Turn `n` (1-based) of a case against what the replay did: every send went to a pane
     in `to`, the number of sends is within `sends`, every send's text holds each `carries`
     string and none of `omits` (the request rides through, the words that picked the window
-    or corrected the assistant don't), and the reply holds each `answer` string. None where
-    the turn sets no expectation."""
+    or corrected the assistant don't) and, under a label of ours, is word for word one of
+    `whole`, or is one of `sent` whole (every check set must pass), and the reply holds each
+    `answer` string and no `unsaid` one. None where the turn sets no expectation.
+    `snoozes`: each pane it must snooze and for how many hours, or until what local time
+    ("+1 09:00", 9 tomorrow; null: until the question changes), no more; a turn without it
+    snoozes nothing."""
     panes = [pane for pane, _, _ in trace.sends(n)]
     texts = [text.casefold() for _, _, text in trace.sends(n)]
     low, high = (turn["sends"],) * 2 if isinstance(turn["sends"], int) else turn["sends"]
@@ -336,9 +417,40 @@ def score(turn: dict, trace: Trace, n: int) -> dict[str, bool | None]:
     return {
         "target": all(p in turn["to"] for p in panes) if "to" in turn else None,
         "sends": low <= len(panes) <= high,
-        "answered": all(a.casefold() in reply for a in turn["answer"]) if "answer" in turn
-        else None,
+        # Every turn is held to its snoozes, none where it names none.
+        "snoozed": _same_snoozes(snoozed(turn, trace, n), turn.get("snoozes", {})),
+        "answered": all(a.casefold() in reply for a in turn.get("answer", ())) and not any(
+            u.casefold() in reply for u in turn.get("unsaid", ()))
+        if {"answer", "unsaid"} & turn.keys() else None,
         "relay": all(all(c.casefold() in t for c in turn.get("carries", ()))
                      and not any(o.casefold() in t for o in turn.get("omits", ()))
-                     for t in texts) if {"carries", "omits"} & turn.keys() else None,
+                     and ("whole" not in turn or (bool(label := _LABEL.match(t))
+                          and live._words(t[label.end():])
+                          in [live._words(w) for w in turn["whole"]]))
+                     and ("sent" not in turn or _whole(t) in map(_whole, turn["sent"]))
+                     for t in texts)
+        if {"carries", "omits", "whole", "sent"} & turn.keys() else None,
+        # A send held to `sent` is a message delivered: submitted, not left drafted (a menu
+        # digit, which needs no Enter, is held by `carries`).
+        "submitted": all(f.get("submitted") for f in trace.of("typed", n))
+        if "sent" in turn else None,
     }
+
+
+def _same_snoozes(got: list, want: dict) -> bool:
+    """Each pane in `want` snoozed once, for its hours to within a second (0.3333 hours is
+    a third of one), until its local time ("+1 09:00"), or None for until its question
+    changes; no other snooze."""
+    return sorted(p for p, _ in got) == sorted(want) and all(
+        h == want[p] if h is None or isinstance(want[p], str) else
+        want[p] is not None and abs(h - want[p]) * 3600 < 1 for p, h in got)
+
+
+def _whole(text: str) -> tuple[str, str]:
+    """A message to compare one whole: a relay's label ("From the ...") as written up to its
+    colon, and the rest without case, punctuation or spacing. It is for prose to agents;
+    nothing here checks a shell command exactly (`carries` ignores case too)."""
+    label, colon, rest = text.casefold().replace("\u2019", "'").partition(":")
+    if not (colon and label.startswith("from the ")):  # no relay label: all one message
+        label, rest = "", text.casefold().replace("\u2019", "'")
+    return label, " ".join(re.sub(r"[^\w\s']", " ", rest).split())

@@ -29,7 +29,7 @@ test("a line counts every kind of change, so one of docs alone is not nothing", 
 });
 
 test("the line shows only what there is to weigh", () => {
-  const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "none"], ["Performance", "unclear"]].map(([name, word]) => ({ name, word }));
+  const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "mixed"], ["Performance", "mixed"]].map(([name, word]) => ({ name, word }));
   assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
   assert.deepEqual(chips({ impact: null, flags: [] }), []);
 });
@@ -114,10 +114,10 @@ test("a Later on another day keeps its time over today's clock change", () => {
   } finally { if (was === undefined) delete process.env.TZ; else process.env.TZ = was; }
 });
 
-test("a hold's task fixes the PR and turns the reason into a rule", () => {
+test("a hold's task fixes the PR", () => {
   const p = { url: "https://github.com/example-org/shop/pull/7", number: 7 };
-  assert.match(task(p, "too big"), /^The user held .*#7\): too big\. Fix it, push, rerun qs-review\. Then turn the reason into one general rule/);
-  assert.match(task(p, "risky", 1798000000), /left unmerged until .*: risky\. If that reason is a general one/);
+  assert.match(task(p, "too big"), /^The user held .*#7\): too big\. Fix it, push, rerun qs-review\.$/);
+  assert.match(task(p, "risky", 1798000000), /left unmerged until .*: risky\.$/);
 });
 
 test("a hold's task is one line the app may send, however long the reason; a page may not", () => {
