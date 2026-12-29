@@ -23,20 +23,14 @@ export const lastFetched = (p) => p.stale ? `last ${span(Date.now() / 1000 - p.s
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up" }, Performance: { better: "Faster", worse: "Slower" } };
 const TONE = { Simpler: "good", "AI cost down": "good", Faster: "good", "More complex": "warn", "AI cost up": "warn", Slower: "warn", "Can't be undone": "warn" };
-// Who approved it, approvers of one version together: {login: whether a commit is dated after it, null when unknown} (pull_requests.facts).
-// Green only for the latest version: a commit after an approval, or one not checked, leaves it grey.
-const APPROVAL = { false: (w) => `Approved by ${w}`, true: (w) => `${w} approved an earlier version`, null: (w) => `${w} approved, version unchecked` };
-const approvals = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([older, say]) => {
-  const who = Object.keys(approved).filter((w) => String(approved[w]) === older);
-  return who.length ? [{ who, said: say(who.join(", ")), tone: older === "false" ? "good" : "" }] : [];
-});
-// In one line, at the head of what is outstanding.
-const approval = (p) => approvals(p).map((a) => a.said).join(" · ") || "No approval recorded"; // in the review export, which may lag GitHub's word
-// A row's chips as [said, tone], its approval first, on every PR the export holds (`review`): "Not approved" where none is.
-export const chips = (p) => [...!p.review ? [] : approvals(p).length ? approvals(p).map((a) => [a.said, `pr-ok ${a.tone}`]) : [["Not approved", "pr-ok"]],
-  ...[...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []].map((c) => [c, TONE[c] || ""])];
-// The same in the wide list's own column: the names, or a dash.
-const approvers = (p) => approvals(p).map((a) => `<span class="${a.tone}" title="${esc(a.said)}">${esc(a.who.join(", "))}</span>`).join(", ") || "—";
+export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []].map((c) => [c, TONE[c] || ""]);
+// GitHub's reviewer list (pull_requests.facts): each login, then its state's icon, coloured as GitHub does;
+// an approval green only for the latest version. Anything else (a comment, a dismissal) is a grey comment.
+const MARK = { APPROVED: ["check", "Approved", "good"], CHANGES_REQUESTED: ["x", "Changes requested", "bad"], REQUESTED: ["circle", "Review requested", ""] };
+const reviewers = (p, licon) => (p.reviewers || []).map(({ login, state, older }) => {
+  const [icon, said, tone] = MARK[state] || ["message", "Commented", ""], old = state === "APPROVED" && older !== false;
+  return `<span class="pr-rv" title="${esc(`${login}: ${said}${old ? (older ? ", an earlier version" : ", version unchecked") : ""}`)}">${esc(login)}<i class="${old ? "" : tone}">${licon(icon, 13)}</i></span>`;
+}).join("");
 // How little it touches.
 export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
@@ -57,19 +51,18 @@ export function plainPr({ href, text, state }, change, diffs) {
 // nothing of it. The export counts open threads but names only the latest qs-review round's
 // findings, and has no CI.
 const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
-export function outstanding({ state, why, threads, review, changes = [], approved = {} }, words = {}) {
+export function outstanding({ state, why, threads, review, changes = [] }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
   const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
   const round = !qs?.fix ? "qs-review clean" : fix.length ? `qs-review found ${fix.length} to fix (${levels})` : "qs-review's latest round isn't clean";
-  const lines = [[false, approval({ approved })],
-    threads === null ? [true, "Over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved thread${threads === 1 ? "" : "s"}`],
+  const lines = [threads === null ? [true, "Over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved thread${threads === 1 ? "" : "s"}`],
     ...changes.length ? [[true, `Changes requested by ${changes.join(", ")}`]] : [],
     ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
     [false, "CI: not in the export"]];
   // The state's why first, unless a line below says it already (pull_requests.status words them alike;
-  // the approval line, which knows each approval's version, says who approved): then that line is outstanding.
+  // the reviewer list above says who approved): then that line is outstanding.
   const said = lines.find(([, line]) => line.toLowerCase() === why.toLowerCase());
   if (said) said[0] ||= state !== "ready";
   return why.startsWith("approved by ") || said ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
@@ -100,7 +93,7 @@ const FAILED = '<p class="muted">Its changes couldn\'t be read. Close it and ope
 export const diffLines = ({ lines, more }) => !lines.length ? '<p class="muted">No lines to show: a binary or very large file, an empty one, or one only moved.</p>'
   : `<div class="pr-diff">${lines.map((l) => `<span class="${{ "+": "diff-add", "-": "diff-del", "@": "diff-at" }[l[0]] || ""}">${esc(l) || " "}</span>`).join("")}</div>${more ? `<p class="muted">${more} more lines, not shown here</p>` : ""}`;
 
-export function setupPrEntries({ request, html, text, repaint, live = (paint) => paint() }) {
+export function setupPrEntries({ request, html, text, licon, repaint, live = (paint) => paint() }) {
   const open = new Set(), unfolded = new Set(), diffs = new Map(), known = new Map();
   let words = {}, asking = null;
 
@@ -116,12 +109,12 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
     const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
-      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}${p.review ? `<span class="pr-wide pr-ok">${approvers(p)}</span>` : ""}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
-      ${chips(p).length ? `<span class="pr-chips">${chips(p).map(([c, tone]) => `<span class="${tone}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
+      <span class="pr-meta">${own.pill ?? `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-wide pr-rvs">${reviewers(p, licon) || "—"}</span><span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
+      ${chips(p).length || p.reviewers?.length ? `<span class="pr-chips">${reviewers(p, licon)}${chips(p).map(([c, tone]) => `<span class="${tone}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;
-    return `${row}<div class="pr-body">${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
+    return `${row}<div class="pr-body">${p.reviewers?.length ? `<p class="pr-rvs">${reviewers(p, licon)}</p>` : ""}${checks(p, words)}${own.acts || ""}<p>${[["Code", code || all], ["Tests", tests], ["Docs", docs]].filter(([, n]) => n).map(([kind, n]) => `${kind} ${lines(n)}`).join(" · ")}</p><p class="pr-late"></p>${effects(p)}${decisions(p)}${screens(p)}${files(p)}
       <p class="muted">${p.review ? "" : `<b>${esc(words[p.state])}:</b> ${esc(p.why)} · CI: not in this data · `}${link}</p></div>`;
   }
   // Whether each thing inside an entry is unfolded, kept apart from its node: a list that draws

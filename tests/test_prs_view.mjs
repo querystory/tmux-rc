@@ -17,9 +17,11 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
     for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
-    const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey" }; // light mode's --amber, --accent, --muted
-    const tones = async (n) => (await line(n).locator(".pr-chips span").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
-    assert.deepEqual([await tones(412), await tones(388), (await tones(377))[0]], [["grey Not approved", "green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["grey Not approved", "orange Can't be undone", "grey Workflow changed"], "green Approved by mara"]); // every line says who approved it, green for the latest version; orange only for a downside
+    const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey", "rgb(27, 40, 33)": "plain" }; // light mode's --amber, --accent, --muted, --fg
+    const tones = async (n) => (await line(n).locator(".pr-chips > span:not(.pr-rv)").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
+    assert.deepEqual([await tones(412), await tones(388)], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"]]); // orange only for a downside
+    const reviewers = async (n) => (await line(n).locator(".pr-chips .pr-rv").evaluateAll((rvs) => rvs.map((r) => [r.textContent, getComputedStyle(r).color, getComputedStyle(r.querySelector("i")).color]))).map(([who, c, mark]) => `${who} ${tone[c] || c} ${tone[mark] || mark}`);
+    assert.deepEqual(await reviewers(377), ["mara plain green", "qs-review plain grey"]); // GitHub's reviewer list: plain logins, only the approval's check green
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
@@ -49,7 +51,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData(), r.headers()["content-type"]])));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
-    assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
+    assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 0]); // a disc, not the pill, Merge or the session; nor a pill that says Your call under its heading
     await page.waitForTimeout(500); // its line has just been drawn anew, the disc over what opened it (live-lists.js)
     await line(414).locator("a.pr-disc").click(); // the disc opens its session
     await page.waitForFunction(() => location.hash.includes("pane=%2548"));
@@ -78,15 +80,15 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
 test("with a mouse, a Ready line's tick shows on hover and starts select mode; a click or shift-click then picks", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
-    const page = await demo.open(browser.WIDE, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).approved = { platformreleaseengineeringmaintainer: true }; }));
+    const page = await demo.open(browser.WIDE, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).reviewers = [{ login: "platformreleaseengineeringmaintainer", state: "APPROVED", older: true }]; data.prs.find((p) => p.number === 412).reviewers = []; }));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.ok(await line(414).locator(".pr-tick").isHidden());
     await line(414).locator("[data-pr-open]").click();
-    assert.deepEqual(await page.locator(".pr-head span").evaluateAll((s) => s.slice(0, 2).map((x) => x.textContent)), ["State", "Approved"]); // wide, approval has its own column
-    assert.deepEqual([await line(414).locator(".pr-ok.pr-wide").textContent(), await line(377).locator(".pr-ok.pr-wide .good").textContent(), await line(412).locator(".pr-ok.pr-wide").textContent()], ["platformreleaseengineeringmaintainer", "mara", "—"]);
-    assert.ok(await line(414).locator(".pr-chips .pr-ok").isHidden()); // and not again among the chips
-    assert.ok(await line(414).locator(".pr-ok.pr-wide").evaluate((s) => s.scrollWidth <= s.clientWidth)); // opened, a long login wraps whole
+    assert.deepEqual(await page.locator(".pr-head span").evaluateAll((s) => s.slice(0, 2).map((x) => x.textContent)), ["State", "Reviewers"]); // wide, reviewers have their own column
+    assert.deepEqual([await line(414).locator(".pr-rvs.pr-wide").textContent(), await line(377).locator(".pr-rvs.pr-wide").textContent(), await line(412).locator(".pr-rvs.pr-wide").textContent()], ["platformreleaseengineeringmaintainer", "maraqs-review", "—"]);
+    assert.ok(await line(414).locator(".pr-chips .pr-rv").isHidden()); // and not again among the chips
+    assert.ok(await line(414).locator(".pr-rvs.pr-wide").evaluate((s) => s.scrollWidth <= s.clientWidth)); // a long login wraps whole
     await line(414).hover();
     await line(414).locator(".pr-tick").click();
     await line(414).locator(".pr-file summary").first().click(); // reading a file draws the line anew
@@ -135,18 +137,27 @@ test("a merge sent shows its line as Merging at once, with no Merge and nothing 
   } finally { await demo.close(); }
 });
 
-test("each line says under its title what it changes, on a phone and wide", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+test("each line says under its title what it changes, on a phone and wide; wide, the title reads whole under headers that stay", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
-    for (const size of [browser.PHONE, browser.WIDE]) {
-      const page = await demo.open(size, "light", "#view=prs"), entry = page.locator(".prs-view .pr-entry", { hasText: "#414" }).first();
+    for (const size of [browser.PHONE, { ...browser.WIDE, height: 640 }]) {
+      const page = await demo.open(size, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).title = "Refund button on the order page, with the reason the shopper gave and the amount left to refund"; }));
+      const entry = page.locator(".prs-view .pr-entry", { hasText: "#414" }).first();
       await entry.waitFor();
+      assert.equal(await page.locator('.pr-group[data-group="call"] .pr-s').count(), 0); // no pill that says its group's heading again
+      if (size.width > 1000) {
+        assert.ok(await entry.locator(".pr-name").evaluate((n) => n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth && n.getBoundingClientRect().width > 300)); // never cut to "…"
+        await page.locator('.pr-group[data-group="more"] summary').click();
+        await page.locator("#landing").evaluate((l) => { l.scrollTop += 400; });
+        const [search, head] = await Promise.all([".prs-view .search", ".pr-head"].map((s) => page.locator(s).boundingBox()));
+        assert.ok(head.y >= search.y + search.height && head.y < search.y + search.height + 12, JSON.stringify([search, head])); // right under the search
+      }
       const [title, said] = await Promise.all([".pr-name", ".pr-sum"].map((s) => entry.locator(s).boundingBox()));
       assert.match(await entry.locator(".pr-sum").textContent(), /^The order page gets a Refund button/);
       assert.ok(said.y >= title.y + title.height - 1 && Math.abs(said.x - title.x) < 2, JSON.stringify([size, title, said]));
       const other = page.locator(".prs-view .pr-entry", { hasText: "#412" }).first();
       await other.locator("[data-pr-open]").click();
-      assert.match(await other.locator(".pr-checks").textContent(), /No approval recorded/); // and an opened line says who approved it, or that nobody has
+      assert.equal(await other.locator(".pr-body .pr-rvs").textContent(), "qs-review"); // and an opened line lists its reviewers
       await page.close();
     }
   } finally { await demo.close(); }
@@ -245,7 +256,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     await ready.locator(".pr-name b").click({ force: true });
     assert.match(await ready.locator(".pr-sum").textContent(), /^Support can refund part of an order/); // opened, what it changes
     assert.ok(await ready.locator(".pr-sum").isVisible());
-    assert.match(await ready.locator(".pr-checks p").first().textContent(), /^Approved by mara/); // and who approved it
+    assert.equal(await ready.locator(".pr-body .pr-rvs").textContent(), "maraqs-review"); // and who reviewed it
     await ready.locator(".pr-name b").click({ force: true });
     await page.evaluate(() => { location.hash = "#pane=%259"; });
     await page.locator("#pr-links .pr-entry", { hasText: "#412" }).waitFor();

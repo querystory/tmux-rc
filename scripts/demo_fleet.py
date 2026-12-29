@@ -592,7 +592,10 @@ def pull_requests(states: dict, impact: dict, of: set | None = None) -> dict:
             [{"code": "src/app.py", "tests": "tests/test_app.py", "docs": "docs/guide.md"}[kind],
              *lines] for kind, lines in size.items()], "at": "demo", "head": f"{n:040x}",
         **PULL_REVIEW.get(n, PULL_CLEAN), "draft": n == 77,
-        "approved": {"mara": False} if why == "approved by mara" else {},
+        "reviewers": [*[{"login": "mara", "state": "APPROVED", "older": False}]
+                      * (why == "approved by mara"),
+                      {"login": "qs-review", "state": "COMMENTED", "older": False},
+                      *[{"login": "theo", "state": "REQUESTED", "older": None}] * (n == 398)],
         "flags": ["Workflow changed"] if n == 388 else [],
         "decided": ["Deleted the old step pages outright: nothing else links to them",
                     "Put the total in a sticky footer, as the cart has it"] if n == 412 else [],
