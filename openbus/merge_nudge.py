@@ -10,7 +10,7 @@ when the batch gains a PR, or a PR's head moves: the set told is kept on disk, s
 silent for the same set (restarts re-notifying old asks was a standing complaint).
 
 A hold is the user's "not yet" on one PR: "held" with a reason (the board then tries to send the
-reason, to fix and to turn into a rule, to its own session), kept through pushes until the user
+reason, to fix, to its own session), kept through pushes until the user
 releases it, since what it waits on may be outside the code; or "later" until a time, kept while
 its head stays put. A held record names no head (None), so a daemon from before releases,
 rolled back to, ignores it, and one it saved still ends on a push; a release names its head

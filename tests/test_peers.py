@@ -9,6 +9,7 @@ from fastapi import Request
 from fastapi.testclient import TestClient
 
 from openbus import peers
+from openbus.dive import MARK, driving
 from tests.helpers import fleet_with, follow, proxy_app
 
 TREE = {"key": "/src/app/.git", "path": "/src/app"}
@@ -62,6 +63,22 @@ def test_pane_path_goes_to_its_machine():
     assert seen[0].url == "http://lab.test:18030/api/panes/%253/send?x=1"
     assert "origin" not in seen[0].headers
     assert json.loads(seen[0].content) == {"text": "hi"}
+
+
+def test_a_dive_on_the_hub_is_no_viewer_on_the_peer():
+    """Its mark goes along, and the machine that gets it counts no one as looking."""
+    seen = []
+
+    def peer(request):
+        seen.append(request)
+        return httpx.Response(200, json={})
+    mark = {MARK.decode(): "1"}
+    hub(fleet_with(peer)).get("/api/panes/lab%3A%253/live", headers=mark)
+    assert seen[0].headers[MARK.decode()] == "1"
+    app = proxy_app(None)
+    app.get("/api/looking")(lambda: {"dive": driving.get()})
+    assert TestClient(app).get("/api/looking", headers=mark).json() == {"dive": True}
+    assert TestClient(app).get("/api/looking").json() == {"dive": False}
 
 
 def test_machine_query_and_body_addresses():
