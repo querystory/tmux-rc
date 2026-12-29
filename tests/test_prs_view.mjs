@@ -12,10 +12,11 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       const response = await route.fetch(), data = await response.json();
       Object.assign(data.prs.find((p) => p.number === 377), { pane: null });
       Object.assign(data.prs.find((p) => p.number === 398), { repo: "example-org/shop-web" }); // 412's too
+      Object.assign(data.prs.find((p) => p.number === 388), { state: "call", threads: null }); // threads it can't count
       await route.fulfill({ json: data });
     }));
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
-    for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
+    for (const n of [377, 412, 81, 398, 388]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
     const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey" }; // light mode's --amber, --accent, --muted
     const tones = async (n) => (await line(n).locator(".pr-chips span").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
@@ -29,10 +30,12 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     assert.match(await what(), /to eval harness\?$/);
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-cancel");
-    // Merges of its repository, and of another; asking for a review goes to the PR's own session.
-    for (const [n, to, act] of [[412, "eval harness"], [81, "screenshot refresher"], [398, "flaky test hunter", "Ask again"]]) {
-      await line(n).getByRole("button", { name: act || "Merge" }).click();
-      assert.ok((await what()).endsWith(`to ${to}?`), await what());
+    // Merges of its repository, and of another; asking for a review or resolving threads goes to the PR's own session.
+    const said = { Merge: (url) => `merge ${url}`, "Ask again": (url) => `ask mara to review ${url} again`, "Check threads": (url) => `resolve the review threads on ${url}` };
+    for (const [n, to, act = "Merge"] of [[412, "eval harness"], [81, "screenshot refresher"], [398, "flaky test hunter", "Ask again"], [388, "terraform plan review", "Check threads"]]) {
+      await line(n).getByRole("button", { name: act }).click();
+      const url = await line(n).locator("a[href*='/pull/']").first().getAttribute("href");
+      assert.equal(await what(), `Send "${said[act](url)}" to ${to}?`);
       await page.click("#send-cancel");
     }
     assert.equal(await line(377).getByRole("button", { name: "Resume its session" }).count(), 1);
