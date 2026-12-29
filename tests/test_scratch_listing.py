@@ -375,9 +375,32 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
                                                               "mock+draft": "b", "design v2": "b",
                                                               "kit": "a"}
     # unless the one preferred (in the pane its meta.json names) named it too
-    found = agent_history.writers(scratch._MENTION, {"kit": at, "mock": at},
-                                  prefer=lambda _n, e: e["session_id"] == "w")
+    found = agent_history.writers(scratch._MENTION, {"kit": at, "mock": at}, pick=lambda _n, rs:
+                                  next((r for r in rs if r["session_id"] == "w"), rs[0]))
     assert {n: e["session_id"] for n, e in found.items()} == {"kit": "w", "mock": "a"}
+
+
+def test_of_sessions_naming_a_page_the_one_in_its_pane_wrote_it(tmp_path, monkeypatch):
+    # "w" wrote "kit" from %5; a subagent of "a", started later, only talked of it since
+    history, root = tmp_path / "agent-history", tmp_path / "s"
+    root.mkdir()
+    for sid, text, started, parent in (
+            ("w", "K=${TMUXRC_SCRATCH_DIR:-$HOME/s/scratch}/kit", "2025-11-01T10:00:00Z", None),
+            ("a", "", "2026-01-01T09:00:00Z", None),
+            ("talk", "why does /scratch/kit/ say choose a pane", "2026-01-01T10:05:00Z", "a")):
+        (tmp_path / f"{sid}.jsonl").write_text(text)
+        _entry(history / "index", "claude", sid, tmp_path / f"{sid}.jsonl", started,
+               "2026-01-01T11:00:00Z", parent)
+    _folder(root, "kit", 1767262200, {"pane": "%5"})  # 2026-01-01T10:10:00Z
+    at = {"w": "%5", "a": "%7"}
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        s: {"session_id": s, "running": {"tmux_pane": at[s]}} for s in ids})
+    monkeypatch.setattr(agent_history, "binary", lambda: "agent-history")
+    monkeypatch.setattr(scratch, "made_in", lambda *_: True)
+    states = [{"pane_id": p, "tool": "claude", "session": "s"} for p in at.values()]
+    pane_of = lambda e: e["running"]["tmux_pane"]  # noqa: E731
+    assert scratch.maker(root, "kit", states, pane_of)["pane_id"] == "%5"
+    assert json.loads((root / "kit" / "meta.json").read_text())["agent_session"] == "w"
 
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
