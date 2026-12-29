@@ -216,6 +216,10 @@ if (framed) {
   for (const a of document.querySelectorAll("article :is(.thumb, h2 a)"))
     a.onclick = (e) => { e.preventDefault(); parent.postMessage({ open: a.href, title: a.closest("article").querySelector("h2").textContent }, "*"); };
 }
+// A peer's gallery in a tab of the hub (peers.py): its maker is that machine's pane.
+const peer = location.pathname.match(/^\/scratch\/\.peer\/([^/]+)\//)?.[1];
+if (!framed && peer) for (const a of document.querySelectorAll('.where a[href^="/m/#pane="]'))
+  a.href = a.getAttribute("href").replace("#pane=", "#pane=" + peer + "%3A");
 for (const b of views) b.onclick = () => { show(b.dataset.view); try { localStorage.setItem("tmuxrc-scratch-view", b.dataset.view); } catch { /* sandboxed */ }
   if (!framed) location.replace(`#${b.dataset.view}`); // kept by the live reload
   if (framed) parent.postMessage({ view: b.dataset.view }, "*"); };
