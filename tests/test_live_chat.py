@@ -266,6 +266,8 @@ def test_gemini_wire_shapes(monkeypatch):
     assert [(c.id, c.name, c.args) for c in calls] == [("f1", "find_sessions", {"query": "x"}),
                                                        ("f2", "read_scratch", {})]
     assert seen["model"] == "gemini-3-flash-preview" and s.history[-1] is content
+    declared = {f.name: f.parameters for f in seen["tools"][0].function_declarations}
+    assert declared["read_usage"] is None  # Gemini refuses an object with no properties
     s._results([(calls[0], {"status": "ok"}), (calls[1], {"status": "ok", "pages": []})])
     parts = s.history[-1].parts  # both answers, in one user turn
     asyncio.run(s._complete(tools=False))

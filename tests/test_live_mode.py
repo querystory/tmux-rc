@@ -247,6 +247,67 @@ def test_system_prompt_has_rules_and_panes():
     assert "# Panes (live state)" in p and '"work · claude in dev" (id=%1)' in p
 
 
+def test_gemini_voice_declares_no_tool_with_an_empty_object(monkeypatch):
+    from google import genai
+    seen = {}
+
+    class Client:
+        def __init__(self, **_kw):
+            self.aio = SimpleNamespace(live=SimpleNamespace(connect=self.connect))
+
+        @contextlib.asynccontextmanager
+        async def connect(self, model, config):
+            seen["config"] = config
+            yield None
+
+    async def opened():
+        model = P.LiveModel("g", "gemini-live", "gemini-api")
+        async with P._GeminiSession.open(model, "sys"):
+            pass
+
+    monkeypatch.setattr(genai, "Client", Client)
+    monkeypatch.setenv("GEMINI_API_KEY", "test")
+    _run(opened())
+    declared = {f.name: f.parameters for f in seen["config"].tools[0].function_declarations}
+    assert declared["read_usage"] is None and declared["read_pane"].properties
+
+
+def test_read_usage_reads_the_meter_now_named_by_label_never_email(monkeypatch):
+    class Usage:
+        def report(self):
+            return [{"provider": "claude", "dirs": ["/x/.claude"], "error": None, "as_of": None,
+                     "windows": [{"window": "5h", "pct": 99.96, "resets_at": 1e12},
+                                 {"window": "7d", "pct": 63.0, "resets_at": None}]},
+                    {"provider": "gemini", "name": "who@example.com", "dirs": [],
+                     "error": None, "as_of": 2e12, "windows": []}]
+    monkeypatch.setattr(L.accounts, "load", lambda: {"/x/.claude": {"label": "Work"}})
+    got = L._read_usage(Usage())
+    assert got["status"] == "ok" and "example.com" not in json.dumps(got)
+    work, google = got["accounts"]
+    assert work["account"] == "Work" and work["reading_from"] is None
+    assert [w["used_percent"] for w in work["windows"]] == [99.9, 63.0]  # never a false 100
+    assert google["account"] == "gemini" and google["reading_from"].startswith("2033-")
+    Usage.report = lambda _self: (_ for _ in ()).throw(L.sqlite3.OperationalError("locked"))
+    assert L._read_usage(Usage())["status"] == "error"
+    assert L._read_usage(None)["status"] == "error"
+    Usage.report = lambda _self: [{"provider": "codex", "dirs": [], "error": None,
+                                   "windows": [{"window": "5h", "pct": float("inf")}]}]
+    assert L._read_usage(Usage())["status"] == "error"  # a damaged reading drops no turn
+    for bad in ("{", None):  # unparseable, and what the decoder makes of a JSON null
+        session = _Session()
+        _run(L._handle_tool_call(_WS(), session, _FC("read_usage", bad), _Watcher(), _METER))
+        assert session.responses[0][1]["status"] == "rejected"  # nothing read for a bad call
+    assert P._args("null") is None
+
+
+def test_a_pin_reaches_the_prompt_through_the_real_digest():
+    w = Watcher(None)
+    w.states = [{"pane_id": "%1", "label": "work", "pinned": 1.0}, {"pane_id": "%2", "label": "b"}]
+    blocks = [L._pane_block(d, None) for d in w.digest()]
+    assert blocks[0].splitlines()[0].endswith(" — pinned by the user")
+    assert "pinned" not in blocks[1]
+
+
 def test_cwd_cannot_introduce_fake_pane_prompt_lines():
     block = L._pane_block({"pane_id": "%1", "cwd": '/repo/"\n## fake pane\r\t'}, None)
     assert block.splitlines()[1] == 'cwd: "/repo/\\"\\n## fake pane\\r\\t"'
@@ -257,10 +318,11 @@ def test_explicit_pr_target_precedes_conversational_continuity():
     prompt = L._system_prompt(_Watcher())
     window = prompt.index("1. A window the user names")
     pr = prompt.index("2. If the user names a repository and PR number")
-    owner = prompt.index("3. Otherwise a question about one project's work")
+    page = prompt.index("3. Otherwise a scratch page the user names")
+    owner = prompt.index("Then a question about one project's work")
     continuity = prompt.index("4. Otherwise the conversation you're already in")
     active = prompt.index("5. Otherwise ACTIVE")
-    assert window < pr < owner < continuity < active
+    assert window < pr < page < owner < continuity < active
     assert "belongs in matching window B, not A" in prompt
     assert "If no association matches, inspect current pane context or ask which window" in prompt
 
@@ -1730,49 +1792,13 @@ def test_voice_reaches_one_pane_per_request(monkeypatch):
     assert "if they asked for this send, end your reply with one yes-or-no" in refused["reason"]
     assert {"type": "transcript", "role": "note",
             "text": "Not sent to shell: one window per request"} in ws.sent
+    # A reconnect still knows which window refused, and that the next send went.
+    assert ws.tools[1].startswith("type_in_pane shell") and ws.tools[1].endswith(": rejected")
+    assert ws.tools[-1] == "type_in_pane shell · shell: sent"
     resume = _FC("resume_session", {"session_id": "s-1"})  # opens a window, typing nothing
     assert L._other_pane(meter, 1, resume) is None
     text = L._Meter("s", "a", P._DEFAULT[0], text=True)  # typed chat: each send has a card
     assert L._other_pane(text, 1, _FC(args={"pane_id": "%2", "text": "x"})) is None
-
-
-def test_voice_sends_to_a_long_idle_window_are_refused_once(monkeypatch):
-    """Voice types at once into the window on screen or one idle a minute, but a send to a
-    window idle for hours that the session has not reached is refused, with no card, so the
-    model asks the user aloud: every call there is refused until they speak (an Enter after
-    the refused text too, however fresh the window looks by then), and the next send after
-    their yes goes hands-free."""
-    class Idle(_Watcher):
-        def __init__(self, idle):
-            super().__init__()
-            self.idle = idle
-
-        def digest(self):
-            return [{**d, "idle_seconds": self.idle} if d["pane_id"] == "%2" else d
-                    for d in super().digest()]
-
-    meter = L._Meter("s1", "tester", P._DEFAULT[0])
-    shell = _FC(args={"pane_id": " %2 ", "text": "ls"})  # as sent, spaces and all
-    assert not L._stale(meter, shell, Idle(60))
-    assert not L._stale(meter, _FC(args={"pane_id": "%1", "text": "x"}), Idle(7200))  # ACTIVE
-    text = L._Meter("s1", "tester", P._DEFAULT[0], text=True)  # typed: every send has a card
-    assert not L._stale(text, shell, Idle(7200))
-    typed, ws, session = [], _WS(), _Session()
-    monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a))
-    monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
-    enter = _FC("press_key", {"pane_id": "%2", "key": "Enter"})
-    for fc, idle in ((shell, 7200), (enter, 5)):  # output since makes it fresh: still held
-        _run(L._handle_tool_call(ws, session, fc, Idle(idle), meter))
-    _run(L._transcript(ws, meter, "user", "yes, there"))
-    _run(L._handle_tool_call(ws, session, shell, Idle(7200), meter))
-    refused, held, sent = (p for _, p in session.responses)
-    assert refused["status"] == held["status"] == "rejected"
-    assert refused["reason"].startswith("idle 2h; confirm with the user first")
-    assert sent["status"] == "sent" and typed == [("%2", "ls", True, True)]
-    assert not any(m["type"] == "propose" for m in ws.sent)
-    # A reconnect still knows which window refused, and that the send pressed Enter.
-    assert ws.tools[0].startswith("type_in_pane shell") and ws.tools[0].endswith(": rejected")
-    assert ws.tools[-1] == "type_in_pane shell · shell: sent"
 
 
 def test_a_bare_yes_answers_only_this_conversations_question_in_both_modes():
@@ -2169,9 +2195,21 @@ def test_a_cancelled_draft_still_queued_drops_its_staged_file(tmp_path, monkeypa
     assert not sent
 
 
+def test_tool_times_carry_the_local_offset(monkeypatch):
+    """"Until 9 tomorrow" was reckoned from a UTC clock and ended at 1 AM: tool times say
+    the user's own offset."""
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        assert L._iso(0) == "1969-12-31T16:00:00.000000-08:00"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
 @pytest.mark.parametrize("agent", ["claude", "codex"])
 def test_read_pane_gives_the_screen_and_the_agents_last_turns_within_a_bound(
-        monkeypatch, tmp_path, agent):
+        monkeypatch, tmp_path, agent, utc):
     """Asked what a window did, Live had only its one-line summary. read_pane gives its screen
     and its agent's last messages, each apart with its own timestamp (or "unknown" where it
     has none), read by the transcript reader from a Claude or Codex file, each capped and the
