@@ -6,6 +6,7 @@ import fcntl
 import io
 import json
 import os
+import re
 import time
 from datetime import datetime
 
@@ -23,7 +24,7 @@ SAMPLE = {
     "decisions": [
         {"id": "fix", "move": "Merge the date fix", "note": "Approved. It frees two branches.",
          "question": "Merge the due date fix?", "advice": "Do this first. I'd merge it.",
-         "panes": ["%1"], "asked": {"%1": 'Merge "#12"?'},
+         "panes": ["%1", "%3"], "asked": {"%1": 'Merge "#12"?'},
          "facts": [["The fix", "Loans made on the 31st no longer fall due a day late."],
                    ["After that", "The reminder mail and the kiosk can run their tests."]],
          "progress": [{"label": "loans corrected", "count": 11, "kind": "done"},
@@ -188,7 +189,15 @@ def test_nothing_from_an_agent_or_a_diff_becomes_markup(sample, monkeypatch):
     assert page.count("<script") == page.count("</script>") == 3  # the page's own
     assert 'data-asked="Merge &quot;#12&quot;?"' in page
     assert "could not be read from GitHub" in page
+    assert re.findall(r'class="btn alt snz" data-pane="([^"]+)"', page) == ["%1", "%2"]
 
+
+def test_a_waiting_pane_only_a_button_targets_gets_a_snooze(sample, monkeypatch):
+    # The app counts every button's pane toward Snoozed, so each needs a way to snooze it.
+    monkeypatch.setattr(help_page, "run_gh", gh)
+    sample["decisions"][1]["buttons"][0]["pane"] = "%1"
+    page = draw(sample)
+    assert re.findall(r'class="btn alt snz" data-pane="([^"]+)"', page) == ["%1", "%2", "%1"]
 
 def test_names_that_lead_nowhere_are_listed(sample):
     sample["stuck"][0].update(after=["fxi"], gives=["lat"])
@@ -219,6 +228,9 @@ def test_a_question_that_moved_on_is_sent_back(sample):
     assert "decision labels: %2 asks 'Which covers?' now" in said
     sample["decisions"][0].update(panes=["%3"], asked={"%3": "Rebase first?"})
     assert "decision fix: %3 asks nothing now" in "\n".join(wrong(sample))  # answered meanwhile
+
+    sample["decisions"][0]["buttons"][0]["pane"] = "%2"  # a Snooze for a question it never read
+    assert "decision fix: %2 asks 'Which covers?' now" in "\n".join(wrong(sample))
 
 
 def test_a_menu_gets_no_typed_line(sample, monkeypatch):
