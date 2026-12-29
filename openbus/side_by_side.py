@@ -876,9 +876,9 @@ def owners(states: list[dict], pane: str | None = None):
         if dead(at):  # asked first: most are, and need no scan
             return True
         if sid not in live:  # resolve's scan where it saw this session run; else in its
-            # account, and resolve's word again if that fails: a known stop is not forgotten
-            live[sid] = (known if (known or {}).get("running")
-                         else agent_history.get(sid) or known or {})
+            # account, if that can tell: a scan that failed forgets no known stop
+            now = {} if (known or {}).get("running") else agent_history.get(sid) or {}
+            live[sid] = now if now and not now.get("running_unknown") else known or now
         return _left(live[sid], at, birth)
 
     def look(page: dict) -> dict | None:

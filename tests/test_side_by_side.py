@@ -286,9 +286,10 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
     assert sbs.owners(states)({**pages[0], "session_id": "conv", "writer": {
         "running": {"pid": 0}}}) and asked == [f"dead {e['pane']}"]
     # which found it stopped: still so when the scan in its account fails
-    monkeypatch.setattr(sbs.agent_history, "get", lambda _sid: None)
-    assert not sbs.owners(states)({**pages[0], "session_id": "conv",
-                                   "writer": {"harness": "claude"}})
+    for failed in (None, {"running_unknown": True}):
+        monkeypatch.setattr(sbs.agent_history, "get", lambda _sid, failed=failed: failed)
+        assert not sbs.owners(states)({**pages[0], "session_id": "conv",
+                                       "writer": {"harness": "claude"}})
     asked.clear()
     monkeypatch.setattr(sbs.agent_history, "get", lambda sid: asked.append(f"live {sid}"))
     assert not sbs.owners([])(pages[0])
