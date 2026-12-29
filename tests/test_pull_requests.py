@@ -656,14 +656,19 @@ def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_s
     assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
     assert (card["approved"], unchecked["approved"]) == ({"bo": False, "cy": True}, {"bo": None})
     assert unchecked["why"] == "bo approved, version unchecked"  # as its tag says
+    clones = world.board.clones
+    clones.stale = lambda: {REPO: 0}  # out of reach: a push since may be missing from the clone
+    assert world.look()[1]["approved"] == {"bo": None, "cy": None}
+    clones.stale = dict
     real = pr_git.git  # its history can't be read: cy's old approval is no more current for that
     monkeypatch.setattr(pr_git, "git",
                         lambda at, *a, **k: None if a[0] == "log" else real(at, *a, **k))
-    world.board.clones._facts.clear()
+    clones._facts.clear()
     assert world.look()[1]["approved"] == {"bo": None, "cy": None}
-    del world.board.clones.stale  # out of reach: a push since may be missing from the clone
-    card = next(p for p in world.client.get("/api/prs").json()["prs"] if p["number"] == 1)
-    assert card["approved"] == {"bo": None, "cy": None}
+    monkeypatch.setattr(pr_git, "git", real)  # read again once it can be, a while on
+    assert world.look()[1]["approved"] == {"bo": None, "cy": None}
+    clones._measured = dict.fromkeys(clones._measured, 0.0)
+    assert world.look()[1]["approved"] == {"bo": False, "cy": True}
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):

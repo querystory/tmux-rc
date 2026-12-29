@@ -28,6 +28,7 @@ FLAGS = {"Prompt changed": lambda p: kind(p) == "code" and "prompt" in p.rpartit
 SIDES = ("base", "head", "diff")  # CI's folders of a PR's screenshots
 FETCH = 300  # seconds between two fetches of one clone, while the page is open
 SOON = 60  # and of one with a merge sent and not landed yet, to see it land
+UNREAD = 600  # seconds before a branch whose history couldn't be read is measured again
 
 
 def kind(path: str) -> str:
@@ -79,6 +80,7 @@ class Clones:
         self._pulls: dict[str, dict[int, str]] = {}  # repository -> {PR: its head commit}
         self._asked: dict[str, set[int]] = {}  # a clone's git dir -> the PRs whose heads it fetched
         self._facts: dict[tuple[str, str, str], dict] = {}
+        self._measured: dict[tuple[str, str, str], float] = {}  # when each of _facts was
         self._landed: dict[tuple, bool] = {}
 
     def find(self, rows: list[dict], repos: set[str]) -> None:
@@ -184,8 +186,10 @@ class Clones:
         ours, head = heads.get(base), (self._pulls.get(repo) or {}).get(number)
         if not (ours and head):
             return None
-        if (key := (repo, ours, head)) not in self._facts:
+        if (key := (repo, ours, head)) not in self._facts or (
+                self._facts[key]["own"] is None and time.time() - self._measured[key] > UNREAD):
             self._facts[key] = self._measure(self._at[repo], ours, head)
+            self._measured[key] = time.time()
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
 
