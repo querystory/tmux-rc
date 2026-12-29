@@ -974,15 +974,15 @@ addEventListener("message", (e) => {
 });
 // The gallery's Archive, Restore, Delete, Publish and Unpublish, which its sandbox can't: Delete (only ever from
 // the archive) asks first, here where no page can click it; Archive offers an Undo.
-async function scratchAct(action, names, machine = "") {
-  const what = (n) => (n === 1 ? "1 page" : `${n} pages`), frame = scratchFrame; // the gallery that asked, and no other
+async function scratchAct(action, names, machine = "", frame = scratchFrame) { // frame: the gallery that asked, and no other
+  const what = (n) => (n === 1 ? "1 page" : `${n} pages`);
   const idle = () => frame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
   try { ({ done } = await post(onMachine("/api/scratch", machine), { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   frame.contentWindow?.postMessage({ reload: true }, "*");
   notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
-    action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done, machine)] : null);
+    action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done, machine, frame)] : null);
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
 let scratchFrom = null;
@@ -994,10 +994,10 @@ function scratchPage() {
   if (!keys.includes(scratchFrom ? machineOf(scratchFrom) : scratchOn)) { scratchOn = ""; scratchFrom = null; } // gone: this machine's again
   const on = scratchFrom ? machineOf(scratchFrom) : scratchOn, at = on ? `${PEER_SCRATCH}${encodeURIComponent(on)}/` : "/scratch/"; // a peer pane's pages are its machine's
   const src = scratchFrom ? `${at}?pane=${encodeURIComponent(scratchFrom.slice(on && on.length + 1))}` : at;
-  if (scratchFrame.machine !== on) scratchFrame = galleryFrame(on);
+  if (scratchFrame.machine !== on) { const was = scratchFrame; scratchFrame = galleryFrame(on); was.replaceWith(scratchFrame); } // the header, its picker focused, stays
   if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
   const head = cardView("Scratch", scratchFrame) && $("dash-page").firstChild, names = online.map((m) => m.name).join("\n");
-  if (scratchMachines.dataset.names !== names) scratchMachines.replaceChildren(...online.map((m, i) => new Option(m.name, keys[i])));
+  if (scratchMachines.dataset.names !== names) scratchMachines.replaceChildren(...online.map((m, i) => new Option(i ? m.name : `${m.name} (this machine)`, keys[i])));
   scratchMachines.dataset.names = names; scratchMachines.value = on; scratchMachines.hidden = online.length < 2;
   if (scratchMachines.parentNode !== head) head.append(scratchMachines); // once per header: a repaint keeps its focus
   return scratchFrame;
