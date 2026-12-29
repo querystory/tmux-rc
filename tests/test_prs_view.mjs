@@ -48,9 +48,9 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     const sent = [];
     const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, async (p) => {
       p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData(), r.headers()["content-type"]]));
-      await p.route(/\/api\/prs(\?|$)/, async (route) => { // #413 Ready with a thread open: Merge anyway sends the same plain merge
+      await p.route(/\/api\/prs(\?|$)/, async (route) => { // #413 Ready, its qs-review a commit behind: Merge anyway sends the same plain merge
         const response = await route.fetch(), json = await response.json();
-        for (const pr of json.prs || []) if (pr.number === 413) pr.threads = 1;
+        for (const pr of json.prs || []) if (pr.number === 413) pr.review = { ...pr.review, qs: { ...pr.review.qs, behind: 1 } };
         await route.fulfill({ response, json });
       });
     });
@@ -71,6 +71,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     await bar.locator("[data-pick=merge]").click();
     const groups = await page.locator(".pr-confirm section").evaluateAll((all) => all.map((s) => [s.querySelector("h3").textContent, [...s.querySelectorAll("p")].map((p) => p.textContent.match(/#\d+/)[0]).sort()]));
     assert.deepEqual(groups.toSorted(), [["e2e triage", ["#412"]], ["refunds", ["#413", "#414"]]].toSorted()); // #413 and #414 are both refunds'
+    assert.equal(await page.locator(".pr-confirm p", { hasText: "#413" }).locator(".pr-held").textContent(), "· qs-review clean, but hasn't seen the latest commit");
     assert.equal(await page.textContent(".pr-confirm [data-pick=go]"), "Merge 3 anyway");
     await page.click(".pr-confirm [data-pick=go]");
     await page.waitForFunction(() => document.querySelectorAll(".pr-picked").length === 0);
@@ -391,8 +392,8 @@ test("with anything outstanding, Merge anyway lists it above and sends a plain m
     await line.getByRole("button", { name: "Merge anyway" }).click();
     const link = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.find((p) => p.number === 409).url;
     const text = async ([, body, type]) => (await new Response(body, { headers: { "content-type": type } }).formData()).getAll("text");
-    const preview = async () => (await page.textContent("#send-what")).split('" to ')[0]; // just the merge, nothing after it
-    assert.equal(await preview(), `Send "merge ${link}`);
+    const preview = () => page.textContent("#send-what");
+    assert.equal(await preview(), `Send "merge ${link}" to e2e triage?`);
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.deepEqual(sent, []); // nothing goes before the sheet's Send
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
@@ -408,7 +409,7 @@ test("with anything outstanding, Merge anyway lists it above and sends a plain m
     assert.ok(!await page.isVisible("#send-go") && sent.length === 1); // and drafts nothing
     await entry.locator(".pr-body > .pr-checks.out + .pr-acts .pr-anyway").click(); // then the button is under it, not atop
     assert.equal(await entry.locator(".pr-from button").count(), 0);
-    assert.equal(await preview(), `Send "merge ${link}`);
+    assert.equal(await preview(), `Send "merge ${link}" to api contract diff?`);
     await page.waitForFunction(() => !document.querySelector("#send-go").disabled);
     await page.click("#send-go");
     for (let i = 0; i < 50 && sent.length < 2; i++) await page.waitForTimeout(100);
