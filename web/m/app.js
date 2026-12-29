@@ -946,6 +946,7 @@ let scratchView = stored("tmuxrc-scratch-view", "grid");
 // The open viewer's page hears the theme too: a Markdown page follows it (scratch_markdown.html).
 const tellScratch = () => [scratchFrame, viewer.querySelector("iframe")].forEach((f) => f?.contentWindow?.postMessage({ tellsUpdates: true, view: scratchView, light: document.documentElement.classList.contains("light") }, "*")); // their origin is opaque
 scratchFrame.addEventListener("load", tellScratch);
+scratchFrame.addEventListener("load", () => { scratchFrame.machine = machineAt(scratchFrame.at); }); // its document's, which a switch replaces only now
 // Only the gallery is heard: it opens a pane, keeps its view, or opens one of its pages, a path
 // under /scratch/ here and nothing else (url-state.js). A page the viewer shows (a page still
 // in progress links the pane making it) may open a pane, with a draft for its composer, and nothing else: its origin is opaque,
@@ -962,7 +963,7 @@ addEventListener("message", (e) => {
   if (typeof e.data?.hash === "string" && e.source === shown?.contentWindow) shown.hash = e.data.hash; // and what it gives back
   if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
   // A peer's page names its own machine's panes.
-  const from = [scratchFrame, shown].find((f) => f?.contentWindow === e.source), on = from && machineAt(from === scratchFrame ? from.src : $("viewer-out").href), its = on ? `${on}:${pane}` : pane;
+  const from = [scratchFrame, shown].find((f) => f?.contentWindow === e.source), on = from && (from === scratchFrame ? from.machine : viewedMachine()), its = on ? `${on}:${pane}` : pane;
   if (intent) return from === shown && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent({ ...e.data, pane: its }, panes));
   if (/^([\w-]+:)?%\d+$/.test(pane) && from) navigate(its, "summary", { draft: offered });
   if (from !== scratchFrame) return;
@@ -984,20 +985,22 @@ async function scratchAct(action, names, machine = "") {
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
 let scratchFrom = null;
-// The machine whose Scratch it shows ("" this one), picked in its header once a peer answers.
+// The machine whose Scratch it shows ("" this one), picked in its header while a peer answers.
 let scratchOn = "";
-const scratchMachines = Object.assign(document.createElement("span"), { className: "seg", ariaLabel: "Machine" });
-scratchMachines.setAttribute("role", "group");
-scratchMachines.onclick = (e) => { const b = e.target.closest("button"); if (b) { scratchOn = b.value; scratchFrom = null; scratchPage(); } };
+const scratchMachines = Object.assign(document.createElement("select"), { ariaLabel: "Machine", onchange: () => { scratchOn = scratchMachines.value; scratchFrom = null; scratchPage(); } });
 function scratchPage() {
+  const online = machines.filter((m) => m.online), key = (m, i) => (i ? m.name : "");
+  if (!online.some((m, i) => i && m.name === scratchOn)) scratchOn = ""; // gone: this machine's again
   const on = scratchFrom ? machineOf(scratchFrom) : scratchOn, at = on ? `${PEER_SCRATCH}${encodeURIComponent(on)}/` : "/scratch/"; // a peer pane's pages are its machine's
   const src = scratchFrom ? `${at}?pane=${encodeURIComponent(scratchFrom.slice(on && on.length + 1))}` : at;
-  if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
-  cardView("Scratch", scratchFrame);
-  const online = machines.filter((m) => m.online), key = (m, i) => (i ? m.name : "");
-  html(scratchMachines, online.map((m, i) => `<button type="button" value="${esc(key(m, i))}" aria-pressed="${key(m, i) === on}">${esc(m.name)}</button>`).join(""));
-  scratchMachines.hidden = online.length < 2;
-  $("dash-page").firstChild.append(scratchMachines);
+  // A loaded gallery is replaced, not navigated: Back leaves Scratch rather than stepping through its frame.
+  if (!scratchFrame.isConnected) scratchFrame.src = src; // loads as it is shown
+  else if (scratchFrame.at !== src) scratchFrame.contentWindow.location.replace(new URL(src, location.href));
+  scratchFrame.at = src;
+  const head = cardView("Scratch", scratchFrame) && $("dash-page").firstChild, names = online.map((m, i) => `${key(m, i)}\n${m.name}`).join("\n");
+  if (scratchMachines.dataset.names !== names) scratchMachines.replaceChildren(...online.map((m, i) => new Option(m.name, key(m, i))));
+  scratchMachines.dataset.names = names; scratchMachines.value = on; scratchMachines.hidden = online.length < 2;
+  if (scratchMachines.parentNode !== head) head.append(scratchMachines); // once per header: a repaint keeps its focus
   return scratchFrame;
 }
 // A gallery page, full screen over the app in a frame of its own (sandboxed by the daemon's CSP
@@ -3597,7 +3600,7 @@ function scratchNews(news = []) {
   const fresh = newsAt === null ? [] : news.filter((n) => n.at > newsAt);
   newsAt = Math.max(newsAt ?? 0, ...news.map((n) => n.at));
   const one = fresh.length === 1 && fresh[0]; // several at once: one notice, the gallery to open
-  const gallery = () => { viewer.close(); scratchFrom = null; openLink("#view=scratch"); }; // all of it, out of any page
+  const gallery = () => { viewer.close(); scratchFrom = null; scratchOn = ""; openLink("#view=scratch"); }; // all of this machine's, out of any page
   const open = one ? [() => openLink(one.url), parseHash(new URL(one.url, location.href).hash).open] : [gallery, "#view=scratch"];
   if (fresh.length) { notice(one ? one.title : `Ready: ${fresh.length} pages`, 10000, ["Open", ...open]); openRecent(); }
 }
