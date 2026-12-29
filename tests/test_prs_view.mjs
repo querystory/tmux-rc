@@ -143,7 +143,7 @@ test("each line says under its title what it changes, on a phone and wide", { sk
       assert.ok(said.y >= title.y + title.height - 1 && Math.abs(said.x - title.x) < 2, JSON.stringify([size, title, said]));
       const other = page.locator(".prs-view .pr-entry", { hasText: "#412" }).first();
       await other.locator("[data-pr-open]").click();
-      assert.match(await other.locator(".pr-checks").textContent(), /Not approved/); // and an opened line says who approved it, or that nobody has
+      assert.match(await other.locator(".pr-checks").textContent(), /No approval recorded/); // and an opened line says who approved it, or that nobody has
       await page.close();
     }
   } finally { await demo.close(); }

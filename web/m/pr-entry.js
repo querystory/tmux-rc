@@ -31,7 +31,7 @@ const approvals = ({ approved = {} }) => Object.entries(approved).map(([who, old
 const approval = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([older, say]) => {
   const who = Object.keys(approved).filter((w) => String(approved[w]) === older);
   return who.length ? [say(who.join(", "))] : [];
-}).join(" · ") || "Not approved";
+}).join(" · ") || "No approval recorded"; // the review export may lag GitHub's word
 export const chips = (p) => [...approvals(p), ...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
 // How little it touches.
 export function footprint({ files, areas }) {
@@ -53,7 +53,7 @@ export function plainPr({ href, text, state }, change, diffs) {
 // nothing of it. The export counts open threads but names only the latest qs-review round's
 // findings, and has no CI.
 const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
-export function outstanding({ state, why, threads, review, changes = [], approved }, words = {}) {
+export function outstanding({ state, why, threads, review, changes = [], approved = {} }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
   const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
@@ -68,7 +68,7 @@ export function outstanding({ state, why, threads, review, changes = [], approve
   // the approval line, which knows each approval's version, says who approved): then that line is outstanding.
   const said = lines.find(([, line]) => line.toLowerCase() === why.toLowerCase());
   if (said) said[0] ||= state !== "ready";
-  return why.startsWith("approved by ") || said ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
+  return (why.startsWith("approved by ") && Object.keys(approved).length) || said ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
 function checks(p, words) {
@@ -76,7 +76,7 @@ function checks(p, words) {
   if (!lines) return "";
   const finding = (f) => `<details class="pr-finding${f.level === "P3" ? " minor" : ""}" data-k="${esc(f.url)}"><summary><b>${esc(f.level)}</b> ${esc(f.title)}</summary><p>${esc(f.text)}</p><p class="muted">${esc(f.path)} · <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">the thread on GitHub</a></p></details>`;
   const found = (p.review.qs?.findings || []).map(finding).join(""); // under its round's line; a clean one is one line
-  return issues(p, words).length ? `<div class="pr-checks out">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${said.startsWith("qs-review") ? found : ""}`).join("")}</div>`
+  return issues(p, words).length ? `<div class="pr-checks out">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${/^qs-review[ ']/.test(said) ? found : ""}`).join("")}</div>`
     : `<div class="pr-checks"><p class="muted">${esc(lines.map(([, said]) => said).join(" · "))}</p>${found}</div>`;
 }
 
