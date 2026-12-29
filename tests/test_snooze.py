@@ -692,8 +692,9 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     show(40, options=["Yes", "No", "Later"])  # new choices, the waiting clock unmoved
     card = w.states[0]
     for drawn in ({"activity": "unknown", "parse_ok": False},  # an unread screen
-                  {"activity": "running", "unconfirmed": {"prompt": "Next?"}}):  # a flicker
-        w._publish_states([{**w.states[0], **drawn}], record_history=False)
+                  {"activity": "running", "unconfirmed": {"prompt": "Next?"}},  # a flicker
+                  {"activity": "running", "unconfirmed": None}):  # one with no question
+        w._publish_states([{**card, **drawn}], record_history=False)
     w._publish_states([card], record_history=False)
     w._state["%4"] = {**card, "question": {"prompt": "Cached?"}}  # a read not yet published
     w.drop_question("%4", "Cached?")  # answered: only that read's question is taken off

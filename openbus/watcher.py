@@ -1004,7 +1004,7 @@ class Watcher:
         # exhausts its parse retries retires unread with `parse_ok=False`.
         read = (s.get("parsed_at") and s.get("parse_ok") is not False
                 and self._parse_valid.get(pid, True))
-        if read and s.get("activity") != "unknown" and not s.get("unconfirmed"):
+        if read and s.get("activity") != "unknown" and "unconfirmed" not in s:
             self._track_ask_locked(pid, s, now)
         if read and (held := self._held_snooze_locked(pid)):
             if pid not in self._snoozes:
