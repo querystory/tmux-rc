@@ -32,8 +32,8 @@ const fetchRange = (days, g) => fetch(`/api/history-graph?days=${DAYS[days]}`, {
     const data = JSON.parse(text), n = data?.sessions?.length;
     const index = i => Number.isInteger(i) && i >= 0 && i < n; // what the renderer reads, checked before it replaces a good answer
     if (![data?.sessions, data?.links].every(Array.isArray) || !data.links.every(l => l.length === 2 && l.every(index))
-      || !data.sessions.every(s => [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string'
-        && ['tool', 'account', 'account_dir', 'repo', 'branch'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.cost === undefined || Number.isFinite(s.cost) && s.cost >= 0) && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
+      || !data.sessions.every(s => [s.size, s.runs, s.last].every(Number.isFinite) && s.size >= 0 && s.runs >= 1 && typeof s.title === 'string' && typeof s.repo === 'string'
+        && ['tool', 'account', 'account_dir', 'branch'].every(f => s[f] === undefined || typeof s[f] === 'string') && (s.cost === undefined || Number.isFinite(s.cost) && s.cost >= 0) && (s.parent === -1 || index(s.parent)))) throw new Error('not History');
     return Object.assign(g, { data, text });
   })
   .catch(() => false) // offline, an error, or a page that is not History's (a login, say)

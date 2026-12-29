@@ -85,14 +85,14 @@ test("a repository named Other shares Other's one bucket, drawn last", async () 
 
 test("a malformed refresh keeps the last good chart and offers Try again", async () => {
   const { load, retry, retryButton } = await import("../web/m/history-graph.js");
-  const good = { areas, sessions: [{ ...sessions[0], parent: -1 }], links: [] };
+  const good = { sessions: [{ ...sessions[0], repo: "widgets", parent: -1 }], links: [] };
   let body = JSON.stringify(good);
   globalThis.fetch = async () => ({ ok: true, text: async () => body });
   const landed = () => new Promise((resolve) => load("3d", resolve));
   await landed();
   const kept = load("3d", () => {});
   assert.equal(kept.sessions.length, 1);
-  for (const bad of [{ repo: 12 }, { branch: 7 }, { account_dir: 3 }, { size: -1 }, { tool: {} }]) {
+  for (const bad of [{ repo: 12 }, { repo: undefined }, { branch: 7 }, { account_dir: 3 }, { size: -1 }, { tool: {} }]) {
     body = JSON.stringify({ ...good, sessions: [{ ...good.sessions[0], ...bad }] });
     retry("3d");
     await landed();
@@ -151,7 +151,8 @@ test("accounts that read alike once cut keep the part that tells them apart, nev
     assert.ok(first.every((t) => t.replace("…", "").length > 1 && !/ \d$/.test(t)), `bare cut or numbered: ${first}`);
   }
   // One account in two boxes (yours and your agents') keeps its name on its line.
-  const two = sessions.map((s, i) => ({ ...s, account: i % 3 ? "codex-production" : "codex-staging", account_dir: i % 3 ? "p" : "s" }));
+  const two = sessions.map((s, i) => ({ ...s, account: i % 2 ? "codex-production" : "codex-staging", account_dir: i % 2 ? "p" : "s" }));
   const lines = [...layout({ areas, sessions: two, links: [] }, 358, 1e4, 18, 30, ["who", "account"]).svg.matchAll(/font-size="12" font-weight="600">([^<]+)</g)].map((m) => m[1]);
-  assert.ok(lines.length && lines.every((t) => t.replace("…", "").length > 1), `bare cuts: ${lines}`);
+  assert.equal(lines.length, 4, `each account in both boxes: ${lines}`);
+  assert.ok(lines.every((t) => t.replace("…", "").length > 1), `bare cuts: ${lines}`);
 });

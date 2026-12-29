@@ -184,7 +184,8 @@ view that is opened now and then.
 
 The card and the view switch between two modes. Live is the panes open now; History is your
 agent sessions of the last days. Either can be drawn as the radial above or as the sessions
-picture: you and your agents in boxes on top, a circle per session packed with its group's.
+picture: you and your agents in boxes on top, a circle per session packed with its group's
+(a branch's headless runs share one, below).
 Live starts as the radial and
 History as the picture, because each reads best that way at its usual size, but the range
 menu's "Draw as" group switches either. The style lives in that menu, not a row of its own,
