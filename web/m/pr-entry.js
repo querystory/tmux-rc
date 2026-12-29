@@ -26,6 +26,11 @@ const TONE = { Simpler: "good", "AI cost down": "good", Faster: "good", "More co
 // Who approved it, a tag each: {login: whether a commit came after, null with no clone to tell} (pull_requests.api).
 const APPROVAL = { false: (w) => `Approved by ${w}`, true: (w) => `${w} approved an earlier version`, null: (w) => `${w} approved, version unchecked` };
 const approvals = ({ approved = {} }) => Object.entries(approved).map(([who, older]) => APPROVAL[older](who));
+// The same in one line, approvers of one version together, at the head of what is outstanding.
+const approval = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([older, say]) => {
+  const who = Object.keys(approved).filter((w) => String(approved[w]) === older);
+  return who.length ? [say(who.join(", "))] : [];
+}).join(" · ") || "Not approved";
 export const chips = (p) => [...approvals(p), ...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
 // How little it touches.
 export function footprint({ files, areas }) {
@@ -47,12 +52,12 @@ export function plainPr({ href, text, state }, change, diffs) {
 // nothing of it. The export counts open threads but names only the latest qs-review round's
 // findings, and has no CI.
 const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here (no clone)" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
-export function outstanding({ state, why, threads, review, changes = [] }, words = {}) {
+export function outstanding({ state, why, threads, review, changes = [], approved }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];
   const levels = ["P0", "P1", "P2"].map((l) => [fix.filter((f) => f.level === l).length, l]).filter(([n]) => n).map((x) => x.join(" ")).join(", ");
   const round = !qs?.fix ? "qs-review clean" : fix.length ? `qs-review found ${fix.length} to fix (${levels})` : "qs-review's latest round isn't clean";
-  const lines = [
+  const lines = [[false, approval({ approved })],
     threads === null ? [true, "Over 100 review threads; can't tell if all are resolved"] : [threads > 0, `${threads || "No"} unresolved thread${threads === 1 ? "" : "s"}`],
     ...changes.length ? [[true, `Changes requested by ${changes.join(", ")}`]] : [],
     ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
