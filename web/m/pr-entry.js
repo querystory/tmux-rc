@@ -63,8 +63,9 @@ export function outstanding({ state, why, threads, review, changes = [], approve
     ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
     [false, "CI: not in the export"]];
-  // The state's why first, unless a line below says it already (pull_requests.status words them alike).
-  return lines.some(([, line]) => line.toLowerCase() === why.toLowerCase()) ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
+  // The state's why first, unless a line below says it already (pull_requests.status words them alike;
+  // the approval line, which knows each approval's version, says who approved).
+  return why.startsWith("approved by ") || lines.some(([, line]) => line.toLowerCase() === why.toLowerCase()) ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
 function checks(p, words) {

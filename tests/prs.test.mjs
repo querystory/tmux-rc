@@ -142,7 +142,7 @@ test("what is outstanding before a merge: open threads, the latest findings by l
   const clean = { state: "ready", why: "reviewed and clean", threads: 0, review: { qs: { behind: 0, fix: false, findings: [] }, copilot: null } };
   assert.deepEqual(issues(clean), []);
   assert.deepEqual(outstanding(clean).map(([, said]) => said), ["ready: reviewed and clean", "Not approved", "No unresolved threads", "qs-review clean on the latest commit", "CI: not in the export"]);
-  assert.deepEqual(outstanding({ ...clean, why: "approved by mara", approved: { mara: false } }).slice(0, 2).map(([, said]) => said), ["Approved by mara", "No unresolved threads"]); // the why, said once
+  assert.deepEqual(outstanding({ ...clean, why: "approved by mara, ana", approved: { mara: false, ana: true } }).slice(0, 2).map(([, said]) => said), ["Approved by mara · ana approved an earlier version", "No unresolved threads"]); // who approved which version, said once
   assert.equal(outstanding({ ...clean, approved: { mara: false, ana: true, bo: false, cy: null } })[1][1], "Approved by mara, bo · ana approved an earlier version · cy approved, version unchecked");
   assert.deepEqual(issues({ ...clean, threads: null, review: { qs: null, copilot: { behind: null } } }), ["Over 100 review threads; can't tell if all are resolved", "Copilot reviewed, on a commit unknown here (no clone)"]);
   assert.deepEqual(issues({ ...pr, state: "fix", why: "conflicts with main" }, { fix: "Needs a fix" }).slice(0, 2), ["Needs a fix: conflicts with main", "4 unresolved threads"]);
