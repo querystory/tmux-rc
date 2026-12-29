@@ -90,7 +90,7 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     assert.ok(await line(414).locator(".pr-chips .pr-rv").isHidden()); // and not again among the chips
     assert.ok(await line(414).locator(".pr-rvs.pr-wide").evaluate((s) => s.clientWidth > 0 && s.scrollWidth <= s.clientWidth && s.checkVisibility())); // shown, a long login wrapping whole
     assert.equal(await line(414).locator(".pr-rvs.pr-wide small").textContent(), "earlier version"); // opened, an approval of an older version says so
-    assert.equal(await line(414).locator(".pr-rvs.pr-wide [role=img]").getAttribute("aria-label"), "Approved");
+    assert.equal(await line(414).locator(".pr-rvs.pr-wide [role=img]").getAttribute("aria-label"), "Approved, earlier version");
     const notes = () => line(413).locator(".pr-rvs.pr-wide small").evaluateAll((s) => s.map((n) => n.checkVisibility() && n.textContent));
     assert.deepEqual(await notes(), [false, false]); // shut, the icons alone
     await line(413).locator("[data-pr-open]").click();
