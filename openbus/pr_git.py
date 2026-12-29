@@ -184,7 +184,8 @@ class Clones:
         ours, head = heads.get(base), (self._pulls.get(repo) or {}).get(number)
         if not (ours and head):
             return None
-        if (key := (repo, ours, head)) not in self._facts:
+        # Measured again where its history couldn't be read: that may pass.
+        if (key := (repo, ours, head)) not in self._facts or self._facts[key]["own"] is None:
             self._facts[key] = self._measure(self._at[repo], ours, head)
         # GitHub asks for no approval to merge into a branch that is no main one.
         return {**self._facts[key], "stacked": base != heads.get("HEAD", base)}
@@ -246,11 +247,12 @@ class Clones:
         mine = None if listed is None else set(listed.split())
         log = git(at, "log", "--first-parent", "--no-show-signature", "--format=%ct %T %P",
                   f"{base}..{head}")  # a signature's text would break the parse
-        own = [float(stamp) for stamp, tree, *parents in map(str.split, (log or "").splitlines())
+        own = None if log is None else [  # None: unknown, so no review is taken to stand for them
+            float(stamp) for stamp, tree, *parents in map(str.split, log.splitlines())
             if len(parents) < 2 or mine is None or mine.intersection(parents[1:])
             or _own_merge(at, tree, *parents)]
         return {**changed, "head": head, "size": size, "own": own,
-                "wrote_at": max(own, default=0.0),
+                "wrote_at": None if own is None else max(own, default=0.0),
                 "flags": [flag for flag, has in FLAGS.items() if any(
                     has(path.lower()) for path, *_ in changed["files"])],
                 "areas": sorted(areas, key=areas.get, reverse=True),

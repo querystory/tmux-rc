@@ -19,7 +19,7 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
     const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey" }; // light mode's --amber, --accent, --muted
     const tones = async (n) => (await line(n).locator(".pr-chips span").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
-    assert.deepEqual([await tones(412), await tones(388), (await tones(377))[0]], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"], "green Approved by mara"]); // orange only for a downside
+    assert.deepEqual([await tones(412), await tones(388), (await tones(377))[0]], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"], "grey Approved by mara"]); // orange only for a downside; an approval, unproven for the last commit, is no good news
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
