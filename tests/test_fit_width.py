@@ -146,6 +146,10 @@ def test_a_terminal_attaching_gets_the_window_back(pane, session, monkeypatch):
         m.setattr(fit, "view", lambda *a: pytest.fail("viewed"))
         fit.release_attached(T.list_panes())
     assert size(pane) == "60x50 60"
+    with monkeypatch.context() as m:  # the server exits after the watcher listed its panes
+        listed = T.list_panes()
+        m.setattr(fit, "_run", lambda args: T._run(["-L", "tmuxrc-no-such-server", *args]))
+        fit.release_attached(listed)
     with attached(session):
         fit.release_attached(T.list_panes())
         assert restored(pane)

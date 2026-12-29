@@ -136,6 +136,7 @@ def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
         saved = next(json.loads(p) for s, _, p in rows(history) if s == R.identity())
         assert sorted(s["name"] for s in saved["sessions"]) == sorted(sessions)
         stop()
+    before_this_release("older", now=500)
     before_this_release("old", "_tmux-ide-chrome", now=1000)
     before_this_release("_tmux-ide-chrome", now=1500)  # newer, and only tmux-ide's
     server()  # a replacement: the user closes their session while tmux-ide keeps it up
@@ -155,7 +156,7 @@ def test_a_server_with_only_tmux_ides_sessions_offers_nothing_and_hides_nothing(
     found = R.candidate(history)  # the real loss, not hidden, and tmux-ide's never rebuilt
     assert [s["name"] for s in found["sessions"]] == ["old"] and len(found["windows"]) == 1
     assert R.consume(history, R.candidate(history)["server"], "dismissed")
-    assert R.candidate(history) is None  # and the empty one is never offered
+    assert R.candidate(history) is None  # neither the empty one nor the older loss
 
 
 def test_grouped_and_linked_windows_are_recorded_once(server, tmp_path):

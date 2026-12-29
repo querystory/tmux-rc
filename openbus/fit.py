@@ -153,8 +153,11 @@ def release_attached(panes: list[tmux.Pane]) -> None:
     fitted = {p.id for p in panes if p.fit and not p.fit.endswith("!")}
     if not fitted:
         return
-    lines = _run(["list-clients", "-F", f"c{_CLIENT}", ";",
-                  "list-panes", "-a", "-F", "p#{pane_id} #{session_name}"]).splitlines()
+    try:
+        lines = _run(["list-clients", "-F", f"c{_CLIENT}", ";",
+                      "list-panes", "-a", "-F", "p#{pane_id} #{session_name}"]).splitlines()
+    except subprocess.CalledProcessError:  # the server is gone: the refresh goes on without us
+        return
     in_use = _in_use(",".join(line[1:] for line in lines if line.startswith("c")))
     rows = (line[1:].partition(" ") for line in lines if line.startswith("p"))
     for pane_id in {pane_id for pane_id, _, session in rows
