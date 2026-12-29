@@ -55,7 +55,7 @@ NAME = "@tmuxrc-name"
 # #{session_attached}: that counts ignore-size clients too, which size nothing and are no
 # one at a terminal, such as tmux-rc's own watchers (control_client) and other tools' viewers.
 TERMINALS = ("#{L:#{?#{&&:#{==:#{client_session},#{session_name}},"
-             "#{!:#{m:*ignore-size*,#{client_flags}}}},1,}}")
+             "#{==:#{m:*ignore-size*,#{client_flags}},0}},1,}}")  # tmux 3.4 has no #{!:}
 # Format string for `list-panes -F`. Fields are tab-separated so pane titles /
 # commands containing spaces don't break parsing.
 # FLY002 is suppressed below: keep fields individually searchable and ordered to
