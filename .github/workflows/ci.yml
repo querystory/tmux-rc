@@ -47,7 +47,11 @@ jobs:
   # The suite is split round robin across parallel jobs (TEST_SHARD, tests/conftest.py), each
   # running about a quarter of the tests: one job running them all set CI's wall time.
   pytest:
-    runs-on: ubuntu-latest
+    # The repository variable TEST_RUNNER picks a faster runner for the suite, which is
+    # CPU-bound under xdist, e.g. blacksmith-4vcpu-ubuntu-2404 once the Blacksmith app is on
+    # the org. Wherever it is unset, as in a fork by default, the jobs run on GitHub's free
+    # runner. The other jobs are short.
+    runs-on: ${{ vars.TEST_RUNNER || 'ubuntu-latest' }}
     strategy:
       fail-fast: false
       matrix:
