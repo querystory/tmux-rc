@@ -266,6 +266,8 @@ def test_gemini_wire_shapes(monkeypatch):
     assert [(c.id, c.name, c.args) for c in calls] == [("f1", "find_sessions", {"query": "x"}),
                                                        ("f2", "read_scratch", {})]
     assert seen["model"] == "gemini-3-flash-preview" and s.history[-1] is content
+    declared = {f.name: f.parameters for f in seen["tools"][0].function_declarations}
+    assert declared["read_usage"] is None  # Gemini refuses an object with no properties
     s._results([(calls[0], {"status": "ok"}), (calls[1], {"status": "ok", "pages": []})])
     parts = s.history[-1].parts  # both answers, in one user turn
     asyncio.run(s._complete(tools=False))
@@ -378,24 +380,52 @@ def test_a_reconnect_restores_the_screen_transcript_as_quoted_context(monkeypatc
     they see: "yes" must reach the model with the question it answers, as text that carries
     no call, result or approval, and the card says the context was restored."""
     s = _Fake([_type("yes"), ("Sent yes to work.", [])])
-    kept = s.restore([{"role": "user", "text": "which session had the oom?"},
-                      {"role": "model", "text": "The rate-limit one. Want me to reopen it?"},
-                      {"role": "approve", "text": "ok"}, "junk"])
-    assert kept == 2  # a role the client never sends, or no row at all, is dropped
+    kept = asyncio.run(s.restore([
+        {"role": "user", "text": "which session had the oom?"},
+        {"role": "model", "text": "The rate-limit one. Want me to reopen it?"},
+        {"role": "tool", "text": "read_pane work: ok"},
+        {"role": "approve", "text": "ok"}, {"role": ["user"], "text": "x"}, "junk"]))
+    assert kept == 3  # a role the client never sends, a malformed one, or no row, is dropped
     frames, _, typed = _turn(s, "yes", monkeypatch, ok=True)
     first = s.history[0][1]
     assert first.startswith("[Restored conversation]") and first.endswith("\n\nyes")
-    assert "Assistant: The rate-limit one. Want me to reopen it?" in first
+    assert 'Assistant: "The rate-limit one. Want me to reopen it?"' in first  # quoted
+    assert 'Tool call: "read_pane work: ok"' in first  # what it read, not only what it said
     card = next(f for f in frames if f["type"] == "propose")
     assert card["warn"] == C.CAUTION_RESTORED
     assert typed == [("%1", "yes", True, True)]
-    assert s.restore([{"role": "user", "text": "late"}]) == 0  # never over live history
+    late = [{"role": "user", "text": "late"}]
+    assert asyncio.run(s.restore(late)) == 0  # never over live history
 
 
 def test_restored_text_is_bounded_to_its_tail():
     s = _Fake([])
-    s.restore([{"role": "user", "text": "x" * C.RESTORED_CHARS}, {"role": "model", "text": "end?"}])
+    asyncio.run(s.restore([{"role": "user", "text": "x" * C.RESTORED_CHARS},
+                           {"role": "model", "text": "end?"}]))
     assert "(earlier turns omitted)" in s._restored and s._restored.count("x") < C.RESTORED_CHARS
+    for line in ("x", "x\n"):  # a newline quotes as two characters
+        long, _ = C.restored([{"role": "model", "text": line * C.RESTORED_CHARS + " Reopen it?"},
+                              {"role": "user", "text": "yes"}])
+        assert 'Assistant: "x' in long and 'Reopen it?"\nUser: "yes"' in long  # its recent tail
+        assert len(long) < C.RESTORED_CHARS + 400
+    alone, _ = C.restored([{"role": "user", "text": "x" * 2 * C.RESTORED_CHARS}])
+    assert '\nUser: "xxx' in alone and 'xxx"\n' in alone  # its tail, still labelled and quoted
+
+
+def test_restored_tool_lines_give_way_to_turns():
+    """Over the cap, tool lines go first: the phone still shows every turn."""
+    tools = [{"role": "tool", "text": f"read_pane work: ok {i}"} for i in range(40)]
+    text, kept = C.restored([{"role": "user", "text": "u" * (C.RESTORED_CHARS - 200)},
+                             *tools, {"role": "model", "text": "end"}])
+    assert "u" * (C.RESTORED_CHARS - 200) in text and "omitted" not in text
+    assert 'ok 39"' in text and 'ok 0"' not in text and kept < 42
+
+
+def test_restored_rows_that_exactly_fit_are_all_kept():
+    tool = {"role": "tool", "text": "read_scratch orchard-plan: ok"}
+    room = C.RESTORED_CHARS - len(C._line(tool)) - 1 - len(C._line({"role": "user", "text": ""}))
+    text, kept = C.restored([{"role": "user", "text": "u" * room}, tool])
+    assert kept == 2 and "orchard-plan" in text
 
 
 def test_a_bare_yes_is_the_chat_models_call_and_still_carded(monkeypatch):
