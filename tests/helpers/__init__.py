@@ -97,7 +97,8 @@ def admit(middleware, headers, **scope):
 def fleet_with(handler, url="http://lab.test:18030"):
     """A fleet of one machine, lab, whose every request `handler` answers."""
     fleet = peers.Fleet(peers.parse(f"lab={url}"))
-    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(handler),
+                                     cookies=fleet.client.cookies.jar)  # its cookie policy
     return fleet
 
 

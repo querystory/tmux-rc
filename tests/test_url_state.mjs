@@ -156,7 +156,7 @@ test("the gallery opens only a Scratch page on the app's own origin", () => {
   assert.deepEqual(scratchWhere("/scratch/.peer/lab/.archive/notes/"), { machine: "lab", path: "/scratch/.archive/notes/" });
   assert.deepEqual(scratchWhere("/scratch/notes/"), { machine: "", path: "/scratch/notes/" });
   assert.equal(scratchWhere(new URL(scratchUrl("https://lab.example/scratch/x/", base, [{ name: "láb", scratch: "https://lab.example/scratch/" }])).pathname).machine, "láb");
-  for (const href of ["https://lab.example/scratch", "https://lab.example/m/", "https://lab.example/scratch/..%2fm/", "https://evil.example/scratch/x/"])
+  for (const href of ["https://lab.example/scratch", "/scratch/.peer//notes/", "https://lab.example/m/", "https://lab.example/scratch/..%2fm/", "https://evil.example/scratch/x/"])
     assert.equal(scratchUrl(href, base, machines), null, href);
 });
 
