@@ -10,7 +10,7 @@ import { linkGroups, askLink, askPrs } from "/pr-links.js";
 import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, loadedAssetVersion } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
-import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
+import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl, scratchWhere, PEER_SCRATCH } from "/m/url-state.js";
 import { overscroll, overscrollState, RESIST_PX, IDLE_MS } from "/m/overscroll.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { liveLists } from "/m/live-lists.js";
@@ -153,9 +153,9 @@ const peerOf = (id) => machines.find((m, i) => i && m.name === machineOf(id)); /
 // A launch's grace waits out a stalled watcher: the hub's, or for a peer's pane, that peer's (awaitingLaunch).
 const staleFor = (id) => stateStale || !!peerOf(id)?.stale;
 const keyPrefix = () => panes.find((p) => p.pane_id === active)?.prefix ?? prefix; // the active pane's machine's
-// Accounts (accounts.js) and Scratch are each machine's own: a peer's pane gets neither from the hub.
+// Accounts (accounts.js) are each machine's own: a peer's pane gets none from the hub.
 const onPeer = (p) => String(p?.pane_id || "").includes(":");
-const onMachine = (url, machine) => machine ? `${url}?machine=${encodeURIComponent(machine)}` : url;
+const onMachine = (url, machine) => machine ? `${url}${url.includes("?") ? "&" : "?"}machine=${encodeURIComponent(machine)}` : url;
 const NO_TMUX = "tmux is not running on this host (it does not survive a reboot).";
 // What an empty list says was filtered: "No Personal panes are working."
 const STATE_VERB = { attention: "need you", working: "are working", blocked: "are quota blocked", snoozed: "are snoozed", finished: "just finished", stale: "are stale", idle: "are idle" };
@@ -962,28 +962,30 @@ addEventListener("message", (e) => {
   if (typeof e.data?.hash === "string" && e.source === shown?.contentWindow) shown.hash = e.data.hash; // and what it gives back
   if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
   if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
-  if (/^([\w-]+:)?%\d+$/.test(pane) && [scratchFrame, viewer.querySelector("iframe")].some((f) => f?.contentWindow === e.source)) navigate(pane, "summary", { draft: offered });
-  if (e.source !== scratchFrame.contentWindow) return;
+  const from = [scratchFrame, viewer.querySelector("iframe")].find((f) => f?.contentWindow === e.source), on = from && machineAt(from === scratchFrame ? from.src : $("viewer-out").href);
+  if (/^([\w-]+:)?%\d+$/.test(pane) && from) navigate(on ? `${on}:${pane}` : pane, "summary", { draft: offered }); // a peer's page names its own pane
+  if (from !== scratchFrame) return;
   if (["grid", "list"].includes(view)) { scratchView = view; store("tmuxrc-scratch-view", view); }
   if (href) viewScratch(href, title);
-  if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names);
+  if (["archive", "unarchive", "delete", "publish", "unpublish"].includes(scratch) && Array.isArray(names)) scratchAct(scratch, names, on);
 });
 // The gallery's Archive, Restore, Delete, Publish and Unpublish, which its sandbox can't: Delete (only ever from
 // the archive) asks first, here where no page can click it; Archive offers an Undo.
-async function scratchAct(action, names) {
+async function scratchAct(action, names, machine = "") {
   const what = (n) => (n === 1 ? "1 page" : `${n} pages`);
   const idle = () => scratchFrame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
-  try { ({ done } = await post("/api/scratch", { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
+  try { ({ done } = await post(onMachine("/api/scratch", machine), { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
   scratchFrame.contentWindow?.postMessage({ reload: true }, "*");
   notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
-    action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done)] : null);
+    action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done, machine)] : null);
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
 let scratchFrom = null;
 function scratchPage() {
-  const src = scratchFrom ? `/scratch/?pane=${encodeURIComponent(scratchFrom)}` : "/scratch/";
+  const on = machineOf(scratchFrom), at = on ? `${PEER_SCRATCH}${on}/` : "/scratch/"; // a peer pane's pages are its machine's
+  const src = scratchFrom ? `${at}?pane=${encodeURIComponent(scratchFrom.slice(on && on.length + 1))}` : at;
   if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
   return cardView("Scratch", scratchFrame);
 }
@@ -1037,9 +1039,9 @@ function paintUpdating({ version, update }) {
 }
 async function checkUpdate() {
   const turn = ++polls;
-  const frame = viewer.querySelector("iframe"), [, , top, name] = new URL($("viewer-out").href || location.href).pathname.split("/");
+  const frame = viewer.querySelector("iframe"), { machine, path } = scratchWhere(new URL($("viewer-out").href || location.href).pathname), [, , top, name] = path.split("/");
   if ((document.hidden && viewerVersion !== null) || !frame) return; // hidden: its first version only
-  const archived = top === ".archive", answer = await request(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
+  const archived = top === ".archive", answer = await request(onMachine(`/api/scratch/${archived ? name : top}/version${archived ? "?archived=1" : ""}`, machine), {}, 15000).catch(() => ({})), { version } = answer; // finding its agent can take 10s on a busy host
   if (frame !== viewer.querySelector("iframe")) return; // another page meanwhile
   if (turn < pollHeard) return; // one asked since was answered first
   pollHeard = turn;
@@ -1069,7 +1071,7 @@ function paintPublish(pub = viewerPub) {
 }
 async function viewerPublish(action, folder = viewedFolder()) {
   publishing = `${action}ing`; paintPublish();
-  try { await scratchAct(action, [folder]); } finally { publishing = ""; paintPublish(); checkUpdate(); }
+  try { await scratchAct(action, [folder], viewedMachine()); } finally { publishing = ""; paintPublish(); checkUpdate(); }
 }
 $("viewer-publish").onclick = () => viewerPublish(viewerPub.publish ? "unpublish" : "publish");
 $("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown now, not one opened before the tap
@@ -1099,14 +1101,17 @@ function viewScratch(href, title) {
 // icon is the meta.json "icon" only when the app ships that Lucide glyph: never a page's markup.
 let pins = [];
 const pinGlyph = (name) => { name = String(name || "").replace(/-(\w)/g, (_, c) => c.toUpperCase()); return Object.hasOwn(LUCIDE, name) ? name : "fileText"; };
-const viewedFolder = () => { try { return decodeURIComponent(new URL($("viewer-out").href).pathname.split("/")[2] || ""); } catch { return ""; } };
+const viewedFolder = () => { try { return decodeURIComponent(scratchWhere(new URL($("viewer-out").href).pathname).path.split("/")[2] || ""); } catch { return ""; } };
+// The machine whose Scratch a link is on ("" this one): a peer's page is asked about there (?machine=, peers.py).
+const machineAt = (href) => { try { return scratchWhere(new URL(href, location.href).pathname).machine; } catch { return ""; } };
+const viewedMachine = () => machineAt($("viewer-out").href);
 function paintPins(list) {
   pins = list;
   paintLive(() => html($("sb-pins"), list.map((p) => `<a id="pin-${esc(p.name)}" class="icon-button" href="/scratch/${esc(p.href)}" title="${esc(p.title)}" aria-label="${esc(p.title)}">${licon(pinGlyph(p.icon))}</a>`).join("")));
   html($("drawer-pins"), recentList("Pinned", list.map((p) => `<button type="button" data-via="pin-${esc(p.name)}">${licon(pinGlyph(p.icon))}<span>${esc(p.title)}</span></button>`)));
   // The viewer's Pin: for a folder of scratch (an archived page's link is under .archive/).
   const folder = viewedFolder(), on = list.some((p) => p.name === folder), full = !on && list.length >= 6;
-  $("viewer-pin").hidden = !folder || folder.startsWith(".");
+  $("viewer-pin").hidden = !folder || folder.startsWith(".") || !!viewedMachine(); // pins are this machine's
   const get = new URL($("viewer-out").href || location.href); get.searchParams.set("download", 1);
   Object.assign($("viewer-get"), { hidden: !folder, href: get.href }); // a navigation, not <a download>: iOS's standalone PWA saves it
   const pinTitle = full ? "Six pins at most: unpin one first" : on ? "Unpin from the menu" : "Pin to the menu";
@@ -1147,9 +1152,9 @@ for (const load of [loadPins, loadRecent]) { addEventListener("focus", load); lo
 // Its answer may wait for the search for the page's author (scratch.maker), up to two minutes on a busy machine.
 async function findMaker(href) {
   viewerTo = moving = viewerIcon = null; paintViewerForm(); paintTab(); text($("viewer-status"), ""); const out = $("viewer-out").href;
-  const url = new URL(href), [, , top, ...rest] = url.pathname.split("/"); // the page and query it opened at
+  const url = new URL(href), { machine, path } = scratchWhere(url.pathname), [, , top, ...rest] = path.split("/"); // the page and query it opened at
   const archived = top === ".archive", [folder, ...view] = archived ? rest : [top, ...rest]; // archived: its title, no pane
-  const to = folder ? { ...await request(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, {}, 180000).catch(() => ({})), folder: decodeURIComponent(folder), view: view.join("/") + url.search + url.hash } : {};
+  const to = folder ? { ...await request(onMachine(`/api/scratch/${folder}/pane${archived ? "?archived=1" : ""}`, machine), {}, 180000).catch(() => ({})), folder: decodeURIComponent(folder), machine, view: view.join("/") + url.search + url.hash } : {};
   if (!viewer.open || $("viewer-out").href !== out) return; // another page opened meanwhile
   if (to.title) text($("viewer-title"), to.title); // the gallery's: meta.json's, or the page's <title>
   viewerIcon = to.icon; paintTab();
@@ -1173,7 +1178,7 @@ const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p
 $("viewer-move").onchange = async () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder } = viewerTo || {};
   if (!p || !folder) return;
-  const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(`/api/scratch/${encodeURIComponent(folder)}/pane`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
+  const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(onMachine(`/api/scratch/${encodeURIComponent(folder)}/pane`, viewerTo.machine), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
@@ -1199,7 +1204,7 @@ function paintViewerForm() {
   const p = $("scratch-viewer").open && viewerPane(), form = $("viewer-form"); // render() may run before `viewer` is defined
   form.hidden = !($("scratch-viewer").open && viewerTo); // not a page messages can go from
   if (form.hidden) return;
-  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && !onPeer(q)) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
+  html($("viewer-move"), (p ? "" : '<option value="">Choose a pane</option>') + panes.filter((q) => (AGENT_TOOLS.has(q.tool) && machineOf(q.pane_id) === viewerTo.machine) || q === p).map((q) => `<option value="${esc(viewerKey(q))}">${esc(paneWhere(q))}</option>`).join(""));
   $("viewer-move").value = p ? viewerKey(p) : ""; paintMove();
   $("viewer-to").hidden = !p; $("viewer-send").setAttribute("aria-disabled", String(!p));
   const frame = $("scratch-viewer").querySelector("iframe"), quote = p && !p.secret && frame?.quote;
@@ -1228,7 +1233,7 @@ $("viewer-form").onsubmit = async (event) => {
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
   if (why) return text($("viewer-status"), why);
   // Where the page goes now: another device may have moved it since this visit asked.
-  const to = viewerTo, check = moving = request(`/api/scratch/${encodeURIComponent(to.folder)}/pane`).catch(() => null);
+  const to = viewerTo, check = moving = request(onMachine(`/api/scratch/${encodeURIComponent(to.folder)}/pane`, to.machine)).catch(() => null);
   const now = await check;
   if (moving !== check || viewerTo !== to || !viewer.open) return; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
   moving = null;
@@ -1566,9 +1571,9 @@ function renderLinks(el, links, chevron = false, changes = {}) {
 }
 
 // A scratch page (scratch.thumbed) as a link row: its title, age, state and thumbnail.
-// A peer's page (`machine`) is served here under /scratch/<peer>:… (peers.py).
+// A peer's page (`machine`) is served here under PEER_SCRATCH (peers.py).
 const pageLink = (p, machine = "") => {
-  const at = (path) => new URL(`/scratch/${machine && `${machine}:`}${path}`, location.href).href;
+  const at = (path) => new URL(`${machine ? `${PEER_SCRATCH}${machine}/` : "/scratch/"}${path}`, location.href).href;
   return { href: at(p.href), text: p.title, pending: p.pending, detail: `${since({ state_since: p.at })} ago`,
     state: p.pending ? "In progress" : "", thumb: p.thumb && at(p.thumb) };
 };

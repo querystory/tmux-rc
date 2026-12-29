@@ -153,20 +153,36 @@ def test_chunked_and_scratch_bodies_stay_local():
     assert r.status_code == 400  # a hub page can't be bound to another machine's pane
 
 
-def test_a_peers_scratch_page_is_served_from_it():
+def test_a_peers_scratch_is_served_from_it():
     seen = []
 
     def peer(request):
-        seen.append(request.url.raw_path.decode())
-        return httpx.Response(200, text="<p>page</p>", headers={"content-type": "text/html"})
+        seen.append(str(request.url.raw_path.decode()))
+        if request.url.path == "/scratch/notes":  # a folder's slash, path-only as server.py has it
+            return httpx.Response(307, headers={"location": "/scratch/notes/"})
+        return httpx.Response(200, json={"pane": "%3"})  # a file's bytes, never rewritten
     client = hub(fleet_with(peer))
-    assert client.get("/scratch/lab:notes/a%20b.html?bare").text == "<p>page</p>"
-    client.get("/api/scratch/lab:notes/version")
-    assert seen == ["/scratch/notes/a%20b.html?bare=", "/api/scratch/notes/version"]
-    for local in ("/scratch/notes/", "/scratch/lab:../x", "/scratch/lab:/x", "/api/scratch/lab:./x",
-                  "/scratch/lab:a/../../api/x"):
-        assert client.get(local).status_code == 404, local  # the hub's own (none here)
-    assert len(seen) == 2
+    r = client.get("/scratch/.peer/lab/notes/a%20b.json?machine=x&bare")
+    assert (r.content, seen[-1]) == (b'{"pane":"%3"}', "/scratch/notes/a%20b.json?machine=x&bare=")
+    assert client.get("/scratch/.peer/lab/notes", follow_redirects=False).headers[
+        "location"] == "/scratch/.peer/lab/notes/"
+    # Its pages' calls name the machine; with a pane of that machine, the one machine still.
+    client.put("/api/scratch/notes/pane?machine=lab", json={"pane": "lab:%3"})
+    assert seen[-1] == "/api/scratch/notes/pane"
+    assert client.get("/scratch/.peer/other/x/").status_code == 404
+    # A climb out of its Scratch, as a raw client sends it (a browser or httpx would resolve it).
+    sent = []
+
+    async def climb():
+        async def send(message):
+            sent.append(message)
+        await client.app.middleware_stack(
+            {"type": "http", "method": "GET", "path": "/scratch/.peer/lab/a/../../api/x",
+             "raw_path": b"", "query_string": b"", "headers": [], "app": client.app},
+            None, send)
+    asyncio.run(climb())
+    assert sent[0]["status"] == 404
+    assert len(seen) == 3
     lab = fleet_with(peer).peers["lab"]
     lab.state = {**STATE, "scratch_url": "https://lab.example/scratch"}
     assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "https://lab.example/scratch/"

@@ -77,16 +77,25 @@ export function historyMode(fromHash, toHash) {
   return from.pane !== to.pane || from.dashboard !== to.dashboard || from.page !== to.page || from.open !== to.open ? "push" : "replace";
 }
 
+export const PEER_SCRATCH = "/scratch/.peer/"; // a peer's Scratch, served here (peers.py SCRATCH)
+
 // The Scratch page a link names, as a URL the app opens, or null: only a path under /scratch/
 // on the app's own origin, or under a peer machine's scratch URL (`machines`, /api/state),
-// which this machine serves as /scratch/<peer>:… (peers.py). The parser resolves dot segments
+// which this machine serves under PEER_SCRATCH (peers.py). The parser resolves dot segments
 // (%2e too) and backslashes; an encoded slash, which the daemon decodes into a real one, is refused.
 export function scratchUrl(href, base, machines = []) {
   if (typeof href !== "string") return null;
   try {
     let url = new URL(href, base);
-    const peer = machines.find((m) => m?.scratch && url.href.startsWith(m.scratch)); // ends in a slash
-    if (peer) url = new URL(`/scratch/${peer.name}:${url.href.slice(peer.scratch.length)}`, base);
+    const [name, at] = machines.map((m) => m?.scratch && [m.name, new URL(m.scratch).href]).find((m) => m && url.href.startsWith(m[1])) || []; // at ends in a slash
+    if (name) url = new URL(`${PEER_SCRATCH}${name}/${url.href.slice(at.length)}`, base);
     return url.origin === new URL(base).origin && url.pathname.startsWith("/scratch/") && !/%(2f|5c)/i.test(url.pathname) ? url.href : null;
   } catch { return null; }
+}
+
+// A Scratch path's machine ("" for this one) and its path on that machine.
+export function scratchWhere(pathname) {
+  if (!pathname.startsWith(PEER_SCRATCH)) return { machine: "", path: pathname };
+  const [machine, ...rest] = pathname.slice(PEER_SCRATCH.length).split("/");
+  return { machine, path: `/scratch/${rest.join("/")}` };
 }

@@ -129,9 +129,10 @@ refused, or has no route.
   accounts, so it is skipped for a peer, and agents there start on that machine's
   default account. Moving a peer's pane to another account or agent is hidden for the
   same reason: the choices would be the hub's logins.
-- **Scratch pins, Recent and history** (the heatmap and usage) and the Scratch gallery stay
-  per machine. A peer pane's own pages do show in its card, and a link to a peer's scratch
-  opens in the viewer: the hub serves the peer's page `x` as `/scratch/<peer>:x/`,
-  forwarding it as it does a peer pane's calls, and knows a peer's links by the scratch URL
-  its /api/state names (else its peer URL).
+- **Scratch pins, Recent and history** (the heatmap and usage) stay per machine. A peer's
+  Scratch itself is served by the hub under `/scratch/.peer/<name>/` (a dot name is never a
+  Scratch folder, so it cannot shadow one), and the viewer asks about a peer page with
+  `?machine=`. A peer pane's card lists its pages, and a link under the scratch URL a peer's
+  /api/state names (else its peer URL) opens in the viewer. A page's root-relative
+  `/scratch/…` links still resolve on the hub.
 - **Live Mode** (voice) routes only to the hub's panes.

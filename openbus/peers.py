@@ -56,6 +56,7 @@ BOOTING = 1.0  # a peer whose watcher has not ticked answers at once: asked agai
 # Fields, in a body or a reply, that name a peer's object (`was`: the session a rename showed).
 ROUTED = ("pane_id", "pane", "session", "was")
 BODY_MAX = 1 << 20  # a JSON body larger than this is an upload, not an address: never parsed
+SCRATCH = "/scratch/.peer/"  # a peer's Scratch, served here: its page x at /scratch/.peer/<name>/x
 IAP = "iap+"  # a peer URL's prefix: the peer sits behind an identity-aware proxy
 # Not forwarded: the hop's own framing, the browser's origin headers, which the hub has
 # already checked and which name the hub, not the peer (browser_security.py), and whatever
@@ -224,7 +225,8 @@ class Fleet:
         return (self.peers[name], rest) if sep and name in self.peers else None
 
     async def forward(self, request: Request, peer: Peer, path: str, query: list,
-                      body: bytes | None) -> Response:
+                      body: bytes | None, under: str = "") -> Response:
+        """`under`: a file of its Scratch, passed on as it is, served here under that path."""
         headers = [(k, v) for k, v in request.headers.items()
                    if k not in DROP and not k.startswith("sec-fetch-")]
         try:
@@ -241,7 +243,9 @@ class Fleet:
             await r.aclose()
             return PlainTextResponse(f"Machine {peer.name}: {why}", status_code=502)
         keep = {k: v for k, v in r.headers.items() if k not in DROP}
-        if not r.headers.get("content-type", "").startswith("application/json"):
+        if under and keep.get("location", "").startswith("/scratch/"):  # a folder's slash
+            keep["location"] = under + keep["location"].removeprefix("/scratch/")
+        if under or not r.headers.get("content-type", "").startswith("application/json"):
             return StreamingResponse(r.aiter_bytes(), r.status_code, headers=keep,
                                      background=BackgroundTask(r.aclose))
         try:
@@ -264,10 +268,10 @@ def _unreachable(peer: Peer, e: Exception) -> Response:
 
 
 class PeerProxy:
-    """Send a request to the peer it names: by a pane id in its path, a scratch folder
-    prefixed with its name (/scratch/lab:page/, /api/scratch/lab:page/…), `?machine=<peer>`,
-    or a prefixed pane or session in its JSON body, whose ids are unprefixed whichever named
-    it. Anything else is the hub's own. Two machines named in one request are refused."""
+    """Send a request to the peer it names: by a pane id in its path, `?machine=<peer>`, or
+    a prefixed pane or session in its JSON body, whose ids are unprefixed whichever named
+    it. Anything else is the hub's own. Two machines named in one request are refused.
+    A peer's Scratch is served under SCRATCH, its queries and bytes untouched."""
 
     def __init__(self, app):
         self.app = app
@@ -276,26 +280,29 @@ class PeerProxy:
         if any(k == MARK for k, _ in scope.get("headers", ())):  # a Dive on the hub is no viewer
             driving.set(True)
         fleet = scope["type"] == "http" and getattr(scope["app"].state, "fleet", None)
-        if not fleet or not scope["path"].startswith(("/api/", "/scratch/")):
+        if fleet and scope["path"].startswith(SCRATCH):
+            name, _, rest = scope["path"].removeprefix(SCRATCH).partition("/")
+            if name not in fleet.peers or {".", ".."} & set(rest.split("/")):
+                return await PlainTextResponse("No such page", 404)(scope, receive, send)
+            request = Request(scope, receive)
+            resp = await fleet.forward(request, fleet.peers[name], "/scratch/" + quote(rest),
+                                       request.query_params.multi_items(), None,
+                                       under=f"{SCRATCH}{name}/")
+            return await resp(scope, receive, send)
+        if not fleet or not scope["path"].startswith("/api/"):
             return await self.app(scope, receive, send)
         request = Request(scope, receive)
         query = [(k, v) for k, v in request.query_params.multi_items() if k != "machine"]
         path, body, named = scope["path"], None, {}  # machine name -> its Peer; "" the hub
         pane, slash, rest = path.removeprefix("/api/panes/").partition("/")
-        under = next((p for p in ("/scratch/", "/api/scratch/") if path.startswith(p)), "")
-        folder, fslash, frest = path.removeprefix(under).partition("/")
         # Only a pane id: "lab:0.0" is still the hub's own session lab, window 0, pane 0.
         if path.startswith("/api/panes/") and (hit := fleet.route(pane)) and hit[1].startswith("%"):
             path = f"/api/panes/{quote(hit[1], safe='')}{slash}{rest}"
             named[hit[0].name] = hit[0]
-        # A folder a peer's page names: never a climb out of that peer's scratch.
-        elif under and (hit := fleet.route(folder)) and not {"", ".", ".."} & {
-                hit[1], *frest.split("/")[:-1]}:
-            path = f"{under}{quote(hit[1])}{fslash}{quote(frest)}"
-            named[hit[0].name] = hit[0]
         # Any other pane path is a local tmux address (%id or session:window.pane, as
-        # tmux.find_pane takes); Scratch is per machine too.
-        elif under == "/api/scratch/" or (pane and path.startswith("/api/panes/")):
+        # tmux.find_pane takes); Scratch is per machine too, the hub's unless a machine is named.
+        elif (path.startswith("/api/scratch/") and not request.query_params.get("machine")) or (
+                pane and path.startswith("/api/panes/")):
             named[""] = None
         if machine := request.query_params.get("machine"):  # "" or none: the hub
             if machine not in fleet.peers:
