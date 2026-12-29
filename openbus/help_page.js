@@ -9,7 +9,7 @@ const framed = window.top !== window;
 document.addEventListener("click", (e) => {
   const a = e.target.closest?.("a");
   if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
-  const go = (message) => { e.preventDefault(); parent.postMessage(message, "*"); };
+  const go = (message) => { e.preventDefault(); parent.postMessage(message, location.origin); };
   if (a.dataset.to != null) { // a move: its decision, below
     e.preventDefault();
     document.getElementById(decodeURIComponent(a.hash.slice(1))).scrollIntoView({ behavior: "smooth", block: "center" });
@@ -23,7 +23,7 @@ document.addEventListener("click", (e) => {
 // One watch per pane as seen, however many buttons and session links name it.
 const watched = all("[data-asked]"), seen = ({ dataset: { pane, asked, birth, ask } }) => JSON.stringify({ pane, asked, birth, ask });
 const watches = [...new Set(watched.map(seen))];
-if (framed && watches.length) parent.postMessage({ watch: watches.map((w) => JSON.parse(w)) }, "*");
+if (framed && watches.length) parent.postMessage({ watch: watches.map((w) => JSON.parse(w)) }, location.origin);
 addEventListener("message", ({ source, data }) => {
   if (source !== parent || !Array.isArray(data?.moved)) return;
   const snoozed = data.snoozed || [];
