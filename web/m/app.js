@@ -980,7 +980,7 @@ async function scratchAct(action, names, machine = "", frame = scratchFrame) { /
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
   try { ({ done } = await post(onMachine("/api/scratch", machine), { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
-  frame.contentWindow?.postMessage({ reload: true }, "*");
+  (frame.isConnected ? frame : scratchFrame.machine === machine ? scratchFrame : null)?.contentWindow?.postMessage({ reload: true }, "*"); // or the gallery shown of that machine since
   notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done, machine, frame)] : null);
 }
@@ -991,7 +991,7 @@ let scratchOn = "";
 const scratchMachines = Object.assign(document.createElement("select"), { ariaLabel: "Machine", onchange: () => { scratchOn = scratchMachines.value; scratchFrom = null; scratchPage(); } });
 function scratchPage() {
   const online = machines.filter((m) => m.online), keys = ["", ...online.slice(1).map((m) => m.name)];
-  if (!keys.includes(scratchFrom ? machineOf(scratchFrom) : scratchOn)) { scratchOn = ""; scratchFrom = null; } // gone: this machine's again
+  if (!keys.includes(scratchFrom ? scratchFrom.slice(0, Math.max(0, scratchFrom.lastIndexOf(":"))) : scratchOn)) { scratchOn = ""; scratchFrom = null; } // gone, or no longer listed: this machine's again
   const on = scratchFrom ? machineOf(scratchFrom) : scratchOn, at = on ? `${PEER_SCRATCH}${encodeURIComponent(on)}/` : "/scratch/"; // a peer pane's pages are its machine's
   const src = scratchFrom ? `${at}?pane=${encodeURIComponent(scratchFrom.slice(on && on.length + 1))}` : at;
   if (scratchFrame.machine !== on) { const was = scratchFrame; scratchFrame = galleryFrame(on); was.replaceWith(scratchFrame); } // the header, its picker focused, stays
