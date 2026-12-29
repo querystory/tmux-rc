@@ -84,7 +84,7 @@ def _run_live(body: str, version: dict | None = None) -> None:
     /api/version answers; None is offline."""
     web = Path(__file__).resolve().parents[1] / "web"
     args = [str(web / p) for p in ("m/live.js", "live-close.js", "live-chat.js", "m/composer.js",
-                                 "chat-starters.js", "m/resample.js")]
+                                 "chat-starters.js", "m/resample.js", "m/dive.js")]
     markdown, model = (json.dumps((web / p).as_uri())
                        for p in ("chat-markdown.js", "m/pane-model.js"))
     script = ("globalThis.requestAnimationFrame = fn => fn();\n"
@@ -198,6 +198,7 @@ const window = new EventTarget();
 const audioSession = Object.assign(new EventTarget(), {type: 'auto', state: 'active'});
 const contexts = [], streams = [], sockets = [], outputs = [], locks = [], timers = new Set();
 let initialResumePending = false, initialPlayPending = false;
+const worklets = [];
 class Context {
   constructor() {
     this.state = 'suspended'; this.calls = 0; this.sampleRate = 16000;
@@ -213,16 +214,18 @@ class Context {
   async close() { this.state = 'closed'; }
   createMediaStreamDestination() {
     this.destinationTrack = {stopped: false, stop() {this.stopped = true;}};
-    return {stream: {getTracks: () => [this.destinationTrack]}, disconnect() {}};
+    const stream = {getTracks: () => [this.destinationTrack]};
+    return (this.destination = {stream, disconnect() {}});
   }
   createMediaStreamSource() { return {connect() {}, disconnect() {}}; }
   createGain() { return {gain: {}, connect() {}, disconnect() {}}; }
   // Playback: each source records when it was scheduled and whether it was stopped.
   createBuffer(_channels, length, rate) {
+    if (!length) throw new DOMException("no frames", "NotSupportedError");  // as browsers do
     return {duration: length / rate, getChannelData: () => new Float32Array(length)};
   }
   createBufferSource() {
-    const source = {connect() {}, stop() { this.stopped = true; },
+    const source = {connect(to) { this.to = to; }, stop() { this.stopped = true; },
       start(at) { this.startedAt = at; }};  // not .at: the code under test must set that
     (this.sources ||= []).push(source); return source;
   }
@@ -262,11 +265,16 @@ const caches = {open: async (name) => ({
 // Whether the recorded tap is still unspent (live.js marks each one it acted on).
 const unspent = () =>
   +!tapped.has(`chat-tap /__spent-tap/${tapped.get('chat-tap /__tapped-chat')?.at}`);
-const sandbox = {document, window, navigator, caches, Response, AudioContext: Context,
+const sandbox = {btoa: (s) => Buffer.from(s, "binary").toString("base64"),
+  document, window, navigator, caches, Response, AudioContext: Context,
   WebSocket: Socket, appendChatMarkdown, renderChatText, since, paneName, sessionOf,
-  AudioWorkletNode: class { constructor() {this.port = {};} connect() {} disconnect() {} },
+  AudioWorkletNode: class {
+    constructor() {this.port = {}; worklets.push(this);} connect() {} disconnect() {}
+  },
   Audio: class {
     constructor() {this.paused = true; this.pending = initialPlayPending; outputs.push(this);}
+    get volume() { return this.level ?? 1; }
+    set volume(v) { this.level = v; this.lowest = Math.min(this.lowest ?? 1, v); }  // even a dip
     async play() {
       if (this.pending) return new Promise(() => {});
       this.paused = false; this.onplaying?.();
@@ -819,6 +827,54 @@ def test_chat_shows_a_working_row_until_each_turn_is_answered():
       "live_models": [{"label": "Sonnet", "text": True}]})
 
 
+def test_a_reconnect_hands_back_a_line_per_tool_call():
+    """A dropped voice connection lost what the assistant had read: the reconnect's
+    transcript carries a line per tool call, kept in the log unseen, in its place among the
+    turns. An unseen line neither splits the reply from its Open button nor evicts a turn,
+    and the log says the conversation was handed back only once the daemon says so."""
+    _run_live(r"""
+(async () => {
+  const log = document.getElementById('voice-log');
+  await document.getElementById('voice-start').onclick();
+  const say = (socket, message) => socket.onmessage({data: JSON.stringify(message)});
+  say(sockets[0], {type: 'status', status: 'listening'});
+  say(sockets[0], {type: 'transcript', role: 'user', text: 'open work', new_segment: true});
+  say(sockets[0], {type: 'open_pane', pane_id: '%1', label: 'work'});
+  say(sockets[0], {type: 'tool', text: 'open_pane work: button_shown'});
+  say(sockets[0], {type: 'transcript', role: 'user', text: 'also read tests', new_segment: true});
+  say(sockets[0], {type: 'tool', text: 'read_pane tests: ok'});
+  say(sockets[0], {type: 'transcript', role: 'model', text: 'Tap to open it.'});
+  assert.deepEqual(log.children.map((row) => row.said), ['open work',
+    'open_pane work: button_shown', 'Tap to open it.', 'also read tests',
+    'read_pane tests: ok']);  // each call after its ask
+  for (let i = 0; i < 45; i++) say(sockets[0], {type: 'tool', text: `read_pane work: ok ${i}`});
+  say(sockets[0], {type: 'typed', label: 'work', pane_id: '%1', text: 'ls', submitted: true});
+  say(sockets[0], {type: 'typed', label: 'work', pane_id: '%1', text: 'cd'});
+  const shown = log.children.filter((row) => !row.hidden);
+  assert.deepEqual(shown.map((row) => row.said),
+    ['open work', 'Tap to open it.', 'also read tests', 'work: ls (Enter)', 'work: cd']);
+  assert.ok(shown[1].querySelector('.voice-open'));  // the reply kept its Open button
+  sockets[0].readyState = 3; sockets[0].onclose({code: 1006});
+  const backoff = [...timers]; timers.clear(); backoff.forEach((fn) => fn());
+  say(sockets[1], {type: 'status', status: 'listening'});
+  assert.match(status(), /Listening \//);  // a voice call, not a chat
+  const first = JSON.parse(sockets[1].sent[0]);  // before any audio frame or typed turn
+  assert.equal(first.action, 'resume'); const resumed = first.transcript;
+  assert.equal(resumed.filter((row) => row.role === 'tool').length, 40);
+  assert.equal(resumed.at(-3).text, 'read_pane work: ok 44');
+  assert.deepEqual(resumed.slice(-2).map((row) => row.text), ['work: ls (Enter)', 'work: cd']);
+  assert.ok(!log.children.some((row) => row.dataset.role === 'note'));  // not yet taken
+  say(sockets[1], {type: 'restored'});
+  say(sockets[1], {type: 'tool', text: 'type_in_pane work: declined'});
+  say(sockets[1], {type: 'restored'});  // a second reconnect, no new turn: one notice
+  const notes = log.children.filter((row) => row.dataset.role === 'note');
+  assert.deepEqual(notes.map((row) => row.said),
+    ['Reconnected: passing the conversation above back to the assistant']);
+})().catch(error => {console.error(error); process.exitCode = 1;});
+""", {"version": "v", "live_enabled": True,
+      "live_models": [{"label": "GPT-Live", "value": "gpt-live"}]})
+
+
 def test_a_card_outlives_a_dropped_connection():
     """A phone drops the socket on every lock: the card stays open, a tap reconnects at once
     and goes on the new socket, and only the daemon (or ending the chat) expires a card."""
@@ -969,6 +1025,26 @@ const say = (type, data) => sockets[0].onmessage({data: JSON.stringify(
   data ? {type, data, sample_rate: 16000} : {type})});
 ctx.currentTime = 0;
 for (let i = 0; i < 40; i++) say('audio', tenth);  // four seconds queued after a stall
+assert.ok(ctx.sources.every((s) => s.to === ctx.destination), 'voice goes to the phone output');
+const mic = (level, n) => { for (let i = 0; i < n; i++) worklets[0].port.onmessage(
+  {data: new Float32Array(128).fill(level)}); };
+// Sound at the mic (a cough, the user talking) over audible voice stops nothing by itself,
+// even with the server's old talk_over flag: only a caption does.
+sockets[0].onmessage({data: JSON.stringify(
+  {type: 'status', status: 'listening', talk_over: 'phone'})});
+const loud = Buffer.from(new Int16Array(1600).fill(3000).buffer).toString('base64');
+mic(0.001, 100); say('audio', loud);
+ctx.currentTime = ctx.sources.at(-1).startedAt + 0.01;  // while that audible chunk plays
+mic(0.4, 6); mic(0.001, 20); mic(0.4, 100);  // a cough, then sustained noise
+const during = ctx.sources.length; say('audio', loud);  // a voiced chunk arriving meanwhile
+assert.equal(ctx.sources.length, during + 1, 'is scheduled, not held');
+assert.ok(ctx.sources.every((s) => !s.stopped), 'mic sound alone stops nothing');
+assert.ok(outputs.every((o) => (o.lowest ?? 1) === 1), 'nor lowers the voice, even briefly');
+assert.ok(ctx.sources.every((s) => s.to === ctx.destination), 'every chunk reaches the speaker');
+const rows = document.getElementById('voice-log').children.length;
+sockets[0].onmessage({data: JSON.stringify({type: 'audio', data: '', sample_rate: 16000})});
+assert.equal(ctx.sources.length, 42, 'an empty chunk plays nothing');
+assert.equal(document.getElementById('voice-log').children.length, rows, 'no error shown');
 ctx.currentTime = 0.4;
 say('user_speaking');
 const kept = ctx.sources.filter((s) => !s.stopped);

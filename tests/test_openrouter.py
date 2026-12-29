@@ -166,6 +166,8 @@ def test_chat_works_through_its_tools(posts):
     body = posts.calls[-1][2]
     assert body["model"] == P.OPENROUTER_CHAT.model and body["tool_choice"] == "auto"
     assert body["tools"][0]["function"].keys() == {"name", "description", "parameters"}
+    usage_tool = next(t for t in body["tools"] if t["function"]["name"] == "read_usage")
+    assert "parameters" not in usage_tool["function"]  # Gemini refuses an empty object
     system, asked, called, result = body["messages"]
     assert system["content"][0]["cache_control"] == {"type": "ephemeral"}
     assert asked["content"][0]["image_url"]["url"] == "data:image/png;base64,UE5H"
@@ -316,6 +318,7 @@ def test_a_typed_turn_is_a_request_and_pane_news_reaches_the_model_that_works(
 
     async def go():
         await relayed.send_context("[tmux update] current pane state:\n\nx")
+        assert await relayed.restore([{"role": "user", "text": "the red one"}]) == 1
         await relayed.send_context("[tmux update] pane %1 screen")
         await relayed.send_text("which one?")
         tasks = [asyncio.create_task(t) for t in (relayed.collect(), relayed.execute())]
@@ -324,7 +327,8 @@ def test_a_typed_turn_is_a_request_and_pane_news_reaches_the_model_that_works(
             task.cancel()
     asyncio.run(go())
     system, asked = posts.calls[0][2]["messages"][:2]
-    assert system["content"][0]["text"] == "the panes now"
+    system = system["content"][0]["text"]  # with what a reconnect gave back
+    assert system.startswith("the panes now\n\n[Restored") and 'User: "the red one"' in system
     assert asked["content"][0]["text"] == "[tmux update] pane %1 screen\n\nwhich one?"
     # The answer alone: OpenRouter refuses a change to the delegation, and a hint may return
     # as the user's speech.

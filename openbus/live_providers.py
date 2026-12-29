@@ -279,6 +279,29 @@ TOOLS = [
         },
     },
     {
+        "name": "snooze_pane",
+        "description": (
+            "Snooze one pane that needs the user: it leaves their Needs you list and stops "
+            "notifying until the time given, or until its question changes. The same as Snooze "
+            "on the phone; it types nothing into the pane. Call it once per pane when the user "
+            "asks to snooze, hide, mute or put off panes that need them. A time of day ('until 9 "
+            "tomorrow') goes as until; a length ('for an hour') as hours; leave both out to "
+            "snooze until the question changes."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {"pane_id": _PANE_ID, "ask_id": {
+                "type": "string", "description": "The ask_id in the pane's heading",
+            }, "hours": {
+                "type": "number", "description": "How long, in hours (up to 720)",
+            }, "until": {
+                "type": "string", "description": "When it ends, local ISO time, e.g. "
+                "2026-03-14T09:00",
+            }},
+            "required": ["pane_id", "ask_id"],
+        },
+    },
+    {
         "name": "read_pane",
         "description": (
             "Read one pane: the end of its screen and, for a Claude or Codex agent, its last "
@@ -288,6 +311,15 @@ TOOLS = [
         ),
         "parameters": {"type": "object", "properties": {"pane_id": _PANE_ID},
                        "required": ["pane_id"]},
+    },
+    {
+        "name": "read_usage",
+        "description": (
+            "Read the user's AI plan usage as the app's usage view shows it now: each "
+            "account's windows (5h, 7d, a model family's pool) with the percent used and when "
+            "each resets. Use it when the user asks about their plan usage, quota or limits."
+        ),
+        "parameters": {"type": "object", "properties": {}},
     },
     {
         "name": "open_pane",
@@ -392,9 +424,12 @@ _SCRATCH_TOOL = {
     ),
     "parameters": {
         "type": "object",
-        "properties": {"folder": {
-            "type": "string", "description": "The page's folder, as the list gives it",
-        }},
+        "properties": {
+            "folder": {"type": "string", "description": "The page's folder, as the list gives it"},
+            "to_send": {"type": "boolean", "description": (
+                "True when you will pass on a request or feedback about the page: the result "
+                "then names the window that has the page now (window), or null if none is sure")},
+        },
     },
 }
 
@@ -404,6 +439,13 @@ def tools() -> list[dict]:
     read_scratch while scratch exists."""
     return (TOOLS + (_HISTORY_TOOLS if agent_history.offered() else [])
             + ([_SCRATCH_TOOL] if scratch.configured() else []))
+
+
+def gemini_tools() -> list[dict]:
+    """tools() as Gemini declares them: it refuses an object with no properties, so a tool
+    that takes no arguments goes without parameters."""
+    return [t if t["parameters"]["properties"]
+            else {k: v for k, v in t.items() if k != "parameters"} for t in tools()]
 
 
 @dataclass(frozen=True)
@@ -428,6 +470,7 @@ class Event:
     call: ToolCall | None = None
     usage: Split | None = None
     cost: float | None = None
+    new_segment: bool = False  # a user transcript beginning a new utterance, where known
 
 
 # Named for how it reads at the call site (`live_providers.Unreachable`), where the
@@ -492,7 +535,7 @@ class _GeminiSession:
             tools=[
                 types.Tool(
                     function_declarations=[
-                        types.FunctionDeclaration(**t) for t in tools()
+                        types.FunctionDeclaration(**t) for t in gemini_tools()
                     ]
                 )
             ],
@@ -551,6 +594,7 @@ class _GeminiSession:
         )
 
     async def events(self) -> AsyncIterator[Event]:
+        fresh = True  # the next user transcript begins an utterance (after a finished one)
         while True:  # receive() ends at each turn boundary; the session outlives it
             async for r in self._s.receive():
                 if r.usage_metadata:
@@ -563,10 +607,12 @@ class _GeminiSession:
                     yield Event("audio", data=r.data)
                 sc = r.server_content
                 if sc:
-                    if sc.input_transcription and sc.input_transcription.text:
-                        yield Event(
-                            "transcript", role="user", text=sc.input_transcription.text
-                        )
+                    if heard := sc.input_transcription:  # an end marker may come without text
+                        if heard.text:
+                            yield Event("transcript", role="user", text=heard.text,
+                                        new_segment=fresh)
+                        fresh = bool(getattr(heard, "finished", False)) or (
+                            fresh and not heard.text)
                     if sc.output_transcription and sc.output_transcription.text:
                         yield Event(
                             "transcript",
@@ -824,7 +870,8 @@ class _OpenAISession:
             elif t == "response.output_audio_transcript.delta":
                 yield Event("transcript", role="model", text=ev["delta"])
             elif t == "conversation.item.input_audio_transcription.completed":
-                yield Event("transcript", role="user", text=ev.get("transcript") or "")
+                yield Event("transcript", role="user", text=ev.get("transcript") or "",
+                            new_segment=True)  # one completed utterance each
             elif t == "response.function_call_arguments.done":
                 self._owed.add(ev["call_id"])
                 yield Event(
