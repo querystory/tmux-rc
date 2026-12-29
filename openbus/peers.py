@@ -243,8 +243,10 @@ class Fleet:
             await r.aclose()
             return PlainTextResponse(f"Machine {peer.name}: {why}", status_code=502)
         keep = {k: v for k, v in r.headers.items() if k not in DROP}
-        if under and keep.get("location", "").startswith("/scratch/"):  # a folder's slash
-            keep["location"] = under + keep["location"].removeprefix("/scratch/")
+        # A redirect of its Scratch (a folder's slash) stays under it; any other is dropped.
+        if under and (to := keep.pop("location", "")).startswith("/scratch/") and (
+                ".." not in to.split("?")[0].split("/")):
+            keep["location"] = under + to.removeprefix("/scratch/")
         if under or not r.headers.get("content-type", "").startswith("application/json"):
             return StreamingResponse(r.aiter_bytes(), r.status_code, headers=keep,
                                      background=BackgroundTask(r.aclose))
@@ -263,13 +265,15 @@ class Fleet:
 
 
 def public_url(url: object) -> str | None:
-    """A scratch URL as the phone may see it: no credentials, ending in a slash. None for
-    none, or one that is not a whole http(s) address."""
+    """A scratch URL as the phone may see it: no credentials, ending in /scratch/. None for
+    none, or one that is not a whole http(s) address of a Scratch: a peer naming another
+    site's address would take over the app's links to it."""
     try:
         u = httpx.URL(url)
     except (httpx.InvalidURL, ValueError, TypeError):  # a peer's state is its own to get wrong
         return None
-    if u.scheme not in ("http", "https") or not u.host or "?" in url or "#" in url:
+    if (u.scheme not in ("http", "https") or not u.host or "?" in url or "#" in url
+            or not u.path.rstrip("/").endswith("/scratch")):
         return None
     return str(u.copy_with(username=None, password=None)).rstrip("/") + "/"
 
