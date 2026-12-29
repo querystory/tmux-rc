@@ -1852,7 +1852,7 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 /* Its reviewers as GitHub lists them: the login in plain text, then the state's icon in GitHub's colour. */
 .pr-rv { color: var(--fg); font-size: 12.5px; overflow-wrap: anywhere; }
 .pr-rv i { margin-left: 3px; vertical-align: -2px; color: var(--muted); }
-.pr-rv small { display: none; margin-left: 4px; color: var(--muted); font-size: 11.5px; } :is(.pr-body, .pr-row:has([aria-expanded="true"])) .pr-rv small { display: inline; } /* opened, an approval not of the latest version says so */ .pr-rv i.good { color: var(--accent); } .pr-rv i.bad { color: var(--red); }
+.pr-rv small { display: none; margin-left: 4px; color: var(--muted); font-size: 11.5px; } :is(.pr-body, .pr-row:has([aria-expanded="true"])) .pr-rv small { display: inline; } /* opened, what an icon can't say */ .pr-rv i.good { color: var(--accent); } .pr-rv i.bad { color: var(--red); }
 .pr-chips .pr-rv { padding: 0 4px 0 0; border: 0; color: var(--fg); font-weight: 500; }
 .pr-body .pr-rvs { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 @container (max-width: 320px) { .pr-row .pr-thumb { display: none; } }

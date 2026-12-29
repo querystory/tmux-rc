@@ -80,7 +80,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
 test("with a mouse, a Ready line's tick shows on hover and starts select mode; a click or shift-click then picks", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
-    const page = await demo.open(browser.WIDE, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).reviewers = [{ login: "platformreleaseengineeringmaintainer", state: "APPROVED", older: true }]; data.prs.find((p) => p.number === 412).reviewers = []; }));
+    const page = await demo.open(browser.WIDE, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).reviewers = [{ login: "platformreleaseengineeringmaintainer", state: "APPROVED", older: true }]; data.prs.find((p) => p.number === 412).reviewers = []; data.prs.find((p) => p.number === 413).reviewers = [{ login: "bo", state: "APPROVED", older: null }, { login: "cy", state: "DISMISSED" }]; }));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.ok(await line(414).locator(".pr-tick").isHidden());
@@ -91,6 +91,11 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     assert.ok(await line(414).locator(".pr-rvs.pr-wide").evaluate((s) => s.clientWidth > 0 && s.scrollWidth <= s.clientWidth && s.checkVisibility())); // shown, a long login wrapping whole
     assert.equal(await line(414).locator(".pr-rvs.pr-wide small").textContent(), "earlier version"); // opened, an approval of an older version says so
     assert.equal(await line(414).locator(".pr-rvs.pr-wide [role=img]").getAttribute("aria-label"), "Approved");
+    const notes = () => line(413).locator(".pr-rvs.pr-wide small").evaluateAll((s) => s.map((n) => n.checkVisibility() && n.textContent));
+    assert.deepEqual(await notes(), [false, false]); // shut, the icons alone
+    await line(413).locator("[data-pr-open]").click();
+    assert.deepEqual(await notes(), ["version unchecked", "dismissed"]);
+    await line(413).locator("[data-pr-open]").click();
     await line(414).hover();
     await line(414).locator(".pr-tick").click();
     await line(414).locator(".pr-file summary").first().click(); // reading a file draws the line anew
@@ -143,7 +148,7 @@ test("each line says under its title what it changes, on a phone and wide; wide,
   const demo = await shared();
   try {
     for (const size of [browser.PHONE, { ...browser.WIDE, height: 640 }]) {
-      const page = await demo.open(size, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).title = "Refund button on the order page, with the reason the shopper gave, test_refund_keeps_the_reason_and_the_amount_left_to_refund_after_a_partial_one"; }));
+      const page = await demo.open(size, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).title = "Refund button on the order page, with the reason the shopper gave, test_refund_keeps_the_reason_and_the_amount_left_to_refund_after_a_partial_one"; data.prs.find((p) => p.number === 412).reviewers.push({ login: "ana", state: "APPROVED", older: true }); }));
       const entry = page.locator(".prs-view .pr-entry", { hasText: "#414" }).first();
       await entry.waitFor();
       assert.equal(await page.locator('.pr-group[data-group="call"] .pr-s').count(), 0); // no pill that says its group's heading again
@@ -158,8 +163,11 @@ test("each line says under its title what it changes, on a phone and wide; wide,
       assert.match(await entry.locator(".pr-sum").textContent(), /^The order page gets a Refund button/);
       assert.ok(said.y >= title.y + title.height - 1 && Math.abs(said.x - title.x) < 2, JSON.stringify([size, title, said]));
       const other = page.locator(".prs-view .pr-entry", { hasText: "#412" }).first();
+      const notes = (s) => other.locator(s).evaluateAll((n) => n.map((x) => x.checkVisibility() && x.textContent));
+      if (size.width < 1000) assert.deepEqual(await notes(".pr-chips small"), [false]); // shut, the icons alone
       await other.locator("[data-pr-open]").click();
-      assert.equal(await other.locator(".pr-body .pr-rvs").textContent(), "qs-review"); // and an opened line lists its reviewers
+      assert.equal(await other.locator(".pr-body .pr-rvs").textContent(), "qs-reviewanaearlier version"); // and an opened line lists its reviewers
+      assert.deepEqual(await notes(size.width < 1000 ? ".pr-body small" : ".pr-rvs.pr-wide small"), ["earlier version"]); // with what an icon can't say
       await page.close();
     }
   } finally { await demo.close(); }
