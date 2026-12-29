@@ -870,6 +870,7 @@ def test_a_page_whose_meta_json_is_a_link_loop_is_still_searched_for(tmp_path, m
     folder = _folder(tmp_path, "loop", time.time() - 60)
     (folder / "meta.json").symlink_to("meta.json")
     (tmp_path / "loose").write_text("")  # no folder: its meta.json fails to stat too
+    _folder(tmp_path, ".hidden", time.time(), {"pane": "%9"})  # never a page: not even listed
     monkeypatch.setattr(agent_history, "writers", lambda *_: {"loop": {"session_id": "s1"}})
     monkeypatch.setattr(agent_history, "get_many", lambda ids: {
         sid: {"session_id": sid, "running": {"tmux_pane": "%9"}} for sid in ids})

@@ -989,11 +989,13 @@ def makers(root: Path) -> list[dict]:
     only once rewritten: for a look at all of them as often as a pane's state changes."""
     found = []
     for d in os.scandir(root):
+        if d.name.startswith("."):  # never a page (read), and its files may be many
+            continue
         with suppress(OSError):
             try:
                 meta = os.stat(f"{d.path}/meta.json")
             except OSError:  # a page with no meta.json, or a link loop, claims nothing (made_by)
-                if d.name.startswith(".") or not d.is_dir(follow_symlinks=False):
+                if not d.is_dir(follow_symlinks=False):
                     continue
                 # Uncached: one written since the stat is not kept for the folder rebuilt bare.
                 claims = _claims.__wrapped__(d.path, 0, 0)
