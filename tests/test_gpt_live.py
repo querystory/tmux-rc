@@ -854,8 +854,9 @@ def test_a_call_goes_on_however_much_it_showed_and_was_told(made):
     if made:  # each once, with its call; when they are too many, the newest
         assert [part.get("image_url", "")[-8:] for part in first] == ["cGFnZQ==", "bGFzdA==", ""]
         assert len(none) == 1
-        assert [part.get("image_url", "")[-8:] for part in full][-2:] == ["bGFzdA==", ""]
-        assert len(full) < 7
+        assert [part["type"] for part in full] == ["input_text", *["input_image"] * 5, "input_text"]
+        assert "No room" in full[0]["text"]
+        assert full[5]["image_url"].endswith("bGFzdA==")
 
 
 def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():

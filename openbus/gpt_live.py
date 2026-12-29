@@ -667,8 +667,10 @@ class Session:
             shots, self.dive.shots = self.dive.shots, []
             item["output"] = live_providers.openai_message(
                 "user", item["output"], [("image/jpeg", jpeg) for jpeg in shots])["content"]
-            while len(json.dumps(item)) > DIVE_RESULT_BYTES:
-                del item["output"][0]  # the oldest
+            for n in range(len(shots)):  # too much at once: the oldest go
+                if len(json.dumps(item)) > DIVE_RESULT_BYTES:
+                    item["output"][n] = {"type": "input_text", "text": "(No room for this picture:"
+                                         " to see it, open its page in a call of its own.)"}
         await self.send({"type": "response.item.create", "item": item})
 
     def account(self, event):
