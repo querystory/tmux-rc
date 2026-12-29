@@ -636,12 +636,21 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
 
 
 def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(world):
-    world.prs = [exported(1, pr_requested_reviewers='["ana"]')]
-    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet.")]
+    world.prs = [exported(1, pr_requested_reviewers='["ana"]'),
+                 exported(4)]  # no ref of it in the clone
+    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet."),
+                    event(1, "bo", detail="APPROVED", text=""),  # and cy's, before the commit
+                    event(1, "cy", detail="APPROVED", text="", at="2000-01-01T00:00:00Z"),
+                    event(4, "bo", detail="APPROVED", text="")]
     world.write()
-    world.pane(1)
-    card = world.look()[1]
+    world.pane(1, 4)
+    world.board.clones.stale = dict  # its remote reached
+    card, unchecked = (got := world.look())[1], got[4]
     assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
+    assert (card["approved"], unchecked["approved"]) == ({"bo": False, "cy": True}, {"bo": None})
+    del world.board.clones.stale  # out of reach: a push since may be missing from the clone
+    card = next(p for p in world.client.get("/api/prs").json()["prs"] if p["number"] == 1)
+    assert card["approved"] == {"bo": None, "cy": None}
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):

@@ -379,6 +379,11 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "state": state, "why": why, "group": group,
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
+                    # Each approver, and whether a commit came after: None with no clone to tell,
+                    # or one that can't be fetched (it may lack a push since).
+                    "approved": {who: (who not in f["stands"])
+                                 if f["local"] and read["stale"].get(key[0]) is None else None
+                                 for who, said in f["people"].items() if said == "APPROVED"},
                     "review": f.get("review"), "changes": changes(f, asked=True),
                     **{k: f.get(k, False) for k in ("draft", "conflicts")},
                     # Not before the index was read: a lister would pass for its session.

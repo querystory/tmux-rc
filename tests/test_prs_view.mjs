@@ -3,7 +3,7 @@
 // Needs the Makefile's Playwright (make screenshots installs it); skipped without it.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { demo as browser, shared } from "./helpers/demo.mjs";
+import { demo as browser, edit, shared } from "./helpers/demo.mjs";
 
 test("a ready PR with no session open sends nothing until one is chosen, which is kept for its repository", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
@@ -19,7 +19,7 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
     const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey" }; // light mode's --amber, --accent, --muted
     const tones = async (n) => (await line(n).locator(".pr-chips span").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
-    assert.deepEqual([await tones(412), await tones(388)], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"]]); // orange only for a downside
+    assert.deepEqual([await tones(412), await tones(388), (await tones(377))[0]], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"], "green Approved by mara"]); // orange only for a downside
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
@@ -78,11 +78,12 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
 test("with a mouse, a Ready line's tick shows on hover and starts select mode; a click or shift-click then picks", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
-    const page = await demo.open(browser.WIDE, "light", "#view=prs");
+    const page = await demo.open(browser.WIDE, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).approved = { platformreleaseengineeringmaintainer: true }; }));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.ok(await line(414).locator(".pr-tick").isHidden());
     await line(414).locator("[data-pr-open]").click();
+    assert.ok(await line(414).locator(".pr-chips span").first().evaluate((s) => s.scrollWidth <= s.clientWidth)); // opened, a long login wraps whole
     await line(414).hover();
     await line(414).locator(".pr-tick").click();
     await line(414).locator(".pr-file summary").first().click(); // reading a file draws the line anew
