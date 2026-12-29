@@ -1870,6 +1870,10 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
     q = _ask(make({"options": ["Yes, run it", "No"], "pick": "Yes, run it"}),
              {"prompt": asked, "answer_style": "text"}, message=asked)
     assert "pick" not in q
+    classify_mod._replies.clear()  # nor is one the screen does not say
+    q = _ask(make({"options": ["Yes, run it", "No"], "pick": "Yes, run it"}),
+             {"prompt": asked, "answer_style": "text", "pick": "start at once"}, message=asked)
+    assert "pick" not in q and calls[-1] == asked
     classify_mod._replies.clear()  # an either-or needs no new buttons: the pick is an offer
     screen = _auto_screen("Tall card or short card? I'd go tall.")
     result = classify(_pane("claude"), screen, _llm({"tool": "claude", "offers": [
@@ -1905,7 +1909,7 @@ def test_the_agents_pick_is_the_reply_button_that_gives_it(replies):
 def test_a_pick_is_the_exact_text_of_an_answer_left_on_the_card(
         replies, options, offers, pick, said, want):
     make, _ = replies
-    asked = "What next? You can say push or merge it."
+    asked = "What next? You can say push, ship, run it, !important or merge it."
     result = classify(
         _pane("claude"), _auto_screen(asked), _llm({"tool": "claude", "offers": offers,
             "question": {"prompt": asked, "answer_style": "text", "options": options,
