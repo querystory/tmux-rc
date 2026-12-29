@@ -1011,7 +1011,7 @@ def get_usage(past: float = 0):
 @app.get("/api/history-graph")
 def get_history_graph(days: float = 7):
     """The Fleet graph's History mode: your agent sessions of the last `days`, read from the
-    agent-history index and local git, with no network or model call (docs/history-graph.md).
+    agent-history index and local git, with no network or model call (docs/design/fleet-graph.md).
     A session still open in a pane carries the cost its status line gives."""
     watcher = getattr(app.state, "watcher", None)
     return history_graph.graph(min(max(days, 0.01), 3650),
@@ -3823,9 +3823,6 @@ def main() -> None:
         return
     if sys.argv[1:2] == ["scratch"]:
         scratch_publish.cli(sys.argv[2:], WEB_DIR)
-        return
-    if sys.argv[1:2] == ["history-graph"]:
-        history_graph.cli(sys.argv[2:])
         return
     import uvicorn  # noqa: PLC0415 - entrypoint-only; keeps `import openbus.server` cheap
 
