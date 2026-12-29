@@ -317,10 +317,9 @@ defaults it proposes, steps to approve) is one ask, its rows left on screen for 
 to read: its replies are at most three short ones in the user's words that answer the
 list as a whole ("Go with defaults"), buttons on the phone's card beside a Reply box.
 That card is all the user sees, away from the screen: the question's "ask" as its heading,
-then a button per option and per offer, which types its text into this pane. So the ask
-names each choice the screen gives by letter or number as the thing itself ("Build the
-chart-first page or the list-first one?", never a bare "Build A or B?"); a button may keep
-the agent's exact words ("Build B"), since the ask above it says what B is.
+then its reply buttons. So the ask says what each choice the screen gives by letter or
+number is, in the screen's order, never by its bare letter or number ("Build the
+chart-first page or the list-first one?", not "Build A or B?").
 
 ANSWERED QUESTIONS can remain visible in the transcript after the agent moves on.
 A submitted answer (including an omp Ask result showing the chosen option) followed
@@ -389,7 +388,8 @@ survey at most as a minor event.
   questions.
 - "menu": the screen shows a NUMBERED widget — each option is prefixed with its own
   digit (1. 2. 3.) or is a y/n confirmation — so ONE keystroke picks it. The digit must
-  be visible on screen; do not infer numbering from list order.
+  be visible on screen; do not infer numbering from list order. Its rows are its "options",
+  each a row's label without its digit, never "items" (the card draws them as its buttons).
 - "cursor": the screen shows a HIGHLIGHTED list you move through — a ❯/> marker or an
   inverse/colored row — and the rows carry NO digits. Nothing you can type picks a row
   here: a digit and the row's text both land in the picker's search box. Claude Code's
