@@ -181,11 +181,15 @@ def page(path: Path, web: Path, notice: tuple[str, str] | None = None, app: str 
             .replace("<!--body-->", body))
 
 
+CHANGED = b"x-scratch-changed"  # when the file served last did, for a Dive (dive.Gate)
 ARCHIVE = ".archive"  # scratch's archived folders: hidden, like any dot folder
 # A 1x1 and a 2x1 GIF: a placeholder's ask answered "no change" and "reload" (Files).
 PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c"
                       "00000000010001000002024401003b")
 WIDE = PIXEL[:6] + b"\x02" + PIXEL[7:]
+
+
+IMMUTABLE = "private, max-age=31536000, immutable"  # for the browser alone (server.no_cache)
 
 
 class Files(StaticFiles):
@@ -220,8 +224,13 @@ class Files(StaticFiles):
 
     async def get_response(self, path, scope):
         response = await self._response(path, scope)
-        if "download" not in parse_qs(scope["query_string"].decode()):
+        query = parse_qs(scope["query_string"].decode())
+        if "download" not in query:
             ranged = any(k == b"range" for k, _ in scope["headers"])  # a FileResponse's own
+            st = getattr(response, "stat_result", None)  # a thumbnail by its version
+            if (st and response.status_code == 200 and query.get("v") == [str(st.st_mtime)]
+                    and Path(response.path).name == "thumb.webp"):  # (scratch._thumb)
+                response.headers["cache-control"] = IMMUTABLE
             return response if ranged else await _out(response)
         if response.status_code == 202:  # nothing to save yet (a placeholder): stay on the app
             return Response(status_code=204)
@@ -247,7 +256,9 @@ class Files(StaticFiles):
                 raise
             return HTMLResponse(wait, status_code=202,  # `curl -f` and .ok pass a 202
                                 headers={"Retry-After": "5", "X-Scratch-Pending": "1"})
-        file = Path(getattr(response, "path", ""))
+        file, st = Path(getattr(response, "path", "")), getattr(response, "stat_result", None)
+        changed = {CHANGED.decode(): str(st.st_mtime)} if st else {}
+        response.headers.update(changed)
         if file.suffix != ".md":
             return response
         if "raw" in parse_qs(scope["query_string"].decode(), keep_blank_values=True):
@@ -256,4 +267,5 @@ class Files(StaticFiles):
         parts = Path(os.path.relpath(file, self.directory)).parts  # a folder's page, not loose
         n = 1 + (parts[0] == ARCHIVE)  # an archived one's folder is ARCHIVE/<name>
         return HTMLResponse(await anyio.to_thread.run_sync(lambda: page(
-            file, self.web, self.updating("/".join(parts[:n])) if len(parts) > n else None)))
+            file, self.web, self.updating("/".join(parts[:n])) if len(parts) > n else None)),
+            headers=changed)
