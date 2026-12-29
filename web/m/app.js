@@ -983,11 +983,21 @@ async function scratchAct(action, names, machine = "") {
 }
 // The pane whose pages it shows (?pane=, scratch.html), opened from that pane's Links.
 let scratchFrom = null;
+// The machine whose Scratch it shows ("" this one), picked in its header once a peer answers.
+let scratchOn = "";
+const scratchMachines = Object.assign(document.createElement("span"), { className: "seg", ariaLabel: "Machine" });
+scratchMachines.setAttribute("role", "group");
+scratchMachines.onclick = (e) => { const b = e.target.closest("button"); if (b) { scratchOn = b.value; scratchFrom = null; scratchPage(); } };
 function scratchPage() {
-  const on = machineOf(scratchFrom), at = on ? `${PEER_SCRATCH}${on}/` : "/scratch/"; // a peer pane's pages are its machine's
+  const on = scratchFrom ? machineOf(scratchFrom) : scratchOn, at = on ? `${PEER_SCRATCH}${on}/` : "/scratch/"; // a peer pane's pages are its machine's
   const src = scratchFrom ? `${at}?pane=${encodeURIComponent(scratchFrom.slice(on && on.length + 1))}` : at;
   if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
-  return cardView("Scratch", scratchFrame);
+  cardView("Scratch", scratchFrame);
+  const online = machines.filter((m) => m.online), key = (m, i) => (i ? m.name : "");
+  html(scratchMachines, online.map((m, i) => `<button type="button" value="${esc(key(m, i))}" aria-pressed="${key(m, i) === on}">${esc(m.name)}</button>`).join(""));
+  scratchMachines.hidden = online.length < 2;
+  $("dash-page").firstChild.append(scratchMachines);
+  return scratchFrame;
 }
 // A gallery page, full screen over the app in a frame of its own (sandboxed by the daemon's CSP
 // like every /scratch/ page), under a bar: Back, its title, and a real link out to a tab.
