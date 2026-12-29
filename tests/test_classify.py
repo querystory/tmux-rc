@@ -297,12 +297,14 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch):
     assert r["tool"] == "opencode"
 
 
-@pytest.mark.parametrize(("group", "tool"), [
-    ("10", "antigravity"),  # `sh -c '( agy ); …'`: no job control, so agy shares sh's group
-    ("11", "opencode"),  # a shell at its prompt, its agent job stopped in a group of its own
+@pytest.mark.parametrize(("shell", "group", "tool"), [
+    ("sh\0-c\0( agy ); exit\0", "10", "antigravity"),  # side-by-side: agy shares sh's group
+    ("sh\0-c\0( agy ); exit\0", "11", "opencode"),  # a job in a group of its own
+    ("bash\0", "10", "opencode"),  # a shell at its prompt: a background job proves nothing
 ])
-def test_host_tool_looks_under_a_shell(monkeypatch, group, tool):
-    proc = {("10", "stat"): "10 (sh) S 1 10 10 0 10", ("10", "task/10/children"): "11",
+def test_host_tool_looks_under_a_shell(monkeypatch, shell, group, tool):
+    proc = {("10", "cmdline"): shell, ("10", "stat"): "10 (sh) S 1 10 10 0 10",
+            ("10", "task/10/children"): "11",
             ("11", "stat"): f"11 (agy) S 10 {group} 10 0 10", ("11", "cmdline"): "agy\0"}
     monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
     pane = Pane("work", "0", "sh", "0", "%0", "sh", "x", "/x", pid="10")

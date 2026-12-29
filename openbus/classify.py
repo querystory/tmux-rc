@@ -24,7 +24,7 @@ from functools import lru_cache
 from itertools import islice, product
 from pathlib import Path
 
-from . import agents
+from . import agents, tmux
 from .agents import AGENTS, PROCESS_TOOLS
 from .config import summary_language_prompt
 from .tmux import (
@@ -217,10 +217,13 @@ _OMP_NOT_ASKING_RE = re.compile(
 # (OMP_TITLE_RE) proves it outright under bun. Launched behind a wrapper (`omp …; exec
 # bash`, a script, `uv run`) the foreground is a shell, and the title alone can't be
 # trusted there because it outlives omp, but the title plus a live omp process under the
-# pane can. Other agents get no such shell walk: without a title to corroborate it, a
-# suspended or backgrounded agent under an idle shell would claim the pane. For the same
-# reason an interpreter's walk counts only the terminal's foreground group, so a stopped
-# agent beside a foreground `python3 server.py` proves nothing.
+# pane can. Other agents get a shell walk only under a shell running a command line (`sh -c`,
+# as tmux runs a window's command and side-by-side its agents): that shell has no job
+# control, so its agent shares its foreground group and tmux names the shell. A shell at
+# its prompt gets none: without a title to corroborate it, a suspended or backgrounded
+# agent under it would claim the pane. For the same reason a walk counts only the
+# terminal's foreground group, so a stopped agent beside a foreground `python3 server.py`
+# proves nothing.
 def _programs(pid: str, group: str | None = None) -> set[str]:
     """Programs among `pid` and its descendants, only those in process `group` if given."""
     return {program(p) for p in processes(pid) if group is None or proc_stat(p)[2:3] == [group]}
@@ -248,9 +251,9 @@ def _host_tool(pane: Pane) -> str | None:
     if tool := PROCESS_TOOLS.get(pane.current_command):
         return tool
     omp_title = _omp_title(pane)
-    # a shell too: side-by-side runs its agent under `sh -c`, which has no job control, so tmux
-    # names sh, the foreground group's leader, while the agent runs in that same group
-    hosted = is_interpreter(pane.current_command) or pane.current_command in SHELLS
+    flags = tmux.proc_read(pane.pid, "cmdline").split("\0")[1:2] if pane.pid else []
+    hosted = is_interpreter(pane.current_command) or (
+        pane.current_command in SHELLS and flags == ["-c"])  # sh -c: see above
     if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
     if not pane.pid or not (hosted or omp_title):
