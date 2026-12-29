@@ -35,6 +35,7 @@ from .tmux import (
     PLACEHOLDER_CLOSE,
     PLACEHOLDER_OPEN,
     PROMPT_GLYPHS,
+    SHELLS,
     VISIBLE_SCREEN,
     Pane,
     executable,
@@ -247,7 +248,9 @@ def _host_tool(pane: Pane) -> str | None:
     if tool := PROCESS_TOOLS.get(pane.current_command):
         return tool
     omp_title = _omp_title(pane)
-    hosted = is_interpreter(pane.current_command)
+    # a shell too: side-by-side runs its agent under `sh -c`, which has no job control, so tmux
+    # names sh, the foreground group's leader, while the agent runs in that same group
+    hosted = is_interpreter(pane.current_command) or pane.current_command in SHELLS
     if pane.current_command in INTERPRETERS and omp_title:
         return "omp"
     if not pane.pid or not (hosted or omp_title):
@@ -1423,7 +1426,7 @@ def classify(  # noqa: PLR0913
         read_it = _obvious_idle(text)
         result = {
             "tool": "shell"
-            if pane.current_command in ("bash", "zsh", "sh", "fish")
+            if pane.current_command in SHELLS
             else "unknown",
             "activity": "idle" if read_it else (prev_activity or "unknown"),
         }
@@ -1436,7 +1439,7 @@ def classify(  # noqa: PLR0913
     # names (OpenCode showing "Claude Opus" is still OpenCode).
     if process_tool:
         result["tool"] = process_tool
-    elif pane.current_command in ("bash", "zsh", "sh", "fish") and _obvious_idle(visible):
+    elif pane.current_command in SHELLS and _obvious_idle(visible):
         # A returned shell prompt is stronger evidence than an agent in history.
         if result.get("tool") != "shell":
             result["headline"] = "Shell ready for a command"

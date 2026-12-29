@@ -254,7 +254,6 @@ def test_omp_status_row_sets_cost_and_context(spend, cost, bar):
     ("bash", "π ⠧ x", "bun\0/home/x/.bun/bin/omp\0--model\0x\0", "omp"),  # `omp …; exec bash`
     ("bash", "π ⠧ x", "/usr/local/bin/omp\0", "omp"),
     ("bash", "π ⠧ x", "vim\0notes.txt\0", "opencode"),  # omp has exited; its title lingers
-    ("bash", "x", "/usr/local/bin/codex\0", "opencode"),  # no title: a stopped agent proves nothing
     # an npm-installed agent's foreground is `node`; the script it runs names the agent
     ("node", "x", "node\0/opt/nvm/bin/codex\0", "codex"),
     ("node", "x", "node\0/opt/nvm/bin/claude\0--resume\0", "claude"),
@@ -296,6 +295,18 @@ def test_host_tool_walks_only_the_foreground_group(monkeypatch):
     pane = Pane("work", "0", "bash", "0", "%0", "python3", "x", "/x", pid="10")
     r = classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))
     assert r["tool"] == "opencode"
+
+
+@pytest.mark.parametrize(("group", "tool"), [
+    ("10", "antigravity"),  # `sh -c '( agy ); …'`: no job control, so agy shares sh's group
+    ("11", "opencode"),  # a shell at its prompt, its agent job stopped in a group of its own
+])
+def test_host_tool_looks_under_a_shell(monkeypatch, group, tool):
+    proc = {("10", "stat"): "10 (sh) S 1 10 10 0 10", ("10", "task/10/children"): "11",
+            ("11", "stat"): f"11 (agy) S 10 {group} 10 0 10", ("11", "cmdline"): "agy\0"}
+    monkeypatch.setattr(tmux, "proc_read", lambda pid, name: proc.get((pid, name), ""))
+    pane = Pane("work", "0", "sh", "0", "%0", "sh", "x", "/x", pid="10")
+    assert classify(pane, "…", _llm({"tool": "opencode", "activity": "running"}))["tool"] == tool
 
 
 @pytest.mark.parametrize("parsed", [
