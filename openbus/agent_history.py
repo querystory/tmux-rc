@@ -223,7 +223,7 @@ def live(claude_home: str | None = None) -> dict | None:
 
 _ENTRIES = "*/**/*.md"  # every entry under the index, subagents' under their parent's
 _WALKED: dict[Path, tuple] = {}  # the index's harness dirs as walked, its entries by id (_paths)
-_REWALK = 60  # seconds a walk answers at most: a copy into a parent dir already there stamps none
+_REWALK = 60  # seconds a walk answers at most: a copy into a parent dir already there shows in none
 
 
 def _entries(root: Path | None = None, only: set[str] | None = None):
@@ -251,8 +251,8 @@ def _entries(root: Path | None = None, only: set[str] | None = None):
 
 def _paths(index: Path, only: set[str]) -> list[Path]:
     """The index entries of the sessions `only` names, by the last walk's map while it still
-    holds every one of them where it was and no harness dir has changed since (a new session
-    or a copy's new parent dir changes one), for at most _REWALK: the gallery asks for the
+    holds every one of them where it was and no harness dir lists other names (a new session
+    or a copy's new parent dir adds one), for at most _REWALK: the gallery asks for the
     same few on every load, and a walk opens thousands of folders. A copied session's
     subagents share their ids."""
     stamp, known = _WALKED.get(index, (None, {}))
@@ -268,12 +268,13 @@ def _paths(index: Path, only: set[str]) -> list[Path]:
 
 
 def _stamp(index: Path) -> tuple:
-    """The current minute and when each harness dir of the index last gained or lost an
-    entry (None for no index)."""
-    dirs = None
+    """The current minute and the names in each harness dir of the index (None for no index).
+    Not the dirs' mtimes: rewriting an entry, as every active session's is, changes those."""
+    names = None
     with suppress(OSError):
-        dirs = sorted((e.name, e.stat().st_mtime_ns) for e in os.scandir(index))
-    return int(time.monotonic() // _REWALK), dirs
+        names = {(d.name, n) for d in os.scandir(index) if d.is_dir()
+                 for n in os.listdir(d) if not n.startswith(".")}  # .tmp-*: one being written
+    return int(time.monotonic() // _REWALK), names
 
 
 def family(session_id: str, root: Path) -> list[dict]:
