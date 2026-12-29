@@ -875,11 +875,12 @@ def owners(states: list[dict], pane: str | None = None):
     def left(sid: str, at: str, birth: str, known: dict | None) -> bool:
         if dead(at):  # asked first: most are, and need no scan
             return True
-        if sid not in live:  # resolve's scan where it saw this session run; else in its
-            # account, if that can tell: a scan that failed forgets no known stop
-            now = {} if (known or {}).get("running") else agent_history.get(sid) or {}
-            live[sid] = now if now and not now.get("running_unknown") else known or now
-        return _left(live[sid], at, birth)
+        # resolve's scan where it saw this session run; else in its account, if that can tell:
+        # a scan that failed forgets no known stop, whichever page of the session asked first
+        if sid not in live and not (known or {}).get("running"):
+            live[sid] = agent_history.get(sid) or {}
+        now = live.get(sid) or {}
+        return _left(now if now and not now.get("running_unknown") else known or now, at, birth)
 
     def look(page: dict) -> dict | None:
         if page["name"] not in made or not (

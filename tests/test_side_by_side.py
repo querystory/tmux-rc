@@ -288,8 +288,9 @@ def test_a_run_answers_only_while_its_conversation_may_be_in_its_pane(client, re
     # which found it stopped: still so when the scan in its account fails
     for failed in (None, {"running_unknown": True}):
         monkeypatch.setattr(sbs.agent_history, "get", lambda _sid, failed=failed: failed)
-        assert not sbs.owners(states)({**pages[0], "session_id": "conv",
-                                       "writer": {"harness": "claude"}})
+        owner = sbs.owners(states)
+        assert owner(pages[1])  # a subagent's page, asked about first, has no such word
+        assert not owner({**pages[0], "session_id": "conv", "writer": {"harness": "claude"}})
     asked.clear()
     monkeypatch.setattr(sbs.agent_history, "get", lambda sid: asked.append(f"live {sid}"))
     assert not sbs.owners([])(pages[0])
