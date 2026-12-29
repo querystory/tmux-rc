@@ -21,7 +21,7 @@ import math
 import os
 import re
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, NamedTuple
 
 from . import agent_history, llm, llm_compatible, scratch
@@ -204,7 +204,10 @@ def models() -> list[LiveModel]:
     if not any(m.text for m in table):
         table = table + [m for m in _CHAT_DEFAULT if not routed or m.available()]
     if routed and not any(m.text and m.available() for m in table):
-        table = [*table, OPENROUTER_CHAT]
+        chat = OPENROUTER_CHAT
+        if any(m.label == chat.label for m in table):  # a label is its owner's (live.offered)
+            chat = replace(chat, label=f"{chat.label} (OpenRouter)")
+        table = [*table, chat]
     return table
 
 

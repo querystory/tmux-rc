@@ -280,7 +280,7 @@ UI_TOOL = {
         "required": ["steps"],
     },
 }
-LATE_SECONDS = 2  # speech that waited longer for a Dive's phone is dropped, as it is stale
+LATE_SECONDS = 2  # speech that waited longer for a _Phone is dropped, as it is stale
 STANDBY_SECONDS = 60  # without speech, then the cheaper standby until the user speaks
 
 
@@ -465,12 +465,15 @@ class _Phone:
 
     async def _send(self):
         try:
-            while self.waiting:
-                at, message = self.waiting.popleft()
-                if message["type"] != "audio" or time.monotonic() - at < LATE_SECONDS:
-                    await self.browser.send_json(message)
+            await self._drain()
         finally:
             self.busy = False
+
+    async def _drain(self):
+        while self.waiting:
+            at, message = self.waiting.popleft()
+            if message["type"] != "audio" or time.monotonic() - at < LATE_SECONDS:
+                await self.browser.send_json(message)
 
 
 class Session:
@@ -870,22 +873,27 @@ class Session:
         )
 
 
-class Phone:
-    """The browser, sent to in order but never waited for: a slow one would hold up the user's
-    next words, and a request would look whole without them (Relayed)."""
+class Phone(_Phone):
+    """The same for a relayed call, where a request would look whole without the words held up
+    (Relayed). deliver() does the sending, so a phone that is gone ends the call."""
 
     def __init__(self, browser):
-        self.browser, self.queue = browser, asyncio.Queue()
+        super().__init__(None, browser)
+        self.app = getattr(browser, "app", None)  # the tools' way to usage and push
+        self.busy, self.more = True, asyncio.Event()
 
     async def send_json(self, message):
-        self.queue.put_nowait(message)
+        await super().send_json(message)
+        self.more.set()
 
     async def receive_json(self):
         return await self.browser.receive_json()
 
     async def deliver(self):
         while True:
-            await self.browser.send_json(await self.queue.get())
+            await self.more.wait()
+            self.more.clear()
+            await self._drain()
 
 
 class Relayed(Session):
@@ -903,6 +911,9 @@ class Relayed(Session):
                "quoted.]")
     UNHEARD = ("Nothing more was heard, so nothing was done. If the request before this one covers "
                "it, say nothing about it; if not, ask the user to say it again.")
+    NO_REPLY = ("The backend stopped without saying what came of this. Tell the user so, and that "
+                "the pane itself shows what was done, if anything.")
+    PENDING = 16  # requests waiting, as many as a direct call holds
     APPEND_CHARS = 300  # an append takes 500 tokens: this many characters is under it anywhere
 
     def __init__(self, ws, browser, watcher, meter, instructions):
@@ -912,9 +923,14 @@ class Relayed(Session):
         self.quiet = 0.0  # seconds since the user's last words landed
         self.ready = asyncio.Queue()  # requests as made up by collect(), for execute()
 
+    def _admit(self, request):
+        if self.work.qsize() + self.ready.qsize() >= self.PENDING:
+            raise asyncio.QueueFull  # a typed turn is refused with it (live._client_actions)
+        self.work.put_nowait(request)
+
     async def send_text(self, text, images=()):
         if not self.closing:
-            self.work.put_nowait((None, text, images))
+            self._admit((None, text, images))
 
     async def send_tool_result(self, call, payload):
         await self.chat.send_tool_result(call, payload)
@@ -938,7 +954,10 @@ class Relayed(Session):
             self.quiet = 0.0
 
     def handed_off(self, delegation):
-        self.work.put_nowait((delegation, None, ()))
+        try:
+            self._admit((delegation, None, ()))
+        except asyncio.QueueFull:  # ends the call, as a direct one does
+            raise ProviderError({"code": "terminal_queue_full"}) from None
 
     async def collect(self):
         """Each request as it is said, so one waiting its turn doesn't run into the next. A
@@ -993,7 +1012,7 @@ class Relayed(Session):
                 elif event.kind == "turn_complete":
                     break
             self.meter.rec.event("backend", delegation_id=delegation, text=reply)
-            await self._say(delegation, reply)
+            await self._say(delegation, reply.strip() or self.NO_REPLY)
             self.meter.end_turn()
 
 

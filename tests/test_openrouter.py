@@ -358,3 +358,73 @@ def test_a_voice_session_starts_in_client_mode_and_its_refusal_is_readable(monke
     assert how["additional_headers"] == {"Authorization": "Bearer example-router-key"}
     if not handshake:
         assert wire.sent[0]["session"]["delegation"] == {"type": "client"}
+
+
+def test_a_busy_backend_takes_only_so_many_requests(relayed):
+    async def go():
+        for n in range(relayed.PENDING - 1):
+            await relayed.send_text(f"typed {n}")
+        collector = asyncio.create_task(relayed.collect())
+        await asyncio.sleep(0)  # they have moved on to `ready`, and still count
+        relayed.handed_off("d1")
+        with pytest.raises(asyncio.QueueFull):
+            await relayed.send_text("one more")
+        with pytest.raises(G.ProviderError, match="terminal_queue_full"):
+            relayed.handed_off("d2")
+        collector.cancel()
+    asyncio.run(go())
+
+
+def test_work_that_ends_without_a_word_is_said_to_have(monkeypatch, posts, relayed):
+    posts.answers = [answer({"role": "assistant", "tool_calls": [{
+        "id": "c1", "type": "function", "function": {"name": "read_usage", "arguments": "{}"}}]}),
+        answer(""), answer("")]
+    ended = asyncio.Event()
+    relayed.meter.end_turn = ended.set
+
+    async def go():
+        relayed.ready.put_nowait(("d1", "How much is left?", ()))
+        worker = asyncio.create_task(relayed.execute())
+        await asyncio.wait_for(ended.wait(), 5)
+        worker.cancel()
+    asyncio.run(go())
+    assert not posts.answers
+    assert " ".join(e["content"] for e in relayed.ws.sent) == relayed.NO_REPLY
+
+
+def test_a_stuck_phone_gets_no_stale_speech_and_tools_still_reach_the_app(monkeypatch):
+    clock, got, stuck = [0], [], asyncio.Event()
+
+    class Slow:
+        app = object()
+
+        async def send_json(self, message):
+            got.append(message["n"])
+            await stuck.wait()
+    monkeypatch.setattr(G.time, "monotonic", lambda: clock[0])
+
+    async def go():
+        phone = G.Phone(Slow())
+        assert phone.app is Slow.app
+        sender = asyncio.create_task(phone.deliver())
+        for n, kind in enumerate(("audio", "audio", "transcript", "audio", "typed")):
+            clock[0] = n
+            await phone.send_json({"type": kind, "n": n})
+            await asyncio.sleep(0)
+        stuck.set()
+        clock[0] = 10
+        for _ in range(5):
+            await asyncio.sleep(0)
+        await phone.send_json({"type": "audio", "n": 5})
+        await asyncio.sleep(0)
+        await asyncio.sleep(0)
+        sender.cancel()
+    asyncio.run(go())
+    assert got == [0, 2, 4, 5]
+
+
+def test_the_chat_fallback_leaves_a_configured_label_to_its_owner(monkeypatch):
+    monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([{
+        "label": CHAT, "model": "claude-sonnet-5-5", "backend": "anthropic"}]))
+    assert L.pick(CHAT, text=True) is None  # theirs, and keyless
+    assert L.pick(None, text=True).model == P.OPENROUTER_CHAT.model
