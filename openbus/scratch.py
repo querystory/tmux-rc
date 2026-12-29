@@ -679,16 +679,16 @@ def _search(todo: list[dict], pane_of) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        named, daemons = {i["name"]: i["pane"] for i in due}, daemon_panes()
-        def pick(name: str, roots: list[dict]) -> dict | None:
-            pane = named[name]  # a Codex daemon's pane names whoever started that daemon
+        named, daemons, live = {i["name"]: i["pane"] for i in due}, daemon_panes(), {}
+        def pick(name: str, roots: list[dict]) -> dict:
+            pane = named[name]  # a Codex pane, daemon's or not, names whoever started Codex
             if len(roots) < 2 or not pane or pane in daemons:
                 return roots[0]
-            live = agent_history.get_many([r["session_id"] for r in roots])
-            if live is None:  # a scan that failed: asked again later, unless it never can
-                return None if agent_history.binary() else roots[0]
-            return next((r for r in roots if r["session_id"] in live
-                         and pane_of(live[r["session_id"]]) == pane), roots[0])
+            if ask := [r["session_id"] for r in roots if r["session_id"] not in live]:
+                live.update(agent_history.get_many(ask) or {})  # shared by the batch's pages
+            return next((r for r in roots if r.get("harness") != "codex"
+                         and r["session_id"] in live and pane_of(live[r["session_id"]]) == pane),
+                        roots[0])
         hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due},
                                      pick=pick)
         for i in due:
