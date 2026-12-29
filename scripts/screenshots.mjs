@@ -156,7 +156,13 @@ function twoPinned(list) {
 }
 async function openSnoozeSheet(page) {
   if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
-  await page.waitForTimeout(500); // the pull request above has only just filled in, and moved it (live-lists.js)
+  // Until Snooze has sat still past the app's hold on an action that moved (live-lists.js HOLD_MS): the pull request above fills in late.
+  const box = async () => JSON.stringify(await page.locator("#question-snooze").boundingBox());
+  for (let last = await box(), since = Date.now(), end = since + 10000; Date.now() - since < 600 && Date.now() < end;) {
+    await page.waitForTimeout(100);
+    const now = await box();
+    if (now !== last) [last, since] = [now, Date.now()];
+  }
   await loud(page.click("#question-snooze"), "could not click Snooze button");
   await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
 }

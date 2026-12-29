@@ -86,9 +86,11 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     assert.ok(await line(414).locator(".pr-tick").isHidden());
     await line(414).locator("[data-pr-open]").click();
     assert.deepEqual(await page.locator(".pr-head span").evaluateAll((s) => s.slice(0, 2).map((x) => x.textContent)), ["State", "Reviewers"]); // wide, reviewers have their own column
-    assert.deepEqual([await line(414).locator(".pr-rvs.pr-wide").textContent(), await line(377).locator(".pr-rvs.pr-wide").textContent(), await line(412).locator(".pr-rvs.pr-wide").textContent()], ["platformreleaseengineeringmaintainer", "maraqs-review", "—"]);
+    assert.deepEqual([await line(414).locator(".pr-rvs.pr-wide").textContent(), await line(377).locator(".pr-rvs.pr-wide").textContent(), await line(412).locator(".pr-rvs.pr-wide").textContent()], ["platformreleaseengineeringmaintainerearlier version", "maraqs-review", "—"]);
     assert.ok(await line(414).locator(".pr-chips .pr-rv").isHidden()); // and not again among the chips
-    assert.ok(await line(414).locator(".pr-rvs.pr-wide").evaluate((s) => s.scrollWidth <= s.clientWidth)); // a long login wraps whole
+    assert.ok(await line(414).locator(".pr-rvs.pr-wide").evaluate((s) => s.clientWidth > 0 && s.scrollWidth <= s.clientWidth && s.checkVisibility())); // shown, a long login wrapping whole
+    assert.equal(await line(414).locator(".pr-rvs.pr-wide small").textContent(), "earlier version"); // opened, an approval of an older version says so
+    assert.equal(await line(414).locator(".pr-rvs.pr-wide [role=img]").getAttribute("aria-label"), "Approved");
     await line(414).hover();
     await line(414).locator(".pr-tick").click();
     await line(414).locator(".pr-file summary").first().click(); // reading a file draws the line anew
@@ -141,7 +143,7 @@ test("each line says under its title what it changes, on a phone and wide; wide,
   const demo = await shared();
   try {
     for (const size of [browser.PHONE, { ...browser.WIDE, height: 640 }]) {
-      const page = await demo.open(size, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).title = "Refund button on the order page, with the reason the shopper gave and the amount left to refund"; }));
+      const page = await demo.open(size, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).title = "Refund button on the order page, with the reason the shopper gave, test_refund_keeps_the_reason_and_the_amount_left_to_refund_after_a_partial_one"; }));
       const entry = page.locator(".prs-view .pr-entry", { hasText: "#414" }).first();
       await entry.waitFor();
       assert.equal(await page.locator('.pr-group[data-group="call"] .pr-s').count(), 0); // no pill that says its group's heading again

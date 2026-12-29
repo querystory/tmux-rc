@@ -396,7 +396,7 @@ def _read(folder: Path, refs: set[tuple[str, int]]) -> tuple[dict[tuple[str, int
                 # Unresolved ones. The export leaves the resolved blank past a hundred threads.
                 "threads": None if int(total or 0) and not resolved
                 else int(total or 0) - int(resolved or 0),
-                "asked": json.loads(r["pr_requested_reviewers"] or "[]"),
+                "asked": json.loads(r["pr_requested_reviewers"] or "null") or [],
                 "decision": r["pr_review_decision"] or None, "reviews": [], "findings": [],
                 "moved": None}
     # Activity names its repository without its owner; its link has both. Where it has no link,

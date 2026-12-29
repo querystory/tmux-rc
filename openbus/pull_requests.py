@@ -69,14 +69,13 @@ def facts(row: dict, git: dict | None) -> dict:
         "summary": summary(body := row.get("body", "") if row["state"] == "OPEN" else ""),
         "decided": decided(body), **row,
         "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
-        # GitHub's reviewer list, bots too; requested ones (again) wait on them. `older`: whether a
-        # commit is dated after it, None when unknown. The export has no reviewed commit, and a
-        # commit written before an approval may be pushed after it.
-        "reviewers": [{"login": "Copilot" if who == COPILOT else who,
-                       "state": "REQUESTED" if who in row["asked"] else r["said"],
-                       "older": None if not known else not covers(r)}
+        # GitHub's reviewer list, bots too: each one's last review, and whether they are asked
+        # (again). `older`: whether a commit is dated after it, None when unknown. The export has
+        # no reviewed commit, and a commit written before an approval may be pushed after it.
+        "reviewers": [{"login": "Copilot" if who == COPILOT else who, "state": r["said"],
+                       "older": None if not known else not covers(r), "asked": who in row["asked"]}
                       for who, r in last_said.items()]
-                     + [{"login": who, "state": "REQUESTED", "older": None}
+                     + [{"login": who, "state": "REQUESTED", "older": None, "asked": True}
                         for who in row["asked"] if who not in last_said],
         "people": people, "stands": stands, "reviewed": bool(rounds or copilot),
         # Where qs-review runs, only its latest round on these commits makes it clean: a Copilot

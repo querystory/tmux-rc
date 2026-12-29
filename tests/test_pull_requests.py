@@ -651,7 +651,7 @@ def approved(card):  # each approver: whether a commit is dated after it, None w
 def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(
         world, monkeypatch):
     world.prs = [exported(1, pr_requested_reviewers='["ana"]'),
-                 exported(4)]  # no ref of it in the clone
+                 exported(4, pr_requested_reviewers="null")]  # no ref of it in the clone
     world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet."),
                     event(1, "bo", detail="APPROVED", text=""),  # and cy's, before the commit
                     event(1, "cy", detail="APPROVED", text="", at="2000-01-01T00:00:00Z"),
@@ -661,8 +661,9 @@ def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_s
     world.board.clones.stale = dict  # its remote reached
     card, unchecked = (got := world.look())[1], got[4]
     assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
-    assert [(r["login"], r["state"]) for r in card["reviewers"]] == [  # GitHub's list, bots too
-        ("cy", "APPROVED"), ("qs-review", "COMMENTED"), ("ana", "REQUESTED"), ("bo", "APPROVED")]
+    assert [(r["login"], r["state"], r["asked"]) for r in card["reviewers"]] == [  # GitHub's list,
+        ("cy", "APPROVED", False), ("qs-review", "COMMENTED", False),  # bots too; asked again,
+        ("ana", "CHANGES_REQUESTED", True), ("bo", "APPROVED", False)]  # her request still shows
     assert (approved(card), approved(unchecked)) == ({"bo": False, "cy": True}, {"bo": None})
     assert unchecked["why"] == "bo approved, version unchecked"  # as its tag says
     clones = world.board.clones

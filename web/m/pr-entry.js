@@ -25,11 +25,12 @@ const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreve
 const TONE = { Simpler: "good", "AI cost down": "good", Faster: "good", "More complex": "warn", "AI cost up": "warn", Slower: "warn", "Can't be undone": "warn" };
 export const chips = (p) => [...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []].map((c) => [c, TONE[c] || ""]);
 // GitHub's reviewer list (pull_requests.facts): each login, then its state's icon, coloured as GitHub does;
-// an approval green only for the latest version. Anything else (a comment, a dismissal) is a grey comment.
-const MARK = { APPROVED: ["check", "Approved", "good"], CHANGES_REQUESTED: ["x", "Changes requested", "bad"], REQUESTED: ["circle", "Review requested", ""] };
-const reviewers = (p, licon) => (p.reviewers || []).map(({ login, state, older }) => {
+// an approval green only for the latest version, which an opened line says in words. A review asked for again adds its circle.
+const MARK = { APPROVED: ["check", "Approved", "good"], CHANGES_REQUESTED: ["x", "Changes requested", "bad"], REQUESTED: ["circle", "Review requested", ""], DISMISSED: ["message", "Review dismissed", ""] };
+const mark = (licon, [icon, said, tone]) => `<i class="${tone}" role="img" aria-label="${said}" title="${said}">${licon(icon, 13)}</i>`;
+const reviewers = (p, licon) => (p.reviewers || []).map(({ login, state, older, asked }) => {
   const [icon, said, tone] = MARK[state] || ["message", "Commented", ""], old = state === "APPROVED" && older !== false;
-  return `<span class="pr-rv" title="${esc(`${login}: ${said}${old ? (older ? ", an earlier version" : ", version unchecked") : ""}`)}">${esc(login)}<i class="${old ? "" : tone}">${licon(icon, 13)}</i></span>`;
+  return `<span class="pr-rv">${esc(login)}${mark(licon, [icon, said, old ? "" : tone])}${old ? `<small>${older ? "earlier version" : "version unchecked"}</small>` : ""}${asked && state !== "REQUESTED" ? mark(licon, MARK.REQUESTED) : ""}</span>`;
 }).join("");
 // How little it touches.
 export function footprint({ files, areas }) {
