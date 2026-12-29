@@ -23,16 +23,20 @@ export const lastFetched = (p) => p.stale ? `last ${span(Date.now() / 1000 - p.s
 const WORDS = { Complexity: { lower: "Simpler", higher: "More complex" }, Irreversible: { yes: "Can't be undone" },
   LLM: { cheaper: "AI cost down", costlier: "AI cost up" }, Performance: { better: "Faster", worse: "Slower" } };
 const TONE = { Simpler: "good", "AI cost down": "good", Faster: "good", "More complex": "warn", "AI cost up": "warn", Slower: "warn", "Can't be undone": "warn" };
-// Who approved it, a tag each: {login: whether a commit is dated after it, null when unknown} (pull_requests.facts).
-// Never green: a commit written before an approval can be pushed after it, and the export doesn't say which was reviewed.
+// Who approved it, approvers of one version together: {login: whether a commit is dated after it, null when unknown} (pull_requests.facts).
+// Green only for the latest version: a commit after an approval, or one not checked, leaves it grey.
 const APPROVAL = { false: (w) => `Approved by ${w}`, true: (w) => `${w} approved an earlier version`, null: (w) => `${w} approved, version unchecked` };
-const approvals = ({ approved = {} }) => Object.entries(approved).map(([who, older]) => APPROVAL[older](who));
-// The same in one line, approvers of one version together, at the head of what is outstanding.
-const approval = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([older, say]) => {
+const approvals = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([older, say]) => {
   const who = Object.keys(approved).filter((w) => String(approved[w]) === older);
-  return who.length ? [say(who.join(", "))] : [];
-}).join(" · ") || "No approval recorded"; // in the review export, which may lag GitHub's word
-export const chips = (p) => [...approvals(p), ...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
+  return who.length ? [{ who, said: say(who.join(", ")), tone: older === "false" ? "good" : "" }] : [];
+});
+// In one line, at the head of what is outstanding.
+const approval = (p) => approvals(p).map((a) => a.said).join(" · ") || "No approval recorded"; // in the review export, which may lag GitHub's word
+// A row's chips as [said, tone], its approval first, on every PR the export knows (`state`): "Not approved" where none is.
+export const chips = (p) => [...!p.state ? [] : approvals(p).length ? approvals(p).map((a) => [a.said, `pr-ok ${a.tone}`]) : [["Not approved", "pr-ok"]],
+  ...[...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []].map((c) => [c, TONE[c] || ""])];
+// The same in the wide list's own column: the names, or a dash.
+const approvers = (p) => approvals(p).map((a) => `<span class="${a.tone}" title="${esc(a.said)}">${esc(a.who.join(", "))}</span>`).join(", ") || "—";
 // How little it touches.
 export function footprint({ files, areas }) {
   const named = areas.length > 3 ? [...areas.slice(0, 3), `${areas.length - 3} more`] : areas;
@@ -112,8 +116,8 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
     const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
-      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
-      ${chips(p).length ? `<span class="pr-chips">${chips(p).map((c) => `<span class="${TONE[c] || ""}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
+      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}${p.state ? `<span class="pr-wide pr-ok">${approvers(p)}</span>` : ""}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
+      ${chips(p).length ? `<span class="pr-chips">${chips(p).map(([c, tone]) => `<span class="${tone}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
     if (!p.state) return `${row}<div class="pr-body">${files(p, ` · ${link}`)}</div>`;

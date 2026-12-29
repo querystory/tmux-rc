@@ -30,9 +30,9 @@ test("a line counts every kind of change, so one of docs alone is not nothing", 
 
 test("the line shows only what there is to weigh", () => {
   const lines = [["Complexity", "higher"], ["Irreversible", "yes"], ["LLM", "mixed"], ["Performance", "mixed"]].map(([name, word]) => ({ name, word }));
-  assert.deepEqual(chips({ impact: { lines }, flags: ["Prompt changed"] }), ["More complex", "Can't be undone", "Prompt changed"]);
-  assert.deepEqual(chips({ impact: null, flags: [] }), []);
-  assert.deepEqual(chips({ impact: null, flags: [], approved: { ana: false, bo: true, cy: null } }), ["Approved by ana", "bo approved an earlier version", "cy approved, version unchecked"]);
+  assert.deepEqual(chips({ state: "ready", impact: { lines }, flags: ["Prompt changed"] }), [["Not approved", "pr-ok"], ["More complex", "warn"], ["Can't be undone", "warn"], ["Prompt changed", ""]]);
+  assert.deepEqual(chips({ impact: null, flags: [] }), []); // nothing known of its approval outside the export
+  assert.deepEqual(chips({ state: "ready", impact: null, flags: [], approved: { ana: false, bo: true, cy: null, di: false } }).map(([c]) => c), ["Approved by ana, di", "bo approved an earlier version", "cy approved, version unchecked"]);
 });
 
 test("a diff is text, and says what it leaves out", () => {
