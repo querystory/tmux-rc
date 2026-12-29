@@ -123,7 +123,7 @@ from .history import History, default_path, pane_key  # noqa: E402
 from .host_security import TrustedHostMiddleware  # noqa: E402
 from .llm import clear_trace, last_error, usage_totals  # noqa: E402
 from .peers import SCRATCH as PEER_SCRATCH  # noqa: E402
-from .peers import Fleet, PeerProxy  # noqa: E402
+from .peers import Fleet, PeerProxy, public_url  # noqa: E402
 from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
@@ -736,8 +736,13 @@ async def no_cache(request, call_next):
     # (?download, a file and no page), nor a frame.
     # Its address takes no #fragment, so the browser keeps the link's for the app to read.
     query = request.url.query
-    if (_scratch_dir and request.method == "GET" and path.startswith("/scratch/")
-            and request.url.path.count("/") > 2
+    # A peer's page as its own path there (peers.py): opened here even with no Scratch of ours,
+    # and its gallery left as it is, as ours is.
+    there = request.url.path
+    if there.startswith(PEER_SCRATCH):
+        there = "/scratch/" + there.removeprefix(PEER_SCRATCH).partition("/")[2]
+    if ((_scratch_dir or there != request.url.path) and request.method == "GET"
+            and path.startswith("/scratch/") and there.count("/") > 2
             and request.headers.get("sec-fetch-dest") == "document"
             and not {"bare", "raw", "download"} & set(parse_qs(query, keep_blank_values=True))):
         page = quote(request.url.path.removeprefix("/scratch/")) + (f"?{query}" if query else "")
@@ -1168,7 +1173,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "tmux_running": w.tmux_running,  # False = no server at all (e.g. after a reboot)
         "host": host,
         # Where this machine's pages are linked, so a hub knows them (peers.py).
-        "scratch_url": (_scratch_dir and os.environ.get("TMUXRC_SCRATCH_URL")) or None,
+        "scratch_url": _scratch_dir and public_url(os.environ.get("TMUXRC_SCRATCH_URL") or ""),
         "scratch": list(push.news) if push else [],  # the pages that landed last (push.py)
         "scratch_rev": push.recent_rev if push else "",  # Recent scratch's: changed, read it again
         "nudge": app.state.nudge.shown,  # the Ready PRs that have waited (merge_nudge.py)

@@ -212,7 +212,8 @@ class Fleet:
             {"name": p.name, "online": p.state is not None, "error": p.error,
              "stale": bool(p.state and p.state.get("stale")),
              # Where its agents link its scratch pages, which the hub serves (PeerProxy).
-             "scratch": _public((p.state or {}).get("scratch_url") or f"{p.url}/scratch"),
+             "scratch": public_url((p.state or {}).get("scratch_url") or "")
+             or public_url(f"{p.url}/scratch"),
              "booted": bool(p.state) and p.state.get("booted") is not False}
             for p in self.peers.values()]
 
@@ -261,9 +262,13 @@ class Fleet:
         return Response(data, r.status_code, headers=keep)
 
 
-def _public(url: str) -> str:
-    """A scratch URL as the phone may see it: no credentials, ending in a slash."""
-    return str(httpx.URL(url).copy_with(username=None, password=None)).rstrip("/") + "/"
+def public_url(url: str) -> str | None:
+    """A scratch URL as the phone may see it: no credentials, ending in a slash. None for
+    none, or one that does not parse."""
+    try:
+        return url and str(httpx.URL(url).copy_with(username=None, password=None)).rstrip("/") + "/"
+    except httpx.InvalidURL:
+        return None
 
 
 def _unreachable(peer: Peer, e: Exception) -> Response:

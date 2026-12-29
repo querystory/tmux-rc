@@ -134,5 +134,6 @@ refused, or has no route.
   Scratch folder, so it cannot shadow one), and the viewer asks about a peer page with
   `?machine=`. The Scratch page switches between machines' galleries, a peer pane's card lists its pages, and a link under the scratch URL a peer's
   /api/state names (else its peer URL) opens in the viewer. A page's root-relative
-  `/scratch/…` links still resolve on the hub.
+  `/scratch/…` links still resolve on the hub, and a peer page opened there is no visit in
+  either machine's Recent.
 - **Live Mode** (voice) routes only to the hub's panes.
