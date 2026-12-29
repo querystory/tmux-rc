@@ -132,7 +132,7 @@ refused, or has no route.
 - **Scratch pins, Recent and history** (the heatmap and usage) stay per machine. A peer's
   Scratch itself is served by the hub under `/scratch/.peer/<name>/` (a dot name is never a
   Scratch folder, so it cannot shadow one), and the viewer asks about a peer page with
-  `?machine=`. A peer pane's card lists its pages, and a link under the scratch URL a peer's
+  `?machine=`. The Scratch page switches between machines' galleries, a peer pane's card lists its pages, and a link under the scratch URL a peer's
   /api/state names (else its peer URL) opens in the viewer. A page's root-relative
   `/scratch/…` links still resolve on the hub, and a peer page opened there is no visit in
   either machine's Recent.
