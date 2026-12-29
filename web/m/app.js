@@ -976,11 +976,12 @@ addEventListener("message", (e) => {
 // the archive) asks first, here where no page can click it; Archive offers an Undo.
 async function scratchAct(action, names, machine = "", frame = scratchFrame) { // frame: the gallery that asked, and no other
   const what = (n) => (n === 1 ? "1 page" : `${n} pages`);
-  const idle = () => frame.contentWindow?.postMessage({ idle: true }, "*"); // its bar, usable again
+  const tell = (message) => frame.isConnected && frame.machine === machine && frame.contentWindow?.postMessage(message, "*"); // only a gallery of that machine still shown
+  const idle = () => tell({ idle: true }); // its bar, usable again
   if (action === "delete" && !confirm(`Delete ${what(names.length)} for good? This cannot be undone.`)) return idle();
   let done;
   try { ({ done } = await post(onMachine("/api/scratch", machine), { action, names }, NO_TIMEOUT)); } catch (err) { idle(); return notice(`Could not change Scratch: ${err.detail || err.message}`, 6000); }
-  (frame.isConnected ? frame : scratchFrame.machine === machine ? scratchFrame : null)?.contentWindow?.postMessage({ reload: true }, "*"); // or the gallery shown of that machine since
+  tell({ reload: true }); // another gallery shown since reloads on its own, once left alone (scratch.html)
   notice(`${{ archive: "Archived", unarchive: "Restored", delete: "Deleted", publish: "Published", unpublish: "Unpublished" }[action]} ${what(done.length)}.`, 8000,
     action === "archive" && done.length ? ["Undo", () => scratchAct("unarchive", done, machine, frame)] : null);
 }
