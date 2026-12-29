@@ -31,7 +31,7 @@ const approvals = ({ approved = {} }) => Object.entries(approved).map(([who, old
 const approval = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([older, say]) => {
   const who = Object.keys(approved).filter((w) => String(approved[w]) === older);
   return who.length ? [say(who.join(", "))] : [];
-}).join(" · ") || "No approval recorded"; // the review export may lag GitHub's word
+}).join(" · ") || "No approval recorded"; // in the review export, which may lag GitHub's word
 export const chips = (p) => [...approvals(p), ...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []];
 // How little it touches.
 export function footprint({ files, areas }) {
@@ -68,7 +68,7 @@ export function outstanding({ state, why, threads, review, changes = [], approve
   // the approval line, which knows each approval's version, says who approved): then that line is outstanding.
   const said = lines.find(([, line]) => line.toLowerCase() === why.toLowerCase());
   if (said) said[0] ||= state !== "ready";
-  return (why.startsWith("approved by ") && Object.keys(approved).length) || said ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
+  return why.startsWith("approved by ") || said ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
 function checks(p, words) {
