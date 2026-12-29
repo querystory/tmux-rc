@@ -20,8 +20,12 @@ server.accounts.report = lambda *_: scanned.append(1) or {"profiles": []}
 server.scratch_sidecars.browser = lambda: None  # nor its browser
 server.agent_history.reconcile = lambda: None  # nor its agent-history index
 server.app.state.history = server.History(server.Path(sys.argv[1]))
+import httpx
 from openbus import peers
-server.app.state.fleet = server.Fleet(peers.parse("lab=http://127.0.0.1:9"))  # refused
+def refused(_request):
+    raise httpx.ConnectError("refused")
+server.app.state.fleet = server.Fleet(peers.parse("lab=http://lab.test"))
+server.app.state.fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(refused))
 c = TestClient(server.app, follow_redirects=False)
 for path in ("/scratch/mock.html", "/scratch/%2e%2e/secret.txt", "/scratch/link.txt",
              "/scratch/sub/", "/scratch", "/scratch/notes.md", "/scratch/sub/.env",

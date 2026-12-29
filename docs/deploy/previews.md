@@ -34,8 +34,9 @@ it, and what the sandbox allows.
 
 ## Your scratch URL, by access method
 
-`TMUXRC_SCRATCH_URL` is only needed to [tell agents](#telling-agents-about-it) where
-scratch lives; the daemon cannot learn the hostname your access method gives it. It is the
+`TMUXRC_SCRATCH_URL` [tells agents](#telling-agents-about-it) where scratch lives, and
+a hub which links of this machine's panes are its pages; the daemon cannot learn the
+hostname your access method gives it. It is the
 same base as the app, plus `/scratch`. Whoever can open that base URL can open every
 preview, so the security of scratch is exactly the security of your access method. A hub
 that has this machine as a peer also serves its whole Scratch, under
@@ -43,7 +44,7 @@ that has this machine as a peer also serves its whole Scratch, under
 ([multi-machine](../design/multi-machine.md)), whatever this machine's own access method.
 
 - **Local only:** `http://localhost:18030/scratch` (or your `TMUXRC_PORT`). Only this
-  machine sees it.
+  machine sees it, and any hub that has it as a peer (below).
 - **Tailscale** (the [recommended](other-tunnels.md) way): with the daemon left on
   loopback, `tailscale serve --bg 18030` publishes it over HTTPS at
   `https://<machine>.<tailnet>.ts.net/`, so the scratch URL is
