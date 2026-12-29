@@ -20,6 +20,8 @@ server.accounts.report = lambda *_: scanned.append(1) or {"profiles": []}
 server.scratch_sidecars.browser = lambda: None  # nor its browser
 server.agent_history.reconcile = lambda: None  # nor its agent-history index
 server.app.state.history = server.History(server.Path(sys.argv[1]))
+from openbus import peers
+server.app.state.fleet = server.Fleet(peers.parse("lab=http://127.0.0.1:9"))  # refused
 c = TestClient(server.app, follow_redirects=False)
 for path in ("/scratch/mock.html", "/scratch/%2e%2e/secret.txt", "/scratch/link.txt",
              "/scratch/sub/", "/scratch", "/scratch/notes.md", "/scratch/sub/.env",
@@ -66,10 +68,11 @@ print(int(c.get("/scratch/sub/x%20v2.html?a=1", headers=doc).headers.get("locati
               "/scratch/sub/?bare=", "/scratch/sub/?download=1", "/scratch/",
               "/scratch/mock.html", "/scratch/notes.md?raw"))
           and c.get("/scratch/sub/").status_code == 200
-          # a peer's page too (peers.py serves it), but not its gallery
+          # a peer's page too (peers.py serves it), but not its gallery, nor a machine gone
           and c.get("/scratch/.peer/lab/x/", headers=doc).headers.get("location")
           == "/m?scratch=.peer%2Flab%2Fx%2F"
-          and c.get("/scratch/.peer/lab/", headers=doc).status_code != 303))
+          and c.get("/scratch/.peer/lab/", headers=doc).status_code != 303
+          and c.get("/scratch/.peer/gone/x/", headers=doc).status_code != 303))
 if not server._scratch_dir:
     sys.exit()
 # Archive: gone from the gallery, still served at its old link and at the archive's; a

@@ -269,7 +269,7 @@ def public_url(url: str) -> str | None:
         u = httpx.URL(url)
     except httpx.InvalidURL:
         return None
-    if u.scheme not in ("http", "https") or not u.host or u.query or u.fragment:
+    if u.scheme not in ("http", "https") or not u.host or "?" in url or "#" in url:
         return None
     return str(u.copy_with(username=None, password=None)).rstrip("/") + "/"
 
