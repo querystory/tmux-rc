@@ -41,7 +41,7 @@ _TITLE = re.compile(r"<title[^>]*>([^<]*)", re.IGNORECASE)
 # How an agent names the folder: the served URL, the usual dir, or one of the variables.
 # The whole path component, so "mock" never takes "mock+draft"'s author, up to what
 # ends a path in prose, markdown, JSON or a URL.
-_MENTION = r"(scratch|SCRATCH_[A-Z_]+)\}?/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
+_MENTION = r"(scratch|SCRATCH_[A-Z_]+)(:-[^}[:space:]]*)?\}?/[^]/\"'\\<>()[{}`,;:*|?#[:space:]]+"
 _RETRY = 600
 _FRESH = 86400  # a miss is retried while its folder is this young: after that, never found
 _LOCK = threading.Lock()
@@ -679,19 +679,22 @@ def _search(todo: list[dict], pane_of) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        named, daemons, live = {i["name"]: i["pane"] for i in due}, daemon_panes(), {}
+        named = lambda i: (_meta(i["folder"]) or {}).get("pane")  # noqa: E731
+        claims, daemons, panes = {i["name"]: named(i) for i in due}, daemon_panes(), {}
         def pick(name: str, roots: list[dict]) -> dict:
-            pane = named[name]  # a Codex pane, daemon's or not, names whoever started Codex
-            if len(roots) < 2 or not pane or pane in daemons:
+            pane = claims[name]  # a Codex pane, daemon's or not, names whoever started Codex
+            if len(roots) < 2 or not pane or pane in daemons or roots[0].get("harness") == "codex":
                 return roots[0]
-            if ask := [r["session_id"] for r in roots if r["session_id"] not in live]:
-                live.update(agent_history.get_many(ask) or {})  # shared by the batch's pages
+            if ask := [r["session_id"] for r in roots if r["session_id"] not in panes]:
+                live = agent_history.get_many(ask) or {}  # once per search, misses too
+                panes.update({s: pane_of(live[s]) if s in live else None for s in ask})
             return next((r for r in roots if r.get("harness") != "codex"
-                         and r["session_id"] in live and pane_of(live[r["session_id"]]) == pane),
-                        roots[0])
+                         and panes[r["session_id"]] == pane), roots[0])
         hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due},
                                      pick=pick)
         for i in due:
+            if named(i) != claims[i["name"]]:  # handed to a worker meanwhile: searched again
+                continue
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
                 if not i["updating"]:  # not into a folder rebuilt during the search
