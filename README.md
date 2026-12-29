@@ -80,7 +80,8 @@ digest ([how to set it up](docs/getting-started.md#github-cli-optional)).
   terminal, tappable answers to its questions, and the keys a phone keyboard lacks.
 - **Talk to your fleet.** A plain-English summary of every pane, and a chat or voice
   conversation that relays your instructions and reports back
-  ([Live Mode](docs/design/live-mode.md)).
+  ([Live Mode](docs/design/live-mode.md)). In a [Dive](docs/design/dive-mode.md) the voice
+  works the whole desktop app itself while you watch from your phone.
 - **Reboot without losing your fleet.** Sessions, windows, splits and names come back, and
   each agent resumes its own conversation, in one tap
   ([below](#reboot-without-losing-your-fleet)).
@@ -462,7 +463,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_LIVE_REGION` | `us-central1` | Vertex region for voice models (needs one that serves them; not `global`) |
 | `TMUXRC_LIVE_MODELS` | Gemini 2.5 voice on Vertex, plus the chat defaults | the models Chat and Voice offer, inline JSON or a path (`.env.example` has the shape, backends and rates) |
 | `GEMINI_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AZURE_OPENAI_API_KEY` + `AZURE_OPENAI_ENDPOINT` | — | keys for the other Live backends, read from `~/.config/tmux-rc/openai.env`, never `.env`; a model whose key is missing is listed greyed with the reason |
-| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.2 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
+| `TMUXRC_GPT_LIVE_VOICE` / `TMUXRC_GPT_LIVE_BACKEND` | `marin` / `gpt-5.6-luna`, in a Dive `gpt-6-luna` | GPT-Live's voice and backend model; `OPENAI_API_KEY` makes GPT-Live 1.2 the default voice model ([details](docs/design/live-mode.md#gpt-live)); `TMUXRC_GPT_LIVE_{INPUT,CACHED,OUTPUT}_PER_M` price a backend override |
 | `TMUXRC_PUSH_SUBJECT` | `mailto:tmux-rc@openbus.io` | VAPID contact; a real `mailto:`, or Apple rejects delivery |
 | `TMUXRC_PUSH_ALLOWED_HOSTS` | Apple, Google, Mozilla, Microsoft relays | push endpoints accepted at subscribe, hosts or `.suffix`es |
 | `TMUXRC_SCRATCH_DIR` | unset (not served) | directory served read-only at `/scratch/` for agents' previews — [docs/scratch.md](docs/scratch.md) |

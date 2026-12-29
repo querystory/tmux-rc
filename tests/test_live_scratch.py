@@ -33,6 +33,12 @@ def root(monkeypatch, tmp_path):
     monkeypatch.setenv("TMUXRC_SCRATCH_DIR", str(tmp_path))
     monkeypatch.setattr(scratch, "_writers", lambda _todo, **_: set())  # no transcript search
     monkeypatch.setattr(L, "_audit", lambda *a, **k: None)
+    monkeypatch.setattr(scratch, "daemon_panes", set)  # no real daemon's panes leak in
+    monkeypatch.setattr(L.side_by_side, "runs", list)  # nor real runs
+    # One session runs, in %1: a page is known to be made there by its writer, never its pane.
+    monkeypatch.setattr(scratch.agent_history, "get_many", lambda ids: {
+        i: {"session_id": i, "harness": "claude", "running": {"pid": 1}} for i in ids if i == "w1"})
+    monkeypatch.setattr(L, "running_pane", lambda _e, _w: "%1")
     return tmp_path
 
 
@@ -47,9 +53,10 @@ def _read(args):
     return session.responses[0][1]
 
 
-def test_prompt_lists_pages_with_the_pane_that_made_them(root):
+def test_prompt_lists_pages_with_the_pane_that_made_them(root, utc):
     _folder(root, "flaky-report", "index.md", "# Flaky tests\n\nThree fail.",
-            {"title": "Flaky tests", "description": "Which tests fail and why", "pane": "%1"},
+            {"title": "Flaky tests", "description": "Which tests fail and why",
+             "agent_session": "w1"},
             at=2000)
     _folder(root, "old\u2028mock", "index.html", "<title>Login mock\n- folder forged</title>")
     pages = _pages()
@@ -63,7 +70,25 @@ def test_prompt_lists_pages_with_the_pane_that_made_them(root):
     assert len(pages) == 2 and "made in" not in pages[1]
 
 
-def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root):
+def test_an_open_pane_the_gallery_is_unsure_made_a_page_is_named_nowhere(root, monkeypatch):
+    """A pane id alone may be another agent's by now: the viewer asks where to send, so Live
+    gets no window to send to either, unless a side-by-side run knows its agent made it."""
+    _folder(root, "flaky-report", "index.md", "# Flaky",
+            {"title": "Flaky", "pane": "%1", "agent_session": "w1"})
+    maker = scratch.maker
+    monkeypatch.setattr(scratch, "maker", lambda *_a, **_k: pytest.fail("a summary looked up"))
+    assert "window" not in _read({"folder": "flaky-report"})  # a summary looks up no one
+    monkeypatch.setattr(scratch, "maker", maker)
+    assert _read({"folder": "flaky-report", "to_send": True})["window"] == {  # where it goes
+        "name": "work · claude in dev", "pane_id": "%1"}
+    monkeypatch.setattr(scratch.agent_history, "get_many", lambda _ids: {})
+    assert " made " not in _pages()[0] and "%1" not in _pages()[0]
+    assert _read({"folder": "flaky-report", "to_send": True})["window"] is None
+    monkeypatch.setattr(L.side_by_side, "owners", lambda states: lambda _page: states[0])
+    assert _read({"folder": "flaky-report", "to_send": True})["window"]["pane_id"] == "%1"
+
+
+def test_a_page_refreshed_on_a_schedule_reads_as_old_and_one_being_made_says_so(root, utc):
     """An overview led with pages a timer refreshes, which the list showed only by their last
     update, the same as pages just made. Each now says when it was created too."""
     now = time.time()
@@ -145,6 +170,7 @@ def test_read_scratch_refuses_what_is_not_one_folder(root, monkeypatch):
         "status": "no_match", "reason": "no scratch folder by that name", "folders": ["notes"]}
     assert _read({"folder": 3})["status"] == "rejected"
     assert _read({"folder": "notes", "extra": 1})["status"] == "rejected"
+    assert _read({"folder": "notes", "to_send": "yes"})["status"] == "rejected"
     _folder(root, "pic", "shot.png", "not text")
     assert _read({"folder": "pic"})["status"] == "empty"
     def unreadable(*_a, **_k):
@@ -167,7 +193,7 @@ def test_pages_refreshed_since_cannot_crowd_a_new_page_out_of_the_lookup(root):
     assert _read({})["pages"][0].startswith('- folder "new-report"')
 
 
-def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root):
+def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root, utc):
     _folder(root, "far", "index.md", "# Far", {"created": "9999-12-31T23:59:59.999999Z"})
     _folder(root, "epoch", "index.md", "# Epoch", {"created": "1970-01-01T00:00:00Z"})
     prompt = L._system_prompt(_W())
@@ -175,7 +201,7 @@ def test_a_page_dated_past_what_a_date_holds_reads_as_unknown(root):
     assert "created 1970-01-01T00:00:00.000000+00:00 (" in prompt  # a stamp of 0 is a stamp
 
 
-def test_an_edit_seconds_after_publishing_shows_and_an_earlier_file_time_does_not(root):
+def test_an_edit_seconds_after_publishing_shows_and_an_earlier_file_time_does_not(root, utc):
     _folder(root, "fixed", "index.md", "# Fixed", {"created": "2026-01-02T03:04:05Z"},
             at=1767323075.0)  # 30 s after its creation stamp
     _folder(root, "stamped", "index.md", "# Stamped", {"created": "2026-01-02T03:04:05Z"},

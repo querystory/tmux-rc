@@ -7,6 +7,7 @@ const keycap = (key) => `<kbd>${esc(KEYCAPS[key] || key)}</kbd>`;
 import { chatStarters } from "/chat-starters.js";
 import { since, paneName, sessionOf } from "/m/pane-model.js";
 import { downsampler } from "/m/resample.js";
+import { setupDive } from "/m/dive.js";
 // Audio wire contract: rates, resampling, PCM scaling and base64 chunk bounds must match
 // what the server expects (see docs/design/live-mode.md).
 const CAPTURE_RATE = 16000; // Wire rate the server expects for mic PCM.
@@ -18,6 +19,7 @@ const CHAR_CHUNK = 0x8000; // fromCharCode argument-count bound.
 const CONNECT_DEADLINE_MS = 30000; // Give up (retry, while a card waits) if the server never reports "listening".
 const MAX_RECONNECT_TRIES = 5; // Exponential backoff attempts before declaring the session lost; its cap while a card waits.
 const TRANSCRIPT_ROWS = 40; // Oldest transcript rows are dropped past this count.
+const RESTORED = "Reconnected: passing the conversation above back to the assistant";
 const FOLLOW_SLACK_PX = 48; // Keep auto-scrolling while the log is within this distance of the bottom.
 const CHAT_MODEL_KEY = "tmuxrc-chat-model"; // Chat's last model, apart from the voice picker's
 // Where sw.js records a notification tap (named when it held only chat taps, which a page
@@ -32,15 +34,20 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   $("live-mode").innerHTML = $("voice-mute").innerHTML = mic;
   $("voice-end").innerHTML = licon("x");
   $("chat").innerHTML = licon("message");
+  // Dive: a voice session that sees and works the desktop app itself (dive.js, openbus/dive.py).
+  let picture; // of a Dive, once there is one
+  const dive = () => picture ||= setupDive({ stage: $("dive"), licon, send: (frame) => { if (run?.ws?.readyState === WebSocket.OPEN) run.ws.send(JSON.stringify(frame)); },
+    stop: () => stop() });
+  let canDive = null, escaped = -Infinity;
   let run = null, enabled = false, sequence = 0, fetching = false, modelSignature = null, menu = [], unread = false, composing = false;
   // Voice comes from the mic button, through the model picker. Chat (typed turns and
   // written replies, no mic and no playback) comes from the chat button, straight in.
   let mode = "voice";
   const status = (message) => { $("voice-status").textContent = message; };
   // "Live Mode" names only a voice session; the typed one is Chat, everywhere it shows.
-  const name = (current) => (current.text ? "Chat" : "Live Mode");
+  const name = (current) => (current.text ? "Chat" : current.dive ? "Dive" : "Live Mode");
   function paint() {
-    const text = run ? run.text : mode === "text", title = name({ text });
+    const text = run ? run.text : mode === "text", title = name(run || { text });
     $("live-mode").classList.toggle("active", !!run && !run.text);
     $("chat").classList.toggle("active", !!run?.text);
     $("live-mode").title = $("live-mode").ariaLabel = run && !run.text ? "Voice active" : "Voice";
@@ -51,7 +58,8 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     $("voice-end").hidden = !run?.text;
     $("voice-models").hidden = !!run || text;
     $("voice-switch").hidden = !run?.text || $("voice-switch").children.length < 2;
-    $("voice-compose").hidden = !run && !text; // a chat starts with its first turn
+    dialog.classList.toggle("diving", !!run?.dive);
+    $("voice-compose").hidden = (!run && !text) || !!run?.dive; // a chat starts with its first turn
     $("voice-mute").hidden = !run?.stream;
     $("voice-mute").setAttribute("aria-pressed", !!run?.muted);
     $("voice-mute").title = $("voice-mute").ariaLabel = run?.muted ? "Unmute microphone" : "Mute microphone";
@@ -139,7 +147,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     try {
       const data = await request("/api/version");
       onVersion(data.version);
-      if (!run) { menu = data.live_models || [{ label: "Default", value: "" }]; renderModels(); }
+      if (!run) { menu = data.live_models || [{ label: "Default", value: "" }]; canDive = data.dive; renderModels(); }
       enabled = data.live_enabled;
       $("live-mode").hidden = !!why(false);
       const noChat = !!why(true);
@@ -158,45 +166,48 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   // The voice picker (a keyless entry greyed, with why), and Chat's switcher options.
   function renderModels() {
     const models = menu.filter((model) => !model.text), last = saved("tmuxrc-live-model");
-    const signature = JSON.stringify([menu, last]); // the whole menu: the switcher reads it too
+    const signature = JSON.stringify([menu, last, canDive]); // the whole menu: the switcher reads it too
     if (signature === modelSignature) return;
     modelSignature = signature;
     $("voice-switch").replaceChildren(...chatModels().map((model) => Object.assign(document.createElement("option"), { value: model.label, textContent: model.label })));
+    if (canDive) models.push({ label: "Dive", value: "", dive: true, unavailable: !!canDive.unavailable, hint: canDive.unavailable || "Works the desktop app for you while you watch and talk" });
     $("voice-models").replaceChildren(...models.map((model) => {
       const button = document.createElement("button");
       const logo = /gemini/i.test(model.label) ? "/gemini.svg" : /gpt|openai/i.test(model.label) ? "/openai.svg" : "/icon.svg";
       const hint = [model.hint, (model.value ?? model.label) === last ? "Last used" : ""].filter(Boolean).join(" / ");
       button.innerHTML = `<img alt="" src="${logo}"><span><strong>${esc(model.label)}</strong><small>${esc(hint)}</small></span>${mic}`;
       button.disabled = !!model.unavailable;
-      button.onclick = () => { $("voice-model").value = model.value ?? model.label; start(); };
+      button.onclick = () => { $("voice-model").value = model.value ?? model.label; start(model.dive); };
       return button;
     }));
   }
   // A reconnect opens a daemon session with no history (a restart loses it): hand back the
-  // conversation this log shows, so a "yes" still answers the question above it. Text
-  // only: approvals and tool results never come from here (live_chat.restore).
+  // conversation this log shows, with a line per tool call (what was read, sent, refused), so
+  // a "yes" still answers the question above it. Text only: approvals and tool results
+  // never come from here (live_chat.restored).
   function restore(current) {
-    const transcript = [...log.children].filter((row) => ["user", "model", "typed"].includes(row.dataset.role))
+    const transcript = [...log.children].filter((row) => ["user", "model", "typed", "tool"].includes(row.dataset.role))
       .map((row) => ({ role: row.dataset.role, text: row.said })).filter((row) => row.text.trim()); // an Open-only row says nothing
     if (!transcript.length) return;
     current.ws.send(JSON.stringify({ action: "resume", transcript }));
-    // A quiet status line, not an error: nothing failed. One per run of reconnects.
-    if (lastRow()?.dataset.role !== "note") add("note", "Reconnected: the assistant has the conversation above");
   }
   const lastRow = () => typing.isConnected ? typing.previousElementSibling : log.lastElementChild;
   // The open bubble a voice's next words join: its own latest, past any rows of the other
   // voice. Speech is full duplex (a backchannel under the user, both captions streaming at
   // once), so growing only the last row made a new bubble at every switch, a word in each.
   function voiceRow(role) {
-    for (let row = lastRow(); ["user", "model"].includes(row?.dataset.role) && !row.dataset.done; row = row.previousElementSibling)
+    for (let row = lastRow(); row?.hidden || ["user", "model"].includes(row?.dataset.role) && !row.dataset.done; row = row.previousElementSibling)
       if (row.dataset.role === role) return row;
   }
   function add(role, message, newSegment = false, images = []) {
     const follow = following();
     let row = !newSegment && voiceRow(role);
+    // Words joining a bubble that said nothing yet (just an Open button) come after any tool
+    // line right after it: those go above it, so a restore replays what happened in order.
+    if (row && !row.said) { const rows = [...log.children]; for (const r of rows.slice(rows.indexOf(row) + 1)) { if (!r.hidden) break; log.insertBefore(r, row); } }
     if (!row) {
       row = document.createElement("div"); row.className = "voice-entry";
-      row.dataset.role = role;
+      row.dataset.role = role; row.hidden = role === "tool"; // a tool line is kept for restore, unseen
       row.classList.add(["user", "model", "typed", "error", "propose", "note"].includes(role) ? role : "model");
       const heading = document.createElement("strong");
       heading.textContent = { user: "You", model: "Assistant", typed: "Sent to terminal", error: "Connection", propose: "Wants to act" }[role] || "Assistant";
@@ -208,10 +219,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     else if (role === "propose") body.innerHTML = renderChatText(message || "", names()); // one line, never grown
     else body.textContent += message || "";
     body.before(...images.map(chatThumb));
-    if (!dialog.open && !["user", "note"].includes(role)) unread = true; // not the user's own echo, nor a status line
+    if (!dialog.open && !["user", "note", "tool"].includes(role)) unread = true; // not the user's own echo, nor a status line
     // Oldest first, but never a proposal still waiting on the user: the daemon would wait
     // forever for a Send/Cancel that is no longer on screen.
-    for (let old; log.children.length - typing.isConnected > TRANSCRIPT_ROWS && (old = [...log.children].find((r) => r !== typing && !r.querySelector(".voice-actions")));) old.remove();
+    // Unseen tool lines have a budget of their own, so they never evict what the user sees.
+    const rows = () => [...log.children].filter((r) => r !== typing && r.hidden === row.hidden);
+    for (let old; rows().length > TRANSCRIPT_ROWS && (old = rows().find((r) => !r.querySelector(".voice-actions")));) old.remove();
     if (follow) log.scrollTop = log.scrollHeight;
     badge();
     return row;
@@ -393,7 +406,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (!interrupted && current.stream) current.resolveReady?.();
     if (!current.listening && !current.stream) return;
     status(interrupted ? "Audio interrupted. Return to the app and tap the microphone to resume." :
-      current.muted ? "Microphone muted" : current.listening ? `Listening / ${current.model || "Default"}` : current.connectionStatus || "Connecting...");
+      current.muted ? "Microphone muted" : current.listening ? `Listening${current.dive ? "" : ` / ${current.model || "Default"}`}` : current.connectionStatus || "Connecting...");
   }
   function resumeAudio(current, userGesture = false) {
     audioStatus(current);
@@ -451,11 +464,13 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       silence(current);
       current.capture?.close().catch(() => {});
     }
+    if (current?.dive) dive().open(false);
     status(message); paint();
   }
   function playAudio(current, data, sampleRate = PLAYBACK_RATE) {
     const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
     const pcm = new Int16Array(bytes.buffer);
+    if (!pcm.length) return;  // nothing to play, and no buffer can hold nothing
     const buffer = current.play.createBuffer(1, pcm.length, sampleRate);
     const channel = buffer.getChannelData(0);
     for (let i = 0; i < pcm.length; i++) channel[i] = pcm[i] / 0x8000;
@@ -510,6 +525,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
     if (session) query.set("session", session);
     if (current.model) query.set("model", current.model);
     if (current.text) query.set("mode", "text");
+    if (current.dive) { query.set("mode", "dive"); query.set("tz", Intl.DateTimeFormat().resolvedOptions().timeZone); }
     if (!current.up) query.set("fresh", "1"); // a new chat: drop any cards an offline end left parked
     current.viewing = dialog.open && !document.hidden; query.set("viewing", current.viewing ? "1" : "0");
     let ws;
@@ -534,11 +550,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.up = true; current.listening = message.status === "listening";
         if (!current.listening) drop(current);
         current.held = message.status === "reconnecting"; current.dirty = false; // see viewing()
-        if (current.listening) { clearTimeout(current.deadline); current.tries = 0; viewing(current); if (current.text) restore(current); resync(current);
+        if (current.listening) { clearTimeout(current.deadline); current.tries = 0; viewing(current); restore(current); resync(current);
           for (const turn of current.pending.splice(0)) sendText(...turn); }
         current.connectionStatus = message.status === "reconnecting" ? "Reconnecting..." : "Connecting...";
         audioStatus(current);
-      } else if (message.type === "transcript") add(message.role, message.text, message.new_segment, "images" in message ? current.thumbs.shift() : []);
+      } else if (current.dive && dive().heard(message)) return;
+      else if (message.type === "transcript") add(message.role, message.text, message.new_segment, "images" in message ? current.thumbs.shift() : []);
       else if (message.type === "turn_complete") {
         // The reply offers each pane the turn messaged, once its rows are all in, so the
         // buttons sit under its text whatever order the deliveries and the text came in.
@@ -548,7 +565,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       }
       else if (message.type === "typed") {
         heard.add(message.label);
-        add("typed", `${message.label}: ${message.text}`).lastChild.innerHTML = drawn(message)
+        add("typed", `${message.label}: ${message.text}${message.submitted ? " (Enter)" : ""}`).lastChild.innerHTML = drawn(message)
           ? action({ ...message, enter: message.submitted }, true) : `${paneTag(message.pane_id, message.label)}: ${esc(message.text)}`;
         // A delivery out of any turn (a parked card approved after a reconnect) is its card alone.
         if (current.turns || !current.text) current.delivered.set(message.pane_id, message.label);
@@ -559,6 +576,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
         current.turns = message.refused ? Math.max(0, current.turns - 1) : 0;
         add("error", message.message);
       }
+      else if (message.type === "tool") add("tool", message.text, true);
+      // A quiet status line, not an error: nothing failed. Only once the daemon took the
+      // history (a provider without restore never says so). One per run of reconnects.
+      else if (message.type === "restored" && [...log.children].findLast((row) => !row.hidden && row !== typing)?.said !== RESTORED) add("note", RESTORED);
       else if (message.type === "propose") propose(current, message);
       else if (message.type === "open_pane") offer(message);
       else if (message.type === "expired") settle(current, message.id, "Expired");
@@ -585,10 +606,10 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       else stop(event.code === 1000 ? "Session ended" : `${name(current)} disconnected. Try again.`);
     };
   }
-  async function start() {
+  async function start(diving = false) {
     const token = ++sequence;
-    const current = { model: $("voice-model").value, text: mode === "text", proposals: new Map(), sending: new Map(), delivered: new Map(), thumbs: [], pending: [], turns: 0, nodes: [], queued: new Set(), playAt: 0, tries: 0, up: false, listening: false, muted: false };
-    run = current; dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
+    const current = { dive: diving === true, model: $("voice-model").value, text: mode === "text", proposals: new Map(), sending: new Map(), delivered: new Map(), thumbs: [], pending: [], turns: 0, nodes: [], queued: new Set(), playAt: 0, tries: 0, up: false, listening: false, muted: false };
+    run = current; if (current.dive) dive().open(true); dialog.classList.remove("beside"); log.replaceChildren(); heard.clear(); status(current.text ? "Connecting..." : "Connecting microphone..."); paint();
     if (current.text) {
       $("voice-switch").value = current.model;
       try { localStorage.setItem(CHAT_MODEL_KEY, current.model); } catch {}
@@ -630,7 +651,7 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
       if (run !== current) return;
       await ready;
       if (run !== current) return;
-      try { localStorage.setItem("tmuxrc-live-model", current.model); } catch {}
+      try { if (!current.dive) localStorage.setItem("tmuxrc-live-model", current.model); } catch {}
       audioStatus(current); connect(current);
     } catch (error) {
       if (run !== current) return;
@@ -666,7 +687,12 @@ export function setupLiveMode({ request, session, licon, wide, open, onLink = ()
   $("voice-max").onclick = () => { dialog.classList.toggle("max"); paint(); };
   dialog.addEventListener("cancel", minimize); // Escape, modal only
   // Docked, Escape is no close request, so take it here: only from inside the panel.
-  dialog.addEventListener("keydown", (event) => { if (event.key === "Escape" && docked()) hide(); });
+  // In a Dive it takes two, and ends it: a hand on the keyboard stops it at once.
+  dialog.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (run?.dive) { event.preventDefault(); if (event.timeStamp - escaped < 1000) stop(); escaped = event.timeStamp; }
+    else if (docked()) hide();
+  });
   // Crossing the breakpoint reopens the same panel the other way: same session and log.
   wide?.addEventListener?.("change", () => { if (dialog.open) { hide(); dialog.classList.remove("beside"); show(); } }); // a sheet or the dock, never beside
   dialog.addEventListener("close", badge);
