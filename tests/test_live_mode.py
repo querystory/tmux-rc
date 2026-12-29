@@ -2008,6 +2008,14 @@ def test_a_yes_goes_once_and_a_held_send_outlasts_another_ones_yes(monkeypatch):
     assert send(2, text="date", confirmed=True) == "rejected"  # its yes went with request 3
     meter = L._Meter("s", "a", P._DEFAULT[0])
     meter.reached[1] = "%1"
+    assert send(1, text="date") == send(2, text="date", confirmed=True) == "rejected"
+    assert send(3, text="date") == "rejected"  # a newer copy, unconfirmed
+    _run(L._transcript(ws, meter, "user", "yes"))
+    assert send(2, text="date", confirmed=True) == "sent"
+    assert send(3, text="date") == "rejected"  # and its queued copy goes with that yes
+    assert send(4, text="date") == "sent"  # a request made since is its own
+    meter = L._Meter("s", "a", P._DEFAULT[0])
+    meter.reached[1] = "%1"
     assert send(1, text="date") == send(1, text="pwd") == "rejected"
     _run(L._transcript(ws, meter, "user", "yes, both"))
     assert send(2, text="date") == "rejected"  # unconfirmed
@@ -2025,7 +2033,7 @@ def test_a_yes_goes_once_and_a_held_send_outlasts_another_ones_yes(monkeypatch):
     assert send(5, "press_key", key="Enter", confirmed=True) == "sent"
     for task in list(L._tasks):
         task.cancel()
-    assert typed == ["date", "pwd", "date", "Enter", "Enter"]
+    assert typed == ["date", "date", "date", "pwd", "date", "Enter", "Enter"]
 
 
 @pytest.mark.parametrize("own", [False, True])

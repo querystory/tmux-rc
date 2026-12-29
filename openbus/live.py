@@ -181,7 +181,9 @@ class _Meter:
         # delivered -> (the request refused in, heard_count then, the refusal).
         self.held: dict = {}
         self.retried: dict = {}  # (request, pane) -> the texts refused there (_pending)
-        self.refused: set = set()  # (request, pane) _other_pane refused, which a yes ends (_over)
+        # What _other_pane refused, as (request, pane) and (request, action), ended by a yes (_over)
+        self.refused: set = set()
+        self.spent: set = set()  # (request, action) refused, then sent by another request
         self.closed: dict[str, int] = {}  # pane -> the last request (nth) that sent a held send
         self.order: dict = {}  # request -> its place among them (nth)
         self.heard: deque[str] = deque(maxlen=400)  # the user's recent transcript (_not_theirs)
@@ -643,7 +645,7 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
         "status": "rejected", "reason": "unknown tool"}
     try:
         if known and (gated := _other_pane(meter, request, call)):
-            meter.refused.add((request, _pane_arg(call)))
+            meter.refused |= {(request, _pane_arg(call)), (request, _action(call))}
         if known and (refused := gated or await _honest(meter, call)):
             result = refused
             _pending(meter, request, call, refused=True)
@@ -654,10 +656,11 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
             if result["status"] == "sent":
                 meter.reached.setdefault(request, rec["pane_id"])
-                yes = (meter.held.pop((_what(call), rec["pane_id"]), None),  # a key frees none
-                       meter.held.pop(_key_hold(call), None))  # but its own refusal (_other_pane)
+                action = _action(call)
                 # A confirmed key spends its yes too, even one that waited behind a text.
-                if any(yes) or (_key_hold(call) and _arg(call, "confirmed") is True):
+                if meter.held.pop(action, None) or (
+                        fc.name == "press_key" and _arg(call, "confirmed") is True):
+                    meter.spent |= {r for r in meter.refused if r[1] == action and r[0] != request}
                     meter.closed[rec["pane_id"]] = max(  # a slow older request reopens none
                         meter.nth(request), meter.closed.get(rec["pane_id"], -1))
                 _pending(meter, request, call)
@@ -736,7 +739,7 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         "it: tell the user it goes to one window per request; if they asked for this send, end "
         "your reply with one yes-or-no question naming what it would send where, and once they "
         "say yes, send it again with confirmed true")}
-    if key := _said(fc) or _key_hold(fc):
+    if key := _action(fc):
         # Held until delivered, from where first refused: a queued repeat outdates no yes.
         meter.held.setdefault(key, (request, meter.heard_count, refusal))
     return refusal
@@ -745,12 +748,14 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
 def _over(meter: _Meter, request, fc) -> bool:
     """Whether a request refused at a pane is done there: a later one sent what was held, on
     the user's yes, so its own queued copy or key would act again, or submit a draft. A
-    confirmed send still held is not: another send going leaves it its own."""
+    confirmed send still held is not: another send going leaves it its own. A copy refused in
+    a request newer than the one that sent it is done as well: one yes sends it once."""
     pane = _pane_arg(fc)
-    return ((request, pane) in meter.refused
+    return (request, _action(fc)) in meter.spent or (
+            (request, pane) in meter.refused
             and meter.nth(request) < meter.closed.get(pane, -1)
             and not (_arg(fc, "confirmed") is True
-                     and (_said(fc) or _key_hold(fc)) in meter.held))
+                     and _action(fc) in meter.held))
 
 
 def _said(fc) -> tuple | None:
@@ -764,6 +769,11 @@ def _key_hold(fc) -> tuple | None:
     """What a key refused at a second window is held by, apart from any text: the key and its
     pane, so its retry needs the user's yes too, without holding that pane's other keys."""
     return (("key", repr(_arg(fc, "key"))), _pane_arg(fc)) if fc.name == "press_key" else None
+
+
+def _action(fc) -> tuple | None:
+    """The one action a yes is to: a text, an image or a key, at its pane."""
+    return _said(fc) or _key_hold(fc)
 
 
 def _what(fc) -> str | tuple | None:
