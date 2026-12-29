@@ -1342,7 +1342,7 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # the same words over a new sign-in link: news,
     old, new = "https://example.org/device/1", "https://example.org/device/2"
     for turn, (link, links, more) in enumerate((  # but not over a link the pane does not list
-            (old, [old], 7), (old, [new, old], 7), (new, [new], 8), (None, [], 9), (new, [], 9))):
+            (old, [old], 7), (old, [new, old], 7), (None, [], 8), (new, [], 8), (new, [new], 9))):
         rig.settle({**waiting({**text("Open the link to sign in", ask=None), "link": link}),
                     "links": [{"href": href} for href in links]}, turn=f"link{turn}")
         assert len(rig.payloads) == pushes + more
