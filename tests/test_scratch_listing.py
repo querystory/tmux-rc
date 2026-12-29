@@ -386,7 +386,11 @@ def test_a_page_saved_as_a_subagents_goes_to_its_root_session(tmp_path, monkeypa
     _folder(root, "tides", 1000, {"agent_session": "sub", "generated": ["agent_session"]})
     _folder(root, "named", 1000, {"agent_session": "sub"})  # an agent's own word stands
     states = [{"pane_id": "%4", "tool": "codex", "session": "s"}]
-    items, _ = _resolved(root, states, pane_of=lambda e: "%4" if e["running"] else None)
+    pane_of = lambda e: "%4" if e["running"] else None  # noqa: E731
+    (mid := index / "codex" / "a" / "mid.md").rename(tmp_path / "mid.md")
+    assert _resolved(root, states, pane_of=pane_of)[0]["tides"]["session_id"] == "sub"
+    (tmp_path / "mid.md").rename(mid)  # indexed since: looked up again
+    items, _ = _resolved(root, states, pane_of=pane_of)
     assert (items["tides"]["pane"], items["named"]["pane"]) == ("%4", None)
     assert [json.loads((root / n / "meta.json").read_text())["agent_session"]
             for n in ("tides", "named")] == ["a", "sub"]

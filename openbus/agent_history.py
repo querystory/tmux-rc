@@ -335,13 +335,14 @@ def _root(e: dict, by_id: dict) -> dict:
 
 
 def roots(session_ids: list[str]) -> dict[str, str]:
-    """{id: the id of its top-level session} for each of these the index has. Reads only
-    their entries and their parents'."""
+    """{id: the id of its top-level session} for each of these the index can follow up to
+    one. Reads only their entries and their parents'."""
     by_id, todo = {}, set(session_ids)
     while todo and (more := indexed(list(todo))):
         by_id |= more
         todo = {p for e in more.values() if (p := e.get("parent_session"))} - by_id.keys()
-    return {sid: _root(by_id[sid], by_id)["session_id"] for sid in session_ids if sid in by_id}
+    return {sid: top["session_id"] for sid in session_ids if sid in by_id
+            and not (top := _root(by_id[sid], by_id)).get("parent_session")}
 
 
 def opened() -> dict[str, tuple[str, float]]:

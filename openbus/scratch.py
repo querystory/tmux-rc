@@ -691,7 +691,8 @@ def _search(todo: list[dict]) -> None:
 
 def _reown(listed: list[dict]) -> None:
     """Give a page whose saved author, found by an earlier search, is a subagent to its
-    top-level session, in meta.json too. Each author is looked up in the index once."""
+    top-level session, in meta.json too. An author is looked up until that session
+    is in the index."""
     def own(current: dict) -> dict | None:  # never over one an agent wrote itself
         made = current.get("generated")
         if current.get("agent_session") != was or "agent_session" not in (
@@ -701,9 +702,9 @@ def _reown(listed: list[dict]) -> None:
 
     saved = [i for i in listed if i["session_id"]]
     if new := sorted({i["session_id"] for i in saved} - _roots.keys()):
-        _roots.update({sid: sid for sid in new} | agent_history.roots(new))
+        _roots.update(agent_history.roots(new))
     for i in saved:
-        was, root = i["session_id"], _roots[i["session_id"]]
+        was, root = i["session_id"], _roots.get(i["session_id"], i["session_id"])
         if root != was and rewrite(i["folder"] / "meta.json", i["folder"].parent, own, i["inode"]):
             i["session_id"] = root
 
