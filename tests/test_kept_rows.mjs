@@ -42,7 +42,7 @@ test("a tap below a squeezed blank run, beside a link, names its row as the fram
   assert.deepEqual(kept, [0, 1, 4, 5, 6]);
   // The painted lines' textContent: their markup with the tags gone and the entities read.
   const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
-  const lines = kept.map((i) => ({ textContent: `${all[i].replace(/<[^>]*>/g, "").replace(/&(\w+|#39);/g, (_, e) => ENT[e])}\n` }));
+  const lines = kept.map((i) => ({ textContent: `${all[i].split("<").map((s, j) => j ? s.slice(s.indexOf(">") + 1) : s).join("").replace(/&(\w+|#39);/g, (_, e) => ENT[e])}\n` }));
   assert.deepEqual(tappedRow({ kept, count: all.length, raw: frame.split("\n") }, lines, 3),
     { from_bottom: 1, text: "x [Guide](https://example.org/a) [Keep] &", shown: "x Guide [Keep] &" });
 });
