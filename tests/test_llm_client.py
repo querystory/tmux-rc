@@ -70,16 +70,16 @@ class HalfUpgradedError(ImportError):
 
 
 @pytest.mark.parametrize(("no_llm", "compatible", "broken", "want"), [
-    ("0", False, False, ["import", "freeze", "start"]),
-    ("0", False, True, ["import", "freeze", "start"]),  # the first parse says so, as before
-    ("1", False, False, ["freeze", "start"]),  # no model
-    ("0", True, False, ["freeze", "start"]),  # OpenAI/Anthropic-compatible: no Google library
+    ("0", False, False, ["import", "collect", "freeze", "start"]),
+    ("0", False, True, ["import", "collect", "freeze", "start"]),  # the first parse says so
+    ("1", False, False, ["collect", "freeze", "start"]),  # no model
+    ("0", True, False, ["collect", "freeze", "start"]),  # not Google: no library
 ])
 def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path, no_llm,
                                                            compatible, broken, want):
     """The library parsing imports is kept for good: imported at startup and frozen with the
     rest before the watcher starts, so no full collection walks it again."""
-    seen, errors = [], []
+    seen, errors, collect = [], [], server.gc.collect
 
     async def nothing(*_args):
         pass
@@ -101,11 +101,18 @@ def test_startup_freezes_the_parse_library_before_any_work(monkeypatch, tmp_path
             errors.append(weakref.ref(error))
             raise error
 
+    def collected():
+        collect()
+        seen.append("collect")
+
     def freeze():
         seen.append("freeze")
         assert [ref() for ref in errors] == [None] * broken  # else kept until restart
 
     monkeypatch.setattr(server.llm, "genai_types", genai_types)
+    # Built by the first request, inside its deadline: never at startup.
+    monkeypatch.setattr(server.llm, "_client", lambda: seen.append("client"))
+    monkeypatch.setattr(server.gc, "collect", collected)
     monkeypatch.setattr(server.gc, "freeze", freeze)
     monkeypatch.setattr(server.Watcher, "start", lambda _self: seen.append("start"))
     monkeypatch.setattr(server.Watcher, "stop", nothing)
