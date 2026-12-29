@@ -34,6 +34,9 @@ _SLOTS = threading.BoundedSemaphore(MAX_ACTIVE)
 _PARSE_SLOTS = threading.BoundedSemaphore(MAX_PARSE_ACTIVE)
 
 _MIMES = {"PNG": "image/png", "JPEG": "image/jpeg", "WEBP": "image/webp", "GIF": "image/gif"}
+# The only formats Pillow may try: some others run programs (EPS starts Ghostscript), which
+# no timeout here could stop. The last two are converted to PNG.
+_FORMATS = (*_MIMES, "BMP", "AVIF")
 _REDIRECTS = frozenset({301, 302, 303, 307, 308})
 _OCTET_MIMES = frozenset({"", "application/octet-stream", "binary/octet-stream"})
 _HEADERS = {
@@ -125,13 +128,13 @@ def _too_big() -> tuple[bytes, str, int, int]:
 
 def _validate_image(data: bytes, max_bytes: int) -> tuple[bytes, str, int, int]:
     try:
-        with Image.open(io.BytesIO(data)) as im:
+        with Image.open(io.BytesIO(data), formats=_FORMATS) as im:
             width, height = im.size
             if width <= 0 or height <= 0 or width * height > MAX_PIXELS:
                 return _too_big()
             fmt = im.format
             im.verify()
-        with Image.open(io.BytesIO(data)) as im:
+        with Image.open(io.BytesIO(data), formats=_FORMATS) as im:
             im.load()
             if fmt in _MIMES:
                 return data, _MIMES[fmt], width, height

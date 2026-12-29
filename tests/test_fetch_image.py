@@ -64,11 +64,12 @@ def test_fetch_valid_raster_images_pins_ip_and_sni(fmt, mime):
     assert seen[0].extensions["sni_hostname"] == "images.example.com"
 
 
-def test_bmp_is_transcoded_to_png():
-    bmp = _img("BMP", (12, 10))
+@pytest.mark.parametrize("fmt", ["bmp", "avif"])
+def test_bmp_and_avif_are_transcoded_to_png(fmt):
+    raw = _img(fmt, (12, 10))
     data, mime, w, h = _run(
-        "https://images.example.com/icon.bmp",
-        lambda _r: httpx.Response(200, content=bmp, headers={"content-type": "image/bmp"}),
+        "https://images.example.com/icon",
+        lambda _r: httpx.Response(200, content=raw, headers={"content-type": f"image/{fmt}"}),
     )
     assert (mime, w, h) == ("image/png", 12, 10)
     assert data[:8] == b"\x89PNG\r\n\x1a\n"
@@ -167,6 +168,8 @@ def test_corrupt_compressed_and_non_raster_responses_are_rejected():
         ({"content-type": "image/png"}, b""),
         ({"content-type": "image/jpeg"}, truncated_jpeg),
         ({"content-type": "image/png"}, bytes(corrupt_png)),
+        ({"content-type": "image/x-eps"}, _img("EPS")),
+        ({"content-type": "image/tiff"}, _img("TIFF")),  # Pillow reads it; the allowlist does not
     ]
     for headers, body in cases:
         with pytest.raises(fetch_image.FetchImageError) as exc:
