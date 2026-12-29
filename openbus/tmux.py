@@ -1338,8 +1338,10 @@ def _mark_dim(text: str) -> str:
     s = "".join(out)
     if marked:
         # Close after the last ink, not after trailing whitespace/newlines — a marker
-        # at the very end would shield them from capture_pane's trailing-\n rstrip.
-        body = s.rstrip()
+        # at the very end would shield them from capture_pane's trailing-\n rstrip — and
+        # before an empty screen's boundary, whose separators str.rstrip() takes for space.
+        head, mark, screen = s.rpartition(VISIBLE_SCREEN)
+        body = (head if mark and not screen.strip() else s).rstrip()
         s = body + DIM_CLOSE + s[len(body) :]
     return s
 

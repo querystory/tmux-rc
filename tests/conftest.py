@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from shlex import quote
@@ -182,3 +183,13 @@ def _no_batched_reads(monkeypatch):
     and must never reach a real tmux with those ids. Each pane falls back to its own read,
     which the tests stub. tests/test_capture_batch.py runs the real one on its own socket."""
     monkeypatch.setattr(tmux, "capture_panes", lambda *a, **k: {})
+
+
+@pytest.fixture
+def utc(monkeypatch):
+    """The local clock set to UTC, for times written with the local offset."""
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
