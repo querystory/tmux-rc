@@ -1331,14 +1331,21 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     assert len(rig.payloads) == pushes + 3
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # two unrestated prompts cut off alike: two asks
     long = "Which shelf? " + "x " * push.PUSH_BODY_MAX
-    for prompt, more in ((long + "atlas", 4), (long + "globe", 5), (long + " globe", 5)):
-        settle(text(prompt, ask=None), prompt[-6:])
+    for turn, (tail, more) in enumerate((("atlas", 4), ("globe", 5), (" globe", 5))):
+        settle(text(long + tail, ask=None), f"long{turn}")
         assert len(rig.payloads) == pushes + more
     rig.clock[0] += push.RATE_WINDOW_SECONDS  # padding that pushes the heading out: no news
     for pad in (" ", " " * push.PUSH_BODY_MAX):
         settle({"prompt": f"Do 1{pad}now?", "answer_style": "text", "subject": "Atlas shelf",
                 "items": ["1. Sweep"]}, f"pad{len(pad)}")
         assert len(rig.payloads) == pushes + 6
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # the same words over a new sign-in link: news,
+    old, new = "https://example.org/device/1", "https://example.org/device/2"
+    for turn, (link, links, more) in enumerate((  # but not over a link the pane does not list
+            (old, [old], 7), (old, [new, old], 7), (new, [new], 8), (None, [], 9), (new, [], 9))):
+        rig.settle({**waiting({**text("Open the link to sign in", ask=None), "link": link}),
+                    "links": [{"href": href} for href in links]}, turn=f"link{turn}")
+        assert len(rig.payloads) == pushes + more
 
 
 def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(

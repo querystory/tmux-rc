@@ -144,9 +144,9 @@ the user dismissed (the notification still opens the pane, which shows its ask).
 "The same ask" is the same fingerprint for a push with buttons, since an answer is
 minted against exactly that ask. A push without buttons is the restatement the phone
 gets, or with none the whole prompt (two may differ only past the cut), any heading, the
-rows on offer, the command they decide and the named rows in full, plus a rewind
-picker's entries for a wait with no question, each but the command with whitespace
-runs read as one space, since a re-read may wrap or pad it (the command is compared
+rows on offer, the command they decide, the link it asks to open (a new sign-in URL is
+a new ask) and the named rows in full, plus a rewind picker's entries for a wait with no
+question, each but the command and link with whitespace runs read as one space, since a re-read may wrap or pad it (the command is compared
 exactly, as its spaces can matter). Left out are what the model reads only now
 and then: a heading that would not fit the body even so spaced, and replies a wait
 offers. Terminal wraps cannot be told from meaningful spaces without the screen, so two

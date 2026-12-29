@@ -852,9 +852,10 @@ class PushManager:
         # while it stays up, nor for a while after (evaluate). One with buttons is the
         # exact ask they answer; one without is its restatement as the phone shows it, else
         # its prompt in full (two may differ only past the cut), the rows on offer, the
-        # command they decide, the named rows in full and a rewind picker's entries,
-        # whitespace runs as one space (a re-read may wrap or pad). Not what the model reads
-        # only now and then: a heading that would not fit so spaced, replies on offer.
+        # command they decide, the link it asks to open (a new sign-in URL is a new ask),
+        # the named rows in full and a rewind picker's entries, whitespace runs as one space
+        # (a re-read may wrap or pad). Not what the model reads only now and then: a heading
+        # that would not fit so spaced, replies on offer.
         def flat(text) -> str:
             return " ".join(str(text or "").split())
 
@@ -868,8 +869,11 @@ class PushManager:
             heading = ""
         if (question or {}).get("ask"):
             text = _push_text(text, PUSH_BODY_MAX)
+        links = pane.get("links") if isinstance(pane.get("links"), list) else []
+        link = next((e["href"] for e in links if isinstance(e, dict) and e.get("href")
+                     and e["href"] == (question or {}).get("link")), None)
         asked = (key, fp if offered else (
-            text, heading, (question or {}).get("context"),
+            text, heading, (question or {}).get("context"), str(link),
             *((index, flat(text)) for index, text in renderable_options(question or {})),
             str(rows), str(waits)))
         return offered, _push_text(body, PUSH_BODY_MAX), asked

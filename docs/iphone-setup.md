@@ -79,7 +79,7 @@ affect when a push is presented. Turning Live Mode off does **not** turn notific
   occurrence of the same question to notify again.
 - The same question on a pane (for one not offered answer buttons, whether or not the phone
   shows them: the same text, choices, command it
-  approves and list rows, even past what the notification shows; for a wait with no
+  approves, link it asks you to open and list rows, even past what the notification shows; for a wait with no
   question, also the same rewind entries, but not the replies or commands it suggests)
   buzzes once while it stays up, however much the agent writes under it, and again
   only after **ten minutes** without it (or without the pane being read, if the parser is
