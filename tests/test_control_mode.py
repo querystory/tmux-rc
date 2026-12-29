@@ -58,6 +58,41 @@ def test_reports_output_and_focus_and_is_no_terminal(private_tmux, monkeypatch):
     until(lambda: tmux.run("list-clients") == "", lambda: "a control client outlived close()")
 
 
+def test_a_slow_reader_never_moves_a_shared_pane_back(monkeypatch):
+    """Grouped sessions report the same pane: a reader held up after it took the time must
+    not overwrite the later time another one stored."""
+    c = control.Control(lambda: None)
+    held, passed = threading.Event(), threading.Event()
+
+    def now():
+        if held.is_set():
+            return 2.0
+        held.set()
+        passed.wait(0.3)  # the other reader gets by only if nothing makes it wait
+        return 1.0
+
+    monkeypatch.setattr(control, "time", SimpleNamespace(time=now))
+
+    def read():
+        out, into = os.pipe()
+        os.write(into, b"%output %1 x\n")
+        os.close(into)
+        with os.fdopen(out, "rb") as f:
+            c._read(SimpleNamespace(proc=SimpleNamespace(stdout=f, wait=lambda: None), rest=b"",
+                                    live=None, settled=threading.Event()))
+
+    slow = threading.Thread(target=read)
+    slow.start()
+    try:
+        assert held.wait(5)
+        read()
+        passed.set()
+        slow.join(5)
+        assert c._printed == {"%1": 2.0}
+    finally:
+        c.close()
+
+
 def test_a_publish_marks_the_latest_focus_read(monkeypatch):
     """A tick that read focus before a switch the focus check has since shown publishes the
     switch, not its own read."""

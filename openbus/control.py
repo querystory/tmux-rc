@@ -49,7 +49,6 @@ class _Client:
         self.proc = tmux.control_client(session_id)
         self.live: float | None = None  # when it started reporting; None once it stops
         self.rest = b""  # a line read in part
-        self.lock = threading.Lock()  # held while a read is handled: none half-heard
         self.settled = threading.Event()  # attached, or ended trying
 
 
@@ -59,6 +58,9 @@ class Control:
         self._ids: dict[str, str] = {}  # session name -> id, as last listed
         self._until = 0.0  # after a failed attach: when to try again
         self._printed: dict[str, float] = {}  # pane id -> wall time of its latest output
+        # Held while a client's read is handled: none half-heard, and a pane that several
+        # clients report (grouped sessions) never goes back to an earlier time.
+        self._reading = threading.Lock()
         self._focus = threading.Event()
         self._on_focus = on_focus
         self._closed = False
@@ -150,7 +152,7 @@ class Control:
         live = c and c.live
         if not live or live > at:
             return None
-        with c.lock:
+        with self._reading:
             if c.rest or _pending(c.proc.stdout, 0):
                 return None
         return self._printed.get(pane_id, 0.0) < at
@@ -165,7 +167,7 @@ class Control:
         """One client's notifications, until it exits. Its output lines carry the pane's
         bytes, octal-escaped, after the id; only the id is read."""
         while _pending(c.proc.stdout):
-            with c.lock:
+            with self._reading:
                 if not (chunk := os.read(c.proc.stdout.fileno(), 1 << 16)):
                     break
                 *lines, c.rest = (c.rest + chunk).split(b"\n")
