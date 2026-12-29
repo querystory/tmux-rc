@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -83,9 +85,7 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     until = time.time() + 3600
     ask_id = w.states[0]["ask_id"]
 
-    status, snooze = w.snooze_pane("%4", until, birth="100", ask_id=ask_id)
-    assert status == "ok"
-    assert snooze == {"until": until}
+    assert w.snooze_pane("%4", until, birth="100", ask_id=ask_id) == ("ok", "100")
     assert w.states[0]["snooze"] == {"until": until}
     assert w.state_version() > v0
     rows = hist.load_snoozes()
@@ -98,6 +98,11 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until, birth="999")[0] == "birth_mismatch"
     assert w.snooze_pane("%4", until, birth="100", ask_id="wrong-digest")[0] == "ask_mismatch"
     assert w.wake_pane("%4", birth="999") == "birth_mismatch"
+    # The old card still shows after its process was forgotten, then after tmux reused the id.
+    for tracked in ({}, {"%4": "555"}):
+        w._birth = tracked
+        assert w.snooze_pane("%4", until, birth="100", ask_id=ask_id)[0] == "birth_mismatch"
+    w._birth = {"%4": "100"}
 
     v1 = w.state_version()
     assert w.wake_pane("%4", birth="100") == "ok"
@@ -112,13 +117,80 @@ def test_watcher_snooze_wake_and_validation(tmp_path: Path):
     assert w.snooze_pane("%4", until)[0] == "not_needs_you"
 
 
+class _Loop:
+    """The watcher's loop, run by hand: queued callbacks and timers wait for the test."""
+
+    def __init__(self) -> None:
+        self.queued, self.timers = [], []
+
+    def call_soon_threadsafe(self, f) -> None:
+        self.queued.append(f)
+
+    def call_later(self, delay: float, f) -> None:
+        self.timers.append((delay, f))
+
+    def run(self, at: float, monkeypatch, timers: bool = False) -> list[float]:
+        """Move the clock to `at` and run what is queued, or the due timers; their delays."""
+        monkeypatch.setattr(time, "time", lambda: at)
+        if timers:
+            due, self.timers = self.timers, []
+            for _, f in due:
+                f()
+        while self.queued:
+            self.queued.pop(0)()
+        return [d for d, _ in self.timers]
+
+
+@pytest.mark.parametrize("restored", [False, True])
+def test_snooze_expiry_moves_the_version_without_a_publish(tmp_path: Path, monkeypatch,
+                                                           restored: bool):
+    """Live re-sends the deck on a version move, so a lapsed snooze must make one itself at
+    its deadline, be it new or restored from the last run's history, however late the loop
+    arms it and wherever the clock steps meanwhile."""
+    loop = _Loop()
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    w, hist = _watcher(tmp_path)
+    if restored:
+        assert w.snooze_pane("%4", 110.0)[0] == "ok"  # no loop: no timer
+        w = _restarted(hist)
+        w._evloop = loop
+        _show(w)  # the restore arms it
+    else:
+        w._evloop = loop
+        assert w.snooze_pane("%4", 110.0)[0] == "ok"
+    assert loop.run(104.0, monkeypatch) == [6.0]  # armed late, still due at 110
+    v = w.state_version()
+    assert loop.run(105.0, monkeypatch, timers=True) == [5.0]  # clock stepped back: rearmed
+    assert w.state_version() == v
+    assert w.digest()[0]["snoozed"]
+    loop.run(110.0, monkeypatch, timers=True)
+    assert w.state_version() > v
+    assert w.digest()[0]["needs_you"]
+    assert w.states[0]["snooze"]  # the pane itself was never republished
+
+
+def test_a_woken_snooze_moves_no_version_at_its_old_deadline(tmp_path: Path, monkeypatch):
+    loop = _Loop()
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    w, _ = _watcher(tmp_path)
+    w._evloop = loop
+    assert w.snooze_pane("%4", 110.0)[0] == "ok"
+    loop.run(100.0, monkeypatch)
+    assert w.wake_pane("%4") == "ok"
+    v = w.state_version()
+    loop.run(110.0, monkeypatch, timers=True)
+    assert w.state_version() == v
+
+
 def test_watcher_auto_wake_and_picker_identity(tmp_path: Path):
     w, hist = _watcher(tmp_path)
     future = time.time() + 3600
 
     # 1. Timer expiry wakes on next publish.
-    assert w.snooze_pane("%4", time.time() - 1)[0] == "ok"
-    _show(w)
+    assert w.snooze_pane("%4", future)[0] == "ok"
+    with pytest.MonkeyPatch.context() as later:
+        later.setattr(time, "time", lambda: future + 1)
+        w._publish_states([_waiting_state()], record_history=False)
     assert "snooze" not in w.states[0]
     assert w._write_snoozes()
     assert hist.load_snoozes() == {}
@@ -225,9 +297,29 @@ def test_push_uses_wall_clock_and_rechecks_live_snooze(tmp_path: Path):
     assert sender.send.call_count == 1
     assert not store.told("%4:100", "t1")
 
+    # A reset the disk cannot save: the ask sent before the snooze is sent again when the
+    # snooze ends, while the disk is still full, as is a second pane's first ask in the
+    # same pass, and both are saved once it recovers.
+    watcher.is_snoozed.side_effect = lambda _pid, _w: False
+    watcher.states = [pane, _waiting_state("%5")]
+    mgr.evaluate()  # %5 is seen, and settles before its ask is sent
+    assert sender.send.call_count == 2 and store.told("%4:100", "t1")
+    with pytest.MonkeyPatch.context() as full:
+        full.setattr(push, "tempfile", SimpleNamespace(mkstemp=MagicMock(side_effect=OSError)))
+        with pytest.raises(OSError):
+            mgr.forget_turn("%4", "100")
+        mono += push.SETTLE_SECONDS + 1
+        mgr.evaluate()  # the disk still full: one pass retries the save and sends both
+        assert sender.send.call_count == 4
+        assert store.told("%4:100", "t1") and store.told("%5:100", "t1")
+        assert "%5:100" not in json.loads((tmp_path / "push.json").read_text())["turns"]
+    mgr.evaluate()
+    saved = push.PushStore(tmp_path / "push.json")
+    assert saved.told("%4:100", "t1") and saved.told("%5:100", "t1")
+
 
 def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    w, _ = _watcher(tmp_path)
+    w, hist = _watcher(tmp_path)
     push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
     monkeypatch.setattr(server.app.state, "watcher", w, raising=False)
     monkeypatch.setattr(server.app.state, "push", push_mgr, raising=False)
@@ -252,6 +344,15 @@ def test_http_snooze_wake_and_reply_delivery(tmp_path: Path, monkeypatch: pytest
                     json={"until": until, "birth": "100", "ask_id": ask_id})
     assert r.status_code == 200
     assert r.json() == {"ok": True, "snooze": {"until": until}}
+    # A push store that can't be written: the pane is snoozed, so the phone is told it was,
+    # and warned that it may not notify again when the snooze ends.
+    with monkeypatch.context() as m:
+        m.setattr(push_mgr, "forget_turn", MagicMock(side_effect=OSError("disk full")))
+        r = client.post("/api/panes/%254/snooze",
+                        json={"until": until + 60, "birth": "100", "ask_id": ask_id})
+        assert r.status_code == 200 and w.states[0]["snooze"] == {"until": until + 60}
+        assert r.json()["ok"] and "may not notify again" in r.json()["warning"]
+        assert hist.load_snoozes()[pane_key("srv-1", "%4", "100")]["until"] == until + 60
 
     # Submitting a reply via /send (enter=True) wakes the snoozed pane.
     r = client.post("/api/panes/%254/send", json={"keys": "yes", "enter": True, "literal": True})
@@ -532,10 +633,6 @@ def test_live_mode_dispatch_wakes_only_on_submitted_input(
     assert not w.is_snoozed("%4")
 
 
-
-
-
-
 def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
         tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """docs/design/ask-log.md: one row per showing, no words. A new ask ends the one before
@@ -639,3 +736,210 @@ def test_ask_log_keeps_each_showing_of_an_ask_and_who_answered_it(
     show(95)
     asyncio.run(w.stop())
     assert len(rows()) == 7
+
+
+def test_live_snoozes_by_the_phones_path_and_says_what_it_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """Asked to snooze two panes, Live had no way to and typed the request into one of them,
+    whose agent took it as an instruction. snooze_pane is the phone's own snooze, typing nothing."""
+    w, hist = _watcher(tmp_path)
+    w._birth["%5"] = "200"
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200")],
+                      record_history=False)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    monkeypatch.setattr(tmux, "send_keys", lambda *_a, **_kw: pytest.fail("typed into a pane"))
+    # The serving app's own state: a daemon run as __main__ has a second, empty server.app.
+    ws = SimpleNamespace(send_json=AsyncMock(), app=SimpleNamespace(state=SimpleNamespace(
+        watcher=w, push=push_mgr)))
+    meter = live._Meter("s", "a", live.offered()[0])
+    session = SimpleNamespace(send_tool_result=AsyncMock())
+
+    def call(**args) -> dict:  # names the ask the pane shows unless the call gives its own
+        shown = {d["pane_id"]: live._ask_token(d) for d in w.digest() if d.get("ask_id")}
+        fc = SimpleNamespace(id="c", name="snooze_pane",
+                             args={"ask_id": shown.get(args["pane_id"], "x"), **args})
+        session.send_tool_result.reset_mock()
+        asyncio.run(live._handle_tool_call(ws, session, fc, w, meter))
+        [(_, reply)] = [c.args for c in session.send_tool_result.await_args_list]
+        return reply
+
+    # Two panes in one request: both go, unlike typing, which holds a request to one window.
+    forgot = []  # the push already sent for its ask is forgotten, as the phone's snooze does
+    with monkeypatch.context() as spy:
+        spy.setattr(push_mgr, "forget_turn", lambda *a: forgot.append(a))
+        timed = call(pane_id="%4", hours=2)
+    assert forgot == [("%4", "100")]
+    assert timed["status"] == "snoozed" and timed["question"] == "Approve deploy?"
+    assert timed["until"] == time.strftime("until %a %b %d %H:%M %Z", time.localtime(
+        w.states[0]["snooze"]["until"])) + ", or until its question changes if that is sooner"
+    done = call(pane_id="%5")
+    assert done["status"] == "snoozed" and done["until"] == "until its question changes"
+    assert w.is_snoozed("%4") and w.is_snoozed("%5")
+    assert 7100 < w.states[0]["snooze"]["until"] - time.time() <= 7200
+    # A push store that can't be written: the snooze is saved all the same, the record of the
+    # push sent stays on disk, and the user is told it may not notify again.
+    push_mgr.store.tell("%4:100", "t2")
+    with monkeypatch.context() as full:
+        full.setattr(push, "tempfile", SimpleNamespace(mkstemp=MagicMock(side_effect=OSError)))
+        told = call(pane_id="%4", hours=1)
+    assert told["status"] == "snoozed" and "may not notify again" in told["note"]
+    assert 3500 < w.states[0]["snooze"]["until"] - time.time() <= 3600  # the new hour stands
+    row = hist.load_snoozes()[pane_key("srv-1", "%4", "100")]  # saved, not only in memory
+    assert 3500 < row["until"] - time.time() <= 3600
+    on_disk = json.loads((tmp_path / "push.json").read_text())["turns"]
+    assert on_disk.get("%4:100") == "t2"  # still recorded as sent
+    assert not push_mgr.store.told("%4:100", "t2")  # but not in memory: it alerts again
+    push_mgr.store.keep({"%4:100", "%5:200"})  # the disk recovers: the next pass saves it
+    assert "%4:100" not in json.loads((tmp_path / "push.json").read_text())["turns"]
+    # A Chat turn the user typed past: its later snooze is declined, as a card would be.
+    meter.superseded = True
+    assert call(pane_id="%5")["reason"] == live._DECLINED["superseded"]
+    meter.superseded = False
+    (tmp_path / "bad.json").write_text("{not json")  # and one that can't even be read
+    for hours, broken in [(2, OSError), (3, RecursionError)]:  # too deeply nested, too
+        push_mgr.store = push.PushStore(tmp_path / "bad.json")
+        if broken is RecursionError:
+            monkeypatch.setattr(push.json, "loads", MagicMock(side_effect=RecursionError))
+        told = call(pane_id="%4", hours=hours)
+        assert told["status"] == "snoozed" and "may not notify again" in told["note"]
+        row = hist.load_snoozes()[pane_key("srv-1", "%4", "100")]
+        assert hours * 3600 - 100 < row["until"] - time.time() <= hours * 3600, hours
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
+                      record_history=False)
+    # A time of day is the local clock's, whatever offset the model's clock had.
+    at = time.strftime("%Y-%m-%dT%H:%M", time.localtime(time.time() + 5400))
+    assert call(pane_id="%4", until=at)["status"] == "snoozed"
+    assert w.states[0]["snooze"]["until"] == pytest.approx(
+        time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M")), abs=0.01)
+    w._publish_states([_waiting_state(), _waiting_state("%5", birth="200", activity="idle")],
+                      record_history=False)
+    assert call(pane_id="%4", until=at + "+05:00")["status"] == "snoozed"  # an offset copied
+    assert w.states[0]["snooze"]["until"] == pytest.approx(
+        time.mktime(time.strptime(at, "%Y-%m-%dT%H:%M")), abs=0.01)
+    for args, reason in [({"pane_id": "%5"}, "pane does not need you right now"),
+                         ({"pane_id": "%4", "until": "9 tomorrow"}, "not a local date"),
+                         ({"pane_id": "%4", "until": ""}, "not a local date"),
+                         ({"pane_id": "%4", "until": at[:10]}, "not a local date"),
+                         ({"pane_id": "%4", "until": None}, "malformed call"),
+                         ({"pane_id": "%4", "until": "2001-01-01T09:00"}, "within 30 days"),
+                         ({"pane_id": "%9"}, "pane not found"),
+                         ({"pane_id": "%4", "hours": -1}, "within 30 days"),
+                         ({"pane_id": "%4", "hours": 10 ** 400}, "within 30 days"),
+                         ({"pane_id": "%4", "hours": "2"}, "malformed call"),
+                         ({"pane_id": "%4", "ask_id": "0" * 8}, "the question changed"),
+                         ({"pane_id": "%4", "ask_id": live._ask_token(  # a prefix
+                             next(d for d in w.digest() if d["pane_id"] == "%4"))[:1]},
+                          "the question changed")]:
+        result = call(**args)
+        assert result["status"] == "rejected" and reason in result["reason"], args
+    # The same question in a new process under the id is a new ask: the token heard is refused.
+    heard = live._ask_token(next(d for d in w.digest() if d["pane_id"] == "%4"))
+    w._birth["%4"] = "101"
+    w._publish_states([_waiting_state(birth="101")], record_history=False)
+    assert call(pane_id="%4", ask_id=heard)["reason"].startswith("the question changed")
+    # A wall time the clock skips is refused, and a date with an offset is no time of day.
+    tz = os.environ.get("TZ")
+    monkeypatch.setenv("TZ", "America/Los_Angeles")
+    time.tzset()
+    try:
+        for until in ("2027-03-14T02:30", "2027-03-14T02:30-08:00", "2027-01-01-08:00"):
+            assert "not a local date" in call(pane_id="%4", until=until)["reason"], until
+    finally:
+        if tz is None:
+            monkeypatch.delenv("TZ")
+        else:
+            monkeypatch.setenv("TZ", tz)
+        time.tzset()
+
+
+def test_live_shows_a_snooze_only_until_it_ends():
+    pane = {"pane_id": "%4", "title": "deploy", "activity": "waiting", "ask_id": "a" * 32}
+    for until, shown in [(None, True), (time.time() + 60, True), (time.time() - 1, False)]:
+        head = live._pane_block({**pane, "snooze": {"until": until}}, None).splitlines()[0]
+        assert ("snoozed by the user until " in head) is shown, until
+        assert ("until its question changes" in head) is (until is None)
+    idle = live._pane_block({**pane, "activity": "idle", "snooze": {"until": None}}, None)
+    assert "snoozed" not in idle  # a snooze left on a pane that no longer asks is not shown
+
+
+@pytest.mark.parametrize("held", ["push", "watcher"])
+def test_a_snooze_still_waiting_when_live_ends_never_lands(tmp_path: Path, held: str):
+    w, _ = _watcher(tmp_path)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    ws = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(watcher=w, push=push_mgr)))
+    [d] = w.digest()
+    fc = SimpleNamespace(id="c", name="snooze_pane",
+                         args={"pane_id": "%4", "ask_id": live._ask_token(d)})
+    waiting = threading.Event()
+
+    owner, name = {"push": (push_mgr, "snooze_lock"), "watcher": (w, "_publish_lock")}[held]
+
+    class Lock:  # the held lock, saying when the worker has come to wait for it
+        real = getattr(owner, name)
+
+        def __enter__(self):
+            waiting.set()
+            self.real.acquire()
+
+        def __exit__(self, *_):
+            self.real.release()
+
+    async def end_live() -> None:
+        with Lock.real:
+            setattr(owner, name, Lock())
+            call = asyncio.create_task(live._dispatch(ws, None, fc, w, {}))
+            assert await asyncio.to_thread(waiting.wait, 5)
+            call.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await call
+
+    asyncio.run(end_live())  # returns once its worker threads have finished
+    assert not w.is_snoozed("%4")
+
+
+@pytest.mark.parametrize("held", ["push", "watcher"])
+def test_a_snooze_whose_deadline_passed_waiting_for_a_lock_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held: str,
+):
+    w, hist = _watcher(tmp_path)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    push_mgr.store.tell("%4:100", "t1")
+    until = time.time() + 60
+
+    class Lock:  # a push delivery, or a publish, holds the lock past the deadline
+        def __enter__(self):
+            monkeypatch.setattr(time, "time", lambda: until + 1)
+
+        def __exit__(self, *_):
+            pass
+
+    owner, name = {"push": (push_mgr, "snooze_lock"), "watcher": (w, "_publish_lock")}[held]
+    monkeypatch.setattr(owner, name, Lock())
+    assert server.snooze(w, push_mgr, "%4", until) == "invalid_until"
+    assert "snooze" not in w.states[0]
+    assert hist.load_snoozes() == {}
+    assert "%4:100" in json.loads((tmp_path / "push.json").read_text())["turns"]
+
+
+def test_a_snooze_forgets_the_push_of_the_process_it_snoozed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+):
+    """The id goes to a new pane while the snooze is being saved."""
+    w, _ = _watcher(tmp_path)
+    push_mgr = push.PushManager(w, push.PushStore(tmp_path / "push.json"), sender=MagicMock())
+    push_mgr.store.tell("%4:100", "t1")
+    push_mgr.store.tell("%4:555", "t9")
+    monkeypatch.setattr(w, "_write_snoozes", lambda: w._birth.update({"%4": "555"}))
+    assert server.snooze(w, push_mgr, "%4", None) == "ok"
+    assert set(json.loads((tmp_path / "push.json").read_text())["turns"]) == {"%4:555"}
+
+
+def test_a_snooze_of_a_card_kept_after_a_failed_read_ends_at_the_next_read(tmp_path: Path):
+    """So it need not be refused, which would leave no snooze at all while the parser is down."""
+    w, _ = _watcher(tmp_path)
+    w._parse_valid["%4"] = False
+    assert w.snooze_pane("%4", None)[0] == "ok"
+    w._parse_valid["%4"] = True
+    w._publish_states([_waiting_state(prompt="Delete the backups?")], record_history=False)
+    assert not w.is_snoozed("%4")
