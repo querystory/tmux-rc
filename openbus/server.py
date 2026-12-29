@@ -2817,7 +2817,7 @@ def _move(pane_id: str, body: MoveBody, request: Request):
     # (or gone by the last look): reported as not started, so the sheet asks to check first.
     opened = body.close and _resumed(new, moved.session_id) and _shows(new, moved.session_id)
     closed = opened and _close_source(request, pane.id, body, lambda: _shows(
-        new, moved.session_id) and _sizes(agent_move.transcripts(s)) == sent)
+        new, moved.session_id) and _all_sent(agent_move.transcripts(s), sent))
     started = closed or (opened and _shows(new, moved.session_id))
     return {**_opened(new), "copied": copied, "closed": closed,
             **({"started": started} if body.close else {})}
@@ -2826,6 +2826,16 @@ def _move(pane_id: str, body: MoveBody, request: Request):
 def _sizes(logs: list[Path]) -> list[tuple[Path, int]]:
     """Each transcript with its size: whether the conversation went on."""
     return [(p, p.stat().st_size) for p in logs]
+
+
+def _all_sent(logs: list[Path], sent: list[tuple[Path, int]]) -> bool:
+    """Whether the copy holds all of `logs`: none grew since `sent`, and each ends in a whole
+    line, as a copy leaves out a record still being written."""
+    def ended(p: Path) -> bool:
+        with p.open("rb") as f:
+            f.seek(-1, os.SEEK_END)
+            return f.read() == b"\n"
+    return all(map(ended, logs)) and _sizes(logs) == sent  # the size last, nearest the close
 
 
 def _close_source(request: Request, pane_id: str, body: MoveBody, ready) -> bool:

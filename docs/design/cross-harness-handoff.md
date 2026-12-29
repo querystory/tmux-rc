@@ -66,7 +66,7 @@ and for when the full move is unavailable or fails.
   guarded and audited path as the Close menu item, once the new window shows the session as
   its agent's own (read as Expunge reads a pane), the source still holds the agent,
   conversation and account the sheet showed, and its transcript has not grown since it was
-  sent. A refused resume, a slow start, a changed source or a new turn closes nothing. AI Handoff and Paste offer no close: a fresh conversation gives the
+  sent and ends in a finished record (the copy leaves out one still being written). A refused resume, a slow start, a changed source or a new turn closes nothing. AI Handoff and Paste offer no close: a fresh conversation gives the
   server nothing to prove the brief was taken up (a trust prompt or late startup error looks
   the same as a running agent). Typing `/exit` is never used: it could submit a draft.
 - **Full transcript takes an optional next step.** "What should it do next?" goes after the

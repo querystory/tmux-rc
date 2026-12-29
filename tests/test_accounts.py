@@ -939,7 +939,11 @@ def test_a_send_closes_its_window_only_once_the_new_agent_started(client, home, 
     monkeypatch.setattr(S, "_shows", lambda *_: bool(looks and looks.pop()))
     assert outcome() == (False, False)
     monkeypatch.setattr(S, "_shows", lambda *_: True)
-    log = home / f".claude/projects/-p/{SID}.jsonl"  # the source takes a turn mid-send
+    log = home / f".claude/projects/-p/{SID}.jsonl"
+    whole = log.read_text()
+    log.write_text(whole + '{"type": "assistant"')  # a message still being written: not copied
+    assert outcome() == (False, True)
+    log.write_text(whole)  # then the source takes a turn mid-send
     monkeypatch.setattr(S.agent_move, "move", lambda *_: log.open("a").write("{}\n") and "thread-1")
     assert outcome() == (False, True)
     monkeypatch.setattr(S, "_resumed", lambda *_: False)  # the window never shows the session
