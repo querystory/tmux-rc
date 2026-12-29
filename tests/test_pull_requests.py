@@ -64,7 +64,7 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(wrote_at=300.0),
-     "call", "ana reviewed an earlier"),  # GitHub kept it past a push: Merge would pin the new head
+     "call", "ana reviewed an earlier"),  # GitHub kept it past a push: the new head would merge
     (row(reviews=[review("APPROVED")], decision="APPROVED"), None, "call", "ana reviewed"),
     # However many rounds it had: the newest commits are what would merge.
     (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
@@ -282,11 +282,13 @@ def test_the_latest_rounds_findings_reach_the_page_with_their_threads(world):
          "url": f"{link(1)}#discussion_r7"}]}
 
 
-def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world):
+# Merge, then Merge anyway
+@pytest.mark.parametrize("rest", ["", " anyway: I have seen what is outstanding\n"])
+def test_a_merge_sent_shows_merging_until_its_squash_is_on_the_base(world, rest):
     """No GitHub call: the export still says open, git says it landed."""
     world.pane(1, 2)
     assert world.look()[1]["state"] == "ready"
-    world.board.merging(f"merge {link(1)} with --match-head-commit 1f, once checked\n")
+    world.board.merging(f"merge {link(1)}{rest}")
     world.board.merging(f"merge it, {link(2)}")  # no merge line: nothing is noted
     world.board.merging(f"merge {link(2)}{'9' * 5000}")  # a pasted mess sent: no error after
     got = world.look()

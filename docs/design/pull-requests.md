@@ -51,7 +51,7 @@ that matters:
 - **Impact**, from the newest qs-review round: complexity, what can't be undone, AI cost and
   speed today, a word each. The review decides what it weighs, so every row of its table shows,
   and a row it adds later appears as "Name: word" with no change here; the four it has always had
-  keep their short labels ("More complex"). "none", "same" and "unclear" stay off the line. A model
+  keep their short labels ("More complex"). "none", "same", "unclear" and "mixed" stay off the line. A model
   wrote it, so a word is one short word, its reason is escaped and cut short, and a table with a
   malformed row counts as not reported. It says when it judged an older commit. "Irreversible:
   none" reads "none found", its weakest answer.
@@ -198,11 +198,9 @@ queue, would vanish with nothing to say so).
 A review counts only where nothing was written after it, and merging the base in cleanly writes
 nothing of the branch's own (a merge that resolves a conflict, or changes more, does). The export has no commit for a review, so this goes by time: a commit made
 before a review and pushed after it passes unseen. That holds for qs-review too,
-however many rounds it had, and for an approval GitHub still counts: it may keep one past a push,
-and Merge pins the head the page judged, so that head needs a review of its own. As reviews carry
-no commit here, Merge also asks its agent to confirm, from GitHub, that the review was of that
-head: a commit dated before the review but pushed after it would otherwise pass for reviewed.
-Exporting each review's commit would let the page itself tell. A round that
+however many rounds it had, and for an approval GitHub still counts: it may keep one past a push.
+Exporting each review's commit would let the page itself tell. Merge itself sends only
+`merge <link>`: the agents run as a factory, and a message full of conditions only made them stop. A round that
 counts something to fix keeps a pull request out of Ready even with no thread left open.
 
 Where qs-review runs on a pull request, only its latest round makes it clean. Fixes for review
@@ -220,8 +218,8 @@ commits qs-review and Copilot have not seen. With anything outstanding, Merge be
 to the session names what the user saw, so the agent merges rather than stopping on it. It stays tappable rather than
 disabled: the user decides, and sometimes an open finding is one they accept. Lines that are
 not Ready get it too, as that is where an override is needed. There is none for a draft or a
-pull request with conflicts, which GitHub can't merge as they are, nor before its head is known
-here, as the override pins the head the user saw, nor while a hold of the user's stands on it.
+pull request with conflicts, which GitHub can't merge as they are, nor while a hold of the user's
+stands on it.
 
 What the export can't say, the list says it doesn't know. It counts open threads but not which
 ones, so the findings listed are the latest round's, matched to its review by time; it has no CI
@@ -241,9 +239,9 @@ An earlier proposal had every pull request owned by a session. What still holds 
   to a live pane, or **Adopt** it in a new session on its branch.
 - **No roll-call.** Asking every pane "who owns which PRs?" interrupts working agents and returns
   text nobody can check, when the watcher already knows.
-- **The session that merges** pins the head that was reviewed (`--match-head-commit`), so a later
-  push fails the merge rather than landing unread. With a merge queue it passes no strategy flag,
-  as the queue picks the method. It never deletes a branch before the pull request is merged: a
+- **The session that merges** is sent just `merge <link>` (Merge anyway adds what the user saw
+  outstanding), so the agent merges with no conditions to check. With a merge queue it passes no strategy
+  flag, as the queue picks the method. It never deletes a branch before the pull request is merged: a
   queue merges later, and deleting sooner closes it.
 - **The PR steward** takes which session a pull request belongs to from this page's data instead
   of working it out again. One engine does the fixing, whoever started it, and it never merges.
