@@ -848,7 +848,8 @@ def test_a_call_goes_on_however_much_it_showed_and_was_told(made):
         return first, none, await result(151, *[b"x" * 400_000] * 5, b"last")
     first, none, full = asyncio.run(go())
     refused = [m for m in phone.sent if m.get("refused")]
-    assert len(refused) == 1 + 150 - (G.MESSAGES - 4)
+    assert len(refused) == len(typed) - 1 - G.MESSAGES
+    assert sum(e["type"] == "response.create" for e in s.ws.sent) == 152 + G.MESSAGES
     assert all("not sent" in m["message"] for m in refused)
     if made:  # each once, with its call; when they are too many, the newest
         assert [part.get("image_url", "")[-8:] for part in first] == ["cGFnZQ==", "bGFzdA==", ""]

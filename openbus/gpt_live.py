@@ -42,8 +42,10 @@ DIVE_MODEL = "gpt-6-luna"  # did more of the same requests, at half the price
 RATES = {BACKEND: ("0.2", "0.02", "1.2"), DIVE_MODEL: ("0.1", "0.01", "0.5")}  # USD per 1M
 URL = "wss://api.openai.com/v1/live/sessions"
 # The backend holds 128 messages and 4 MB of ours, and never lets go of a message. A tool's result
-# is in the way only until the reply that reads it, but there must be room, or the call is stuck.
-MESSAGES, MESSAGE_BYTES, ALL_BYTES = 120, 3_000_000, 4_000_000
+# is in the way only until the reply that reads it, but there must be room, or the call is stuck:
+# so each has a share, a Dive's results the larger, for their pictures.
+MESSAGES, MESSAGE_BYTES = 120, 3_000_000
+DIVE_MESSAGE_BYTES, DIVE_RESULT_BYTES = 1_500_000, 2_500_000
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
 # A socket can outlive its phone: a relay held one open for minutes after the uplink died,
@@ -534,7 +536,8 @@ class Session:
         """Give the backend a message, if it has room."""
         item = live_providers.openai_message("user", text, images)
         held = self.held + len(json.dumps(item))
-        if fits := self.messages < MESSAGES and held <= MESSAGE_BYTES:
+        if fits := self.messages < MESSAGES and held <= (
+                DIVE_MESSAGE_BYTES if self.dive else MESSAGE_BYTES):
             self.messages, self.held = self.messages + 1, held
             await self.send({"type": "response.item.create", "item": item})
         return fits
@@ -664,7 +667,7 @@ class Session:
             shots, self.dive.shots = self.dive.shots, []
             item["output"] = live_providers.openai_message(
                 "user", item["output"], [("image/jpeg", jpeg) for jpeg in shots])["content"]
-            while len(json.dumps(item)) > ALL_BYTES - self.held:
+            while len(json.dumps(item)) > DIVE_RESULT_BYTES:
                 del item["output"][0]  # the oldest
         await self.send({"type": "response.item.create", "item": item})
 
