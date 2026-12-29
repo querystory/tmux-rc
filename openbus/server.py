@@ -738,9 +738,10 @@ async def no_cache(request, call_next):
     query = request.url.query
     # A peer's page as its own path there (peers.py): opened here even with no Scratch of ours,
     # and its gallery left as it is, as ours is.
-    there = request.url.path
+    there, fleet = request.url.path, getattr(request.app.state, "fleet", None)
     if there.startswith(PEER_SCRATCH):
-        there = "/scratch/" + there.removeprefix(PEER_SCRATCH).partition("/")[2]
+        peer, _, there = there.removeprefix(PEER_SCRATCH).partition("/")
+        there = f"/scratch/{there}" if fleet and peer in fleet.peers else ""  # gone: its 404
     if ((_scratch_dir or there != request.url.path) and request.method == "GET"
             and path.startswith("/scratch/") and there.count("/") > 2
             and request.headers.get("sec-fetch-dest") == "document"
