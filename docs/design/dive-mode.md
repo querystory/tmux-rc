@@ -59,7 +59,8 @@ subject can still be matched by a wish about it, which leaves that one case to t
 
 "What's going on?" is not answered by the lists, which hold names and counts. The model has to open
 the agents and read them. It did open several in one call, but only the last screen came back, and
-it made up a summary from the lists. So a call now returns a picture of each page it opened. A
+it made up a summary from the lists. So a call now returns a picture of each page it opened, as far
+as they fit: a note takes the place of the oldest, and such a page is opened again by itself. A
 scratch page reads as if written today, so its outline says when it last changed, and the prompt
 gives today's date.
 
@@ -76,7 +77,7 @@ gave a heading from the list. So each call of its tool ends with a picture of th
 Those pictures go inside the call's own result. The provider holds 128 messages and 4 MB of ours in
 a session, and its docs name neither limit. Measured, a message counts for good and nothing takes
 it back, while a result counts only until the reply that reads it. As messages, 17 pictures ended a
-call. What is left to run out is typed turns with their images: one that would not fit is refused
+call. All the results one reply reads share 2.5 MB, about four or five pictures. What is left to run out is typed turns with their images: one that would not fit is refused
 on the phone, and the call goes on.
 
 For smaller print than the app's own, as in a chart on a scratch page, the backend can ask for a

@@ -822,41 +822,70 @@ class Backend(Wire):
 
 
 @pytest.mark.parametrize("made", [None, dive.Dive])
-def test_a_call_goes_on_however_much_it_showed_and_was_told(made):
+def test_a_call_goes_on_however_much_it_showed_and_was_told(monkeypatch, made):
+    monkeypatch.setattr(L, "_audit", lambda *_, **__: None)
     s = session(made=made and made(None))
     s.ws = Backend()
-    image = {"mime": "image/png", "data": base64.b64encode(b"x" * 700_000).decode()}
-    typed = [{"action": "text", "text": "read it", "images": [image]}] * 5 + [
-        {"action": "text", "text": "and"}] * 150 + [{"action": "stop"}]
-    phone = _ScriptedWS(typed)
+    image = {"mime": "image/png", "data": base64.b64encode(b"x" * 1_050_000).decode()}
+    turns = [{"action": "text", "text": "read it", "images": [image]}] * 5 + [
+        {"action": "text", "text": "and"}] * 150
+    shown, ids = [], iter(range(999))
 
-    async def result(n, *shots):
-        if made:
-            s.dive.shots = [*shots]
-        await s.send_tool_result(G.live_providers.ToolCall(f"c{n}", "ui", {}), {"n": n})
-        await s.send({"type": "response.create"})
-        return s.ws.sent[-2]["item"]["output"]
+    async def run(_):
+        s.dive.shots = shown.pop(0)
+        return {"status": "ok"}
+    if made:
+        s.dive.run = run
+
+    async def results(*shots):
+        """What the calls of one response give back, each having shown these."""
+        shown[:] = map(list, shots)
+        before = len(s.ws.sent)
+        s.ws.continued.clear()
+        s.work.put_nowait(("d", [{**call(f"c{next(ids)}", {"steps": [{"do": "back"}]}),
+                                  "name": "ui"} for _ in shots]))
+        await asyncio.wait_for(s.ws.continued.wait(), 5)
+        *items, _ = s.ws.sent[before:]
+        assert len(items) == len(shots)
+        return [e["item"]["output"] for e in items]
 
     async def go():
-        first = await result(0, b"page", b"last")
-        for n in range(1, 150):
-            await result(n, b"x" * 200_000)
-        none = await result(150)
-        await L._client_actions(phone, s, s.meter, lambda: None)
+        worker = asyncio.create_task(s.execute())
+        first = await results([b"page", b"last"])
+        for _ in range(150):
+            await results([b"x" * 200_000])
+        none = await results([])
+        taken = []
+        for turn in turns:
+            phone, before = _ScriptedWS([turn, {"action": "stop"}]), len(s.ws.sent)
+            await L._client_actions(phone, s, s.meter, lambda: None)
+            refused = [m["message"] for m in phone.sent if m.get("refused")]
+            assert all("not sent" in m for m in refused)
+            assert [e["type"] for e in s.ws.sent[before:]] == (
+                [] if refused else ["response.item.create", "response.create"])
+            taken.append(not refused)
         for n in range(20):  # after what the user's own hands do, too
             await s.send_context(f"[tmux update] after your input {n}")
-        return first, none, await result(151, *[b"x" * 400_000] * 5, b"last")
-    first, none, full = asyncio.run(go())
-    refused = [m for m in phone.sent if m.get("refused")]
-    assert len(refused) == len(typed) - 1 - G.MESSAGES
-    assert sum(e["type"] == "response.create" for e in s.ws.sent) == 152 + G.MESSAGES
-    assert all("not sent" in m["message"] for m in refused)
+        full = await results([b"x" * 400_000] * 5 + [b"last"])
+        both = await results(*[[b"x" * 400_000] * 3] * 2)
+        await results(*[[b"x" * 400_000]] * G.RESULTS)
+        before = len(s.ws.sent)
+        s.work.put_nowait(("d", [call(f"over{n}") for n in range(G.RESULTS + 1)]))
+        with pytest.raises(G.ProviderError, match="too_many_tool_calls"):
+            await asyncio.wait_for(worker, 5)
+        assert len(s.ws.sent) == before
+        return first, none, taken, full, both
+    [first], [none], taken, [full], both = asyncio.run(go())
+    fit = 1 if made else 2  # of the turns with an image
+    assert taken == [n < fit or 5 <= n < 5 + G.MESSAGES - fit for n in range(len(turns))]
     if made:  # each once, with its call; when they are too many, the newest
         assert [part.get("image_url", "")[-8:] for part in first] == ["cGFnZQ==", "bGFzdA==", ""]
         assert len(none) == 1
         assert [part["type"] for part in full] == ["input_text", *["input_image"] * 5, "input_text"]
         assert "No room" in full[0]["text"]
         assert full[5]["image_url"].endswith("bGFzdA==")
+        assert [[part["type"] for part in out] for out in both] == [
+            ["input_text", "input_image", "input_image", "input_text"]] * 2
 
 
 def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():

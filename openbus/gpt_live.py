@@ -43,8 +43,9 @@ RATES = {BACKEND: ("0.2", "0.02", "1.2"), DIVE_MODEL: ("0.1", "0.01", "0.5")}  #
 URL = "wss://api.openai.com/v1/live/sessions"
 # The backend holds 128 messages and 4 MB of ours, and never lets go of a message. A tool's result
 # is in the way only until the reply that reads it, but there must be room, or the call is stuck:
-# so each has a share, a Dive's results the larger, for their pictures.
-MESSAGES, MESSAGE_BYTES = 120, 3_000_000
+# so messages have a share, and all the results one reply reads have the rest, in a Dive the larger
+# one, for their pictures.
+MESSAGES, RESULTS, MESSAGE_BYTES = 112, 16, 3_000_000
 DIVE_MESSAGE_BYTES, DIVE_RESULT_BYTES = 1_500_000, 2_500_000
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
@@ -222,7 +223,8 @@ DIVE_SCREEN = """
 On screen now, one control or line of text each, as `number role "name" [state]`. (below) and
 (above) are scrolled out of view, and can still be clicked. This is always current: after a ui call
 it is the screen that call left. A page's own words are in the pictures each call returns: one
-of each page it opened, and last the screen it left.
+of each page it opened, and last the screen it left. When they are too many, a note stands in place
+of the oldest: you have not seen those pages, so open each one you need in a call of its own.
 
 """
 UI_TOOL = {
@@ -465,6 +467,7 @@ class Session:
         self.pane_hints = {} if dive else self._hints()
         self.last_context = {}
         self.messages = self.held = 0  # in the backend for good, and their bytes
+        self.owed = self.room = 0  # results the next reply still waits for, and bytes left for them
         self.prompt, self.telling = "", None  # what was last sent as a Dive's backend's
         # delegation id -> up to where on the call's clock it goes (Dive.order). A caption and a
         # handoff both keep to its 200 ms steps, so no caption lies across a handoff.
@@ -667,10 +670,12 @@ class Session:
             shots, self.dive.shots = self.dive.shots, []
             item["output"] = live_providers.openai_message(
                 "user", item["output"], [("image/jpeg", jpeg) for jpeg in shots])["content"]
-            for n in range(len(shots)):  # too much at once: the oldest go
-                if len(json.dumps(item)) > DIVE_RESULT_BYTES:
+            for n in range(len(shots)):  # more than its part of the room: the oldest go
+                if len(json.dumps(item)) > self.room // self.owed:
                     item["output"][n] = {"type": "input_text", "text": "(No room for this picture:"
                                          " to see it, open its page in a call of its own.)"}
+            self.room -= len(json.dumps(item))
+            self.owed -= 1
         await self.send({"type": "response.item.create", "item": item})
 
     def account(self, event):
@@ -792,6 +797,9 @@ class Session:
                 self.dive.wanted.clear()
             if self.dive:
                 self.dive.order, self.dive.more = (delegation, self.orders.get(delegation, 0)), 0
+            if len(calls) > RESULTS:  # before any runs, as their results could not all be given
+                raise ProviderError({"code": "too_many_tool_calls"})
+            self.owed, self.room = len(calls), DIVE_RESULT_BYTES
             for item in calls:
                 if self.closing:
                     return
