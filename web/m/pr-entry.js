@@ -47,7 +47,7 @@ export function plainPr({ href, text, state }, change, diffs) {
 // list above its Merge, the button's look and what an override says. Null where the export knows
 // nothing of it. The export counts open threads but names only the latest qs-review round's
 // findings, and has no CI.
-const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here (no clone)" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
+const seen = (n) => n === 0 ? " on the latest commit" : n == null ? ", on a commit unknown here" : `, but hasn't seen the ${n === 1 ? "latest commit" : `last ${n} commits`}`;
 export function outstanding({ state, why, threads, review, changes = [] }, words = {}) {
   if (!review) return null;
   const { qs, copilot } = review, fix = qs?.findings.filter((f) => f.level !== "P3") || [];

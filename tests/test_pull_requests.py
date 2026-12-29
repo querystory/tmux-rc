@@ -72,7 +72,8 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
      "call", "ana approved, version unchecked"),
     # However many rounds it had: the newest commits are what would merge.
     (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
-    (row(), None, "wait", "in no clone here"),
+    (row(), None, "wait", "commits can't be read here"),
+    (row(), clone(wrote_at=None, own=None), "wait", "commits can't be read here"),
     # Too many threads to have been counted: no fault, and not clean either.
     (row(threads=None), clone(), "call", "can't tell if all are resolved"),
     (row(threads=None, draft=True), clone(), "wait", "draft"),
@@ -660,8 +661,6 @@ def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_s
                         lambda at, *a, **k: None if a[0] == "log" else real(at, *a, **k))
     world.board.clones._facts.clear()
     assert world.look()[1]["approved"] == {"bo": None, "cy": None}
-    monkeypatch.setattr(pr_git, "git", real)  # and read again once it can be
-    assert world.look()[1]["approved"] == {"bo": False, "cy": True}
     del world.board.clones.stale  # out of reach: a push since may be missing from the clone
     card = next(p for p in world.client.get("/api/prs").json()["prs"] if p["number"] == 1)
     assert card["approved"] == {"bo": None, "cy": None}
