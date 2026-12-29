@@ -162,6 +162,8 @@ def test_a_peers_scratch_is_served_from_it():
             return httpx.Response(200, json=json.loads(request.content))
         if request.url.path == "/scratch/notes":  # a folder's slash, path-only as server.py has it
             return httpx.Response(307, headers={"location": "/scratch/notes/"})
+        if request.url.path.startswith("/scratch/away"):  # anywhere else: never repeated
+            return httpx.Response(307, headers={"location": request.url.params["to"]})
         return httpx.Response(200, json={"pane": "%3"})  # a file's bytes, never rewritten
     client = hub(fleet_with(peer))
     query = "?machine=x&bare&x=2"
@@ -171,6 +173,9 @@ def test_a_peers_scratch_is_served_from_it():
         "location"] == "/scratch/.peer/lab/notes/"
     assert client.get("/scratch/.peer/lab?archived", follow_redirects=False).headers[
         "location"] == "/scratch/.peer/lab/?archived"
+    for to in ("https://elsewhere.example/", "/scratch/../api/x", "/m/"):
+        r = client.get("/scratch/.peer/lab/away", params={"to": to}, follow_redirects=False)
+        assert "location" not in r.headers, to
     # Its pages' calls name the machine; with a pane of that machine, the one machine still.
     r = client.put("/api/scratch/plan%20%231/pane?machine=lab", json={"pane": "lab:%3"})
     assert (r.json(), seen[-1]) == ({"pane": "lab:%3"}, "/api/scratch/plan%20%231/pane")
@@ -187,13 +192,14 @@ def test_a_peers_scratch_is_served_from_it():
             None, send)
     asyncio.run(climb())
     assert sent[0]["status"] == 404
-    assert len(seen) == 3  # the redirect to the gallery's slash is the hub's own
+    assert len(seen) == 6  # the redirect to the gallery's slash is the hub's own
     lab = fleet_with(peer).peers["lab"]
     lab.state = {**STATE, "scratch_url": "https://lab.example/scratch"}
     assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "https://lab.example/scratch/"
     # Its own URL when it names none or one that does not parse, never the credentials in it.
     for bad in ("https://lab.example:port/scratch", "lab.example/scratch", "https://lab.example/s?",
-                {"url": "https://lab.example/scratch"}, "https://lab.example/\ud800"):
+                {"url": "https://lab.example/scratch"}, "https://lab.example/\ud800",
+                "https://code.example/"):  # another site's address: never its links
         lab.state = {**STATE, "scratch_url": bad}
         assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "http://lab.test:18030/scratch/"
     assert peers.Fleet(peers.parse("lab=https://u:pw@lab.example")).machines("hub")[1][
