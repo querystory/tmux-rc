@@ -36,6 +36,21 @@ async def _app(request: Request):
                         409 if "%9" in request.url.path else 200)
 
 
+async def nothing(*_, **__):
+    pass
+
+
+def stubbed(do=nothing, look=nothing):
+    """A Dive with no browser, whose every step is `do`."""
+    dive = D.Dive(nothing)
+    dive._do, dive._settle, dive.look, dive._shoot = do, nothing, look, nothing
+    return dive
+
+
+def message(text="typed", **more):
+    return {"files": {"text": (None, text), "birth": (None, "42"), **more}}
+
+
 APP = Starlette(routes=[Route("/{path:path}", _app, methods=["GET", "POST", "DELETE"])])
 
 
@@ -74,11 +89,8 @@ def test_a_browser_that_does_not_answer_costs_a_step_and_not_the_call(monkeypatc
         def write(self, _):
             pass
 
-    async def tell(_):
-        pass
-
     async def go():
-        dive = D.Dive(tell)
+        dive = D.Dive(nothing)
         dive.cdp, dive.ui = D._Cdp(None, Deaf(), None), "ui"
         await dive.told("dive_hand", {"x": 5, "y": 5})  # the user's own tap, too
         return await dive.run([{"do": "scroll"}, {"do": "back"}])
@@ -100,8 +112,6 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
     monkeypatch.setattr(D, "READ_SECONDS", 0.05)
 
     async def go():
-        dive = D.Dive(None)
-
         async def step(_):
             if not dive.held:
                 looking = "loading" in (ended or "")  # a look-up, which the send comes after
@@ -115,13 +125,14 @@ def test_a_step_waits_for_what_it_asked_before_the_next(monkeypatch, ended, does
                 elif not looking and "still doing" not in (ended or ""):  # it has ended
                     end.set_result(ended)
 
-        async def nothing(*_):
+        async def tapped(*_):
             if "still doing" in (ended or "") and len(dive.held) == 1:  # and a tap of the user's
                 await dive.hand({"by": 1})
                 dive.held.append(asked := asyncio.get_running_loop().create_future())
                 dive.cards["b"] = {}, None, asked
-        dive.scroll = nothing
-        dive._do, dive._settle, dive.look, dive._shoot = step, nothing, nothing, nothing
+        dive = stubbed(step)
+        dive.scroll, dive._settle = nothing, tapped
+        dive.look = dive._shoot = tapped
         return await dive.run([{"do": "click"}, {"do": "click"}])
     got = asyncio.run(go())
     why = got.pop("reason", None)
@@ -176,13 +187,6 @@ def test_whatever_changes_something_waits_for_allow(method, path, body):
     assert not ran
 
 
-def test_a_scratch_pages_write_is_refused_and_never_asked_about():
-    send, cards = through(answer=True)
-    assert send("POST", "/api/panes/%1/close", headers={"Origin": "null"}).status_code == 403
-    assert not ran
-    assert not cards
-
-
 def test_reads_run_as_no_one_looking_and_view_changes_only_seem_to():
     send, cards = through()
     assert send("GET", "/api/state").json() == {"real": True}
@@ -193,40 +197,84 @@ def test_reads_run_as_no_one_looking_and_view_changes_only_seem_to():
         assert send("GET", path).status_code == 204
     for path in ("/api/panes/%1/select", "/api/panes/%1/fit", "/api/push/subscribe"):
         assert send("POST", path).json()["ok"] is True
+    # A scratch page's own write: refused, and never asked about.
+    assert send("POST", "/api/panes/%1/close", headers={"Origin": "null"}).status_code == 403
     assert len(ran) == 1
     assert not cards
 
 
-def test_only_the_very_words_it_typed_go_without_a_tap():
-    def message(text, **more):
-        return {"files": {"text": (None, text), "birth": (None, "42"), **more}}
-    send, cards = through(answer=False, typed="Merge PR #7")
-    assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 200
-    assert b"Merge PR #7" in ran[0][2]  # whole, as sent
-    assert not cards
-    assert through.shown == ["Merge PR #7"]
+OWN = {"relayed": None, "told_to": False}  # the model's words, not the user's
+CARD, HUNG_UP = (403, "tapped Cancel", 1, 0), (403, "call has ended", 0, 0)
+ELSEWHERE = 409, "Open %1 first", 0, 0
+
+
+@pytest.mark.parametrize(("means", "state"), [  # status, answer, cards, and shown as sent
+    # The user's words, just typed in the box of the agent they named, open on screen: no tap.
+    ((200, "real", 0, 1), {}),
+    ((409, "real", 0, 0), {"typed": "a\nb", "text": "a\r\nb", "at": "pane=%259"}),  # never got it
+    # Anything else in it, or an agent since restarted.
+    (CARD, {"text": "other"}), (CARD, {"body": {"birth": (None, "43")}}),
+    (CARD, {"body": {"secret": (None, "x")}}), (CARD, {"body": {"file": ("a.sh", b"x")}}),
+    ((200, "real", 1, 0), {"typed": "", "text": "typed"}),  # a button's, reading the same
+    # To another agent than the one on screen, they are not what the user saw typed.
+    (ELSEWHERE, {"at": "pane=%252"}), (ELSEWHERE, {"at": "pane=%2510"}),
+    (CARD, {"at": "scratch=report"}), (CARD, {"at": ""}),
+    # An agent gets no words of the model's but its own /command; a shell does, all with a tap.
+    ((403, "the user's own words", 0, 0), OWN),
+    ((200, "real", 1, 1), {**OWN, "typed": "/compact"}),
+    ((200, "real", 1, 1), {**OWN, "typed": "long " * 400, "tool": {"tool": "shell"}}),
+    # Theirs, to an agent they have not picked, a shell, or what may yet be one.
+    (CARD, {"told_to": False}), (CARD, {"tool": {"tool": "shell"}}),
+    (CARD, {"tool": {"tool": "unknown"}}), (CARD, {"tool": {}}),
+    # Captions come late: words of theirs that are not in what was typed yet stop it.
+    ((403, "type it anew", 0, 0), {"relay": lambda _: "typed and more"}),
+    (HUNG_UP, {"hung_up": True}), (HUNG_UP, {"hung_up": True, "typed": "", "text": "x"}),
+    (HUNG_UP, {"hung_up": True, "typed": "", "text": "x", "by_hand": True})])
+def test_whether_a_message_goes_asks_or_is_refused(means, state):
+    state = {"typed": "typed", "at": "pane=%251", "tool": {"tool": "claude"}, "body": {}, **state}
+    typed, at, tool, body = (state.pop(k) for k in ("typed", "at", "tool", "body"))
+    text, to = state.pop("text", typed), "%9" if at.endswith("9") else "%1"
+    send, cards = through(answer=means is not CARD, typed=typed, at=f"/m/#{at}")
+    through.dive.panes = {to: {"pane_id": to, **tool}}
+    through.dive.draft = typed or text, 0
+    for name, value in state.items():
+        setattr(through.dive, name, value)
+    got = send("POST", f"/api/panes/{to}/compose", **message(text, **body))
+    assert (got.status_code, len(cards), len(through.shown)) == (means[0], *means[2:]), got.text
+    assert means[1] in got.text
+    assert len(ran) == (means[1] == "real")
+    assert all(f'name="text"\r\n\r\n{text}\r\n--'.encode() in one[2] for one in ran)
+    assert through.shown == [typed] * means[3]  # whole
+
+
+def test_what_picked_an_agent_or_was_typed_is_used_up():
+    send, cards = through(answer=False, typed="typed")
+    assert send("POST", "/api/panes/%1/compose", **message()).status_code == 200
     # Once: the same words again, from a button, are the button's, if the user has spoken since.
-    assert "done before" in send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).text
+    assert "done before" in send("POST", "/api/panes/%1/compose", **message()).text
     through.dive.heard("User", "again", new=True)
     through.dive.again, through.dive.order = "again", (None, 1)
-    assert send("POST", "/api/panes/%1/compose", **message("Merge PR #7")).status_code == 403
-    for body in (message("Merge PR #8"), message("typed", birth=(None, "43")),  # since restarted
-                 message("typed", secret=(None, "typed")),
-                 message("typed", file=("a.sh", b"typed"))):
-        send, cards = through(answer=False, typed="typed")
-        assert send("POST", "/api/panes/%1/compose", **body).status_code == 403
-        assert cards
-    # To another agent than the one on screen, they are not what the user saw typed.
-    for at in ("/m/#pane=%252", "/m/#pane=%2510", "/m/#scratch=report", ""):
-        send, cards = through(answer=False, typed="typed", at=at)
-        assert send("POST", "/api/panes/%1/compose", **message("typed")).is_error
-        assert bool(cards) == ("pane" not in at)
-        assert not ran
-    # And a message its agent never got is not shown as sent.
-    send, cards = through(typed="a\nb", at="/m/#pane=%259")
-    assert send("POST", "/api/panes/%9/compose", **message("a\r\nb")).status_code == 409
+    through.dive.draft = "typed", 1
+    assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
+    assert len(cards) == 1
+    # The model's own words, refused once, are no better the second time.
+    send, cards = through(answer=True, typed="typed")
+    through.dive.relayed = None
+    for _ in range(2):
+        assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
     assert not cards
-    assert not through.shown
+    # Asked for, if not sent: "tell docs" picks no one for what comes next.
+    for told, tool in ((False, {"tool": "claude"}), (True, {"tool": "shell"}),
+                       (True, {"tool": "unknown"}), (True, {})):
+        send, cards = through(answer=False, typed="typed")
+        dive = through.dive
+        dive.told_to, dive.panes = told, {"%1": {"pane_id": "%1", **tool}}
+        dive.heard("User", "tell docs", new=True)
+        dive.upto = 9  # as it was typed, and then they went on
+        dive.heard("User", ", and shorter", new=False)
+        dive.draft, dive.order = ("typed", dive.said_at), (None, dive.said_at)
+        assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
+        assert (len(cards), dive.passed) == (1, (0, 9))
 
 
 @pytest.mark.parametrize(("then", "read", "goes"), [
@@ -248,8 +296,8 @@ def test_nothing_goes_while_the_user_is_still_saying_what_they_want(
         dive.order, dive.by_hand = (None, read), by_hand
         dive.draft = "merge both", read
         async with D._door(APP, dive) as base, httpx.AsyncClient(base_url=base) as client:
-            sending = asyncio.ensure_future(client.post("/api/panes/%1/compose", files={
-                "text": (None, "merge both"), "birth": (None, "42")}))
+            sending = asyncio.ensure_future(
+                client.post("/api/panes/%1/compose", **message("merge both")))
             for words in then:
                 await asyncio.sleep(0.01)
                 assert by_hand or goes == "asked" or not ran
@@ -263,61 +311,12 @@ def test_nothing_goes_while_the_user_is_still_saying_what_they_want(
         assert not dive.settled
 
 
-def test_an_agent_gets_the_users_words_and_never_the_models():
-    message = {"files": {"text": (None, "typed"), "birth": (None, "42")}}
-    for tool, words, cards_shown in (("claude", "typed", 0), ("shell", "long " * 400, 1),
-                                     ("claude", "/compact", 1)):
-        message["files"]["text"] = (None, words)
-        send, cards = through(answer=True, typed=words)
-        through.dive.relayed, through.dive.told_to = None, False
-        through.dive.draft = words, 0
-        through.dive.panes = {"%1": {"pane_id": "%1", "tool": tool}}
-        assert send("POST", "/api/panes/%1/compose", **message).is_success == bool(cards_shown)
-        assert len(cards) == cards_shown
-        assert bool(ran) == bool(cards_shown)
-        assert through.shown == [words] * cards_shown  # what went is shown, card or not
-        # The same again is no way round it; nor does a shell take their words without a tap.
-        if not cards_shown:
-            assert send("POST", "/api/panes/%1/compose", **message).is_error
-            assert not cards
-        elif tool == "shell":  # or what may yet be one
-            for kind in ({"tool": "shell"}, {"tool": "unknown"}, {}):
-                send, cards = through(answer=False, typed=words)
-                through.dive.panes = {"%1": {"pane_id": "%1", **kind}}
-                through.dive.heard("User", "tell docs", new=True)
-                through.dive.upto = 9  # as it was typed, and then they went on
-                through.dive.heard("User", ", and shorter", new=False)
-                through.dive.draft = words, through.dive.said_at
-                through.dive.order = None, through.dive.said_at
-                assert send("POST", "/api/panes/%1/compose", **message).is_error
-                assert cards
-                # Asked for, if not sent: "tell docs" picks no one for what comes next.
-                assert through.dive.passed == (0, 9)
-    # Nor is a button's message, allowed, shown as one Dive typed, though it reads the same.
-    send, cards = through(answer=True)
-    through.dive.draft = words, 0
-    assert send("POST", "/api/panes/%1/compose", **message).is_success
-    assert cards
-    assert not through.shown
-    # Theirs, to an agent they have not picked: they are asked.
-    message["files"]["text"] = (None, "typed")
-    send, cards = through(answer=False, typed="typed")
-    through.dive.told_to = False
-    assert send("POST", "/api/panes/%1/compose", **message).status_code == 403
-    assert cards
-    # Captions come late: words of theirs that are not in what was typed yet stop it.
-    send, _ = through(typed="typed")
-    through.dive.relay = lambda _: "typed and more"
-    through.dive.draft = "typed", 0
-    assert "type it anew" in send("POST", "/api/panes/%1/compose", **message).text
-    assert not ran
-
-
 def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
     send, cards = through(answer=True)
     pane = {"pane_id": "%1", "question": {"fp": "7"}}
     through.dive.panes = {"%1": pane}
-    waited = through.dive.unsaid
+    waited, kept = through.dive.unsaid, []
+    through.dive.rec.event = lambda kind, /, **fields: kept.append({"kind": kind, **fields})
 
     async def moved(*order):
         said = await waited(*order)
@@ -325,7 +324,10 @@ def test_an_answer_is_to_the_question_open_once_the_user_is_quiet(monkeypatch):
         return said
     monkeypatch.setattr(through.dive, "unsaid", moved)
     sent = send("POST", "/api/panes/%1/send", json={"keys": "1", "question": "7"})
-    assert sent.status_code == 409
+    assert (sent.status_code, sent.json()["detail"]) == (409, "%1 no longer asks that")
+    assert [(r["kind"], r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
+        ("request", "dive", "%1", "1", "nothing was sent: %1 no longer asks that")]
+    assert "no longer asks that" in through.dive.past[-1][1]
     assert not cards
     assert not ran
 
@@ -340,8 +342,8 @@ def test_an_order_handed_over_twice_is_sent_once_and_one_whose_dive_has_ended_ne
                 dive.order = by
                 if typed:
                     dive.typed, dive.draft = words, (words, by[1])
-                return (await client.post("/api/panes/%1/compose", files={
-                    "text": (None, words), "birth": (None, "42")})).status_code
+                return (await client.post(
+                    "/api/panes/%1/compose", **message(words))).status_code
             dive.heard("User", "rerun the tests", new=True, at=100)
             first, second = ("1", 100), ("2", 200)
             assert await sends("rerun the tests", first) == 200
@@ -400,33 +402,28 @@ def test_an_answer_for_another_agent_than_the_one_open_is_never_even_asked():
 
 
 def test_a_step_leaves_its_picture_even_when_the_new_page_cannot_be_listed_yet():
-    dive, shot = D.Dive(None), []
-
     async def loading():
         raise D.StepError("still loading")
 
-    async def nothing(*_):
+    async def shoot():
         shot.append(1)
-    dive._do = dive._settle = lambda *_: asyncio.sleep(0)
-    dive.look, dive._shoot = loading, nothing
+    dive, shot = stubbed(look=loading), []
+    dive._shoot = shoot
     assert asyncio.run(dive.run([{"do": "click"}]))["status"] == "ok"
     assert shot == [1]
 
 
-@pytest.mark.parametrize(("typed", "by_hand", "late"), [
-    ("go", False, False), ("", False, False), ("", True, False), ("", False, True)])
-def test_nothing_starts_once_the_user_has_hung_up(typed, by_hand, late):
-    send, cards = through(answer=True, typed=typed)
+def test_nothing_starts_if_they_hang_up_just_after_the_allow():
+    send, cards = through(answer=True)
     dive = through.dive
-    dive.by_hand, dive.hung_up, allowed = by_hand, not late, dive.allowed
+    allowed = dive.allowed
 
-    async def allow(*a):  # late: just after the Allow
+    async def allow(*a):
         dive.hung_up = await allowed(*a)
         return dive.hung_up
     dive.allowed = allow
-    assert send("POST", "/api/panes/%1/compose", files={
-        "text": (None, "go"), "birth": (None, "42")}).status_code == 403
-    assert bool(cards) == late
+    assert send("POST", "/api/panes/%1/compose", **message()).status_code == 403
+    assert cards
     assert not ran
 
 
@@ -454,29 +451,19 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
         def event(self, kind, /, **fields):
             events.append((kind, fields))
 
-    async def tell(_):
-        pass
-
-    async def nothing(*_):
-        return ""
-
-    async def looked(_):
+    async def looked():
         screens.append(dive.standing())
 
     async def say(news, *, quiet=False):
         (notes if quiet or news.startswith("Waiting") else said).append(news)
-    dive = D.Dive(tell)
+    dive = stubbed()
     dive.rec, dive.looked, dive.say = Kept(), looked, say
     dive.name = lambda pane: pane["label"]
-    dive._settle, dive.look, dive._shoot = nothing, nothing, nothing
 
     async def go():
         async with D._door(APP, dive) as base, httpx.AsyncClient(base_url=base) as client:
             await client.get("/api/state?asking")
             await client.get("/api/state?broken")  # a failed poll leaves what it has
-            sent = await client.post("/api/panes/%1/send", json={"keys": "1", "question": "6"})
-            assert (sent.status_code, sent.json()["detail"]) == (409, "docs no longer asks that")
-            dive.past.clear()
             sending = []
 
             async def step(_):
@@ -542,7 +529,6 @@ def test_an_allow_that_comes_late_reaches_the_model_and_the_voice(monkeypatch):
     kept = [fields for kind, fields in events if kind == "request"
             and "to" in fields and " before, and " not in fields["result"]]
     assert [(r["by"], r["to"], r["words"], r["result"]) for r in kept] == [
-        ("dive", "docs", "1", "nothing was sent: docs no longer asks that"),
         ("dive", "docs", "Yes, merge", "done"),
         ("dive", "docs", "Yes, merge", no),
         ("dive", "docs", "1", idle)]
@@ -573,13 +559,10 @@ def test_an_answer_button_never_drops_the_rest_of_what_they_said():
     ended = dive.held[-1].result()
 
     async def held(_):
-        dive.held.append(asyncio.get_running_loop().create_future())
-        dive.held[-1].set_result(ended)
-
-    async def nothing(*_):
-        pass
-    dive._do, dive._settle, dive.look, dive._shoot = held, nothing, nothing, nothing
-    why = asyncio.run(dive.run([{"do": "click"}]))["reason"]  # as the model gets it
+        again.held.append(asyncio.get_running_loop().create_future())
+        again.held[-1].set_result(ended)
+    again = stubbed(held)
+    why = asyncio.run(again.run([{"do": "click"}]))["reason"]  # as the model gets it
     assert "but not today" in why
     assert why.endswith("press this again")
     assert press().status_code == 200  # and if not, they see what they said beside it
@@ -776,9 +759,6 @@ def test_a_dropped_phone_comes_back_to_the_same_dive_and_its_waiting_card(monkey
 
 def test_a_call_cut_off_is_told_though_the_screen_is_still(monkeypatch):
     monkeypatch.setattr(D, "VIEW_SECONDS", 0.01)
-
-    async def nothing(_):
-        pass
 
     async def cut(*_):
         return "failed"
