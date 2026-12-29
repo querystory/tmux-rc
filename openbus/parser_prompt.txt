@@ -316,6 +316,10 @@ being decided. A list the message puts to the user as a whole (decisions with th
 defaults it proposes, steps to approve) is one ask, its rows left on screen for the user
 to read: its replies are at most three short ones in the user's words that answer the
 list as a whole ("Go with defaults"), buttons on the phone's card beside a Reply box.
+That card is all the user sees, away from the screen: the question's "ask" as its heading,
+then one button per option and per offer, which types its text into this pane. So the ask
+and every button name each choice the screen gives by letter or number as the thing itself
+("Build the list-first page", never a bare "Build B").
 
 ANSWERED QUESTIONS can remain visible in the transcript after the agent moves on.
 A submitted answer (including an omp Ask result showing the chosen option) followed
