@@ -419,6 +419,15 @@ def test_of_sessions_naming_a_page_the_one_in_its_pane_wrote_it(tmp_path, monkey
     _folder(root, "map", 1767262200, {"pane": "%5"})
     scratch.maker(root, "map", states, pane_of)
     assert json.loads((root / "map" / "meta.json").read_text())["agent_session"] == "a"
+    # the gallery's background search picks the same way
+    monkeypatch.setattr(scratch, "daemon_panes", set)
+    (tmp_path / "w.jsonl").write_text("/scratch/atlas/")
+    (tmp_path / "talk.jsonl").write_text("/scratch/atlas/")
+    _folder(root, "atlas", 1767262200, {"pane": "%5"})
+    monkeypatch.setattr(scratch, "_queued", {scratch._key(i): i for i in scratch.items(root)
+                                             if i["name"] == "atlas"})
+    scratch._work(pane_of)
+    assert json.loads((root / "atlas" / "meta.json").read_text())["agent_session"] == "w"
 
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
