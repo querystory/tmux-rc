@@ -902,6 +902,17 @@ def _literal(arg: str) -> str:
     return arg[:-1] + "\\;" if arg.endswith(";") else arg
 
 
+def _plain(arg: str) -> str:
+    """tmux expands formats in a name or a directory it is given, and `#(...)` in one runs a
+    shell command: a folder or a title is text, so its # is doubled, tmux's own escape."""
+    return arg.replace("#", "##")
+
+
+def verbatim(arg: str) -> str:
+    """A name or a directory as tmux takes it in an argument of its own."""
+    return _literal(_plain(arg))
+
+
 def _argv(command: str | list[str] | None) -> list[str]:
     return [_literal(a) for a in ([command] if isinstance(command, str) else command or [])]
 
@@ -919,7 +930,7 @@ def rename(pane: Pane, session: str | None, name: str | None) -> bool:
             pane.id, pane.pid]:
         return False
     if session:
-        _run(["rename-session", "-t", _literal(at), "--", session])
+        _run(["rename-session", "-t", _literal(at), "--", verbatim(session)])
     if name is not None:
         _run(["set-option", "-p", "-t", pane.id, "--", NAME, _literal(name)] if name
              else ["set-option", "-pu", "-t", pane.id, NAME])
@@ -1003,8 +1014,9 @@ def new_window(session: str, name: str, command: str | list[str], cwd: str | Non
     A `command` given as a list is executed directly by tmux, with no shell, so its
     arguments are never parsed as shell syntax, but each still goes through _literal."""
     return _run(
-        ["new-window", "-d", "-P", "-F", "#{pane_id}", "-c", cwd or "#{session_path}",
-         "-t", f"{session}:", "-n", _literal(name), "--", *_argv(command)],
+        ["new-window", "-d", "-P", "-F", "#{pane_id}",
+         "-c", verbatim(cwd) if cwd else "#{session_path}",
+         "-t", f"{session}:", "-n", verbatim(name), "--", *_argv(command)],
         path=session_path(session)).strip()
 
 
@@ -1012,7 +1024,7 @@ def respawn(pane_id: str, command: str | list[str], cwd: str, pid: str) -> bool:
     """Restart the pane on `command` in `cwd`, killing what runs in it (-k): the same pane,
     so its place and card stay. Only while `pid` still owns it, so a second tap cannot kill
     the restarted agent. False when it declined."""
-    restart = shlex.join(["respawn-pane", "-k", "-c", cwd, "-t", pane_id, "--",
+    restart = shlex.join(["respawn-pane", "-k", "-c", _plain(cwd), "-t", pane_id, "--",
                           *([command] if isinstance(command, str) else command)])
     session = _run(["display-message", "-p", "-t", pane_id, "#{session_name}"]).strip()
     return _run_if(pane_id, _owned(pid), restart, path=session_path(session)) is not None
@@ -1084,9 +1096,10 @@ def new_session(name: str, cwd: str, command: str | list[str] | None = None, win
                            "daemon's cgroup and dies on the next tmux-rc restart")
     # -E: on a server already running, the session takes its global environment as is,
     # rather than update-environment marking every variable env scrubbed (DISPLAY) removed.
-    argv = ["new-session", "-d", "-E", "-P", "-F", "#{pane_id}", "-s", name, "-c", cwd]
+    argv = ["new-session", "-d", "-E", "-P", "-F", "#{pane_id}", "-s", verbatim(name),
+            "-c", verbatim(cwd)]
     if window:
-        argv += ["-n", window]
+        argv += ["-n", verbatim(window)]
     if size:
         argv += ["-x", str(size[0]), "-y", str(size[1])]
     env = server_env() if env is None else env
@@ -1886,7 +1899,8 @@ def send_keys(
                     j = len(b)
                 else:
                     check_pane(pane_id, identity)
-                    _run(["send-keys", "-t", pane_id, "-l", _literal(b[i:j].decode())])
+                    _run(["send-keys", "-t", pane_id, "-l", "--",
+                          _literal(b[i:j].decode())])
                 # Per chunk, not once at the end: if a later chunk raises, the bytes
                 # already delivered are in the pane and a paste really did happen, so a
                 # Return arriving after that failure still has a burst to clear. Stamping
@@ -1910,7 +1924,7 @@ def send_keys(
                 _settle_before_return(pane_id)
             if expected_pid is not None:
                 check_pane(pane_id, expected_pid)
-            _run(["send-keys", "-t", pane_id, keys])
+            _run(["send-keys", "-t", pane_id, "--", keys])
         if enter and literal:
             # Let the paste burst end before the Return, or it is read as a newline
             # rather than a submit (see _ENTER_SETTLE_S). Inside the lock deliberately:
