@@ -731,6 +731,8 @@ def _other_pane(meter: _Meter, request, fc) -> dict | None:
         # held for the text, not for the window as it is now.
         key = fc.name == "press_key" and refused not in (None, _NOT_HEARD)
         return _KEY_WAITS if key else refused
+    if _mislabelled(fc):  # _foreign's to refuse: never sendable, a hold on it would never end
+        return None
     return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
         f"one window per request; this one already reached id={held}, so this was not sent: "
         "tell the user it goes to one window per request; if they asked for this send, end "
@@ -1242,33 +1244,48 @@ async def _dispatch(
 
 
 def _foreign(meter: _Meter, fc, request=None) -> dict | None:
-    """Refuse a voice relay that passes something of the model's own for the user's: a label
+    """Refuse a voice relay _mislabelled, or one that adds a [...] reference of the model's:
+    that waits for the user's yes, held like any refused send (_ask), and its confirmed
+    retry gets past that hold in _other_pane."""
+    if meter.text:
+        return None
+    if refused := _mislabelled(fc):
+        return refused
+    if "]" not in _relay(fc)[1].partition("[")[2] or _said(fc) in meter.held:
+        return None
+    meter.refused.add((request, _pane_arg(fc)))  # a gate, as _other_pane's (_over)
+    return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
+        "it adds words in brackets, so it waits for a yes; read the user the whole "
+        "message, ask whether to send it, and once they say yes send it again unchanged "
+        "with confirmed true")})
+
+
+def _relay(fc) -> tuple[str, str]:
+    """A relay's label and the words after it, casefolded with typographic apostrophes
+    folded; both empty for any other call, an unlabelled send (a literal command or a menu
+    digit) included."""
+    text = _arg(fc, "text")
+    if fc.name != "type_in_pane" or not isinstance(text, str):
+        return "", ""
+    label, colon, said = text.strip().casefold().replace("\u2019", "'").partition(":")
+    return (label, said) if colon and label.startswith("from the ") else ("", "")
+
+
+def _mislabelled(fc) -> dict | None:
+    """The refusal of a relay that passes something of the model's own for the user's: a label
     other than theirs ("From the assistant", which the voice once used for its own requests)
     or an "(assistant's note" in it, which it once used to add requests of its own. Agents
     take "From the user" as the user's authority. What else follows the label, the user's
-    words and what they point at, is the model's judgement. An unlabelled send, a literal
-    command or a menu digit, is never read. The user's label with nothing after it is
-    refused too: it would reach the agent as a sent request with none in it. A relay that
-    adds a [...] reference of the model's waits for the user's yes, held like any refused
-    send (_ask); its confirmed retry gets past that hold in _other_pane."""
-    text = (fc.args if isinstance(fc.args, dict) else {}).get("text")
-    if meter.text or fc.name != "type_in_pane" or not isinstance(text, str):
+    words and what they point at, is the model's judgement. The user's label with nothing
+    after it is refused too: it would reach the agent as a sent request with none in it."""
+    label, said = _relay(fc)
+    if not label:
         return None
-    plain = text.strip().casefold().replace("\u2019", "'")
-    label, colon, said = plain.partition(":")
-    if not colon or not label.startswith("from the "):
-        return None
-    if label.strip() not in ("from the user", "from the user (via voice)") or _noted(plain):
+    if label.strip() not in ("from the user", "from the user (via voice)") or _noted(said):
         why = ("nothing of yours goes under the user's label; a send is labelled \"From the user "
                '(via voice):", the only label an agent takes, followed by their words')
     elif not said.strip():
         why = "no request after the label: send the user's words for this window after it"
-    elif "]" in said.partition("[")[2] and _said(fc) not in meter.held:
-        meter.refused.add((request, _pane_arg(fc)))  # a gate, as _other_pane's (_over)
-        return _ask(meter, meter.held, request, _said(fc), {"status": "rejected", "reason": (
-            "it adds words in brackets, so it waits for a yes; read the user the whole "
-            "message, ask whether to send it, and once they say yes send it again unchanged "
-            "with confirmed true")})
     else:
         return None
     return {"status": "rejected", "reason": why}
@@ -1917,7 +1934,7 @@ async def _transcript(websocket: WebSocket, meter: _Meter, role: str, text: str,
     meter.rec.event("transcript", role=role, text=text, **extra)
     if role == "user":
         meter.asking()
-        meter.spoken += 1
+        meter.spoken += bool(text.strip())  # a blank caption is no word of theirs
     await websocket.send_json({"type": "transcript", "role": role, "text": text, **extra})
 
 

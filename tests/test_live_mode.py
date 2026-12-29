@@ -2037,9 +2037,10 @@ def test_a_key_waits_behind_every_text_held_at_its_window(monkeypatch):
         task.cancel()
 
 
-def test_a_blank_text_refused_holds_no_keys(monkeypatch):
-    """A blank text can never be delivered, so a refusal must not hold it: keys to that
-    window would wait for it for the rest of the session."""
+def test_a_text_that_can_never_go_holds_no_keys(monkeypatch):
+    """A blank text, or a relay with a wrong label or no words, can never be delivered, so a
+    second-window refusal must not hold it: keys to that window would wait for it for the
+    rest of the session."""
     meter, ws, session, sent = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: sent.append(a[1]))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
@@ -2050,8 +2051,8 @@ def test_a_blank_text_refused_holds_no_keys(monkeypatch):
         return session.responses[-1][1]["status"]
 
     assert send("first", "%1", text="boil") == "sent"
-    for blank in ("", "  "):
-        assert send("first", "%2", text=blank) == "rejected"
+    for undeliverable in ("", "  ", "From the user (via voice): ", "From the assistant: hi"):
+        assert send("first", "%2", text=undeliverable) == "rejected"
     assert send("next", "%2", text="date", press_enter=False) == "sent"
     assert send("next", "%2", "press_key", key="Enter") == "sent"
     for task in list(L._tasks):
@@ -2170,6 +2171,9 @@ def test_a_spoken_yes_goes_in_a_later_gpt_live_delegation(monkeypatch):
                              _Watcher(), meter, "d1"))
     _run(L._transcript(ws, meter, "user", "tell the painter too"))  # captioned before
     send("d1")
+    _run(L._transcript(ws, meter, "user", " "))  # a blank caption is no yes
+    send("d1b", confirmed=True)
+    assert session.responses[-1][1] == L._NOT_HEARD
     for part in ("yes, ", "the painter"):
         _run(L._transcript(ws, meter, "user", part))
     send("d1", confirmed=True)
