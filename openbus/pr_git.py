@@ -64,15 +64,17 @@ def _history(at: str, base: str, head: str) -> dict:
     history can't be read, so no review is taken to stand for them. A clean merge of the base
     changes nothing of it, where one of any other branch (a parent not on the base), or one that
     changes its tree, does. One list of what the base lacks, each merge's tree checked once ever."""
-    listed = git(at, "rev-list", f"{base}..{head}")  # None: unknown, so every merge is its own
-    mine = None if listed is None else set(listed.split())
+    listed = git(at, "rev-list", f"{base}..{head}")
     log = git(at, "log", "--first-parent", "--no-show-signature", "--format=%ct %T %P",
               f"{base}..{head}")  # a signature's text would break the parse
-    own = None if log is None else [
+    if listed is None or log is None:
+        return {"own": None, "wrote_at": None}
+    mine = set(listed.split())
+    own = [
         float(stamp) for stamp, tree, *parents in map(str.split, log.splitlines())
-        if len(parents) < 2 or mine is None or mine.intersection(parents[1:])
+        if len(parents) < 2 or mine.intersection(parents[1:])
         or _own_merge(at, tree, *parents)]
-    return {"own": own, "wrote_at": None if own is None else max(own, default=0.0)}
+    return {"own": own, "wrote_at": max(own, default=0.0)}
 
 
 def running(root: Path) -> tuple[str, frozenset[str]] | None:
