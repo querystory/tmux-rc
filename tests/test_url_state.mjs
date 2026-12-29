@@ -151,6 +151,7 @@ test("the gallery opens only a Scratch page on the app's own origin", () => {
   // A peer's scratch link is its page here, which the hub forwards (peers.py); no other site.
   const machines = [{ name: "rc" }, { name: "bad", scratch: "lab.example/scratch" }, { name: "lab", scratch: "https://lab.example/scratch/" }];
   assert.equal(scratchUrl("/scratch/x/", base, machines), "https://rc.example/scratch/x/"); // a bad address spoils no other link
+  assert.equal(scratchUrl("/scratch/x/", base, [{ name: "lab", scratch: "https://rc.example/scratch/" }]), "https://rc.example/scratch/x/"); // ours stays ours
   assert.equal(scratchUrl("https://lab.example/scratch/notes/a.html#b", base, machines), "https://rc.example/scratch/.peer/lab/notes/a.html#b");
   assert.deepEqual(scratchWhere("/scratch/.peer/lab/.archive/notes/"), { machine: "lab", path: "/scratch/.archive/notes/" });
   assert.deepEqual(scratchWhere("/scratch/notes/"), { machine: "", path: "/scratch/notes/" });

@@ -264,11 +264,14 @@ class Fleet:
 
 def public_url(url: str) -> str | None:
     """A scratch URL as the phone may see it: no credentials, ending in a slash. None for
-    none, or one that does not parse."""
+    none, or one that is not a whole http(s) address."""
     try:
-        return url and str(httpx.URL(url).copy_with(username=None, password=None)).rstrip("/") + "/"
+        u = httpx.URL(url)
     except httpx.InvalidURL:
         return None
+    if u.scheme not in ("http", "https") or not u.host or u.query or u.fragment:
+        return None
+    return str(u.copy_with(username=None, password=None)).rstrip("/") + "/"
 
 
 def _unreachable(peer: Peer, e: Exception) -> Response:
