@@ -40,7 +40,9 @@ same base as the app, plus `/scratch`. Whoever can open that base URL can open e
 preview, so the security of scratch is exactly the security of your access method.
 
 - **Local only:** `http://localhost:18030/scratch` (or your `TMUXRC_PORT`). Only this
-  machine sees it.
+  machine sees it, unless a hub has it as a peer: a hub serves each peer's whole Scratch
+  under its own `/scratch/.peer/<name>/`, to whoever can reach the hub
+  ([multi-machine](../design/multi-machine.md)).
 - **Tailscale** (the [recommended](other-tunnels.md) way): with the daemon left on
   loopback, `tailscale serve --bg 18030` publishes it over HTTPS at
   `https://<machine>.<tailnet>.ts.net/`, so the scratch URL is
