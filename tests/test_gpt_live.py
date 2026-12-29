@@ -809,57 +809,52 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
 
 
 class Backend(Wire):
-    """Takes 128 items and 4 MB in a session, as the provider does, and says when it is full."""
+    """With the provider's room: messages stay in it, results until the reply that reads them."""
 
     async def send(self, data):
         await super().send(data)
-        items = [json.dumps(e["item"]) for e in self.sent if e["type"] == "response.item.create"]
-        if len(items) > 128 or sum(map(len, items)) > 4194304:
-            self.events.append({"type": "error", "error": {"code": "response_input_buffer_full"}})
+        start = max((n for n, e in enumerate(self.sent) if e["type"] == "response.create"),
+                    default=0)
+        held = [json.dumps(e["item"]) for n, e in enumerate(self.sent) if "item" in e and (
+            n >= start or e["item"]["type"] == "message")]
+        assert len(held) <= 128
+        assert sum(map(len, held)) <= 4194304
 
 
-@pytest.mark.parametrize(("made", "size", "most"), [
-    (dive.Dive, 300_000, 120), (lambda _: None, 10, 120), (lambda _: None, 100_000, 35)])
-def test_a_long_call_ends_its_work_plainly_before_the_backend_is_full(
-        monkeypatch, made, size, most):
-    posts = []
+@pytest.mark.parametrize("made", [None, dive.Dive])
+def test_a_call_goes_on_however_much_it_showed_and_was_told(made):
+    s = session(made=made and made(None))
+    s.ws = Backend()
+    image = {"mime": "image/png", "data": base64.b64encode(b"x" * 700_000).decode()}
+    typed = [{"action": "text", "text": "read it", "images": [image]}] * 5 + [
+        {"action": "text", "text": "and"}] * 150 + [{"action": "stop"}]
+    phone = _ScriptedWS(typed)
 
-    async def post(_, url, **sent):
-        posts.append(sent["files"]["file"][1])
-        return httpx.Response(200 if len(posts) != 2 else 500, json={"id": f"f{len(posts)}"},
-                              request=httpx.Request("POST", url))
-    monkeypatch.setattr(httpx.AsyncClient, "post", post)
-    s = session(made=made(None))
-    s.ws, s.prompt = Backend(), "Work."
-
-    def updates():
-        return [e["session"]["delegation"]["responses"] for e in s.ws.sent
-                if e["type"] == "session.update"]
+    async def result(n, *shots):
+        if made:
+            s.dive.shots = [*shots]
+        await s.send_tool_result(G.live_providers.ToolCall(f"c{n}", "ui", {}), {"n": n})
+        await s.send({"type": "response.create"})
+        return s.ws.sent[-2]["item"]["output"]
 
     async def go():
-        for n in range(most):
-            assert not updates()
-            if s.dive:
-                s.dive.shots = [b"x" * size, b"last"] if n < 40 else []
-            await s.send_tool_result(G.live_providers.ToolCall(f"c{n}", "ui", {}),
-                                     {"text": "" if s.dive else "x" * size})
-        assert not s.ws.events
-        [full] = updates()
-        assert (full["instructions"], full["tools"]) == ("Work." + G.FULL, [])
-        await s._instruct("Now.")  # and it stays so as the prompt moves on
-        assert updates()[-1] == {**full, "instructions": "Now." + G.FULL}
-        for _ in range(9):
-            await s.send_text("more", [("image/png", b"x" * 400_000)])
-        assert s.ws.events  # too much after all, and still no reason to end the call
-        s.ws.events.append({"type": "session.closed"})
-        await drain(s)
-    asyncio.run(go())
-    if s.dive:  # each with the call that left it, once, and none of its bytes
-        results = [e["item"].get("output") for e in s.ws.sent if "item" in e]
-        assert [part.get("file_id") for part in results[1]] == [None, "f3", "f4"]
-        assert "lost" in results[0][2]["text"]
-        assert len(posts) == 80
-        assert isinstance(results[40], str)
+        first = await result(0, b"page", b"last")
+        for n in range(1, 150):
+            await result(n, b"x" * 200_000)
+        none = await result(150)
+        await L._client_actions(phone, s, s.meter, lambda: None)
+        for n in range(20):  # after what the user's own hands do, too
+            await s.send_context(f"[tmux update] after your input {n}")
+        return first, none, await result(151, *[b"x" * 400_000] * 5, b"last")
+    first, none, full = asyncio.run(go())
+    refused = [m for m in phone.sent if m.get("refused")]
+    assert len(refused) == 1 + 150 - (G.MESSAGES - 4)
+    assert all("not sent" in m["message"] for m in refused)
+    if made:  # each once, with its call; when they are too many, the newest
+        assert [part.get("image_url", "")[-8:] for part in first] == ["cGFnZQ==", "bGFzdA==", ""]
+        assert len(none) == 1
+        assert [part.get("image_url", "")[-8:] for part in full][-2:] == ["bGFzdA==", ""]
+        assert len(full) < 7
 
 
 def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():

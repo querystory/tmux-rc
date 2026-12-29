@@ -73,12 +73,11 @@ The provider hands the call's video to the backend only as a request starts, so 
 backend would never see what its own steps opened: asked for the last line on an agent's screen, it
 gave a heading from the list. So each call of its tool ends with a picture of the screen it left.
 
-The provider takes 128 items and 4 MB from us in a session, all told, and offers no way to take one
-back. Pictures sent inline filled that after 17. Uploaded first and named by their file, they cost
-none of it, and they travel inside the call's own result, one item in all. That leaves about 120
-calls of the tool, in Live mode too. Just before the end the backend loses its tools and says to
-hang up and call again, as a result refused for want of room would leave it stuck. Only running the
-backend ourselves ("client delegation") would lift this for good; that is a larger change.
+Those pictures go inside the call's own result. The provider holds 128 messages and 4 MB of ours in
+a session, and its docs name neither limit. Measured, a message counts for good and nothing takes
+it back, while a result counts only until the reply that reads it. As messages, 17 pictures ended a
+call. What is left to run out is typed turns with their images: one that would not fit is refused
+on the phone, and the call goes on.
 
 For smaller print than the app's own, as in a chart on a scratch page, the backend can ask for a
 sharp close-up of one area. In tests on an invented table it read right where each whole-page size

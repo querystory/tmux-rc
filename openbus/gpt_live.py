@@ -41,13 +41,9 @@ BACKEND = "gpt-5.6-luna"
 DIVE_MODEL = "gpt-6-luna"  # did more of the same requests, at half the price
 RATES = {BACKEND: ("0.2", "0.02", "1.2"), DIVE_MODEL: ("0.1", "0.01", "0.5")}  # USD per 1M
 URL = "wss://api.openai.com/v1/live/sessions"
-# A session takes 128 items and 4 MB from us in all (what the model says and calls is free), and
-# nothing takes one back. A tool's result it refuses wedges the backend, so stop a little before.
-MOST_ITEMS, MOST_BYTES = 120, 3_500_000
-FULL = """
-
-This call is full: nothing more can be looked up or done in it. Say what you already know, and for
-anything else that they need to hang up and call again."""
+# The backend holds 128 messages and 4 MB of ours, and never lets go of a message. A tool's result
+# is in the way only until the reply that reads it, but there must be room, or the call is stuck.
+MESSAGES, MESSAGE_BYTES, ALL_BYTES = 120, 3_000_000, 4_000_000
 RESPONSE_ENDED = ("response.completed", "response.failed", "response.incomplete")
 logger = logging.getLogger(__name__)
 # A socket can outlive its phone: a relay held one open for minutes after the uplink died,
@@ -334,22 +330,6 @@ async def _call(dive, key, config) -> str:
     return f"{URL}/{made['session']['id']}/attach"
 
 
-async def _picture(jpeg: bytes) -> dict:
-    """A picture for the backend, uploaded, as one sent inline counts toward MOST_BYTES. It is
-    read again at each request, so it outlives any call, and then deletes itself."""
-    try:
-        async with httpx.AsyncClient(timeout=20) as client:
-            made = await client.post(
-                "https://api.openai.com/v1/files", files={"file": ("a.jpg", jpeg, "image/jpeg")},
-                headers={"Authorization": f"Bearer {os.environ.get('OPENAI_API_KEY')}"},
-                data={"purpose": "vision", "expires_after[anchor]": "created_at",
-                      "expires_after[seconds]": "86400"})
-        return {"type": "input_image", "file_id": made.raise_for_status().json()["id"]}
-    except httpx.HTTPError as exc:
-        logger.warning("[live] a picture was not sent: %r", exc)
-        return {"type": "input_text", "text": "(A picture here was lost: look again.)"}
-
-
 def tool_definitions(*, dive=False):
     """The session's tools in OpenAI's shape, from the one table every provider shares.
 
@@ -481,10 +461,9 @@ class Session:
         # hint per pane (125 on a big fleet) froze the voice's captions for 14 s, and with
         # that pile in its context it chatted instead of delegating a request it misheard.
         self.pane_hints = {} if dive else self._hints()
-        self.last_context = None
-        self.prompt, self.telling = "", None  # what was last sent as the backend's
-        self.items = self.size = 0  # given to the backend so far
-        self.full = False
+        self.last_context = {}
+        self.messages = self.held = 0  # in the backend for good, and their bytes
+        self.prompt, self.telling = "", None  # what was last sent as a Dive's backend's
         # delegation id -> up to where on the call's clock it goes (Dive.order). A caption and a
         # handoff both keep to its 200 ms steps, so no caption lies across a handoff.
         self.orders = {}
@@ -541,30 +520,24 @@ class Session:
         # It is a new one only when no earlier composer turn is still going: no id ties a
         # continuation to its turn, so in an overlap they share one, and a second pane is
         # refused rather than reached.
+        if not await self._message(text, images):
+            raise asyncio.QueueFull("Too much for one call; not sent. Send less, or call again")
         if self.dive:
             self.dive.heard("User", text, new=True)
             self.orders[None] = self.dive.said_at
         if not self.composing:
             self.meter.answered = True
         self.composing += 1
-        await self._add(live_providers.openai_message("user", text, images))
         await self.send({"type": "response.create"})
 
-    async def _add(self, item):
-        await self.send({"type": "response.item.create", "item": item})
-        self.items, self.size = self.items + 1, self.size + len(json.dumps(item))
-        if not self.full and (self.items >= MOST_ITEMS or self.size >= MOST_BYTES):
-            self.full = True
-            text, self.prompt = self.prompt, None
-            await self._instruct(text)
-
-    async def _instruct(self, text):
-        if text != self.prompt:
-            self.prompt = text
-            await self.send({"type": "session.update", "session": {"delegation": {
-                "type": "responses", "responses": {
-                    "instructions": text + FULL, "tools": [], "tool_choice": "none",
-                } if self.full else {"instructions": text}}}})
+    async def _message(self, text, images=()) -> bool:
+        """Give the backend a message, if it has room."""
+        item = live_providers.openai_message("user", text, images)
+        held = self.held + len(json.dumps(item))
+        if fits := self.messages < MESSAGES and held <= MESSAGE_BYTES:
+            self.messages, self.held = self.messages + 1, held
+            await self.send({"type": "response.item.create", "item": item})
+        return fits
 
     async def send_context(self, text):
         """The seam's ambient-context verb. No turn_complete to pass on: GPT-Live delegates
@@ -585,11 +558,14 @@ class Session:
         # delegate.
         snapshot = text.startswith("[tmux update] current pane state:")
         if snapshot:  # with any conversation a reconnect restored
-            await self._instruct(
-                await asyncio.to_thread(backend_instructions, self.watcher) + self.restored)
-        elif text != self.last_context:
-            self.last_context = text
-            await self._add(live_providers.openai_message("user", text))
+            text = await asyncio.to_thread(backend_instructions, self.watcher) + self.restored
+        if text != self.last_context.get(snapshot):
+            if snapshot:
+                await self.send({"type": "session.update", "session": {"delegation": {
+                    "type": "responses", "responses": {"instructions": text}}}})
+            else:  # with no room left, the next snapshot shows it
+                await self._message(text)
+            self.last_context[snapshot] = text
         # Changed digests keep every pane represented without feeding full screens
         # into the voice model's small context window or repeating unchanged panes. One
         # hint per update (after a restart every pane changes, and a hint each overran
@@ -622,8 +598,11 @@ class Session:
     async def looked(self) -> None:
         """What a Dive's backend goes by changed: the screen, or what was said or done. Sent
         before a ui call's result is, so it goes on with what that call left."""
-        if not self.closing:
-            await self._instruct(dive_instructions(self.dive))
+        text = dive_instructions(self.dive)
+        if not self.closing and text != self.prompt:
+            self.prompt = text
+            await self.send({"type": "session.update", "session": {"delegation": {
+                "type": "responses", "responses": {"instructions": text}}}})
 
     async def say(self, news: str, *, quiet: bool = False) -> None:
         """Have the voice tell the user something the backend does not, or only know it."""
@@ -681,11 +660,13 @@ class Session:
         if self.closing:
             return
         item = live_providers.openai_tool_result(call, payload)
-        if self.dive and self.dive.shots:
+        if self.dive:  # its pictures inside it, as they would stay for good in a message
             shots, self.dive.shots = self.dive.shots, []
-            item["output"] = [{"type": "input_text", "text": item["output"]},
-                              *await asyncio.gather(*map(_picture, shots))]
-        await self._add(item)
+            item["output"] = live_providers.openai_message(
+                "user", item["output"], [("image/jpeg", jpeg) for jpeg in shots])["content"]
+            while len(json.dumps(item)) > ALL_BYTES - self.held:
+                del item["output"][0]  # the oldest
+        await self.send({"type": "response.item.create", "item": item})
 
     def account(self, event):
         self.meter.usage.update(event)
@@ -705,10 +686,8 @@ class Session:
                 self.meter.rec.event("error", provider_event=event)  # local: kept whole
                 error = ProviderError(event)
                 # Pacing should prevent it, but the provider only dropped some audio and
-                # kept the session: that is no reason to end the call. Nor is an item too many,
-                # as a picture pasted into a nearly full call can be.
-                if error.code not in ("input_audio_rate_limit_exceeded",
-                                      "response_input_buffer_full"):
+                # kept the session: that is no reason to end the call.
+                if error.code != "input_audio_rate_limit_exceeded":
                     raise error
                 logger.warning("[live] %s; session kept", error)
                 continue
@@ -892,8 +871,9 @@ async def run_session(browser, watcher, meter, *, dive=None):
     }
     async with _connect(key, await _call(dive, key, config) if dive else URL) as ws:
         session = Session(ws, browser, watcher, meter, dive)
-        session.prompt = instructions
-        if not dive:
+        if dive:
+            session.prompt = instructions
+        else:
             await session.send({"type": "session.start", "session": config})
         async with asyncio.timeout(20):
             event = json.loads(await ws.recv())
