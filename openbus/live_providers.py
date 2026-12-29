@@ -205,7 +205,7 @@ def models() -> list[LiveModel]:
         table = table + [m for m in _CHAT_DEFAULT if not routed or m.available()]
     if routed and not any(m.text and m.available() for m in table):
         chat = OPENROUTER_CHAT
-        if any(m.label == chat.label for m in table):  # a label is its owner's (live.offered)
+        while any(m.label == chat.label for m in table):  # a label is its owner's (live.offered)
             chat = replace(chat, label=f"{chat.label} (OpenRouter)")
         table = [*table, chat]
     return table

@@ -734,12 +734,12 @@ class Session:
                 "session.output_transcript.delta",
             ):
                 role = "user" if kind == "session.input_transcript.delta" else "model"
-                self.said(role, event["delta"])
                 start = event.get("start_ms", 0)
-                # Grouping for display, and the word boundary a relay's words are checked
-                # against (_not_theirs); never a trigger for a tool.
+                # Grouping for display, and the word boundary in a request (Relayed) and in what
+                # a relay's words are checked against (_not_theirs); never a trigger for a tool.
                 new = start - self.caption_end.get(role, start) > 1500
                 self.caption_end[role] = event.get("end_ms", start)
+                self.said(role, (" " if new else "") + event["delta"])
                 if self.dive:  # before the phone, which may be slow to take it
                     self.dive.heard("User" if role == "user" else "You, aloud", event["delta"], new,
                                     start)

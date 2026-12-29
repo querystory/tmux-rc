@@ -289,6 +289,16 @@ def test_a_request_keeps_who_said_what_and_a_stalled_loop_cuts_none_short(monkey
     assert asyncio.run(relayed._request()) is None  # only the voice spoke
 
 
+def test_a_pause_parts_two_sentences_and_no_pause_parts_no_word(relayed):
+    relayed.ws = Wire([{**heard(words), "start_ms": start, "end_ms": end} for words, start, end in (
+        ("Read /tmp/pro", 0, 1700), ("ject/draft", 1700, 2200),
+        ("Actually, the final one", 5000, 6000))]
+        + [{"type": "session.closed"}])
+    with pytest.raises(G.ProviderError, match="session_closed_by_provider"):
+        asyncio.run(relayed.receive())
+    assert relayed.dialog == [["user", "Read /tmp/project/draft Actually, the final one"]]
+
+
 def test_requests_made_while_one_is_being_worked_stay_apart_and_in_order(relayed):
     """Nothing takes them from `ready` here until both are made: the worker is busy."""
     async def go():
@@ -424,7 +434,8 @@ def test_a_stuck_phone_gets_no_stale_speech_and_tools_still_reach_the_app(monkey
 
 
 def test_the_chat_fallback_leaves_a_configured_label_to_its_owner(monkeypatch):
+    taken = [CHAT, f"{CHAT} (OpenRouter)"]
     monkeypatch.setenv("TMUXRC_LIVE_MODELS", json.dumps([{
-        "label": CHAT, "model": "claude-sonnet-5-5", "backend": "anthropic"}]))
-    assert L.pick(CHAT, text=True) is None  # theirs, and keyless
+        "label": label, "model": "claude-sonnet-5-5", "backend": "anthropic"} for label in taken]))
+    assert [L.pick(label, text=True) for label in taken] == [None, None]  # theirs, and keyless
     assert L.pick(None, text=True).model == P.OPENROUTER_CHAT.model
