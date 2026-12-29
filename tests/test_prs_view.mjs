@@ -15,13 +15,15 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
       await route.fulfill({ json: data });
     }));
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
-    for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
-    assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
     const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey", "rgb(27, 40, 33)": "plain" }; // light mode's --amber, --accent, --muted, --fg
+    await line(377).waitFor();
+    const reviewers = async (n) => (await line(n).locator(".pr-chips .pr-rv").evaluateAll((rvs) => rvs.map((r) => [r.checkVisibility() && r.textContent, getComputedStyle(r).color, getComputedStyle(r.querySelector("i")).color]))).map(([who, c, mark]) => `${who} ${tone[c] || c} ${tone[mark] || mark}`);
+    assert.deepEqual(await reviewers(377), ["mara plain green", "qs-review plain grey"]); // shut, GitHub's reviewer list: plain logins, only the approval's check green
+    for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
+    assert.equal(await line(377).locator(".pr-body .pr-rvs").textContent(), "maraqs-review"); // opened, above its checks
+    assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
     const tones = async (n) => (await line(n).locator(".pr-chips > span:not(.pr-rv)").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
     assert.deepEqual([await tones(412), await tones(388)], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"]]); // orange only for a downside
-    const reviewers = async (n) => (await line(n).locator(".pr-chips .pr-rv").evaluateAll((rvs) => rvs.map((r) => [r.textContent, getComputedStyle(r).color, getComputedStyle(r.querySelector("i")).color]))).map(([who, c, mark]) => `${who} ${tone[c] || c} ${tone[mark] || mark}`);
-    assert.deepEqual(await reviewers(377), ["mara plain green", "qs-review plain grey"]); // GitHub's reviewer list: plain logins, only the approval's check green
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
