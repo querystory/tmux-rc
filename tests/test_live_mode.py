@@ -1987,7 +1987,8 @@ def test_a_slow_older_request_does_not_reopen_a_finished_one(monkeypatch):
 def test_a_yes_told_to_retry_still_goes_after_another_held_text_does(monkeypatch):
     """A confirmed call told to come again (ahead of its caption) still goes on its retry
     after a newer request sends a different held text there; the refused request's other,
-    unconfirmed sends there stay done."""
+    unconfirmed sends there stay done, and so does another request's early retry of a text
+    already delivered."""
     meter, ws, session, typed = L._Meter("s", "a", P._DEFAULT[0]), _WS(), _Session(), []
     monkeypatch.setattr(L.tmux, "send_keys", lambda *a, **k: typed.append(a[1]))
     monkeypatch.setattr(L.telemetry, "emit_action", lambda **k: None)
@@ -1997,13 +1998,15 @@ def test_a_yes_told_to_retry_still_goes_after_another_held_text_does(monkeypatch
             "pane_id": "%2", "text": text, **args}), _Watcher(), meter, request))
         return session.responses[-1][1]["status"]
 
-    for request in ("first", "date", "ls"):  # the order of their handoffs
+    for request in ("first", "date", "older", "ls"):  # the order of their handoffs
         meter.nth(request)
     meter.reached["first"] = "%1"
     assert send("first", "date") == send("first", "ls") == "rejected"
-    assert send("date", "date", confirmed=True) == "rejected"  # ahead of its caption
+    for request, text in (("date", "date"), ("older", "ls"), ("ls", "ls")):
+        assert send(request, text, confirmed=True) == "rejected"  # ahead of its caption
     _run(L._transcript(ws, meter, "user", "yes, both"))
     assert send("ls", "ls", confirmed=True) == "sent"
+    assert send("older", "ls", confirmed=True) == "rejected"  # that yes went already
     assert send("date", "date", confirmed=True) == "sent"
     assert send("first", "pwd") == "rejected"
     for task in list(L._tasks):

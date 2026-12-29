@@ -657,7 +657,8 @@ async def _handle_tool_call(websocket: WebSocket, session, fc, watcher, meter: _
             result = await (_focusing(session, watcher, rec, act) if meter.text else act)
             if result["status"] == "sent":
                 meter.reached.setdefault(request, rec["pane_id"])
-                meter.early.discard((request, _said(call)))
+                # The yes is spent: another request's early retry of it would send it twice.
+                meter.early = {e for e in meter.early if e[1] != _said(call)}
                 if meter.held.pop((_what(call), rec["pane_id"]), None):  # a key frees none
                     meter.closed[rec["pane_id"]] = max(  # a slow older request reopens none
                         meter.nth(request), meter.closed.get(rec["pane_id"], -1))
