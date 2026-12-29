@@ -421,7 +421,7 @@ def build(snapshot: dict, chosen: set[tuple[str, int]]) -> list[tuple[str, dict]
             continue
         name = _free(session["name"], taken)
         if session["group"] in groups:  # a group member shares the windows already built
-            tmux.run("new-session", "-d", "-s", name, "-t", groups[session["group"]])
+            tmux.run("new-session", "-d", "-s", tmux.verbatim(name), "-t", groups[session["group"]])
             _defaults(session, name)
         else:
             fresh = next((w for w in links if w["id"] not in built), None)
