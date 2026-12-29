@@ -21,7 +21,7 @@ const cmdOf = (p) => cmds[p] ??= (() => { try { return localStorage.getItem(cmdK
 const shq = (s) => /^[\w@%+=:,./~-]+$/.test(s) ? s : `'${s.replace(/'/g, `'"'"'`)}'`;
 // Where a browser `codex login` is finished from afar: the sheet's waiting step and the
 // sign-in pane's own card both offer it (server: /api/accounts/login/callback).
-const pasteForm = (id, value = "", busy = false) => `<label for="${id}">Paste the address your browser ended up on</label><div class="acct-paste"><input id="${id}" value="${esc(value)}" placeholder="http://127.0.0.1:1455/auth/callback?code=…" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" data-callback ${value.trim() && !busy ? "" : "disabled"}>Finish</button></div>`;
+const pasteForm = (id, value = "", busy = false) => `<label for="${id}">Paste the address your browser ended up on</label><div class="acct-paste"><input data-private id="${id}" value="${esc(value)}" placeholder="http://127.0.0.1:1455/auth/callback?code=…" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" data-callback ${value.trim() && !busy ? "" : "disabled"}>Finish</button></div>`;
 // The line in words as the server's shlex.split reads it: quotes and backslashes, and null
 // for one left open, so the sheet refuses exactly what the server would. `spans` gets each
 // word's [start, end) in the text.

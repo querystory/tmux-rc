@@ -37,6 +37,7 @@ h1, h2, p { margin: 0; overflow-wrap: anywhere; }
 h1 { font-size: 26px; line-height: 1.2; font-weight: 650; }
 h2 { font-size: 16px; line-height: 1.5; font-weight: 600; }
 .muted { color: var(--muted); }
+html.in-dive { zoom: 1.25; --app-height: 100%; } /* Dive's own browser (openbus/dive.py): text its model can read */
 #app { position: absolute; top: var(--app-top, 0px); left: 0; right: 0; height: 100dvh; height: var(--app-height, 100dvh); max-width: 760px; margin: auto; display: flex; flex-direction: column; overflow: hidden; padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
 .app-header { display: flex; align-items: center; gap: 8px; min-height: 60px; padding: 8px 16px; border-bottom: 1px solid var(--line); flex: none; }
 #brand { display: flex; align-items: center; gap: 8px; color: var(--fg); text-decoration: none; font-size: 18px; font-weight: 650; margin-right: auto; white-space: nowrap; }
@@ -80,6 +81,10 @@ a.icon-button, .pane-row, .sb-open, .sb-rail { color: inherit; text-decoration: 
    the separator, so dividers start at the text rather than under the avatar. Amber dot: needs
    you; accent: finished in the last few minutes (the Recent filter's signal), i.e. new output. */
 .pane-row { display: flex; width: 100%; align-items: center; gap: 10px; text-align: left; padding: 0 16px; border-radius: 0; position: relative; }
+/* Rows far out of sight skip rendering: one drawn before keeps that height, one never drawn takes a
+   plain row's 59px until it is, so the scroll range may shift a little. With hundreds of rows a phone's
+   momentum scroll lost most frames, with no script running (the jank probe). */
+#pane-list > .pane-row { content-visibility: auto; contain-intrinsic-size: auto 59px; }
 .pane-row::before { content: ""; position: absolute; left: 4px; top: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; }
 .pane-row.needs-you::before { background: var(--amber); }
 .pane-row.fresh::before { background: var(--accent); }
@@ -511,6 +516,21 @@ dialog select, dialog input:not([type="checkbox"]) { width: 100%; min-height: 48
 #voice-switch { width: auto; min-width: 0; max-width: 55%; min-height: 36px; margin-left: auto; padding: 4px 8px; }
 .voice-compose { display: flex; flex: none; gap: 8px; padding-top: 12px; }
 .voice-compose button { min-height: 44px; padding: 0 18px; border-radius: 22px; }
+/* Dive's picture (dive.js): the desktop app, moved and scaled under a fixed window. */
+.dive:not([hidden]) { position: relative; flex: none; height: min(46dvh, 460px); overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: var(--line); touch-action: none; user-select: none; -webkit-user-select: none; }
+.dive.full:not([hidden]) { position: fixed; inset: 0; z-index: 5; height: auto; border: 0; border-radius: 0; }
+.dive canvas { display: block; transform-origin: 0 0; }
+#voice-dialog.diving #launch-kind, #voice-dialog.diving #voice-compose { display: none; }
+.dive-pointer { position: absolute; left: -11px; top: -11px; width: 22px; height: 22px; border: 3px solid var(--accent); border-radius: 50%; pointer-events: none; }
+.dive-pointer.press { background: color-mix(in srgb, var(--accent) 35%, transparent); }
+@media (prefers-reduced-motion: no-preference) { .dive.moving canvas, .dive.moving .dive-pointer { transition: transform .25s ease-out; } }
+.dive > button { position: absolute; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 22px; min-height: 44px; }
+.dive > .dive-full { right: max(8px, env(safe-area-inset-right)); top: max(8px, env(safe-area-inset-top)); }
+.dive > .dive-stop { display: none; right: max(8px, env(safe-area-inset-right)); top: calc(max(8px, env(safe-area-inset-top)) + 52px); color: var(--red); }
+.dive.full > .dive-stop { display: inline-flex; }
+.dive > .dive-follow:not([hidden]) { left: 50%; bottom: 10px; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 0 16px; }
+.dive-ask:not([hidden]) { position: absolute; inset: auto 8px max(8px, env(safe-area-inset-bottom)); max-height: calc(100% - 16px); overflow-y: auto; padding: 12px; border: 2px solid var(--amber); border-radius: 12px; background: var(--surface); }
+.dive-ask strong, .dive-ask small { display: block; overflow-wrap: anywhere; white-space: pre-line; }
 .voice-controls { display: flex; justify-content: flex-end; align-items: center; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line); }
 /* The rule would separate the log from the controls, but the composer (shown in voice sessions too) sits between them, so it only underlined the paperclip and the input's focus ring. */
 .voice-compose:not([hidden]) + .voice-controls { border-top: 0; }
@@ -1856,8 +1876,8 @@ html.editing #scratch-viewer { top: var(--app-top, 0px); height: var(--app-heigh
 .pr-meta > .pr-from { flex: 0 1 auto; position: relative; z-index: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .pr-from a { font-weight: 600; text-decoration: none; }
 .pr-chips { grid-column: 1; display: flex; flex-wrap: wrap; gap: 3px 5px; }
-.pr-chips span { padding: 0 6px; border: 1px solid var(--amber); border-radius: 9px; color: var(--amber); font-size: 11.5px; line-height: 17px; font-weight: 600; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
-.pr-chips .good { border-color: var(--line); color: var(--muted); }
+.pr-chips span { padding: 0 6px; border: 1px solid var(--line); border-radius: 9px; color: var(--muted); font-size: 11.5px; line-height: 17px; font-weight: 600; white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.pr-chips .warn { border-color: var(--amber); color: var(--amber); } .pr-chips .good { color: var(--accent); } /* orange only for what needs the user */
 @container (max-width: 320px) { .pr-row .pr-thumb { display: none; } }
 .pr-thumb { grid-column: 2; grid-row: 1 / 4; display: flex; gap: 3px; }
 .pr-thumb img { width: 28px; height: 44px; object-fit: cover; object-position: left top; border: 1px solid var(--line); border-radius: 4px; }
