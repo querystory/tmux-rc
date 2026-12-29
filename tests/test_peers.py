@@ -157,18 +157,23 @@ def test_a_peers_scratch_is_served_from_it():
     seen = []
 
     def peer(request):
-        seen.append(str(request.url.raw_path.decode()))
+        seen.append(request.url.raw_path.decode())
+        if request.method == "PUT":
+            return httpx.Response(200, json=json.loads(request.content))
         if request.url.path == "/scratch/notes":  # a folder's slash, path-only as server.py has it
             return httpx.Response(307, headers={"location": "/scratch/notes/"})
         return httpx.Response(200, json={"pane": "%3"})  # a file's bytes, never rewritten
     client = hub(fleet_with(peer))
-    r = client.get("/scratch/.peer/lab/notes/a%20b.json?machine=x&bare")
-    assert (r.content, seen[-1]) == (b'{"pane":"%3"}', "/scratch/notes/a%20b.json?machine=x&bare=")
+    query = "?machine=x&bare&x=2"
+    r = client.get(f"/scratch/.peer/lab/notes/a%20b.json{query}")
+    assert (r.content, seen[-1]) == (b'{"pane":"%3"}', f"/scratch/notes/a%20b.json{query}")
     assert client.get("/scratch/.peer/lab/notes", follow_redirects=False).headers[
         "location"] == "/scratch/.peer/lab/notes/"
+    assert client.get("/scratch/.peer/lab?archived", follow_redirects=False).headers[
+        "location"] == "/scratch/.peer/lab/?archived"
     # Its pages' calls name the machine; with a pane of that machine, the one machine still.
-    client.put("/api/scratch/notes/pane?machine=lab", json={"pane": "lab:%3"})
-    assert seen[-1] == "/api/scratch/notes/pane"
+    r = client.put("/api/scratch/plan%20%231/pane?machine=lab", json={"pane": "lab:%3"})
+    assert (r.json(), seen[-1]) == ({"pane": "lab:%3"}, "/api/scratch/plan%20%231/pane")
     assert client.get("/scratch/.peer/other/x/").status_code == 404
     # A climb out of its Scratch, as a raw client sends it (a browser or httpx would resolve it).
     sent = []
@@ -182,10 +187,13 @@ def test_a_peers_scratch_is_served_from_it():
             None, send)
     asyncio.run(climb())
     assert sent[0]["status"] == 404
-    assert len(seen) == 3
+    assert len(seen) == 3  # the redirect to the gallery's slash is the hub's own
     lab = fleet_with(peer).peers["lab"]
     lab.state = {**STATE, "scratch_url": "https://lab.example/scratch"}
     assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "https://lab.example/scratch/"
+    # Its own URL when it names none, never the credentials in it.
+    assert peers.Fleet(peers.parse("lab=https://u:pw@lab.example")).machines("hub")[1][
+        "scratch"] == "https://lab.example/scratch/"
 
 
 def test_unknown_machine_is_refused_not_the_hubs():

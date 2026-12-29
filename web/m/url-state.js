@@ -87,8 +87,8 @@ export function scratchUrl(href, base, machines = []) {
   if (typeof href !== "string") return null;
   try {
     let url = new URL(href, base);
-    const [name, at] = machines.map((m) => m?.scratch && [m.name, new URL(m.scratch).href]).find((m) => m && url.href.startsWith(m[1])) || []; // at ends in a slash
-    if (name) url = new URL(`${PEER_SCRATCH}${name}/${url.href.slice(at.length)}`, base);
+    const [name, at] = machines.map((m) => [m?.name, URL.canParse(m?.scratch) && new URL(m.scratch).href]).find(([, at]) => at && url.href.startsWith(at)) || []; // at ends in a slash
+    if (name) url = new URL(`${PEER_SCRATCH}${encodeURIComponent(name)}/${url.href.slice(at.length)}`, base);
     return url.origin === new URL(base).origin && url.pathname.startsWith("/scratch/") && !/%(2f|5c)/i.test(url.pathname) ? url.href : null;
   } catch { return null; }
 }
@@ -97,5 +97,5 @@ export function scratchUrl(href, base, machines = []) {
 export function scratchWhere(pathname) {
   if (!pathname.startsWith(PEER_SCRATCH)) return { machine: "", path: pathname };
   const [machine, ...rest] = pathname.slice(PEER_SCRATCH.length).split("/");
-  return { machine, path: `/scratch/${rest.join("/")}` };
+  return { machine: decodeURIComponent(machine), path: `/scratch/${rest.join("/")}` };
 }

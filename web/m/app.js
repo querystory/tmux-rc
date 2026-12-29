@@ -961,9 +961,10 @@ addEventListener("message", (e) => {
   if (typeof e.data?.scrolled === "number" && e.source === viewer.querySelector("iframe")?.contentWindow) viewer.querySelector("iframe").scrolled = e.data.scrolled; // where a reload puts it
   if (typeof e.data?.hash === "string" && e.source === shown?.contentWindow) shown.hash = e.data.hash; // and what it gives back
   if (typeof e.data?.selected === "string" && e.source === shown?.contentWindow) { shown.quote = quoteOf(e.data.selected); paintViewerForm(); } // its Quote chip: that document's
-  if (intent) return e.source === viewer.querySelector("iframe")?.contentWindow && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent(e.data, panes));
-  const from = [scratchFrame, viewer.querySelector("iframe")].find((f) => f?.contentWindow === e.source), on = from && machineAt(from === scratchFrame ? from.src : $("viewer-out").href);
-  if (/^([\w-]+:)?%\d+$/.test(pane) && from) navigate(on ? `${on}:${pane}` : pane, "summary", { draft: offered }); // a peer's page names its own pane
+  // A peer's page names its own machine's panes.
+  const from = [scratchFrame, shown].find((f) => f?.contentWindow === e.source), on = from && machineAt(from === scratchFrame ? from.src : $("viewer-out").href), its = on ? `${on}:${pane}` : pane;
+  if (intent) return from === shown && e.origin === "null" && !$("send-dialog").open && askSend(sendIntent({ ...e.data, pane: its }, panes));
+  if (/^([\w-]+:)?%\d+$/.test(pane) && from) navigate(its, "summary", { draft: offered });
   if (from !== scratchFrame) return;
   if (["grid", "list"].includes(view)) { scratchView = view; store("tmuxrc-scratch-view", view); }
   if (href) viewScratch(href, title);
@@ -989,7 +990,7 @@ const scratchMachines = Object.assign(document.createElement("span"), { classNam
 scratchMachines.setAttribute("role", "group");
 scratchMachines.onclick = (e) => { const b = e.target.closest("button"); if (b) { scratchOn = b.value; scratchFrom = null; scratchPage(); } };
 function scratchPage() {
-  const on = scratchFrom ? machineOf(scratchFrom) : scratchOn, at = on ? `${PEER_SCRATCH}${on}/` : "/scratch/"; // a peer pane's pages are its machine's
+  const on = scratchFrom ? machineOf(scratchFrom) : scratchOn, at = on ? `${PEER_SCRATCH}${encodeURIComponent(on)}/` : "/scratch/"; // a peer pane's pages are its machine's
   const src = scratchFrom ? `${at}?pane=${encodeURIComponent(scratchFrom.slice(on && on.length + 1))}` : at;
   if (scratchFrame.getAttribute("src") !== src) scratchFrame.src = src;
   cardView("Scratch", scratchFrame);
@@ -1186,9 +1187,9 @@ const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
 $("viewer-move").onchange = async () => {
-  const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder } = viewerTo || {};
+  const p = panes.find((q) => viewerKey(q) === $("viewer-move").value), { folder, machine } = viewerTo || {}; // as picked: another page may open before it saves
   if (!p || !folder) return;
-  const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(onMachine(`/api/scratch/${encodeURIComponent(folder)}/pane`, viewerTo.machine), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
+  const out = $("viewer-out").href, move = moving = moveSave = moveSave.catch(() => {}).then(() => request(onMachine(`/api/scratch/${encodeURIComponent(folder)}/pane`, machine), { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ pane: p.pane_id, birth: p.birth }) }));
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
@@ -1583,7 +1584,7 @@ function renderLinks(el, links, chevron = false, changes = {}) {
 // A scratch page (scratch.thumbed) as a link row: its title, age, state and thumbnail.
 // A peer's page (`machine`) is served here under PEER_SCRATCH (peers.py).
 const pageLink = (p, machine = "") => {
-  const at = (path) => new URL(`${machine ? `${PEER_SCRATCH}${machine}/` : "/scratch/"}${path}`, location.href).href;
+  const at = (path) => new URL(`${machine ? `${PEER_SCRATCH}${encodeURIComponent(machine)}/` : "/scratch/"}${path}`, location.href).href;
   return { href: at(p.href), text: p.title, pending: p.pending, detail: `${since({ state_since: p.at })} ago`,
     state: p.pending ? "In progress" : "", thumb: p.thumb && at(p.thumb) };
 };
