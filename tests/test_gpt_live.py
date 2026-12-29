@@ -808,18 +808,58 @@ def test_a_dive_keeps_its_own_prompt_when_a_pane_changes_as_it_starts(connect, m
     assert at_close == [True]
 
 
-def test_a_picture_goes_to_the_backend_once_right_after_the_call_that_left_it():
-    s = session(made=dive.Dive(None))
-    s.dive.shots = [b"jpeg", b"then"]
+class Backend(Wire):
+    """Takes 128 items and 4 MB in a session, as the provider does, and says when it is full."""
+
+    async def send(self, data):
+        await super().send(data)
+        items = [json.dumps(e["item"]) for e in self.sent if e["type"] == "response.item.create"]
+        if len(items) > 128 or sum(map(len, items)) > 4194304:
+            self.events.append({"type": "error", "error": {"code": "response_input_buffer_full"}})
+
+
+@pytest.mark.parametrize(("made", "size", "most"), [
+    (dive.Dive, 300_000, 120), (lambda _: None, 10, 120), (lambda _: None, 100_000, 35)])
+def test_a_long_call_ends_its_work_plainly_before_the_backend_is_full(
+        monkeypatch, made, size, most):
+    posts = []
+
+    async def post(_, url, **sent):
+        posts.append(sent["files"]["file"][1])
+        return httpx.Response(200 if len(posts) != 2 else 500, json={"id": f"f{len(posts)}"},
+                              request=httpx.Request("POST", url))
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    s = session(made=made(None))
+    s.ws, s.prompt = Backend(), "Work."
+
+    def updates():
+        return [e["session"]["delegation"]["responses"] for e in s.ws.sent
+                if e["type"] == "session.update"]
 
     async def go():
-        for _ in range(2):
-            await s.send_tool_result(G.live_providers.ToolCall("c1", "ui", {}), {"status": "ok"})
+        for n in range(most):
+            assert not updates()
+            if s.dive:
+                s.dive.shots = [b"x" * size, b"last"] if n < 40 else []
+            await s.send_tool_result(G.live_providers.ToolCall(f"c{n}", "ui", {}),
+                                     {"text": "" if s.dive else "x" * size})
+        assert not s.ws.events
+        [full] = updates()
+        assert (full["instructions"], full["tools"]) == ("Work." + G.FULL, [])
+        await s._instruct("Now.")  # and it stays so as the prompt moves on
+        assert updates()[-1] == {**full, "instructions": "Now." + G.FULL}
+        for _ in range(9):
+            await s.send_text("more", [("image/png", b"x" * 400_000)])
+        assert s.ws.events  # too much after all, and still no reason to end the call
+        s.ws.events.append({"type": "session.closed"})
+        await drain(s)
     asyncio.run(go())
-    result, shot, last, again = (e["item"] for e in s.ws.sent)
-    assert result["type"] == again["type"] == "function_call_output"
-    assert shot["content"][0]["image_url"] == "data:image/jpeg;base64,anBlZw=="
-    assert len(last["content"]) == 2  # each in an event of its own, which has a limit
+    if s.dive:  # each with the call that left it, once, and none of its bytes
+        results = [e["item"].get("output") for e in s.ws.sent if "item" in e]
+        assert [part.get("file_id") for part in results[1]] == [None, "f3", "f4"]
+        assert "lost" in results[0][2]["text"]
+        assert len(posts) == 80
+        assert isinstance(results[40], str)
 
 
 def test_a_dives_order_goes_as_far_as_it_was_handed_over_however_slow_the_phone():
