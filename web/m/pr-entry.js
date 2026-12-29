@@ -64,11 +64,11 @@ export function outstanding({ state, why, threads, review, changes = [], approve
     ...qs ? [[qs.fix || qs.behind !== 0, round + seen(qs.behind)]] : [],
     ...copilot ? [[!qs && copilot.behind !== 0, `Copilot reviewed${seen(copilot.behind)}`]] : [],
     [false, "CI: not in the export"]];
-  // The state's why first, unless a line below says it already (pull_requests.status words them alike;
+  // Who approved it always leads, then the state's why, unless a line says it already (pull_requests.status words them alike;
   // the approval line, which knows each approval's version, says who approved): then that line is outstanding.
   const said = lines.find(([, line]) => line.toLowerCase() === why.toLowerCase());
   if (said) said[0] ||= state !== "ready";
-  return why.startsWith("approved by ") || said ? lines : [[state !== "ready", `${words[state] || state}: ${why}`], ...lines];
+  return why.startsWith("approved by ") || said ? lines : [lines[0], [state !== "ready", `${words[state] || state}: ${why}`], ...lines.slice(1)];
 }
 export const issues = (p, words) => (outstanding(p, words) || []).filter(([out]) => out).map(([, said]) => said);
 function checks(p, words) {
@@ -77,7 +77,7 @@ function checks(p, words) {
   const finding = (f) => `<details class="pr-finding${f.level === "P3" ? " minor" : ""}" data-k="${esc(f.url)}"><summary><b>${esc(f.level)}</b> ${esc(f.title)}</summary><p>${esc(f.text)}</p><p class="muted">${esc(f.path)} · <a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer">the thread on GitHub</a></p></details>`;
   const found = (p.review.qs?.findings || []).map(finding).join(""); // under its round's line; a clean one is one line
   return issues(p, words).length ? `<div class="pr-checks out">${lines.map(([out, said]) => `<p class="${out ? "pr-out" : "muted"}">${esc(said)}</p>${/^qs-review[ ']/.test(said) ? found : ""}`).join("")}</div>`
-    : `<div class="pr-checks"><p class="muted">${esc(lines.map(([, said]) => said).join(" · "))}</p>${found}</div>`;
+    : `<div class="pr-checks"><p class="muted">${esc(lines[0][1])}</p><p class="muted">${esc(lines.slice(1).map(([, said]) => said).join(" · "))}</p>${found}</div>`;
 }
 
 const img = (p, side, name, wide) => `<img src="/api/prs/shot?${esc(new URLSearchParams({ repo: p.repo, number: p.number, side, name, ...wide && { wide } }))}" alt="${{ base: "Before", head: "After", diff: "Changed pixels" }[side]}" loading="lazy">`;
