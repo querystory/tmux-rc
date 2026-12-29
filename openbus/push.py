@@ -850,10 +850,11 @@ class PushManager:
         # A turn moves with every line the agent writes and every capture of a pane with
         # no transcript; the ask on the card may not, so the same ask is not news again
         # while it stays up, nor for a while after (evaluate). One with buttons is the
-        # exact ask they answer; one without is what the phone shows, the rows on offer,
-        # the command they decide, the named rows in full and a rewind picker's entries,
-        # whitespace runs as one space (a re-read may wrap or pad). Not what the model
-        # reads only now and then: a heading the body cannot fit, replies on offer.
+        # exact ask they answer; one without is its restatement as the phone shows it, else
+        # its prompt in full (two may differ only past the cut), the rows on offer, the
+        # command they decide, the named rows in full and a rewind picker's entries,
+        # whitespace runs as one space (a re-read may wrap or pad). Not what the model reads
+        # only now and then: a heading that would not fit so spaced, replies on offer.
         def flat(text) -> str:
             return " ".join(str(text or "").split())
 
@@ -861,12 +862,17 @@ class PushManager:
         entries = rewind.get("entries") if isinstance(rewind.get("entries"), list) else []
         waits = [] if question else [
             (flat(e.get("text")), flat(e.get("note"))) for e in entries if isinstance(e, dict)]
-        body = _push_text(body, PUSH_BODY_MAX)
+        text, rows = flat(lines[0]), [flat(item) for item in items]
+        heading = flat(subject)
+        if len("\n".join([text, *rows])) + len(heading) >= PUSH_BODY_MAX:
+            heading = ""
+        if (question or {}).get("ask"):
+            text = _push_text(text, PUSH_BODY_MAX)
         asked = (key, fp if offered else (
-            flat(body), (question or {}).get("context"),
+            text, heading, (question or {}).get("context"),
             *((index, flat(text)) for index, text in renderable_options(question or {})),
-            str([flat(item) for item in items]), str(waits)))
-        return offered, body, asked
+            str(rows), str(waits)))
+        return offered, _push_text(body, PUSH_BODY_MAX), asked
 
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():

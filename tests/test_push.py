@@ -1329,6 +1329,16 @@ def test_a_reworded_prompt_the_body_does_not_show_buzzes_once(rig):
     for command in ("printf 'a b'", "printf 'a  b'"):
         settle(held(command, ask=None), command)
     assert len(rig.payloads) == pushes + 3
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # two unrestated prompts cut off alike: two asks
+    long = "Which shelf? " + "x " * push.PUSH_BODY_MAX
+    for prompt, more in ((long + "atlas", 4), (long + "globe", 5), (long + " globe", 5)):
+        settle(text(prompt, ask=None), prompt[-6:])
+        assert len(rig.payloads) == pushes + more
+    rig.clock[0] += push.RATE_WINDOW_SECONDS  # padding that pushes the heading out: no news
+    for pad in (" ", " " * push.PUSH_BODY_MAX):
+        settle({"prompt": f"Do 1{pad}now?", "answer_style": "text", "subject": "Atlas shelf",
+                "items": ["1. Sweep"]}, f"pad{len(pad)}")
+        assert len(rig.payloads) == pushes + 6
 
 
 def test_a_reworded_ask_under_the_same_prompt_buzzes_once_with_live_buttons(

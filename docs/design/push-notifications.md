@@ -142,15 +142,15 @@ notification when the pane goes back to a told one, since either would bring bac
 the user dismissed (the notification still opens the pane, which shows its ask).
 
 "The same ask" is the same fingerprint for a push with buttons, since an answer is
-minted against exactly that ask. A push without buttons is the body the phone gets, the
+minted against exactly that ask. A push without buttons is the restatement the phone
+gets, or with none the whole prompt (two may differ only past the cut), any heading, the
 rows on offer, the command they decide and the named rows in full, plus a rewind
 picker's entries for a wait with no question, each but the command with whitespace
 runs read as one space, since a re-read may wrap or pad it (the command is compared
 exactly, as its spaces can matter). Left out are what the model reads only now
-and then: a heading the body cannot fit, and replies a wait offers. Terminal wraps
-cannot be told from meaningful spaces without the screen, so two rows differing only in
-a run of spaces read as one ask, and a wrap that moves where a long body is cut reads
-as a new one. So a
+and then: a heading that would not fit the body even so spaced, and replies a wait
+offers. Terminal wraps cannot be told from meaningful spaces without the screen, so two
+rows differing only in a run of spaces read as one ask. So a
 re-read that renders a long prompt anew (a link spelled out, a first line scrolled
 away) under the same restatement stays quiet. The model rewords a held question's
 restatement and button labels on almost every read while its prompt holds still, so
