@@ -168,6 +168,7 @@ test("each line says under its title what it changes, on a phone and wide; wide,
       await other.locator("[data-pr-open]").click();
       assert.equal(await other.locator(".pr-body .pr-rvs").textContent(), "qs-reviewanaearlier version"); // and an opened line lists its reviewers
       assert.deepEqual(await notes(size.width < 1000 ? ".pr-body small" : ".pr-rvs.pr-wide small"), ["earlier version"]); // with what an icon can't say
+      assert.equal(await other.locator(".pr-chips .pr-rv").evaluateAll((r) => r.filter((x) => x.checkVisibility()).length), 0); // and once
       await page.close();
     }
   } finally { await demo.close(); }

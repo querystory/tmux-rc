@@ -32,7 +32,7 @@ const mark = (licon, [icon, said, tone]) => `<i class="${tone}" role="img" aria-
 const reviewers = (p, licon) => (p.reviewers || []).map(({ login, state, older, asked }) => {
   const [icon, said, tone] = MARK[state] || ["message", "Commented", ""], old = state === "APPROVED" && older !== false;
   const note = old ? (older ? "earlier version" : "version unchecked") : state === "DISMISSED" ? "dismissed" : "";
-  return `<span class="pr-rv">${esc(login)}${mark(licon, [icon, note ? `${said}, ${note}` : said, old ? "" : tone])}${note ? `<small>${note}</small>` : ""}${asked && state !== "REQUESTED" ? mark(licon, MARK.REQUESTED) : ""}</span>`;
+  return `<span class="pr-rv">${esc(login)}${mark(licon, [icon, old ? `${said}, ${note}` : said, old ? "" : tone])}${note ? `<small>${note}</small>` : ""}${asked && state !== "REQUESTED" ? mark(licon, MARK.REQUESTED) : ""}</span>`;
 }).join("");
 // How little it touches.
 export function footprint({ files, areas }) {
