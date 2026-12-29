@@ -122,7 +122,7 @@ class GitHub:
         stamps = {k: (pr["updatedAt"], pr["headRefOid"]) for k, pr in got.items()}
         changed = {k for k, pr in got.items() if pr["state"] == "OPEN"
                    and self._said.get(k, ("",))[0] != stamps[k]}
-        heard = self._heard(self._whole(sorted(changed), "body", _REVIEWS, 10), got)
+        heard = self._heard(self._whole(sorted(changed), "body headRefOid", _REVIEWS, 10), got)
         for key, said in heard.items():
             fresh = when(got[key]["updatedAt"]) > now - 60
             self._said[key] = (None if fresh else stamps[key], said)
@@ -171,8 +171,10 @@ class GitHub:
                 self._none.discard(key)
                 hidden.discard(key)
                 # A login that may not read checks still reads the rest: only CI is unknown.
-                pr["blind"] = any("statusCheckRollup" in e["path"] for e in wrong)
-                if any("statusCheckRollup" not in e["path"] for e in wrong):
+                blind = [e for e in wrong
+                         if e.get("type") == "FORBIDDEN" and "statusCheckRollup" in e["path"]]
+                pr["blind"] = bool(blind)
+                if len(blind) < len(wrong):
                     got.pop(key, None)
                     continue
                 page = pr[name]
@@ -186,10 +188,12 @@ class GitHub:
         return got
 
     def _heard(self, prs: dict, got: dict) -> dict[tuple[str, int], dict]:
-        """What the reviews of each come to, less those whose latest round's
-        findings, the only ones shown, can't be read."""
+        """What the reviews of each come to, less those pushed to since `got` was read, and those
+        whose latest round's findings, the only ones shown, can't be read."""
         out, last = {}, []
         for key, pr in prs.items():
+            if pr["headRefOid"] != got[key]["headRefOid"]:  # its CI is of another commit
+                continue
             author = _login(got[key]["author"])
             reviews = sorted(({"id": r["id"], **reviewed(
                 _login(r["author"]), r["state"], r["submittedAt"], r["body"])}

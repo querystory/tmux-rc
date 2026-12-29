@@ -207,6 +207,21 @@ def test_threads_not_read_to_the_end_are_never_taken_for_resolved(page, monkeypa
     assert "1 of them" in page.client.get("/api/prs").json()["failed"]
 
 
+def test_a_check_state_github_fails_to_give_or_of_another_commit_is_not_taken(page, monkeypatch):
+    page.gh.prs[1]["ci"] = "FAILURE"
+    assert page.look()[1]["state"] == "fix"
+    page.gh.prs[1] |= {"ci": "SUCCESS", "updatedAt": "2020-01-03T00:00:00Z"}
+    page.gh.wrong[1] = ("SERVICE_UNAVAILABLE", ["pullRequest", "commits", "nodes", 0, "commit",
+                                                "statusCheckRollup"])
+    assert page.again()["state"] == "fix"  # out for a moment: no login that may not read it
+    page.gh.wrong, whole = {}, page.gh.whole
+    monkeypatch.setattr(page.gh, "whole", lambda pr, part: whole(pr, part) | (
+        {"headRefOid": "f" * 40} if "reviews(" in part else {}))  # pushed to between the two reads
+    assert page.again()["state"] == "fix"
+    monkeypatch.setattr(page.gh, "whole", whole)
+    assert page.again()["state"] == "ready"
+
+
 def test_reviews_are_read_again_only_when_it_changed_and_a_merged_one_never(page):
     page.look()
     assert len(page.gh.queries) == 3  # its state and threads, its reviews, the round's findings
