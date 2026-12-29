@@ -86,6 +86,7 @@ test("with a mouse, a Ready line's tick shows on hover and starts select mode; a
     assert.deepEqual(await page.locator(".pr-head span").evaluateAll((s) => s.slice(0, 2).map((x) => x.textContent)), ["State", "Approved"]); // wide, approval has its own column
     assert.deepEqual([await line(414).locator(".pr-ok.pr-wide").textContent(), await line(377).locator(".pr-ok.pr-wide .good").textContent(), await line(412).locator(".pr-ok.pr-wide").textContent()], ["platformreleaseengineeringmaintainer", "mara", "—"]);
     assert.ok(await line(414).locator(".pr-chips .pr-ok").isHidden()); // and not again among the chips
+    assert.ok(await line(414).locator(".pr-ok.pr-wide").evaluate((s) => s.scrollWidth <= s.clientWidth)); // opened, a long login wraps whole
     await line(414).hover();
     await line(414).locator(".pr-tick").click();
     await line(414).locator(".pr-file summary").first().click(); // reading a file draws the line anew

@@ -1909,7 +1909,7 @@ button.pr-anyway { border-color: var(--amber); color: var(--amber); }
   .pr-wide { display: inline; } .pr-all { display: none; } /* a column for each kind */
   .pr-row > *, .pr-meta > * { grid-row: 1; }
   :is(.pr-s, .pr-disc) { grid-column: 1; justify-self: start; }
-  .pr-ok.pr-wide { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-size: 12.5px; } .pr-ok .good { color: var(--accent); font-weight: 600; } .pr-chips .pr-ok { display: none; } /* its own column */
+  .pr-ok.pr-wide { grid-column: 2; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); font-size: 12.5px; } .pr-ok .good { color: var(--accent); font-weight: 600; } .pr-chips .pr-ok { display: none; } /* its own column */ .pr-row:has([aria-expanded="true"]) .pr-ok.pr-wide { white-space: normal; overflow-wrap: anywhere; } /* opened, every name reads whole */
   .pr-row .pr-name { grid-column: 3; } .prs-view .pr-sum { grid-row: 2; grid-column: 3 / 7; }
   .pr-code { grid-column: 4; } .pr-tests { grid-column: 5; } .pr-docs { grid-column: 6; }
   .pr-meta > :is(.pr-code, .pr-tests, .pr-docs):has(> b) { display: grid; grid-template-columns: 1fr 1fr; } /* + under +, − under − */

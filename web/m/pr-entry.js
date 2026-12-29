@@ -32,8 +32,8 @@ const approvals = ({ approved = {} }) => Object.entries(APPROVAL).flatMap(([olde
 });
 // In one line, at the head of what is outstanding.
 const approval = (p) => approvals(p).map((a) => a.said).join(" · ") || "No approval recorded"; // in the review export, which may lag GitHub's word
-// A row's chips as [said, tone], its approval first, on every PR the export knows (`state`): "Not approved" where none is.
-export const chips = (p) => [...!p.state ? [] : approvals(p).length ? approvals(p).map((a) => [a.said, `pr-ok ${a.tone}`]) : [["Not approved", "pr-ok"]],
+// A row's chips as [said, tone], its approval first, on every PR the export holds (`review`): "Not approved" where none is.
+export const chips = (p) => [...!p.review ? [] : approvals(p).length ? approvals(p).map((a) => [a.said, `pr-ok ${a.tone}`]) : [["Not approved", "pr-ok"]],
   ...[...(p.impact?.lines || []).flatMap((l) => WORDS[l.name]?.[l.word] || []), ...p.flags, ...p.held ? [`${p.held.kind === "later" ? "Later" : "Held"}${p.held.reason ? `: ${p.held.reason}` : ""}`] : []].map((c) => [c, TONE[c] || ""])];
 // The same in the wide list's own column: the names, or a dash.
 const approvers = (p) => approvals(p).map((a) => `<span class="${a.tone}" title="${esc(a.said)}">${esc(a.who.join(", "))}</span>`).join(", ") || "—";
@@ -116,7 +116,7 @@ export function setupPrEntries({ request, html, text, repaint, live = (paint) =>
     const { code, tests, docs, all } = p.size;
     const sum = total(p.size);
     const row = `<div class="pr-row"><span class="pr-name"><a class="muted pr-ref" href="${esc(p.url)}" target="_blank" rel="noopener noreferrer"><span class="pr-wide">${esc(p.repo.split("/")[1])}</span>#${p.number}</a> <b>${esc(p.title)}</b><button type="button" class="pr-open" data-pr-open aria-expanded="${isOpen}" aria-label="${esc(p.title)}"></button></span>${p.summary ? `<span class="pr-sum muted">${esc(p.summary)}</span>` : ""}
-      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}${p.state ? `<span class="pr-wide pr-ok">${approvers(p)}</span>` : ""}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
+      <span class="pr-meta">${own.pill || `<span class="pr-s ${TONES[p.state] ?? (p.label === "Open" ? "ok" : "")}">${esc(words[p.state] || p.label)}</span>`}${p.review ? `<span class="pr-wide pr-ok">${approvers(p)}</span>` : ""}<span class="pr-all">${sum ? lines(sum) : ""}</span><span class="pr-wide pr-code">${code || all ? lines(code || all) : ""}</span><span class="pr-wide pr-tests">${tests ? lines(tests) : ""}</span><span class="pr-wide pr-docs">${docs ? lines(docs) : ""}</span><span class="pr-wait muted"></span><span class="pr-from">${isOpen && own.acts ? "" : own.from || ""}</span></span>
       ${chips(p).length ? `<span class="pr-chips">${chips(p).map(([c, tone]) => `<span class="${tone}">${esc(c)}</span>`).join("")}</span>` : ""}${p.shots[0] ? `<span class="pr-thumb">${pair(p.shots[0]).map((side) => img(p, side, p.shots[0][0])).join("")}</span>` : ""}<span class="pr-do"></span></div>`;
     if (!isOpen) return row;
     const link = `<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.repo)}#${p.number} on GitHub</a>`;
