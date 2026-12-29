@@ -2898,7 +2898,8 @@ const keysOn = modeSwitch("key-mode", "tmuxrc-key-passthrough", (on) => {
 document.addEventListener("keydown", (e) => {
   const key = keysOn() && WIDE.matches && !document.querySelector("dialog:modal") && deskKey(e);
   if (!key) return;
-  const at = panes.findIndex((p) => p.pane_id === active) + 1, next = [...panes.slice(at), ...panes.slice(0, at)].find((p) => asks(p) && !p.ending); // the list wraps
+  const ids = renderSidebar.needs(), at = ids.indexOf(active) + 1; // the sidebar's own order and filters; the list wraps
+  const next = [...ids.slice(at), ...ids.slice(0, at)].map((id) => panes.find((p) => p.pane_id === id)).find((p) => p && asks(p) && !p.ending);
   const button = key.next ? null : key.latest ? $("tail") : $("options").children[key.answer], box = button?.getBoundingClientRect();
   if (key.next ? !next : !button?.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))) return; // hit-testing skips inert nodes too
   e.preventDefault();

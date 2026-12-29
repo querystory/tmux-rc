@@ -315,7 +315,8 @@ export function setupSidebar(ctx) {
   // Folded to the rail: every pane the list shows, in its order, each with its state's dot
   // (and, with several accounts, its account's); hovering one shows its card.
   function rail(subset, query) { // the query keeps a search's folds for when it expands
-    reconcile(root, groups(subset, query, ctx.sort()).flatMap((g) => g.panes), (p) => `rail:${p.pane_id}`, () => {
+    shown = groups(subset, query, ctx.sort());
+    reconcile(root, shown.flatMap((g) => g.panes), (p) => `rail:${p.pane_id}`, () => {
       const b = document.createElement("a");
       b.className = "sb-rail";
       b.innerHTML = '<span class="sb-logo"><img alt=""></span><span class="sb-acct"></span>';
@@ -441,6 +442,7 @@ export function setupSidebar(ctx) {
     sortBy.mark((v) => v === ctx.sort());
   }
   render.marks = marks;
+  render.needs = () => shown.find((g) => g.id === "need")?.panes.map((p) => p.pane_id) || []; // in the order listed, for the N key
   render.picker = picker; // the filter menu: app.js adds the account filter, then these
   render.group = group; // for app.js's own options, the graph's idle pick
   render.views = [by, sortBy, document.createElement("hr"), clearAll];
