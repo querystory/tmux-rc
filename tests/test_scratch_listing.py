@@ -337,7 +337,7 @@ def test_writers_finds_the_session_that_named_the_folder(tmp_path, monkeypatch):
                        "/scratch/mock+draft/x /scratch/design%20v2/",
                        "sub": '{"path":"/x/scratch/report/index.html"}',
                        "late": "/scratch/mock/ again", "long": "/scratch/mock/ passed on",
-                       "w": 'K="${TMUXRC_SCRATCH_DIR:-$HOME/My Previews}/kit"; mkdir -p $K',
+                       "w": "K=${TMUXRC_SCRATCH_DIR:-$HOME/s/scratch}/kit; mkdir -p $K",
                        "talk": "why does /scratch/kit/ say choose a pane"}.items():
         (tmp_path / f"{name}.jsonl").write_text(text)
     _entry(index, "claude", "a", tmp_path / "a.jsonl", "2026-01-01T10:00:00Z",
@@ -412,6 +412,13 @@ def test_of_sessions_naming_a_page_the_one_in_its_pane_wrote_it(tmp_path, monkey
     at["cx"] = "%9"
     scratch.maker(root, "plan", states, pane_of)
     assert json.loads((root / "plan" / "meta.json").read_text())["agent_session"] == "cx"
+    # nor does a Codex daemon's pane, whatever runs there now
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%5"})
+    (tmp_path / "w.jsonl").write_text("/scratch/map/")
+    (tmp_path / "talk.jsonl").write_text("/scratch/map/")
+    _folder(root, "map", 1767262200, {"pane": "%5"})
+    scratch.maker(root, "map", states, pane_of)
+    assert json.loads((root / "map" / "meta.json").read_text())["agent_session"] == "a"
 
 
 def test_an_empty_gallery_says_how_agents_publish_there(tmp_path):
