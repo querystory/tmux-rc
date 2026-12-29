@@ -379,7 +379,7 @@ export function regroup(data, by) {
 }
 function group(data, by) {
   // A repository named Other shares Other's bucket, kept last and once.
-  const repo = s => s.repo || s.area, key = s => by === 'repo' ? repo(s) : by === 'tool' ? (Object.hasOwn(TOOL_NAMES, s.tool) ? TOOL_NAMES[s.tool] : s.tool || 'other') : s.branch ? `${repo(s)} @ ${s.branch}` : repo(s);
+  const repo = s => s.repo || s.area || 'no folder', key = s => by === 'repo' ? repo(s) : by === 'tool' ? (Object.hasOwn(TOOL_NAMES, s.tool) ? TOOL_NAMES[s.tool] : s.tool || 'other') : s.branch ? `${repo(s)} @ ${s.branch}` : repo(s);
   const work = new Map();
   data.sessions.forEach(s => work.set(key(s), (work.get(key(s)) || 0) + s.size + 1));
   const ranked = [...work].sort((a, b) => b[1] - a[1]).map(([k]) => k).filter(k => k !== 'Other'), kept = new Set(ranked.slice(0, COLOURS.length));

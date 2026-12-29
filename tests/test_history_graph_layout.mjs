@@ -81,6 +81,9 @@ test("a repository named Other shares Other's one bucket, drawn last", async () 
   assert.equal(byRepo.areas.filter(([a]) => a === "Other").length, 1, "one Other bucket");
   assert.equal(byRepo.areas.at(-1)[0], "Other");
   assert.deepEqual(regroup({ sessions: [{ ...sessions[0], repo: "zeta", branch: "review" }], links: [] }, "worktree").areas.map(([a]) => a), ["zeta @ review"]);
+  const unnamed = regroup({ sessions: [{ ...sessions[0], area: undefined, repo: "" }], links: [] }, "repo");
+  assert.deepEqual(unnamed.areas.map(([a]) => a), ["no folder"], "a repository with no name still lays out");
+  assert.ok(Number.isFinite(layout(unnamed, 358, 1e4).H));
 });
 
 test("a malformed refresh keeps the last good chart and offers Try again", async () => {
