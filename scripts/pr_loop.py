@@ -73,8 +73,8 @@ def trusted_threads(threads):
     def known(c):
         return (c.get("authorAssociation") in TRUSTED
                 or (c.get("author") or {}).get("login") == COPILOT)
-    return [{**t, "comments": {"nodes": [c for c in nodes if known(c)]}}
-            for t in threads if (nodes := t["comments"]["nodes"]) and known(nodes[0])]
+    return [{**t, "comments": {"nodes": [c for c in t["comments"]["nodes"] if known(c)]}}
+            for t in threads if all(map(known, t["start"]["nodes"]))]
 
 
 def pending_threads(threads, handled):
@@ -356,7 +356,8 @@ def gh_json(*args):
 THREADS_Q = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(
 number:$n){headRefOid headRefName state isDraft mergeable isCrossRepository
 reviews(last:50){nodes{author{login} commit{oid}}}
-reviewThreads(first:100){nodes{id isResolved path line comments(last:50){nodes{
+reviewThreads(first:100){nodes{id isResolved path line
+start:comments(first:1){nodes{author{login} authorAssociation}} comments(last:50){nodes{
 databaseId author{login} authorAssociation body diffHunk}}}}}}}"""
 RESOLVE_Q = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"
 
