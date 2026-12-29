@@ -47,7 +47,8 @@ where a send leaves the daemon:
 
 - one pane per user request; a send to a second pane in the same request is refused
   with a reason the model can say aloud, which tells the user it goes to one window per
-  request and to say the next one as its own request. "Request" needs a real identity:
+  request and, when the user did ask for that send, to ask one yes-or-no question naming
+  what it would send there, so they need not repeat it. "Request" needs a real identity:
   in GPT-Live a backend completion is not a spoken turn, and a tool result can start
   another completion for the same request, so the count is keyed to the delegation. The
   other providers keep no order between the user's transcript and the model's tool calls,
@@ -55,54 +56,48 @@ where a send leaves the daemon:
   ended or was talked over, not at every transcript fragment. A response that called a
   tool does not end the turn: its result starts a continuation of the same request, which
   keeps that request's one pane;
-- a send to a window idle for more than about an hour, not on the user's screen and not
-  reached earlier in this session, is refused once with its idle age and a reason that
-  sends the model to ask the user. Every call to that window stays refused until the user
-  next speaks, so an Enter queued behind the refused text cannot act alone; after they
-  speak, the next send there goes through. An agent parked on a question is waiting, not
-  idle, and passes;
 - the bare-"yes" rule moves into the shared prompt, so voice and text say the same thing;
 - a fleet question is answered from the pane list when the list holds the evidence, and
   says what it does not know otherwise (the list carries each pane's associations, not a
   complete account of the user's PRs); no relay asks an agent to contact other panes;
-- a relay labelled as the user's must carry the user's words: at least 80% of the words
-  before any closing "(assistant's note: ...)" must be in what they said, and a relay
-  with none of their words, a note alone, counts as not theirs. Words not transcribed yet
-  get a moment to arrive. The refusal hands back the end of what the user said, so a
-  retry has their words to send, or asks them to say it again. A question the assistant
-  puts to an agent in its own words goes under its own label ("From the assistant").
-  The check runs before anything is shown or sent. Relabelling alone is not enough: a
-  paraphrase can drop a condition the user stated, whatever its label says;
+- a voice relay carries only the user's words: it goes under "From the user", at least
+  80% of its words must appear in what they said in the same order (their longest common
+  subsequence), and nothing of the model's own rides with them, neither a note nor a
+  label of its own ("From the assistant" once carried the voice's own requests to agents).
+  Words not transcribed yet get a moment to arrive; a label or note of the model's is
+  refused at once. The refusal hands back the end of what the user said, and tells the
+  model that words meant for it are answered, not sent. The check runs before anything
+  is shown or sent. The prompt asks for more than the check can see, the user's words
+  whole and in order with nothing added, since a paraphrase can drop a condition the user
+  stated;
 - every refusal, hold or cancel puts a one-line note on the phone ("Not sent to docs:
   one window per request"), because the voice may not say so: GPT-Live's stays quiet
   while its backend retries.
 
 **Why voice has no approval card.** Text mode shows every send as a card and lets the
-next typed message supersede it. The same card cannot hold a voice send for a stale
-window or an unverified relay, for two reasons. A spoken "yes, send it" is not a tap: the
-voice model hands it off as a new request, which supersedes the very card it answers,
+next typed message supersede it. The same card cannot hold an unverified voice relay,
+for two reasons. A spoken "yes, send it" is not a tap: the voice model hands it off as a new request, which supersedes the very card it answers,
 and the backend then sees a bare yes with nothing pending, so voice could never approve
 the card and every attempt would start the loop again. And on Gemini and the other
 providers behind the seam, the receiver would wait on the card inside its event loop, so
 audio, transcripts and the next turn would stop until someone tapped. So voice confirms
-by voice: the gate refuses, the model asks aloud, and the user's answer is the next
-request, which goes through. The seam answers tool calls off its event loop, in order,
+by voice: a gate refuses and says why, and the model asks aloud or retries as that
+reason directs. The seam answers tool calls off its event loop, in order,
 so no slow call stalls the conversation either. Text keeps its card and its supersede,
 and none of these voice gates.
 
 **Fit with the rule that the model owns meaning.** This is the reason (a) is safe to ship
-first. Every check is plumbing or an evidence gate: counting targets per request, reading
-a window's idle age, matching a label's words against a transcript. None judges what the
-user meant, and whether the user's words keep their meaning stays the model's call. The
+first. Every check is plumbing or an evidence gate: counting targets per request,
+matching a label's words against a transcript. None judges what the user meant, and whether the user's words keep their meaning stays the model's call. The
 two that are about meaning (what a bare yes answers, when to relay a question) go in the
 prompt, where the model owns them. The only new UI is the note row, which the phone
 already draws.
 
-**Latency:** none added on the common path; a stale-window send waits for a spoken yes,
-which is the point. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
+**Latency:** none added. **Cost:** none. **Failure mode:** a gate refuses a send the user wanted; the
 model says why and the user names the pane. That is recoverable; a misplaced instruction
-in a live agent is not. **What it leaves open:** the backend can still pick the wrong
-fresh pane, and it still cannot run a multi-step dispatch (open a window, start an agent,
+in a live agent is not. **What it leaves open:** which window fits, stale or fresh, is the
+backend's judgement from idle ages and context, and it can still pick the wrong one;
+and it still cannot run a multi-step dispatch (open a window, start an agent,
 hand off). The fan-out rule is a prompt rule on both ends, which mitigates rather than
 prevents: a receiving agent can still call tmux itself, outside any daemon gate.
 Preventing that needs agent-to-agent sends mediated and tied to the originating
@@ -234,7 +229,7 @@ already ask for, because a send into a live agent cannot be undone:
 
 | | Latency added to a send | Cost | When it breaks | Model owns meaning? | Reuses |
 |---|---|---|---|---|---|
-| (a) Gates | none; a spoken yes for stale windows | none | refuses a wanted send; user names the pane | yes, gates are evidence only | note rows, shared prompt |
+| (a) Gates | none | none | refuses a wanted send; user names the pane | yes, gates are evidence only | note rows, shared prompt |
 | (b) Verifier | a few seconds | small | API down: ask the user | splits meaning across two models | provider seam |
 | (c) Controller | tens of seconds | an agent turn per request | busy or wedged controller: nothing happens | yes | coordinator pattern, control-session design |
 | (d) Hybrid | none for answers; controller time for actions | agent turns for actions only | fast-path requests fall back to (a); the rest ask | yes | all of the above |
@@ -242,7 +237,8 @@ already ask for, because a send into a live agent cannot be undone:
 
 ## Recommendation
 
-Ship (a) now: it addresses all four causes, adds no latency, and fits the meaning rule
+Ship (a) now: it addresses fan-out, the bare yes and the dropped condition,
+leaves the stale target to the model, adds no latency, and fits the meaning rule
 without exceptions. Measure it with the conversation-replay suite, built from invented
 conversations with the same shapes as these failures.
 
@@ -278,7 +274,5 @@ step 2 if a controller turn proves too slow for a voice conversation.
 
 - How the controller's result reaches the voice session before conversation threads
   exist: a watcher event on the controller pane's next idle summary may be enough.
-- Whether "idle for about an hour" is the right staleness line, or whether it should be
-  the pane's last activity relative to the conversation's start.
 - How the replay suite scores a hand-off to the controller, whose outcome is not a single
   send.

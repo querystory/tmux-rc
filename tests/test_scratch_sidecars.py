@@ -334,8 +334,10 @@ def test_a_failed_shot_still_gets_a_description(tmp_path, monkeypatch):
     said = []
     monkeypatch.setattr(S, "shoot", lambda *_: 1 / 0)
     monkeypatch.setattr(S, "describe", lambda *a: said.append(a[2]) or "Said.")
+    monkeypatch.setattr(S, "browser", lambda: "/bundled/shell")
     _page(tmp_path)
-    _work(tmp_path)
+    _work(tmp_path, describe=False)  # the gallery drawn ahead: a shot alone
+    _work(tmp_path)  # a visit still asks for the description
     assert said == ["T"]
 
 

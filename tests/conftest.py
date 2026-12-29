@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 from shlex import quote
@@ -196,3 +197,13 @@ def _no_enter_settle(monkeypatch):
     tmux.clear_metadata_cache()
     # No picker is open: a typed message goes (test_push tests the hold itself).
     monkeypatch.setattr(push, "typed_held", lambda watcher, pane_id: None)
+
+
+@pytest.fixture
+def utc(monkeypatch):
+    """The local clock set to UTC, for times written with the local offset."""
+    monkeypatch.setenv("TZ", "UTC")
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
