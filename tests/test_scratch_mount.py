@@ -65,7 +65,11 @@ print(int(c.get("/scratch/sub/x%20v2.html?a=1", headers=doc).headers.get("locati
           and all(c.get(p, headers=doc).status_code == 200 for p in (
               "/scratch/sub/?bare=", "/scratch/sub/?download=1", "/scratch/",
               "/scratch/mock.html", "/scratch/notes.md?raw"))
-          and c.get("/scratch/sub/").status_code == 200))
+          and c.get("/scratch/sub/").status_code == 200
+          # a peer's page too (peers.py serves it), but not its gallery
+          and c.get("/scratch/.peer/lab/x/", headers=doc).headers.get("location")
+          == "/m?scratch=.peer%2Flab%2Fx%2F"
+          and c.get("/scratch/.peer/lab/", headers=doc).status_code != 303))
 if not server._scratch_dir:
     sys.exit()
 # Archive: gone from the gallery, still served at its old link and at the archive's; a

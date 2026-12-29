@@ -1070,13 +1070,13 @@ function paintPublish(pub = viewerPub) {
   link.classList.toggle("failed", !!failed);
   html(link, licon(failed ? "alert" : "copy"));
 }
-async function viewerPublish(action, folder = viewedFolder()) {
+async function viewerPublish(action, folder = viewedFolder(), machine = viewedMachine()) {
   publishing = `${action}ing`; paintPublish();
-  try { await scratchAct(action, [folder], viewedMachine()); } finally { publishing = ""; paintPublish(); checkUpdate(); }
+  try { await scratchAct(action, [folder], machine); } finally { publishing = ""; paintPublish(); checkUpdate(); }
 }
 $("viewer-publish").onclick = () => viewerPublish(viewerPub.publish ? "unpublish" : "publish");
 $("viewer-link").onclick = () => viewerPub.publish_failed // the folder shown now, not one opened before the tap
-  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", viewerPublish.bind(null, "publish", viewedFolder())])
+  ? notice(`Publish failed: ${viewerPub.publish_failed}`, 0, ["Publish again", viewerPublish.bind(null, "publish", viewedFolder(), viewedMachine())])
   : copyHere($("viewer-link"), viewerPub.publish, "copy");
 $("viewer-reload").onclick = reloadViewer;
 $("viewer-auto").onchange = () => {

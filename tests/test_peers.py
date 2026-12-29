@@ -191,7 +191,9 @@ def test_a_peers_scratch_is_served_from_it():
     lab = fleet_with(peer).peers["lab"]
     lab.state = {**STATE, "scratch_url": "https://lab.example/scratch"}
     assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "https://lab.example/scratch/"
-    # Its own URL when it names none, never the credentials in it.
+    # Its own URL when it names none or one that does not parse, never the credentials in it.
+    lab.state = {**STATE, "scratch_url": "https://lab.example:port/scratch"}
+    assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "http://lab.test:18030/scratch/"
     assert peers.Fleet(peers.parse("lab=https://u:pw@lab.example")).machines("hub")[1][
         "scratch"] == "https://lab.example/scratch/"
 
