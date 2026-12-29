@@ -267,7 +267,7 @@ def public_url(url: object) -> str | None:
     none, or one that is not a whole http(s) address."""
     try:
         u = httpx.URL(url)
-    except (httpx.InvalidURL, TypeError):  # a peer's state is its own to get wrong
+    except (httpx.InvalidURL, ValueError, TypeError):  # a peer's state is its own to get wrong
         return None
     if u.scheme not in ("http", "https") or not u.host or "?" in url or "#" in url:
         return None
