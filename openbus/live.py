@@ -1725,13 +1725,13 @@ async def _resume_locked(sid: str, watcher, rec: dict, websocket, *, near: str =
             return {"status": "rejected", "reason": refusal(entry, alone=True)}
         rec["pane_id"] = pane
         labels = _labels(watcher)
-        if pane not in labels:
-            watcher.request_reparse(pane)  # publish it before the model types there
+        if pane not in labels:  # just opened, by hand say: held as starting before it shows
             pid = await asyncio.to_thread(tmux.pane_pid, pane)
-            if pid and sid not in starting:  # just opened, by hand say
+            if pid and sid not in starting:
                 starting[sid] = up = asyncio.Event()
                 launches[sid] += 1
                 _background(asyncio.create_task(_settle(sid, up, watcher, pane, pid)))
+            watcher.request_reparse(pane)  # publish it before the model types there
         return {"status": "already_running", "pane_id": pane, "pane": labels.get(pane, pane)}
 
     if why := refusal(entry, alone=True) or (still and await asyncio.to_thread(still)):

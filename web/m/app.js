@@ -1179,17 +1179,19 @@ const paintMove = headerPicker($("viewer-move"));
 $("viewer-move-picker").ontoggle = (e) => e.target.querySelector(":checked")?.scrollIntoView({ block: "nearest" });
 const paneWhere = (p) => { const name = paneName(p); return name.startsWith(`${p.session}:`) ? name : `${p.session}:${name}`; };
 // Only binding PUTs queue on moveSave: a lookup or Resume never holds up a pick behind it.
-async function moveTo(ask, failure, queued) {
+async function moveTo(ask, failure, queued, keep = "") {
   const out = $("viewer-out").href, folder = encodeURIComponent(viewerTo.folder), send = () => ask(folder);
   const move = moving = queued ? (moveSave = moveSave.catch(() => {}).then(send)) : send();
   paintViewerForm();
   let failed; const to = await move.catch((e) => { failed = e; });
   // A later pick, another visit, or the page navigated (a page in progress reloading is the same visit: viewerFrame).
   if (moving !== move || !viewer.open || $("viewer-out").href !== out || viewer.querySelector("iframe")?.loads > 1) return;
-  moving = null; text($("viewer-status"), to ? "" : `${failure}: ${failed.detail || failed.message}`);
-  if (to) useMaker({ ...viewerTo, ...to }); else paintViewerForm();
-  if (!to && queued && viewerTo.waking) moveTo((f) => makerOf(f), "Could not check where this page goes"); // a failed pick dropped the wait for a starting agent: again
-  return to;
+  moving = null;
+  if (to) { useMaker({ ...viewerTo, ...to }); if (keep) text($("viewer-status"), keep); return to; }
+  const said = `${failure}: ${failed.detail || failed.message}`;
+  text($("viewer-status"), said); paintViewerForm();
+  // A failed pick dropped what it replaced (Resume, or the wait for a starting agent): look again, keeping why it failed.
+  if (queued) moveTo((f) => makerOf(f), "Could not check where this page goes", false, said);
 }
 $("viewer-move").onchange = () => {
   const p = panes.find((q) => viewerKey(q) === $("viewer-move").value);

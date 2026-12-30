@@ -254,7 +254,8 @@ print(tap("made").json()["waking"])  # at once: GET .../pane then says where it 
 r = to("made")
 print(r["pane"], r["birth"], r["session"])
 print(tap("made").json()["waking"], len(opened))  # a second tap
-for name, s in (("lost", "s2"), ("anon", ""), ("lost", "s1")):  # s1: not the one it names now
+for name, s in (("lost", "s2"), ("anon", ""), ("lost", "s1"), ("old", "s3")):  # s1: not
+    # the one it names now; old: archived, a stale Resume button's tap
     print(tap(name, s).json()["detail"].replace(" ", "-"))
 # Resume's own pane, where agent-history's scan can't see it running, is still the page's,
 # as long as the account it was opened on says it shows this conversation (not after /new).
@@ -355,7 +356,8 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
         "this-page-has-changed-since-it-was-opened:-open-it-again", "0",
         "True", "%40", "77", "None", "True", "1",
         "session-directory-is-gone", "no-conversation-was-recorded-for-this-page",
-        "this-page-has-changed-since-it-was-opened:-open-it-again", "None", "None", "%40", "None",
+        "this-page-has-changed-since-it-was-opened:-open-it-again",
+        "no-conversation-was-recorded-for-this-page", "None", "None", "%40", "None",
         "True", "%40", "True", "None", "True", "True", "%40", "%40", "%40", "True", "%41"]
     # Single-pane mode shows no new window: Resume is neither offered nor run.
     single = RESUME.partition('print(tap("made")')[0] + 'print(tap("made").status_code)'
