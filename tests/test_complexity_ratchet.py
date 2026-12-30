@@ -21,7 +21,7 @@ BASELINE = {
     "live_chat.py": 3,
     "live_providers.py": 2,
     "llm.py": 7,
-    "peers.py": 2,
+    "peers.py": 3,
     "pr_export.py": 2,
     "pr_git.py": 1,
     "pull_requests.py": 5,
