@@ -49,7 +49,7 @@ def test_non_ascii_chunks_bounded_by_bytes(calls):
 ])
 def test_small_literal_one_call(calls, text, typed):
     T.send_keys("%1", text, enter=False)
-    assert calls == [["send-keys", "-t", "%1", "-l", typed]]
+    assert calls == [["send-keys", "-t", "%1", "-l", "--", typed]]
 
 
 def test_empty_literal_still_sends(calls):
@@ -80,4 +80,4 @@ def test_concurrent_sends_do_not_interleave(monkeypatch):
 
 def test_key_names_never_chunk(calls):
     T.send_keys("%1", "C-c", enter=False, literal=False)
-    assert calls == [["send-keys", "-t", "%1", "C-c"]]
+    assert calls == [["send-keys", "-t", "%1", "--", "C-c"]]

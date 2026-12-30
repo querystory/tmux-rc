@@ -671,10 +671,11 @@ def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_s
     assert approved(world.look()[1]) == {"bo": None, "cy": None}
     clones.stale = dict
     real = pr_git.git  # its history can't be read: cy's old approval is no more current for that
-    monkeypatch.setattr(pr_git, "git",
-                        lambda at, *a, **k: None if a[0] == "log" else real(at, *a, **k))
-    clones._facts.clear()
-    assert approved(world.look()[1]) == {"bo": None, "cy": None}
+    for unread in ("log", "rev-list"):
+        monkeypatch.setattr(pr_git, "git", lambda at, *a, unread=unread, **k:
+                            None if a[0] == unread else real(at, *a, **k))
+        clones._facts.clear()
+        assert approved(world.look()[1]) == {"bo": None, "cy": None}
     monkeypatch.setattr(pr_git, "git",  # read again once it can be, a while on, and only it
                         lambda at, *a, **k: None if a[0] == "merge-tree" else real(at, *a, **k))
     assert approved(world.look()[1]) == {"bo": None, "cy": None}

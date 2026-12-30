@@ -927,7 +927,7 @@ const paintUsage = steady(() => {
     const p = (a.dirs || []).map(accounts.profile).find((p) => p?.signed_in);
     return { ...a, acct: p, chip: p ? accounts.chip(p, providerLogo(a.provider, true)) : accounts.profiled(a.provider) ? "" : bareChip({ ...a, family: null }) }; // the view adds the quota
   }).filter((a) => a.acct || !accounts.profiled(a.provider) || !accounts.list().length); // a removed account drops out, as in accounts.usage()
-  renderUsageView(cardView("Plan usage", usageView), list, { refetch: () => refreshCached(true), icon: licon("filter", 16) });
+  renderUsageView(cardView("Plan usage", usageView), list, { refetch: () => refreshCached(true), request, icon: licon("filter", 16) });
 });
 const usageView = document.createElement("section");
 usageView.className = "atlas-panel usage-view";
