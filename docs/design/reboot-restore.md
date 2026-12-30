@@ -180,7 +180,11 @@ every successful `list-panes`, whatever the classifier made of the screens. Fift
 kilobytes; the cost is one small update a minute.
 
 **Retention.** When a server dies its row stays as the restore candidate, stamped with
-when it was last seen. Every unconsumed one is a restore candidate (below); every row,
+when it was last seen. Every unconsumed one is a restore candidate (below), unless it holds
+no sessions: a server kept up only by another tool's hidden sessions (tmux-ide's) records an
+empty workspace, so sessions the user closed are not offered back. Restore looks past an
+empty unhandled one to an older loss, but stops at the first restored or dismissed one, as it
+always has. Every row,
 consumed or not, is dropped after 30 days (except one an unfinished restore run still
 reads, which waits for the run), enough to get back from a long weekend. Unlike inventory intervals
 they are not kept forever, because nobody restores a month-old layout. A new server

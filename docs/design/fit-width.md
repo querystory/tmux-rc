@@ -29,6 +29,9 @@ is attached to any of those sessions, fitting just happens, by the browser's def
 for a choice made for that pane in its ⋯ menu (Width, Tall or Off), which overrides the
 default. Both are remembered per browser, because they describe the viewer's habits; a
 pane's choice is keyed by the pane's incarnation, so a recycled pane id doesn't inherit it.
+A client attached with `ignore-size` (`attach -r` implies it) does not count. It has told
+tmux not to size the window by it, which tools such as tmux-ide do for their background
+mirrors and viewers, and tmux already lets any other client resize the window under it.
 
 **Tall, for apps that keep no history.** Fitting the width is enough for a shell or an
 inline agent such as Codex: they write their output into tmux's history, which the view

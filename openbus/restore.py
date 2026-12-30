@@ -114,7 +114,8 @@ class Recorder:
         by_pane = {s.get("pane_id"): s for s in states}
         sessions: dict[str, dict] = {}
         windows: dict[str, dict] = {}
-        rows = tmux.rows("list-panes", _PANES)
+        rows = [r for r in tmux.rows("list-panes", _PANES)  # another tool rebuilds its own
+                if not r[0].startswith(tmux.INTERNAL_SESSION_PREFIX)]
         pids = {r[10]: r[13] for r in rows}
         # The title the agent set, never a name the user gave the pane (Pane.display_title).
         titles = {r[10]: "\t".join(r[16:]) for r in rows}
@@ -303,7 +304,8 @@ def _session_accounts(session: str) -> dict[str, str | None]:
 
 def candidate(history) -> dict | None:
     """The newest dead server's snapshot, unless already restored or dismissed. Live
-    servers are skipped, so a replacement server can't hide the one that died; consumed
+    servers are skipped, so a replacement server can't hide the one that died, and so are
+    empty unhandled ones (another tool's sessions alone, such as tmux-ide's); consumed
     ones are not, so an older loss never surfaces once the newest has been handled."""
     with history.connect() as db:
         rows = db.execute("SELECT server, last_seen, payload, consumed FROM layout_snapshots "
@@ -311,7 +313,15 @@ def candidate(history) -> dict | None:
     for server, last_seen, payload, consumed in rows:
         if alive(server):
             continue
-        return None if consumed else {"server": server, "died_at": last_seen, **json.loads(payload)}
+        if consumed:
+            return None
+        found = json.loads(payload)  # one saved before tmux-ide's sessions were left out too
+        found["sessions"] = [s for s in found["sessions"]
+                             if not s["name"].startswith(tmux.INTERNAL_SESSION_PREFIX)]
+        kept = {w["id"] for s in found["sessions"] for w in s["windows"]}
+        found["windows"] = {k: w for k, w in found["windows"].items() if k in kept}
+        if found["sessions"]:  # else it held nothing of the user's (another tool's only)
+            return {"server": server, "died_at": last_seen, **found}
     return None
 
 

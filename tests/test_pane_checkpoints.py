@@ -54,6 +54,16 @@ def daemon(monkeypatch, db, *, screen=SCREEN, pid="101", now=10_000.0, activity=
     return w, calls
 
 
+def test_a_server_left_with_only_another_tools_sessions_records_it_empty(monkeypatch,
+                                                                         tmp_path):
+    w, _ = daemon(monkeypatch, tmp_path / "h.db")
+    ticks = []
+    monkeypatch.setattr(w, "_recorder", type("Recorder", (), {"tick": ticks.append})())
+    monkeypatch.setattr(W.tmux, "list_panes", list)  # tmux-ide's, filtered out
+    w._tick()
+    assert ticks == [[]]  # the closed workspace is replaced, not left to be offered
+
+
 def card(w):
     (s,) = w.states
     return {k: s.get(k) for k in ("headline", "activity", "last_activity_at", "state_since",
