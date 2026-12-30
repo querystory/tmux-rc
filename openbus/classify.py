@@ -1549,9 +1549,11 @@ def classify(  # noqa: PLR0913
     offers, stale = result.pop("offers", None), False
     if result.get("tool") == "claude" and isinstance(offers, list) and offers:
         # An older turn's reply ("Build B") offers nothing now, before the cap takes a slot.
-        since = _since_last_turn(_ask_view(text))
-        offers = [o for o in offers if screen_offers([o], since)]
-        stale = not offers
+        view = _ask_view(text)
+        *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
+        offers, old = [o for o in offers if screen_offers([o], _since_last_turn(view))], offers
+        # Every one on screen above the input box (no draft), in an older turn.
+        stale = not offers and bool(screen_offers(old, view[:box.start()] if box else view))
     offers = screen_offers(offers, text)
     ran = _ran(offers, text) if result.get("tool") == "claude" else []
     if ((ran == offers and ran) or (stale and not offers)) and not result.get("question") and (
