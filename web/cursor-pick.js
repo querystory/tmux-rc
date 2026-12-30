@@ -122,7 +122,8 @@ async function waitForFrame(io, after, changed) {
 // MOVE, VERIFY, THEN SELECT — returns true only once the row is committed, null when the
 // select was delivered and the screen did not change.
 //
-// The anchor (question.selected) comes from a frame that is already stale by the time a
+// The anchor (`anchor(q)`: the marker row classify read, else the model's `selected`)
+// comes from a frame that is already stale by the time a
 // tap arrives, so each pass re-reads the screen instead of firing move+move+Enter in one
 // burst. That burst would be faster and would silently pick the wrong session whenever
 // the anchor had moved, which is the same class of bug in a new costume.
@@ -160,8 +161,13 @@ function bindings(q) {
 // for the parse.
 function after(q, sent, step) {
   if (!sent?.picker) return null;
-  return { ...q, picker: sent.picker, selected: q.selected + (sent.picker === q.picker ? 0 : step) };
+  const selected = anchor(q) + (sent.picker === q.picker ? 0 : step);
+  return { ...q, picker: sent.picker, pointed: undefined, selected };
 }
+
+// Where the highlight is: the marker row's number where classify read one (a numbered
+// picker), else the model's reading.
+const anchor = (q) => q.pointed ?? q.selected;
 
 // A delivered select: true, or null where /send read the very screen it went to back
 // (the widget ignored it, which the user is told and nothing retries).
@@ -213,8 +219,8 @@ async function walk(io, targetText, targetIndex) {
     // the end of the list all arrive as numbers and all make the walk step a wrong
     // distance in a confident direction. Anything that isn't a real row is the
     // unknown-anchor case, which already has an honest answer below.
-    const at = Number.isInteger(q.selected) && q.selected >= 0 && q.selected < q.options.length
-      ? q.selected
+    const at = Number.isInteger(anchor(q)) && anchor(q) >= 0 && anchor(q) < q.options.length
+      ? anchor(q)
       : null;
     if (want < 0) return false; // gone, or two rows wear the title and neither is "the" one
     if (at === null) return false; // no trustworthy anchor — walking blind picks a row
@@ -251,7 +257,7 @@ async function walk(io, targetText, targetIndex) {
     // A reparse can also list the rows anew (the model adding or dropping a group header),
     // which can renumber the moved highlight back onto the old index: that is a new
     // reading too, and the next pass finds the row by its text.
-    const moved = (f) => f.selected !== at || !sameRows(rows, f.options);
+    const moved = (f) => anchor(f) !== at || !sameRows(rows, f.options);
     if (!(await waitForFrame(io, before, moved))) return false;
   }
   return false;
@@ -292,7 +298,7 @@ export async function pickCursorRow(io, targetText, targetIndex) {
 async function pick(io, targetText, targetIndex) {
   const first = picker(io), sole = first ? soleIndex(first.options, targetText) : -1;
   const far = sole >= 0 && bindings(first).search && typable(targetText)
-    && !(Math.abs(sole - first.selected) <= NEAR);
+    && !(Math.abs(sole - anchor(first)) <= NEAR);
   // Each walk's answer stands unless it is false: null, an ignored select, is final too.
   const walked = !far && await walk(io, targetText, targetIndex);
   if (walked !== false) return walked;
@@ -318,7 +324,7 @@ async function pick(io, targetText, targetIndex) {
   // Typing into the search box changes the LIST, and usually the highlight with it —
   // either is proof the filter took. Neither changing means the box did not filter, which
   // is the one thing this fallback assumed and must not commit on.
-  const was = q.options, wasAt = q.selected;
+  const was = q.options, wasAt = anchor(q);
   const typed = await io.sendText(targetText, q);
   // Refused unsent: walk from the frame the refusal's reparse brings instead.
   if (typed === STALE && await waitForFrame(io, before, () => true)) {
@@ -326,7 +332,7 @@ async function pick(io, targetText, targetIndex) {
     if (again !== false) return again;
   }
   const filtered = typed && typed !== STALE
-    && await waitForFrame(io, before, (f) => !sameRows(was, f.options) || f.selected !== wasAt);
+    && await waitForFrame(io, before, (f) => !sameRows(was, f.options) || anchor(f) !== wasAt);
   // Re-walk the filtered list rather than trusting the filter to have landed on the row.
   // -1, not 0: the filter renumbered everything, so the tapped index is spent and no index
   // we pass here means anything. An index that can never match says that plainly and sends
