@@ -73,7 +73,7 @@ if not server._scratch_dir:
 # name that is a path is refused whole; Delete empties the archive, then the link 404s.
 act = lambda action, *names: c.post("/api/scratch", json={"action": action, "names": names})
 root = server.Path(server._scratch_dir)
-tag = lambda: server.scratch.tag(server.scratch.listing(root))
+tag = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]  # as it asks
 before = tag()
 print(int(act("archive", "viewed").json() == {"done": ["viewed"]}))
 print(int('data-name="viewed"' not in c.get("/scratch/").text
@@ -177,6 +177,33 @@ server.app.state.watcher.states = [{"pane_id": "%1"}]
 (rev.parent / "mine" / "meta.json").write_text('{"title": "Mine", "pane": "%1"}')
 links = [p["href"] for p in c.get("/api/panes/%251/scratch").json()]
 print(starting, ask(), int(links == ["mine/"]), c.get("/api/panes/%259/scratch").status_code)
+# A thumbnail asked for by its version is kept for good by the browser alone, still
+# sandboxed; its bare name or another version is not
+(root / "sub" / "thumb.webp").write_bytes(b"RIFF")
+v = os.stat(root / "sub" / "thumb.webp").st_mtime
+kept = lambda u: c.get(u).headers["cache-control"] == "private, max-age=31536000, immutable"
+print(int(kept(f"/scratch/sub/thumb.webp?v={v}") and not kept("/scratch/sub/thumb.webp")
+          and not kept("/scratch/sub/thumb.webp?v=1") and f"sub/thumb.webp?v={v}" in
+          c.get("/scratch/").text
+          and c.get(f"/scratch/sub/thumb.webp?v={v}").headers["content-security-policy"] == csp))
+# Watched, the gallery is drawn once per change in what it shows, never by a visit: a page's
+# date alone is drawn and reloads an open copy. Drawn ahead, it asks for thumbnails alone;
+# a visit asks for descriptions (the model), as before.
+server.app.state.scratch_index = SimpleNamespace(root=root, active=True, listing=lambda **k:
+                                                 server.scratch.listing(root, **k))
+drawn, draw, asks = [], server.scratch.page, []
+server.scratch.page = lambda *a, **k: drawn.append(1) or draw(*a, **k)
+server.app.state.watcher.use_llm = True
+server.scratch_sidecars.queue = lambda _r, _w, _l, describe=True, then=None: asks.append(describe)
+server._gallery.pop("key")
+server._redraw()
+n, was = len(drawn), tag()
+server._redraw()
+(root / "sub" / "meta.json").write_text('{"created": "2020-01-02T00:00:00Z"}')
+quiet = len(drawn) == n and 'data-t="1577923200"' not in c.get("/scratch/").text
+server._redraw()
+print(int(quiet and len(drawn) == n + 1 and 'data-t="1577923200"' in c.get("/scratch/").text
+          and c.get(f"/scratch/?seen={was}").status_code == 200 and asks[:2] == [False, True]))
 """
 
 
@@ -337,7 +364,8 @@ def test_resume_reopens_the_makers_conversation_and_the_page_follows_it(tmp_path
 
 
 def _probe(env, tmp_path, probe=PROBE, read=int):
-    env = {**os.environ, "AGENT_HISTORY_DIR": "/nonexistent", **env}  # no real transcripts
+    env = {**os.environ, "AGENT_HISTORY_DIR": "/nonexistent",  # no real transcripts
+           "XDG_STATE_HOME": str(tmp_path / "state"), **env}  # nor the dev's saved gallery
     out = subprocess.run([sys.executable, "-c", probe, str(tmp_path / "state" / "h.db")],
                          stdout=subprocess.PIPE, text=True, check=True, env=env,
                          timeout=60).stdout
@@ -375,7 +403,42 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
         1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
-        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200]
+        1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1]
+
+
+RESTART = """
+import os
+from fastapi.testclient import TestClient
+from types import SimpleNamespace
+from openbus import server
+server.app.state.watcher = SimpleNamespace(states=[], pane_birth=lambda _: None,
+                                           booted=lambda: True)
+server.accounts.report = lambda *_: {"profiles": []}
+server.scratch_sidecars.queue = lambda *_a, **_k: None
+server.tmux.server_uid = lambda **_: os.environ["TMUX_UID"]  # never this machine's tmux
+c = TestClient(server.app)
+seen = lambda: server.re.search(r"seen=(-?[0-9]+)&", c.get("/scratch/").text)[1]
+was, first = seen(), c.get("/scratch/").text
+server._redraw()  # the keeper's first draw
+print(int("Saved" in first), int("Fresh" in c.get("/scratch/").text),
+      int(c.get(f"/scratch/?seen={was}").status_code == 200))  # a pixel: reload
+"""
+
+
+def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
+    # The first visit after a restart gets the page last drawn at once; the keeper's first
+    # draw replaces it and an open copy reloads. Under another tmux server (its pane ids
+    # name other panes) or with scratch elsewhere, it is drawn on the visit instead.
+    page = tmp_path / "scratch" / "page"
+    page.mkdir(parents=True)
+    env = {"TMUXRC_SCRATCH_DIR": str(page.parent), "TMUXRC_SCRATCH_PUBLISH": "",
+           "TMUX_UID": "boot:1"}
+    for title, at, want in (("Saved", env, [1, 0, 0]),  # nothing saved: drawn on the visit
+                            ("Fresh", env, [1, 1, 1]),  # "Saved" served, then drawn
+                            ("Again", {**env, "TMUX_UID": "boot:2"}, [0, 0, 0]),
+                            ("Other", {**env, "TMUXRC_SCRATCH_DIR": str(page)}, [0, 0, 0])):
+        (page / "index.html").write_text(f"<title>{title}</title>")
+        assert _probe(at, tmp_path, RESTART) == want
 
 
 def test_scratch_is_off_unless_configured(tmp_path):
