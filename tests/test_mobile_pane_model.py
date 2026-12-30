@@ -520,8 +520,10 @@ const functions = functionNames.map((name) => {
   assert.ok(match, `Could not extract ${name} from app.js`);
   return match[0];
 });
-const consts = ["KEPT", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "paneGone",
-  "holdsPage", "holdsDraft", "GONE"];
+const consts = [
+  "KEPT", "inFlight", "online", "paneUrl", "post", "text", "machineOf", "peerOf", "paneGone",
+  "holdsPage", "holdsDraft", "GONE", "sending", "same", "sentTo", "warn",
+];
 for (const name of consts) {
   const match = source.match(new RegExp(`^const ${name} = .+$`, "m"));
   assert.ok(match, `Could not extract ${name} from app.js`);
@@ -581,7 +583,7 @@ function app({
     keys: { querySelectorAll: () => keyButtons },
     app: { classList: { contains: (name) => name === "online" } },
   };
-  const requests = [], notices = [], navigations = [], holds = [], settlements = [];
+  const requests = [], notices = [], actions = [], navigations = [], holds = [], settlements = [];
   const request = async (url, { method = "GET", body } = {}) => {
     requests.push({ url, method, body });
     if (status !== 200) throw Object.assign(new Error(`Request failed (${status})`), { status });
@@ -590,12 +592,13 @@ function app({
   const context = {
     ...paneBindings, active, panes, launched, booted: true, machines: [],
     STALE, UNTAKEN, inputQueue,
-    sending: false, block, sendBlock, draftForm, tooManyFiles,
+    block, sendBlock, draftForm, tooManyFiles, warnedTo: null,
     $: (id) => nodes[id], draft: () => draft, FormData,
     paneInput: { run: (_id, send) => send() },
     viewerDrafts: new Map(), renderSidebar: { drafts: new Map() },
     request,
-    notice: (value) => notices.push(value), render: () => context.updateComposer(),
+    notice: (value, _ms, action) => { notices.push(value); actions.push(action); },
+    render: () => context.updateComposer(),
     location: { hash: "#pane=%257" }, ending: new Map(),
     navigate: (id, view, options) => navigations.push([id, view, { ...options }]),
     isAnswered: () => false, questionKey: (question) => question.prompt,
@@ -606,7 +609,9 @@ function app({
     startState: () => {},
   };
   runInNewContext(`${functions.join("\n")}\nObject.assign(globalThis, { paneInput });`, context);
-  return { context, draft, keyButtons, nodes, notices, requests, navigations, holds, settlements };
+  return {
+    context, draft, keyButtons, nodes, notices, actions, requests, navigations, holds, settlements,
+  };
 }
 
 function assertComposeRequest(requests, url) {
@@ -721,6 +726,60 @@ test("compose sends to its explicit target while another pane is active", async 
   assertComposeRequest(requests, "/api/panes/%258/compose");
 });
 
+test("a send in flight holds only its own pane", async () => {
+  const panes = [{ pane_id: active }, { pane_id: other }];
+  const { context, draft, requests } = app({ panes });
+  const request = context.request, releases = [], started = [];
+  const held = (url, ...rest) => {
+    started.push(url);
+    return new Promise((done) => releases.push(() => done(request(url, ...rest))));
+  };
+  context.request = held;
+  const pending = context.compose(other, draft);
+  await setImmediate();
+  draft.replace(message);
+  assert.equal(context.sendWhy(), "");
+  context.request = request;
+  assert.equal(await context.compose(active, draft), true);
+  // Held while its send, then a confirmed message queued behind it, are still going.
+  draft.replace(message);
+  context.request = held;
+  const queued = context.compose(other, draft);
+  await setImmediate();
+  assert.equal(started.length, 1); // the queued message waits for the pane's send
+  releases[0]();
+  assert.equal(await pending, true);
+  await setImmediate();
+  assert.equal(await context.sendKeys(keys, other), false);
+  context.request = request;
+  releases[1]();
+  assert.equal(await queued, true);
+  assert.equal(await context.sendKeys(keys, other), true);
+  assert.deepEqual(requests.map((r) => r.url), ["/api/panes/%257/compose",
+    "/api/panes/%258/compose", "/api/panes/%258/compose", "/api/panes/%258/send"]);
+});
+
+test("a held draft offers Send anyway, which sends it unchecked", async () => {
+  const { context, draft, requests, actions } = app({ panes: [{ pane_id: active }] });
+  const { request } = context;
+  context.request = async () => {
+    context.request = request;
+    throw Object.assign(new Error("held"), { held: true, detail: "A picker is up.", birth: "b" });
+  };
+  assert.equal(await context.compose(active, draft), null);
+  const [label, go] = actions.at(-1);
+  assert.equal(label, "Send anyway");
+  assert.equal(await go(), true);
+  assert.equal(requests.at(-1).body.get("anyway"), "1");
+});
+
+test("a failed send's warning tells apart panes that share a name", async () => {
+  const panes = [active, other].map((pane_id, i) => ({ pane_id, title: "Test", session: "ab"[i] }));
+  const { context, notices } = app({ panes, status: 500 });
+  assert.equal(await context.sendKeys(keys, other), false);
+  assert.match(notices.at(-1), /^Test \(b, %8\): Delivery could not be confirmed/);
+});
+
 test("sendKeys sends to its explicit target while another pane is active", async () => {
   const { context, requests } = app({ panes: [{ pane_id: other }] });
   assert.equal(await context.sendKeys(keys, other), true);
@@ -817,10 +876,10 @@ for (const method of ["compose", "sendKeys"]) {
         { url: `/api/panes/${target}/send`, method: "POST", body: JSON.stringify(keys) },
       ]);
       assert.deepEqual(Array.from(draft.segments()), message);
-      assert.equal(notices.at(-1), method === "compose"
+      assert.equal(notices.at(-1), `${id}: ` + (method === "compose"
         ? status === 404 ? "Nothing was sent: the request failed."
           : "Delivery could not be confirmed. Draft kept; check the terminal before retrying."
-        : "Delivery could not be confirmed. Check the terminal before retrying.");
+        : "Delivery could not be confirmed. Check the terminal before retrying."));
       assert.equal(context.launched, clear ? null : launch);
       assert.deepEqual(navigations, []); // the draft, or the send still out, keeps the page
       assert.equal(context.sendWhy(), clear ? unavailable : "");

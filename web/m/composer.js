@@ -669,8 +669,8 @@ export function tooManyFiles(segments, max = MAX_FILES) {
 // Why a Send can't go now, or "" when it can: one answer for both the greyed look and what
 // a tap on it says. A greyed Send with no reason left the user relaunching the app to learn
 // it was waiting on a send that would never finish.
-export function sendBlock({ sending, loading = false, available = true, online = true, secret = false, empty, tooMany = "" }) {
-  if (sending) return "Still sending the last message…";
+export function sendBlock({ sending, pane, loading = false, available = true, online = true, secret = false, empty, tooMany = "" }) {
+  if (sending?.has(pane)) return "Still sending the last message…";
   if (loading) return "Loading pasted image…";
   if (!available) return online ? "This pane is not available right now." : "Reconnecting to tmux-rc…";
   if (tooMany) return tooMany;

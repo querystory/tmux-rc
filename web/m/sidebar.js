@@ -227,7 +227,7 @@ export function setupSidebar(ctx) {
       const id = node._p.pane_id, value = drafts.get(id);
       // Sent: close the Reply, unless more was typed (or is loading) while it went.
       const segments = value?.segments() || [];
-      const why = sendBlock({ sending: ctx.sending(), loading: !!value?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, value?.max) });
+      const why = sendBlock({ sending: ctx.sending, pane: id, loading: !!value?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, value?.max) });
       if (why) ctx.notice(why, 4000);
       else if (await ctx.compose(id, value) && drafts.get(id) === value && !value.segments().length && !value.loading) done(id);
     };
@@ -291,7 +291,7 @@ export function setupSidebar(ctx) {
       if (o.snooze) ctx.html(el, `${licon("clock", 13)}<span>Snooze</span>`);
       else text(el, label);
       el.title = o.reply || o.snooze || o.wake ? "" : label;
-      block(el, o.part === "copy" || o.snooze || o.wake ? "" : answered?.note || sendBlock({ sending: ctx.sending() }));
+      block(el, o.part === "copy" || o.snooze || o.wake ? "" : answered?.note || sendBlock({ sending: ctx.sending, pane: p.pane_id }));
       el.classList.toggle("picked", !o.reply && !o.snooze && !o.wake && o.part !== "copy" && ctx.picked(p, o));
     });
     paint(node.querySelector(".sb-replies"), items);
@@ -300,12 +300,14 @@ export function setupSidebar(ctx) {
     if (form.hidden) return form.querySelector("#side-reply")?.remove();
     if (!form.contains(draft().editor)) form.prepend(draft().editor);
     const segments = draft().segments();
-    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending(), loading: !!draft()?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, draft().max) }));
+    block(form.querySelector("button[type=submit]"), sendBlock({ sending: ctx.sending, pane: p.pane_id, loading: !!draft()?.loading, empty: !segments.length, tooMany: tooManyFiles(segments, draft().max) }));
   }
   // On a phone, or at a password prompt, Reply opens the pane: its composer sits above the
   // keyboard (and at a password prompt is the password field), scrolled to the question.
   function openReply(id, secret) {
-    if ((secret || !ctx.wide()) && id !== ctx.active()) ctx.navigate(id);
+    const opens = (secret || !ctx.wide()) && id !== ctx.active(), busy = opens && ctx.picking(); // a row pick under way needs its pane
+    if (busy) return ctx.notice(busy);
+    if (opens) ctx.navigate(id);
     if (id === ctx.active()) { // its own composer is on screen, once a full-screen chat steps aside
       ctx.leaveChatFull();
       const box = document.getElementById(secret ? "secret" : "reply");
