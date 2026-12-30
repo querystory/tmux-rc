@@ -702,12 +702,8 @@ def _save(i: dict, session: str) -> None:
     """Note in i's meta.json its writer `session` and the pane it was found for, over the
     ones saved before (a page taken on since)."""
     saved, at, pane = i["found"]
-    meta, root = i["folder"] / "meta.json", i["folder"].parent
-    if session != saved and not annotate(meta, root, "agent_session", session, i["inode"],
-                                         was=saved):
-        return
-    if pane:
-        annotate(meta, root, "agent_for_pane", pane, i["inode"], was=at)
+    annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session", session,
+             i["inode"], was=saved, more={"agent_for_pane": (pane, at)} if pane else None)
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
@@ -730,15 +726,21 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None) -> bool:
+             was: str | None = None, more: dict | None = None) -> bool:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there, but for `was`: the value it was read with, out of date since."""
+    one already there, but for `was`: the value it was read with, out of date since. With
+    it, in the same write, each of `more` ({field: (value, was)}) that may be."""
+    def free(current: dict, name: str, old: str | None) -> bool:
+        return not str(current.get(name) or "").strip() or current.get(name) == old
+
     def add(current: dict) -> dict | None:
-        if str(current.get(field) or "").strip() and current.get(field) != was:
+        if not free(current, field, was):
             return None
+        new = {k: v for k, (v, old) in {field: (value, was), **(more or {})}.items()
+               if free(current, k, old)}
         made = current.get("generated")
         made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
-        return {**current, field: value, "generated": [*dict.fromkeys([*made, field])]}
+        return {**current, **new, "generated": [*dict.fromkeys([*made, *new])]}
     return rewrite(meta, root, add, inode)
 
 
