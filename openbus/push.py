@@ -362,6 +362,26 @@ class PushSender:
         return False
 
 
+class Fanout:
+    """The phones' sender and the desktop's as one. A desktop with no phone subscribed still
+    notifies; a phone queue too full to take a payload defers it for both, to be offered
+    again, so neither misses it nor shows it twice."""
+
+    def __init__(self, phones: PushSender, desktop):
+        self.phones, self.desktop = phones, desktop
+        self.delivered = phones.delivered  # what a phone's relay took (/api/push/sent)
+
+    def send(self, payload: dict) -> bool:
+        taken = self.phones.send(payload)
+        if not taken and self.phones.store.subscriptions():
+            return False
+        return self.desktop.send(payload) or taken
+
+    def close(self) -> None:
+        self.phones.close()
+        self.desktop.close()
+
+
 def renderable_options(question: dict) -> list[tuple[int, str]]:
     options = question.get("options")
     if not isinstance(options, list):
