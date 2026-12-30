@@ -470,6 +470,9 @@ remove the underlying mechanisms:
 
 ### Tier 3 — Structural `tmux` simplification: hybrid `tmux -C` dirty-set client
 
+The dirty set and focus notifications are built: see
+[control-mode-reads.md](control-mode-reads.md). Captures still fork one `capture-pane` each.
+
 [go-port.md](go-port.md) weighed control mode (`tmux -C` / `-CC`) and rejected it — for
 good reasons at the time:
 

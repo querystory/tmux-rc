@@ -59,6 +59,9 @@ deferred it because:
 Control-mode is the natural post-PoC upgrade; nothing in the state model or the HTTP
 API changes when we swap the watcher's input source.
 
+It is now the watcher's hint for which panes to read and when focus moves, with polling
+kept as the fallback: [control-mode-reads.md](control-mode-reads.md).
+
 ## Why heuristics first, LLM lazily (rejected: LLM on every tick)
 
 Classification is layered deliberately:

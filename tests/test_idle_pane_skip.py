@@ -210,6 +210,25 @@ def test_tmux_state_changes_trigger_real_capture(monkeypatch, change):
     assert counts["capture"] == 2
 
 
+def test_control_mode_decides_by_output_not_the_window_clock(monkeypatch):
+    """A control client's report stands in for window_activity: a busy sibling pane moving
+    the window's clock is no reason to recapture, output is, even within the same second;
+    with no report (its session unwatched) the clock decides as before."""
+    w, counts, tick, _ = _harness(monkeypatch)
+    said = [True]
+    w._control = SimpleNamespace(silent_since=lambda session, pane_id, at: said[0])
+    tick(100.4)
+    assert counts["capture"] == 1
+    tick(100.6, activity="101")  # the sibling printed; this pane did not
+    assert counts["capture"] == 1
+    said[0] = False
+    tick(100.8, activity="101")
+    assert counts["capture"] == 2
+    said[0] = None
+    tick(101.5, activity="102")
+    assert counts["capture"] == 3
+
+
 def test_forced_reparse_and_phone_input_after_transcript_parse_trigger_real_capture(monkeypatch):
     w, counts, tick, _ = _harness(monkeypatch)
     reply = [None]
