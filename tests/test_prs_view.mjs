@@ -19,6 +19,8 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     await line(377).waitFor();
     const reviewers = async (n) => (await line(n).locator(".pr-chips .pr-rv").evaluateAll((rvs) => rvs.map((r) => [r.checkVisibility() && r.textContent, getComputedStyle(r).color, getComputedStyle(r.querySelector("i")).color]))).map(([who, c, mark]) => `${who} ${tone[c] || c} ${tone[mark] || mark}`);
     assert.deepEqual(await reviewers(377), ["mara plain green", "qs-review plain grey"]); // shut, GitHub's reviewer list: plain logins, only the approval's check green
+    const off = await line(377).locator(".pr-chips .pr-rv").evaluateAll((rvs) => rvs.map((r) => { const range = document.createRange(), at = (b) => b.top + b.height / 2; range.selectNodeContents(r.firstChild); return Math.abs(at(r.querySelector("svg").getBoundingClientRect()) - at(range.getBoundingClientRect())); }));
+    assert.ok(off.every((d) => d < 1), `each icon centred on its login, off by ${off}`);
     for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     assert.equal(await line(377).locator(".pr-body .pr-rvs").textContent(), "maraqs-review"); // opened, above its checks
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
