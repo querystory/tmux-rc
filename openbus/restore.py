@@ -421,14 +421,15 @@ def build(snapshot: dict, chosen: set[tuple[str, int]]) -> list[tuple[str, dict]
             continue
         name = _free(session["name"], taken)
         if session["group"] in groups:  # a group member shares the windows already built
-            tmux.run("new-session", "-d", "-s", name, "-t", groups[session["group"]])
+            tmux.run("new-session", "-d", "-s", tmux.verbatim(name), "-t", groups[session["group"]])
             _defaults(session, name)
         else:
             fresh = next((w for w in links if w["id"] not in built), None)
             first = fresh and _picked(windows[fresh["id"]], fresh["id"], chosen)[0]["cwd"]
             seed = tmux.new_session(name, first or session["path"], size=_size(windows, session))
             if _defaults(session, name):  # the seed's shell started before them: again, after
-                tmux.run("respawn-pane", "-k", "-t", seed, "-c", first or session["path"])
+                tmux.run("respawn-pane", "-k", "-t", seed, "-c",
+                         tmux.verbatim(first or session["path"]))
             for link in links:
                 target = f"{name}:{link['index']}"
                 if link["id"] in built:
@@ -442,7 +443,7 @@ def build(snapshot: dict, chosen: set[tuple[str, int]]) -> list[tuple[str, dict]
                 else:
                     cwd = _picked(windows[link["id"]], link["id"], chosen)[0]["cwd"]
                     head = tmux.run("new-window", "-d", "-P", "-F", "#{pane_id}", "-t", target,
-                                    "-c", cwd)
+                                    "-c", tmux.verbatim(cwd))
                     out += _window(windows[link["id"]], link["id"], head, chosen)
                 built[link["id"]] = target
             if not fresh:  # only shared windows here: the seed window was a placeholder
@@ -478,7 +479,7 @@ def _window(window: dict, wid: str, head: str, chosen) -> list[tuple[str, dict]]
     ids = [head]
     for pane in panes[1:]:
         ids.append(tmux.run("split-window", "-d", "-P", "-F", "#{pane_id}", "-t", ids[-1],
-                            "-c", pane["cwd"]))
+                            "-c", tmux.verbatim(pane["cwd"])))
     try:  # the saved string names every pane; with some left out tmux refuses it
         tmux.run("select-layout", "-t", head, window["layout"] if len(panes) == len(
             window["panes"]) else "tiled")
@@ -486,7 +487,7 @@ def _window(window: dict, wid: str, head: str, chosen) -> list[tuple[str, dict]]
         tmux.run("select-layout", "-t", head, "tiled")
     if window["manual"]:  # else tmux renames it after the agent the moment it starts
         tmux.run("set-option", "-w", "-t", head, "automatic-rename", "off")
-        tmux.run("rename-window", "-t", head, window["name"])
+        tmux.run("rename-window", "-t", head, "--", tmux.verbatim(window["name"]))
     active = next((i for i, p in zip(ids, panes, strict=True) if p["active"]), ids[0])
     tmux.run("select-pane", "-t", active)
     if window["zoomed"] and len(ids) > 1:

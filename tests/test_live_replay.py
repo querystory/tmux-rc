@@ -50,7 +50,7 @@ def test_a_send_reaches_the_pane_it_names_under_that_panes_label():
     trace, script, fleet = _play([[_relay("%1"), "Sent."]], [f"tell lantern search to {WORDS}"])
     text = f"From the user (via voice): {WORDS}"
     assert trace.sends() == [("%1", "lantern search", text)]
-    assert trace.keys == [("%1", "-l", text), ("%1", "Enter")]
+    assert trace.keys == [("%1", "-l", "--", text), ("%1", "Enter")]
     assert _statuses(trace) == [("type_in_pane", "sent", None)]
     assert fleet.reparsed == ["%1"]
     assert '"lantern search · claude in lantern" (id=%1) — running' in script.prompts[0]

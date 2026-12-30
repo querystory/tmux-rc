@@ -45,11 +45,12 @@ def place(state: str, on_pane: bool) -> str:
 def facts(row: dict, git: dict | None) -> dict:
     """A PR's row of the export with what its reviews and its branch come to. `git` is what its
     clone says (Clones.facts), None without one: then nothing is known of its commits, so no
-    review is taken to stand for them."""
+    review is taken to stand for them; nor when its history couldn't be read."""
     reviews, author = row["reviews"], row["author"]
-    def covers(r: dict) -> bool: return bool(git) and r["at"] >= git["wrote_at"]
-    def behind(r: dict) -> int | None:  # the branch's own commits since, None with no clone
-        return sum(at > r["at"] for at in git["own"]) if git else None
+    known = bool(git) and git["wrote_at"] is not None
+    def covers(r: dict) -> bool: return known and r["at"] >= git["wrote_at"]
+    def behind(r: dict) -> int | None:  # the branch's own commits since, None when unknown
+        return sum(at > r["at"] for at in git["own"]) if known else None
     people, stands = {}, set()  # each other person's last decisive review, else their last
     for r in reviews:  # comment; and whose came after the last commit
         if not bot(r["who"]) and r["who"] != author and (
@@ -67,6 +68,10 @@ def facts(row: dict, git: dict | None) -> dict:
         "summary": summary(body := row.get("body", "") if row["state"] == "OPEN" else ""),
         "decided": decided(body), **row,
         "impact": last["impact"] and {"lines": last["impact"], "older": not covers(last)},
+        # Each approver: whether a commit is dated after it, None when that is unknown. The export
+        # has no reviewed commit, and a commit written before an approval may be pushed after it.
+        "approved": {who: None if not known else who not in stands
+                     for who, said in people.items() if said == "APPROVED"},
         "people": people, "stands": stands, "reviewed": bool(rounds or copilot),
         # Where qs-review runs, only its latest round on these commits makes it clean: a Copilot
         # review of a fix the round never saw doesn't.
@@ -79,12 +84,12 @@ def facts(row: dict, git: dict | None) -> dict:
             and abs(c["at"] - last["at"]) <= FINDINGS]} if rounds else None,
             "copilot": {"behind": behind(copilot[-1])} if copilot else None},
         # How long the user has been waited on: since anyone wrote or reviewed.
-        "since": max([row["opened_at"], git["wrote_at"] if git else 0]
+        "since": max([row["opened_at"], git["wrote_at"] if known else 0]
                      + [r["at"] for r in reviews]),
         # With no clone to count by kind, the export's totals.
         **(git or {"at": "", "head": "", "size": {"all": row["lines"]}, "files": [], "areas": [],
                    "flags": [],
-                   "conflicts": False, "stacked": False}), "local": bool(git)}
+                   "conflicts": False, "stacked": False})}
 
 
 def unlisted(repo: str, number: int, title: str | None = None) -> dict:
@@ -93,7 +98,7 @@ def unlisted(repo: str, number: int, title: str | None = None) -> dict:
     return {"repo": repo, "number": number, "title": title or f"{repo}#{number}", "state": "OPEN",
             "url": f"https://github.com/{repo}/pull/{number}", "size": {}, "files": [], "areas": [],
             "flags": [], "impact": None, "moved": None,
-            "at": "", "head": "", "since": 0, "people": {}, "unlisted": True}
+            "at": "", "head": "", "since": 0, "people": {}, "approved": {}, "unlisted": True}
 
 
 def changes(f: dict, *, asked: bool = False) -> list[str]:
@@ -142,12 +147,14 @@ def _status(f: dict) -> tuple[str, str]:
     if f["decision"] is None and f["clean"] and not approved:
         return "ready", "reviewed and clean, no approval needed"
     if people:
-        return "call", f"{', '.join(approved or people)} reviewed an earlier version"
+        return "call", f"{', '.join(approved or people)} " + (
+            "reviewed an earlier version" if f.get("wrote_at") is not None
+            else f"{'approved' if approved else 'reviewed'}, version unchecked")  # as its tag says
     if not f["reviewed"]:
         return "wait", "no review yet"
     if f["decision"] is None:
-        return "wait", "new commits have not been reviewed" if f["local"] else \
-            "its branch is in no clone here, so newer commits can't be ruled out"
+        return "wait", "new commits have not been reviewed" if f.get("wrote_at") is not None else \
+            "its commits can't be read here, so newer ones can't be ruled out"
     return "wait", "not sent for human review"
 
 
@@ -379,6 +386,9 @@ def report(read: dict, states: list[dict], of: set[tuple[str, int]] | None = Non
                     "state": state, "why": why, "group": group,
                     "stale": read["stale"].get(key[0]),  # its clone can't be fetched (Clones.stale)
                     "people": list(f["people"]), "threads": f.get("threads", 0),
+                    # A clone that can't be fetched may lack a push since.
+                    "approved": f["approved"] if read["stale"].get(key[0]) is None
+                    else dict.fromkeys(f["approved"]),
                     "review": f.get("review"), "changes": changes(f, asked=True),
                     **{k: f.get(k, False) for k in ("draft", "conflicts")},
                     # Not before the index was read: a lister would pass for its session.

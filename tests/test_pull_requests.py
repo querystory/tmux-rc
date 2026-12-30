@@ -65,10 +65,15 @@ REQUIRED = {"decision": "REVIEW_REQUIRED"}
     (row(reviews=[review("APPROVED")]), clone(wrote_at=300.0), "call", "ana reviewed an earlier"),
     (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(wrote_at=300.0),
      "call", "ana reviewed an earlier"),  # GitHub kept it past a push: the new head would merge
-    (row(reviews=[review("APPROVED")], decision="APPROVED"), None, "call", "ana reviewed"),
+    (row(reviews=[review("APPROVED")], decision="APPROVED"), None,
+     "call", "ana approved, version unchecked"),
+    # Its history unread: no commits known, not none.
+    (row(reviews=[review("APPROVED")], decision="APPROVED"), clone(wrote_at=None, own=None),
+     "call", "ana approved, version unchecked"),
     # However many rounds it had: the newest commits are what would merge.
     (row(reviews=[ROUND] * 3), clone(wrote_at=300.0), "wait", "new commits have not been reviewed"),
-    (row(), None, "wait", "in no clone here"),
+    (row(), None, "wait", "commits can't be read here"),
+    (row(), clone(wrote_at=None, own=None), "wait", "commits can't be read here"),
     # Too many threads to have been counted: no fault, and not clean either.
     (row(threads=None), clone(), "call", "can't tell if all are resolved"),
     (row(threads=None, draft=True), clone(), "wait", "draft"),
@@ -97,6 +102,7 @@ def test_merge_shows_the_latest_findings_and_the_commits_no_review_saw():
         "qs": {"behind": 2, "fix": True, "findings": [shown]}, "copilot": {"behind": 1}}
     assert facts(row(reviews=[]), None)["review"] == {"qs": None, "copilot": None}
     assert facts(row(), None)["review"]["qs"]["behind"] is None  # no clone: unknown, not zero
+    assert facts(row(), clone(wrote_at=None, own=None))["review"]["qs"]["behind"] is None
 
 
 def test_the_page_lists_what_a_pane_works_on_and_the_user_can_decide():
@@ -635,13 +641,37 @@ def test_what_a_review_and_ci_say_of_a_pr_is_on_its_line(world):
         assert world.client.get("/api/prs/shot", params=asked | other).status_code == 404
 
 
-def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(world):
-    world.prs = [exported(1, pr_requested_reviewers='["ana"]')]
-    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet.")]
+def test_asked_again_a_reviewer_holds_the_state_and_their_change_request_still_stands(
+        world, monkeypatch):
+    world.prs = [exported(1, pr_requested_reviewers='["ana"]'),
+                 exported(4)]  # no ref of it in the clone
+    world.events = [event(1), event(1, "ana", detail="CHANGES_REQUESTED", text="Not yet."),
+                    event(1, "bo", detail="APPROVED", text=""),  # and cy's, before the commit
+                    event(1, "cy", detail="APPROVED", text="", at="2000-01-01T00:00:00Z"),
+                    event(4, "bo", detail="APPROVED", text="")]
     world.write()
-    world.pane(1)
-    card = world.look()[1]
+    world.pane(1, 4)
+    world.board.clones.stale = dict  # its remote reached
+    card, unchecked = (got := world.look())[1], got[4]
     assert (card["state"], card["why"], card["changes"]) == ("wait", "review by ana", ["ana"])
+    assert (card["approved"], unchecked["approved"]) == ({"bo": False, "cy": True}, {"bo": None})
+    assert unchecked["why"] == "bo approved, version unchecked"  # as its tag says
+    clones = world.board.clones
+    clones.stale = lambda: {REPO: 0}  # out of reach: a push since may be missing from the clone
+    assert world.look()[1]["approved"] == {"bo": None, "cy": None}
+    clones.stale = dict
+    real = pr_git.git  # its history can't be read: cy's old approval is no more current for that
+    for unread in ("log", "rev-list"):
+        monkeypatch.setattr(pr_git, "git", lambda at, *a, unread=unread, **k:
+                            None if a[0] == unread else real(at, *a, **k))
+        clones._facts.clear()
+        assert world.look()[1]["approved"] == {"bo": None, "cy": None}
+    monkeypatch.setattr(pr_git, "git",  # read again once it can be, a while on, and only it
+                        lambda at, *a, **k: None if a[0] == "merge-tree" else real(at, *a, **k))
+    assert world.look()[1]["approved"] == {"bo": None, "cy": None}
+    clones._measured = dict.fromkeys(clones._measured, 0.0)
+    card = world.look()[1]
+    assert (card["approved"], card["conflicts"]) == ({"bo": False, "cy": True}, False)
 
 
 def test_a_resolved_count_left_blank_is_not_none_resolved(world):
