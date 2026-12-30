@@ -220,6 +220,16 @@ def live(claude_home: str | None = None) -> dict | None:
     return result
 
 
+def parents(root: Path | None = None) -> dict[str, str]:
+    """Each indexed session's parent session ("" for a top one), from where its entry is
+    filed (index/<harness>/<id>.md, a subagent's in its parent's folder): one listing of the
+    index, no entry opened."""
+    index = (root or Path(os.environ.get("AGENT_HISTORY_DIR") or Path.home() / "agent-history")
+             ) / "index"
+    return {p.stem: "" if p.parent.parent == index else p.parent.name
+            for p in index.glob("*/**/*.md")}
+
+
 def _entries(root: Path | None = None, only: set[str] | None = None):
     """Every index entry's front matter, read straight from the index (its documented
     contract, see agent-history/README.md) rather than via the binary: no `resolve` call
@@ -283,12 +293,20 @@ def _when(stamp) -> float:
         return 0.0
 
 
-def first_in(dirs: dict[str, str]) -> dict[str, dict]:
+def begun_since(stamp, cutoff: float) -> bool:
+    """Whether a session that began at `stamp` began at or after `cutoff`. A stamp in whole
+    seconds (Freehand's) counts within that second, as it cannot tell; a finer one exactly."""
+    when = _when(stamp)
+    return when >= (cutoff if when % 1 else int(cutoff))
+
+
+def first_in(dirs: dict[str, str], since: dict[str, float] | None = None) -> dict[str, dict]:
     """{dir: the first top-level session started there} for each dir of `dirs` (dir -> the
-    harness) that has one."""
+    harness) that has one, begun since its time in `since` if any (begun_since)."""
     found: dict[str, dict] = {}
     for e in sorted(_entries(), key=lambda e: _when(e.get("started"))):
-        if not e.get("parent_session") and e.get("harness") == dirs.get(e.get("cwd"), ""):
+        if (not e.get("parent_session") and e.get("harness") == dirs.get(e.get("cwd"), "")
+                and begun_since(e.get("started"), (since or {}).get(e.get("cwd"), 0))):
             found.setdefault(e["cwd"], e)
     return found
 

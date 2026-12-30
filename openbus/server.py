@@ -3622,7 +3622,8 @@ if _scratch_dir:
         if not app.state.watcher.booted():  # no panes yet to match pages to: not "none made"
             raise HTTPException(503, "the daemon is starting; try again")
         states, profiles, _style, pane_of = _who()
-        return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of)
+        return scratch.made_by(Path(_scratch_dir), pane_id, states, profiles, pane_of,
+                               side_by_side.owners(states, pane_id))
 
     def _scratch_listing(*, archived: bool = False) -> list[dict]:
         if idx := _scratch_index():
@@ -3688,13 +3689,15 @@ if _scratch_dir:
         return page
 
     @app.get("/scratch/", include_in_schema=False)
-    async def scratch_listing(archived: str | None = None, seen: str | None = None) -> Response:
+    async def scratch_listing(archived: str | None = None, seen: str | None = None,
+                              pane: str | None = None) -> Response:
         """The gallery of scratch's folders (openbus/scratch.py), ahead of the mount;
-        `?archived`, the archive's. `?seen=<its tag>` is the open gallery asking whether to
-        reload, as an image that loads only on a change. Not a fetch: the gallery keeps the
-        sandbox of every /scratch/ page (no same origin, connect-src 'none'). Opening it
-        to fetches would need CORS for the opaque origin "null", which every agent page
-        shares, or the app's own origin, for a page that renders agent-written text."""
+        `?archived`, the archive's; `?pane`, opened from that pane's Links. `?seen=<its tag>`
+        is the open gallery asking whether to reload, as an image that loads only on a
+        change. Not a fetch: the gallery keeps the sandbox of every /scratch/ page (no same
+        origin, connect-src 'none'). Opening it to fetches would need CORS for the opaque
+        origin "null", which every agent page shares, or the app's own origin, for a page
+        that renders agent-written text."""
         is_archived = archived is not None
         if seen is not None:
             now = await asyncio.to_thread(lambda: scratch.tag(
@@ -3702,10 +3705,18 @@ if _scratch_dir:
                 if is_archived else _drawn()[1])
             return Response(None, 204) if seen == now else Response(
                 _PIXEL, media_type="image/gif")
-        return HTMLResponse(await asyncio.to_thread(lambda: scratch.page(
-            Path(_scratch_dir), *_who(), _sidecars, _docs(), archived=True,
-            publishing=scratch_publish.configured(), listed=_scratch_listing(archived=True))
-            if is_archived else _visit()))
+        def gallery() -> str:
+            if not (is_archived or pane):
+                return _visit()
+            # A pane's is drawn now, for what its runs made, under the kept one's tag, read
+            # first: a change while it is drawn reloads it.
+            kept, who = None if is_archived else _drawn()[1], _who()
+            return scratch.page(
+                Path(_scratch_dir), *who, _sidecars, _docs(), archived=is_archived,
+                publishing=scratch_publish.configured(),
+                listed=_scratch_listing(archived=is_archived), seen=kept,
+                **({"owner": side_by_side.owners(who[0], pane)} if pane else {}))
+        return HTMLResponse(await asyncio.to_thread(gallery))
 
     _PIXEL = bytes.fromhex("47494638396101000100000000002c00000000010001000002024401003b")
 
@@ -3792,8 +3803,8 @@ if _scratch_dir:
             return {"title": page.get("title"), "icon": page.get("icon")}
         watcher = app.state.watcher
         states = list(watcher.states)
-        pane = scratch.maker(root, name, states,
-                             lambda entry: live.running_pane(entry, watcher)) or {}
+        pane = scratch.maker(root, name, states, lambda entry: live.running_pane(entry, watcher),
+                             side_by_side.owners(states)) or {}
         live_page = scratch.named(root, name)
         page = live_page or scratch.named(scratch.archive(root), name) or {}
         sid = (live_page or {}).get("session_id")

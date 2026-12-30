@@ -53,7 +53,8 @@ shows it as **Scratch**: a tab in the phone's tab bar, a place in the wide sideb
   name, only when the app ships that glyph: the menu is same-origin with the API, so the
   app never draws markup a page supplies.
 - **Stays current**: an open gallery asks every five seconds whether anything changed and
-  reloads if so, except while a filter is being typed or cards are selected. So a page
+  reloads if so, except while a filter is being typed or cards are selected (opened from a
+  pane's Links, a page a side-by-side run claims since shows when it is opened again). So a page
   rebuilt on a timer should write its files only when what they say changed: each write
   reloads every open gallery and has its thumbnail drawn again.
 
@@ -107,10 +108,16 @@ chip appears above the box, and a tap puts those words, in quotation marks, into
 message. The agent finds the sentence by its words, so nothing else is stored. A page's own
 script can offer a quote the same way; like a draft, it only reaches the box at your tap.
 
-Its **To** chip names that pane. The maker is the one the gallery's card names: the pane
-the session that wrote the page runs in now, whatever pane id its meta.json names. When no open pane can be confirmed
-the chip reads **Choose a pane**; picking any agent pane there moves the page to it, for
-every device, until that pane closes.
+Its **To** chip names that pane: the pane the session that wrote the page runs in now,
+found by its session id. Where that session's pane cannot be found (Antigravity, or Codex
+without `session-id` in its status bar), a side-by-side run's page goes to its agent's
+pane while it is open, if the run records that agent made the page and the session is that
+agent's conversation or a subagent under it, not known to have stopped or moved out of that
+pane. A pane id alone is never a recipient (tmux hands
+ids out again after a restart, and a Codex daemon stamps its own pane into every session's pages), so the
+gallery's card may name a pane the box will not send to. When no open pane can be
+confirmed the chip reads **Choose a pane**; picking any agent pane there moves the page to
+it, for every device, until that pane closes.
 
 A page outlives its pane. When the maker's pane has closed and tmux-rc knows which
 conversation wrote the page, and it can come back (its directory is still there),

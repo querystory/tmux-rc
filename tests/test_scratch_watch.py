@@ -236,6 +236,35 @@ async def test_archive_and_restore_update_index_without_watcher_events(tmp_path,
         assert await asyncio.wait_for(index.wait_ready(), 5.0)
 
 
+def test_a_reply_goes_by_the_folder_on_disk_not_the_index(tmp_path, monkeypatch):
+    old = scratch.read(tmp_path, _folder(tmp_path, "plan"))
+    (tmp_path / "plan").rename(tmp_path / "plan-before")
+    new = scratch.read(tmp_path, _folder(tmp_path, "plan"))
+    monkeypatch.setattr(scratch, "_active_index",
+                        lambda _root: SimpleNamespace(lookup=lambda _name: (old,)))
+    assert scratch.named(tmp_path, "plan")["inode"] == old["inode"]  # the index is behind
+    asked = []
+    to = {"pane_id": "%1"}
+    assert scratch.maker(tmp_path, "plan", [], owner=lambda i: asked.append(i["inode"]) or to) == to
+    assert asked == [new["inode"]] != [old["inode"]]
+    real = scratch.resolve
+    def replaced(*args, **kw):  # another folder takes the name during the writer's lookup
+        (tmp_path / "plan").rename(tmp_path / "plan-after")
+        _folder(tmp_path, "plan")
+        return real(*args, **kw)
+    monkeypatch.setattr(scratch, "resolve", replaced)
+    assert scratch.maker(tmp_path, "plan", [], owner=lambda _i: to) is None
+    real_named = scratch.named
+    def mid_read(*args, **kw):  # or while its meta.json is read
+        monkeypatch.setattr(scratch, "named", real_named)
+        (tmp_path / "plan").rename(tmp_path / "plan-later")
+        _folder(tmp_path, "plan")
+        return real_named(*args, **kw)
+    monkeypatch.setattr(scratch, "resolve", real)
+    monkeypatch.setattr(scratch, "named", mid_read)
+    assert scratch.maker(tmp_path, "plan", [], owner=lambda _i: to) is None
+
+
 async def test_fallback_when_not_started_or_watcher_fails(tmp_path, monkeypatch):
     _folder(tmp_path, "solo", 1000, {"title": "Solo"})
 
