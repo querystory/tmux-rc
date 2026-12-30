@@ -40,7 +40,7 @@ contentDir = "../docs"
     noClasses = false        # emit CSS classes so the theme controls code colors
 
 [params]
-  description = "Manage coding agents remotely from desktop or phone, through text and voice chat or direct dashboard controls, using your existing tmux sessions."
+  description = "Your coding agents ask, you decide. tmux-rc brings you only what needs you from every agent in your tmux, each question a card you answer with a tap, on desktop or phone."
   [params.theme]
     default = "light"
   [params.navbar]
