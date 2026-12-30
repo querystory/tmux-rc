@@ -25,7 +25,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import partial
 
-from . import fit, stale, tmux, transcript
+from . import fit, stale, tmux, transcript, workers
 from .agents import AGENTS
 from .classify import (
     _OMP_CTX_RE,
@@ -396,6 +396,10 @@ class Watcher:
 
     def __init__(self, target: str | None, use_llm: bool = True, history=None):
         self.history = history
+        worker_path = os.environ.get("TMUXRC_WORKER_SNAPSHOT")
+        self._worker_reader = workers.Reader(worker_path) if worker_path else None
+        self.workers: list[dict] = []
+        self.worker_source: dict | None = None
         self.target = target
         # A one-pane watch list sees one pane, and must never replace a server's snapshot.
         self._recorder = Recorder(history) if history and not target else None
@@ -537,6 +541,15 @@ class Watcher:
         """Monotonic version of the deck-relevant view; bumped only when it changes.
         The /api/state long-poll returns as soon as this passes the client's version."""
         return self._state_version
+
+    def snapshot(self) -> tuple[int, list[dict], list[dict], dict | None]:
+        """One publication, taken whole: its version, a copy of each pane, the reported
+        workers, and their source's status (None when no worker source is configured).
+        Copies, so a later in-place update (the fast tmux_active flip) cannot reach them."""
+        with self._publish_lock:
+            return (self._state_version, [dict(s) for s in self.states],
+                    [dict(w) for w in self.workers],
+                    None if self.worker_source is None else dict(self.worker_source))
 
     # ASYNC109 is suppressed below. The rule wants the caller to wrap this in a cancel
     # scope instead, but that changes the contract: this returns the current version on
@@ -790,6 +803,8 @@ class Watcher:
                 if x.get("pane_id") == pane_id:
                     card = dict(_latest({**s, "tmux_active": x.get("tmux_active"),
                                                   "pinned": x.get("pinned")}, x))
+                    if x.get("worker_source"):  # its source's roster still owns its counts
+                        card = workers.owned(card, x["worker_source"])
                     self._apply_snooze_locked(card, now)
                     merged.append(card)
                 else:
@@ -1187,7 +1202,7 @@ class Watcher:
                 s["tmux_active"] = p.id == focused
                 _stamp_identity(s, p)
                 states.append(s)
-            self._publish_states(states, record_history=False)
+            self._publish_states(states, record_history=False, history_server=history_server)
         # Drain the forced-reparse requests for THIS pass in one atomic swap, so a
         # request that arrives mid-tick (handler thread) is never lost to a check-then-
         # discard race in _tick_pane — it either makes this snapshot or stays queued in
@@ -1271,7 +1286,8 @@ class Watcher:
                     if prepublish:
                         s["tmux_active"] = p.id == focused
                         self._finish(s, p)  # a restored name shows from the first publish
-                        self._publish_states(states, record_history=False)
+                        self._publish_states(states, record_history=False,
+                                             history_server=history_server)
                 # Mark the pane tmux currently has focused, so the phone can default its
                 # selection to the pane the user is actually on (not just the top-sorted one).
                 focused = tmux.active_pane_id()
@@ -1372,10 +1388,34 @@ class Watcher:
         # Publish a fresh snapshot so replacing/enriching the next startup result does
         # not mutate the deck already visible to HTTP handlers between version bumps.
         now = time.time()
+        published, reported, source = states, [], None
+        worker_sessions, workers_observed = None, False
+        if self._worker_reader is not None:
+            source = {"status": self._worker_reader.read(now)}
+            server = history_server
+            if server is None:
+                try:
+                    server = tmux.server_uid(strict=True)
+                except (OSError, subprocess.CalledProcessError):
+                    pass
+            if self._worker_reader.snapshot is not None:
+                published, reported = workers.reconcile(
+                    self._worker_reader.snapshot, states, server, now)
+                # Stale known workers retain Unknown states. An empty (or pane-only)
+                # stale roster cannot establish zero background workers for its session.
+                sessions = {p.get("session", "") for p in published if p.get("worker_source")}
+                known = {w["session"] for w in reported if not w.get("pane_id")}
+                expired = workers.is_stale(self._worker_reader.snapshot, now)
+                worker_sessions = sorted(sessions - known)
+                workers_observed = not expired or not worker_sessions
         with self._publish_lock:
+            self.workers, self.worker_source = reported, source
             shown = {s.get("pane_id"): s for s in self.states}
-            self.states = [{**_latest(s, shown.get(s.get("pane_id"))), "pinned": self.pins.at(s)}
-                           for s in states]
+            # A later input-driven read can win over this pass's card: ownership still applies.
+            self.states = [{**(workers.owned(card, s["worker_source"]) if s.get("worker_source")
+                               else card), "pinned": self.pins.at(s)}
+                           for s in published
+                           for card in [_latest(s, shown.get(s.get("pane_id")))]]
             for s in self.states:
                 self._apply_snooze_locked(s, now)
             self._booted = True
@@ -1395,7 +1435,12 @@ class Watcher:
                 # workers are the old card's too, so none of them count as observed.
                 self.history.record([{**s, "activity": "unknown", "subagents": [], "agents": 0}
                                      if s.get("pane_id") in unread else s
-                                     for s in self.states], current, births=self._birth)
+                                     for s in self.states], current, births=self._birth,
+                                    **({"workers": self.workers,
+                                        "workers_observed": workers_observed,
+                                        "worker_sessions": worker_sessions,
+                                       }
+                                       if self._worker_reader else {}))
             else:
                 self._collection_failed = True
 
@@ -1466,6 +1511,7 @@ class Watcher:
                 s.get("session"), s.get("window_index"), s.get("window_name"),
                 s.get("label"), s.get("title"), s.get("name"), s.get("cwd"),
                 s.get("activity"), s.get("tool"), s.get("events_seq"),
+                s.get("worker_source"),  # an empty roster still replaces parsed worker counts
                 s.get("model"),  # the transcript's, stamped on an unreparsed screen too
                 s.get("secret"),  # the composer mode: a tty change with an unchanged screen
                 s.get("pinned"),
@@ -1488,7 +1534,7 @@ class Watcher:
     def _bump_state_if_changed(self, states: list[dict]) -> None:
         # tmux_running is in the fingerprint: an empty deck whose server stops (or starts)
         # changes nothing else, and the phone would hold a stale empty state for a poll.
-        fp = (self.tmux_running, self._deck_fp(states))
+        fp = (self.tmux_running, self._deck_fp(states), repr(self.workers), self.worker_source)
         if fp == self._state_fp:
             return
         self._state_fp = fp

@@ -445,6 +445,7 @@ to the model unchanged (for example `ko`, `Korean`, `한국어`).
 | `TMUXRC_IN_PER_M` / `TMUXRC_OUT_PER_M` | Gemini `0.25` / `1.50`, compatible endpoints `0` / `0` | estimated USD per 1M input/output tokens. Compatible endpoints use a flat input rate including cached tokens |
 | `TMUXRC_LLM_TIMEOUT_MS` | `20000` | HTTP timeout in milliseconds. The overall call deadline adds 10 seconds |
 | `TMUXRC_NO_LLM` | unset | `1` runs heuristics-only (no model calls) |
+| `TMUXRC_WORKER_SNAPSHOT` | unset | Optional custom-harness worker status JSON; see [worker observations](docs/design/worker-observations.md) |
 | `TMUXRC_SUMMARY_LANGUAGE` | unset (English) | language for model-written summaries: any BCP-47 tag or language name. Built in: English, German, French, Spanish, Japanese, Simplified Chinese, Traditional Chinese and Portuguese; other values pass through unchanged |
 | `TMUXRC_SUMMARY_UNVIEWED_S` | unset (300) | seconds between session-summary rereads of a busy pane while nobody has the app open and visible; under 300 keeps 300 |
 | `TMUXRC_TARGET` | unset (all panes) | watch one pane: a pane id (`%3`) or `session:window[.pane]` by index. The derived labels `.env.example` describes also work; a card's title does not |

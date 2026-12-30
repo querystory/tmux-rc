@@ -1127,11 +1127,11 @@ async def get_state(v: int | None = None, bg: int | None = None):
     if v is not None and v == version + (fleet.seq if fleet else 0) and version > 0:
         wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS)
         await (fleet.hold(wait) if fleet else wait)
-    # Snapshot version and panes together, AFTER any wait: re-read the version so the echo
-    # matches what we're about to serialize, and shallow-copy each pane dict so the worker
-    # thread's in-place updates (the fast tmux_active flip) can't mutate objects mid-encode.
-    version = w.state_version()
-    panes = [dict(s) for s in w.states]
+    # Snapshot version, panes and workers together, AFTER any wait, so the echoed version
+    # matches what we're about to serialize and no tick can mix two inventories into it.
+    version, panes, reported_workers, worker_source = w.snapshot()
+    reported = ({} if worker_source is None else
+                {"workers": reported_workers, "worker_source": worker_source})
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
         for s in panes:
             s["worktree"] = held.where(s.get("cwd"))
@@ -1173,6 +1173,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
         "stopped": stale.stopped(),  # stale sessions stopped here, each with a Resume
         "side_by_side": side_by_side.stamp(),  # changes with the runs: read them again
         "panes": panes,
+        **reported,
     }
 
 

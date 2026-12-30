@@ -98,9 +98,10 @@ def sum_counts(rows: list[dict], key: str) -> list[int] | None:
     return [sum(row[key][i] for row in rows if i < len(row[key])) for i in range(len(STATES))]
 
 
-def grouped(panes: list[dict]) -> tuple[list[int], list[dict]]:
+def grouped(panes: list[dict], workers: list[dict] | None = None) -> tuple[list[int], list[dict]]:
     groups = {}
     counts = [0] * len(STATES)
+    pane_by_uid = {p["uid"]: p for p in panes if "uid" in p}
     for p in panes:
         key = (p.get("session"), p.get("tool") or "other")
         group = groups.setdefault(key, {"session": key[0], "tool": key[1],
@@ -112,7 +113,34 @@ def grouped(panes: list[dict]) -> tuple[list[int], list[dict]]:
         members = group.pop("members")
         for key in ("foreground", "background"):
             group[key] = sum_counts(members, key)
+    for worker in workers or []:
+        key = (worker["session"], worker["tool"])
+        group = groups.setdefault(key, {"session": key[0], "tool": key[1],
+                                       "n": [0] * len(STATES),
+                                       "foreground": [0] * len(STATES),
+                                       "background": [0] * len(STATES)})
+        bound = pane_by_uid.get(worker.get("pane_uid"))
+        if bound is not None:
+            # Retain the harness attribution for filters that exclude the bound pane.
+            group.setdefault("bound_workers", []).append({
+                "state": worker["state"], "pane_session": bound["session"],
+                "pane_tool": bound["tool"],
+            })
+        elif group["background"] is not None:
+            group["background"][worker["state"]] += 1
     return counts, list(groups.values())
+
+
+def worker_records(workers: list[dict], server: str, births: dict[str, str]) -> list[dict]:
+    """Structural observations, retaining pane lifetimes for scoped deduplication."""
+    return sorted(({
+        "uid": json.dumps([w.get("source"), w.get("run_id"), w["id"]]),
+        "session": w.get("session") or "",
+        "tool": w.get("tool") or "other", "state": state_index(w),
+        **({"pane_uid": pane_key(server, w["pane_id"], births.get(w["pane_id"]))}
+           if w.get("pane_id") else {}),
+    } for w in workers if w.get("activity") != "done"),
+                  key=lambda w: w["uid"])
 
 
 def pane_key(server: str, pane_id: str, birth: str | None) -> str:
@@ -443,7 +471,8 @@ class History:
             db.close()
 
     def record(self, states: list[dict], server: str, now: float | None = None,
-               *, births: dict[str, str] | None = None) -> None:
+               *, births: dict[str, str] | None = None, workers: list[dict] | None = None,
+               workers_observed: bool = True, worker_sessions: list[str] | None = None) -> None:
         now = time.time() if now is None else now
         births = births or {}
         panes = sorted(({
@@ -453,7 +482,13 @@ class History:
             **agent_counts(p, now),
         } for p in states), key=lambda p: p["uid"])
         # Version the inventory itself so even an empty observation records capability.
-        payload = json.dumps({"version": 2, "panes": panes},
+        # Worker fields are optional additions to version 2: an older reader takes the
+        # panes and ignores them, so no schema bump strands a database on rollback.
+        inventory = {"version": 2, "panes": panes} if workers is None else {
+            "version": 2, "panes": panes, "workers": worker_records(workers, server, births),
+            "workers_observed": workers_observed, "worker_sessions": worker_sessions,
+        }
+        payload = json.dumps(inventory,
                              separators=(",", ":"), sort_keys=True)
         if payload == self._last and now - self._written < HEARTBEAT: return
         if self._failed and now - self._failed < HEARTBEAT: return
@@ -649,10 +684,19 @@ class History:
                         payload = json.loads(raw)
                         versioned = isinstance(payload, dict) and payload.get("version") == 2
                         panes = payload["panes"] if versioned else payload
-                        counts, groups = grouped(panes)
+                        workers = payload.get("workers", []) if versioned else []
+                        observed = payload.get("workers_observed", True) if versioned else True
+                        worker_sessions = payload.get("worker_sessions") if versioned else None
+                        counts, groups = grouped(panes, workers)
+                        if not observed and worker_sessions:
+                            groups = [{**group, "background": None}
+                                      if group["session"] in worker_sessions else group
+                                      for group in groups]
                         summary = {
                             "n": counts, "groups": groups, "source": "daemon",
-                            **{key: sum_counts(groups, key) if panes or versioned else None
+                            **({"worker_gap_sessions": worker_sessions} if not observed else {}),
+                            **{key: (None if key == "background" and not observed else
+                                     sum_counts(groups, key) if panes or versioned else None)
                                for key in ("foreground", "background")},
                         }
                         decoded[live[1]] = summary

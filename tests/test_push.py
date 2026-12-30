@@ -51,6 +51,9 @@ class Watcher:
     def booted(self):
         return True
 
+    def snapshot(self):
+        return self.state_version(), [dict(s) for s in self.states], [], None
+
     def nudge(self):  # /api/state's long-poll told of news (a page landed)
         self.nudged = getattr(self, "nudged", 0) + 1
 
