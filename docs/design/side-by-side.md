@@ -25,6 +25,12 @@ and what its agent produced. The user picks
 one, or none. With several runs waiting, the view opens on a list of them. Under the cards, one
 box, Compare these, offers a quick read of the results, or an agent to review them.
 
+**The view is a place in the navigation,** beside Scratch in the sidebar and in the phone's ☰
+drawer, counting the runs still waiting on a pick. It was a banner under Sessions, which took the
+top of the list while a run waited on a pick, and was not there at all before the first run. A place is always
+there, so the feature can be found before the first run: its empty view says what it does and
+offers New comparison.
+
 ## Decisions
 
 **An entry is a harness and a model, two to four of them.** The same harness on two models

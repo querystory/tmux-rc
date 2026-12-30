@@ -3,7 +3,7 @@
 // that sets their results beside each other to pick from. What git measured is the daemon's
 // (openbus/side_by_side.py); an agent's state is its pane's, in the list's own words.
 // Under the results, "Compare these": a model's quick read of them, or an agent sent to review them.
-// `row` is the list's way in, shown while a run still waits on a pick.
+// `row` is its navigation place, counting the runs still waiting on a pick.
 import { esc, home, isRunning, needsYou, paneHeadline, panePending, since, FILTERS } from "/m/pane-model.js";
 import { block } from "/m/composer.js";
 import { renderChatMarkdown } from "/chat-markdown.js";
@@ -26,8 +26,8 @@ export function warning(n, src) {
     lack.length ? `The copies start from the last commit, without your ${lack.join(", ").replace(/, (?=[^,()]*(\([^)]*\))?$)/, " and ")}.` : ""].filter(Boolean);
 }
 
-export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, accounts, states, live = (paint) => paint(), notice, open, link, pages, copy, go, launch }) {
-  let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, listTop = 0,
+export function setupSideBySide({ row, dialog, choices, toggle, request, slow, licon, logos, accounts, states, notice, open, link, pages, copy, go, launch }) {
+  let runs = [], most = 4, longest = Infinity, stamp = null, server = null, seen = "", panes = null, reads = 0, lists = 0, loading = false, known = false, at = null, facts = {}, loaded = 0, readFor = null, drawn = "", busy = false, listTop = 0,
      quick = {}, asking = null; // what a quick read takes here; the run one was asked of from this page
   const opened = new Set(), failed = {}, card = document.createElement("div");
   card.className = "restore-card sbs-card";
@@ -198,24 +198,22 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const listed = (r) => `<button type="button" class="sbs-run" data-run="${esc(r.id)}"><span class="sbs-what"><b>${esc(r.name)}</b><small>${[stands(r), runs.some((x) => repoOf(x) !== repoOf(r)) && esc(repoOf(r)), `${esc(since({ state_since: r.created }))} ago`].filter(Boolean).join(" · ")}</small></span>${licon("chevron", 16)}<span class="sbs-tiles">${r.entries.map(tile(r)).join("")}</span></button>`;
   // New session's sheet, comparing: on the list and on a run, as one run opens straight in. One
   // button, moved into each repaint's head, so the sheet's close still has it to focus.
+  const start = document.createRange().createContextualFragment('<button type="button" class="primary start-session" data-act="new">New comparison</button>').firstChild;
   const newButton = document.createRange().createContextualFragment(`<button type="button" id="sbs-new" class="icon-button fab" data-act="new" aria-label="New comparison" title="New comparison">${licon("plus")}</button>`).firstChild;
   function render() {
     const open = waiting(), todo = `${open.length} to compare`;
-    row.hidden = !open.length;
-    row.innerHTML = `${licon("columns", 18)}<span><strong>Side by side</strong><small>${todo}</small></span>${licon("chevron", 16)}`;
-    // The folded rail hides the text, so the name rides on the button itself.
-    row.title = `Side by side: ${todo}`;
-    row.setAttribute("aria-label", row.title);
-    const run = current();
+    for (const el of [row, ...document.querySelectorAll(`[data-via="${row.id}"]`)]) el.querySelector(".count").textContent = open.length || ""; // the nav and ☰ rows have theirs from boot (app.js)
+    row.title = row.ariaLabel = open.length ? `Side by side: ${todo}` : "Side by side";
+    const run = panes && current(); // a run's agents are drawn once the sessions are in
     if (run) at = run.id;
-    const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || loading, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
+    const key = JSON.stringify([runs, at, facts, busy, asking, failed, quick, !panes || !known, runs.map((r) => everyone(r).map((e, n) => [ranOn(e), state(e, facts[`${r.id}/${n}`]), isRunning(paneOf(e) || {}), paneHeadline(paneOf(e))]))]);
     if (key === drawn) return;
     drawn = key;
     // A repaint keeps the keyboard's place, or the heading when its control is gone.
     const on = card.contains(document.activeElement) ? document.activeElement : null, data = on && Object.entries(on.closest("[data-file]")?.dataset || on.dataset)[0];
     if (!run) {
       const done = runs.filter((r) => r.pick != null);
-      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!runs.length ? `<p class="muted">${panes && !loading ? "No comparisons yet. Start one from New session." : "Reading the comparisons..."}</p>`
+      card.innerHTML = `<div class="landing-head"><h2 tabindex="-1">Side by side</h2></div>${!panes || !runs.length && !known ? '<p class="muted">Reading the comparisons...</p>' : !runs.length ? "<h3>Nothing here yet</h3><p>Side by side sends one prompt to two to four agents, each in its own copy of the repository, and sets what they made beside each other for you to pick one.</p>"
         : `${open.length ? `<h3>${todo}</h3>${open.map(listed).join("")}` : ""}${done.length ? `<h3>Picked</h3>${done.map(listed).join("")}` : ""}`}`;
     } else {
       const prompt = `${run.id}/prompt`;
@@ -228,8 +226,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
       card.querySelectorAll("[data-go]").forEach((a) => link(a, a.dataset.go));
       card.querySelectorAll("[data-pages]").forEach((el) => pages(el, everyone(run)[el.dataset.pages].pages));
     }
-    card.querySelector(".landing-head").append(newButton);
-    const same = data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
+    card.querySelector(".landing-head").append(newButton); newButton.hidden = !runs.length; // empty, the body's own button says it
+    if (!runs.length && panes && known) card.append(start);
+    const same = on?.isConnected ? on : data ? card.querySelector(`[data-${data[0]}="${CSS.escape(data[1])}"]`) : on && card.querySelector(on.tagName);
     if (on) (same?.querySelector("summary") || same || card.querySelector("h2")).focus({ preventScroll: true });
   }
   // Where each entry stands: any change since the last reading means new files to read. A
@@ -238,7 +237,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
   const turns = (run) => JSON.stringify(run.entries.map((e) => { const p = paneOf(e); return [p && [p.activity, p.parsed_at], e.committed, !!e.exit]; }));
   async function read() {
     const run = current();
-    if (!run) return;
+    if (!run || !panes) return; // which agents still work decides what is read again
     const mine = ++reads, got = {};
     loaded = Date.now(); readFor = run.id; seen = turns(run);
     await Promise.all(run.entries.map(async (e, n) => {
@@ -257,9 +256,9 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (mine !== lists) return; // a later list, or a tap's answer, is newer than this one
     loading = false;
     if (!got) { stamp = null; return; } // so the next state asks again
-    ({ runs, most, longest = Infinity, server, quick = {} } = got);
+    ({ runs, most, longest = Infinity, server, quick = {} } = got); known = true; // a list that failed is not an empty one
     for (const r of runs) if (r.read && !r.read.old) delete failed[r.id]; // made after all
-    live(render); // its row stands above the list
+    render();
   }
   // Opened by a link or a reload, the view has its first reading once the runs and panes are in.
   const first = () => { if (panes && !loading && card.isConnected && current() && readFor !== current().id) read(); };
@@ -291,7 +290,6 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     if (b.act === "review" && !b.why) choose(current());
   });
   const show = () => { at = null; render(); const ready = load(); open(); ready.then(read); };
-  row.onclick = show;
 
   // --- New session's compare mode: the agents below are then added to a list, not started. ---
   const top = document.createElement("div"), foot = document.createElement("div");
@@ -339,7 +337,7 @@ export function setupSideBySide({ row, dialog, choices, toggle, request, slow, l
     q("#compare-go").textContent = reviewing ? (starting ? "Sending..." : `Send to ${picks[0]?.label || "an agent"}`) : starting ? "Starting..." : picks.length > 1 ? `Start ${picks.length} agents` : "Start";
     block(q("#compare-go"), starting ? "Still starting." : why());
   }
-  // The list's row goes once every run has a pick; this stays.
+  // The sheet's way to them, beside the navigation's.
   const past = () => { const b = q("#compare-past"); b.hidden = !runs.length; b.innerHTML = `${licon("history", 16)}Past comparisons (${runs.length})`; };
   q("#compare-past").onclick = () => { dialog.close(); show(); };
   const say = (line) => { q("#compare-why").textContent = line; };

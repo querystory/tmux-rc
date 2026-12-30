@@ -132,10 +132,14 @@ const SHOTS = [
   ["wide-scratch", WIDE, "light", "#view=scratch", stillFrame],
   // New session's sheet, a file on the pane's composer, and a reply's code blocks with Copy.
   ["mobile-new-session", PHONE, "light", "", (page) => press(page, "#new-window")],
-  // Side by side (docs/design/side-by-side.md): New session's compare mode, its row in the
-  // list, the runs waiting on a pick, and one of them with two reports in.
+  // Side by side (docs/design/side-by-side.md): New session's compare mode, its place in the
+  // ☰ drawer, the runs waiting on a pick, and one of them with two reports in.
   ["mobile-compare-new", PHONE, "light", "", composeRun],
-  ["mobile-compare-list", PHONE, "light", ""],
+  ["mobile-compare-drawer", PHONE, "light", "", async (page) => {
+    if (!await hasView(page, "/m/index.html", 'id="compare-nav"')) return SKIP; // a new shot: the base had a banner
+    await loud(page.waitForFunction(() => document.querySelector("#compare-nav .count").textContent).then(() => press(page, "#menu-open"))
+      .then(() => page.locator('#drawer[open] [data-via="compare-nav"] .count:text("1")').waitFor()), "no Side by side count in the drawer");
+  }],
   ["mobile-compare-runs", PHONE, "light", "#view=compare", async (page) => { await page.click('[data-act="runs"]'); await page.waitForSelector(".sbs-run"); }],
   ["mobile-compare", PHONE, "light", "#view=compare", compareRun],
   ["wide-compare", WIDE, "light", "#view=compare", compareRun],
