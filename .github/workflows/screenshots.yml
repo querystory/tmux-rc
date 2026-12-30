@@ -20,7 +20,7 @@ concurrency:
 jobs:
   screenshots:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30  # both trees' shots take 15 to 20 of them, then the browser tests run
     permissions:
       contents: write # push the changed shots to refs/screenshots/pr-<N>
       pull-requests: write # the sticky comment
