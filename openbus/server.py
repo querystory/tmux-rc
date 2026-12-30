@@ -103,6 +103,7 @@ from . import (  # noqa: E402
     google_quota,
     handoff,
     help_session,
+    history_graph,
     mentions,
     merge_nudge,
     plan_usage,
@@ -4049,6 +4050,9 @@ def main() -> None:
         return
     if sys.argv[1:2] == ["scratch"]:
         scratch_publish.cli(sys.argv[2:], WEB_DIR)
+        return
+    if sys.argv[1:2] == ["history-graph"]:
+        history_graph.cli(sys.argv[2:])
         return
     import uvicorn  # noqa: PLC0415 - entrypoint-only; keeps `import openbus.server` cheap
 
