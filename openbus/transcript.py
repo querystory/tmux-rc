@@ -450,12 +450,19 @@ def _said_at(path: Path, _stat: tuple) -> float | None:
     for e in reversed(_entries(path, _stat)):
         if e.get("type") == UNREADABLE:
             return None  # maybe a message, its time unknown: never an older one's
-        if e.get("type") in ("user", "assistant"):
+        # The last two are Codex's: its items, and messages it writes as events alone.
+        if e.get("type") in ("user", "assistant", "response_item") or _spoken(e)[0]:
             try:
                 return datetime.fromisoformat(e["timestamp"]).timestamp()
             except (KeyError, TypeError, ValueError):
                 return None  # the newest message's time unknown: never an older one's
     return None
+
+
+def spoke_at(pane: Pane) -> float | None:
+    """said_at of the conversation in the pane now."""
+    path = _path(pane, tmux.capture_pane(pane.id, 1))
+    return path and said_at(path)
 
 
 def _path(pane: Pane, text: str) -> Path | None:
@@ -634,7 +641,7 @@ def _spoken(e: dict) -> tuple[str | None, object]:
     for the agent, "message" for other text sent in. (None, None) for anything else."""
     if e.get("type") == "event_msg" and isinstance(event := e.get("payload"), dict):
         item = event["item"] if isinstance(event.get("item"), dict) else event
-        return _CODEX_WHO.get(item.get("type")), item.get("content") or item.get("message")
+        return _CODEX_WHO.get(str(item.get("type"))), item.get("content") or item.get("message")
     if e.get("type") not in ("user", "assistant") or e.get("isSidechain"):
         return None, None
     msg = e.get("message")

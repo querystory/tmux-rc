@@ -1001,7 +1001,8 @@ def test_a_page_being_made_notifies_once_as_it_lands(gallery, monkeypatch):
         "/m#view=scratch&open=%2Fscratch%2Fwip%2F")]
     assert [i["name"] for i in gallery.shot] == ["wip"]  # for the gallery's spinner to turn into
     # Every open app is told the same, once, waking its long-poll (/api/state's news)
-    assert [{k: v for k, v in n.items() if k != "at"} for n in service.news] == sender.payloads
+    told = [{k: v for k, v in n.items() if k not in ("at", "created")} for n in service.news]
+    assert told == sender.payloads
     assert watcher.nudged == 1
     # The turn ends and the pane waits on the user: its plain Needs-you is the same news...
     gallery.settle(waiting())
