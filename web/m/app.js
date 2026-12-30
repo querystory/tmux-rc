@@ -697,11 +697,9 @@ const renderLanding = steady(() => {
   renderGraphCard($("graph-card"), panes.filter(accounts.matches), graphCtx);
 });
 
-// A search on the dashboard finds across the app: the panes in the dashboard's own scope (its
-// account, agent and session picks; no state filter, which it has no control for), the open pull
-// requests and the latest scratch pages, each drawn as its own view draws it, under its kind. The
-// last two are read as a search starts and every half minute it lasts, every 2s while the daemon
-// is still reading the pull requests, as the PR view does.
+// A search on the dashboard: the panes in its own scope (no state filter: it has no control for
+// one), the open PRs and the latest scratch pages, each drawn as its own view draws it. The PRs and
+// pages are re-read every 30s while it lasts, every 2s while the board is still loading.
 const finds = { prs: [], scratch: [], at: 0, complete: false };
 function renderFinds(query) {
   if (Date.now() - finds.at > (finds.complete ? 30000 : 2000)) {
