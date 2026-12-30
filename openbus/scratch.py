@@ -208,9 +208,9 @@ def _notify_index(root: Path, names) -> None:
         idx.invalidate()
 
 
-def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
-    """{name: [(mtime, path)]} of every file in the folders of scratch under `top` (scratch
-    or one folder), never descending into a hidden directory (.git) nor following a
+def _files(root: Path, *tops: Path) -> dict[str, list[tuple[float, str]]]:
+    """{name: [(mtime, path)]} of every file in the folders of scratch under `tops` (scratch
+    or some of its folders), never descending into a hidden directory (.git) nor following a
     directory link, and a file link only to a file still in its folder. One `find` for
     them all: walked in Python, each stat waited on the GIL behind the daemon's threads,
     ten times slower. Its exit status is not checked: a file deleted mid-walk fails it,
@@ -218,11 +218,11 @@ def _files(root: Path, top: Path) -> dict[str, list[tuple[float, str]]]:
     out: dict[str, list[tuple[float, str]]] = defaultdict(list)
     try:
         listed = subprocess.run(
-            [_FIND, str(top), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
+            [_FIND, *map(str, tops), "-mindepth", "1", "-name", ".*", "-prune", "-o", "(",
              "-type", "f", "-o", "-type", "l", ")", "-printf", r"%y %T@ %p\0"],
             capture_output=True, check=False).stdout
     except OSError as e:  # no find: an empty gallery, not a 500
-        logger.warning("scratch: cannot list %s: %s", top, e)
+        logger.warning("scratch: cannot list %s: %s", root, e)
         listed = b""
     start = len(str(root)) + 1  # strings, not Paths: thousands of them, under the GIL too
     for row in listed.split(b"\0")[:-1]:
@@ -946,13 +946,21 @@ def _read(i: dict, panes: dict, pane: str | None, named: str | None) -> None:
     i["state"] = progress(panes.get(pane), named, i["since"])
 
 
+def _locate(ids: list[str], pane_of) -> dict[str, tuple[dict, str | None] | None]:
+    """{session: (its agent-history entry, the pane it is in)}, None for one it can't give."""
+    found = agent_history.get_many(ids) or {} if ids else {}
+    return {sid: (found[sid], pane_of(found[sid])) if sid in found else None for sid in ids}
+
+
 def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
-            pane_of=lambda _entry: None, *, wait: bool = False) -> dict:
+            pane_of=lambda _entry: None, *, wait: bool = False, known: dict | None = None) -> dict:
     """Who made each item: `who` (agent and account), `where` (session:pane name, or the
     agent session's title), `pane` when that pane is still open (the one it was moved to,
     bind), whether that pane is `sure`, and `state` (progress), which only a pending one
     shows. Returns the panes by id. An author not known yet is searched for in the
-    background, for the next load, unless `wait` (_writers)."""
+    background, for the next load, unless `wait` (_writers). `known` is what _locate already
+    said of the sessions to ask about: no other is asked for (one found since joins at the
+    next load)."""
     panes = _progress(listed, states)
     # Codex runs every session's tool calls through one app-server daemon, forked by the
     # first Codex pane with its TMUX_PANE, so a meta.json Codex wrote names that pane
@@ -968,10 +976,16 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
     # only while nobody can say where the writer is.
     account = {p: a for a in profiles for p in a.get("panes", [])}
     searching = _writers(listed, wait=wait)
+    for i in listed:  # a writer found since `known` was asked waits, as one still searched for
+        if known is not None and i["session_id"] and i["session_id"] not in known:
+            i["session_id"] = None
+            searching.add(i["name"])
     ids = sorted({i["session_id"] for i in listed if i["session_id"]})
-    running = agent_history.get_many(ids) or {} if ids else {}
+    if known is None:
+        known = _locate(ids, pane_of)
+    running = {sid: hit[0] for sid, hit in known.items() if hit}
     live = dict(running)  # each a liveness scan's word, which side_by_side.owner reuses
-    open_in = {sid: pane_of(e) for sid, e in running.items()}  # asks tmux: once a session
+    open_in = {sid: hit[1] for sid, hit in known.items() if hit}
     if missing := [sid for sid in ids if sid not in running]:  # no binary, or a subagent
         running = {**agent_history.indexed(missing), **running}  # the index still says who
     moves = bound(states)
@@ -1018,10 +1032,12 @@ def resolve(listed: list[dict], states: list[dict], profiles: list[dict],
 
 
 @functools.lru_cache(maxsize=4096)
-def _claims(folder: str, _mtime: int) -> dict:
+def _claims(folder: str, _mtime: int, _inode: int) -> dict:
+    """Keyed on its inode too: an author noted (rewrite) keeps meta.json's mtime."""
     meta = _meta(Path(folder)) or {}
     return {"name": Path(folder).name, "pane": meta.get("pane"), "server": meta.get("server"),
-            "created": when(meta.get("created"))}
+            "created": when(meta.get("created")), "session": meta.get("agent_session"),
+            "updating": bool(meta.get("updating"))}
 
 
 def stopped(i: dict, states: list[dict]) -> bool:
@@ -1032,25 +1048,66 @@ def stopped(i: dict, states: list[dict]) -> bool:
 
 
 def makers(root: Path) -> list[dict]:
-    """Every folder with what its meta.json says made it, each read again only once rewritten:
-    for a look at all of them as often as a pane's state changes."""
+    """Every folder with what its meta.json says made it (nothing, with none), each read again
+    only once rewritten: for a look at all of them as often as a pane's state changes."""
     found = []
     for d in os.scandir(root):
+        if d.name.startswith("."):  # never a page (read), and its files may be many
+            continue
         with suppress(OSError):
-            found.append(_claims(d.path, os.stat(f"{d.path}/meta.json").st_mtime_ns)
-                         | {"inode": d.inode()})
+            try:
+                meta = os.stat(f"{d.path}/meta.json")
+            except OSError:  # a page with no meta.json, or a link loop, claims nothing (made_by)
+                if not d.is_dir(follow_symlinks=False):
+                    continue
+                # Uncached: one written since the stat is not kept for the folder rebuilt bare.
+                claims = _claims.__wrapped__(d.path, 0, 0)
+            else:
+                claims = _claims(d.path, meta.st_mtime_ns, meta.st_ino)
+            found.append(claims | {"inode": d.inode()})
     return found
 
 
-def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],
+def _read_all(root: Path, names) -> list[dict]:
+    """The items of these folders: from memory, else one find for them all."""
+    if not names or _active_index(root) is not None:
+        return list(filter(None, (read(root, root / n) for n in names)))
+    files = _files(root, *(root / n for n in names))
+    return list(filter(None, (read(root, root / n, files.get(n, [])) for n in names)))
+
+
+def made_by(root: Path, pane: str, states: list[dict], profiles: list[dict],  # noqa: PLR0913
             pane_of=lambda _entry: None, owner=lambda _item: None) -> list[dict]:
     """The pages this pane's session made, newest first, linked from its overview for as
     long as they exist: matched as the gallery's cards are (resolve), so one made before a
     restore still finds the session in its new pane, and to the pane the viewer sends to
-    (maker, `owner` as for it), else the pane named while it stands."""
-    listed = items(root)
-    # the app keeps this list a minute: whole, or not yet
-    panes = resolve(listed, states, profiles, pane_of, wait=True)
+    (maker, `owner` as for it), else the pane named while it stands. Every folder when the watcher holds
+    them in memory; else only those that may be its are read (makers): those naming the
+    pane, being updated (its reviser is known only in memory), or with no author saved, for
+    resolve to search, then those moved to it or whose saved author runs in it. Reading
+    every folder took seconds on a busy daemon, and an author search is never waited on: a
+    page it finds joins at the next ask. One batched lookup, which can take seconds to fail,
+    asks where every session resolve will use runs: each read page's writer as resolve takes it
+    (_writers), and the unread ones' saved authors."""
+    idx = _active_index(root)
+    if (listed := idx and idx.try_listing()) is not None:
+        listed, unread = list(listed), []
+    else:
+        try:
+            claims = makers(root)
+        except OSError:  # scratch unmounted or unreadable: none, not a 500
+            claims = []
+        first = {c["name"] for c in claims
+                 if c["pane"] == pane or c["updating"] or not c["session"]}
+        listed, unread = _read_all(root, first), [c for c in claims if c["name"] not in first]
+    noted = dict(_found)
+    known = _locate(sorted(({i["session_id"] or noted.get(_key(i)) for i in listed}
+                            | {c["session"] for c in unread}) - {None}), pane_of)
+    moved = {n for n, p in _bound(states).items() if p == pane}  # after the scan, as resolve
+    listed += _read_all(root, {c["name"] for c in unread if c["name"] in moved
+                               or (known.get(c["session"]) or (None, None))[1] == pane})
+    listed.sort(key=lambda i: (-i["updated"], i["name"]))
+    panes = resolve(listed, states, profiles, pane_of, known=known)
     return [thumbed(i) for i in listed if _under(i, panes, owner) == pane]
 
 
