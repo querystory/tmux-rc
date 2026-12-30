@@ -849,3 +849,5 @@ def test_a_page_taken_on_by_another_session_is_that_sessions(tmp_path, monkeypat
     assert searched == [{"audit": 5000}]
     assert meta() | {"agent_session": "s2", "agent_for_pane": "%2"} == meta()
     assert _resolved(tmp_path)[0]["audit"]["session_id"] == "s2" and len(searched) == 1
+    (folder / "meta.json").write_text(json.dumps({k: v for k, v in meta().items() if k != "pane"}))
+    assert _resolved(tmp_path)[0]["audit"]["session_id"] == "s2" and len(searched) == 1  # no claim

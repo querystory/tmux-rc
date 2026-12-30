@@ -287,12 +287,12 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   to the pane that session runs in now: after a tmux restart the old pane ids name other
   panes, and a restored session is in a new one. tmux-rc asks
   [agent-history](https://github.com/querystory/tmux-rc/tree/main/agent-history) which
-  session was active when `meta.json` last named its pane and mentioned its path, and
-  writes the answer into `meta.json` as `"agent_session"`, with that pane as
+  session was active when the folder appeared and mentioned its path, and writes the
+  answer into `meta.json` as `"agent_session"`, with the pane named then as
   `"agent_for_pane"`, both marked generated, so each folder is searched once. A session
-  that takes a page on names its own pane there: the pane no longer the one the author was
-  found for, the page is that session's, searched for afresh (a coordinator handing a
-  page to a new session kept sending its feedback to the first). For a page being
+  that takes a page on names its own pane there: another pane than the author was found
+  for, the page is that session's, searched for from when `meta.json` was written (a
+  coordinator handing a page to a new session kept sending its feedback to the first). For a page being
   updated, the session asked for is the reviser's, active when the `updating` mark was
   written; unless it named its own pane, the author stays the page's owner after. The pane
   named in `meta.json` stands only until the session is found, or when nobody can say

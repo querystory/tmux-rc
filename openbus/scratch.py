@@ -6,9 +6,10 @@ Who made a folder is the agent session whose transcript wrote its path, found wh
 session runs now; its meta.json "pane" stands only until that session is found, or while
 nobody can say where it runs. Never at all once Codex may have written it: a Codex pane, or
 the pane a Codex app-server daemon was started from (daemon_panes), which every Codex
-session names as its own. The transcripts are searched once per folder: a found author
-never changes, so its session id goes into the folder's meta.json (marked generated, like
-a description) and is never searched for again; a miss is retried after a while, since
+session names as its own. The transcripts are searched once per claim of a folder: a found
+author goes into its meta.json with the pane it was found for (marked generated, like a
+description), and is searched for again only once meta.json names another pane, a session
+taking the page on; a miss is retried after a while, since
 agent-history indexes a session only some time after it starts."""
 
 import contextlib
@@ -268,9 +269,9 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
         title = m and unescape(m.group(1)).strip()
     created = _when(meta.get("created")) or min(files)[0]
     named = (folder / "meta.json").stat().st_mtime if meta else created
-    # The pane named since its writer was found (agent_for_pane): another session took the
-    # page on, and is searched for afresh, from that claim.
-    anew = meta.get("agent_for_pane", meta.get("pane")) != meta.get("pane")
+    # Another pane named since its writer was found (agent_for_pane): another session took
+    # the page on, and is searched for afresh, from that claim.
+    anew = meta.get("agent_for_pane") not in (None, meta.get("pane")) and "pane" in meta
     return {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
@@ -287,7 +288,7 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
             "created": created, "updated": max(files)[0], "updating": updating,
             "stamped": _when(meta.get("created")),  # the agent's own word, never a guess
             # when meta.json last named its pane (a reviser's, too), and what an update dates from
-            "named": named, "since": named if updating else created,
+            "named": named, "since": named if updating or anew else created,
             "inode": folder.stat().st_ino,  # the folder until replaced, however rewritten
             "page": page, "pending": pending, "files": len(files),
             "listing": hash(frozenset(files)),  # its files and their mtimes: any one's change
@@ -621,7 +622,7 @@ def about(root: Path, name: str) -> str | None:
 
 
 def _key(i: dict) -> tuple:
-    return i["name"], i["inode"], (i["updating"] or i["anew"]) and i["named"]
+    return i["name"], i["inode"], (i["updating"] or i["anew"]) and i["since"]
 
 
 def _due(todo: list[dict]) -> list[dict]:
@@ -630,9 +631,6 @@ def _due(todo: list[dict]) -> list[dict]:
     of transcripts for seconds, every _RETRY."""
     now = time.time()
     for i in todo:
-        saved, at, pane = i["found"]
-        if saved and pane and not (at or i["updating"]):  # saved before its pane was
-            _save(i, saved)
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     return [i for i in todo if not i["session_id"] and (
@@ -645,12 +643,12 @@ def _writers(todo: list[dict], *, wait: bool) -> set[str]:
     background unless `wait`, for a later load to show. The search takes seconds on an idle
     machine and a minute on a busy one, and a page held for it was blank that long. Returns
     the names nothing is known of yet, their first search still to answer."""
-    if not (due := _due(todo)):
+    if not (due := _due(todo) + [i for i in todo if _unpaired(i)]):
         return set()
     if wait:
         _search(due)
         return set()
-    first = {i["name"] for i in due if _key(i) not in _missed}
+    first = {i["name"] for i in due if not i["session_id"] and _key(i) not in _missed}
     with _QUEUE:
         idle = not _queued
         for i in due:  # copies: the caller goes on reading its own
@@ -680,16 +678,18 @@ def _work() -> None:
 
 def _search(todo: list[dict]) -> None:
     """Search the transcripts for each item's author, saving the one found with the pane it was
-    found for (an update's reviser is kept only in memory): the session at work when meta.json
-    last named its pane, as one that takes a page on names its own pane there."""
+    found for (an update's reviser is kept only in memory): the session at work when the
+    folder appeared, or when meta.json named another pane, as one that takes a page on does."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
+        for i in filter(_unpaired, todo):
+            _save(i, i["found"][0])
         if not (due := _due(todo)):
             return
         now = time.time()
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: i["named"] for i in due})
+        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due})
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
@@ -699,12 +699,23 @@ def _search(todo: list[dict]) -> None:
                 _missed[_key(i)] = now
 
 
-def _save(i: dict, session: str) -> None:
-    """Note in i's meta.json its writer `session` and the pane it was found for, over the
-    ones saved before (a page taken on since)."""
+def _unpaired(i: dict) -> bool:
+    """An author saved before the pane it was found for was (agent_for_pane): noted as the
+    pane named now, in the background (_search), as the gallery never waits on a lock."""
     saved, at, pane = i["found"]
-    annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session", session,
-             i["inode"], was=saved, more={"agent_for_pane": (pane, at)} if pane else None)
+    return bool(saved and pane and not at and not i["updating"])
+
+
+def _save(i: dict, session: str) -> None:
+    """Note in i's meta.json its writer `session` and the pane named, which it was found
+    for: both or neither, and only over the ones read with it (a page taken on since)."""
+    def pair(current: dict) -> dict | None:
+        if tuple(current.get(k) or None for k in ("agent_session", "agent_for_pane",
+                                                  "pane")) != i["found"]:
+            return None  # rewritten meanwhile: the next look reads it again
+        return _generated(current, {"agent_session": session, "agent_for_pane": i["found"][2]}
+                          if i["found"][2] else {"agent_session": session})
+    rewrite(i["folder"] / "meta.json", i["folder"].parent, pair, i["inode"])
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
@@ -727,22 +738,21 @@ def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
 
 
 def annotate(meta: Path, root: Path, field: str, value: str, inode: int = 0,
-             was: str | None = None, more: dict | None = None) -> bool:
+             was: str | None = None) -> bool:
     """Add a field tmux-rc worked out to meta.json, listed in its "generated". Never over
-    one already there, but for `was`: the value it was read with, out of date since. With
-    it, in the same write, each of `more` ({field: (value, was)}) that may be."""
-    def free(current: dict, name: str, old: str | None) -> bool:
-        return not str(current.get(name) or "").strip() or current.get(name) == old
-
+    one already there, but for `was`: the value it was read with, out of date since."""
     def add(current: dict) -> dict | None:
-        if not free(current, field, was):
+        if str(current.get(field) or "").strip() and current.get(field) != was:
             return None
-        new = {k: v for k, (v, old) in {field: (value, was), **(more or {})}.items()
-               if free(current, k, old)}
-        made = current.get("generated")
-        made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
-        return {**current, **new, "generated": [*dict.fromkeys([*made, *new])]}
+        return _generated(current, {field: value})
     return rewrite(meta, root, add, inode)
+
+
+def _generated(current: dict, fields: dict) -> dict:
+    """meta.json with `fields` set and listed in its "generated"."""
+    made = current.get("generated")
+    made = [g for g in made if isinstance(g, str)] if isinstance(made, list) else []
+    return {**current, **fields, "generated": [*dict.fromkeys([*made, *fields])]}
 
 
 @contextlib.contextmanager
