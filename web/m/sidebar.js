@@ -13,7 +13,7 @@ import { dismissable } from "/m/header-picker.js";
 import { dragToDismiss } from "/m/drag-dismiss.js";
 import { Composer, enterSubmits, sendBlock, block, tooManyFiles } from "/m/composer.js";
 import { needsYou, isSnoozed, snoozeRemaining, isRunning, isRecent, FILTERS, markWorking, paneName, newestFirst, pinnedOf, paneActivity, paneHeadline, markLine, paneMeta, questionItems, leadAnswer, since, age, markEnding, records, liveSubagents, subagentCount, sessionOf, oneSession, esc } from "/m/pane-model.js";
-import { paneLinks, askLink, askPrs } from "/pr-links.js";
+import { paneLinks, askLink, askPrs, samePr } from "/pr-links.js";
 
 const KEY = "tmuxrc-sidebar-list";
 const prefs = { by: "state", rail: false, fold: {}, cards: {}, subagents: true };
@@ -260,10 +260,10 @@ export function setupSidebar(ctx) {
   function replies(node, p) {
     const answered = ctx.answered(p);
     const options = ctx.answers(needsYou(p) ? p.question : null, p), asks = needsYou(p);
-    // Each PR it asks about: its entry where the export has one, else a link to it.
-    const asked = asks ? askPrs(p) : [], about = asked.flatMap((pr) => ctx.prEntries.at(pr.href) || []);
+    // Each PR it asks about is a PR row, never a box: that is an answer.
+    const asked = asks ? askPrs(p) : [], about = asked.map((pr) => ctx.prEntries.entry(pr, {}));
     reconcile(node.querySelector(".sb-prs"), about, (pr) => pr.url, () => document.createElement("article"), (el, pr) => ctx.prEntries.paint(el, pr, `list ${p.pane_id}`));
-    const entry = (link) => about.some((pr) => pr.url.toLowerCase() === link.href.toLowerCase());
+    const entry = (link) => about.some((pr) => samePr(link, pr.url));
     const named = asks && askLink(p), links = [...new Map([...named ? [named] : [], ...asked].filter((link) => !entry(link)).map((link) => [link.href.toLowerCase(), link])).values()];
     // A finished turn's first command offer rides every card, Needs you or not (app.js render shows all).
     const offers = ctx.offers(p).slice(0, 1).flatMap((offer) => ["text", "send", "copy"].map((part) => ({ offer, part, option: offer, index: -1 })));
@@ -283,7 +283,7 @@ export function setupSidebar(ctx) {
       if (o.tail) return paint(el, o.tail);
       if (o.note != null) return text(el, o.note);
       if (o.part === "text") return text(el, o.offer);
-      if (o.link) { text(el.firstChild, `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
+      if (o.link) { text(el.querySelector("a > span"), `${o.link.text || "Open link"} ↗`); el.firstChild.title = o.link.href; return; }
       el._asks = o.option && ctx.asksOf(p, o.part && o.offer); // a suggested reply (no part) answers the question
       const label = o.reply ? "Reply" : o.snooze ? "Snooze" : o.wake ? "Wake" : o.part === "send" ? "Send it" : o.part === "copy" ? "Copy" : o.option;
       el.classList.toggle("sb-quiet", !!(o.reply || o.snooze || o.wake) || o.part === "copy");

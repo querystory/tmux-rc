@@ -54,20 +54,32 @@ function groups(pane, pages) {
   return { prs, kept, transient };
 }
 
-// The pull requests a question is about: the pane's one it links, then each the parser says
-// it asks about (asked_prs: question.prs looked up), as the pane tracks it, else a plain row.
+// The pull requests a question is about: the PR it links (a GitHub one the pane never worked on
+// too), then each the parser says it asks about (asked_prs: question.prs looked up), as the
+// pane tracks it, else a plain row. The linked one keeps where its link goes (`open`: a comment,
+// a tab) and, untitled, the link's words.
 export function askPrs(pane) {
-  const key = (pr) => pr.href.toLowerCase(), link = askLink(pane)?.href.toLowerCase();
+  const q = askLink(pane), link = q && prUrl(q.href), key = (pr) => pr.href.toLowerCase();
   const tracked = new Map(groups(pane, []).prs.map((pr) => [key(pr), pr]));
   const named = groups({ prs: pane?.asked_prs }, []).prs.map(({ state, ...pr }) => tracked.get(key(pr)) || pr);
-  const rows = [...tracked.has(link) ? [tracked.get(link)] : [], ...named.slice(0, 8)].toSorted((a, b) => (key(b) === link) - (key(a) === link));
-  return [...new Map(rows.map((pr) => [key(pr), pr])).values()];
+  const rows = [...link ? [tracked.get(link.toLowerCase()) || { ...q, href: link }] : [], ...named.slice(0, 8)];
+  return [...new Map(rows.map((pr) => [key(pr), pr])).values()].map((pr) => link && samePr(pr, link) ? { ...pr, open: q.href, text: pr.detail ? pr.text : q.text || pr.text } : pr);
+}
+
+// The pull request `href` opens on GitHub (one of its tabs or commits, a query or a #comment too), as its own URL; else null.
+export function prUrl(href) {
+  try {
+    const url = new URL(href), [, repo, number] = url.pathname.match(/^\/([^/]+\/[^/]+)\/pull\/(\d+)(?:\/(?:files|changes|commits|checks|conflicts)(?:\/[^/]+)?)?\/?$/) || [];
+    return /^(www\.)?github\.com$/.test(url.host) && repo ? `https://github.com/${repo}/pull/${number}` : null;
+  } catch { return null; }
 }
 
 // The link a question asks the user to open (a sign-in or device-login URL): the screen
 // link the parser names as the question's own (question.link), and no other. The rest stay
 // in Links: neither their order nor their shape says which one the question is about.
 export function askLink(pane) {
-  const href = pane?.question?.link;
-  return (href && paneLinks({ links: pane?.links }).find((link) => link.href === href)) || null;
+  const href = pane?.question?.link; // looked for among all the screen's links, not only the newest few
+  return (href && paneLinks({ links: (Array.isArray(pane?.links) ? pane.links : []).filter((link) => link?.href === href) })[0]) || null;
 }
+// Whether `link` is the PR at `url`, by the PR's own URL (case aside).
+export const samePr = (link, url) => (prUrl(link.href) || link.href).toLowerCase() === url.toLowerCase();

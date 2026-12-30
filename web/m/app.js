@@ -7,7 +7,7 @@ import { setupLiveMode } from "/m/live.js";
 import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, block, quoteOf, tooManyFiles } from "/m/composer.js";
 import { answerBody, pickCursorRow, picking, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
-import { linkGroups, askLink, askPrs } from "/pr-links.js";
+import { linkGroups, askLink, askPrs, samePr } from "/pr-links.js";
 import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, snoozeIntent, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, paneDeliverable, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, listed, internal, INTERNAL, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion, recommended } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
@@ -26,7 +26,7 @@ import { setupStale } from "/m/stale.js";
 import { setupSideBySide } from "/m/side-by-side.js";
 import { setupReport } from "/m/report.js";
 import { setupPrs } from "/m/prs.js";
-import { setupPrEntries, plainPr, plain, needsLines } from "/m/pr-entry.js";
+import { setupPrEntries, plain, needsLines } from "/m/pr-entry.js";
 import { renderGraphView, renderGraphCard, idleWithin, IDLE_PICKS } from "/m/graph.js";
 
 const refreshViewPicker = headerPicker(document.getElementById("review-layout"));
@@ -1646,11 +1646,12 @@ function drawPage(moved = false) {
 
 // A card's link chip: a real <a>, so a long press offers the system's own link menu, and a
 // Copy link button beside it, so a link (a sign-in, say) can be opened in another browser
-// even where that menu is missing (a home-screen app).
+// even where that menu is missing (a home-screen app). A scratch page's leads with the scratch
+// icon, as in Recent scratch; its words go in the <span>.
 function linkPair(href) {
   const pair = document.createElement("span"), anchor = document.createElement("a"), copy = document.createElement("button");
   pair.className = "link-pair";
-  Object.assign(anchor, { href, target: "_blank", rel: "noopener noreferrer" });
+  Object.assign(anchor, { href, target: "_blank", rel: "noopener noreferrer", innerHTML: `${scratchUrl(href, location.href) ? licon("images", 14) : ""}<span></span>` });
   Object.assign(copy, { type: "button", className: "icon-button link-copy", title: "Copy link", innerHTML: licon("copy", 16) });
   copy.setAttribute("aria-label", "Copy link");
   copy.onclick = (event) => { event.stopPropagation(); copyHere(copy, href, "copy"); };
@@ -1668,9 +1669,9 @@ function copyHere(el, value, icon) {
 // chevron). A tap opens it; a long press gives the system's own link menu (Copy Link, Open).
 // A page's row leads with its thumbnail; a PR's or a page's ends with its state. A PR there is
 // something to open on is its entry instead (pr-entry.js): what is known of it, else the lines
-// in `changes` (prChanges).
+// in `changes` (prChanges). A PR a question asks about is always an entry: a box is an answer.
 function renderLinks(el, links, chevron = false, changes = {}) {
-  const facts = new Map(links.map((link) => [link, /\/pull\/\d+$/.test(link.href) && (prEntries.at(link.href) || plainPr(link, changes[link.href], paneUrl(active, "prs")))]));
+  const facts = new Map(links.map((link) => [link, /\/pull\/\d+$/.test(link.href) && prEntries.entry(link, el.id === "ask-link" ? {} : changes[link.href], paneUrl(active, "prs"))]));
   reconcile(el, links, (link) => `${facts.get(link) ? "pr:" : ""}${link.href}`, (link) => {
     if (facts.get(link)) return document.createElement("article");
     const anchor = document.createElement("a");
@@ -1722,7 +1723,7 @@ function renderRichContent(pane) {
   accounts.paneCard(pane, $("signin-section"));
   // The link the question asks you to open leads its card instead of waiting in Links.
   const asks = pane?.question && rawNeedsYou(pane), ask = asks ? askLink(pane) : null, about = asks ? askPrs(pane) : [];
-  const asked = (link) => about.some((pr) => pr.href.toLowerCase() === link.href.toLowerCase());
+  const asked = (link) => about.some((pr) => samePr(link, pr.href.toLowerCase()).toLowerCase());
   const all = linkGroups(pane, pageLinks(pane)), [links, pages] = [all.screen, all.pages].map((list) => list.filter((link) => link.href !== ask?.href));
   const prs = all.prs.toSorted((a, b) => asked(b) - asked(a)); // what the question is about first, so it is in view
   renderLinks($("ask-link"), [...ask && !asked(ask) ? [ask] : [], ...about], true);

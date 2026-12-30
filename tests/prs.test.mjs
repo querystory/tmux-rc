@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 const inline = (code) => `data:text/javascript,${encodeURIComponent(code)}`;
 const read = (name) => readFileSync(new URL(`../web/${name}`, import.meta.url), "utf8").replace('"/m/pane-model.js"', '"data:text/javascript,export const esc = (s) => String(s).replaceAll(`<`, `%26lt;`);"');
 const entry = inline(read("m/pr-entry.js"));
-const { span, footprint, chips, diffLines, total, setupPrEntries, needsLines, plainPr, outstanding, issues } = await import(entry);
+const { span, footprint, chips, diffLines, total, setupPrEntries, needsLines, plainPr, outstanding, issues, plainPr } = await import(entry);
 const { find, SORTS, stale, within, bySession, later, task } = await import(inline(read("m/prs.js").replace('"/m/pr-entry.js"', JSON.stringify(entry))));
 const { askPrs } = await import("../web/pr-links.js");
 const { sendIntent } = await import("../web/m/pane-model.js");
@@ -91,6 +91,23 @@ test("a question is about the PR it links and each the parser says it asks about
   assert.deepEqual([rows[0].text, rows[2].text, rows[2].state], ["Cart totals", `${repo}#500`, undefined]); // one the pane doesn't track: no state yet
   const offered = about({ prompt: "Given #398, merge #412?", link: href(412), prs: [pr(398), pr(412)] }, [{ href: href(412), text: "PR" }]);
   assert.deepEqual(offered.map((l) => l.href), [href(412), href(398)]); // the linked one leads, tracked or not
+  const upstream = "https://github.com/example-org/other/pull/7", elsewhere = "https://git.example.com/example-org/shop-api/pull/7";
+  assert.deepEqual(about({ prompt: "Review this?", link: upstream }, [{ href: upstream, text: "PR" }]), [upstream]); // linked, though the pane never worked on it
+  assert.deepEqual(about({ prompt: "Review this?", link: elsewhere }, [{ href: elsewhere, text: "PR" }]), []); // not GitHub: it stays the question's link
+  const comment = `${upstream}#issuecomment-5`, search = "https://github.com/search?q=example-org/shop-api/pull/7";
+  assert.deepEqual(askPrs({ prs, question: { prompt: "See this?", link: comment }, links: [{ href: comment, text: "PR" }] }), [{ href: upstream, open: comment, text: "PR" }]); // its PR, a tap still opening the comment
+  const www = "https://www.github.com/example-org/other/pull/41", other41 = "https://github.com/example-org/other/pull/41";
+  assert.deepEqual(about({ prompt: "Review this?", link: www }, [{ href: www, text: "PR" }]), [other41]);
+  assert.deepEqual(about({ prompt: "Merge example-org/other#41?", link: other41 }, [{ href: other41, text: "PR" }]), [other41]); // not the pane's #41
+  assert.deepEqual(about({ prompt: "Merge it and example-org/shop-api#41?", link: other41 }, [{ href: other41, text: "PR" }]), [other41, href(41)]);
+  for (const prompt of ["Merge not-example-org/shop-api#41?", "Merge #41 and example-org/shop-api#410?"]) assert.deepEqual(about({ prompt, link: other41 }, [{ href: other41, text: "PR" }]), [other41], prompt);
+  assert.equal(askPrs({ prs, question: { prompt: "Merge it?", link: href(41) }, links: [{ href: href(41), text: "Cart totals discussion" }] })[0].text, "Cart totals discussion"); // untitled: the link's words
+  for (const tab of [`${href(41)}/files#r9`, `${href(41)}/commits/0a1b2c3`, `${href(41)}/conflicts`, `${href(41)}/changes`]) assert.deepEqual(askPrs({ prs, question: { prompt: "See this?", link: tab }, links: [{ href: tab, text: "PR" }] }).map((l) => [l.href, l.open]), [[href(41), tab]]); // the pane's own, opening at the tab
+  assert.deepEqual(about({ prompt: "See this?", link: `${href(41)}?notification_referrer_id=1` }, [{ href: `${href(41)}?notification_referrer_id=1`, text: "PR" }]), [href(41)]); // the pane's own, by its own URL
+  assert.deepEqual(about({ prompt: "See this?", link: search }, [{ href: search, text: "PR" }]), []);
+  for (const href of [elsewhere, search, "https://github.com/example-org/shop-api/tree/main/pull/7"]) assert.equal(plainPr({ href, text: "PR" }, {}), null);
+  assert.equal(plainPr({ href: upstream, open: comment }, {}).open, comment); // its title opens the comment linked
+  for (const text of [undefined, 7, " ", "\u202E", "\u200F", "\u200B"]) assert.equal(plainPr({ href: upstream, text }, {}).title, "example-org/other#7"); // no words: its ref
 });
 
 test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", async () => {
@@ -99,6 +116,19 @@ test("a paint's PR links are asked 64 at a time, the most GET /api/prs takes", a
   for (let n = 1; n <= 130; n++) at(`https://github.com/example-org/shop-api/pull/${n}`);
   await new Promise((done) => setTimeout(done, 10));
   assert.deepEqual(asked, [64, 64, 2]);
+});
+
+test("a PR the pane says merged is its plain row, whatever the export said before", async () => {
+  globalThis.document ??= { hidden: false, addEventListener() {} };
+  const href = "https://github.com/example-org/shop-api/pull/9", asked = [];
+  const { entry, forget } = setupPrEntries({ request: async (url) => { asked.push(url); return { prs: [{ url: href, state: "ready", size: { all: [3, 1] } }], complete: true }; }, repaint() {} });
+  entry({ href, text: "Retry", state: "Open" }, {});
+  await new Promise((done) => setTimeout(done, 10));
+  assert.equal(entry({ href, text: "Retry", state: "Open" }, {}).state, "ready"); // the export's, cached
+  forget(); // due to be asked again: a merged row must not ask
+  const row = entry({ href, text: "Retry", state: "Merged" }, { files: [["a.py", 3, 1]] });
+  await new Promise((done) => setTimeout(done, 10));
+  assert.deepEqual([row.label, row.state, row.files, asked.length], ["Merged", undefined, 0, 1]);
 });
 
 test("a Later reads the simple times people type, and anything else as the next 10pm", () => {
