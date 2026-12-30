@@ -1,0 +1,17 @@
+{
+  "description": "Synthetic: Claude Code's footer badge names PR #212, the PR of the branch the pane's folder is on, and the conversation is about that PR (its review comments, pushed to its branch) without repeating its number, so #212 is this session's PR.",
+  "current_command": "claude",
+  "repository": "example-org/harbor-lights",
+  "capture": "\u001e[visible screen]\u001f\n❯ address the review comments on this branch's PR\n\n● Two comments from review: the beacon colour table should be sorted, and the night colour needs a test.\n\n  Read 2 files, ran 3 shell commands\n\n● Update(src/beacons/colours.py)\n  ⎿  Added 6 lines, removed 5 lines\n\n● Sorted the table and added the night-colour test; both pass. Pushed to fix/beacon-colours and replied on both\n  threads.\n\n✻ Worked for 2m 05s · done 11:40 AM\n──────────────────────────────────────────────────────────────────────────────────────────── harbor-lights ─\n❯ \n─────────────────────────────────────────────────────────────────────────────────────────────────────────────\n  ~/src/harbor-lights on fix/beacon-colours | Opus 5.5 | session: +22/-5 lines · 15% ctx · 0h40m\n  ⏵⏵ auto mode on (shift+tab to cycle) · PR #212\n",
+  "expected": {
+    "tool": "claude",
+    "activity": "idle",
+    "working_prs": [
+      {
+        "repo": "example-org/harbor-lights",
+        "number": 212
+      }
+    ],
+    "headline": "Addressed both review comments on the beacon colours PR and pushed"
+  }
+}
