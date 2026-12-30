@@ -398,9 +398,13 @@ def _append_snapshot(hist: list[dict], snap_id: str, text: str, ts: float) -> No
 class Watcher:
     """Holds current pane state + snapshot history, refreshed by an async loop."""
 
-    def __init__(self, target: str | None, use_llm: bool = True, history=None):
+    def __init__(self, target: str | None, use_llm: bool = True, history=None,
+                 on_server=None):
         self.history = history
         self.quota_lifted = None  # PlanUsage.lifted, once the daemon has one
+        # Called on the first tick that sees each tmux server (after a reboot the daemon
+        # starts first), until it returns true: for what tmux must be told.
+        self._on_server, self._told = on_server, None  # the server last told, by server_uid
         self.target = target
         # A one-pane watch list sees one pane, and must never replace a server's snapshot.
         self._recorder = Recorder(history) if history and not target else None
@@ -1092,8 +1096,11 @@ class Watcher:
         self._delete_forgotten()
         self._write_snoozes()
         self.tmux_running = tmux.server_running()
+        # Not strict: that needs Linux's boot id, and macOS's tmux must be told too.
+        if self.tmux_running and self._on_server and (uid := tmux.server_uid()) != self._told:
+            self._told = uid if self._on_server() else None
         if not self.tmux_running:
-            self._collection_failed = False
+            self._collection_failed, self._told = False, None  # its successor may reuse the pid
             self._gc(set())  # confirmed server absence ends every pane lifetime
             self._publish_states([])
             return
