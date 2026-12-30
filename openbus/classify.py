@@ -1557,7 +1557,7 @@ def classify(  # noqa: PLR0913
     offers = screen_offers(offers, text)
     ran = _ran(offers, text) if result.get("tool") == "claude" else []
     if ((ran == offers and ran) or (stale and not offers)) and not result.get("question") and (
-            result.get("activity") == "waiting"):
+            result.get("activity") == "waiting" and result.get("waiting_on") != "external"):
         # What the turn handed over is done, or was an older turn's: nothing waits on them.
         result["activity"] = "idle"
         result.pop("waiting_on", None)
