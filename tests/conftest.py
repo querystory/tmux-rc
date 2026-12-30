@@ -1,8 +1,10 @@
+import atexit
 import ctypes
 import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -10,7 +12,15 @@ from shlex import quote
 
 import pytest
 
-from openbus import (
+# The server reads and fixes some state paths as it is imported, before any fixture runs, so
+# the state dir is already not the dev's here; _no_real_state then gives each test its own.
+# Set, not unset: that import loads .env, which never overrides a set variable.
+_STATE = Path(tempfile.mkdtemp(prefix="tmux-rc-tests-"))
+atexit.register(shutil.rmtree, _STATE, ignore_errors=True)
+os.environ.update(XDG_STATE_HOME=str(_STATE),
+                  TMUXRC_HISTORY_DB=str(_STATE / "tmux-rc/history.sqlite3"))
+
+from openbus import (  # noqa: E402
     google_quota,
     llm,
     push,
@@ -21,7 +31,7 @@ from openbus import (
     transcript,
     watcher,
 )
-from tests.helpers import close_panes, executable, listens, until
+from tests.helpers import close_panes, executable, listens, until  # noqa: E402
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
 # libutempter's helper, so the tmux servers tests start can't log each pane to utmp/wtmp.
@@ -115,12 +125,13 @@ def _test_client_host(monkeypatch):
 def _no_real_state(monkeypatch, tmp_path):
     """Everything under the dev's ~/.local/state/tmux-rc (history database, accounts, push,
     PR board) belongs to the live daemon. A test that starts the app would otherwise open
-    it, and a newer checkout upgrades the history schema the older daemon then refuses.
-    Set, not unset: the server's import loads .env, which never overrides a set variable."""
+    it, and a newer checkout upgrades the history schema the older daemon then refuses."""
     state = tmp_path / "state"
     monkeypatch.setenv("XDG_STATE_HOME", str(state))
     monkeypatch.setenv("TMUXRC_HISTORY_DB", str(state / "tmux-rc/history.sqlite3"))
-    monkeypatch.setattr(scratch, "BINDINGS", state / "tmux-rc/bindings.json")  # set at import
+    # Both set at import:
+    monkeypatch.setattr(scratch, "BINDINGS", state / "tmux-rc/bindings.json")
+    monkeypatch.setattr(server.app.state.nudge, "store", state / "tmux-rc/merge-nudge.json")
 
 
 @pytest.fixture(autouse=True)
