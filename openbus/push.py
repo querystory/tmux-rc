@@ -616,9 +616,11 @@ class PushManager:
         self.sender = sender or PushSender(self.store)
         self.clock = clock
         self.wall_clock = wall_clock
-        self._stable: dict[str, tuple[str, float, str | None]] = {}  # fp, since, turn
+        self._stable: dict[str, tuple] = {}  # fp, since, turn and the ask a push would be
+        self._seen: dict[str, tuple] = {}  # pane id -> the ask read on it, since when
         self._rates: dict[tuple[str, str | None], deque[float]] = defaultdict(deque)
-        # (pane key, fp or body and rows) -> when it was pushed; changed only under snooze_lock
+        # (pane key, fp or body and rows) -> when it was pushed, then last seen up; changed only
+        # under snooze_lock
         self._asked: dict[tuple[str, str | tuple], float] = {}
         # pane key -> the prompt, command and input generation its shown buttons answer,
         # their fp, nonce and its expiry, whether no other question was read since, and screen
@@ -842,15 +844,74 @@ class PushManager:
                 self._asked.pop(asked, None)
             self.store.forget(key)  # last: a save it cannot make raises
 
+    def _notice(self, pane: dict, key: str, fp: str, question: dict | None) -> tuple:
+        """The buttons a push for this ask offers, its body, and what makes it the same ask."""
+        offered = renderable_options(question)[:2] if question else []
+        # A widget's plain restatement ("Do you want to proceed?" alone says
+        # nothing; classify._restate), else the prompt itself, then the list rows
+        # it names ("Do 1 now?" alone says nothing either), led by what is being decided
+        # when that still fits: the rows must, the subject is a bonus.
+        items = (question or {}).get("items") or []
+        # str(): raw model fields are unvalidated, and one bad headline must not stall
+        # every pane's notifications.
+        lines = [(question or {}).get("ask") or (question or {}).get(
+            "prompt") or pane.get("headline") or "Needs your attention", *items]
+        if (subject := (question or {}).get("subject")) and (
+                len("\n".join(map(str, lines))) + len(str(subject)) < PUSH_BODY_MAX):
+            lines.insert(1, subject)
+        body = "\n".join(map(str, lines))
+        # A menu with no widget rows (one taller than classify reads, or none) can't
+        # tell one "Do you want to proceed?" from the next, so its nonce could approve
+        # a later command; an approval not yet restated (a failed call, retried) would
+        # be approved blind. Nor is one whose named rows the body cannot fit. Either
+        # way the notification only opens the app.
+        style = (question or {}).get("answer_style")
+        if (style == "cursor" or (style == "menu" and not question.get("context"))
+                or (style == "menu" and is_approval(question) and not question.get("ask"))
+                or (items and len(body) > PUSH_BODY_MAX)
+                or not self.watcher.pane_birth(pane["pane_id"])):
+            offered = []
+        # A turn moves with every line the agent writes and every capture of a pane with
+        # no transcript; the ask on the card may not, so the same ask is not news again
+        # while it stays up, nor for a while after (evaluate). One with buttons is the
+        # exact ask they answer; one without is its restatement as the phone shows it, else
+        # its prompt in full (two may differ only past the cut), the rows on offer, the
+        # command they decide, the link it asks to open (a new sign-in URL is a new ask),
+        # the named rows in full and a rewind picker's entries, whitespace runs as one space
+        # (a re-read may wrap or pad). Not what the model reads only now and then: a heading
+        # that would not fit so spaced, replies on offer.
+        def flat(text) -> str:
+            return " ".join(str(text or "").split())
+
+        rewind = pane.get("rewind") if isinstance(pane.get("rewind"), dict) else {}
+        entries = rewind.get("entries") if isinstance(rewind.get("entries"), list) else []
+        waits = [] if question else [
+            (flat(e.get("text")), flat(e.get("note"))) for e in entries if isinstance(e, dict)]
+        text, rows = flat(lines[0]), [flat(item) for item in items]
+        heading = flat(subject)
+        if len("\n".join([text, *rows])) + len(heading) >= PUSH_BODY_MAX:
+            heading = ""
+        if (question or {}).get("ask"):
+            text = _push_text(text, PUSH_BODY_MAX)
+        links = pane.get("links") if isinstance(pane.get("links"), list) else []
+        link = next((e["href"] for e in links if isinstance(e, dict) and e.get("href")
+                     and e["href"] == (question or {}).get("link")), None)
+        asked = (key, fp if offered else (
+            text, heading, (question or {}).get("context"), str(link),
+            *((index, flat(text)) for index, text in renderable_options(question or {})),
+            str(rows), str(waits)))
+        return offered, _push_text(body, PUSH_BODY_MAX), asked
+
     def evaluate(self) -> None:
         if self._stopping.is_set() or self.watcher.is_stale():
+            self._seen = {}  # nothing read: no ask is up across it
             return
         now = self.clock()
         wall_now = self.wall_clock()
         booted = self.watcher.booted()  # before the copy: then it lists every pane
         panes = [dict(s) for s in self.watcher.states]
         active: set[tuple[str, str]] = set()
-        candidates = []
+        candidates, read = [], {}
         inputs = {}
         for pane in panes:
             pane_id = pane.get("pane_id")
@@ -876,6 +937,7 @@ class PushManager:
             # a recycled pane id can never inherit this question.
             fp, question = contract(pane, pane.get("birth"))
             active.add((pane_id, fp))
+            offered, body, asked = self._notice(pane, key, fp, question)
             # The question the shown buttons answer, and the last screen it was read on:
             # another question read off that same screen is a misread; off a new one, or
             # over another command where both name one (the normalized screen may not tell
@@ -884,7 +946,14 @@ class PushManager:
             same = (str((question or {}).get("prompt")), (question or {}).get("context"),
                     generation, str((question or {}).get("items")),
                     str((question or {}).get("subject") or ""))
+            last = self._seen.get(pane_id)
+            read[pane_id] = since = (asked, last[1] if last and last[0] == asked else now)
             with self.snooze_lock:  # a snooze's forget_turn must not be undone
+                # An ask read for a settle, whatever the turn, stays quiet if it was back in
+                # time; a flash (a misread two scans may share) does not
+                if now - since[1] >= SETTLE_SECONDS and (
+                        since[1] - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS):
+                    self._asked[asked] = now
                 if held := self._held.get(key):
                     if _same_ask(held[0], same, held[5] == pane.get("screen")):
                         self._held[key] = (*held[:5], pane.get("screen"))
@@ -892,19 +961,20 @@ class PushManager:
                             held[0][1] and same[1] and held[0][1] != same[1]):
                         self._held[key] = (*held[:4], False, held[5])
             previous = self._stable.get(pane_id)
-            if previous is None or (previous[0], previous[2]) != (fp, pane.get("turn")):
-                self._stable[pane_id] = (fp, now, pane.get("turn"))
+            if previous is None or (previous[0], *previous[2:]) != (fp, pane.get("turn"), asked):
+                self._stable[pane_id] = (fp, now, pane.get("turn"), asked)
                 continue
             if now - previous[1] >= SETTLE_SECONDS:
-                candidates.append((pane, fp, question, same))
+                candidates.append((pane, fp, question, same, offered, body, asked))
 
         if booted:  # the rest are gone
             self.store.keep({_pane_key(p) for p in panes if isinstance(p.get("pane_id"), str)})
-        self._inputs = inputs
+        self._inputs, self._seen = inputs, read
         self._ready = {k: at for k, at in self._ready.items() if now - at < READY_QUIET_SECONDS}
         with self.snooze_lock:
             self._held = {k: v for k, v in self._held.items() if k in inputs}
-            for asked in [k for k, at in self._asked.items() if now - at >= ASK_COOLDOWN_SECONDS]:
+            for asked in [k for k, at in self._asked.items()  # kept a settle on: a return
+                          if now - at >= ASK_COOLDOWN_SECONDS + SETTLE_SECONDS]:  # may renew
                 self._asked.pop(asked, None)
         self._stable = {pid: value for pid, value in self._stable.items()
                         if (pid, value[0]) in active}
@@ -921,47 +991,13 @@ class PushManager:
                         or (issued["pane_id"], issued["fingerprint"]) not in active):
                     self._nonces.pop(nonce, None)
 
-        for pane, fp, question, same in candidates:
+        for pane, fp, question, same, offered, body, asked in candidates:
             pane_id, key, turn = pane["pane_id"], _pane_key(pane), pane.get("turn")
             if not question and (pane_id, pane.get("birth")) in self._ready:
                 self.store.tell(key, turn)  # a plain turn ended: "Ready" was the news
                 continue
             if now - inputs[key][1] < ANSWERED_QUIET_SECONDS:  # the user has just answered
                 continue
-            offered = renderable_options(question)[:2] if question else []
-            # A widget's plain restatement ("Do you want to proceed?" alone says
-            # nothing; classify._restate), else the prompt itself, then the list rows
-            # it names ("Do 1 now?" alone says nothing either), led by what is being decided
-            # when that still fits: the rows must, the subject is a bonus.
-            items = (question or {}).get("items") or []
-            # str(): raw model fields are unvalidated, and one bad headline must not stall
-            # every pane's notifications.
-            lines = [(question or {}).get("ask") or (question or {}).get(
-                "prompt") or pane.get("headline") or "Needs your attention", *items]
-            if (subject := (question or {}).get("subject")) and (
-                    len("\n".join(map(str, lines))) + len(str(subject)) < PUSH_BODY_MAX):
-                lines.insert(1, subject)
-            body = "\n".join(map(str, lines))
-            # A menu with no widget rows (one taller than classify reads, or none) can't
-            # tell one "Do you want to proceed?" from the next, so its nonce could approve
-            # a later command; an approval not yet restated (a failed call, retried) would
-            # be approved blind. Nor is one whose named rows the body cannot fit. Either
-            # way the notification only opens the app.
-            style = (question or {}).get("answer_style")
-            if (style == "cursor" or (style == "menu" and not question.get("context"))
-                    or (style == "menu" and is_approval(question) and not question.get("ask"))
-                    or (items and len(body) > PUSH_BODY_MAX)
-                    or not self.watcher.pane_birth(pane_id)):
-                offered = []
-            # A turn moves with every line the agent writes and every capture of a pane
-            # with no transcript, the user's own answer among them; the ask on the card may
-            # not. So the same ask is not news again for a while, whatever the turn. One
-            # with buttons is the exact ask they answer; one without is what the phone shows,
-            # the rows on offer and the command they decide, so a re-read that rewords a
-            # prompt the body does not show is no news.
-            body = _push_text(body, PUSH_BODY_MAX)
-            asked = (key, fp if offered else (body, (question or {}).get("context"),
-                                              *renderable_options(question or {})))
             # The model rewords a held question's ask and labels between reads while its
             # prompt stays put: while the pane holds it unanswered, its buttons go out again
             # whenever they change or a reading in between voided them (the nonce cleanup
@@ -972,7 +1008,8 @@ class PushManager:
             quiet = bool(offered and shown) and _same_ask(
                 shown[0], same, shown[5] == pane.get("screen")) and (
                 void if shown[1] == fp else shown[4])
-            if not quiet and asked in self._asked:
+            back = read[pane_id][1]  # since when the ask is up: a return in time stays quiet
+            if not quiet and back - self._asked.get(asked, float("-inf")) < ASK_COOLDOWN_SECONDS:
                 continue
             # Evidence, not wording: a turn already told about (before a restart, too) is
             # not news however its card reads now (re-read after a resize, by a new parser),
