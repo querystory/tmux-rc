@@ -319,7 +319,7 @@ class Board:
         except (OSError, ValueError, LookupError, TypeError) as e:  # gone, or changed
             if not self.export.failed:  # it has said so
                 logger.warning("pull request export: %s", e)
-            self._failed = "the export can't be read"
+            self._failed = self.export.failed or "the export can't be read"
         else:
             self._failed = self.export.failed
         on_panes, found, here = _refs(states), {}, self._running.result()

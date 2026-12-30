@@ -1,6 +1,7 @@
 """The export behind the Pull requests page when it is in a bucket (openbus/pr_export.py); a
 folder's is tested with the page (test_pull_requests.py)."""
 import pytest
+from google.auth.exceptions import RefreshError
 
 from openbus import pr_export, pr_titles
 from openbus.pr_export import Export
@@ -276,19 +277,38 @@ def test_a_bucket_out_of_reach_is_an_error_to_show(bucket, monkeypatch):
     monkeypatch.setattr(type(bucket), "get", down)
     with pytest.raises(OSError, match="no route"):
         bucket.export.look_up(REFS)
+    assert bucket.export.failed and not bucket.export.expired  # only a lapsed login says so
+    def busy(*_, **__): raise RefreshError("503 from the token endpoint", retryable=True)
+    monkeypatch.setattr(type(bucket), "get", busy)
+    bucket.now += 3600
+    with pytest.raises(OSError, match="503"):
+        bucket.export.look_up(REFS)
+    assert not bucket.export.expired  # nor does Google's own outage
+    def unknown(*_, **__): raise RefreshError("invalid_client: gone", {"error": "invalid_client"})
+    monkeypatch.setattr(type(bucket), "get", unknown)
+    bucket.now += 3600
+    with pytest.raises(OSError, match="invalid_client"):
+        bucket.export.look_up(REFS)
+    assert not bucket.export.expired  # nor a refusal of the app, not of the person's login
+    def lapsed(*_, **__): raise RefreshError("invalid_grant: expired", {"error": "invalid_grant"})
+    monkeypatch.setattr(type(bucket), "get", lapsed)
+    bucket.now += 3600
+    with pytest.raises(OSError, match="invalid_grant"):
+        bucket.export.look_up(REFS)
+    assert bucket.export.expired
 
 
 def test_a_daemon_with_no_login_shows_the_copy_there_is(bucket, monkeypatch, caplog, tmp_path):
     bucket.export.look_up(REFS)  # before the restart
     up = type(bucket).get
-    def lapsed(*_, **__): raise ValueError("Reauthentication is needed")
+    def lapsed(*_, **__): raise RefreshError("Reauthentication is needed")
     monkeypatch.setattr(type(bucket), "get", lapsed)
     started = Export(tmp_path / "copy", old=True)
     for _ in range(5):
         started.look_up(REFS)
         assert started.title("example-org/garden", 1)["title"] == "Bed"
         bucket.now += 100
-    assert started.prs["example-org/garden", 1]["title"] == "Bed" and started.failed
+    assert started.prs["example-org/garden", 1]["title"] == "Bed" and started.expired
     assert started.at == 1767225600.0  # its real age
     assert len(caplog.records) == 2  # once for each file, not at each look
     monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://another-bucket")
@@ -296,7 +316,8 @@ def test_a_daemon_with_no_login_shows_the_copy_there_is(bucket, monkeypatch, cap
         Export(tmp_path / "copy", old=True).look_up(REFS)
     monkeypatch.setenv("TMUXRC_PR_EXPORT", "gs://a-bucket/some/folder/")
     with pytest.raises(OSError, match="Reauthentication"):  # a report takes no old copy for new
-        Export(tmp_path / "copy").look_up(REFS)
+        (report := Export(tmp_path / "copy")).look_up(REFS)
+    assert report.expired  # with no copy to show, as with one
     monkeypatch.setattr(type(bucket), "get", up)
     bucket.now += 100
     started.look_up(REFS)
