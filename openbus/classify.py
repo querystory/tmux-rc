@@ -172,6 +172,12 @@ def prompt_gone(text: str, prompt: str) -> bool:
     return bool(prompt.strip()) and not _occurrences(prompt, _visible(text))
 
 
+def answered(question, text: str, tool) -> bool:
+    """Whether the user's own turn below Claude's text `question` answered it, on the gate's
+    evidence: a card kept through a failed read drops the question too."""
+    return tool == "claude" and bool(_answered_question(question, _ask_view(text)))
+
+
 def picker_digest(text: str, prompt: str) -> str | None:
     """The screen /send holds a cursor walk's keys to, or None where `prompt` is no whole row
     of it: from the dialog's top edge above the prompt down (as _framed reads it), or the
@@ -691,8 +697,12 @@ def _ground_visible_fields(
         # The cursor rests below everything printed since the answer: nothing there asks.
         retry.pop("question", None)
     if retry and receipt and kind == "question" and isinstance(retry.get("offers"), list):
-        # Only what followed the user's answer offers replies now ("Build B" was the old ask's).
-        retry["offers"] = screen_offers(retry["offers"], visible[answered[1]:].partition("\n")[2])
+        # Only the agent's words after the user's answer offer replies now ("Build B" was the
+        # old ask's), above the input box and its draft; screen_offers still vets them whole.
+        after = visible[answered[1]:].partition("\n")[2]
+        *_, box = [None, *_INPUT_BOX_RE.finditer(after)]
+        after = after[:box.start()] if box else after
+        retry["offers"] = [o for o in retry["offers"] if screen_offers([o], after)]
     if bad_action:
         # Only the viewport re-read vouches for a link: the first read also saw history.
         # Links survive a failed re-read, which the watcher publishes on the kept card.
