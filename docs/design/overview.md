@@ -92,11 +92,11 @@ also where a model's fuzziness-tolerance actually earns its keep.
   and more variable at structured extraction for no PoC benefit when Vertex is a free
   API call away.
 
-Crucially we **reimplement** the ~30-line Vertex call rather than importing the main app's
-`backend.genai.llm`. That library is excellent but pulls in FastAPI/SQLAlchemy/WorkOS
-and a config-loading lifecycle we don't want in a standalone tool. Copying the small,
-stable slice (client construction, inline image parts, `response_mime_type=json`) keeps
-tmux-rc independent and lets the watcher be rewritten in another language later.
+Crucially we keep the ~30-line Vertex call self-contained rather than pulling in a
+shared application SDK with its own framework and config-loading lifecycle. Keeping the
+small, stable slice (client construction, inline image parts, `response_mime_type=json`)
+standalone keeps tmux-rc independent and lets the watcher be rewritten in another
+language later.
 
 ## Why Python (rejected: Go, C)
 

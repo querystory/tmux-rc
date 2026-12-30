@@ -21,7 +21,7 @@ demoTest("Plan usage folds each quota into its window's chart, and a row picks o
   const page = await usagePage(api);
   const weekly = page.locator(".uv-card", { has: page.locator("h3", { hasText: /^Weekly 7d$/ }) });
   await weekly.locator(".uv-chart canvas").waitFor();
-  assert.deepEqual(await page.locator(".uv-card h3").allTextContents(), ["5-hour 5h", "Weekly 7d"]); // no Weekly Fable
+  assert.deepEqual(await page.locator(".uv-stack h3").allTextContents(), ["5-hour 5h", "Weekly 7d"]); // no Weekly Fable
   const rows = weekly.locator(".uv-pick");
   assert.deepEqual((await rows.allTextContents()).map((t) => t.trim()).sort(),
     ["Claude", "Codex", "Gemini", "· Claude & GPT", "· Fable"]); // each provider's only account: its quota, or the provider
