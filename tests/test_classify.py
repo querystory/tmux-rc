@@ -2008,7 +2008,7 @@ def test_shell_prompt_with_output_after_it_was_answered(sample, tool, style, kep
 def test_a_claude_question_the_user_answered_below_is_not_asked_again():
     old = "Should I build A? You can answer here or tap Build A or Build B on the page:"
     screen = (f"{VISIBLE_SCREEN}\n  {old}\n\n✻ Brewed for 3m · done 9:58 AM\n\n"
-              "❯ go with A, simpler\n\n● Built the simpler A. Say \"ship it\" when happy.\n"
+              '❯ go with A, simpler\n\n● Built the simpler A. Say "ship it" when happy.\n'
               "\n────\n⟪/dim⟫❯ ⟪placeholder⟫restart it⟪/placeholder⟫⟪dim⟫\n────\n  ⏵⏵ auto mode on")
     read, calls = _reads(
         {"tool": "claude", "activity": "waiting", "question": {"prompt": old}},
