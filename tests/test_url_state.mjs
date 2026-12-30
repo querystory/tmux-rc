@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { FILTERS } from "../web/m/pane-model.js";
-import { dropOneShots, formatHash, historyMode, linkDraft, parseHash, scratchUrl } from "../web/m/url-state.js";
+import { dropOneShots, formatHash, historyMode, linkDraft, parseHash, scratchUrl, scratchWhere } from "../web/m/url-state.js";
 
 test("every addressable state round-trips", () => {
   for (const state of [
@@ -148,6 +148,16 @@ test("the gallery opens only a Scratch page on the app's own origin", () => {
     "/m/", "/api/panes", "/scratch", "/scratch/../m/", "/scratch/%2e%2e/api/x", "/scratch\\..\\m/", "/scratch/..%2fm/", "/scratch/..%5Cm/",
     "/docs/mocks/x/", "", undefined, null, 1, { href: "/scratch/x/" }, "http://[bad"])
     assert.equal(scratchUrl(href, base), null, String(href));
+  // A peer's scratch link is its page here, which the hub forwards (peers.py); no other site.
+  const machines = [{ name: "rc" }, { name: "bad", scratch: "lab.example/scratch" }, { name: "lab", scratch: "https://lab.example/scratch/" }];
+  assert.equal(scratchUrl("/scratch/x/", base, machines), "https://rc.example/scratch/x/"); // a bad address spoils no other link
+  assert.equal(scratchUrl("/scratch/x/", base, [{ name: "lab", scratch: "https://rc.example/scratch/" }]), "https://rc.example/scratch/x/"); // ours stays ours
+  assert.equal(scratchUrl("https://lab.example/scratch/notes/a.html#b", base, machines), "https://rc.example/scratch/.peer/lab/notes/a.html#b");
+  assert.deepEqual(scratchWhere("/scratch/.peer/lab/.archive/notes/"), { machine: "lab", path: "/scratch/.archive/notes/" });
+  assert.deepEqual(scratchWhere("/scratch/notes/"), { machine: "", path: "/scratch/notes/" });
+  assert.equal(scratchWhere(new URL(scratchUrl("https://lab.example/scratch/x/", base, [{ name: "láb", scratch: "https://lab.example/scratch/" }])).pathname).machine, "láb");
+  for (const href of ["https://lab.example/scratch", "/scratch/.peer//notes/", "https://lab.example/m/", "https://lab.example/scratch/..%2fm/", "https://evil.example/scratch/x/"])
+    assert.equal(scratchUrl(href, base, machines), null, href);
 });
 
 test("a link's draft is read once, cut and cleaned, never written back", () => {

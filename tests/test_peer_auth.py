@@ -150,8 +150,8 @@ def test_proxy_answers_become_peer_errors(signed_in, monkeypatch, answer, error)
     monkeypatch.setattr(peers, "RETRY", 0.01)
     fleet = iap_fleet(lambda r: answer)
     follow(fleet, lambda lab: lab.error)
-    assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": error,
-                                        "stale": False, "booted": False}
+    assert fleet.machines("hub")[1].items() >= {"name": "lab", "online": False, "error": error,
+                                                "stale": False, "booted": False}.items()
     r = TestClient(proxy_app(fleet)).get("/api/panes/lab%3A%253/live")
     assert (r.status_code, r.text) == (502, f"Machine lab: {error}")
 

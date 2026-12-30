@@ -153,6 +153,65 @@ def test_chunked_and_scratch_bodies_stay_local():
     assert r.status_code == 400  # a hub page can't be bound to another machine's pane
 
 
+def test_a_peers_scratch_is_served_from_it():
+    seen = []
+
+    def peer(request):
+        seen.append(request.url.raw_path.decode())
+        assert "cookie" not in request.headers  # its Set-Cookie below is kept by no one
+        if request.method == "PUT":
+            return httpx.Response(200, json=json.loads(request.content))
+        if request.url.path == "/scratch/notes":  # a folder's slash, path-only as server.py has it
+            return httpx.Response(307, headers={"location": "/scratch/notes/",
+                                                "set-cookie": "s=peer", "clear-site-data": "*"})
+        if request.url.path.startswith("/scratch/away"):  # anywhere else: never repeated
+            return httpx.Response(307, headers={"location": request.url.params["to"]})
+        return httpx.Response(200, json={"pane": "%3"})  # a file's bytes, never rewritten
+    client = hub(fleet_with(peer))
+    query = "?machine=x&bare&x=2"
+    r = client.get(f"/scratch/.peer/lab/notes/a%20b.json{query}")
+    assert (r.content, seen[-1]) == (b'{"pane":"%3"}', f"/scratch/notes/a%20b.json{query}")
+    r = client.get("/scratch/.peer/lab/notes", follow_redirects=False)  # nor the hub's cookies
+    assert (r.headers["location"], {"set-cookie", "clear-site-data"} & set(r.headers)) == (
+        "/scratch/.peer/lab/notes/", set())
+    assert client.get("/scratch/.peer/lab?archived", follow_redirects=False).headers[
+        "location"] == "/scratch/.peer/lab/?archived"
+    for to in ("https://elsewhere.example/", "/scratch/../api/x", "/m/", "/scratch/%2e%2e/api/x",
+               "/scratch/..\\api/x", "/scratch/..#x"):
+        r = client.get("/scratch/.peer/lab/away", params={"to": to}, follow_redirects=False)
+        assert "location" not in r.headers, to
+    # Its pages' calls name the machine; with a pane of that machine, the one machine still.
+    r = client.put("/api/scratch/plan%20%231/pane?machine=lab", json={"pane": "lab:%3"})
+    assert (r.json(), seen[-1]) == ({"pane": "lab:%3"}, "/api/scratch/plan%20%231/pane")
+    assert client.get("/scratch/.peer/other/x/").status_code == 404
+    assert client.get("/scratch/.peer/lab/.peer/far/x/").status_code == 404
+    # A climb out of its Scratch, as a raw client sends it (a browser or httpx would resolve it).
+    sent = []
+
+    async def climb():
+        async def send(message):
+            sent.append(message)
+        await client.app.middleware_stack(
+            {"type": "http", "method": "GET", "path": "/scratch/.peer/lab/a/../../api/x",
+             "raw_path": b"", "query_string": b"", "headers": [], "app": client.app},
+            None, send)
+    asyncio.run(climb())
+    assert sent[0]["status"] == 404
+    assert len(seen) == 9  # the redirect to the gallery's slash is the hub's own
+    lab = fleet_with(peer).peers["lab"]
+    lab.state = {**STATE, "scratch_url": "https://lab.example/scratch"}
+    assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "https://lab.example/scratch/"
+    # Its own URL when it names none or one that does not parse, never the credentials in it.
+    for bad in ("https://lab.example:port/scratch", "lab.example/scratch", "https://lab.example/s?",
+                {"url": "https://lab.example/scratch"}, "https://lab.example/\ud800",
+                "https://xn--zz/scratch",  # a host that fails only when read
+                "https://code.example/"):  # another site's address: never its links
+        lab.state = {**STATE, "scratch_url": bad}
+        assert peers.Fleet([lab]).machines("hub")[1]["scratch"] == "http://lab.test:18030/scratch/"
+    assert peers.Fleet(peers.parse("lab=https://u:pw@lab.example")).machines("hub")[1][
+        "scratch"] == "https://lab.example/scratch/"
+
+
 def test_unknown_machine_is_refused_not_the_hubs():
     client = hub(fleet_with(lambda r: httpx.Response(500)))
     assert client.get("/api/launchers?machine=missing").status_code == 404
@@ -188,7 +247,8 @@ def test_follow_tracks_a_peer_coming_and_going(monkeypatch):
     assert lab.state is None and lab.error
     assert fleet.seq == 2  # it arrived once (the unchanged second answer is not news), then left
     assert fleet.machines("hub")[1] == {"name": "lab", "online": False, "error": lab.error,
-                                        "stale": False, "booted": False}
+                                        "stale": False, "booted": False,
+                                        "scratch": "http://lab.test:18030/scratch/"}
 
 
 def test_unchanged_version_still_refreshes_state():

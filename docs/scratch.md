@@ -207,8 +207,9 @@ Which to use follows from the first two rows. **Scratch is for work about this m
 a mock of the UI an agent is changing, the build output of the site in the next pane, a
 report that quotes your private repos or costs, anything a non-Claude agent produced, and
 anything that should sit in the fleet's own trail of links and notifications. The files
-never leave your machine except to your own phone through your own front door, so an agent
-can put things there it must never post anywhere public. One exception to know: with the
+never leave your machine except to your own phone through your own front door (and, when
+another machine has it as a peer, through that hub's: see [previews](deploy/previews.md)), so
+an agent can put things there it must never post anywhere public. One exception to know: with the
 parse model configured, a page whose `meta.json` has no description has its title and
 visible text sent to that model for a one-line description, so agents should write the
 description themselves (the snippet does), or set `TMUXRC_NO_LLM=1`. **An Artifact is for a page that has

@@ -20,6 +20,12 @@ server.accounts.report = lambda *_: scanned.append(1) or {"profiles": []}
 server.scratch_sidecars.browser = lambda: None  # nor its browser
 server.agent_history.reconcile = lambda: None  # nor its agent-history index
 server.app.state.history = server.History(server.Path(sys.argv[1]))
+import httpx
+from openbus import peers
+def refused(_request):
+    raise httpx.ConnectError("refused")
+server.app.state.fleet = server.Fleet(peers.parse("lab=http://lab.test"))
+server.app.state.fleet.client = httpx.AsyncClient(transport=httpx.MockTransport(refused))
 c = TestClient(server.app, follow_redirects=False)
 for path in ("/scratch/mock.html", "/scratch/%2e%2e/secret.txt", "/scratch/link.txt",
              "/scratch/sub/", "/scratch", "/scratch/notes.md", "/scratch/sub/.env",
@@ -66,6 +72,12 @@ print(int(c.get("/scratch/sub/x%20v2.html?a=1", headers=doc).headers.get("locati
               "/scratch/sub/?bare=", "/scratch/sub/?download=1", "/scratch/",
               "/scratch/mock.html", "/scratch/notes.md?raw"))
           and c.get("/scratch/sub/").status_code == 200))
+# A peer's page too (peers.py serves it), with Scratch here or not, its name encoded once;
+# not its gallery, nor a machine gone.
+print(int(c.get("/scratch/.peer/lab/plan%20%231/", headers=doc).headers.get("location")
+          == "/m?scratch=.peer%2Flab%2Fplan%2520%25231%2F"
+          and c.get("/scratch/.peer/lab/", headers=doc).status_code == 502
+          and c.get("/scratch/.peer/gone/x/", headers=doc).status_code == 404))
 if not server._scratch_dir:
     sys.exit()
 # Archive: gone from the gallery, still served at its old link and at the archive's; a
@@ -245,7 +257,7 @@ def test_scratch_serves_only_inside_the_configured_dir(tmp_path):
     # The placeholder marks itself apart from the page, and a plain 404 scans no accounts.
     assert _probe({"TMUXRC_SCRATCH_DIR": str(scratch), "TMUXRC_SCRATCH_PUBLISH": ""}, tmp_path) == [
         200, 404, 404, 200, 307, 200, 404, 404, 404, 202, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
-        1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
+        1, 1, 1, 1, 200, 200, 202, 200, 202, 202, 400, 1, 1, 1, 404, 400, 0, 1, 400, 1, 2, 1, 2,
         1, 1, 1, 1, 1, 1, 2, 2, 1, 1, 1, 503, 200, 1, 200, 1, 1]
 
 
@@ -287,4 +299,6 @@ def test_a_restart_serves_the_gallery_saved_until_it_is_drawn(tmp_path):
 def test_scratch_is_off_unless_configured(tmp_path):
     # Empty rather than absent: the daemon loads .env without overriding, so an operator
     # who enabled scratch there would otherwise switch it back on under this test.
-    assert _probe({"TMUXRC_SCRATCH_DIR": ""}, tmp_path)[:3] == [404, 404, 404]
+    out = _probe({"TMUXRC_SCRATCH_DIR": ""}, tmp_path)
+    assert out[:3] == [404, 404, 404]
+    assert out[-1] == 1  # a peer's page still opens in the viewer
