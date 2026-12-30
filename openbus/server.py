@@ -11,10 +11,13 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+import copy
 import ctypes
+import gc
 import hashlib
 import io
 import itertools
+import json
 import logging
 import math
 import mimetypes
@@ -35,6 +38,7 @@ from collections.abc import Callable
 from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import replace
 from functools import partial
+from gzip import compress
 from http import HTTPStatus
 from pathlib import Path
 from typing import Annotated, Literal, NoReturn
@@ -75,6 +79,7 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
     )
 
 from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
+from fastapi.encoders import jsonable_encoder  # noqa: E402
 from fastapi.responses import (  # noqa: E402
     HTMLResponse,
     PlainTextResponse,
@@ -113,6 +118,7 @@ from . import (  # noqa: E402
     scratch_sidecars,
     side_by_side,
     stale,
+    stall,
     telemetry,
     teleport,
     tmux,
@@ -128,9 +134,10 @@ from .plan_usage import ENV, PlanUsage, canonical  # noqa: E402
 from .pr_lines import PrLines  # noqa: E402
 from .push import ONE_KEY, PushManager, claim_question, contract, pane_input  # noqa: E402
 from .scratch_watch import ScratchIndex  # noqa: E402
+from .shared import Shared  # noqa: E402
 from .spend import SOURCES, Spend, session_of  # noqa: E402
 from .watcher import Watcher, _fingerprint  # noqa: E402
-from .worktrees import Worktrees  # noqa: E402
+from .worktrees import Worktrees, holding  # noqa: E402
 
 # One standard, human-readable log format for ALL loggers (uvicorn included — main()
 # passes log_config=None so its loggers propagate here instead of using its own):
@@ -620,6 +627,18 @@ def _cap_arenas() -> bool:
     return False
 
 
+async def _settle_heap(watcher) -> None:
+    """Leave what the daemon keeps for good out of every later garbage collection: each full
+    one stops every thread while it walks all it must. As soon as the panes are listed, not
+    after the first tick, which can read them for minutes: this stops every thread too, and
+    best while a page that just came back is still loading. Most of what stays is code."""
+    version = watcher.state_version()  # read before booted(): no first inventory slips between
+    while not watcher.booted():
+        version = await watcher.wait_for_state_change(version, 30)
+    gc.collect()
+    gc.freeze()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     _cap_arenas()  # in the serving process (reload's is not main's), before its threads
@@ -663,6 +682,8 @@ async def lifespan(app: FastAPI):
         store = accounts.store_path().with_name("mentions.json")
         tasks.append(asyncio.create_task(
             mentions.Mentions(folder, store, _launchers).run(app.state.watcher)))
+    tasks += [asyncio.create_task(stall.watch()),
+              asyncio.create_task(_settle_heap(app.state.watcher))]
     try:
         yield
     finally:
@@ -972,6 +993,13 @@ def dismiss_restore(body: RestoreBody, request: Request):
     return {"ok": True}
 
 
+def _encoded(data) -> bytes:
+    """The JSON of a big answer, made on the thread that calls this. FastAPI walks what a
+    handler returns on the event loop, in Python, and every other request waits for that."""
+    return json.dumps(data, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+                      default=jsonable_encoder).encode()
+
+
 @app.get("/api/history")
 def get_history(window: str = "24h", lead: str | None = None, before: float | None = None):
     """`before` (epoch ms) ends the range there instead of now, so a client can page back."""
@@ -980,7 +1008,7 @@ def get_history(window: str = "24h", lead: str | None = None, before: float | No
         raise HTTPException(400, "before is a finite, non-negative time in epoch milliseconds")
     now = None if before is None else min(before / 1000, time.time())  # a future cutoff is now
     try:
-        return history.query(window, lead=lead, now=now)
+        return Response(history.chart(window, lead=lead, now=now), media_type="application/json")
     except ValueError:
         raise HTTPException(400, "window and lead are all, or a count of hours or days "
                                  "(24h, 7d) up to 90 days") from None
@@ -1129,7 +1157,7 @@ async def resume_pr_session(body: StaleBody, request: Request):
 
 
 @app.get("/api/state")
-async def get_state(v: int | None = None, bg: int | None = None):
+async def get_state(request: Request, v: int | None = None, bg: int | None = None):
     """Deck state for the phone. With `?v=<version>` this LONG-POLLS: it holds until the
     watcher's state_version passes `v` (a pane switch, add/remove, label/activity change,
     or new events on any pane) or ~25s elapses, then returns the fresh state plus the new
@@ -1140,7 +1168,6 @@ async def get_state(v: int | None = None, bg: int | None = None):
     w = app.state.watcher
     if not bg and not dive.driving.get():
         w.note_deck_poll()
-    push = getattr(app.state, "push", None)
     # With other machines (peers.py) the version adds their changes to this watcher's, so
     # either one ends the hold. Both only grow, and so does the sum.
     fleet = getattr(app.state, "fleet", None)
@@ -1151,14 +1178,39 @@ async def get_state(v: int | None = None, bg: int | None = None):
     if v is not None and v == version + (fleet.seq if fleet else 0) and version > 0:
         wait = w.wait_for_state_change(version, STATE_HOLD_SECONDS)
         await (fleet.hold(wait) if fleet else wait)
-    # Snapshot version and panes together, AFTER any wait: re-read the version so the echo
-    # matches what we're about to serialize, and shallow-copy each pane dict so the worker
-    # thread's in-place updates (the fast tmux_active flip) can't mutate objects mid-encode.
-    version = w.state_version()
+    # AFTER any wait. A change wakes every open tab at once; they share one answer.
+    body, packed = await _state_answer()
+    zipped = "gzip" in request.headers.get("accept-encoding", "")
+    return Response(packed if zipped else body, media_type="application/json", headers={
+        "Vary": "Accept-Encoding", **({"Content-Encoding": "gzip"} if zipped else {})})
+
+
+def _encoded_state() -> tuple[bytes, bytes]:
+    """The /api/state answer, plain and gzipped, made on a worker thread: for a big fleet
+    that takes long enough that on the event loop every other request waited behind it."""
+    body = _encoded(_state())
+    return body, compress(body, 5)
+
+
+_state_answer = Shared(_encoded_state)
+
+
+def _state() -> dict:
+    w = app.state.watcher
+    push, fleet = getattr(app.state, "push", None), getattr(app.state, "fleet", None)
+    # Snapshot the versions BEFORE what they count, so a change landing in between is at
+    # worst sent twice, and shallow-copy each pane dict so the worker thread's in-place
+    # updates (the fast tmux_active flip) can't mutate objects mid-encode.
+    version = w.state_version() + (fleet.seq if fleet else 0)
+    if fleet:  # each peer as it stands now: one that came back between two looks, online but
+        # with no panes, would read as all its panes closed
+        fleet = copy.copy(fleet)
+        fleet.peers = {name: replace(peer) for name, peer in fleet.peers.items()}
     panes = [dict(s) for s in w.states]
     if held := getattr(app.state, "worktrees", None):  # the Fleet graph's Repo and Worktree lenses
+        places = {t["path"]: t for t in held.rows}
         for s in panes:
-            s["worktree"] = held.where(s.get("cwd"))
+            s["worktree"] = holding(places, s.get("cwd"))
     # Each question carries what a push nonce binds: its contract digest and the input
     # generation its parse captured, plus that parse's frame. A menu answer names all
     # three, and /send refuses it once the pane holds a different ask, has taken input
@@ -1176,7 +1228,7 @@ async def get_state(v: int | None = None, bg: int | None = None):
     if fleet:  # every pane says whose it is; a peer's arrive prefixed, fp and all
         panes = [{**s, "machine": host} for s in panes] + fleet.panes()
     return {
-        "version": version + (fleet.seq if fleet else 0),  # echo: the client re-holds on it
+        "version": version,  # echo: the client re-holds on it
         # This machine first, then each peer and whether it answers; one machine: none.
         "machines": fleet.machines(host) if fleet else [],
         "stale": w.is_stale(),
@@ -1264,7 +1316,8 @@ def get_digest():
     the server-side event log on demand); this returns the whole picture in one shot:
     headline, activity, idle time,
     pending question, the LLM idle-summary, and the recent timestamped event history."""
-    return {"panes": app.state.watcher.digest()}
+    return Response(_encoded({"panes": app.state.watcher.digest()}),
+                    media_type="application/json")
 
 
 @app.get("/api/panes/{pane_id}/events")
@@ -1388,7 +1441,7 @@ async def live_frame(
             # changed ⇒ send the new colored frame; else unchanged, client re-holds. Every
             # answer says whether the app is full screen, so the view's Auto fit follows one
             # coming and going (openbus/fit.py), even when that leaves the text unchanged.
-            alt = await asyncio.to_thread(fit.alternate, pane_id)
+            alt = "a" in screen.partition(".")[0]  # the capture says (tmux.capture_rows)
             new = {"text": text, "top": top, "screen": screen} if changed else {}
             return {"frame": h, "alt": alt, **new}
         await asyncio.sleep(LIVE_CHECK_SECONDS)
@@ -2157,11 +2210,18 @@ def _single_pane(refuse, what: str):
         refuse(409, f"single-pane mode (TMUXRC_TARGET) cannot show {what}")
 
 
-@app.get("/api/accounts")
-def get_accounts():
-    """The agent accounts (accounts.py), the panes on each, and sessions' defaults."""
+def _local_accounts() -> dict:
     watcher = app.state.watcher
     return accounts.report(list(watcher.states), watcher.pane_birth)
+
+
+_accounts_answer = Shared(_local_accounts)  # every open tab asks as a pane opens or closes
+
+
+@app.get("/api/accounts")
+async def get_accounts():
+    """The agent accounts (accounts.py), the panes on each, and sessions' defaults."""
+    return await _accounts_answer()
 
 
 @app.post("/api/accounts")
