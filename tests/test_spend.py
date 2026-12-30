@@ -138,7 +138,11 @@ def test_codex_threads_helpers_and_headless_runs(tmp_path):
           meta(THREAD + "2", parent=THREAD + "1"), count(400, 5, out=100_000))
     write(rollout(THREAD + "6"), meta(THREAD + "6", THREAD + "7"), count(6, 2, out=50_000))
     old = write(rollout(THREAD + "7"), meta(THREAD + "7", THREAD + "2"))  # idle since before
-    os.utime(old, (START / 1000 - 60, START / 1000 - 60))
+    was = write(day / f"rollout-2027-01-15T06-00-00-{THREAD}8.jsonl",  # and its resumed copy
+                meta(THREAD + "8"), count(-60, 7, out=100_000))
+    for idle in (old, was):
+        os.utime(idle, (START / 1000 - 60, START / 1000 - 60))
+    write(rollout(THREAD + "8"), meta(THREAD + "8"), count(7, 7, out=100_000))
     # Two `codex exec` runs in one folder, either way a rollout says so, and a helper of one
     # that ran elsewhere.
     for n, how in ((3, {"originator": "codex_exec"}), (4, {"originator": None, "source": "exec"})):

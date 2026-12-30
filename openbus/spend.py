@@ -181,10 +181,16 @@ class Spend:
                     return self._read(own[sid], needles, read)[1]
                 except (KeyError, OSError):  # not here, or deleted since it was listed
                     return {}
-            for path, sid in listed:
+            def recent(path: Path) -> bool:
                 try:
-                    if path.stat().st_mtime * 1000 < since:
-                        continue
+                    return path.stat().st_mtime * 1000 >= since
+                except OSError:
+                    return False
+            active = {sid for path, sid in listed if recent(path)}
+            for path, sid in listed:
+                if sid not in active:  # idle since before; an active one's older files still
+                    continue           # hold the first of any call a resumed copy repeats
+                try:
                     calls, info = self._read(path, needles, read)
                 except OSError:
                     continue
