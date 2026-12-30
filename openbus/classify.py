@@ -587,6 +587,19 @@ def _answered_question(question, view: str) -> tuple[re.Match, int] | None:
     return None if reply is None else (found, reply)
 
 
+def _since_last_turn(view: str) -> str:
+    """Claude's messages since the user's latest turn (a typed ❯ row at the margin) and its
+    continuation rows, above the input box: all that can still offer a reply. With no input
+    box a dialog holds the screen, and the whole view stands."""
+    *_, box = [None, *_INPUT_BOX_RE.finditer(view)]
+    if not box:
+        return view
+    turns = [m.start() for m in _USER_ROW_RE.finditer(view, 0, box.start())
+             if view[m.start()] == "❯"]
+    start = view.find("\n● ", turns[-1]) if turns else 0
+    return view[start:box.start()] if start >= 0 else ""
+
+
 def _supported_question(question, text: str, tool, pane: Pane) -> bool:
     visible = _ask_view(text) if tool == "claude" else _visible(text)
     prompt = _question_prompt(question)
@@ -675,8 +688,8 @@ def _ground_visible_fields(
         receipt, kind = _answered_prompt(result["question"], visible), "prompt"
     elif bad_question and result.get("tool") == "claude" and (
             answered := _answered_question(result["question"], view := _ask_view(text))):
-        # Completed through the user's latest turn; current work is what followed it.
-        receipt, kind, cut = answered[0], "question", (view.find("\n", answered[1]) + 1) or None
+        # Completed through the user's latest turn; current work is Claude's reply to it.
+        receipt, kind, cut = answered[0], "question", (view.find("\n● ", answered[1]) + 1) or None
         done, rest = view[receipt.start():cut], view[cut:] if cut else ""
     if receipt:
         if kind != "question":
@@ -700,12 +713,6 @@ def _ground_visible_fields(
     if retry and receipt and kind == "prompt":
         # The cursor rests below everything printed since the answer: nothing there asks.
         retry.pop("question", None)
-    if retry and receipt and kind == "question" and isinstance(retry.get("offers"), list):
-        # Only the agent's words after the user's latest turn offer replies now ("Build B" was
-        # the old ask's), above the input box and its draft; screen_offers still vets them whole.
-        *_, box = [None, *_INPUT_BOX_RE.finditer(rest)]
-        after = rest[:box.start()] if box else rest
-        retry["offers"] = [o for o in retry["offers"] if screen_offers([o], after)]
     if bad_action:
         # Only the viewport re-read vouches for a link: the first read also saw history.
         # Links survive a failed re-read, which the watcher publishes on the kept card.
@@ -1539,6 +1546,8 @@ def classify(  # noqa: PLR0913
         result["activity"] = "running"
     blocked = result.get("activity") == "quota_blocked"  # its ask already dropped
     offers = screen_offers(result.pop("offers", None), text)
+    if result.get("tool") == "claude":  # an older turn's reply ("Build B") offers nothing now
+        offers = [o for o in offers if screen_offers([o], _since_last_turn(_ask_view(text)))]
     ran = _ran(offers, text) if result.get("tool") == "claude" else []
     if ran == offers and ran and not result.get("question") and result.get("activity") == "waiting":
         result["activity"] = "idle"  # what the turn handed over is done: nothing waits on them

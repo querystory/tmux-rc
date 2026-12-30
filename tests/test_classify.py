@@ -2018,6 +2018,9 @@ def test_a_claude_question_the_user_answered_below_is_not_asked_again():
     done, _, now = calls[1].partition("[Current visible work]")
     assert "[Completed question" in done and "go with A" in done and "simpler A." in now
     assert "question" not in result and result["offers"] == ["ship it"]  # the new turn's only
+    first = classify(_pane("claude"), screen, _llm({"tool": "claude", "activity": "idle",
+                                                    "offers": ["Build B", "ship it"]}))
+    assert first["offers"] == ["ship it"]  # the old turn's reply, on a first read too
     read, calls = _reads({"tool": "claude", "question": "Should I build A?"}, {"activity": "idle"})
     assert classify(_pane("claude"), screen, read)["activity"] == "idle"  # a malformed ask
     # A draft the user is typing into the input box is no answer yet, nor is an example
