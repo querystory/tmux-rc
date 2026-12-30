@@ -57,8 +57,9 @@ user's live fleet.
   `-S <path>`.
 - **Check host hooks (`make doctor`):** `scripts/agent_guard.py` and agent-history hooks
   live in `~/.claude/settings.json` outside the repo. Run `make doctor` on any unchecked
-  host or before relying on a guard; ask before `make install-agent-hooks`. Register any
-  new per-host check in `scripts/agent_hooks.py`.
+  host or before relying on a guard; tell the user what it reports and offer
+  `make install-agent-hooks` (ask first). Register new per-host checks in
+  `scripts/agent_hooks.py`.
 
 ## Review, PRs, and contributors
 
