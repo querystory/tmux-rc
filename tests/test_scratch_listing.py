@@ -119,7 +119,8 @@ def test_a_closed_pane_falls_back_to_the_transcript_once(tmp_path, monkeypatch):
     # The author is kept in its meta.json, so a restarted daemon never searches again.
     meta = json.loads((tmp_path / "gone" / "meta.json").read_text())
     assert meta == {"pane": "%3", "session": "forged", "agent_session": "s1",
-                    "generated": ["agent_session"]}
+                    "agent_for_pane": "%3",
+                    "generated": ["agent_session", "agent_for_pane"]}
     (tmp_path / "gone" / "index.html").write_text("rewritten")
     items, _ = _resolved(tmp_path)
     assert items["gone"]["where"] == "Billing"
@@ -827,3 +828,24 @@ def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
     _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z")
     found = agent_history.writers(scratch._MENTION, {"garden-chart": at})
     assert found["garden-chart"]["session_id"] == "garden"
+
+
+def test_a_page_taken_on_by_another_session_is_that_sessions(tmp_path, monkeypatch):
+    # A coordinator hands a page on: the new session names its own pane in meta.json, keeping
+    # the fields there. The writer is searched for afresh, from when meta.json named that pane,
+    # and saved with the pane it was found for; a page found before that was saved gets it.
+    searched = []
+    def writers(_p, due, **_):
+        searched.append(dict(due))
+        return {n: {"session_id": "s2"} for n in due}
+    monkeypatch.setattr(agent_history, "writers", writers)
+    folder = _folder(tmp_path, "audit", 1000, {"pane": "%1", "agent_session": "s1"})
+    meta = lambda: json.loads((folder / "meta.json").read_text())  # noqa: E731
+    assert _resolved(tmp_path)[0]["audit"]["session_id"] == "s1" and not searched
+    assert meta()["agent_for_pane"] == "%1"
+    (folder / "meta.json").write_text(json.dumps({**meta(), "pane": "%2"}))
+    os.utime(folder / "meta.json", (5000, 5000))
+    assert _resolved(tmp_path)[0]["audit"]["session_id"] == "s2"
+    assert searched == [{"audit": 5000}]
+    assert meta() | {"agent_session": "s2", "agent_for_pane": "%2"} == meta()
+    assert _resolved(tmp_path)[0]["audit"]["session_id"] == "s2" and len(searched) == 1

@@ -268,12 +268,20 @@ def _item(root: Path, folder: Path, files: list[tuple[float, str]]) -> dict | No
         title = m and unescape(m.group(1)).strip()
     created = _when(meta.get("created")) or min(files)[0]
     named = (folder / "meta.json").stat().st_mtime if meta else created
+    # The pane named since its writer was found (agent_for_pane): another session took the
+    # page on, and is searched for afresh, from that claim.
+    anew = meta.get("agent_for_pane", meta.get("pane")) != meta.get("pane")
     return {"name": folder.name, "title": title or folder.name,
             "description": meta.get("description", ""), "pane": meta.get("pane"),
             "server": meta.get("server"),  # the pane's tmux server, as _open noted it
             "icon": meta.get("icon"),  # a Lucide name, drawn only if the app ships it
             # an update's writer is its reviser, searched for from its mark, never the author
-            "session_id": None if updating else meta.get("agent_session"), "folder": folder,
+            "session_id": None if updating or anew else meta.get("agent_session"),
+            # its writer and the pane that was found for, as saved, and the pane named now
+            "found": (meta.get("agent_session"), meta.get("agent_for_pane"),
+                      meta.get("pane")),
+            "anew": anew,
+            "folder": folder,
             "href": quote(page.relative_to(root).as_posix() if page != index and not pending
                           else folder.name + "/"),
             "created": created, "updated": max(files)[0], "updating": updating,
@@ -613,7 +621,7 @@ def about(root: Path, name: str) -> str | None:
 
 
 def _key(i: dict) -> tuple:
-    return i["name"], i["inode"], i["updating"] and i["since"]
+    return i["name"], i["inode"], (i["updating"] or i["anew"]) and i["named"]
 
 
 def _due(todo: list[dict]) -> list[dict]:
@@ -622,6 +630,8 @@ def _due(todo: list[dict]) -> list[dict]:
     of transcripts for seconds, every _RETRY."""
     now = time.time()
     for i in todo:
+        if i["session_id"] and not i["found"][1] and i["found"][2]:  # saved without its pane
+            _save(i, i["session_id"])
         i["session_id"] = i["session_id"] or _found.get(_key(i))
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     return [i for i in todo if not i["session_id"] and (
@@ -668,8 +678,9 @@ def _work() -> None:
 
 
 def _search(todo: list[dict]) -> None:
-    """Search the transcripts for each item's author, saving the one found (an update's
-    reviser is searched for from its mark, and kept only in memory)."""
+    """Search the transcripts for each item's author, saving the one found with the pane it was
+    found for (an update's reviser is kept only in memory): the session at work when meta.json
+    last named its pane, as one that takes a page on names its own pane there."""
     with _LOCK:  # a second search waits for the first's answers instead of repeating it
         if not (due := _due(todo)):
             return
@@ -677,15 +688,26 @@ def _search(todo: list[dict]) -> None:
         if now - _reconciled[0] > _RETRY:  # a running session's entry can be days old
             agent_history.reconcile()
             _reconciled[0] = now
-        hits = agent_history.writers(_MENTION, {i["name"]: i["since"] for i in due})
+        hits = agent_history.writers(_MENTION, {i["name"]: i["named"] for i in due})
         for i in due:
             if hit := hits.get(i["name"]):
                 i["session_id"] = _found[_key(i)] = hit["session_id"]
                 if not i["updating"]:  # not into a folder rebuilt during the search
-                    annotate(i["folder"] / "meta.json", i["folder"].parent, "agent_session",
-                             i["session_id"], i["inode"])
+                    _save(i, i["session_id"])
             else:
                 _missed[_key(i)] = now
+
+
+def _save(i: dict, session: str) -> None:
+    """Note in i's meta.json its writer `session` and the pane it was found for, over the
+    ones saved before (a page taken on since)."""
+    saved, at, pane = i["found"]
+    meta, root = i["folder"] / "meta.json", i["folder"].parent
+    if session != saved and not annotate(meta, root, "agent_session", session, i["inode"],
+                                         was=saved):
+        return
+    if pane:
+        annotate(meta, root, "agent_for_pane", pane, i["inode"], was=at)
 
 
 def replace(path: Path, root: Path, write, *, exclusive: bool = False) -> None:
