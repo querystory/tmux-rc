@@ -457,7 +457,7 @@ def claim_question(watcher, pane_id: str, fingerprint: str, generation: int, fra
 
 
 @contextmanager
-def pane_input(watcher, pane_id: str, *, invalidate: bool = True, reply: bool = False):
+def pane_input(watcher, pane_id: str, *, invalidate: bool = True, reply: bool | str = False):
     """Wrap one input attempt on a pane. Before it, invalidate push actions and app menu
     tokens ahead of competing for the pane's send lock. After it, unless a claim refused
     it, invalidate them again before that lock is released: a parse that read the
@@ -468,17 +468,22 @@ def pane_input(watcher, pane_id: str, *, invalidate: bool = True, reply: bool = 
     that parse could stamp the new generation on the old screen. `pane_id` must be
     canonical: the watcher matches its forced set against pane.id, and the send lock is
     keyed by it. A delivered `reply` ends the snooze the pane had as it went out, and no
-    later one: the question it brings up can be snoozed before the delivery returns."""
+    later one: the question it brings up can be snoozed before the delivery returns. So
+    with the ask log: the ask shown as it went out is marked answered from here, with the
+    key when `reply` names one of its choices."""
     bump = getattr(watcher, "invalidate_input_actions", None)
     if invalidate and bump is not None:
         tmux.before_send(pane_id, lambda: bump(pane_id))
     try:
         with tmux._pane_lock(pane_id):  # noqa: SLF001 - reentrant; the delivery retakes it
             held = reply and getattr(watcher, "held_snooze", lambda _pane: None)(pane_id)
+            asked = reply and getattr(watcher, "shown_ask", lambda _pane: None)(pane_id)
             try:
                 yield
                 if held:
                     watcher.wake_pane(pane_id, only=held)
+                if asked:
+                    watcher.note_reply(asked, reply if isinstance(reply, str) else None)
             except ValueError:  # a refused claim (claim_question): no key went out
                 bump = None
                 raise
@@ -566,6 +571,18 @@ def option_keys(question: dict, index: int) -> str:
     if style == "key":  # mirrors answerBody: the option's own key, as classify checked it
         return question["keys"][index]
     return option
+
+
+def chosen(question: dict, keys: str) -> str | None:
+    """`keys` if they are one of the question's one-key choices (a menu digit, a key), the
+    only input the ask log keeps: never a reply's words."""
+    if question.get("answer_style") not in ONE_KEY:
+        return None
+    for index in range(len(question.get("options") or ())):
+        with suppress(ValueError, LookupError, TypeError):
+            if option_keys(question, index) == keys:
+                return keys
+    return None
 
 
 PUSH_BODY_MAX = 400
@@ -675,7 +692,7 @@ class PushManager:
         question, birth = held_question(self.watcher, issued["pane_id"], issued["fingerprint"])
         keys = option_keys(question, option_index)
         with pane_input(self.watcher, issued["pane_id"], invalidate=False,  # claim bumps
-                        reply=True):
+                        reply=chosen(question, keys) or True):
             tmux.send_keys(
                 issued["pane_id"], keys, enter=question.get("answer_style") not in ONE_KEY,
                 literal=True, expected_pid=birth, guard=lambda: claim_question(

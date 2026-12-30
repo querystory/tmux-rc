@@ -37,7 +37,7 @@ from .classify import (
     screen_offers,
     still,
 )
-from .history import pane_key
+from .history import HEARTBEAT, pane_key
 from .llm import _DEADLINE_S, backing_off, classify_text, summarize_events
 from .pr_titles import PRTitles, shown
 from .repository import github_repository
@@ -573,6 +573,14 @@ class Watcher:
         self._looked: dict[str, float] = {}  # pane -> when its newest processed capture ended
         self._server: str | None = None
         self._checkpointed: dict[str, tuple] = {}
+        # The ask log (docs/design/ask-log.md): pane_id -> the row of the ask it shows; the
+        # open rows the last run left, until read (None until loaded); and what happened
+        # to them since the last write, in order.
+        self._showing: dict[str, dict] = {}
+        self._resumed: dict[str, tuple[str, float]] | None = None
+        self._ask_events: list[tuple[str, dict]] = []
+        self._asks_retry = 0.0  # a failed write waits until then
+        self._asks_writing = threading.Lock()  # one writer, from taking events to commit
         self._boot: dict[
             str, dict
         ] = {}  # pane_id -> bootstrap {summary, name, events, ts, seq}; ts/seq gate refreshes
@@ -659,6 +667,7 @@ class Watcher:
         self._task = asyncio.create_task(self._loop())
 
     async def stop(self) -> None:
+        self._write_asks(final=True)  # showings still up stay open for the next run
         self._pr_titles.close()
         stale.close()
         self._pool.shutdown(wait=False)  # queued panes drain: the tick waits on each
@@ -871,6 +880,7 @@ class Watcher:
             self.states = merged
             self._bump_state_if_changed(self.states)
         self._write_snoozes()
+        self._write_asks()
 
     def wake(self) -> None:
         """Run a full tick now, re-parsing only what changed on screen: it restamps every
@@ -928,13 +938,15 @@ class Watcher:
             if self._held_snooze_locked(pane_id):  # the answer ended its own (pane_input),
                 return  # so this one is of a later question under the same prompt
             now = time.time()
-            shown = (s for s in self.states if s.get("pane_id") == pane_id)
+            shown = [s for s in self.states if s.get("pane_id") == pane_id]
             cards = [s for s in (self._state.get(pane_id), *shown) if s]
             asked = {self._pending_key(s)[1:] for s in cards if self._question_prompt(s) == prompt}
             if not asked:  # dropped already (a second report): keep that guard as it is
                 return
             self._dropped[pane_id] = asked, now
             dropped = [s for s in cards if self._drop_question(s, asked)]
+            if any(s is c for s in dropped for c in shown):  # answered on the dashboard:
+                self._end_ask_locked(pane_id, now)  # a return is a showing of its own
             if dropped:  # the clock in the new state starts at the answer, not the next parse
                 since = self._state_since_for(pane_id, dropped[0], now)
                 for s in dropped:
@@ -1066,6 +1078,8 @@ class Watcher:
         # exhausts its parse retries retires unread with `parse_ok=False`.
         read = (s.get("parsed_at") and s.get("parse_ok") is not False
                 and self._parse_valid.get(pid, True))
+        if read and s.get("activity") != "unknown" and "unconfirmed" not in s:
+            self._track_ask_locked(pid, s, now)
         if read and (held := self._held_snooze_locked(pid)):
             if pid not in self._snoozes:
                 self._nudge_at(pid, held)
@@ -1469,6 +1483,7 @@ class Watcher:
                 self._apply_snooze_locked(s, now)
             self._booted = True
             self._bump_state_if_changed(self.states)
+        self._write_asks()  # whatever this or an earlier publish saw, a failing pane or not
         # Progressive UI publication mixes old and newly parsed pane states. Only
         # the final inventory for a tick belongs in durable history.
         if record_history and self.history is not None:
@@ -1487,6 +1502,87 @@ class Watcher:
                                      for s in self.states], current, births=self._birth)
             else:
                 self._collection_failed = True
+
+    def _track_ask_locked(self, pid: str, s: dict, now: float) -> None:
+        """The ask log's one tracker, fed every card read: a new ask on the pane opens its
+        showing and ends the one before, at the same moment; a card asking nothing ends it.
+        A showing the last run left open that is still up carries on, start and all."""
+        if self._resumed is None or not self._server:
+            return
+        uid = pane_key(self._server, pid, self._birth.get(pid))
+        was = self._showing.get(pid)
+        if was is None and (left := self._resumed.pop(uid, None)):
+            was = self._showing[pid] = {"uid": uid, "ask_id": left[0], "asked": left[1]}
+        if was and was["uid"] == uid and was["ask_id"] == s.get("ask_id"):
+            return
+        self._end_ask_locked(pid, now)
+        if s.get("ask_id"):
+            prs = [f'{p["repo"]}#{p["number"]}' for p in s.get("prs") or ()]
+            self._showing[pid] = row = {
+                "uid": uid, "server": self._server, "ask_id": s["ask_id"], "asked": now,
+                "session": s.get("session"), "cwd": s.get("cwd"), "prs": json.dumps(prs)}
+            self._ask_events.append(("open", row))
+
+    def _end_ask_locked(self, pid: str, now: float) -> None:
+        """End the pane's showing, and any the last run left on it that no read took up."""
+        left = [{"uid": u, "asked": a[1]} for u, a in (self._resumed or {}).items()
+                if f":{pid}:" in u]  # by pane: this tick's server lookup may have failed
+        for was in (self._showing.pop(pid, None), *left):
+            if was:
+                (self._resumed or {}).pop(was["uid"], None)
+                self._ask_events.append(("end", {**was, "at": now}))
+
+    def _write_asks(self, *, final: bool = False) -> None:
+        """Write the ask log's events in the order they happened, one writer at a time and
+        in one transaction; a failure keeps them (the newest thousand) for a retry a minute
+        on, or at once if `final` (shutdown). Reads the last run's open rows first if the
+        start could not."""
+        now = time.time()
+        if self.history is None or self.target or (now < self._asks_retry and not final):
+            return
+        with self._asks_writing:
+            events = []
+            try:
+                if self._resumed is None and self._server:
+                    self._load_asks(self._server, tmux.list_panes() if self.tmux_running else [])
+                with self._publish_lock:
+                    events, self._ask_events = self._ask_events, []
+                if events:
+                    self.history.record_asks(events)
+            except (OSError, sqlite3.Error, subprocess.CalledProcessError):
+                self._asks_retry = now + HEARTBEAT
+                logger.warning("Could not write the ask log; retrying in a minute",
+                               exc_info=True)
+                with self._publish_lock:
+                    self._ask_events = [*events, *self._ask_events][-1000:]
+
+    def shown_ask(self, pane_id: str) -> dict | None:
+        """The showing the pane's card asks, for note_reply once the keys are out: what the
+        dashboard showed as the reply went, which is what "answered here" means."""
+        with self._publish_lock:
+            card = next((s for s in self.states if s.get("pane_id") == pane_id), {})
+            was = self._showing.get(pane_id)
+            return was if was and self._is_needs_you(card) and was["ask_id"] == card.get(
+                "ask_id") else None
+
+    def _load_asks(self, server: str, panes) -> None:
+        """Take up the open rows the last run left (History.open_asks, read only): a pane
+        in this full listing may carry its showing on; any other's ends at its last sight.
+        Not in single-pane mode, whose view cannot tell a closed pane from an unwatched one
+        (docs/design/ask-log.md)."""
+        if self.target:
+            return
+        resumed, gone = self.history.open_asks(
+            server, partial(_server_alive, current=server),
+            {pane_key(server, p.id, p.pid) for p in panes})
+        with self._publish_lock:
+            self._ask_events += [("end", g) for g in gone]
+            self._resumed = resumed
+
+    def note_reply(self, asked: dict, option: str | None) -> None:
+        """A reply from tmux-rc reached the showing shown_ask read as it went out."""
+        with self._publish_lock:
+            self._ask_events.append(("reply", {**asked, "option": option}))
 
     # Fields the phone's DECK renders (order matters — it drives swipe/list). Live frame
     # text is NOT here (that's /api/live's job); a spinner tick must not wake the state
@@ -1930,6 +2026,7 @@ class Watcher:
             self._answered.pop(pane_id, None)
         with self._publish_lock:
             self._clear_snooze_locked(pane_id)
+            self._end_ask_locked(pane_id, time.time())
 
     def _held(self) -> set[str]:
         """The panes any store holds something for."""
@@ -1992,6 +2089,8 @@ class Watcher:
                                        for u, r in snoozes.items() if r["server"] == server}
             rows = self.history.load_checkpoints()
             self._checkpoints = {u: r for u, r in rows.items() if r["server"] == server}
+            with contextlib.suppress(OSError, sqlite3.Error):  # failing, a write retries
+                self._load_asks(server, panes or [])
             if panes is not None:
                 alive = {pane_key(server, p.id, p.pid) for p in panes}
                 newest: dict[str, float] = {}

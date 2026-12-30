@@ -241,3 +241,13 @@ def test_a_git_call_that_never_answers_costs_one_repository_not_the_page(
     assert digest.git("-C", "/w/broken", "status") is None
     trees = digest.worktrees(["/w/broken", "/w/repo"])
     assert [(t["path"], t["oid"]) for t in trees] == [(str(tmp_path), "abc")]
+
+
+def test_needs_you_says_how_long_agents_waited():
+    """The part of each ask's wait inside the last day, open ones and long ones too."""
+    asks = [{"asked": NOW - 4000, "ended": NOW - 400, "here": 1},
+            {"asked": NOW - digest.DAY - 900, "ended": NOW - digest.DAY + 300, "here": 0},
+            {"asked": NOW - 600, "ended": None, "here": 0}]
+    page = digest.daily({**base(), **digest.lay(copy.deepcopy(BASELINE), {**FACTS, "asks": asks})})
+    assert "waited on you 1h 15m over 3 asks in the last day, 10m typical; 1 answered" in page
+    assert "Agents waited" not in digest.daily(base())  # no asks logged: no line
