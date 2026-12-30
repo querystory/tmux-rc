@@ -6,6 +6,7 @@
     "tool": "claude",
     "activity": "idle",
     "question": null,
+    "offers": null,
     "headline": "Per-bed watering review fixes merged into staging; live after the next restart"
   }
 }

@@ -2020,8 +2020,8 @@ def test_a_claude_question_the_user_answered_below_is_not_asked_again():
     read, calls = _reads({"tool": "claude", "question": "Should I build A?"}, {"activity": "idle"})
     assert classify(_pane("claude"), screen, read)["activity"] == "idle"  # a malformed ask
     # A draft the user is typing into the input box is no answer yet, nor is an example
-    # prompt row in Claude's own (indented) output.
-    for below in ("", "\n  ❯ git status\n"):
+    # prompt row in Claude's own (indented) output, nor a worker's notice.
+    for below in ("", "\n  ❯ git status\n", "\n› Message from @general-purpose\n"):
         asking = f"● Should I open the PR now?{below}\n────\n❯ yes but\n────\n  ⏵⏵ auto mode on"
         kept = classify(_pane("claude"), f"{VISIBLE_SCREEN}\n{asking}", _llm({
             "activity": "waiting", "question": {"prompt": "Should I open the PR now?"}}))
