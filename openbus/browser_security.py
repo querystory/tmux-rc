@@ -1,4 +1,4 @@
-"""Browser write admission, separate from the tunnel's user authentication."""
+"""Browser API admission, separate from the tunnel's user authentication."""
 
 import os
 from urllib.parse import urlsplit
@@ -21,7 +21,9 @@ def _origin(value: str) -> tuple[str, str, int]:
 
 
 class BrowserOriginMiddleware:
-    """Refuse foreign browser writes before reading bodies or opening model sessions.
+    """Refuse foreign browser calls before reading bodies or opening model sessions. API
+    reads too: another site can't see the answer, but asking alone can start a download or
+    costly work. Pages stay open, so a link from anywhere still opens the app.
 
     Non-browser clients may omit Origin and Fetch Metadata. Those headers are a browser
     boundary, not credentials: the daemon remains an unauthenticated local API.
@@ -38,7 +40,9 @@ class BrowserOriginMiddleware:
     async def __call__(self, scope, receive, send):
         kind = scope["type"]
         if kind not in ("http", "websocket") or (
-                kind == "http" and scope["method"] in ("GET", "HEAD", "OPTIONS")):
+                kind == "http" and (scope["method"] == "OPTIONS" or (
+                    scope["method"] in ("GET", "HEAD")
+                    and not scope["path"].startswith("/api/")))):
             return await self.app(scope, receive, send)
         headers = Headers(scope=scope)
         origins = headers.getlist("origin")
