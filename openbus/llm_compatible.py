@@ -12,6 +12,17 @@ import httpx
 _ENV = ("TMUXRC_LLM_API", "TMUXRC_LLM_BASE_URL", "TMUXRC_LLM_MODEL", "TMUXRC_LLM_API_KEY")
 
 
+# The one key that runs everything (docs/design/live-mode.md), and the settings that keep it
+# unused, with a compatible endpoint.
+OPENROUTER_URL = "https://openrouter.ai/api/v1"
+_READERS = ("GOOGLE_CLOUD_PROJECT", "GEMINI_API_KEY")
+# Its refusals that no retry fixes, in words the user can act on, by HTTP status.
+OPENROUTER_SAYS = {
+    401: "OpenRouter refused the key: check OPENROUTER_API_KEY, then restart tmux-rc",
+    402: "OpenRouter is out of credits: add some at openrouter.ai/settings/credits",
+}
+
+
 class ClassifierConfigError(ValueError):
     pass
 
@@ -41,6 +52,36 @@ def classifier_configured() -> bool:
     Vertex route. The key alone does not opt in: it lives in openai.env, outside .env,
     so it stays behind when the other three are removed to go back to Vertex."""
     return any(os.environ.get(n, "").strip() for n in _ENV[:3])
+
+
+def direct_reader() -> bool:
+    """Whether a provider of the user's own is set up to read their panes."""
+    return classifier_configured() or any(os.environ.get(n, "").strip() for n in _READERS)
+
+
+def openrouter_key() -> str | None:
+    """OpenRouter's key while it is in use: with models on and no direct reader. Whoever set
+    one chose where their panes' text goes, so then nothing goes to OpenRouter, not even a job
+    that provider can't do. A key that reads no panes (OpenAI, Anthropic, Azure) does its own
+    job, voice or chat, and leaves the rest here (live_providers.models)."""
+    key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    off = os.environ.get("TMUXRC_NO_LLM") == "1" or direct_reader()
+    return key if key and not off else None
+
+
+def openrouter_endpoint(model: str) -> ClassifierEndpoint | None:
+    """`model` (a Gemini name, or any OpenRouter id) through OpenRouter, while it is in use."""
+    if not (key := openrouter_key()):
+        return None
+    return ClassifierEndpoint("openrouter", urlsplit(OPENROUTER_URL),
+                              model if "/" in model else f"google/{model}", key)
+
+
+def cached_system(text: str) -> dict:
+    """OpenRouter's system message, marked for caching: Gemini there caches nothing unasked, and
+    the parser's prompt is most of what a pane read costs."""
+    return {"role": "system", "content": [
+        {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}]}
 
 
 def _loopback(host: str) -> bool:
@@ -108,31 +149,48 @@ def _count(data, key: str) -> int:
     return value if type(value) is int and value >= 0 else 0
 
 
+def chat(endpoint: ClassifierEndpoint, payload: dict, timeout: float) -> tuple[dict, tuple]:
+    """One Chat Completions request: the reply's message, and its usage as in complete()."""
+    headers = {"Authorization": f"Bearer {endpoint.key}"} if endpoint.key else {}
+    result = _post(endpoint, "/chat/completions", {"model": endpoint.model, **payload},
+                   headers, timeout)
+    routed = endpoint.api == "openrouter"
+    if routed and (error := result.get("error")):  # in a 200: it failed once it had begun
+        raise ClassifierHTTPError(_count(error, "code") or 502)
+    try:
+        message = result["choices"][0]["message"]
+    except (KeyError, TypeError, IndexError):
+        message = None
+    usage = result.get("usage") if isinstance(result.get("usage"), dict) else {}
+    prompt = _count(usage, "prompt_tokens")
+    cached = min(prompt, _count(usage.get("prompt_tokens_details"), "cached_tokens"))
+    cost = (usage.get("cost") or 0.0,) if routed else ()
+    return message if isinstance(message, dict) else {}, (
+        prompt, cached, _count(usage, "completion_tokens"), *cost)
+
+
 def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
-             image_png: bytes | None = None, timeout: float) -> tuple[str, tuple[int, int, int]]:
+             image_png: bytes | None = None, timeout: float,
+             thinking: str | None = None) -> tuple[str, tuple]:
+    """The answer and its usage: tokens in, cached and out, then OpenRouter's own price in USD
+    where it is the endpoint. `thinking` is an effort level, for OpenRouter alone."""
     image = b64encode(image_png).decode("ascii") if image_png is not None else None
     messages = []
     payload = {"model": endpoint.model, "messages": messages, "temperature": 0}
-    if endpoint.api == "openai":
+    if endpoint.api != "anthropic":
         if system is not None:
-            messages.append({"role": "system", "content": system})
+            messages.append(cached_system(system) if endpoint.api == "openrouter"
+                            else {"role": "system", "content": system})
             payload["response_format"] = {"type": "json_object"}
         content = text if image is None else [
             {"type": "text", "text": text},
             {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{image}"}},
         ]
         messages.append({"role": "user", "content": content})
-        headers = {"Authorization": f"Bearer {endpoint.key}"} if endpoint.key else {}
-        result = _post(endpoint, "/chat/completions", payload, headers, timeout)
-        try:
-            answer = result["choices"][0]["message"]["content"]
-        except (KeyError, TypeError, IndexError):
-            answer = None
-        usage = result.get("usage")
-        prompt = _count(usage, "prompt_tokens")
-        details = usage.get("prompt_tokens_details") if isinstance(usage, dict) else None
-        cached = min(prompt, _count(details, "cached_tokens"))
-        output = _count(usage, "completion_tokens")
+        if thinking:
+            payload["reasoning"] = {"effort": thinking}
+        message, usage = chat(endpoint, payload, timeout)
+        answer = message.get("content")
     else:
         if system is not None:
             payload["system"] = system
@@ -156,9 +214,9 @@ def complete(endpoint: ClassifierEndpoint, system: str | None, text: str, *,
         prompt = (
             _count(usage, "input_tokens") + _count(usage, "cache_creation_input_tokens") + cached
         )
-        output = _count(usage, "output_tokens")
+        usage = prompt, cached, _count(usage, "output_tokens")
     if not isinstance(answer, str) or not answer.strip():
         e = InvalidCompletionError()
-        e.usage = prompt, cached, output
+        e.usage = usage
         raise e
-    return answer, (prompt, cached, output)
+    return answer, usage

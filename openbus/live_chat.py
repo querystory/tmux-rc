@@ -21,8 +21,17 @@ from asyncio import Queue
 from bisect import bisect_left
 from collections import deque
 
-from . import llm
-from .live_providers import Event, LiveModel, Split, ToolCall, Unreachable, gemini_tools, tools
+from . import llm, llm_compatible
+from .live_providers import (
+    Event,
+    LiveModel,
+    Split,
+    ToolCall,
+    Unreachable,
+    _args,
+    gemini_tools,
+    tools,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -114,6 +123,7 @@ class _Chat:
     wire format and supplies _user / _model / _complete / _results."""
 
     images = True  # both vendors' chat models take image parts
+    cost: float | None = None  # USD so far, from a provider that says it
 
     def __init__(self, model: LiveModel, system: str) -> None:
         self.model, self.system, self.history = model, system, []
@@ -179,8 +189,11 @@ class _Chat:
                     self._user(_LAST)
                 try:
                     reply, calls, usage = await self._complete(tools=not last)
+                except Unreachable:
+                    raise
                 except Exception as e:
-                    code = getattr(e, "status_code", None) or getattr(e, "code", None)
+                    code = (getattr(e, "status_code", None) or getattr(e, "code", None)
+                            or getattr(e, "status", None))
                     if code in _FATAL:
                         raise Unreachable(
                             f"{self.model.label}: {self.model.model} refused (HTTP {code})"
@@ -192,7 +205,7 @@ class _Chat:
                     self._model(_FAILED)
                     break
                 self._usage = [a + b for a, b in zip(self._usage, usage, strict=True)]
-                yield Event("usage", usage=Split(*self._usage))
+                yield Event("usage", usage=Split(*self._usage), cost=self.cost)
                 if not (reply or calls):
                     if acted and not asked:
                         asked = True
@@ -329,6 +342,49 @@ class _Claude(_Chat):
         ]})
 
 
+class _OpenRouter(_Chat):
+    """A chat model over OpenRouter's Chat Completions. Also what works for the voice when
+    GPT-Live is reached there (gpt_live.Relayed)."""
+
+    def __init__(self, model: LiveModel, system: str) -> None:
+        super().__init__(model, system)
+        self._tools = [{"type": "function", "function": d} for d in gemini_tools()]
+        self.cost = 0.0
+
+    def _user(self, text: str, images=()) -> None:
+        self.history.append({"role": "user", "content": [
+            *({"type": "image_url", "image_url": {
+                "url": f"data:{mime};base64,{base64.b64encode(data).decode()}"}}
+              for mime, data in images),
+            *([{"type": "text", "text": text}] if text else [])]})
+
+    def _model(self, text: str) -> None:
+        self.history.append({"role": "assistant", "content": text})
+
+    async def _complete(self, *, tools: bool = True):
+        try:
+            message, (prompt, cached, out, cost) = await asyncio.to_thread(
+                llm_compatible.chat, llm_compatible.openrouter_endpoint(self.model.model), {
+                    "tools": self._tools, "tool_choice": "auto" if tools else "none",
+                    "messages": [llm_compatible.cached_system(self.system), *self.history]}, 60)
+        except llm_compatible.ClassifierHTTPError as e:
+            if said := llm_compatible.OPENROUTER_SAYS.get(e.status):
+                raise Unreachable(said) from None
+            raise
+        reply = message.get("content") or ""
+        calls = [ToolCall(c["id"], c["function"]["name"],
+                          _args(c["function"].get("arguments") or "{}"))
+                 for c in message.get("tool_calls") or []]
+        if reply or calls:
+            self.history.append(message)  # whole, so its reasoning rides back
+        self.cost += cost
+        return reply, calls, Split(prompt - cached, out, 0, 0, cached, 0)
+
+    def _results(self, answers) -> None:
+        self.history += [{"role": "tool", "tool_call_id": c.id, "content": json.dumps(p)}
+                         for c, p in answers]
+
+
 @contextlib.asynccontextmanager
 async def open_session(model: LiveModel, system_prompt: str):
     if model.backend == "anthropic":
@@ -336,5 +392,7 @@ async def open_session(model: LiveModel, system_prompt: str):
 
         async with anthropic.AsyncAnthropic() as client:
             yield _Claude(model, system_prompt, client)
+    elif model.backend == "openrouter-chat":
+        yield _OpenRouter(model, system_prompt)
     else:
         yield _Gemini(model, system_prompt)

@@ -239,6 +239,9 @@ def test_no_key_and_a_failed_call_say_so_and_keep_nothing(client, baked, monkeyp
     assert "GEMINI_API_KEY" in client.get("/api/side-by-side").json()["quick"]["unset"]
     assert "GEMINI_API_KEY" in read(client, run).json()["detail"]
     assert not asked
+    with monkeypatch.context() as m:  # half an endpoint: its error is the read's, not the list's
+        m.setenv("TMUXRC_LLM_API", "openai")
+        assert client.get("/api/side-by-side").status_code == 200
     monkeypatch.setenv("GEMINI_API_KEY", "example")
 
     def down(*_, **__):
