@@ -1,11 +1,9 @@
-"""`tmux-rc history-graph` draws an invented week from a fake agent-history index: every
-session a circle, headless runs folded per branch, and --censor hiding names and titles."""
+"""The Fleet graph's History data from an invented, fake agent-history index: every session
+a circle, headless runs folded per branch, tool and account, and links between them."""
 
-import itertools
 import json
 import random
 import subprocess
-import xml.etree.ElementTree as ET
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -53,34 +51,8 @@ def fake_index(root, sessions=12, seed=3):
     entry(root, "antigravity", "t1", 10**4, cwd="/var/tmp/batch/xk2", typed=1)
 
 
-@pytest.fixture
-def graph(tmp_path, monkeypatch):
+def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(tmp_path, monkeypatch):
     monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
-    monkeypatch.setattr(agent_history, "binary", lambda: None)  # never index real sessions
-    monkeypatch.setattr(history_graph.shutil, "which", lambda _: None)
-    out = tmp_path / "graph.svg"
-
-    def run(*args):
-        history_graph.cli([*args, "-o", str(out)])
-        svg = out.read_text()
-        return svg, list(ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}circle"))
-    return run
-
-
-def test_every_session_is_a_circle_and_headless_runs_fold(graph, tmp_path):
-    fake_index(tmp_path)
-    svg, circles = graph()
-    # 12 sessions + 12 subagents + one circle per branch for its review runs and their
-    # subagents + one for the temp-folder run.
-    assert len(circles) == 12 + 12 + 12 + 1
-    assert "51 agent sessions in 7 days" in svg  # every session counted, folded or not
-    assert "into 12 of them" in svg
-    assert "12 pull requests" in svg
-    assert "widgets" in svg
-    assert "Fix the login form" in svg
-
-
-def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(graph, tmp_path):
     pr = {"prs": ["https://github.com/example-org/w/pull/1"]}
     for sid, extra in (("p1", pr), ("p2", pr), ("b1", {"branches": ["idea"]}),
                        ("b2", {"branches": ["idea"]}), ("m1", {"branches": ["main"]}),
@@ -97,7 +69,6 @@ def test_lines_join_sessions_sharing_a_pr_a_branch_or_a_parent(graph, tmp_path):
              ("omp:/o1", "omp:o1/reviewer"), ("omp:/o2", "omp:o2/reviewer")}
     assert set(history_graph._edges(nodes)) == edges
     assert sum(n["steered"] for n in nodes) == 8
-    assert graph()[0].count('stroke="#6b6b6b"') == len(edges)  # and the chart draws them
 
 
 def test_a_headless_family_is_one_circle_and_a_resumed_thread_keeps_its_person(
@@ -116,74 +87,6 @@ def test_a_headless_family_is_one_circle_and_a_resumed_thread_keeps_its_person(
     assert nodes["codex:/resumed"]["steered"]
     assert nodes["codex:/resumed"]["messages"] == 2  # the exec prompts are not theirs
     assert len(nodes) == 3
-
-
-def test_censor_hides_repositories_and_titles(graph, tmp_path):
-    fake_index(tmp_path)
-    svg, _ = graph("--censor")
-    assert "Project A" in svg
-    for name in (*REPOS, *TASKS):
-        assert name not in svg
-
-
-def test_censor_map_names_what_it_lists(graph, tmp_path):
-    fake_index(tmp_path)
-    names = tmp_path / "names.json"
-    names.write_text(json.dumps({"widgets": "widgets (open source)", "gadgets": "Hardware"}))
-    svg, _ = graph("--censor", str(names))
-    assert "widgets (open source)" in svg
-    assert "Hardware" in svg
-    assert "garden-planner" not in svg
-    assert "Project A" in svg
-
-
-@pytest.mark.parametrize("args", [("--censor", "null.json"), ("-o", "graph.png")])
-def test_refuses_a_bad_map_or_output_before_writing(tmp_path, monkeypatch, args):
-    fake_index(tmp_path)
-    (tmp_path / "null.json").write_text("null")
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
-    with pytest.raises(SystemExit):
-        history_graph.cli([*args])
-    assert not list(tmp_path.glob("*.svg")) and not (tmp_path / "graph.png").exists()
-
-
-def test_characters_xml_forbids_keep_the_svg_valid(graph, tmp_path):
-    entry(tmp_path, "claude", "c1", cwd="/srv/example-org/w", typed=3,
-          title="Odd\u001f\ufffetitle")
-    svg, circles = graph()  # parses
-    assert len(circles) == 1
-    assert "Oddtitle" in svg
-    names = tmp_path / "names.json"
-    names.write_text(json.dumps({"w": "Half\ud800 label"}))
-    assert "Half label" in graph("--censor", str(names))[0]
-
-
-def test_area_headings_stay_whole_distinct_and_clear_of_each_other(graph, tmp_path):
-    long = "North American enterprise inventory and supplier order management services " * 2
-    names = {"east": long + "East  warehouse", "west": long + "West warehouse",
-             "wide": "受注" * 45,
-             **{r: "M" * 24 + "A" * 11 + r[-1] for r in ("m1", "m2", "m3")}}
-    for repo in names:
-        entry(tmp_path, "claude", repo, cwd=f"/srv/example-org/{repo}", typed=1)
-    (tmp_path / "names.json").write_text(json.dumps(names))
-    svg, _ = graph("--censor", str(tmp_path / "names.json"))
-    heads = {t.text: (float(t.get("x")), float(t.get("y")))
-             for t in ET.fromstring(svg).iter("{http://www.w3.org/2000/svg}text")
-             if t.get("font-size") == "17"}
-    assert len({" ".join(h.split()) for h in heads}) == len(names)  # distinct as shown
-    assert {n for n in names.values() if n in heads} == {names[r] for r in ("m1", "m2", "m3")}
-    width = history_graph._width
-    for (a, (xa, ya)), (b, (xb, yb)) in itertools.combinations(heads.items(), 2):
-        assert ya != yb or abs(xa - xb) >= (width(a) + width(b)) / 2
-    assert all(width(h) / 2 <= min(x, history_graph.W - x) for h, (x, _) in heads.items())
-    assert len({heads[names[r]][1] for r in ("m1", "m2", "m3")}) > 1  # ~485px each: no 3 fit
-
-
-def test_a_numbered_heading_takes_no_other_areas_name():
-    areas = ["Warehouse East", "Warehouse  East", "Warehouse East 2", "Warehouse East\ufffe"]
-    assert list(history_graph._headings(areas).values()) == [
-        "Warehouse East", "Warehouse East 3", "Warehouse East 2", "Warehouse East 4"]
 
 
 def git(*args):
@@ -276,3 +179,70 @@ def test_only_a_pr_link_loses_its_pull_number():
         assert history_graph._remote(clone)[2] == "123"
     assert history_graph._remote("https://gitlab.example/services/pull/123/pull/4",
                                  pr=True)[1:] == ("services/pull", "123")
+
+
+def test_graph_hands_the_app_each_session_with_its_repo_parent_and_links(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(agent_history, "binary", lambda: None)  # never index real sessions
+    fake_index(tmp_path)
+    g = json.loads(json.dumps(history_graph.graph(7)))  # it travels as JSON
+    sessions = g["sessions"]
+    # 12 sessions + 12 subagents + one circle per branch for its review runs and their
+    # subagents + one for the temp-folder run; a folded circle counts each run.
+    assert len(sessions) == 12 + 12 + 12 + 1
+    assert sum(s["runs"] for s in sessions) == 51
+    assert {s["repo"] for s in sessions} <= {*REPOS, "temp folders"}
+    started = [s for s in sessions if s["parent"] >= 0]
+    assert len(started) == 12 and all(sessions[s["parent"]]["steered"] for s in started)
+    assert g["links"] and all(0 <= i < len(sessions) for link in g["links"] for i in link)
+    assert sum(s["steered"] for s in sessions) == 12
+    assert all(s["last"] > 0 and s["tool"] for s in sessions)
+
+
+def test_a_sessions_account_is_its_config_dir_and_never_more(tmp_path, monkeypatch):
+    monkeypatch.setattr(history_graph.Path, "home", lambda: tmp_path)
+    def account(harness, source):
+        return history_graph._account({"harness": harness, "source": source})[0]
+    assert account("claude", str(tmp_path / ".claude-work/projects/w/1.jsonl")) == "claude-work"
+    assert account("codex", str(tmp_path / ".codex/sessions/2026/12/01/r.jsonl")) == "codex"
+    assert account("claude", "/srv/accounts/first/projects/p/1.jsonl") == "accounts-first"
+    assert account("codex", "/srv/one/codex/sessions/2026/12/01/r.jsonl") == "one-codex"
+    assert account("codex", "/srv/two/codex/sessions/2026/12/01/r.jsonl") == "two-codex"
+    assert account("opencode", str(tmp_path / ".local/share/opencode/db")) == "opencode"
+    assert account("claude", "/srv/example-org/elsewhere.jsonl") == "claude"
+    assert account("opencode", ["shared"]) == "opencode"
+    assert account("omp", str(tmp_path / ".omp-work/agent/sessions/s.jsonl")) == "omp-work"
+    work = history_graph._account(
+        {"harness": "claude", "source": str(tmp_path / ".claude-work/projects/w/1.jsonl")})
+    assert work[1] == str(tmp_path / ".claude-work")  # the dir the app's account filter matches
+
+
+def test_headless_runs_on_a_branch_fold_into_one_circle_per_tool(
+        tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(agent_history, "binary", lambda: None)
+    cwd = "/srv/example-org/w"
+    entry(tmp_path, "codex", "cx", entrypoint="exec", cwd=cwd, branches=["review"], ran=2)
+    entry(tmp_path, "claude", "cl", entrypoint="sdk-cli", cwd=cwd, branches=["review"], ran=2)
+    entry(tmp_path, "claude", "kid", parent="cl", cwd=cwd)
+    app = history_graph.graph(7)["sessions"]
+    assert sorted((s["tool"], s["runs"]) for s in app) == [("claude", 2), ("codex", 1)]
+
+
+def test_a_session_open_in_a_pane_carries_its_cost_and_no_other_does(tmp_path, monkeypatch):
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(tmp_path))
+    monkeypatch.setattr(agent_history, "binary", lambda: None)
+    sid = "0b5e2c1a-1111-4222-8333-944455556666"
+    entry(tmp_path, "claude", sid, cwd="/srv/example-org/w", typed=2)
+    entry(tmp_path, "claude", "closedx", cwd="/srv/example-org/w", typed=2)
+    assert history_graph.dollars("$0.09 (+$0.18) (sub)") == pytest.approx(0.27)
+    assert history_graph.dollars("") is None
+    thread = "01a2ae7d-13bd-7270-bbfa-33cfb92cb73f"
+    costs = history_graph.pane_costs([
+        {"turn": f"{sid}.jsonl:abc", "cost": "$1,204.50"},
+        {"turn": f"rollout-2026-12-25T10-36-02-{thread}_0001.jsonl:abc", "cost": "$2"},  # resumed
+        {"turn": "transcript.jsonl:abc", "cost": "$3"}, {"turn": "f00d", "cost": "$4"},
+        {"turn": f"{sid}.jsonl:abc", "cost": "$" + "9" * 310}])
+    assert costs == {sid: 1204.5, thread: 2.0}  # no session id, or no finite cost, names nothing
+    sessions = history_graph.graph(7, costs)["sessions"]
+    assert sorted(s.get("cost", -1) for s in sessions) == [-1, 1204.5]  # none, never $0
