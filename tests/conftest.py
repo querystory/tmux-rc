@@ -10,7 +10,17 @@ from shlex import quote
 
 import pytest
 
-from openbus import google_quota, llm, push, server, session_pins, tmux, transcript, watcher
+from openbus import (
+    google_quota,
+    llm,
+    push,
+    scratch,
+    server,
+    session_pins,
+    tmux,
+    transcript,
+    watcher,
+)
 from tests.helpers import close_panes, executable, listens, until
 
 # no_new_privs (inherited by every child) makes the kernel ignore the setgid bit of
@@ -99,6 +109,18 @@ def private_tmux(fresh_socket):
 def _test_client_host(monkeypatch):
     """TestClient uses a fictional hostname; production never implicitly trusts it."""
     monkeypatch.setenv("TMUXRC_ALLOWED_HOSTS", "testserver")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_state(monkeypatch, tmp_path):
+    """Everything under the dev's ~/.local/state/tmux-rc (history database, accounts, push,
+    PR board) belongs to the live daemon. A test that starts the app would otherwise open
+    it, and a newer checkout upgrades the history schema the older daemon then refuses.
+    Set, not unset: the server's import loads .env, which never overrides a set variable."""
+    state = tmp_path / "state"
+    monkeypatch.setenv("XDG_STATE_HOME", str(state))
+    monkeypatch.setenv("TMUXRC_HISTORY_DB", str(state / "tmux-rc/history.sqlite3"))
+    monkeypatch.setattr(scratch, "BINDINGS", state / "tmux-rc/bindings.json")  # set at import
 
 
 @pytest.fixture(autouse=True)

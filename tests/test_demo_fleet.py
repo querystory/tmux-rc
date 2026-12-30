@@ -128,7 +128,7 @@ def test_restore_offer_shows_every_default_and_a_refusal(tmp_path, monkeypatch):
 def test_a_demo_run_starts_without_tmux_on_its_port_and_leaves_no_temp_dir(tmp_path):
     # One child, as each costs a whole import of the server and a seeded fleet: it clears
     # the runs a kill left, trusts browsers on the port it was given, answers the compare
-    # sheet from the demo's own accounts, and removes its own run.
+    # sheet from the demo's own accounts, keeps its state in its run, and removes its run.
     gone = subprocess.Popen(["true"])
     gone.wait()
     killed, *kept = (tmp_path / f"tmux-rc-demo-{pid}-x"  # a live one's, or none at all
@@ -141,13 +141,21 @@ from openbus.browser_security import BrowserOriginMiddleware
 uvicorn.run = lambda app, **kw: print(('http', '127.0.0.1', kw['port'])
                                       in BrowserOriginMiddleware(app).origins)
 sys.argv = ['demo_server', '19234']
-runpy.run_module('scripts.demo_server', run_name='__main__')  # as `make demo` starts it
-from openbus import server
+demo = runpy.run_module('scripts.demo_server', run_name='__main__')  # as `make demo` starts it
+from openbus import accounts, scratch, server
 print(json.dumps(server.side_by_side_source(server.SourceBody(cwd="/work/shop-api"))))
+# and keeps its state (accounts, bindings, pins) in its run, never the caller's
+read = []
+scratch.pinned = lambda root, pins: read.append(pins) or []
+next(r.endpoint for r in server.app.routes if getattr(r, "path", "") == "/api/pins"
+     and "GET" in r.methods)()
+print(all(p.is_relative_to(demo["RUN"]) for p in (accounts.store_path(), scratch.BINDINGS, *read))
+      and len(read) == 1)
 """], check=True, timeout=60, capture_output=True, text=True,
                            env={**os.environ, "TMPDIR": str(tmp_path)})
-    trusted, sheet = asked.stdout.splitlines()[-2:]
+    trusted, sheet, own_state = asked.stdout.splitlines()[-3:]
     assert trusted == "True"
+    assert own_state == "True"
     assert set(json.loads(sheet)["accounts"]) == {"claude", "codex"}
     assert set(tmp_path.iterdir()) == set(kept)
 
