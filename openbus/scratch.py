@@ -636,7 +636,7 @@ def _due(todo: list[dict]) -> list[dict]:
         i["missed"] = _key(i) in _missed  # as the card is drawn, for tag: a search may end since
     return [i for i in todo if not i["session_id"] and (
         (key := _key(i)) not in _missed
-        or (now - _missed[key] > _RETRY and now - i["since"] < _FRESH))]
+        or (now - _missed[key] > _RETRY and now - max(i["since"], i["named"]) < _FRESH))]
 
 
 def _writers(todo: list[dict], *, wait: bool) -> set[str]:
