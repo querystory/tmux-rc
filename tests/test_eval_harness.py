@@ -3,11 +3,14 @@ CORPUS integrity, with NO Vertex calls (stub llm_fns), so `make test` / CI prote
 harness itself without needing credentials or network. The live model runs are the
 harness's job; these tests keep its plumbing honest."""
 
+import json
 import multiprocessing
 import os
 import sys
 import time
 from concurrent.futures.process import BrokenProcessPool
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -16,6 +19,7 @@ from openbus.agents import AGENTS
 from research.eval import __main__ as cli
 from research.eval.harness import (
     _JUDGE_SYSTEM,
+    _SUMMARY_JUDGE_SYSTEM,
     Sample,
     evaluate,
     load_corpus,
@@ -210,6 +214,10 @@ def test_corpus_loads_and_is_well_formed():
     assert len(corpus) >= 10  # ~10-15 curated samples
     for s in corpus:
         assert s.capture.strip(), f"{s.name}: empty capture"
+        if s.bootstrap:  # a session-summary read: no badge fields, only the summary
+            summary = s.expected.get("summary")
+            assert isinstance(summary, str) and summary.strip(), f"{s.name}: no summary"
+            continue
         assert s.expected.get("tool") in _VALID_TOOL, f"{s.name}: bad tool"
         # "unknown" only where the sample pins an unread parse, the one honest use of it.
         assert s.expected.get("activity") in _VALID_ACTIVITY or (
@@ -481,6 +489,72 @@ def test_a_sample_without_summary_language_keeps_the_judge_prompt():
         judge,
     )
     assert seen == [_JUDGE_SYSTEM]
+
+
+@pytest.mark.parametrize(("reply", "verdict", "rejects", "passes"), [
+    ({"summary": "the build broke"}, "PASS", "FAIL", True),
+    ({"summary": "the build broke"}, "FAIL", "FAIL", False),  # the judge alone can fail it
+    ({"summary": "the build broke"}, "PASS", "PASS", False),  # a lenient judge fails the sample
+    ({"summary": "the build broke"}, "PASS", None, False),  # so does a blocked calibration
+    ({"summary": " "}, "PASS", "FAIL", False),  # no usable summary fails even past the judge
+    ({"summary": "the build broke", "events": 1}, "PASS", "FAIL", False),  # malformed: no raise
+])
+def test_a_bootstrap_sample_runs_the_summary_read_and_its_own_judge(reply, verdict, rejects,
+                                                                   passes):
+    sample = load_corpus("437_bootstrap_summary_not_mood")[0]
+    bad = sample.expected["judge_rejects"]
+    systems, judged = [], []
+    model = lambda system, text: systems.append(system) or reply  # noqa: E731
+
+    def judge(system, text):
+        judged.append((system, json.loads(text)))
+        got = rejects if judged[-1][1]["candidate_summary"] == bad else verdict
+        return got and {"verdict": got}
+
+    result = evaluate(sample, model, judge)
+    assert result.passed is passes
+    assert rejects is not None or "no verdict" in result.judge_reason  # blocked, not lenient
+    assert systems[0].startswith(classifier.bootstrap_prompt())
+    got = None if reply["summary"].isspace() or "events" in reply else reply["summary"]
+    assert [(sys_, j["candidate_summary"]) for sys_, j in judged] == [
+        (_SUMMARY_JUDGE_SYSTEM, got), (_SUMMARY_JUDGE_SYSTEM, bad)]
+    assert judged[0][1]["expected_summary"] == sample.expected["summary"]
+
+
+def test_a_summary_in_another_writing_system_fails():
+    sample = Sample(name="t", description="", current_command="codex", capture="x",
+                    expected={"summary": "构建失败"}, bootstrap=True, summary_language="zh-CN")
+    systems = []
+    model = lambda system, text: systems.append(system) or {"summary": "the build broke"}  # noqa: E731
+    judge = lambda system, text: systems.append(system) or {"verdict": "PASS"}  # noqa: E731
+    assert not evaluate(sample, model, judge).passed
+    assert "Simplified Chinese" in systems[0]  # the summary read is asked for the language
+    assert "same language" in systems[1]  # and the judge checks it where the alphabet is shared
+
+
+def test_a_blocked_reply_is_no_verdict(monkeypatch):
+    blocked = SimpleNamespace(text=None, usage_metadata=None)
+    client = SimpleNamespace(models=SimpleNamespace(generate_content=lambda **_: blocked))
+    monkeypatch.setattr(cli.llm, "_client", lambda: client)
+    assert cli._vertex_caller("m")("system", "text") is None
+
+
+def test_a_candidate_parser_prompt_leaves_summary_samples_out(monkeypatch):
+    seen = []
+    monkeypatch.setattr(classifier, "parser_prompt", classifier.parser_prompt)  # restored after
+    monkeypatch.setattr(cli, "run_corpus", lambda run, samples, jobs: seen.extend(samples) or [])
+    monkeypatch.setattr(sys, "argv", ["eval"])
+    cli.main()
+    assert {s.bootstrap for s in seen} == {True, False}  # a plain run grades both kinds
+    seen.clear()
+    prompt = Path(classifier.__file__).with_name("parser_prompt.txt")
+    monkeypatch.setattr(sys, "argv", ["eval", "--prompt", str(prompt)])
+    cli.main()
+    assert seen and not any(s.bootstrap for s in seen)
+    monkeypatch.setattr(sys, "argv", [*sys.argv, "--sample", "437_bootstrap_summary_not_mood"])
+    with pytest.raises(SystemExit) as refused:  # a picked summary sample is refused, not dropped
+        cli.main()
+    assert refused.value.code == 2
 
 
 def test_a_translated_question_fails_the_pinned_prompt():

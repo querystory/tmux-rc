@@ -50,8 +50,10 @@ A few rules that surprise newcomers, each explained in AGENTS.md:
   `openbus/parser_prompt.txt`, not with a regex on terminal wording, which breaks the day
   an agent rephrases its UI. A prompt or classifier change must add or update a case in
   `research/eval/samples/` and pass `python -m research.eval` on three full runs, since
-  one pass can be luck. For a prompt edit, keep the candidate in its own file and A/B it
-  with `--prompt <candidate>` against the unedited prompt ([how](research/eval/README.md)).
+  one pass can be luck. For a parser prompt edit, keep the candidate in its own file and
+  A/B it with `--prompt <candidate>` against the unedited prompt; for the session-summary
+  prompt, run the eval in a second worktree that holds the candidate
+  ([how](research/eval/README.md)).
 - **Everything committed is invented.** Fixtures, eval samples and screenshots are written
   from scratch, never redacted from a real session: this repo is public and a redacted
   capture still describes the work it came from.

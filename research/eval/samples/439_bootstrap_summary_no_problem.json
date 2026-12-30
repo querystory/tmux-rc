@@ -1,0 +1,9 @@
+{
+  "description": "synthetic: session summary (bootstrap read) of a routine feature request with nothing broken: a --json flag added to an invented CLI. The summary tells the work and invents no problem.",
+  "bootstrap": true,
+  "current_command": "node",
+  "capture": "❯ add a --json flag to `tally report` so I can pipe it into jq\n\n● I'll look at how report prints today.\n\n● Read(src/tally/report.py)\n  ⎿  Read 48 lines\n\n● report builds a list of rows and prints them with print_table. I'll add a --json\n  flag that dumps the same rows with json.dumps instead.\n\n● Update(src/tally/report.py)\n  ⎿  Updated src/tally/report.py with 6 additions and 1 removal\n\n● Update(tests/test_report.py)\n  ⎿  Updated tests/test_report.py with 14 additions\n\n● Bash(pytest -q tests/test_report.py)\n  ⎿  ......\n     6 passed in 0.31s\n\n● Bash(tally report --json --month 2026-03 | jq '.[0]')\n  ⎿  {\n       \"category\": \"groceries\",\n       \"total\": 412.5\n     }\n\n● Added --json to tally report: it prints the same rows as a JSON list, and two new\n  tests cover it. The change is uncommitted on branch report-json.\n\n╭──────────────────────────────────────────────────────────────────────────────╮\n│ ❯                                                                              │\n╰──────────────────────────────────────────────────────────────────────────────╯\n  ~/src/tally on report-json | Opus 4.8\n",
+  "expected": {
+    "summary": "tally report gained a --json flag that prints the same rows as a JSON list, so its output can be piped into jq; two new tests cover it and pass. The change is uncommitted on branch report-json."
+  }
+}
