@@ -64,6 +64,10 @@ export function setupSidebar(ctx) {
   let shown = [], replyTo = null;
   // Inline drafts, per pane like the footer's: kept until sent or cancelled.
   const drafts = new Map(), draft = () => drafts.get(replyTo);
+  const compose = (id) => {
+    if (!drafts.has(id)) drafts.set(id, ctx.bind(id, new Composer(() => { ctx.bind(id, drafts.get(id)); repaint(); }, ctx.notice, { id: "side-reply", label: "Reply to this pane" })));
+    return drafts.get(id);
+  };
   const repaint = ctx.repaint;
   // A control never moves under the pointer: whatever it folds, unfolds or reorders moves
   // around it, so a second click undoes the first. Every control re-renders through here,
@@ -315,7 +319,7 @@ export function setupSidebar(ctx) {
       return land("instant");
     }
     replyTo = id;
-    if (!drafts.has(id)) drafts.set(id, new Composer(repaint, ctx.notice, { id: "side-reply", label: "Reply to this pane" }));
+    compose(id);
     repaint();
     draft().editor.focus();
   }
@@ -452,7 +456,7 @@ export function setupSidebar(ctx) {
   render.group = group; // for app.js's own options, the graph's idle pick
   render.views = [by, sortBy, document.createElement("hr"), clearAll];
   render.clearAll = clearAll;
-  render.drafts = drafts; // for the app's unsent-draft guard on reload
+  render.drafts = drafts; render.compose = compose; // for the app's unsent-draft guard on reload, and what comes back after
   // Both layouts' lists call this first: a Reply closes once its pane stops needing you.
   render.answers = { add: addAnswers, update: replies, prune: (subset) => {
     if (replyTo && (!drafts.has(replyTo) || !subset.some((p) => p.pane_id === replyTo && needsYou(p)))) replyTo = null;

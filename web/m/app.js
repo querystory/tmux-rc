@@ -254,8 +254,15 @@ const liveSession = (() => {
 })();
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, new Composer(() => { text($("draft-status"), "Draft"); updateComposer(); }, notice));
+  if (!drafts.has(id)) drafts.set(id, bindDraft(id, new Composer(() => { bindDraft(id, drafts.get(id)); if (id === active) text($("draft-status"), "Draft"); updateComposer(); }, notice)));
   return drafts.get(id);
+}
+// The pane a draft is for, by birth: the one listed as it began (each edit asks, so
+// text typed after emptying the box begins anew) or, just launched, once listed.
+function bindDraft(id, value) {
+  const pane = panes.find((p) => p.pane_id === id);
+  if (pane && (!value.birth || !value.segments().length)) value.birth = pane.birth;
+  return value;
 }
 
 // Keep interactive nodes in place while long-polls repaint: a mobile tap may span a poll.
@@ -595,7 +602,7 @@ function helpButton(button = document.createElement("button")) {
 }
 helpButton($("need-head").lastChild);
 const catchShown = () => piledUp() || !!catchRun;
-const renderSidebar = setupSidebar({ licon, helpButton, piledUp: catchShown, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
+const renderSidebar = setupSidebar({ bind: bindDraft, licon, helpButton, piledUp: catchShown, reconcile, text, html, renderItems, logos: LOGOS, navigate, paneLink, leaveChatFull, notice, badge: accounts.badge,
   active: () => active, wide: () => WIDE.matches, sending: () => sending, asksOf: (...of) => asksOf(...of), answers: answerOptions, answered: isAnswered, picked, asks, badgeOf, answer, compose, prEntries, snooze: openSnooze, wake: wakePane, offers: (p) => offersOf(p).filter(isCommand), copy: copyText, linkPair,
   setFilter: (value) => { filter = value; stayPut(); }, setAgents: scope.pick,
   setSession: scope.pickSession, clearAll: clearFilters, outside: (p) => outside.has(p.pane_id), sort: () => sort, setSort, repaint: () => renderList() });
@@ -628,7 +635,7 @@ function renderList() {
   const more = { agents: tools, agent: scope.tools, sessions: scope.sessions || [...new Set(panes.map((p) => p.session).filter(Boolean))].sort(), session: scope.session };
   // One composer per pane, in either layout: an open pane takes over its sidebar Reply draft.
   const inline = renderSidebar.drafts.get(active);
-  if (inline) { renderSidebar.drafts.delete(active); inline.editor.remove(); draft().append(inline); }
+  if (inline) { if (!draft().segments().length) draft().birth = inline.birth; renderSidebar.drafts.delete(active); inline.editor.remove(); draft().append(inline); }
   renderSidebar.answers.prune(subset);
   if (WIDE.matches) { renderSidebar(subset, query, filter, more); placeRail(); placePill(); } else { $("app").classList.remove("rail"); placePill(); renderSidebar.marks(filter, more); renderPhoneList(subset, query); } // a folded sidebar's class would hide the chips
   show("need-head", !WIDE.matches && String(filter) === "attention" && catchShown()); paintHelp();
@@ -2218,7 +2225,7 @@ async function pollState(signal) {
       if (wasRunning !== tmuxRunning || restore.due()) restore.refresh(); // a server came or went: the offer changes
       const local = { ...data, panes: statePanes.filter((p) => !onPeer(p)) }; // Stop, Resume and comparisons act on this machine only
       if (!document.hidden) { refreshHistory(); refreshCached(); }
-      pruneDrafts();
+      restoreDrafts(); pruneDrafts();
       const stalled = machines.filter((m) => m.stale).map((m) => m.name).join(", "); // a peer's watcher
       text($("connection"), data.stale || stalled ? "Stalled" : "Live");
       $("app").classList.toggle("online", !data.stale && !stalled);
@@ -2263,6 +2270,42 @@ function pruneDrafts() {
   }
 }
 const GONE = "This pane isn't running. Your draft is kept here to copy.";
+// Typed drafts outlive a reload of this tab: stored only as the page goes (so nothing sent or
+// emptied since can come back) and taken out as the next one starts, each to wait for its pane.
+// Only by a reload: after any other move the browser may still hold this page, text and all.
+// Held to the birth of the pane it was typed for, so a recycled id never gets another agent's
+// text; a pane not listed has none, and a file can't be stored: those are lost, and Reload says so.
+const SAVED_DRAFTS = "tmuxrc-drafts";
+const dropSaved = () => { try { sessionStorage.removeItem(SAVED_DRAFTS); } catch {} };
+let savedDrafts = []; // [pane id, birth, text, whether from its sidebar Reply]
+try { if ((performance.getEntriesByType("navigation")[0]?.type ?? "reload") === "reload") savedDrafts = JSON.parse(sessionStorage.getItem(SAVED_DRAFTS)) || []; } catch {}
+dropSaved();
+// Returns the composers whose whole draft a reload now brings back.
+function saveDrafts() {
+  const saved = [...savedDrafts], whole = new Set();
+  for (const [id, value] of [...drafts, ...renderSidebar.drafts]) {
+    const pane = panes.find((p) => p.pane_id === id), segments = value.segments();
+    if (!pane?.birth || bindDraft(id, value).birth !== pane.birth || pane.secret) continue; // at a password prompt, as pruneDrafts
+    const typed = segments.map((s) => s.text || "\0").join("")
+      .replace(/([^\s\0])\0+(?=[^\s\0])/g, "$1 ").replaceAll("\0", ""); // no word joins another where a file was
+    if (typed) saved.push([id, pane.birth, typed, value !== drafts.get(id)]);
+    if (!segments.some((s) => s.file)) whole.add(value);
+  }
+  try { sessionStorage.setItem(SAVED_DRAFTS, JSON.stringify(saved)); return whole; }
+  catch { dropSaved(); return new Set(); } // no room, or no storage: all of it is lost
+}
+function restoreDrafts() {
+  savedDrafts = savedDrafts.filter(([id, birth, saved, side]) => {
+    const pane = panes.find((p) => p.pane_id === id);
+    if (pane?.birth === birth && !pane.secret) {
+      const value = side ? renderSidebar.compose(id) : draft(id), { editor } = value, typed = value.segments();
+      value.replace([{ text: saved }, ...typed.length ? [{ text: "\n" }] : [], ...typed]);
+      if (document.activeElement === editor) { getSelection().selectAllChildren(editor); getSelection().collapseToEnd(); }
+    }
+    return !pane;
+  });
+  for (const [id, value] of [...drafts, ...renderSidebar.drafts]) bindDraft(id, value);
+}
 function updateComposer() {
   if (!active) return;
   const available = paneDeliverable(panes, active, launched);
@@ -2489,6 +2532,7 @@ async function compose(id, value, birth, fields = {}) {
   if (why) { notice(value.failed = why, 4000); return false; }
   const pane = panes.find((p) => p.pane_id === id);
   const settle = pane && rawNeedsYou(pane) && !isAnswered(pane) ? hold(id, { key: questionKey(pane.question), since: pane.state_since }) : () => {};
+  const typedFor = value.birth || birth;
   if (secret) value.value = "";
   else value.replace([]);
   let asked = false; // until then no key can have gone
@@ -2515,7 +2559,7 @@ async function compose(id, value, birth, fields = {}) {
     // The viewer's composer keeps its own.
     const owner = secret || [...viewerDrafts.values(), renderSidebar.drafts.get(id)].includes(value) ? value : draft(id), typed = secret ? [] : owner.segments();
     const wasLoading = !secret && owner.loading;
-    if (!secret) owner.prepend(sent);
+    if (!secret) { owner.prepend(sent); owner.birth = typedFor || error.birth; } // still that pane's
     if (error?.status === 404 && launched?.id === id) leaveMissingPane(id);
     // Held (push.typed_held): nothing went, and the draft is back. Where it went back alone
     // into the composer it came from (not a scratch message, whose page and screenshot can
@@ -3707,8 +3751,8 @@ function scratchNews(news = []) {
 document.addEventListener("selectionchange", () => { if (terminalVisible() && captureDirty) paintCapture(); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) awayPane = null; render(); startState(); restartDetail(); fitViewport(); }); // render: the tab's icon notes or clears "done", and a page now seen catches up
 window.addEventListener("online", () => { startState(); restartDetail(); });
-window.addEventListener("pageshow", (e) => { if (e.persisted) { startState(); restartDetail(); } fitViewport(); }); // a first load has already started both
-window.addEventListener("pagehide", () => { stateController?.abort(); detailController?.abort(); });
+window.addEventListener("pageshow", (e) => { if (e.persisted) { dropSaved(); startState(); restartDetail(); } fitViewport(); }); // a first load has already started both, and dropped its saved drafts
+window.addEventListener("pagehide", () => { saveDrafts(); stateController?.abort(); detailController?.abort(); });
 // A link shared to the app, by Android's share sheet (the manifest's share_target) or an iOS
 // Shortcut opening /m?url=…: the list is the picker, and route() hands it to the pane picked.
 // A draft link holds 500 characters (url-state.js linkDraft): a longer one is refused, not cut.
@@ -3730,8 +3774,8 @@ for (const [id, kind] of [["chat", "chat"], ["live-mode", "voice"]]) {
 }
 document.documentElement.classList.add("booted"); // icons in, chrome placed: unveil (style.css)
 let assetVersion = loadedAssetVersion(import.meta.url);
-function hasDrafts() {
-  return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some(holdsDraft);
+function hasDrafts(kept = new Set()) { // kept: those a reload brings back
+  return !!shared || [...drafts.values(), ...renderSidebar.drafts.values(), ...viewerDrafts.values()].some((value) => !kept.has(value) && holdsDraft(value));
 }
 function observeVersion(version) {
   if (typeof version !== "string" || !version) return;
@@ -3744,7 +3788,8 @@ function observeVersion(version) {
 }
 $("reload-update").onclick = () => {
   if (busy()) return;
-  if ((hasDrafts() || live.isActive()) && !confirm("Reload now? Unsent drafts will be discarded and Live Mode will end.")) return;
+  const lost = [hasDrafts(saveDrafts()) && "Attached files, and drafts that can't be kept, will be discarded.", live.isActive() && "Live Mode will end."].filter(Boolean);
+  if (lost.length && !confirm(`Reload now? ${lost.join(" ")}`)) return dropSaved();
   location.reload();
 };
 setInterval(() => { if (!document.hidden) live.refresh(); }, VERSION_POLL_MS);
