@@ -1350,15 +1350,8 @@ $("viewer-form").onsubmit = async (event) => {
   event.preventDefault();
   const p = viewerPane(), why = p ? viewerWhy(p) : "Choose the pane to send to.";
   if (why) return text($("viewer-status"), why);
-  // Where the page goes now: another device may have moved it since this visit asked.
-  // As long as its writer's lookups may take (agent-history scans, each up to 5s), never cut short.
-  const to = viewerTo, check = moving = makerOf(encodeURIComponent(to.folder), "", LONG_POLL_TIMEOUT_MS).catch(() => null);
-  const now = await check;
-  if (moving !== check || viewerTo !== to || !viewer.open) return; // a pick since, or another visit (findMaker and a navigation reset viewerTo)
-  moving = null;
-  if (!now) return text($("viewer-status"), "Could not check where this page goes. Your message is kept: send again.");
-  if (viewerKey({ pane_id: now.pane, birth: now.birth }) !== viewerKey(p)) { useMaker({ ...viewerTo, ...now }); return text($("viewer-status"), "This page was moved: check the To chip, then send again."); }
-  const value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
+  // The pane the To chip names is open (viewerPane): it goes there, with nothing asked first.
+  const to = viewerTo, value = viewerDrafts.get(viewerKey(p)), sent = await compose(p.pane_id, value, p.birth, { scratch: viewerTo.folder, ...viewerShot() && { shot: viewerShot(), view: viewerTo.view } });
   // "Sent" only on the visit it was sent from, and not over a next draft typed meanwhile; a
   // failure wherever the box shows the draft put back.
   if (sent ? viewer.open && viewerTo === to : $("viewer-form").contains(value.editor)) text($("viewer-status"), sent === null ? "Held" : !sent ? value.failed : value.segments().length || value.loading ? "" : "Sent");
