@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { keptRows, renderCaptureLines } from "../web/terminal.js";
+import { keptRows, renderCaptureLines, tappedRow } from "../web/terminal.js";
 
 const kept = (text) => keptRows(renderCaptureLines(text, { color: true }));
 
@@ -34,4 +34,15 @@ test("an empty row is blank whatever markup it carries; a colored or underlined 
   assert.deepEqual(kept("\x1b[31mred\n\n\n\x1b[0mend"), [0, 1, 3]);
   assert.deepEqual(kept("\x1b[2m\n\n\x1b[0mend"), [0, 2]);
   assert.deepEqual(kept("\x1b[41m  \n  \x1b[0m\n\x1b[4m \n \x1b[0m"), [0, 1, 2, 3]);
+});
+
+test("a tap below a squeezed blank run, beside a link, names its row as the frame carries it and as shown", () => {
+  const frame = "\x1b[1mmenu\x1b[0m\n\n\n\nhead\nx \x1b[34m[Guide](https://example.org/a)\x1b[0m [Keep] &\nend";
+  const all = renderCaptureLines(frame, { color: true }), kept = keptRows(all);
+  assert.deepEqual(kept, [0, 1, 4, 5, 6]);
+  // The painted lines' textContent: their markup with the tags gone and the entities read.
+  const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" };
+  const lines = kept.map((i) => ({ textContent: `${all[i].split("<").map((s, j) => j ? s.slice(s.indexOf(">") + 1) : s).join("").replace(/&(\w+|#39);/g, (_, e) => ENT[e])}\n` }));
+  assert.deepEqual(tappedRow({ kept, count: all.length, raw: frame.split("\n") }, lines, 3),
+    { from_bottom: 1, text: "x [Guide](https://example.org/a) [Keep] &", shown: "x Guide [Keep] &" });
 });
