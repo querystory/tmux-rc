@@ -6,7 +6,6 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Iterator
-from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 
@@ -107,7 +106,8 @@ def codex(record: dict, about: dict) -> tuple[str, float, float] | None:
         return None
     if record.get("type") == "session_meta":
         about.update(cwd=p.get("cwd"), parent=p.get("parent_thread_id"),
-                     headless=p.get("originator") == "codex_exec", thread=p.get("id"))
+                     headless=p.get("originator") == "codex_exec" or p.get("source") == "exec",
+                     thread=p.get("id"))
         return None
     try:
         info = p["info"]
@@ -169,43 +169,43 @@ class Spend:
                  if provider == "codex"}
         step = bucket(until - since)
         start = since - since % step  # on round times, so the bars stand still as now moves on
-        rows, seen, fresh, got = {}, set(), {}, []
+        rows, first = {}, {}
         with self._lock:
             self._files = {p: v for p, v in self._files.items() if p.exists()}  # deleted, moved
             listed = [t for d in dirs for t in listing(d)]
+            own = {sid: path for path, sid in listed if session_of(path.name) == sid}
+
+            def about(sid: str) -> dict:
+                """What a session's own transcript says, read even if idle since before."""
+                try:
+                    return self._read(own[sid], needles, read)[1]
+                except (KeyError, OSError):  # not here, or deleted since it was listed
+                    return {}
             for path, sid in listed:
-                with suppress(OSError):  # deleted since it was listed; so too below
-                    if path.stat().st_mtime * 1000 >= since:
-                        fresh[path] = sid
-            active = set(fresh.values())
-            for path, sid in listed:
-                if path not in fresh and (path.stem != sid or sid not in active):
-                    continue  # an idle Claude session's own is read only for its title
-                with suppress(OSError):
-                    got.append((sid, *self._read(path, needles, read)))
-            up = {a.get("thread"): a.get("parent") for _, _, a in got}
-            where = {sid: path for path, sid in listed}
-            for sid, calls, about in got:
-                run, walked = about.get("parent") or sid, {sid}
-                while about.get("parent") and run not in walked:  # a helper's helper: its top's
-                    walked.add(run)
-                    if run not in up and run in where:  # a helper idle since before the range
-                        with suppress(OSError):
-                            up[run] = self._read(where[run], needles, read)[1].get("parent")
-                    run = up.get(run) or run
-                cwd, headless = about.get("cwd"), bool(about.get("headless"))
+                try:
+                    if path.stat().st_mtime * 1000 < since:
+                        continue
+                    calls, info = self._read(path, needles, read)
+                except OSError:
+                    continue
+                run, walked = sid, {sid}
+                while (up := about(run).get("parent")) and up not in walked:  # a helper's top
+                    walked.add(run := up)
+                top = {**info, **about(run)}  # a helper is its run's, wherever it ran
+                cwd, headless = top.get("cwd"), bool(top.get("headless"))
                 key = f"cwd:{cwd}" if headless else run
-                row = rows.setdefault(key, {"id": key, "title": None, "cwd": cwd, "runs": set(),
-                                            "headless": headless, "total": 0.0,
-                                            "buckets": [0.0] * -(-(until - start) // step)})
-                row["title"] = (row["title"] or names.get(key) or about.get("custom-title")
-                                or about.get("ai-title"))
+                row = rows.setdefault(key, {
+                    "id": key, "cwd": cwd, "runs": set(), "headless": headless, "total": 0.0,
+                    "title": None if headless else names.get(run) or top.get("custom-title")
+                    or top.get("ai-title"), "buckets": [0.0] * -(-(until - start) // step)})
                 for k, (at, usd) in calls.items():
-                    if k not in seen and since <= at * 1000 < until:
-                        row["total"] += usd
-                        row["buckets"][int(at * 1000 - start) // step] += usd
-                        row["runs"].add(run)  # a helper is its run's
-                    seen.add(k)
+                    if k not in first or at < first[k][0]:  # a call in several files: its first
+                        first[k] = at, usd, row, run
+            for at, usd, row, run in first.values():
+                if since <= at * 1000 < until:
+                    row["total"] += usd
+                    row["buckets"][int(at * 1000 - start) // step] += usd
+                    row["runs"].add(run)
         sessions = sorted(({**r, "runs": len(r["runs"])} for r in rows.values() if r["total"]),
                           key=lambda r: -r["total"])
         return {"bucket_ms": step, "start": start, "sessions": sessions,

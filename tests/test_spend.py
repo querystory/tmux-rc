@@ -109,9 +109,10 @@ def test_the_route_answers_for_a_configured_account(tmp_path, monkeypatch):
 THREAD = "01a2be98-0000-7000-8000-00000000000"
 
 
-def meta(thread, parent=None, cwd="/w/garden", originator="codex_cli_rs"):
+def meta(thread, parent=None, cwd="/w/garden", originator="codex_cli_rs", source="cli"):
     return {"type": "session_meta", "payload": {"id": thread, "parent_thread_id": parent,
-                                                "cwd": cwd, "originator": originator}}
+                                                "cwd": cwd, "originator": originator,
+                                                "source": source}}
 
 
 def count(minute, total, out=0, cached=0, fresh=0):
@@ -133,13 +134,17 @@ def test_codex_threads_helpers_and_headless_runs(tmp_path):
           count(400, 10, out=100_000), count(2, 20, fresh=800_000, cached=8_000_000))
     write(tmp_path / f"archived_sessions/rollout-2027-01-15T08-00-00-{THREAD}2.jsonl",
           meta(THREAD + "2", parent=THREAD + "1"), count(3, 5, out=100_000))
+    write(day / f"rollout-2027-01-15T14-00-00-{THREAD}2.jsonl",  # resumed: its copy, read first
+          meta(THREAD + "2", parent=THREAD + "1"), count(400, 5, out=100_000))
     write(rollout(THREAD + "6"), meta(THREAD + "6", THREAD + "7"), count(6, 2, out=50_000))
     old = write(rollout(THREAD + "7"), meta(THREAD + "7", THREAD + "2"))  # idle since before
     os.utime(old, (START / 1000 - 60, START / 1000 - 60))
-    for n in (3, 4):  # two `codex exec` runs in one folder, and a helper of one
-        write(rollout(THREAD + str(n)), meta(THREAD + str(n), None, "/w/shed", "codex_exec"),
+    # Two `codex exec` runs in one folder, either way a rollout says so, and a helper of one
+    # that ran elsewhere.
+    for n, how in ((3, {"originator": "codex_exec"}), (4, {"originator": None, "source": "exec"})):
+        write(rollout(THREAD + str(n)), meta(THREAD + str(n), None, "/w/shed", **how),
               count(4, 5, out=200_000))
-    write(rollout(THREAD + "5"), meta(THREAD + "5", THREAD + "3", "/w/shed", "codex_exec"),
+    write(rollout(THREAD + "5"), meta(THREAD + "5", THREAD + "3", "/w/elsewhere"),
           count(5, 1, out=100_000))
     rows = Spend().report("codex", [str(tmp_path)], START, END)["sessions"]
     assert [(r["id"], r["title"], r["headless"], r["runs"], round(r["total"], 2))

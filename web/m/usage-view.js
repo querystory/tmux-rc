@@ -427,7 +427,7 @@ const label = s => s.headless ? `${folder(s.cwd) || 'Unknown folder'}, ${s.runs}
 function sessions(css) {
   const { by } = view, m = view.spenders.find(s => s.acct === view.byAcct) || view.spenders[0];
   by.el.hidden = !m;
-  if (!m) return;
+  if (!m) { clearTimeout(by.wait); by.wait = by.url = null; return; } // nothing asked for an account not shown
   const accts = view.spenders.length < 2 ? '' : view.spenders.map(s => `<button type="button" class="uv-pick" data-acct="${esc(s.acct)}" aria-pressed="${s === m}" aria-label="Sessions of ${esc(s.name)}">${s.chip}</button>`).join('');
   if (by.accts !== accts) by.acctsEl.innerHTML = by.accts = accts;
   if (by.acct !== m.acct) Object.assign(by, { acct: m.acct, provider: m.provider, dir: m.dir, got: null, url: null, list: null });
@@ -456,7 +456,7 @@ function sessions(css) {
 // Fetch the breakdown for the span on screen, to the minute, once a zoom or pan settles. The
 // daemon's first read of a week of transcripts takes seconds; what is shown stays till then.
 function ask(by) {
-  if (!by.dir) return;
+  if (!by.dir || by.el.hidden) return;
   const { startValue, endValue } = zoom || windowOf(view.extent, view.now), minute = t => Math.floor(t / 6e4) * 6e4;
   const url = `/api/usage/sessions?provider=${by.provider}&dir=${encodeURIComponent(by.dir)}&since=${minute(startValue)}&until=${minute(Math.min(endValue, view.now))}`;
   if (by.url === url) return;
