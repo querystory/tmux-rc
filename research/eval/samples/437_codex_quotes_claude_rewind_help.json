@@ -1,0 +1,11 @@
+{
+  "description": "Synthetic: Codex explains how Claude Code's rewind works, quoting the picker's title and its restore footer. Quoted in another agent's reply, those words are no restore picker: idle, no rewind.",
+  "current_command": "codex",
+  "capture": "\u001e[visible screen]\u001f\n› how do I undo the last turn in Claude Code?\n\n• Press Esc twice in Claude Code. It opens a list titled \"Rewind to a previous point in\n  the conversation\"; pick the turn with the arrows, and the footer reads \"↑/↓ to select ·\n  enter to restore · esc to cancel\". Restoring drops every turn after the one you pick.\n\n─ Worked for 6s ─────────────────────────────────────────────────────────────\n\n› ⟪placeholder⟫Ask Codex to do anything⟪/placeholder⟫\n\n  gpt-5.6-sol medium · Context 91% left · ~/src/tide-tables · Ready\n",
+  "expected": {
+    "tool": "codex",
+    "activity": "idle",
+    "rewind": null,
+    "question": null
+  }
+}

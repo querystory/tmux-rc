@@ -317,10 +317,9 @@ LLM captures label `[visible screen]` after history; synthetic samples should pl
 that boundary explicitly when testing scrollback behavior. The capture layer splits
 physical tmux ranges before joining wrapped rows, not by counting joined text lines.
 
-omp's current title state is supplied to the model separately from transcript text.
-Working/idle titles retire completed Ask cards; `!` preserves the active Ask/approval
-dialog, including an unsubmitted highlighted option. The right-aligned session label
-above the idle footer is not a question. Rejected receipts get one bounded re-read
+The pane's title, and omp's run state named from its title glyph, reach the model in the
+context line as hints it weighs against the screen; code does not override its reading
+with them. Rejected receipts get one bounded re-read
 with their selected answer retained only as task context. Later work after submission
 retires an earlier question; scroll position alone does not prove an answer.
 Ask radio options are not checklist tasks; genuine visible checkbox rows retain

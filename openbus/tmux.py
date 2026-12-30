@@ -34,18 +34,24 @@ from .agents import PROCESS_TOOLS
 
 logger = logging.getLogger(__name__)
 
-_HOST = socket.gethostname()
+_HOSTS = (socket.gethostname(), socket.gethostname().split(".")[0])
 # Leading spinner/status glyphs agents prepend to their title (Claude Code: ✳ working,
 # braille dots idle). The UI has its own activity indicators — strip them.
 _TITLE_GLYPHS = re.compile(r"^[⠀-⣿✳✶✻✽·∗*\s]+")
 # omp titles the pane "π", then a one-column state separator, then the session label
 # ("π > idle", "π ⠋ working", "π ! needs you", "π: titles off" — title-generator.ts).
-# The separator must stand alone, so a "π calculator" title is not omp. It identifies omp
-# under bun (classify) and, like the glyphs above, is chrome to strip from a display title.
+# The separator must stand alone, so a "π calculator" title is not omp. classify names its
+# state for the model, a hint it weighs, and like the glyphs above it is chrome to strip
+# from a display title.
 OMP_TITLE_RE = re.compile(r"^π(?::|$| (?P<state>\S)(?: |$))")
 # tmux stores any APC string (ESC _ ... ESC \) as the pane title, so a Kitty graphics
 # probe ("Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA") lands there — a payload, not a title.
 _TITLE_ESCAPE_PAYLOAD = re.compile(r"^G[a-zA-Z]=[^,;]*(?:,[a-zA-Z]=[^,;]*)*;")
+
+
+def app_title(title: str) -> str:
+    """The pane title, or '' where it is tmux's hostname default or an APC payload."""
+    return "" if _TITLE_ESCAPE_PAYLOAD.match(title) or title.strip() in _HOSTS else title
 
 # The name the user gave a pane from the phone (rename). A pane option, so it lives in
 # tmux with the pane: it survives a daemon restart and goes when the pane closes.
@@ -311,10 +317,8 @@ class Pane:
         all of it: an agent rewrites its title as it works, and a task outgrows a name."""
         if name := self.name.strip():
             return name
-        if _TITLE_ESCAPE_PAYLOAD.match(self.title):
-            return None
-        t = _TITLE_GLYPHS.sub("", OMP_TITLE_RE.sub("", self.title)).strip()
-        return t if t and t not in (_HOST, _HOST.split(".")[0]) else None
+        t = _TITLE_GLYPHS.sub("", OMP_TITLE_RE.sub("", app_title(self.title))).strip()
+        return t if t and t not in _HOSTS else None
 
     @property
     def is_attached(self) -> bool:
@@ -1748,11 +1752,6 @@ INTERPRETERS = ("bun", "node")  # an agent installed through npm or bun runs as 
 def is_interpreter(cmd: str) -> bool:
     """Whether `cmd` is a runtime (bun, node, python/python3/python3.x) that may host an agent."""
     return cmd in INTERPRETERS or cmd == "python" or cmd.startswith("python3")
-
-
-def executable(pid: int | str) -> str:
-    """The name a process runs under, as tmux's pane_current_command gives the foreground's."""
-    return os.path.basename(proc_read(pid, "cmdline").partition("\0")[0])
 
 
 def program(pid: int | str) -> str:
