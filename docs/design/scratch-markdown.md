@@ -19,8 +19,8 @@ actually use, rather than what its configuration enables, gave the list: tables,
 code in a dozen languages, Mermaid (flowcharts, sequence, state, Gantt and ER diagrams),
 task lists, `!!! note "Title"` admonitions and `???`
 collapsible ones, raw HTML such as `<details>` with `markdown="1"` inside, and relative
-links to other `.md` files and images. A document dropped into scratch from an MkDocs site
-should look the same as it does there.
+links to other `.md` files and images. A document using those features dropped into
+scratch should look the same as it does on an MkDocs Material site.
 
 Agents, though, write GitHub-flavoured Markdown, whose callouts are `> [!NOTE]` rather
 than `!!!`. Both are supported: a GitHub callout becomes the admonition it mirrors. Where
@@ -49,10 +49,10 @@ into a page anyway, and `!!!` and `markdown="1"` would need custom plugins that 
 MkDocs and drift from it. Highlighting would mean another bundle, and the gallery's
 descriptions and thumbnails would depend on scripts running.
 
-**A separate Go goldmark renderer.** It renders GitHub-flavoured
+**A separate Go goldmark renderer.** The setup considered renders GitHub-flavoured
 Markdown only (no highlighting, no admonitions), adds a second language/service boundary,
-and drops raw HTML. Its one idea worth keeping was taken: rewrite Mermaid fences for a
-locally served mermaid.js.
+and leaves raw HTML disabled. Its one idea worth keeping was taken: rewrite Mermaid fences
+for a locally served mermaid.js.
 
 **Running MkDocs on each folder.** An exact match, but a whole-site build for one file,
 with a heavy dependency and a build step between an agent's write and the reload. Scratch
