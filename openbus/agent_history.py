@@ -382,10 +382,37 @@ def writers(pattern: str, due: dict[str, float | tuple[float, float]],
         source, _, match = line.partition(b"\0")
         name = unquote(match.rpartition(b"/")[2].decode(errors="replace"))  # a URL's %20
         hits.add((source.decode(errors="replace"), name))
-    found: dict[str, list[dict]] = {}
+    wrote = _wrote(pattern, {source for source, _ in hits})
+    found: dict[str, dict[str, dict]] = {}
     for source, (e, names) in wanted.items():  # latest started first
         for name in names:
-            if (source, name) in hits and (root := _root(e, by_id)) not in (
-                    roots := found.setdefault(name, [])):  # a session and its subagent: once
-                roots.append(root)
-    return {n: hit for n, roots in found.items() if (hit := pick(n, roots))}
+            if (source, name) in hits:  # a session and its subagent: once
+                root = _root(e, by_id)
+                was = found.setdefault(name, {}).setdefault(root["session_id"], {**root})
+                was["wrote"] = was.get("wrote") or (source, name) in wrote
+    return {n: hit for n, roots in found.items() if (hit := pick(n, list(roots.values())))}
+
+
+# A transcript line that writes a file, as agents do: a write tool, a patch, or a shell
+# command that puts a file somewhere. Only its line's mention of a folder makes a writer
+# of a session; a link, a curl or a question names it too.
+WRITES = (r'"name": ?"(Write|Edit|MultiEdit|NotebookEdit)"|apply_patch|\*\*\* (Add|Update) File'
+          r'|cat >|cat <<|\btee\b|\bcp\b|\bmv\b|\bmkdir\b|write_text|json\.dump|\brsync\b'
+          r'|>>? ?[^ ]*scratch')
+
+
+def _wrote(pattern: str, sources: set[str]) -> set[tuple[str, str]]:
+    """(source, name) of each mention of `pattern` on a line of `sources` that writes."""
+    out = set()
+    for source in sources:
+        try:
+            lines = subprocess.run(["grep", "-aE", "--", WRITES, source], capture_output=True,
+                                   timeout=60, check=False, env={**os.environ, "LC_ALL": "C"})
+            found = subprocess.run(["grep", "-oaE", "--", pattern], input=lines.stdout,
+                                   capture_output=True, timeout=60, check=False,
+                                   env={**os.environ, "LC_ALL": "C"}).stdout
+        except (subprocess.SubprocessError, OSError):
+            continue
+        out |= {(source, unquote(m.rpartition(b"/")[2].decode(errors="replace")))
+                for m in found.splitlines()}
+    return out

@@ -948,3 +948,27 @@ def test_a_writer_whose_harness_cannot_tell_it_runs_is_still_found(tmp_path, mon
     _folder(tmp_path, "notes", time.time(), {"pane": "%2"})
     states = [{"pane_id": "%2", "tool": "freehand", "session": "s"}]
     assert _resolved(tmp_path, states)[0]["notes"]["session_id"] == "f"
+
+
+def test_a_page_naming_no_pane_is_only_ever_its_writers(tmp_path, monkeypatch):
+    # No pane to check a session against: one that only linked to the page, though it
+    # started later, is never its writer; one whose subagent wrote a file there is.
+    history, root = tmp_path / "agent-history", tmp_path / "s"
+    monkeypatch.setenv("AGENT_HISTORY_DIR", str(history))
+    root.mkdir()
+    for sid, text, started, parent in (
+            ("lead", "see https://host/scratch/plan/ for it", "2026-01-01T09:30:00Z", None),
+            ("w", "", "2026-01-01T09:00:00Z", None),
+            ("sub", '{"name":"Write","input":{"file_path":"/x/scratch/plan/index.html"}}',
+             "2026-01-01T09:05:00Z", "w")):
+        (tmp_path / f"{sid}.jsonl").write_text(text)
+        _entry(history / "index", "claude", sid, tmp_path / f"{sid}.jsonl", started,
+               "2026-01-01T11:00:00Z", parent)
+    _folder(root, "plan", 1767262200)  # no meta.json: no pane named
+    assert scratch.maker(root, "plan", []) is None
+    assert json.loads((root / "plan" / "meta.json").read_text())["agent_session"] == "w"
+    (tmp_path / "sub.jsonl").write_text("")  # the writer's transcript gone: nobody
+    _folder(root, "map", 1767262200)
+    (tmp_path / "lead.jsonl").write_text("see https://host/scratch/map/ for it")
+    scratch.maker(root, "map", [])
+    assert not (root / "map" / "meta.json").exists()
