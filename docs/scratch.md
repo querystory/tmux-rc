@@ -290,9 +290,13 @@ tmux-rc fills in the rest in the background, so the gallery never waits for it:
   session, active between when the folder appeared and when `meta.json` last named its
   pane, mentioned its path: the one running in that pane while it is open, else the latest
   started (a session given a page takes it on), never one running in another pane, which
-  only talked of it (the page's own may not be indexed yet: searched again later); and
-  writes the answer into `meta.json` as `"agent_session"`, with that pane as
-  `"agent_for_pane"`, both marked generated, so it is searched for once per claim. A
+  only talked of it (the page's own may not be indexed yet: searched again later). A
+  Codex session names the pane that started its app server, whatever runs there now: one
+  that is the latest started to name the page is its writer, and only a Codex session ever
+  is for an app server's pane. A session counts as active until its transcript last
+  changed, as the index lags behind a long-running one. tmux-rc writes the answer into
+  `meta.json` as `"agent_session"`, with that pane as `"agent_for_pane"`, both marked
+  generated, so it is searched for once per claim. A
   page made by no agent says who made it as `"author"` (the digest's timer does): no
   session that names it is credited with it. A
   session that takes a page on names its own pane there: another pane than the author was

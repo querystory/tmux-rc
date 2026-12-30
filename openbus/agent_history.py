@@ -343,6 +343,14 @@ def opened() -> dict[str, tuple[str, float]]:
     return first
 
 
+def _mtime(path) -> float:
+    """When the file at `path` last changed, 0 for none."""
+    try:
+        return os.stat(path).st_mtime if isinstance(path, str) else 0
+    except OSError:
+        return 0
+
+
 def writers(pattern: str, due: dict[str, float | tuple[float, float]],
             pick=lambda _name, roots: roots[0], slack: float = 600) -> dict:
     """{name: the top-level session that wrote it} for each name in `due` (name -> when it
@@ -356,7 +364,8 @@ def writers(pattern: str, due: dict[str, float | tuple[float, float]],
     by_id = {e.get("session_id"): e for e in entries}
     wanted, spans = {}, {n: t if isinstance(t, tuple) else (t, t) for n, t in due.items()}
     for e in entries:
-        start, end = _when(e.get("started")) - slack, _when(e.get("last_active")) + slack
+        start, end = _when(e.get("started")) - slack, max(  # a live session's entry lags
+            _when(e.get("last_active")), _mtime(e.get("source"))) + slack
         if isinstance(e.get("source"), str) and (
                 names := {n for n, (lo, hi) in spans.items() if start <= hi and lo <= end}):
             for source in _transcripts(e):

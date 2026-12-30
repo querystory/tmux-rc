@@ -698,9 +698,13 @@ def _search(todo: list[dict], pane_of) -> None:
             _reconciled[0] = now
         claims, daemons, panes = {i["name"]: i["pane"] for i in due}, daemon_panes(), {}
         def pick(name: str, roots: list[dict]) -> dict | None:
-            pane = claims[name]  # a Codex pane, daemon's or not, names whoever started Codex
-            if not pane or pane in daemons or roots[0].get("harness") == "codex":
+            if not (pane := claims[name]):
                 return roots[0]
+            # A Codex session names the pane that started its app server, whatever runs there
+            # now: the latest started claims the pane named, and only Codex claims a daemon's.
+            # Any other session only by running in the pane named, or nowhere.
+            if roots[0].get("harness") == "codex" or pane in daemons:
+                return next((r for r in roots if r.get("harness") == "codex"), None)
             if ask := [r["session_id"] for r in roots if r["session_id"] not in panes]:
                 if (live := agent_history.get_many(ask)) is None:  # can't tell: ask again later
                     return None
@@ -708,8 +712,7 @@ def _search(todo: list[dict], pane_of) -> None:
                     e = live.get(sid) or {}
                     panes[sid] = e and (pane_of(e) or "?" if e.get("running")
                                         or e.get("running_unknown") else None)
-            return next((r for r in roots if r.get("harness") != "codex"
-                         and panes[r["session_id"]] == pane),
+            return next((r for r in roots if panes[r["session_id"]] == pane),
                         next((r for r in roots if not panes[r["session_id"]]), None))
         hits = agent_history.writers(
             _MENTION, {i["name"]: tuple(sorted((i["since"], i["named"]))) for i in due},

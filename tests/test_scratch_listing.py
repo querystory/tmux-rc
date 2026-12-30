@@ -825,8 +825,14 @@ def test_freehand_writer_after_a_long_turn(tmp_path, monkeypatch):
     at = 1796121000  # 2026-12-01T10:30:00Z, half an hour after the last human message
     index = tmp_path / "index"
     _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z")
+    os.utime(source, (at - 3600, at - 3600))
     assert agent_history.writers(scratch._MENTION, {"garden-chart": at}) == {}
     _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:30:00Z")
+    found = agent_history.writers(scratch._MENTION, {"garden-chart": at})
+    assert found["garden-chart"]["session_id"] == "garden"
+    # its entry not refreshed yet, as a long-running thread's lags: its file says it is active
+    _entry(index, "freehand", "garden", source, "2026-12-01T10:00:00Z", "2026-12-01T10:00:00Z")
+    os.utime(source, (at, at))
     found = agent_history.writers(scratch._MENTION, {"garden-chart": at})
     assert found["garden-chart"]["session_id"] == "garden"
 
@@ -907,3 +913,26 @@ def test_a_page_made_by_no_agent_is_never_credited_to_a_session_naming_it(tmp_pa
     monkeypatch.setitem(scratch._found, scratch._key(scratch.read(tmp_path, tmp_path / "digest")),
                         "coord")  # found before it said so
     assert _resolved(tmp_path, states, pane_of=lambda _e: "%1")[0]["digest"]["session_id"] is None
+
+
+def test_a_codex_page_is_never_credited_to_a_session_running_elsewhere(tmp_path, monkeypatch):
+    # Codex stamped the pane that started its app server (%40), where Claude runs now. Before
+    # the Codex writer is found, a coordinator in %1 that named the page is not its writer,
+    # nor the Claude in %40; once found, the Codex session is.
+    monkeypatch.setattr(scratch, "daemon_panes", lambda: {"%40"})
+    monkeypatch.setattr(scratch, "made_in", lambda *_: True)
+    roots = [{"session_id": "coord", "harness": "claude"}]
+    monkeypatch.setattr(agent_history, "writers", lambda _p, due, pick, **_: {
+        n: hit for n in due if (hit := pick(n, list(roots)))})
+    monkeypatch.setattr(agent_history, "get_many", lambda ids: {
+        s: {"session_id": s, "running": {"pid": 1}} for s in ids})
+    _folder(tmp_path, "tv", time.time(), {"pane": "%40"})
+    states = [{"pane_id": p, "tool": "claude", "session": "s"} for p in ("%1", "%40")]
+    states.append({"pane_id": "%275", "tool": "codex", "session": "s"})
+    pane_of = {"coord": "%1", "revive": "%275"}.get
+    assert _resolved(tmp_path, states, pane_of=lambda e: pane_of(e["session_id"]))[0][
+        "tv"]["session_id"] is None
+    roots.insert(0, {"session_id": "revive", "harness": "codex"})
+    scratch._missed.clear()
+    item = _resolved(tmp_path, states, pane_of=lambda e: pane_of(e["session_id"]))[0]["tv"]
+    assert (item["session_id"], item["pane"]) == ("revive", "%275")
