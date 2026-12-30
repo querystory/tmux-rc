@@ -72,3 +72,13 @@ def test_real_app_rejects_host_before_url_parsing(host):
     client = TestClient(server.app, raise_server_exceptions=False)
     assert client.get("/api/version", headers={"host": host}).status_code == 400
     assert client.get("/api/version").status_code == 200
+
+
+def test_a_directory_redirect_never_names_another_host():
+    from fastapi.testclient import TestClient
+
+    from openbus import server
+    client = TestClient(server.app, base_url="http://localhost:18030", follow_redirects=False)
+    r = client.get("http://localhost:18030//other.example/..%2fm")
+    assert r.status_code == 307
+    assert r.headers["location"] == "/other.example/../m/"

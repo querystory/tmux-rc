@@ -1,4 +1,4 @@
-.PHONY: dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest demo screenshots screenshots-diff mock mock-check mock-live
+.PHONY: live-call dev run test lint fmt docs docs-dev docs-check docs-clean install-units install-agent-hooks doctor install-apparmor digest digest-eval install-digest demo screenshots screenshots-diff mock mock-check mock-live
 
 # Dev server with auto-reload on source changes. Reload restarts the process (the
 # watcher's in-memory cache resets and rebuilds from tmux within a couple ticks — safe,
@@ -58,6 +58,10 @@ install-agent-hooks:
 
 doctor:
 	uv run python scripts/agent_hooks.py check
+
+# A recorded voice call as a timeline, what the user said was wrong first: the last one, or CALL=<folder>.
+live-call:
+	@uv run python -m openbus.live_record $(if $(CALL),"$(CALL)")
 
 # Hosts that restrict unprivileged user namespaces (Ubuntu 23.10+) kill the thumbnail
 # browser's sandbox at launch; this profile lets that one binary have it back (needs sudo).

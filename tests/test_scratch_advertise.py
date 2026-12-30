@@ -80,7 +80,11 @@ def test_a_server_started_after_the_daemon_has_it(tmp_path, monkeypatch):
     monkeypatch.setattr(server.Watcher, "start", lambda _self: None)  # no tick tells tmux
     async def stop(_self):
         pass
+    async def no_gallery():
+        pass
     monkeypatch.setattr(server.Watcher, "stop", stop)
+    # Defined at import only where a scratch dir is configured, which CI's is not.
+    monkeypatch.setattr(server, "_keep_gallery", no_gallery, raising=False)
     monkeypatch.setattr(server.Watcher, "_pane_event", lambda *_a, **_k: None)  # no telemetry
     assert not tmux.server_running()
     out = tmp_path / "env"
