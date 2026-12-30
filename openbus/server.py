@@ -783,7 +783,8 @@ async def no_cache(request, call_next):
     # phone can't reach (#174). Make same-host redirects path-only.
     base = str(request.base_url)
     if resp.headers.get("location", "").startswith(base):
-        resp.headers["location"] = "/" + resp.headers["location"][len(base):]
+        # One slash: a path asked for as //host/... must not come back naming that host.
+        resp.headers["location"] = "/" + resp.headers["location"][len(base):].lstrip("/")
     # Byte size for the live stream, so the payload cost is visible when debugging.
     # DEBUG, not INFO: a busy pane (or several viewers) emits back-to-back responses
     # and this would drown the normal INFO log. endswith, not substring, so it can't

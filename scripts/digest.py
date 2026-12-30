@@ -82,7 +82,9 @@ def change(n: dict, now: float, held: bool) -> dict:
              "ready" if green and not n["isDraft"] else "open")
     moved = ts(n["mergedAt"] or n["closedAt"] or commit.get("committedDate"))
     repo = n["repository"]["nameWithOwner"]
-    return {"key": f'{repo}#{n["number"]}', "repo": repo, "url": n["url"],
+    return {"key": f'{repo}#{n["number"]}', "repo": repo,
+            # A pull request's address names its repository.
+            "url": "https://github.com/pulls" if hidden(repo) else n["url"],
             "head": n["headRefName"], "oid": n["headRefOid"], "title": hidden(repo) or n["title"],
             # Its first real sentence: a heading says nothing.
             "about": hidden(repo) or next((x for x in n["bodyText"].splitlines() if len(x) > 40),
@@ -99,8 +101,8 @@ def hidden(repo: str | None) -> str:
     """A generic label for work in the repositories TMUXRC_DIGEST_HIDE names: scratch is
     shared, so neither the model nor the page gets their words. The registry keeps what it
     already holds; edit it after changing the list."""
-    names = os.environ.get("TMUXRC_DIGEST_HIDE", "").split(",")
-    return "Private work" if repo and repo.split("/")[-1] in names else ""
+    names = {n.strip().lower() for n in os.environ.get("TMUXRC_DIGEST_HIDE", "").split(",")}
+    return "Private work" if repo and repo.split("/")[-1].lower() in names else ""
 
 
 def cost(model: str, u: dict) -> float:
