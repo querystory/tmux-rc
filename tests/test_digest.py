@@ -39,7 +39,10 @@ def test_stage_and_need_are_rules(monkeypatch):
         "open", "")  # merged into another PR's branch: not on main yet, and nothing to merge
     assert not digest.hidden(None) and not digest.hidden("o/r")  # nothing is hidden unasked
     monkeypatch.setenv("TMUXRC_DIGEST_HIDE", "r")  # a hidden repository's words go nowhere
-    assert digest.change(node(), NOW, held=False)["title"] == "Private work"
+    kept = digest.change(node(), NOW, held=False)
+    assert (kept["title"], kept["url"]) == ("Private work", "https://github.com/pulls")
+    monkeypatch.setenv("TMUXRC_DIGEST_HIDE", "other, R")  # as people write a list
+    assert digest.hidden("o/r")
     assert rule(held=True, mergeable="CONFLICTING") == ("held", "")  # agents resolve conflicts
     assert rule(reviewDecision="APPROVED") == ("ready", "merge")
     assert rule(reviewDecision="APPROVED", mergeable="CONFLICTING") == ("open", "")

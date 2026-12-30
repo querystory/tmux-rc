@@ -158,7 +158,10 @@ function twoPinned(list) {
 }
 async function openSnoozeSheet(page) {
   if (IS_BASE && !await page.locator("#snooze-dialog").count()) return; // base tree predates snooze
-  await loud(page.click("#question-snooze"), "could not click Snooze button");
+  // A click with no aim, as a key's is: the pull request above fills in late and moves it, and the app
+  // drops a tap on an action that just moved (live-lists.js). Not a key itself, which rings its focus.
+  await loud(page.locator("#question-snooze").waitFor(), "no Snooze button");
+  await loud(page.locator("#question-snooze").dispatchEvent("click"), "could not click Snooze button");
   await loud(page.waitForSelector("#snooze-dialog[open]"), "snooze sheet did not open");
 }
 async function snoozePane(page) {

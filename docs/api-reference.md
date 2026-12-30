@@ -33,6 +33,7 @@ shaped for the phone and carries only the events new since the last parse.
 | `GET /api/history` | Fleet activity over time; `?before=<epoch ms>` pages back |
 | `GET /api/history/panes?since=<epoch ms>` | Each pane's state runs since then, within a day ([design](design/activity-by-pane.md)) |
 | `GET /api/usage` | Each Claude and Codex account's plan windows, trend and projection ([design](design/plan-usage.md)) |
+| `GET /api/usage/sessions` | Which sessions a Claude or Codex account's plan usage came from: `provider` (`claude` or `codex`), `dir` (one of the account's `dirs`), `since` and `until` in epoch ms ([design](design/plan-usage.md#which-sessions)) |
 | `GET /api/prs` | The pull requests that come from the panes ([design](design/pull-requests.md)); `of`, a link, repeated, for only those |
 | `GET /api/prs/diff` | The changed lines of one file of one, out of local git |
 | `GET /api/prs/shot` | One of CI's screenshots of one, out of local git: before, after or the difference |
@@ -83,7 +84,7 @@ shaped for the phone and carries only the events new since the last parse.
 | --- | --- |
 | `GET /scratch/`, `POST /api/scratch`, `GET`/`PUT /api/pins`, `GET /api/panes/{id}/scratch`, `GET /api/scratch/{name}/pane` | The [scratch gallery](scratch.md): listing, archive/delete, pins, and which pane made a page |
 | `GET /api/push/config`, `POST /api/push/subscribe`, `/unsubscribe`, `/revoke-all`, `/answer` | Web push ([design](design/push-notifications.md)) |
-| `WS /api/live-mode` | Live Mode's voice and chat socket ([design](design/live-mode.md)) |
+| `WS /api/live-mode` | Live Mode's voice and chat socket ([design](design/live-mode.md)); `?mode=dive` is [Dive mode](design/dive-mode.md) |
 | `POST /api/client-error` | Browser-side failure reports, forwarded to telemetry |
 
 The web app is served at `/m/`; its assets also live under `/v/{version}/`, an immutable

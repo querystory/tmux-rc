@@ -9,6 +9,7 @@ from fastapi import Request
 from fastapi.testclient import TestClient
 
 from openbus import peers
+from openbus.dive import MARK, driving
 from tests.helpers import fleet_with, follow, proxy_app
 
 TREE = {"key": "/src/app/.git", "path": "/src/app"}
@@ -62,6 +63,57 @@ def test_pane_path_goes_to_its_machine():
     assert seen[0].url == "http://lab.test:18030/api/panes/%253/send?x=1"
     assert "origin" not in seen[0].headers
     assert json.loads(seen[0].content) == {"text": "hi"}
+
+
+def test_a_forwarded_path_stays_under_api():
+    seen = []
+
+    def peer(request):
+        seen.append(request.url.raw_path.decode())
+        return httpx.Response(200, json={})
+    client = hub(fleet_with(peer))
+    for path in ("/api/%2e%2e/scratch/x", "/api/%2e%2e%2fscratch%2fx%23%2f..%2f..%2fapi%2fy",
+                 "/api/panes/lab%3A%253/%2e%2e%2f%2e%2e%2f%2e%2e%2fscratch%2fx%3f"):
+        assert client.get(f"{path}?machine=lab").status_code == 400
+    assert seen == []
+    # A name's own ?, # and % arrive as they were sent.
+    client.get("/api/a%253Fb%2523c%25252e?machine=lab")  # TestClient decodes twice
+    assert seen == ["/api/a%3Fb%23c%252e"]
+
+
+def test_a_peers_reply_is_only_ever_data():
+    """The hub's origin can type into terminals: no page, cookie or redirect of a peer's."""
+    headers = {"set-cookie": "a=b", "location": "/api/panes/%251/send", "refresh": "0;url=/x"}
+
+    def reply(status, **kw):
+        def peer(_request):
+            return httpx.Response(status, **{**kw, "headers": headers | kw.get("headers", {})})
+        return hub(fleet_with(peer)).get("/api/launchers?machine=lab", follow_redirects=False)
+    for kind in ("text/html", "Text/HTML; charset=utf-8", "image/svg+xml", "text/xml"):
+        r = reply(200, content=b"<b>", headers={"content-type": kind})
+        assert r.headers["content-type"] == "application/octet-stream"
+        assert r.content == b"<b>"
+    shot = reply(200, content=b"x", headers={"content-type": "image/webp"})
+    assert shot.headers["content-type"] == "image/webp"
+    for r in (shot, reply(307), reply(200, json={"pane": "%1"})):
+        assert not set(headers) & set(r.headers)
+        assert r.headers["x-content-type-options"] == "nosniff"
+
+
+def test_a_dive_on_the_hub_is_no_viewer_on_the_peer():
+    """Its mark goes along, and the machine that gets it counts no one as looking."""
+    seen = []
+
+    def peer(request):
+        seen.append(request)
+        return httpx.Response(200, json={})
+    mark = {MARK.decode(): "1"}
+    hub(fleet_with(peer)).get("/api/panes/lab%3A%253/live", headers=mark)
+    assert seen[0].headers[MARK.decode()] == "1"
+    app = proxy_app(None)
+    app.get("/api/looking")(lambda: {"dive": driving.get()})
+    assert TestClient(app).get("/api/looking", headers=mark).json() == {"dive": True}
+    assert TestClient(app).get("/api/looking").json() == {"dive": False}
 
 
 def test_machine_query_and_body_addresses():

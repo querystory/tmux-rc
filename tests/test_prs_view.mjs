@@ -3,7 +3,7 @@
 // Needs the Makefile's Playwright (make screenshots installs it); skipped without it.
 import assert from "node:assert/strict";
 import test from "node:test";
-import { demo as browser, shared } from "./helpers/demo.mjs";
+import { demo as browser, edit, shared } from "./helpers/demo.mjs";
 
 test("a ready PR with no session open sends nothing until one is chosen, which is kept for its repository", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
@@ -17,6 +17,9 @@ test("a ready PR with no session open sends nothing until one is chosen, which i
     const line = (n) => page.locator("article", { hasText: `#${n}` }), what = () => page.textContent("#send-what");
     for (const n of [377, 412, 81, 398]) await line(n).locator("[data-pr-open]").click(); // its Merge is in the opened line
     assert.match(await line(412).locator(".pr-decided").textContent(), /^Deleted the old step pages/); // what its agent decided alone
+    const tone = { "rgb(129, 86, 0)": "orange", "rgb(20, 107, 70)": "green", "rgb(83, 101, 91)": "grey" }; // light mode's --amber, --accent, --muted
+    const tones = async (n) => (await line(n).locator(".pr-chips span").evaluateAll((spans) => spans.map((s) => [getComputedStyle(s).color, s.textContent]))).map(([c, said]) => `${tone[c] || c} ${said}`);
+    assert.deepEqual([await tones(412), await tones(388), (await tones(377))[0]], [["green Simpler", "green Faster", "grey Held: Split the address step into its own PR"], ["orange Can't be undone", "grey Workflow changed"], "grey Approved by mara"]); // orange only for a downside; an approval, unproven for the last commit, is no good news
     await line(377).getByRole("button", { name: "Merge" }).click();
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.match(await what(), /to which session\?$/);
@@ -43,7 +46,7 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
   const demo = await shared();
   try {
     const sent = [];
-    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData()])));
+    const page = await demo.open(browser.PHONE, "light", "#view=prs", undefined, (p) => p.on("request", (r) => r.url().endsWith("/compose") && sent.push([r.url(), r.postData(), r.headers()["content-type"]])));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.deepEqual([await line(414).locator(".pr-s, .pr-do button, .pr-from a").count(), await line(398).locator(".pr-s").count()], [0, 1]); // a disc, not the pill, Merge or the session
@@ -66,19 +69,21 @@ test("a long press selects Ready lines, and Merge sends each to its own session 
     assert.ok(await bar.isHidden());
     for (let i = 0; sent.length < 3 && i < 100; i++) await page.waitForTimeout(100); // sent one after another
     const prs = (await page.evaluate(() => fetch("/api/prs").then((r) => r.json()))).prs.filter((p) => [412, 413, 414].includes(p.number));
-    const got = sent.map(([url, body]) => `${decodeURIComponent(url).match(/%\d+/)[0]} ${prs.filter((p) => body.includes(`${p.url} with --match-head-commit ${p.head}, once`)).map((p) => p.number)}`);
-    assert.deepEqual(got.sort(), ["%48 413", "%48 414", "%9 412"]); // each to its own session, with its own PR and pinned head
+    const got = await Promise.all(sent.map(async ([url, body, type]) => `${decodeURIComponent(url).match(/%\d+/)[0]} ${(await new Response(body, { headers: { "content-type": type } }).formData()).getAll("text")}`));
+    const link = (n) => prs.find((p) => p.number === n).url;
+    assert.deepEqual(got.sort(), [`%48 merge ${link(413)}`, `%48 merge ${link(414)}`, `%9 merge ${link(412)}`]); // each to its own session, its own PR and nothing else
   } finally { await demo.close(); }
 });
 
 test("with a mouse, a Ready line's tick shows on hover and starts select mode; a click or shift-click then picks", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
-    const page = await demo.open(browser.WIDE, "light", "#view=prs");
+    const page = await demo.open(browser.WIDE, "light", "#view=prs", undefined, (p) => edit(p, "**/api/prs", (data) => { data.prs.find((p) => p.number === 414).approved = { platformreleaseengineeringmaintainer: true }; }));
     const line = (n) => page.locator(".prs-view article", { hasText: `#${n}` }), bar = page.locator(".pr-pick");
     await line(414).waitFor();
     assert.ok(await line(414).locator(".pr-tick").isHidden());
     await line(414).locator("[data-pr-open]").click();
+    assert.ok(await line(414).locator(".pr-chips span").first().evaluate((s) => s.scrollWidth <= s.clientWidth)); // opened, a long login wraps whole
     await line(414).hover();
     await line(414).locator(".pr-tick").click();
     await line(414).locator(".pr-file summary").first().click(); // reading a file draws the line anew
@@ -218,7 +223,7 @@ test("a question's pull request opens where it is asked, and reads a file's chan
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), 0);
     assert.deepEqual(await page.locator("#pr-links .pr-from").allTextContents(), ["", "Merge"]); // a ready one in the pane's list has it; #414 has only its lines
     await page.locator("#pr-links").getByRole("button", { name: "Merge" }).click();
-    assert.match(await page.textContent("#send-what"), /^Send "merge https:.*\/413 with --match-head-commit 0{37}19d, once you have checked the review that made it ready \(an approval, a clean review round or a Copilot review\) is of that commit, or of one it has since only merged its base into cleanly; if not, or its head has moved, stop and tell me" to refunds\?$/); // the pane you are in
+    assert.match(await page.textContent("#send-what"), /^Send "merge https:\S*\/413" to refunds\?$/); // the pane you are in
     assert.ok(!await page.isVisible("#send-to-picker")); // whoever its repository's merges go to from the list
     await page.click("#send-cancel");
     assert.equal(await page.locator("#pr-links .pr-body").count(), 0); // and that opened nothing
@@ -337,7 +342,7 @@ test("Not yet and Later open a form on a Ready line, and Later holds it until th
     await page.waitForFunction(() => document.querySelector("#notice")?.textContent.includes("Sent to"));
     assert.equal(held.length, 2);
     assert.deepEqual([held[0].number, held[0].head, held[0].reason], [412, (412).toString(16).padStart(40, "0"), `Split it.\nThen${again}`]);
-    assert.ok(sent.length === 1 && sent[0].includes(`: Split it. Then${again}. If that reason`));
+    assert.ok(sent.length === 1 && sent[0].includes(`: Split it. Then${again}.\r\n`));
     assert.equal(new Date(held[0].until * 1000).getUTCHours(), 22); // tonight, in the browser's UTC
   } finally { await demo.close(); }
 });
@@ -357,7 +362,7 @@ test("the folded sidebar shows the merge nudge as an icon that fits, with its wo
   } finally { await demo.close(); }
 });
 
-test("with anything outstanding, Merge anyway lists it above and sends it with the head the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
+test("with anything outstanding, Merge anyway lists it above and sends what the user saw", { skip: !browser && "no Playwright", timeout: 120000 }, async () => {
   const demo = await shared();
   try {
     const sent = []; // the demo answers sends without a daemon: what reached it
@@ -377,7 +382,7 @@ test("with anything outstanding, Merge anyway lists it above and sends it with t
     assert.match(await line.locator(".pr-finding[open]").textContent(), /units it reserved stay held.*the thread on GitHub/);
     assert.equal(await line.getByRole("button", { name: "Merge", exact: true }).count(), 0);
     await line.getByRole("button", { name: "Merge anyway" }).click();
-    const override = /merge https:\S*\/409 with --match-head-commit 0{37}199 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is/;
+    const override = /merge https:\S*\/409 anyway: I have seen what is outstanding \(4 unresolved threads; qs-review found 4 to fix \(4 P2\), but hasn't seen the last 2 commits\) and want it merged as it is/;
     assert.match(await page.textContent("#send-what"), override);
     await page.waitForTimeout(700); // past the half second Send always waits
     assert.deepEqual(sent, []); // nothing goes before the sheet's Send

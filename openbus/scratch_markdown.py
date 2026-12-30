@@ -181,6 +181,7 @@ def page(path: Path, web: Path, notice: tuple[str, str] | None = None, app: str 
             .replace("<!--body-->", body))
 
 
+CHANGED = b"x-scratch-changed"  # when the file served last did, for a Dive (dive.Gate)
 ARCHIVE = ".archive"  # scratch's archived folders: hidden, like any dot folder
 # A 1x1 and a 2x1 GIF: a placeholder's ask answered "no change" and "reload" (Files).
 PIXEL = bytes.fromhex("47494638396101000100800000000000ffffff21f90401000000002c"
@@ -255,7 +256,9 @@ class Files(StaticFiles):
                 raise
             return HTMLResponse(wait, status_code=202,  # `curl -f` and .ok pass a 202
                                 headers={"Retry-After": "5", "X-Scratch-Pending": "1"})
-        file = Path(getattr(response, "path", ""))
+        file, st = Path(getattr(response, "path", "")), getattr(response, "stat_result", None)
+        changed = {CHANGED.decode(): str(st.st_mtime)} if st else {}
+        response.headers.update(changed)
         if file.suffix != ".md":
             return response
         if "raw" in parse_qs(scope["query_string"].decode(), keep_blank_values=True):
@@ -264,4 +267,5 @@ class Files(StaticFiles):
         parts = Path(os.path.relpath(file, self.directory)).parts  # a folder's page, not loose
         n = 1 + (parts[0] == ARCHIVE)  # an archived one's folder is ARCHIVE/<name>
         return HTMLResponse(await anyio.to_thread.run_sync(lambda: page(
-            file, self.web, self.updating("/".join(parts[:n])) if len(parts) > n else None)))
+            file, self.web, self.updating("/".join(parts[:n])) if len(parts) > n else None)),
+            headers=changed)

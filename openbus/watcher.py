@@ -619,6 +619,7 @@ class Watcher:
                     "pane_index": s.get("pane_index"),  # with the two above: the audit's address
                     "tool": s.get("tool"),
                     "tmux_active": s.get("tmux_active"),  # the pane tmux has focused
+                    "pinned": s.get("pinned"),  # when the user pinned it to the list's top
                     "activity": s.get("activity"),
                     "snooze": s.get("snooze"),  # {"until": epoch or None}: put off by the user
                     "birth": s.get("birth") or self._birth.get(pid),  # this pane's process
