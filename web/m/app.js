@@ -8,7 +8,7 @@ import { Composer, bindAttach, draftForm, randomHex, enterSubmits, sendBlock, bl
 import { answerBody, pickCursorRow, STALE, UNTAKEN } from "/cursor-pick.js";
 import { setupPush, tappedPush } from "/push.js";
 import { linkGroups, askLink, askPrs } from "/pr-links.js";
-import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, snoozeIntent, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, listed, internal, INTERNAL, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion } from "/m/pane-model.js";
+import { rawNeedsYou, isSnoozed, needsYou, snoozeUntilText, activityLabel, activityClass, markWorking, FILTERS, matchesFilter, matchesSearch, newestFirst, pinnedOf, stillOnPane, paneName, twinWindow, snoozeIntent, AGENT_TOOLS, LOGOS, paneActivity, paneHeadline, panePending, markLine, paneMeta, questionItems, records, itemDone, awaitingLaunch, paneDeliverable, LAUNCH_GRACE_MS, age, since, esc, scratchRow, liveRecent, markEnding, noteSessions, oneSession, sessionOf, tabTitle, tabIconKey, isRunning, sendIntent, listed, internal, INTERNAL, pageMoved, catchUp, CATCH_UP_PAGE, loadedAssetVersion, recommended } from "/m/pane-model.js";
 import { tabIcon } from "/tab-icon.js";
 import { digestHtml } from "/m/digest.js";
 import { parseHash, formatHash, dropOneShots, historyMode, PAGES, scratchUrl } from "/m/url-state.js";
@@ -1589,6 +1589,7 @@ function drawPage(moved = false) {
   show("question-foot", waitingUser && !snoozedPane && !answered);
   show("answer-status", !!answered);
   text($("answer-status"), answered?.note || "");
+  $("options").classList.toggle("stack", options.length > 3 || options.some((o) => o.option.length > 22));
   reconcile($("options"), options, (o) => `${active}:${question?.prompt}:${o.index}:${o.option}`, () => {
     const button = document.createElement("button");
     button.onclick = () => answer(active, button._option.option, button._option.index, !!button._option.offer);
@@ -1596,6 +1597,7 @@ function drawPage(moved = false) {
   }, (button, option) => {
     button._option = option; button._asks = asksOf(pane); text(button, option.option); block(button, answered?.note || sendBlock({ sending }));
     button.classList.toggle("picked", picked(pane, option));
+    button.classList.toggle("default", recommended(option.option)); // the agent's own mark, never a picker's cursor
   });
   // A command offer: its exact text once, folded to a row (a tap unfolds it), then Send it and Copy.
   reconcile($("offers"), offers, (o) => `${active}:${o}`, () => {

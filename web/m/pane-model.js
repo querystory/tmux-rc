@@ -319,6 +319,10 @@ export const sessionOf = (pane) => pane?.session === solo ? "" : pane?.session |
 // line, so it reads alone.
 // `said`: answer labels on buttons beside it, whose rows (numbered or not) it leaves to them.
 const bare = (row) => String(row).trim().replace(/^\(?\w{1,2}[.)]\s+/, "");
+// The answer the agent itself marks "(Recommended)"; the list falls back to the question's first.
+// A reply offered beside the question (`offer`) is never the lead.
+export const recommended = (label) => /\(recommended\)$/i.test(label.trim());
+export const leadAnswer = (options) => { const asked = options.filter((o) => !o.offer); return asked.find((o) => recommended(o.option)) ?? asked[0]; };
 export const questionItems = (question, said = []) => Array.isArray(question?.items)
   ? [question.subject, ...question.items.filter((row) => !said.some((label) => bare(label) === bare(row)))].filter(Boolean).join("\n") : "";
 // The line a list shows under the name: the question it is stuck on, else what it is doing,
