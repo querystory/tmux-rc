@@ -78,7 +78,7 @@ if os.environ.get("TMUXRC_PREFER_IPV4", "1") != "0":
         _getaddrinfo(*a, **kw), key=lambda info: info[0] != socket.AF_INET
     )
 
-from fastapi import FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, UploadFile  # noqa: E402
 from fastapi.encoders import jsonable_encoder  # noqa: E402
 from fastapi.responses import (  # noqa: E402
     HTMLResponse,
@@ -89,7 +89,8 @@ from fastapi.responses import (  # noqa: E402
 )
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 from PIL import Image  # noqa: E402
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints  # noqa: E402
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError  # noqa: E402
+from starlette.requests import ClientDisconnect  # noqa: E402
 
 from . import (  # noqa: E402
     accounts,
@@ -99,6 +100,7 @@ from . import (  # noqa: E402
     antigravity,
     export,
     expunge,
+    fetch_image,
     fit,
     google_quota,
     handoff,
@@ -3171,6 +3173,20 @@ def forget_stale(body: StaleBody, request: Request):
     return {"ok": True}
 
 
+async def _bounded_body(request: Request, cap: int, detail: str) -> bytearray:
+    """The request body, refused the moment it passes `cap`: request.body() would buffer all
+    of it first, and a client that sends no Content-Length could balloon memory that way."""
+    raw = bytearray()
+    try:
+        async for chunk in request.stream():
+            raw += chunk
+            if len(raw) > cap:
+                raise HTTPException(413, detail)
+    except ClientDisconnect:  # the user cancelled mid-upload: nobody is left to answer
+        raise HTTPException(499, "client disconnected") from None
+    return raw
+
+
 @app.post("/api/client-error")
 async def client_error(request: Request):
     """Sink for browser-side failures invisible on mobile (no devtools) — mic denial, ws
@@ -3180,14 +3196,7 @@ async def client_error(request: Request):
     Caps the body so a huge report can't balloon daemon memory (fields are re-capped in
     telemetry). Best-effort: a malformed/oversized report is dropped with the right status,
     never raised past here — reporting an error must not itself become an error."""
-    # Accumulate the stream up to the cap and abort the moment it's exceeded — never
-    # buffer the whole body first (request.body() would, and a chunked / Content-Length-
-    # less client could balloon memory past the cap before any check ran).
-    raw = b""
-    async for chunk in request.stream():
-        raw += chunk
-        if len(raw) > CLIENT_ERROR_MAX_BYTES:
-            raise HTTPException(413, "client-error report too large")
+    raw = await _bounded_body(request, CLIENT_ERROR_MAX_BYTES, "client-error report too large")
     try:
         body = ClientErrorBody.model_validate_json(raw)
     except Exception:  # noqa: BLE001 - a malformed report is a 400, not a 500
@@ -3213,6 +3222,111 @@ async def client_error(request: Request):
     except Exception:  # the report telemetry must never break the request
         logger.debug("client-error emit failed", exc_info=True)
     return {"ok": True}
+
+
+class FetchImageBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    url: str = Field(min_length=1, max_length=fetch_image.MAX_URL_LENGTH)
+
+
+class ParsePasteBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    html: str
+    include_text_only: bool = False
+
+
+async def _parse_paste_body(request: Request) -> ParsePasteBody:
+    return await _bounded_model(request, ParsePasteBody, fetch_image.MAX_HTML_CHARS, "pasted HTML")
+
+
+async def _fetch_image_body(request: Request) -> FetchImageBody:
+    return await _bounded_model(request, FetchImageBody, fetch_image.MAX_URL_LENGTH, "image URL")
+
+
+async def _bounded_model[M: BaseModel](
+    request: Request, model: type[M], chars: int, what: str,
+) -> M:
+    # Four bytes a character: the longest in UTF-8, and room for JSON's escapes.
+    raw = await _bounded_body(request, 4 * chars, f"{what} too large")
+    try:
+        return model.model_validate_json(raw)
+    except ValidationError:
+        raise HTTPException(422, f"invalid {what}") from None
+
+
+async def _wait_disconnect(request: Request) -> None:
+    while (await request.receive()).get("type") != "http.disconnect":
+        pass
+
+
+async def _run_until_disconnect(request: Request, coro):
+    """Run `coro`, canceling it immediately if the client disconnects. Returns (done, value)."""
+    work = asyncio.create_task(coro)
+    disc = asyncio.create_task(_wait_disconnect(request))
+    try:
+        done, _ = await asyncio.wait({work, disc}, return_when=asyncio.FIRST_COMPLETED)
+        if disc in done and not work.done():
+            work.cancel()
+            with suppress(asyncio.CancelledError):
+                await work
+            return False, None
+        return True, await work
+    finally:
+        for task in (work, disc):
+            if not task.done():
+                task.cancel()
+                with suppress(asyncio.CancelledError):
+                    await task
+
+
+@app.post("/api/parse-paste")
+async def parse_paste(body: Annotated[ParsePasteBody, Depends(_parse_paste_body)],
+                      request: Request, response: Response):
+    """Extract ordered text and raster-image URLs from clipboard HTML via stdlib html.parser."""
+    if len(body.html) > fetch_image.MAX_HTML_CHARS:
+        raise HTTPException(413, "pasted HTML too large")
+    origin = (request.headers.get("origin") or "").strip()
+    try:
+        ok, parts = await _run_until_disconnect(
+            request,
+            fetch_image.parse_paste_async(
+                body.html, origin=origin, include_text_only=body.include_text_only,
+            ),
+        )
+    except fetch_image.FetchImageError as error:
+        raise HTTPException(error.status, error.detail) from None
+    if not ok:
+        return Response(status_code=499)
+    response.headers["Cache-Control"] = "no-store"
+    return {"parts": parts}
+
+
+@app.post("/api/fetch-image")
+async def fetch_remote_image(body: Annotated[FetchImageBody, Depends(_fetch_image_body)],
+                             request: Request):
+    """Fetch a public http(s) image pasted from clipboard HTML, with SSRF protection."""
+    try:
+        ok, result = await _run_until_disconnect(
+            request, fetch_image.fetch(body.url, max_bytes=UPLOAD_MAX_BYTES),
+        )
+    except fetch_image.FetchImageError as error:
+        _audit(request, "fetch_image", "-", outcome=f"rejected: {error.detail}"[:80])
+        raise HTTPException(error.status, error.detail) from None
+    if not ok:
+        _audit(request, "fetch_image", "-", outcome="cancelled")
+        return Response(status_code=499)
+    data, mime, width, height = result
+    _audit(request, "fetch_image", "-", detail=f"{mime} {len(data)}B")
+    return Response(
+        data,
+        media_type=mime,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Image-Width": str(width),
+            "X-Image-Height": str(height),
+        },
+    )
 
 
 @app.post("/api/panes/{pane_id}/image")

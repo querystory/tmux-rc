@@ -302,7 +302,7 @@ def install() -> None:
         path = request.url.path
         if request.method in ("GET", "HEAD") or path in (
                 "/api/scratch", "/api/prs/hold", "/api/launchers/models",
-                "/api/side-by-side/source") or (
+                "/api/side-by-side/source", "/api/parse-paste") or (
                 path.startswith("/api/side-by-side/")
                 and (path[-1].isdigit() or path.endswith(("/read", "/review")))):
             return await call_next(request)
