@@ -71,7 +71,7 @@ _GITHUB_REPOSITORY_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 # A PR named with its repository on screen: a GitHub pull/issue URL, or a standalone
 # "owner/name#N" that is not the tail of a path or of another host's URL.
 _QUALIFIED_PR_RE = re.compile(r"(?<![\w./:-])((?i:(?:https?://)?(?:www\.)?github\.com/))?"
-                              r"([\w.-]+/[\w.-]+)(?(1)/(?:pull|issues)/|#)(\d{1,16})")
+                              r"([\w.-]+/[\w.-]+)(?(1)/(?:pull|issues)/|#)(\d{1,16})(?![0-9A-Za-z_])")
 _CHECKLIST_LINE_RE = re.compile(
     # OpenCode 1.18 draws todos as [✓] done, [•] in progress, [ ] pending; its cancelled
     # ~[ ] todo~ is deliberately unmatched, since it is neither open nor finished work.
@@ -1207,6 +1207,22 @@ def _without_gh_hint(text: str) -> str:
     return "\n".join(kept)
 
 
+def _alone(text: str) -> set[int]:
+    """The numbers written by themselves in `text` (or right after "PR"), in any script's
+    digits: not inside a hash, an id or a longer number, nor padded with zeros."""
+    found, start = set(), 0
+    for i, c in enumerate(text + " "):
+        if c.isdecimal():
+            continue
+        if 0 < i - start <= 16 and int(text[start]):
+            head = start - 2 if text[max(start - 2, 0):start].lower() == "pr" else start
+            if not any(e.isascii() and (e.isalnum() or e == "_")
+                       for e in (text[max(head - 1, 0):head], c)):
+                found.add(int(text[start:i]))
+        start = i + 1
+    return found
+
+
 def _working_prs(value, repository: str | None, text: str,
                  known: tuple[str, ...] = ()) -> list[dict]:
     """Validate the model's semantic PR associations before they become sticky state.
@@ -1215,12 +1231,15 @@ def _working_prs(value, repository: str | None, text: str,
     (`known`, which the model is shown and picks from by what the screen says the work is
     in), or that exact repo and number written together on screen. Left to itself the
     model names a repo after the cwd folder ("qs") or pairs a bare #N with every repo the
-    screen mentions."""
+    screen mentions. Its number must also stand alone somewhere in `text`: the model read
+    "pushed main (124760e)" as PR 124760."""
     if not isinstance(value, list):
         return []
     out = []
     seen = set()
-    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(_without_gh_hint(text))}
+    text = _without_gh_hint(text)
+    cited = {(m[2].lower(), int(m[3])) for m in _QUALIFIED_PR_RE.finditer(text)}
+    alone = _alone(text)
     local = {r.lower() for r in (repository, *known) if r}
     for item in value:
         if not isinstance(item, dict) or not isinstance(item.get("repo"), str):
@@ -1241,7 +1260,7 @@ def _working_prs(value, repository: str | None, text: str,
         ):
             continue
         key = (repo.lower(), number)
-        if key in seen or (key[0] not in local and key not in cited):
+        if key in seen or (key not in cited and (key[0] not in local or number not in alone)):
             continue
         seen.add(key)
         out.append({"repo": repo, "number": number})

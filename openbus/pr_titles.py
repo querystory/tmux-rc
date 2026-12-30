@@ -48,7 +48,8 @@ def fetch_pr(repo: str, number: int, stopping: Event | None = None) -> dict | No
     disproves only what was named before."""
     if pr_export.configured() and ((found := pr_export.shared().title(repo, number))
                                    or pr_export.shared().covers(repo)):
-        return found
+        return found or ({"title": None, "state": "MISSING"}
+                         if pr_export.shared().disowns(repo, number) else None)
     owner, _, name = repo.partition("/")
     asked = time.time()  # what was named before the question was put
     stdout = run_gh(["api", "graphql", "-f", f"query={_PR_QUERY}", "-f", f"owner={owner}",
