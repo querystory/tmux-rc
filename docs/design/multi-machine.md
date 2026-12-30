@@ -83,6 +83,11 @@ worktree key is prefixed, so a clone at the same path on two machines is two che
 hub, not the peer. The identity headers pass through, so the peer's audit log still
 says who acted.
 
+A peer supplies data, never pages. The hub's origin can type into every terminal, so a
+machine it lists must not be able to run script there: a request stays under the peer's
+`/api/`, only the reply's type and file name come back with its body, and a type a browser
+would run or render as a document becomes a plain download.
+
 ## State: one version for all of them
 
 The hub holds a long-poll on each peer's `/api/state`, exactly as a phone would, and
