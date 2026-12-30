@@ -10,6 +10,7 @@ import time
 from contextlib import suppress
 from threading import Lock, Thread
 
+from . import tmux
 from .repository import github_repository
 
 EVERY = 300  # seconds between two fetches of one pull request
@@ -25,8 +26,9 @@ _DIFF = ("--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "-M",
 def git(clone: str, *args: str, timeout: float = 30, text: bool = True) -> str | bytes | None:
     """git's output; None when it fails. It never asks for a password (a session of its own has
     no terminal for ssh to ask on), and takes no optional lock an agent in the clone could hit.
+    A clone's config names programs a fetch runs, so they get none of the daemon's keys.
     Out of time, all it started ends with it: a login's helper can wait for ever on a keyring."""
-    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
+    env = {**tmux.safe_env(), "GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0",
            "GIT_ASKPASS": "false", "SSH_ASKPASS_REQUIRE": "never"}
     try:
         with subprocess.Popen(["git", "--git-dir", clone, *args], stdout=subprocess.PIPE, env=env,
